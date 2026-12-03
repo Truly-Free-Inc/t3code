@@ -14,6 +14,7 @@ import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
+import { SplitViewButton } from "../split/SplitViewButton";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
@@ -36,6 +37,8 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  /** The main view's thread key, which shows the split view picker; null or absent hides it. */
+  splitViewThreadKey?: string | null;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
@@ -56,6 +59,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  splitViewThreadKey = null,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -97,6 +101,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
+      {splitViewThreadKey === null ? null : (
+        <SplitViewButton primaryThreadKey={splitViewThreadKey} />
+      )}
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
@@ -214,13 +221,20 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
+      <PanelLayoutControls
+        {...props}
+        showTerminalControl={false}
+        showRightPanelControl={false}
+        splitViewThreadKey={null}
+      />
     </div>
   );
 }
 
 /** The window's top-right panel controls, with the maximize toggle while the panel is open. */
 export function WorkspaceTitlebarControls(props: {
+  /** Pins to the thread's own column, for when split panes sit between it and the window edge. */
+  readonly pinToColumn?: boolean;
   readonly showMaximizeControl: boolean;
   readonly rightPanelOpen: boolean;
   readonly animationsActive: boolean;
@@ -256,7 +270,8 @@ export function WorkspaceTitlebarControls(props: {
     <div
       ref={controlsRef}
       className={cn(
-        "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        "pointer-events-none top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        props.pinToColumn ? "absolute" : "fixed",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls

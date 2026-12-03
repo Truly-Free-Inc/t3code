@@ -47,7 +47,10 @@ vi.mock("react", () => ({
   useMemo: (factory: () => unknown) => factory(),
 }));
 vi.mock("@tanstack/react-router", () => ({
-  useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
+  useRouter: () => ({
+    navigate: async () => recordEffect("project-settings"),
+    state: { matches: [] },
+  }),
 }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>

@@ -5,7 +5,7 @@ import {
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import { openTeamRelayShareDialog } from "../components/teamRelay/teamRelayShareDialogState";
@@ -22,7 +22,7 @@ import {
   type ThreadId,
   type ContextMenuSource,
 } from "@t3tools/contracts";
-import { useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
@@ -52,6 +52,8 @@ import {
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
+import { canOpenThreadInSplit, useSplitViewStore } from "../splitViewStore";
+import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "../threadRoutes";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -73,6 +75,14 @@ function failureToast(title: string, error: unknown) {
       description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
     }),
   );
+}
+
+/** The thread page on screen, which split panes sit beside; null away from one. */
+function readMainView(router: AnyRouter): { readonly threadKey: string | null } | null {
+  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  if (target === null) return null;
+  const ref = resolveActiveThreadRouteRef(target, null);
+  return { threadKey: ref === null ? null : scopedThreadKey(ref) };
 }
 
 export function useThreadActionMenu(input: {
@@ -152,6 +162,7 @@ export function useThreadActionMenu(input: {
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
+      canOpenInSplit: canOpenThreadInSplit(threadRef, readMainView(router)),
       canRename: onStartRename !== undefined,
       ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: thread.branch ?? null,
@@ -232,6 +243,9 @@ export function useThreadActionMenu(input: {
           return;
         case "find":
           onFind?.(threadRef);
+          return;
+        case "open-in-split":
+          useSplitViewStore.getState().openPane(threadRef);
           return;
         case "project-settings": {
           const project = projects.find(

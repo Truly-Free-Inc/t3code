@@ -6,15 +6,25 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
+import { SplitPaneDivider } from "./split/SplitPaneDivider";
+import { SplitThreadPane } from "./split/SplitThreadPane";
+import { SplitViewActiveContext } from "./split/splitViewContext";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import {
+  normalizeRatios,
+  resizeRatios,
+  useSplitViewStore,
+  visiblePaneRefs,
+} from "../splitViewStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -270,9 +280,11 @@ export function ThreadRouteView({
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
-      <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-      </BackgroundThreadContext>
+      <SplitThreadRow primaryRef={view === null ? null : serverThreadRef}>
+        <BackgroundThreadContext value={background}>
+          <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+        </BackgroundThreadContext>
+      </SplitThreadRow>
       {background ? null : redirect}
     </SidebarInset>
   );
@@ -289,6 +301,76 @@ function ThreadLoadFailedState({ error }: { error: string }) {
         <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
       </EmptyHeader>
     </Empty>
+  );
+}
+
+/**
+ * The routed thread with any split panes to its right. The routed thread keeps the same parent and
+ * slot whether or not panes are open, so opening or closing one never remounts it.
+ */
+function SplitThreadRow(props: {
+  readonly primaryRef: ScopedThreadRef | null;
+  readonly children: React.ReactNode;
+}) {
+  const { primaryRef } = props;
+  const navigate = useNavigate();
+  // Columns under 1024px would each be too narrow to read; panes stay stored for a wider window.
+  const wideEnough = useMediaQuery("lg");
+  const paneKeys = useSplitViewStore((state) => state.paneKeys);
+  const storedRatios = useSplitViewStore((state) => state.ratios);
+  const primaryKey = primaryRef === null ? null : scopedThreadKey(primaryRef);
+  // Filtered here rather than in the store: a thread mounts once, and a pane whose thread was
+  // navigated to comes back when the main view moves on.
+  const panes = wideEnough ? visiblePaneRefs(paneKeys, primaryKey) : [];
+  const splitActive = panes.length > 0;
+  const ratios = normalizeRatios(storedRatios, panes.length + 1);
+  const dragStart = useRef<number[]>(ratios);
+
+  const moveToMain = (paneRef: ScopedThreadRef) => {
+    const store = useSplitViewStore.getState();
+    // The thread leaving the main view takes the pane's place, so nothing closes.
+    if (primaryRef === null) store.closePane(paneRef);
+    else store.replacePane(paneRef, primaryRef);
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(paneRef) });
+  };
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1" data-split-view-row={splitActive || undefined}>
+      <div
+        className="flex min-h-0 min-w-0 flex-col"
+        style={{ flex: splitActive ? `${ratios[0]} 1 0px` : "1 1 0px" }}
+      >
+        <SplitViewActiveContext value={splitActive}>{props.children}</SplitViewActiveContext>
+      </div>
+      {panes.map((paneRef, index) => (
+        <Fragment key={scopedThreadKey(paneRef)}>
+          <SplitPaneDivider
+            valueNow={ratios.slice(0, index + 1).reduce((sum, ratio) => sum + ratio, 0)}
+            onResizeStart={() => {
+              dragStart.current = ratios;
+            }}
+            onResize={(delta) =>
+              useSplitViewStore.getState().setRatios(resizeRatios(dragStart.current, index, delta))
+            }
+            onStep={(delta) =>
+              useSplitViewStore.getState().setRatios(resizeRatios(ratios, index, delta))
+            }
+            onReset={() => useSplitViewStore.getState().setRatios([])}
+          />
+          <div
+            className="flex min-h-0 min-w-0 flex-col"
+            style={{ flex: `${ratios[index + 1]} 1 0px` }}
+          >
+            <SplitThreadPane
+              threadRef={paneRef}
+              lastColumn={index === panes.length - 1}
+              onMoveToMain={() => moveToMain(paneRef)}
+              onClose={() => useSplitViewStore.getState().closePane(paneRef)}
+            />
+          </div>
+        </Fragment>
+      ))}
+    </div>
   );
 }
 
