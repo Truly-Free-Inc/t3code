@@ -119,18 +119,49 @@ export const useSplitViewStore = create<SplitViewState>()(
 /** The width under which panes are hidden, matching the `lg` breakpoint the row uses. */
 const SPLIT_VIEW_MIN_WIDTH_QUERY = "(min-width: 1024px)";
 
+/** Side chats and subagents open beside their parent already, as its right panel's tabs. */
+export function isSplitPaneThread(thread: {
+  readonly lineage: {
+    readonly sideChat?: boolean | undefined;
+    readonly relationshipToParent: string | null;
+  };
+}): boolean {
+  return thread.lineage.sideChat !== true && thread.lineage.relationshipToParent !== "subagent";
+}
+
 /**
  * Whether a menu should offer opening `ref` beside the main view: there is a main view on a wide
- * enough window, and `ref` is not already on screen.
+ * enough window, `thread` is a top-level thread, and it is not already on screen.
  */
 export function canOpenThreadInSplit(
   ref: ScopedThreadRef,
+  thread: Parameters<typeof isSplitPaneThread>[0] | null | undefined,
   mainView: { readonly threadKey: string | null } | null,
 ): boolean {
-  if (mainView === null) return false;
+  if (mainView === null || !thread || !isSplitPaneThread(thread)) return false;
   if (typeof window === "undefined" || !window.matchMedia(SPLIT_VIEW_MIN_WIDTH_QUERY).matches) {
     return false;
   }
   const key = scopedThreadKey(ref);
   return key !== mainView.threadKey && !useSplitViewStore.getState().paneKeys.includes(key);
+}
+
+/** The narrowest a pane may be before it hides; below this a chat wraps a word per line. */
+const MIN_PANE_WIDTH_PX = 340;
+/** What the main view keeps for itself, more while its right panel shares its column. */
+const MIN_PRIMARY_WIDTH_PX = 420;
+const MIN_PRIMARY_WITH_PANEL_WIDTH_PX = 820;
+
+/**
+ * How many of `count` panes fit beside the main view in a row `rowWidth` wide. The rest stay
+ * stored and come back when the row widens or the main view's right panel closes.
+ */
+export function fittingPaneCount(
+  rowWidth: number | null,
+  primaryPanelOpen: boolean,
+  count: number,
+): number {
+  if (rowWidth === null) return count;
+  const primaryMin = primaryPanelOpen ? MIN_PRIMARY_WITH_PANEL_WIDTH_PX : MIN_PRIMARY_WIDTH_PX;
+  return Math.max(0, Math.min(count, Math.floor((rowWidth - primaryMin) / MIN_PANE_WIDTH_PX)));
 }

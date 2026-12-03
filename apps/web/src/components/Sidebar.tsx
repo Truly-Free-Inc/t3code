@@ -1639,7 +1639,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     // Alt-click keeps the main view and opens the thread in a column beside it.
-    if (event.altKey && canOpenThreadInSplit(threadRef, readMainView(router))) {
+    if (
+      event.altKey &&
+      canOpenThreadInSplit(threadRef, threadByKeyRef.current.get(threadKey), readMainView(router))
+    ) {
       event.preventDefault();
       useSplitViewStore.getState().openPane(threadRef);
       return;

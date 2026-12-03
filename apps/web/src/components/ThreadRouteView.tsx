@@ -18,7 +18,10 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { observeResize } from "../lib/observeResize";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import {
+  fittingPaneCount,
   normalizeRatios,
   resizeRatios,
   useSplitViewStore,
@@ -274,9 +277,27 @@ function SplitThreadRow(props: {
   const paneKeys = useSplitViewStore((state) => state.paneKeys);
   const storedRatios = useSplitViewStore((state) => state.ratios);
   const primaryKey = primaryRef === null ? null : scopedThreadKey(primaryRef);
+  const primaryPanelOpen = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, primaryRef).isOpen,
+  );
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
+  const [rowWidth, setRowWidth] = useState<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the row so panes that would be too narrow to read hide instead of crushing every column
+  useEffect(() => {
+    if (row === null) return;
+    // A ResizeObserver reports the size it starts with, so this also takes the first width.
+    return observeResize(row, (entries) => {
+      const width = entries.at(-1)?.contentRect.width;
+      if (width !== undefined) setRowWidth(width);
+    });
+  }, [row]);
   // Filtered here rather than in the store: a thread mounts once, and a pane whose thread was
-  // navigated to comes back when the main view moves on.
-  const panes = wideEnough ? visiblePaneRefs(paneKeys, primaryKey) : [];
+  // navigated to comes back when the main view moves on. Panes past what fits stay stored.
+  const storedPanes = wideEnough ? visiblePaneRefs(paneKeys, primaryKey) : [];
+  const panes = storedPanes.slice(
+    0,
+    fittingPaneCount(rowWidth, primaryPanelOpen, storedPanes.length),
+  );
   const splitActive = panes.length > 0;
   const ratios = normalizeRatios(storedRatios, panes.length + 1);
   const dragStart = useRef<number[]>(ratios);
@@ -290,9 +311,14 @@ function SplitThreadRow(props: {
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1" data-split-view-row={splitActive || undefined}>
+    <div
+      ref={setRow}
+      className="flex min-h-0 min-w-0 flex-1"
+      data-split-view-row={splitActive || undefined}
+    >
       <div
-        className="flex min-h-0 min-w-0 flex-col"
+        // With its right panel open, the main view needs room for both; the panes give it up.
+        className="flex min-h-0 min-w-0 flex-col has-[[data-split-right-panel-open]]:min-w-[min(820px,65%)]"
         style={{ flex: splitActive ? `${ratios[0]} 1 0px` : "1 1 0px" }}
       >
         <SplitViewActiveContext value={splitActive}>{props.children}</SplitViewActiveContext>

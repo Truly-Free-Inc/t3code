@@ -3551,6 +3551,10 @@ export default function ChatView(props: ChatViewProps) {
     <div
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      // Tells the split row to give this column room for its chat beside the inline panel.
+      data-split-right-panel-open={
+        splitViewActive && rightPanelOpen && !shouldUsePlanSidebarSheet ? "" : undefined
+      }
     >
       {embedded ? null : (
         <DeviceSetupDialogHost
