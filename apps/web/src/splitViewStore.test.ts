@@ -77,6 +77,11 @@ describe("splitViewStore", () => {
 });
 
 describe("visiblePaneRefs", () => {
+  it("round-trips thread ids that contain colons", () => {
+    const imported = ref("import:claudeAgent:fe853586");
+    expect(visiblePaneRefs([scopedThreadKey(imported)], null)).toEqual([imported]);
+  });
+
   it("leaves out the routed thread and unparseable keys", () => {
     const keys = [scopedThreadKey(ref("a")), "garbage", scopedThreadKey(ref("b"))];
     expect(visiblePaneRefs(keys, scopedThreadKey(ref("a")))).toEqual([ref("b")]);
