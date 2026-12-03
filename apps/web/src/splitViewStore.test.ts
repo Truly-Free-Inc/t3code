@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   MAX_SPLIT_PANES,
   MIN_PANE_RATIO,
+  fittingPaneCount,
+  isSplitPaneThread,
   normalizeRatios,
   resizeRatios,
   useSplitViewStore,
@@ -78,7 +80,7 @@ describe("splitViewStore", () => {
 
 describe("visiblePaneRefs", () => {
   it("round-trips thread ids that contain colons", () => {
-    const imported = ref("import:claudeAgent:fe853586");
+    const imported = ref("imported:agent:thread-1");
     expect(visiblePaneRefs([scopedThreadKey(imported)], null)).toEqual([imported]);
   });
 
@@ -118,5 +120,33 @@ describe("resizeRatios", () => {
 
   it("ignores a divider that does not exist", () => {
     expect(resizeRatios([0.5, 0.5], 1, 0.1)).toEqual([0.5, 0.5]);
+  });
+});
+
+describe("isSplitPaneThread", () => {
+  it("keeps side chats and subagents out of panes", () => {
+    expect(isSplitPaneThread({ lineage: { relationshipToParent: null } })).toBe(true);
+    expect(isSplitPaneThread({ lineage: { relationshipToParent: "fork" } })).toBe(true);
+    expect(isSplitPaneThread({ lineage: { relationshipToParent: "subagent" } })).toBe(false);
+    expect(isSplitPaneThread({ lineage: { relationshipToParent: null, sideChat: true } })).toBe(
+      false,
+    );
+  });
+});
+
+describe("fittingPaneCount", () => {
+  it("shows every pane before the row is measured", () => {
+    expect(fittingPaneCount(null, false, 3)).toBe(3);
+  });
+
+  it("hides panes that would be too narrow", () => {
+    expect(fittingPaneCount(1660, false, 3)).toBe(3);
+    expect(fittingPaneCount(1100, false, 3)).toBe(2);
+    expect(fittingPaneCount(700, false, 3)).toBe(0);
+  });
+
+  it("leaves the main view more room while its right panel is open", () => {
+    expect(fittingPaneCount(1184, true, 2)).toBe(1);
+    expect(fittingPaneCount(844, true, 3)).toBe(0);
   });
 });

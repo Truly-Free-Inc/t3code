@@ -5,7 +5,7 @@ import { Columns2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { MAX_SPLIT_PANES, useSplitViewStore } from "../../splitViewStore";
+import { isSplitPaneThread, MAX_SPLIT_PANES, useSplitViewStore } from "../../splitViewStore";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import {
   Combobox,
@@ -35,9 +35,7 @@ function splitPickerThreads(input: {
       (thread) =>
         thread.archivedAt === null &&
         thread.deletedAt == null &&
-        // Side chats and subagents open beside their parent thread already.
-        thread.lineage.sideChat !== true &&
-        thread.lineage.relationshipToParent !== "subagent" &&
+        isSplitPaneThread(thread) &&
         !input.shownKeys.has(
           scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
         ),

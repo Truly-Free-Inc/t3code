@@ -162,7 +162,7 @@ export function useThreadActionMenu(input: {
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
-      canOpenInSplit: canOpenThreadInSplit(threadRef, readMainView(router)),
+      canOpenInSplit: canOpenThreadInSplit(threadRef, thread, readMainView(router)),
       canRename: onStartRename !== undefined,
       ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: thread.branch ?? null,
