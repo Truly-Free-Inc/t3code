@@ -171,6 +171,7 @@ import {
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
+import { canOpenThreadInSplit, useSplitViewStore } from "../splitViewStore";
 import type { SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
@@ -916,6 +917,12 @@ const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
 // Continuations that outlive a render read the open thread from the router.
+/** The thread page on screen, which split panes sit beside; null away from one. */
+function readMainView(router: AnyRouter): { readonly threadKey: string | null } | null {
+  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  return target === null ? null : { threadKey: readRouteThreadKey(router) };
+}
+
 function readRouteThreadKey(router: AnyRouter): string | null {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const draft =
@@ -1629,6 +1636,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (event.shiftKey) {
       event.preventDefault();
       rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+      return;
+    }
+    // Alt-click keeps the main view and opens the thread in a column beside it.
+    if (event.altKey && canOpenThreadInSplit(threadRef, readMainView(router))) {
+      event.preventDefault();
+      useSplitViewStore.getState().openPane(threadRef);
       return;
     }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
