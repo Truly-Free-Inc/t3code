@@ -196,6 +196,8 @@ import * as SourceControlRepositoryService from "../src/sourceControl/SourceCont
 import * as SourceControlSignIn from "../src/sourceControl/SourceControlSignIn.ts";
 import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as TeamRelay from "../src/teamRelay/TeamRelay.ts";
+import * as TeamRelayChat from "../src/teamRelay/TeamRelayChat.ts";
+import * as TeamRelayHost from "../src/teamRelay/TeamRelayHost.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
@@ -1379,6 +1381,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
         Layer.mock(TeamRelay.TeamRelay)({}),
+        Layer.mock(TeamRelayChat.TeamRelayChat)({}),
+        Layer.mock(TeamRelayHost.TeamRelayHost)({}),
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
