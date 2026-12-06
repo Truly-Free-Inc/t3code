@@ -17529,6 +17529,8 @@
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "b43641ed4dc3539a": "Workflows",
+  "988dc94a97da353e": "Verbinde diesen Server mit dem selbst gehosteten Team Relay deiner Organisation und verwalte dessen Personen. Solange es aus ist, ruft dieser Server Team Relay nicht auf; sein Schlüssel bleibt erhalten.",
+  "ab34d0e852f5707f": "Team Relay",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
@@ -17561,6 +17563,15 @@
       "c": "Verbindungen"
     },
     ". Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet."
+  ],
+  "95e8f4797927128b": [
+    "Verbinde diesen Server mit dem selbst gehosteten Team Relay deiner Organisation und verwalte dessen Personen. Richte es ein unter ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Einstellungen → Team Relay"
+    },
+    "."
   ],
   "ce6a3933a976ac7e": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
@@ -20205,6 +20216,51 @@
   "a899361f5deb3476": "Beliebige lokale Dateien",
   "8c92f29a2b29adb5": "Nicht committete Änderungen",
   "deb572d6e83f3818": "Bearbeitete versionierte Dateien",
+  "616ccce91273be16": "Verbinde dich zuerst mit einer Umgebung",
+  "9c3885fd1c66b439": "Team Relay ist für diese Umgebung aus",
+  "cdc06c97a777ef32": "Schalte es unter Einstellungen → Labs ein.",
+  "5e3c05169fc3d1b3": "Relay-URL",
+  "ef2ba397e3989592": "Die wss://-Adresse des Team Relay deiner Organisation.",
+  "1163115342c084ee": "Verwende eine wss://- oder ws://-Adresse.",
+  "fe06b8ec99d177e7": "Team-Relay-Status konnte nicht gelesen werden",
+  "825375b2860cc664": "Gib die Relay-URL ein, um den Schlüssel dieses Servers zu erstellen.",
+  "9207a55d821448a3": ["Angemeldet als ", ["name"], " (", ["email"], ") · ", ["role"]],
+  "7d16780f12dbbcf1": "Das Relay kennt diesen Schlüssel noch nicht. Bitte einen Relay-Admin, ihn deinem Konto hinzuzufügen.",
+  "347992478f32364e": "Das Relay war nicht erreichbar.",
+  "b4890fd3b3176d3d": "Schlüssel dieses Servers",
+  "dab72d9d30e05a35": "Schlüssel kopieren",
+  "9322350663ff1535": "Personen",
+  "1853ed63569141a7": "Personen konnten nicht geladen werden",
+  "4a406dab34b253f6": [
+    ["email"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiver Schlüssel"],
+        "other": [["count"], " aktive Schlüssel"]
+      }
+    ]
+  ],
+  "094a8bc3502f519a": ["Rolle für ", ["name"]],
+  "d540ecb12eef8174": "Person hinzufügen",
+  "c8acc0af42da3e8d": "Sie melden sich mit Google an, oder ein Admin fügt ihren Schlüssel hinzu.",
+  "5f906399845f916b": "E-Mail",
+  "ba8341d11497781a": "Rolle",
+  "e682a27a3140d86c": "Super-Admin",
+  "b8e65c5c5f2f4c05": "Admin",
+  "cf96c16d2ed21fcc": "Mitglied",
+  "5e38e1ec903aaab7": "Mehrkanal-Gast",
+  "236d767cc00a833f": "Einzelkanal-Gast",
+  "6a9a104fc72d19aa": "Die Zwischenablage-API ist beim Kopieren des Schlüssels nicht verfügbar.",
+  "ea1d2625fe1de256": "Schlüssel konnte nicht in die Zwischenablage kopiert werden.",
+  "75c7f9cb2efc1f25": "Wartet auf einen Admin",
+  "3181c731a74fd44b": "Nicht erreichbar",
+  "6f2d012898b9c562": "Schlüssel ersetzen",
+  "fc4d98383cae574c": "Deaktiviert",
+  "0a98f754a268045d": "Deaktivieren",
+  "01a1b8b904c1ca2d": "Reaktivieren",
   "d359c0e820b71a1f": "Traces-Endpunkt",
   "e3c9ceb7fbf1f7e7": "Metriken-Endpunkt",
   "92331a279d905231": "Logs-Endpunkt",
@@ -21136,6 +21192,7 @@
   "5100b41c18d510a4": "beta anderen rechner verknüpfen vps peer agenten dort arbeiten delegieren",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
+  "3e2ab8c360e6a551": "beta nostr org chat relay team people roles admin organisation personen rollen",
   "7e4e0b984dd8e00d": "beta tab autovervollständigung nächste nachricht vorhersagen claude codex ghost text",
   "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
@@ -21285,6 +21342,8 @@
   "59dec694d3e79544": "1password tresor zugangsdaten api-schlüssel",
   "1530004d22f67c92": "Geheimnisanbieter hinzufügen",
   "f1d6eafab620f7a8": "neu 1password tresor op cli konto",
+  "c56033ada73c4024": "Team-Relay-Verbindung",
+  "aa7296ed7117d3fc": "nostr relay url key org people roles deactivate guests admin schlüssel personen rollen deaktivieren gäste",
   "3ef2f40a87c9dfca": "Archivierte Threads",
   "bdf0ae3b21ae39bf": "wiederherstellen wieder öffnen gelöscht verlauf projekte",
   "848e3a957d60d93d": "Gib dem Host eine Bezeichnung.",

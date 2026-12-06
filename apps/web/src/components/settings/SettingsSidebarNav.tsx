@@ -26,6 +26,7 @@ import {
   KeyRoundIcon,
   MicIcon,
   PaletteIcon,
+  RadioTowerIcon,
   SearchIcon,
   ServerIcon,
   Settings2Icon,
@@ -66,6 +67,7 @@ import {
   useAvailableSettingsSearchItems,
   useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
+  useHasTeamRelayEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -116,6 +118,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/connections": ServerIcon,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
+  "/settings/team-relay": RadioTowerIcon,
   "/settings/maintenance": WrenchIcon,
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
@@ -155,6 +158,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
+    useHasTeamRelayEnvironment(),
   );
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;

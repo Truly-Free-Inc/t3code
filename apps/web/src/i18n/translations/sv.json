@@ -17354,6 +17354,8 @@
   "1c1929d5704758d3": "Länkade miljöer",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
+  "988dc94a97da353e": "Anslut den här servern till organisationens egenhostade Team Relay och hantera dess personer. Så länge det är av gör servern inga anrop till Team Relay; nyckeln behålls.",
+  "ab34d0e852f5707f": "Team Relay",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
@@ -17386,6 +17388,15 @@
       "c": "Anslutningar"
     },
     ". När det är av startar inget nytt via en länk; pågående uppgifter slutförs."
+  ],
+  "95e8f4797927128b": [
+    "Anslut den här servern till organisationens egenhostade Team Relay och hantera dess personer. Konfigurera det under ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Inställningar → Team Relay"
+    },
+    "."
   ],
   "ce6a3933a976ac7e": [
     "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
@@ -20031,6 +20042,51 @@
   "a899361f5deb3476": "Alla lokala filer",
   "8c92f29a2b29adb5": "Ej committade ändringar",
   "deb572d6e83f3818": "Redigerade spårade filer",
+  "616ccce91273be16": "Anslut till en miljö först",
+  "9c3885fd1c66b439": "Team Relay är av för den här miljön",
+  "cdc06c97a777ef32": "Slå på det under Inställningar → Labs.",
+  "5e3c05169fc3d1b3": "Relä-URL",
+  "ef2ba397e3989592": "wss://-adressen till organisationens Team Relay.",
+  "1163115342c084ee": "Använd en wss://- eller ws://-adress.",
+  "fe06b8ec99d177e7": "Det gick inte att läsa Team Relay-status",
+  "825375b2860cc664": "Ange relä-URL:en för att skapa serverns nyckel.",
+  "9207a55d821448a3": ["Inloggad som ", ["name"], " (", ["email"], ") · ", ["role"]],
+  "7d16780f12dbbcf1": "Reläet känner inte till den här nyckeln än. Be en reläadministratör att lägga till den på ditt konto.",
+  "347992478f32364e": "Det gick inte att nå reläet.",
+  "b4890fd3b3176d3d": "Serverns nyckel",
+  "dab72d9d30e05a35": "Kopiera nyckel",
+  "9322350663ff1535": "Personer",
+  "1853ed63569141a7": "Det gick inte att läsa in personer",
+  "4a406dab34b253f6": [
+    ["email"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv nyckel"],
+        "other": [["count"], " aktiva nycklar"]
+      }
+    ]
+  ],
+  "094a8bc3502f519a": ["Roll för ", ["name"]],
+  "d540ecb12eef8174": "Lägg till en person",
+  "c8acc0af42da3e8d": "Personen loggar in med Google, eller så lägger en administratör till nyckeln.",
+  "5f906399845f916b": "E-post",
+  "ba8341d11497781a": "Roll",
+  "e682a27a3140d86c": "Superadministratör",
+  "b8e65c5c5f2f4c05": "Administratör",
+  "cf96c16d2ed21fcc": "Medlem",
+  "5e38e1ec903aaab7": "Gäst i flera kanaler",
+  "236d767cc00a833f": "Gäst i en kanal",
+  "6a9a104fc72d19aa": "Urklipps-API:t är inte tillgängligt när nyckeln kopieras.",
+  "ea1d2625fe1de256": "Det gick inte att kopiera nyckeln till urklipp.",
+  "75c7f9cb2efc1f25": "Väntar på en administratör",
+  "3181c731a74fd44b": "Går inte att nå",
+  "6f2d012898b9c562": "Ersätt nyckel",
+  "fc4d98383cae574c": "Inaktiverad",
+  "0a98f754a268045d": "Inaktivera",
+  "01a1b8b904c1ca2d": "Återaktivera",
   "d359c0e820b71a1f": "Slutpunkt för spårningar",
   "e3c9ceb7fbf1f7e7": "Slutpunkt för mätvärden",
   "92331a279d905231": "Slutpunkt för loggar",
@@ -20953,6 +21009,7 @@
   "5100b41c18d510a4": "beta länka en annan dator vps peer agenter arbetar där delegera",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
+  "3e2ab8c360e6a551": "beta nostr org chat relay team people roles admin organisation personer roller",
   "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
@@ -21102,6 +21159,8 @@
   "59dec694d3e79544": "1password valv autentiseringsuppgifter api-nyckel",
   "1530004d22f67c92": "Lägg till hemlighetsleverantör",
   "f1d6eafab620f7a8": "nytt 1password valv op cli konto",
+  "c56033ada73c4024": "Team Relay-anslutning",
+  "aa7296ed7117d3fc": "nostr relay url key org people roles deactivate guests admin nyckel personer roller inaktivera gäster",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "bdf0ae3b21ae39bf": "återställ öppna igen borttagen historik projekt",
   "848e3a957d60d93d": "Ge värden en etikett.",

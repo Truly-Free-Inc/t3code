@@ -102,6 +102,30 @@ describe("searchSettings", () => {
     }
   });
 
+  it("shows the Team Relay page only when an environment turns it on, and its Labs switch always", () => {
+    const availability = {
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    for (const enabled of [false, true]) {
+      for (const secrets of [false, true]) {
+        const navPaths = settingsNavGroups(secrets, false, enabled).flatMap((group) => group.paths);
+        expect(navPaths.includes("/settings/team-relay")).toBe(enabled);
+        expect(navPaths.includes("/settings/secrets")).toBe(secrets);
+      }
+      const results = searchSettings(
+        "nostr",
+        filterAvailableSettingsSearchItems({ ...availability, hasTeamRelayEnvironment: enabled }),
+      ).map((item) => item.to);
+      expect(results.includes("/settings/team-relay")).toBe(enabled);
+      expect(results.includes("/settings/labs")).toBe(true);
+    }
+  });
+
   it("matches query words across fields and ranks the strongest result first", () => {
     expect(searchSettings("pairing remote", ITEMS).map((item) => item.id)).toEqual([
       "network-access",
