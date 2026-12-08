@@ -25,15 +25,16 @@ interface Seen {
 const GOOGLE = "https://relay.example.test/auth/google";
 
 /**
- * A relay that checks NIP-98 the way team-relay does (signature, kind, u, method, payload hash)
- * and answers from `answer`, keyed by method. `POST /auth/google` is seen as method
- * "auth/google" with the ID token as its one param.
+ * A relay that checks NIP-98 the way team-relay does (signature, kind, u, method, payload hash,
+ * each event id used once) and answers from `answer`, keyed by method. `POST /auth/google` is
+ * seen as method "auth/google" with the ID token as its one param.
  */
 const fakeRelay = (
   seen: Array<Seen>,
   answer: (method: string, pubkey: string) => { status: number; body: unknown },
-) =>
-  Layer.succeed(
+) => {
+  const used = new Set<string>();
+  return Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.sync(() => {
@@ -72,6 +73,13 @@ const fakeRelay = (
             request,
             Response.json({ error: "bad NIP-98" }, { status: 401 }),
           );
+        // team-relay docs/admin-api.md: an event id is single use; a second request is `replayed`.
+        if (used.has(event.id))
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ error: "already used", reason: "replayed" }, { status: 401 }),
+          );
+        used.add(event.id);
         const parsed = JSON.parse(new TextDecoder().decode(body));
         const { method, params } = google
           ? { method: "auth/google", params: [parsed.idToken] }
@@ -85,6 +93,7 @@ const fakeRelay = (
       }),
     ),
   );
+};
 
 const layerFor = (settings: Partial<ServerSettings>, relay: Layer.Layer<HttpClient.HttpClient>) => {
   const secrets = new Map<string, Uint8Array>();
@@ -216,6 +225,30 @@ describe("TeamRelay", () => {
         ["https://relay.example.test/", "teamrelay.mypermissions", status.pubkey],
         ["https://relay.example.test/", "teamrelay.whoami", status.pubkey],
         ["https://relay.example.test/", "teamrelay.mypermissions", status.pubkey],
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("identical calls made in the same second are each accepted, not replays", () => {
+    const seen: Seen[] = [];
+    const { layer } = layerFor(
+      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      fakeRelay(seen, (method) =>
+        method === "teamrelay.mypermissions"
+          ? permissions()
+          : { status: 400, body: { error: "?" } },
+      ),
+    );
+    return Effect.gen(function* () {
+      const relay = yield* TeamRelay.TeamRelay;
+      // The chat page refetches its overview several times at once; each reads permissions.
+      yield* Effect.all([relay.myPermissions, relay.myPermissions, relay.myPermissions], {
+        concurrency: "unbounded",
+      });
+      expect(seen.map((s) => s.method)).toEqual([
+        "teamrelay.mypermissions",
+        "teamrelay.mypermissions",
+        "teamrelay.mypermissions",
       ]);
     }).pipe(Effect.provide(layer));
   });
