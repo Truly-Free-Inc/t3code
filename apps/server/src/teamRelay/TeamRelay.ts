@@ -13,7 +13,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
-import { bytesToHex } from "@noble/hashes/utils";
+import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import {
   TeamRelayComplianceDirectory,
   TeamRelayError,
@@ -109,13 +109,18 @@ const googleNonces = (pubkey: string) => ({
 const nostrAuthorization = (event: object) =>
   `Nostr ${Buffer.from(JSON.stringify(event)).toString("base64")}`;
 
-/** A signed NIP-98 event for one POST of `body` to `u`. */
+/**
+ * A signed NIP-98 event for one POST of `body` to `u`. The relay takes each event id once, and
+ * two identical calls in the same second would otherwise sign the same event, so a random
+ * `nonce` tag makes every call its own.
+ */
 const signHttpAuth = (secretKey: Uint8Array, u: string, body: Uint8Array, createdAt: number) => {
   const pubkey = bytesToHex(schnorr.getPublicKey(secretKey));
   const tags = [
     ["u", u],
     ["method", "POST"],
     ["payload", bytesToHex(sha256(body))],
+    ["nonce", bytesToHex(randomBytes(16))],
   ];
   const id = bytesToHex(
     sha256(encoder.encode(JSON.stringify([0, pubkey, createdAt, NIP98_KIND, tags, ""]))),
