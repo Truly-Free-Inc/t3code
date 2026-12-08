@@ -21,6 +21,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import {
   asNostrEvent,
   decideThreadAction,
+  giftWrapDm,
   hasValidSignature,
   KIND,
   publicKeyOf,
@@ -633,6 +634,49 @@ describe("TeamRelayChat", () => {
         const page = yield* chat.history({ conversation: { _tag: "confidential", peer: BOB } });
         expect(page.messages.map((m) => m.content)).toEqual(["secret"]);
         expect((yield* chat.overview).confidentialPeers.map((p) => p.peer)).toEqual([BOB]);
+      }),
+    );
+  });
+
+  it.effect("shows confidential messages live in the open conversation, sent and received", () => {
+    return withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        fake.people.get(ALICE)!.confidential = true;
+        fake.people.get(BOB)!.confidential = true;
+        yield* chat.overview;
+        // The page watches the whole overview and, separately, the conversation on screen.
+        const everywhere = yield* Queue.unbounded<unknown>();
+        yield* chat.subscribe({ conversation: null }).pipe(
+          Stream.runForEach((event) => Queue.offer(everywhere, event)),
+          Effect.forkScoped,
+        );
+        const live = yield* Queue.unbounded<{ _tag: string }>();
+        yield* chat.subscribe({ conversation: { _tag: "confidential", peer: BOB } }).pipe(
+          Stream.runForEach((event) => Queue.offer(live, event)),
+          Effect.forkScoped,
+        );
+        const nextMessage = Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(live);
+            if (event._tag === "message") return event;
+          }
+        });
+
+        const sent = yield* chat.act({ _tag: "sendConfidential", peer: BOB, content: "secret" });
+        expect(yield* nextMessage).toMatchObject({
+          message: { id: sent.eventId, author: ALICE, content: "secret" },
+        });
+
+        const bob = yield* bobConnection(fake);
+        const { wraps } = giftWrapDm({
+          senderKey: BOB_KEY,
+          recipient: ALICE,
+          content: "got it",
+          now: NOW,
+        });
+        for (const wrap of wraps) yield* bob.publish(wrap);
+        expect(yield* nextMessage).toMatchObject({ message: { author: BOB, content: "got it" } });
       }),
     );
   });

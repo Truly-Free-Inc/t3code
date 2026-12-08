@@ -190,9 +190,18 @@ const make = Effect.gen(function* () {
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
 
   /** Adds a wrap's message to the session cache; returns it if it was new and authentic. */
-  const remember = (session: Session, wrap: NostrEvent): ConfidentialEntry | null => {
+  /**
+   * Opens a wrap addressed to this person and keeps its message. `isNew` is false for one already
+   * kept: a message sent from here, or one another subscription opened first.
+   */
+  const remember = (
+    session: Session,
+    wrap: NostrEvent,
+  ): { readonly entry: ConfidentialEntry; readonly isNew: boolean } | null => {
     const rumor: Rumor | null = unwrapGiftWrap(session.secretKey, wrap);
-    if (rumor === null || session.confidential.has(rumor.id)) return null;
+    if (rumor === null) return null;
+    const known = session.confidential.get(rumor.id);
+    if (known) return { entry: known, isNew: false };
     const peer = rumor.pubkey === session.me ? tagValue(rumor, "p") : rumor.pubkey;
     if (!peer) return null;
     const entry = {
@@ -207,7 +216,7 @@ const make = Effect.gen(function* () {
       },
     };
     session.confidential.set(rumor.id, entry);
-    return entry;
+    return { entry, isNew: true };
   };
 
   /** Publishes this person's display name as a kind 0 profile so others can show it. */
@@ -434,12 +443,13 @@ const make = Effect.gen(function* () {
     const onScreen =
       input.conversation === null ? null : teamRelayConversationKey(input.conversation);
     if (event.kind === KIND.giftWrap) {
-      const entry = remember(s, event);
-      if (!entry) return [];
+      const remembered = remember(s, event);
+      if (!remembered) return [];
+      const { entry, isNew } = remembered;
       const key = teamRelayConversationKey({ _tag: "confidential", peer: entry.peer });
-      return key === onScreen
-        ? [{ _tag: "message", key, message: entry.message }]
-        : [{ _tag: "ping", key, at: entry.message.createdAt }];
+      // Every subscription sees the same wrap; the conversation on screen shows it either way.
+      if (key === onScreen) return [{ _tag: "message", key, message: entry.message }];
+      return isNew ? [{ _tag: "ping", key, at: entry.message.createdAt }] : [];
     }
     if (
       event.kind === KIND.groupMetadata ||
