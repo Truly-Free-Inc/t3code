@@ -10,7 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, msg, plural, part } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
@@ -87,10 +87,17 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
   const trimmed = url.trim();
   const urlValid = trimmed === "" || /^wss?:\/\/[^\s]+$/.test(trimmed);
 
+  const appliedUrl = useRef(settings.teamRelayUrl);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the status comes from the server, which reads the relay URL setting; re-read it once the saved URL reaches the server
+  useEffect(() => {
+    if (appliedUrl.current === settings.teamRelayUrl) return;
+    appliedUrl.current = settings.teamRelayUrl;
+    status.refresh();
+  }, [settings.teamRelayUrl, status]);
+
   const saveUrl = () => {
     if (!urlValid) return;
     updateSettings({ teamRelayUrl: trimmed });
-    status.refresh();
   };
   const rotateKey = async () => {
     setFailure(null);
@@ -152,7 +159,13 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
           />
         ) : (
           <>
-            <StatusRows status={current} canEdit={canEdit} onRotate={rotateKey} failure={failure} />
+            <StatusRows
+              status={current}
+              canEdit={canEdit}
+              onRotate={rotateKey}
+              onCheckAgain={status.refresh}
+              failure={failure}
+            />
             {current.state === "unbound" ? (
               <BindWithGoogleRow environmentId={environmentId} status={current} />
             ) : null}
@@ -359,11 +372,13 @@ function StatusRows({
   status,
   canEdit,
   onRotate,
+  onCheckAgain,
   failure,
 }: {
   readonly status: TeamRelayStatus;
   readonly canEdit: boolean;
   readonly onRotate: () => void;
+  readonly onCheckAgain: () => void;
   readonly failure: string | null;
 }) {
   const gt = useGT();
@@ -398,7 +413,18 @@ function StatusRows({
         : (status.detail ?? gt`The relay couldn't be reached.`);
   return (
     <>
-      <SettingsRow title={gt`Status`} status={badge} description={description} />
+      <SettingsRow
+        title={gt`Status`}
+        status={badge}
+        description={description}
+        control={
+          status.state === "connected" ? undefined : (
+            <Button size="xs" variant="outline" onClick={onCheckAgain}>
+              <T>Check again</T>
+            </Button>
+          )
+        }
+      />
       {status.pubkey ? (
         <SettingsRow
           title={gt`This server's key`}
