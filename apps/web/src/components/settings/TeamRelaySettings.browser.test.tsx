@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { TeamRelaySettingsPanel } from "./TeamRelaySettings";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -22,6 +22,9 @@ const KEY = "a".repeat(64);
 const state = vi.hoisted(() => ({
   enabled: true,
   googleClientId: "",
+  url: "wss://r.test/",
+  urlListeners: new Set<() => void>(),
+  refreshStatus: vi.fn(),
   status: null as TeamRelayStatus | null,
   people: [] as TeamRelayPerson[],
   org: null as TeamRelayOrg | null,
@@ -53,7 +56,7 @@ vi.mock("../../state/query", () => ({
     data: state[atom],
     isPending: false,
     error: null,
-    refresh: () => {},
+    refresh: atom === "status" ? state.refreshStatus : () => {},
   }),
 }));
 // Google's script can't load in tests; its button hands back a token.
@@ -75,15 +78,27 @@ vi.mock("./SettingsScopeContext", async (importOriginal) => {
     useOptionalSettingsScope: () => null,
   };
 });
-vi.mock("./useScopedSettings", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useScopedSettings: () => ({
-    teamRelayEnabled: state.enabled,
-    teamRelayUrl: "wss://r.test/",
-    teamRelayGoogleClientId: state.googleClientId,
-  }),
-  useUpdateScopedSettings: () => state.update,
-}));
+vi.mock("./useScopedSettings", async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    state.urlListeners.add(listener);
+    return () => state.urlListeners.delete(listener);
+  };
+  return {
+    ...(await importOriginal<object>()),
+    useScopedSettings: () => ({
+      teamRelayEnabled: state.enabled,
+      teamRelayUrl: useSyncExternalStore(subscribe, () => state.url),
+      teamRelayGoogleClientId: state.googleClientId,
+    }),
+    useUpdateScopedSettings: () => state.update,
+  };
+});
+/** The server applying a settings change, as the settings stream would deliver it. */
+const serverSetsUrl = (url: string) => {
+  state.url = url;
+  for (const listener of state.urlListeners) listener();
+};
 
 const person = (
   id: string,
@@ -189,6 +204,26 @@ const setup = (status: TeamRelayStatus, extra: Partial<typeof state> = {}) => {
 };
 
 describe("TeamRelaySettingsPanel", () => {
+  it("re-reads the status once the server has the new relay URL", async () => {
+    state.status = {
+      ...connectedAs("member"),
+      url: null,
+      pubkey: null,
+      state: "not-configured",
+      identity: null,
+      permissions: null,
+      googleNonces: null,
+    };
+    state.url = "";
+    await using screen = await render(<TeamRelaySettingsPanel />);
+    state.refreshStatus.mockClear();
+    // The setting lands on the server after the save; only then does the status change.
+    await act(async () => serverSetsUrl("wss://r.test/"));
+    expect(state.refreshStatus).toHaveBeenCalledTimes(1);
+    await screen.rerender(<TeamRelaySettingsPanel />);
+    expect(state.refreshStatus).toHaveBeenCalledTimes(1);
+  });
+
   it("says what to do while off in Labs", async () => {
     state.enabled = false;
     await using _ = await render(<TeamRelaySettingsPanel />);
@@ -203,6 +238,9 @@ describe("TeamRelaySettingsPanel", () => {
     await expect.element(page.getByText("Waiting for an admin")).toBeVisible();
     await expect.element(page.getByText(KEY)).toBeVisible();
     expect(page.getByText("People").elements()).toHaveLength(0);
+    state.refreshStatus.mockClear();
+    await userEvent.click(page.getByRole("button", { name: "Check again" }));
+    expect(state.refreshStatus).toHaveBeenCalledTimes(1);
     expect(page.getByText("Sign in with Google").elements()).toHaveLength(0);
   });
 
