@@ -52,7 +52,9 @@ and permission claims match what the protocol can enforce.
 - **Bot tool fences are native or absent.** Declare `toolPolicy: native` only when the adapter keeps
   tools outside a bot's policy from the model and refuses any it still calls, and asks for every
   write even where the user's own provider settings would allow it. Bots refuse to run elsewhere;
-  never approximate the fence by declining approvals in T3.
+  never approximate the fence by declining approvals in T3. A bot's gateway server carries a token
+  in the name of the turn's asker, so such an adapter must read the thread's MCP servers for every
+  turn: a session that kept the previous turn's servers would act for the previous asker.
 - **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
   `startupPhase` on its provider session, and only when the protocol says so: a notification or an
   awaited request with one meaning, never a timer. Clear it the moment the provider can be doing
