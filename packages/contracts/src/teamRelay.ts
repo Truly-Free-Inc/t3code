@@ -78,6 +78,34 @@ export type TeamRelayPerson = typeof TeamRelayPerson.Type;
 
 export const TeamRelayPeople = Schema.Array(TeamRelayPerson);
 
+/** A bot on the relay, as `teamrelay.listbots` reports it (team-relay docs/bots.md). */
+export const TeamRelayBot = Schema.Struct({
+  pubkey: Pubkey,
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(["personal", "team"]),
+  ownerId: Schema.String,
+  /** The T3 host's pubkey the bot runs on. */
+  host: Schema.String,
+  registeredAt: Schema.String,
+  approvedAt: Schema.NullOr(Schema.String),
+  approvedBy: Schema.NullOr(Schema.String),
+  disabledAt: Schema.NullOr(Schema.String),
+  disabledBy: Schema.NullOr(Schema.String),
+});
+export type TeamRelayBot = typeof TeamRelayBot.Type;
+
+/** Admins see every bot; anyone else their own bots and live team bots. */
+export const TeamRelayBots = Schema.Array(TeamRelayBot);
+
+/** Disabled wins; a team bot nobody approved yet is pending; the rest are live. */
+export const teamRelayBotState = (bot: TeamRelayBot): "live" | "pending" | "disabled" =>
+  bot.disabledAt !== null
+    ? "disabled"
+    : bot.kind === "team" && bot.approvedAt === null
+      ? "pending"
+      : "live";
+
 export const TeamRelayThreadShareLevel = Schema.Literals([
   "view",
   "comment",
@@ -323,6 +351,10 @@ export const TeamRelayAdminAction = Schema.Union([
   Schema.TaggedStruct("endComplianceSession", {}),
   Schema.TaggedStruct("createHold", { hold: TeamRelayHoldSpec }),
   Schema.TaggedStruct("releaseHold", { holdId: Schema.String }),
+  /** Team bots only. The relay has no reject: disabling a pending bot rejects it. */
+  Schema.TaggedStruct("approveBot", { pubkey: Pubkey }),
+  Schema.TaggedStruct("disableBot", { pubkey: Pubkey }),
+  Schema.TaggedStruct("enableBot", { pubkey: Pubkey }),
 ]);
 export type TeamRelayAdminAction = typeof TeamRelayAdminAction.Type;
 

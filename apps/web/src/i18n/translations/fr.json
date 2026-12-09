@@ -6725,7 +6725,6 @@
   "6e63446be265174c": "Ouvrir les tickets",
   "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
-  "83d7b4539ed33567": "Ouvrir Team Relay",
   "cb786d50180baabf": "Ouvrir l’utilisation",
   "43bf8f748f083289": "Activer la zone de travail suivante",
   "b67bb846c01caafa": "Activer la zone de travail précédente",
@@ -17465,7 +17464,6 @@
   "51bd15d8252ba5c0": "Sélecteur de fichiers : afficher/masquer",
   "cee9ef2f56b8a6fe": "Recherche dans le projet : afficher/masquer",
   "f5ba039534aba954": "Utilisation : Afficher ou masquer",
-  "b281260e131e3d56": "Team Relay : Ouvrir",
   "29da4b42e31e8c18": "Thème : sélectionner",
   "3c179a2c2a4a2564": "Apparence : alterner",
   "5e3be85aabbe71d4": "Éditeur de thème : afficher/masquer",
@@ -17609,15 +17607,6 @@
       "c": "Connexions"
     },
     ". Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent."
-  ],
-  "95e8f4797927128b": [
-    "Connectez ce serveur au Team Relay auto-hébergé de votre organisation et gérez ses personnes. Configurez-le dans ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Réglages → Team Relay"
-    },
-    "."
   ],
   "ce6a3933a976ac7e": [
     "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
@@ -21586,15 +21575,6 @@
   "1530004d22f67c92": "Ajouter un fournisseur de secrets",
   "f1d6eafab620f7a8": "nouveau coffre 1password op cli compte",
   "c56033ada73c4024": "Connexion Team Relay",
-  "dbc0bb13ab36a3d0": "nostr relay url key org people roles deactivate guests admin google sign in client id clé personnes rôles désactiver invités google connexion id client",
-  "516b30395b282fa4": "Administration de l'organisation Team Relay",
-  "63e186323ceddf78": "org settings invite requests approve user groups confidential mode grants thread sharing paramètres organisation demandes invitation approuver groupes utilisateurs mode confidentiel autorisations partage fils",
-  "ef86121f0b999931": "Team Relay : partages de threads en accès complet",
-  "51649dd85894153b": "threads partagés accès complet partage propriétaire approbations audit shared threads full access",
-  "971644d892cfe536": "Conformité Team Relay",
-  "8d87c2b53755e4ed": "compliance officer legal hold ediscovery search export audit session responsable conformité conservation légale recherche export audit session",
-  "653392ed2c7726bc": "Rétention Team Relay",
-  "48ef19f414a172eb": "retention policy delete keep days messages rétention politique supprimer conserver jours messages",
   "3ef2f40a87c9dfca": "Fils archivés",
   "bdf0ae3b21ae39bf": "restaurer rouvrir supprimés historique projets",
   "848e3a957d60d93d": "Donnez un libellé à l’hôte.",
@@ -23624,5 +23604,68 @@
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
-  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin"
+  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
+  "c7157a06900deddf": "Ouvrir Comms",
+  "817e64ef8ae6c799": "Ouvrir Comms : bots",
+  "b7cd88747cef3d09": "Ouvrir Comms : personnes",
+  "f180b5cbb0585f5a": "Ouvrir Comms : administration de l’organisation",
+  "e3bfb460b6f76e0e": "Ouvrir Comms : conformité",
+  "1ddc276cc88cb5f9": "Annuaire",
+  "0989bdc84092403e": "Bots du relais de votre organisation. Écrivez à un bot d’équipe actif pour démarrer un DM avec lui.",
+  "5c86c5e0059b9518": "Impossible de charger les bots",
+  "690858e095ebf46a": ["S’exécute sur l’hôte ", ["host"]],
+  "14126f0dda922d95": ["Propriétaire : ", ["owner"], " · s’exécute sur l’hôte ", ["host"]],
+  "688fefe633059e3b": "Approbations",
+  "13fea3644134910d": "Les bots d’équipe attendent un Admin avant de pouvoir agir. Rejeter un bot en attente le désactive ; le réactiver le remet en attente.",
+  "88963ac28680b5d7": "Accès aux outils",
+  "acf1de4fa164d787": "Géré dans TruSphere",
+  "2299e94da321d04e": "Les outils que chaque bot peut appeler sont définis dans TruSphere : Admin Center → Integrations → MCP → Bots. Chaque appel est en outre limité à ce que la personne qui le demande est autorisée à faire.",
+  "e32ee2e33ee54388": "Actif",
+  "0a293ffdc4825d63": "En attente",
+  "8d1c24f287b500d6": "Désactivé",
+  "aebd87f1fcfb1702": "Personnel",
+  "bb2535d1ee84d914": "Équipe",
+  "df0b13d74a5eae90": "Activer",
+  "8b9848bccc678371": "Fil d’Ariane de Comms",
+  "d700cb474ad870f3": "Sections de Comms",
+  "cace16dec1afac2f": "Chat",
+  "34ff3e4bbce4b87f": "bots",
+  "1af57f9598e1c6c0": "personnes",
+  "79078ad21bf57544": "administration de l’organisation",
+  "c3ecfc3bc68981ad": "conformité",
+  "a962846abd7b0dbe": "Comms",
+  "19992f109cc49c40": "Comms : Ouvrir",
+  "f02dd199e0381e22": [
+    "Connectez ce serveur au Team Relay auto-hébergé de votre organisation. Configurez-le dans",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Paramètres → Team Relay"
+    },
+    ", et gérez les personnes, les bots et l’organisation dans ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Comms"
+    },
+    "."
+  ],
+  "fee7adedb166a647": [
+    "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur et demandent confirmation avant toute écriture. Ils ne fonctionnent qu’avec les modèles Claude. Gérez-les dans",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Comms → Bots"
+    },
+    "."
+  ],
+  "a98b9e398c3438cc": "Comms",
+  "4e62e15c4016d843": "Personnes, bots et administration de l’organisation",
+  "f8cf4cb9d7890716": "Gérez les personnes, les rôles, les groupes, les bots, les paramètres de l’organisation et la conformité dans Comms.",
+  "21ba7e7ab73bab4d": "Ouvrir Comms",
+  "96402a2df1a1cc12": "nostr relay url clé organisation connexion statut google client id",
+  "33a55d98c5462724": "Comms : personnes, bots et administration de l’organisation",
+  "5a93a2584e728181": "personnes rôles inviter demandes utilisateurs groupes bots approuver annuaire organisation paramètres confidentiel mode accès complet fil partages conformité responsable conservation légale ediscovery recherche export rétention"
 }

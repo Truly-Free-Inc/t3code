@@ -258,6 +258,7 @@ import {
   TeamRelayHolds,
   TeamRelayOrg,
   TeamRelayPeople,
+  TeamRelayBots,
   TeamRelayStatus,
 } from "./teamRelay.ts";
 import {
@@ -800,6 +801,7 @@ export const WS_METHODS = {
   issueTrackersBindProject: "issueTrackers.bindProject",
   teamRelayStatus: "teamRelay.status",
   teamRelayPeople: "teamRelay.people",
+  teamRelayBots: "teamRelay.bots",
   teamRelayAdmin: "teamRelay.admin",
   teamRelayRotateKey: "teamRelay.rotateKey",
   teamRelayOrg: "teamRelay.org",
@@ -1735,6 +1737,13 @@ const WsTeamRelayStatusRpc = Rpc.make(WS_METHODS.teamRelayStatus, {
 const WsTeamRelayPeopleRpc = Rpc.make(WS_METHODS.teamRelayPeople, {
   payload: Schema.Struct({}),
   success: TeamRelayPeople,
+  error: TeamRelayRpcError,
+});
+
+/** Bots on the relay: every bot for Admins, otherwise this person's bots and live team bots. */
+const WsTeamRelayBotsRpc = Rpc.make(WS_METHODS.teamRelayBots, {
+  payload: Schema.Struct({}),
+  success: TeamRelayBots,
   error: TeamRelayRpcError,
 });
 
@@ -2897,6 +2906,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersBindProjectRpc,
   WsTeamRelayStatusRpc,
   WsTeamRelayPeopleRpc,
+  WsTeamRelayBotsRpc,
   WsTeamRelayAdminRpc,
   WsTeamRelayRotateKeyRpc,
   WsTeamRelayOrgRpc,

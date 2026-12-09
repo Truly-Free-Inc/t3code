@@ -16,7 +16,7 @@ Turning the Labs switch off stops all Team Relay calls from that server. The key
 
 ## Chat
 
-Once the server is connected, **Team Relay** appears in the sidebar and in the command palette (**Open Team Relay**). You can also bind a key to it under **Settings → Keybindings**.
+Once the server is connected, **Comms** appears in the sidebar and in the command palette (**Open Comms**). Its **Chat** tab is the Team Relay chat. You can also bind a key to it under **Settings → Keybindings**.
 
 - **Channels**: create one, join a public channel, or leave. You can edit and delete your own messages.
 - **Direct messages**: pick someone under **Message someone**. Standard DMs are readable by your organization, so retention and legal holds cover them. The conversation says so.
@@ -40,22 +40,22 @@ Shared threads are stored on the relay, so your org's retention and legal holds 
 
 ## Manage people
 
-Relay Admins and Super Admins see a **People** section:
+Relay Admins and Super Admins see a **People** tab in Comms:
 
 - **Add a person** by email and name with a role. They sign in with Google, or an Admin adds their key.
 - **Change a role** or **Deactivate** someone. Deactivating revokes their keys right away; **Reactivate** restores the account, but their old keys stay revoked.
 - Admins manage Members and guests. Only Super Admins can manage Admins or make someone an Admin.
 
-Members whose org has invites set to "by request" see **Request an invite** instead. An Admin approves or declines it under **Invite requests**.
+Members who may invite see **People** with only the invite form. Where the org's invites are set to "by request" it says **Request an invite**. An Admin approves or declines it under **Invite requests**.
 
 The relay checks every change itself, so a control that's visible but not allowed for you returns the relay's reason.
 
+**Invite requests** from Members (approve or decline) and **User groups** are on the same tab.
+
 ## Org admin
 
-Admins see the org settings; only Super Admins can change them. Admins also manage:
+Admins see an **Org admin** tab with the org settings; only Super Admins can change them. Admins also manage:
 
-- **Invite requests** from Members: approve or decline.
-- **User groups** and their members.
 - **Confidential mode** grants, to a person or to a group for all its members. Grants only take effect while a Super Admin has confidential mode turned on for the org.
 
 Super Admins also choose **Compliance Officers**. Being an Admin doesn't make someone a Compliance Officer.
@@ -64,16 +64,25 @@ Super Admins also choose **Compliance Officers**. Being an Admin doesn't make so
 
 ## Compliance
 
-Compliance Officers see a **Compliance** section. Every call made there is recorded in the relay's audit log.
+Compliance Officers see a **Compliance** tab in Comms, whether or not they're Admins. Every call made there is recorded in the relay's audit log.
 
 1. **Start a compliance session** by signing in with Google again. A session lasts an hour, or until you choose **End session**.
 2. **Legal holds**: place a hold for a case, with custodians, channels, a text query and dates. Pick custodians and channels from the relay's directory, which includes deactivated people and archived channels. A hold is never edited. Each change, including **Release**, adds a version you can see under **History**. Held messages can't be deleted, even by retention.
 3. **Search and export**: filter by custodians, channels, dates, event kinds and text. Results include deleted and edited versions, up to 500. **Export** builds a signed bundle for a case. Keep its manifest hash, so the files can be checked offline later with the relay's `verify-export` command. Exports are off on a relay until your organization turns them on. Large cases are exported with the relay's own command instead.
 
-**Retention** shows how long messages are kept. By default everything is kept forever. Super Admins can set a policy for the org, a kind of channel or one channel, and the most specific one wins.
+**Retention**, on the **Org admin** tab, shows how long messages are kept. By default everything is kept forever. Super Admins can set a policy for the org, a kind of channel or one channel, and the most specific one wins.
+
+## Bots
+
+With **Settings → Labs → Bots** on as well, Comms has a **Bots** tab:
+
+- **Directory** lists the org's bots with their owner, kind (personal or team), state and host. Choose **Message** on a live team bot to start a DM with it.
+- **Bots** below it creates and edits this server's own bots.
+- **Approvals**, for Admins: a team bot waits for an Admin to **Approve** it. **Reject** disables a pending bot; **Enable** returns it to pending. Admins can also **Disable** and **Enable** any bot.
+- **Tool access** for each bot is set in TruSphere, under Admin Center → Integrations → MCP → Bots.
 
 ## Where it works
 
-Team Relay chat, sharing and settings are on web and desktop. The mobile app doesn't support Team Relay.
+Comms, sharing and Team Relay settings are on web and desktop. The mobile app doesn't support Team Relay.
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key and the session belong to the server, so they apply to the desktop app as well.

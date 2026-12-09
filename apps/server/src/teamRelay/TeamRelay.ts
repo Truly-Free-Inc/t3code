@@ -15,6 +15,7 @@ import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import {
+  TeamRelayBots,
   TeamRelayComplianceDirectory,
   TeamRelayError,
   TeamRelayExport,
@@ -77,6 +78,8 @@ export class TeamRelay extends Context.Service<
     ) => Effect.Effect<{ readonly mime: string; readonly bytes: Uint8Array }, TeamRelayError>;
     readonly status: Effect.Effect<TeamRelayStatus, TeamRelayError>;
     readonly people: Effect.Effect<typeof TeamRelayPeople.Type, TeamRelayError>;
+    /** `teamrelay.listbots`: every bot for Admins, otherwise own bots and live team bots. */
+    readonly bots: Effect.Effect<typeof TeamRelayBots.Type, TeamRelayError>;
     readonly admin: (action: TeamRelayAdminAction) => Effect.Effect<void, TeamRelayError>;
     readonly rotateKey: Effect.Effect<TeamRelayStatus, TeamRelayError>;
     readonly org: Effect.Effect<TeamRelayOrg, TeamRelayError>;
@@ -229,6 +232,12 @@ const adminParams = (
       return { method: "teamrelay.compliance.createhold", params: [action.hold] };
     case "releaseHold":
       return { method: "teamrelay.compliance.releasehold", params: [action.holdId] };
+    case "approveBot":
+      return { method: "teamrelay.approvebot", params: [action.pubkey] };
+    case "disableBot":
+      return { method: "teamrelay.disablebot", params: [action.pubkey] };
+    case "enableBot":
+      return { method: "teamrelay.enablebot", params: [action.pubkey] };
   }
 };
 
@@ -250,6 +259,7 @@ const RelayReply = Schema.Struct({
 const decodeRelayReply = Schema.decodeUnknownEffect(RelayReply);
 const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
 const decodePeople = Schema.decodeUnknownEffect(TeamRelayPeople);
+const decodeBots = Schema.decodeUnknownEffect(TeamRelayBots);
 const InviteDecision = Schema.Literals(["allow", "request", "deny"]);
 const RelayPermissions = Schema.Struct({
   confidentialMode: Schema.Boolean,
@@ -456,6 +466,14 @@ const make = Effect.gen(function* () {
       Effect.mapError(failed("The relay's people list was not understood")),
     );
   }).pipe(Effect.withSpan("TeamRelay.people"));
+
+  const bots = Effect.gen(function* () {
+    const url = yield* requireUrl;
+    return yield* call(url, "teamrelay.listbots", []).pipe(
+      Effect.flatMap(decodeBots),
+      understood("bot list"),
+    );
+  }).pipe(Effect.withSpan("TeamRelay.bots"));
 
   /** POST /auth/google: the NIP-98 event is signed by the key being bound (team-relay docs/auth.md). */
   const bindGoogle = Effect.fn("TeamRelay.bindGoogle")(function* (url: string, idToken: string) {
@@ -678,6 +696,7 @@ const make = Effect.gen(function* () {
   return TeamRelay.of({
     status,
     people,
+    bots,
     admin,
     rotateKey,
     org,

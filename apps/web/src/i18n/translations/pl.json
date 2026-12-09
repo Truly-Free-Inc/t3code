@@ -7412,7 +7412,6 @@
   "6e63446be265174c": "Otwórz zgłoszenia",
   "c239ef746faef305": "Użyj T3 Code w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
-  "83d7b4539ed33567": "Otwórz Team Relay",
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
   "b67bb846c01caafa": "Przejdź do poprzedniego obszaru workspace",
@@ -18800,7 +18799,6 @@
   "51bd15d8252ba5c0": "Selektor plików: Przełącz",
   "cee9ef2f56b8a6fe": "Wyszukiwanie w projekcie: Przełącz",
   "f5ba039534aba954": "Użycie: Przełącznik",
-  "b281260e131e3d56": "Team Relay: Otwórz",
   "29da4b42e31e8c18": "Motyw: Wybierz",
   "3c179a2c2a4a2564": "Wygląd: Przełączaj",
   "5e3be85aabbe71d4": "Edytor motywów: Przełącz",
@@ -18944,15 +18942,6 @@
       "c": "Połączenia"
     },
     ". Dopóki jest wyłączone, przez powiązanie nic nowego się nie uruchamia; działające zadania kończą się."
-  ],
-  "95e8f4797927128b": [
-    "Połącz ten serwer z samodzielnie hostowanym Team Relay Twojej organizacji i zarządzaj jego osobami. Skonfiguruj go w ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Ustawienia → Team Relay"
-    },
-    "."
   ],
   "ce6a3933a976ac7e": [
     "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
@@ -22979,15 +22968,6 @@
   "1530004d22f67c92": "Dodaj dostawcę sekretów",
   "f1d6eafab620f7a8": "nowy 1password sejf op cli konto",
   "c56033ada73c4024": "Połączenie Team Relay",
-  "dbc0bb13ab36a3d0": "nostr relay url key org people roles deactivate guests admin google sign in client id klucz osoby role dezaktywuj goście google logowanie identyfikator klienta",
-  "516b30395b282fa4": "Administracja organizacji Team Relay",
-  "63e186323ceddf78": "org settings invite requests approve user groups confidential mode grants thread sharing ustawienia organizacji prośby o zaproszenie zatwierdź grupy użytkowników tryb poufny uprawnienia udostępnianie wątków",
-  "ef86121f0b999931": "Team Relay: wątki z pełnym dostępem",
-  "51649dd85894153b": "udostępnione wątki pełny dostęp udostępnianie właściciel zatwierdzenia audyt shared threads full access",
-  "971644d892cfe536": "Zgodność Team Relay",
-  "8d87c2b53755e4ed": "compliance officer legal hold ediscovery search export audit session inspektor zgodności blokada prawna wyszukiwanie eksport audyt sesja",
-  "653392ed2c7726bc": "Przechowywanie Team Relay",
-  "48ef19f414a172eb": "retention policy delete keep days messages przechowywanie zasada usuń zachowaj dni wiadomości",
   "3ef2f40a87c9dfca": "Zarchiwizowane wątki",
   "bdf0ae3b21ae39bf": "przywróć otwórz ponownie usunięte historia projekty",
   "848e3a957d60d93d": "Nadaj hostowi etykietę.",
@@ -25157,5 +25137,68 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "c7157a06900deddf": "Otwórz Comms",
+  "817e64ef8ae6c799": "Otwórz Comms: boty",
+  "b7cd88747cef3d09": "Otwórz Comms: osoby",
+  "f180b5cbb0585f5a": "Otwórz Comms: administracja organizacji",
+  "e3bfb460b6f76e0e": "Otwórz Comms: zgodność",
+  "1ddc276cc88cb5f9": "Katalog",
+  "0989bdc84092403e": "Boty w przekaźniku Twojej organizacji. Napisz do aktywnego bota zespołowego, aby rozpocząć z nim DM.",
+  "5c86c5e0059b9518": "Nie udało się wczytać botów",
+  "690858e095ebf46a": ["Działa na hoście ", ["host"]],
+  "14126f0dda922d95": ["Właściciel: ", ["owner"], " · działa na hoście ", ["host"]],
+  "688fefe633059e3b": "Zatwierdzenia",
+  "13fea3644134910d": "Boty zespołowe czekają na Admina, zanim będą mogły działać. Odrzucenie oczekującego bota wyłącza go; ponowne włączenie przywraca stan oczekujący.",
+  "88963ac28680b5d7": "Dostęp do narzędzi",
+  "acf1de4fa164d787": "Zarządzane w TruSphere",
+  "2299e94da321d04e": "To, jakich narzędzi może używać każdy bot, ustawia się w TruSphere: Admin Center → Integrations → MCP → Bots. Każde wywołanie jest dodatkowo ograniczone do tego, co wolno osobie, która o nie poprosiła.",
+  "e32ee2e33ee54388": "Aktywny",
+  "0a293ffdc4825d63": "Oczekujący",
+  "8d1c24f287b500d6": "Wyłączony",
+  "aebd87f1fcfb1702": "Osobisty",
+  "bb2535d1ee84d914": "Zespołowy",
+  "df0b13d74a5eae90": "Włącz",
+  "8b9848bccc678371": "Ścieżka nawigacji Comms",
+  "d700cb474ad870f3": "Sekcje Comms",
+  "cace16dec1afac2f": "Czat",
+  "34ff3e4bbce4b87f": "boty",
+  "1af57f9598e1c6c0": "osoby",
+  "79078ad21bf57544": "administracja organizacji",
+  "c3ecfc3bc68981ad": "zgodność",
+  "a962846abd7b0dbe": "Comms",
+  "19992f109cc49c40": "Comms: Otwórz",
+  "f02dd199e0381e22": [
+    "Połącz ten serwer z samodzielnie hostowanym Team Relay Twojej organizacji. Skonfiguruj go w",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Ustawienia → Team Relay"
+    },
+    ", a osoby, boty i organizację zarządzaj w ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Comms"
+    },
+    "."
+  ],
+  "fee7adedb166a647": [
+    "Nazwane boty, które odpowiadają na wiadomości w wątkach na tym serwerze i pytają przed każdym zapisem. Działają tylko na modelach Claude. Zarządzaj nimi w",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Comms → Bots"
+    },
+    "."
+  ],
+  "a98b9e398c3438cc": "Comms",
+  "4e62e15c4016d843": "Osoby, boty i administracja organizacji",
+  "f8cf4cb9d7890716": "Zarządzaj osobami, rolami, grupami, botami, ustawieniami organizacji i zgodnością w Comms.",
+  "21ba7e7ab73bab4d": "Otwórz Comms",
+  "96402a2df1a1cc12": "nostr relay url klucz organizacja logowanie status google client id",
+  "33a55d98c5462724": "Comms: osoby, boty i administracja organizacji",
+  "5a93a2584e728181": "osoby role zaproszenie prośby użytkownicy grupy boty zatwierdzanie katalog organizacja ustawienia poufny tryb pełny dostęp wątek udostępnienia zgodność inspektor legal hold ediscovery wyszukiwanie eksport retencja"
 }

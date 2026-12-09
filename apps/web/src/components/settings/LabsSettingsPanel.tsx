@@ -13,6 +13,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { BotsSection } from "./BotsSettings";
+import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -35,9 +36,17 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 /** Features still settling in. */
+/** Comms serves one relay server; bots on any other server stay managed here. */
+function useCommsManagesBots() {
+  const { environment } = useSettingsScope();
+  const commsEnvironmentId = useTeamRelayChatEnvironmentId();
+  return commsEnvironmentId !== null && environment?.environmentId === commsEnvironmentId;
+}
+
 export function LabsSettingsPanel() {
   const gt = useGT();
   const settings = useScopedSettings();
+  const commsManagesBots = useCommsManagesBots();
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
@@ -57,7 +66,7 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
-      {settings.botsEnabled ? <BotsSection /> : null}
+      {settings.botsEnabled && !commsManagesBots ? <BotsSection /> : null}
     </SettingsPageContainer>
   );
 }
@@ -294,8 +303,9 @@ function TeamRelayRow() {
       description={
         settings.teamRelayEnabled ? (
           <T>
-            Connect this server to your org's self-hosted Team Relay and manage its people. Set it
-            up in <Link to="/settings/team-relay">Settings → Team Relay</Link>.
+            Connect this server to your org's self-hosted Team Relay. Set it up in{" "}
+            <Link to="/settings/team-relay">Settings → Team Relay</Link>, and manage people, bots
+            and the org in <Link to="/comms/chat">Comms</Link>.
           </T>
         ) : (
           gt`Connect this server to your org's self-hosted Team Relay and manage its people. While off, this server makes no Team Relay calls; its key is kept.`
@@ -316,6 +326,7 @@ function TeamRelayRow() {
 function BotsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
+  const commsManagesBots = useCommsManagesBots();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
   return (
@@ -323,7 +334,16 @@ function BotsRow() {
       serverScoped
       {...searchableSetting("bots-beta")}
       settingKeys={["botsEnabled"]}
-      description={gt`Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.`}
+      description={
+        settings.botsEnabled && commsManagesBots ? (
+          <T>
+            Named bots that answer messages as threads on this server and ask before any write. They
+            run only on Claude models. Manage them in <Link to="/comms/bots">Comms → Bots</Link>.
+          </T>
+        ) : (
+          gt`Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.`
+        )
+      }
       control={
         <ScopedSwitch
           settingKeys={["botsEnabled"]}

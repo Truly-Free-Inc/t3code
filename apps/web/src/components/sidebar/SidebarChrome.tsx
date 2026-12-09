@@ -243,9 +243,7 @@ function SidebarTeamRelayItem({ onClick }: { onClick: () => void }) {
     environmentId === null ? null : teamRelayEnvironment.status({ environmentId, input: {} }),
   );
   if (status.data?.state !== "connected") return null;
-  return (
-    <SidebarUtilityItem icon={<MessagesSquareIcon />} label={gt`Team Relay`} onClick={onClick} />
-  );
+  return <SidebarUtilityItem icon={<MessagesSquareIcon />} label={gt`Comms`} onClick={onClick} />;
 }
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
@@ -282,7 +280,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
   const handleTeamRelayClick = () => {
     closeMobileSidebar();
-    void navigate({ to: "/team-relay" });
+    void navigate({ to: "/comms/chat" });
   };
 
   const handleUsageClick = () => {

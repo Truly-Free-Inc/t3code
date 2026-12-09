@@ -6621,7 +6621,6 @@
   "6e63446be265174c": "Öppna ärenden",
   "c239ef746faef305": "Använd T3 Code i en annan app (MCP)",
   "c4a57796810f295b": "Öppna arbetsflöden",
-  "83d7b4539ed33567": "Öppna Team Relay",
   "cb786d50180baabf": "Öppna användning",
   "43bf8f748f083289": "Fokusera nästa område i arbetsytan",
   "b67bb846c01caafa": "Fokusera föregående område i arbetsytan",
@@ -17289,7 +17288,6 @@
   "51bd15d8252ba5c0": "Filväljare: växla",
   "cee9ef2f56b8a6fe": "Projektsökning: växla",
   "f5ba039534aba954": "Användning: Visa eller dölj",
-  "b281260e131e3d56": "Team Relay: Öppna",
   "29da4b42e31e8c18": "Tema: välj",
   "3c179a2c2a4a2564": "Utseende: växla mellan",
   "5e3be85aabbe71d4": "Temaredigerare: växla",
@@ -17433,15 +17431,6 @@
       "c": "Anslutningar"
     },
     ". När det är av startar inget nytt via en länk; pågående uppgifter slutförs."
-  ],
-  "95e8f4797927128b": [
-    "Anslut den här servern till organisationens egenhostade Team Relay och hantera dess personer. Konfigurera det under ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Inställningar → Team Relay"
-    },
-    "."
   ],
   "ce6a3933a976ac7e": [
     "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
@@ -21360,15 +21349,6 @@
   "1530004d22f67c92": "Lägg till hemlighetsleverantör",
   "f1d6eafab620f7a8": "nytt 1password valv op cli konto",
   "c56033ada73c4024": "Team Relay-anslutning",
-  "dbc0bb13ab36a3d0": "nostr relay url key org people roles deactivate guests admin google sign in client id nyckel personer roller inaktivera gäster google inloggning klient-id",
-  "516b30395b282fa4": "Team Relay organisationsadministration",
-  "63e186323ceddf78": "org settings invite requests approve user groups confidential mode grants thread sharing organisationsinställningar inbjudningsförfrågningar godkänn användargrupper konfidentiellt läge behörigheter tråddelning",
-  "ef86121f0b999931": "Team Relay: trådar med full åtkomst",
-  "51649dd85894153b": "delade trådar full åtkomst delning ägare godkännanden granskning shared threads full access",
-  "971644d892cfe536": "Team Relay regelefterlevnad",
-  "8d87c2b53755e4ed": "compliance officer legal hold ediscovery search export audit session efterlevnadsansvarig bevarandebeslut sök export granskning session",
-  "653392ed2c7726bc": "Team Relay gallring",
-  "48ef19f414a172eb": "retention policy delete keep days messages gallring regel radera spara dagar meddelanden",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "bdf0ae3b21ae39bf": "återställ öppna igen borttagen historik projekt",
   "848e3a957d60d93d": "Ge värden en etikett.",
@@ -23357,5 +23337,68 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "c7157a06900deddf": "Öppna Comms",
+  "817e64ef8ae6c799": "Öppna Comms: botar",
+  "b7cd88747cef3d09": "Öppna Comms: personer",
+  "f180b5cbb0585f5a": "Öppna Comms: organisationsadmin",
+  "e3bfb460b6f76e0e": "Öppna Comms: efterlevnad",
+  "1ddc276cc88cb5f9": "Katalog",
+  "0989bdc84092403e": "Botar på din organisations relay. Skicka ett meddelande till en aktiv teambot för att starta en DM med den.",
+  "5c86c5e0059b9518": "Kunde inte läsa in botar",
+  "690858e095ebf46a": ["Körs på värden ", ["host"]],
+  "14126f0dda922d95": ["Ägare: ", ["owner"], " · körs på värden ", ["host"]],
+  "688fefe633059e3b": "Godkännanden",
+  "13fea3644134910d": "Teambotar väntar på en Admin innan de kan agera. Om du avvisar en väntande bot inaktiveras den; aktiverar du den igen blir den väntande.",
+  "88963ac28680b5d7": "Verktygsåtkomst",
+  "acf1de4fa164d787": "Hanteras i TruSphere",
+  "2299e94da321d04e": "Vilka verktyg varje bot får anropa anges i TruSphere: Admin Center → Integrations → MCP → Bots. Varje anrop begränsas dessutom till vad personen som frågade får göra.",
+  "e32ee2e33ee54388": "Aktiv",
+  "0a293ffdc4825d63": "Väntande",
+  "8d1c24f287b500d6": "Inaktiverad",
+  "aebd87f1fcfb1702": "Personlig",
+  "bb2535d1ee84d914": "Team",
+  "df0b13d74a5eae90": "Aktivera",
+  "8b9848bccc678371": "Comms-sökväg",
+  "d700cb474ad870f3": "Comms-sektioner",
+  "cace16dec1afac2f": "Chatt",
+  "34ff3e4bbce4b87f": "botar",
+  "1af57f9598e1c6c0": "personer",
+  "79078ad21bf57544": "organisationsadmin",
+  "c3ecfc3bc68981ad": "efterlevnad",
+  "a962846abd7b0dbe": "Comms",
+  "19992f109cc49c40": "Comms: Öppna",
+  "f02dd199e0381e22": [
+    "Anslut den här servern till din organisations egenhostade Team Relay. Ställ in den under",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Inställningar → Team Relay"
+    },
+    " och hantera personer, botar och organisationen i ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Comms"
+    },
+    "."
+  ],
+  "fee7adedb166a647": [
+    "Namngivna botar som svarar på meddelanden som trådar på den här servern och frågar före all skrivning. De körs bara på Claude-modeller. Hantera dem i",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Comms → Bots"
+    },
+    "."
+  ],
+  "a98b9e398c3438cc": "Comms",
+  "4e62e15c4016d843": "Personer, botar och organisationsadmin",
+  "f8cf4cb9d7890716": "Hantera personer, roller, grupper, botar, organisationsinställningar och efterlevnad i Comms.",
+  "21ba7e7ab73bab4d": "Öppna Comms",
+  "96402a2df1a1cc12": "nostr relay url nyckel organisation logga in status google client id",
+  "33a55d98c5462724": "Comms: personer, botar och organisationsadmin",
+  "5a93a2584e728181": "personer roller bjud in förfrågningar användare grupper botar godkänn katalog organisation inställningar konfidentiellt läge full åtkomst tråd delningar efterlevnad ansvarig legal hold ediscovery sök exportera lagring"
 }

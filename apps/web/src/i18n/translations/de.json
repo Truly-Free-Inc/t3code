@@ -6751,7 +6751,6 @@
   "6e63446be265174c": "Issues öffnen",
   "c239ef746faef305": "T3 Code in einer anderen App verwenden (MCP)",
   "c4a57796810f295b": "Workflows öffnen",
-  "83d7b4539ed33567": "Team Relay öffnen",
   "cb786d50180baabf": "Nutzung öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
@@ -17464,7 +17463,6 @@
   "51bd15d8252ba5c0": "Dateiauswahl: Umschalten",
   "cee9ef2f56b8a6fe": "Projektsuche: Umschalten",
   "f5ba039534aba954": "Nutzung: Umschalten",
-  "b281260e131e3d56": "Team Relay: Öffnen",
   "29da4b42e31e8c18": "Design: Auswählen",
   "3c179a2c2a4a2564": "Darstellung: Wechseln",
   "5e3be85aabbe71d4": "Design-Editor: Umschalten",
@@ -17608,15 +17606,6 @@
       "c": "Verbindungen"
     },
     ". Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet."
-  ],
-  "95e8f4797927128b": [
-    "Verbinde diesen Server mit dem selbst gehosteten Team Relay deiner Organisation und verwalte dessen Personen. Richte es ein unter ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Einstellungen → Team Relay"
-    },
-    "."
   ],
   "ce6a3933a976ac7e": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
@@ -21543,15 +21532,6 @@
   "1530004d22f67c92": "Geheimnisanbieter hinzufügen",
   "f1d6eafab620f7a8": "neu 1password tresor op cli konto",
   "c56033ada73c4024": "Team-Relay-Verbindung",
-  "dbc0bb13ab36a3d0": "nostr relay url key org people roles deactivate guests admin google sign in client id schlüssel personen rollen deaktivieren gäste google anmeldung client-id",
-  "516b30395b282fa4": "Team Relay Organisationsverwaltung",
-  "63e186323ceddf78": "org settings invite requests approve user groups confidential mode grants thread sharing organisationseinstellungen einladungsanfragen genehmigen benutzergruppen vertraulicher modus berechtigungen threads teilen",
-  "ef86121f0b999931": "Team Relay – Thread-Freigaben mit Vollzugriff",
-  "51649dd85894153b": "geteilte Threads Vollzugriff Freigabe Besitzer Genehmigungen Audit shared threads full access",
-  "971644d892cfe536": "Team Relay Compliance",
-  "8d87c2b53755e4ed": "compliance officer legal hold ediscovery search export audit session compliance-beauftragte rechtliche aufbewahrung suche export audit sitzung",
-  "653392ed2c7726bc": "Team Relay Aufbewahrungsfrist",
-  "48ef19f414a172eb": "retention policy delete keep days messages aufbewahrungsfrist richtlinie löschen behalten tage nachrichten",
   "3ef2f40a87c9dfca": "Archivierte Threads",
   "bdf0ae3b21ae39bf": "wiederherstellen wieder öffnen gelöscht verlauf projekte",
   "848e3a957d60d93d": "Gib dem Host eine Bezeichnung.",
@@ -23587,5 +23567,68 @@
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
+  "c7157a06900deddf": "Comms öffnen",
+  "817e64ef8ae6c799": "Comms-Bots öffnen",
+  "b7cd88747cef3d09": "Comms-Personen öffnen",
+  "f180b5cbb0585f5a": "Comms-Org-Verwaltung öffnen",
+  "e3bfb460b6f76e0e": "Comms-Compliance öffnen",
+  "1ddc276cc88cb5f9": "Verzeichnis",
+  "0989bdc84092403e": "Bots im Relay deiner Organisation. Schreibe einem aktiven Team-Bot, um eine DM mit ihm zu starten.",
+  "5c86c5e0059b9518": "Bots konnten nicht geladen werden",
+  "690858e095ebf46a": ["Läuft auf Host ", ["host"]],
+  "14126f0dda922d95": ["Besitzer: ", ["owner"], " · läuft auf Host ", ["host"]],
+  "688fefe633059e3b": "Genehmigungen",
+  "13fea3644134910d": "Team-Bots warten auf einen Admin, bevor sie handeln können. Das Ablehnen eines ausstehenden Bots deaktiviert ihn; erneutes Aktivieren setzt ihn wieder auf „Ausstehend“.",
+  "88963ac28680b5d7": "Tool-Zugriff",
+  "acf1de4fa164d787": "In TruSphere verwaltet",
+  "2299e94da321d04e": "Welche Tools jeder Bot aufrufen darf, wird in TruSphere festgelegt: Admin Center → Integrations → MCP → Bots. Jeder Aufruf ist zudem auf das beschränkt, was die anfragende Person tun darf.",
+  "e32ee2e33ee54388": "Aktiv",
+  "0a293ffdc4825d63": "Ausstehend",
+  "8d1c24f287b500d6": "Deaktiviert",
+  "aebd87f1fcfb1702": "Persönlich",
+  "bb2535d1ee84d914": "Team",
+  "df0b13d74a5eae90": "Aktivieren",
+  "8b9848bccc678371": "Comms-Brotkrumennavigation",
+  "d700cb474ad870f3": "Comms-Bereiche",
+  "cace16dec1afac2f": "Chat",
+  "34ff3e4bbce4b87f": "Bots",
+  "1af57f9598e1c6c0": "Personen",
+  "79078ad21bf57544": "Org-Verwaltung",
+  "c3ecfc3bc68981ad": "Compliance",
+  "a962846abd7b0dbe": "Comms",
+  "19992f109cc49c40": "Comms: Öffnen",
+  "f02dd199e0381e22": [
+    "Verbinde diesen Server mit dem selbst gehosteten Team Relay deiner Organisation. Richte ihn unter",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Einstellungen → Team Relay"
+    },
+    " ein und verwalte Personen, Bots und die Organisation in ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Comms"
+    },
+    "."
+  ],
+  "fee7adedb166a647": [
+    "Benannte Bots, die Nachrichten als Threads auf diesem Server beantworten und vor jedem Schreibzugriff nachfragen. Sie laufen nur mit Claude-Modellen. Verwalte sie unter",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Comms → Bots"
+    },
+    "."
+  ],
+  "a98b9e398c3438cc": "Comms",
+  "4e62e15c4016d843": "Personen, Bots und Org-Verwaltung",
+  "f8cf4cb9d7890716": "Verwalte Personen, Rollen, Gruppen, Bots, Organisationseinstellungen und Compliance in Comms.",
+  "21ba7e7ab73bab4d": "Comms öffnen",
+  "96402a2df1a1cc12": "nostr relay url schlüssel organisation anmelden status google client id",
+  "33a55d98c5462724": "Comms: Personen, Bots und Org-Verwaltung",
+  "5a93a2584e728181": "personen rollen einladen anfragen benutzer gruppen bots genehmigen verzeichnis organisation einstellungen vertraulich modus vollzugriff thread freigaben compliance beauftragter legal hold ediscovery suche export aufbewahrung"
 }

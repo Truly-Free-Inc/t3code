@@ -325,6 +325,9 @@ describe("TeamRelay", () => {
       });
       yield* relay.admin({ _tag: "createHold", hold: { caseId: "C-1", custodians: ["p1"] } });
       yield* relay.admin({ _tag: "releaseHold", holdId: "h1" });
+      yield* relay.admin({ _tag: "approveBot", pubkey: "b".repeat(64) });
+      yield* relay.admin({ _tag: "disableBot", pubkey: "b".repeat(64) });
+      yield* relay.admin({ _tag: "enableBot", pubkey: "b".repeat(64) });
       expect(
         yield* Effect.flip(
           relay.admin({ _tag: "setRole", personId: "p1", orgRole: "super_admin" }),
@@ -357,6 +360,9 @@ describe("TeamRelay", () => {
         ["teamrelay.setretention", ["channel_kind", "dm", null]],
         ["teamrelay.compliance.createhold", [{ caseId: "C-1", custodians: ["p1"] }]],
         ["teamrelay.compliance.releasehold", ["h1"]],
+        ["teamrelay.approvebot", ["b".repeat(64)]],
+        ["teamrelay.disablebot", ["b".repeat(64)]],
+        ["teamrelay.enablebot", ["b".repeat(64)]],
         ["teamrelay.setrole", ["p1", "super_admin"]],
       ]);
     }).pipe(Effect.provide(layer));
@@ -383,6 +389,35 @@ describe("TeamRelay", () => {
       expect((yield* relay.people).map((p) => p.email)).toEqual(["a@x.test"]);
       body = [{ id: "p1" }];
       expect(yield* Effect.flip(relay.people)).toMatchObject({ reason: "failed" });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("lists the relay's bots, and refuses a list it can't understand", () => {
+    const seen: Seen[] = [];
+    const teamBot = {
+      pubkey: "c".repeat(64),
+      id: "b1",
+      name: "Helper",
+      kind: "team",
+      ownerId: "p1",
+      host: "d".repeat(64),
+      registeredAt: "2026-12-09T00:00:00.000Z",
+      approvedAt: null,
+      approvedBy: null,
+      disabledAt: null,
+      disabledBy: null,
+    };
+    let body: unknown = [teamBot];
+    const { layer } = layerFor(
+      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      fakeRelay(seen, () => ({ status: 200, body: { result: body } })),
+    );
+    return Effect.gen(function* () {
+      const relay = yield* TeamRelay.TeamRelay;
+      expect(yield* relay.bots).toEqual([teamBot]);
+      expect(seen.map((s) => [s.method, s.params])).toEqual([["teamrelay.listbots", []]]);
+      body = [{ pubkey: "c".repeat(64), name: "Helper" }];
+      expect(yield* Effect.flip(relay.bots)).toMatchObject({ reason: "failed" });
     }).pipe(Effect.provide(layer));
   });
 
