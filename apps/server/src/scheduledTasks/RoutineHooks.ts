@@ -111,10 +111,11 @@ export const layerSlot = Layer.effectContext(
       Context.add(
         RoutineHooksSlot,
         RoutineHooksSlot.of({
-          install: (next) =>
+          install: Effect.fn("RoutineHooksSlot.install")((next: RoutineHooksShape) =>
             Effect.sync(() => {
               installed = next;
-            }).pipe(Effect.withSpan("RoutineHooksSlot.install")),
+            }),
+          ),
         }),
       ),
     );
