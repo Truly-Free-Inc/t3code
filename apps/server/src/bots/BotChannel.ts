@@ -17,11 +17,11 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 export class BotChannelError extends Schema.TaggedError<BotChannelError>()("BotChannelError", {
   channel: Schema.String,
-  operation: Schema.Literals(["reply", "askApproval"]),
+  operation: Schema.Literals(["reply", "askApproval", "alertOwner"]),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return `Bot channel ${this.channel} failed to ${this.operation === "reply" ? "post a reply" : "ask for approval"}.`;
+    return `Bot channel ${this.channel} failed to ${{ reply: "post a reply", askApproval: "ask for approval", alertOwner: "alert the owner" }[this.operation]}.`;
   }
 }
 
@@ -48,6 +48,13 @@ export interface BotChannel {
   }) => Effect.Effect<void, BotChannelError>;
   /** Where the asker opens the bot's thread in T3 Code. */
   readonly linkToThread: (threadId: ThreadId) => string;
+  /** Tells a bot's owner about its routines: a spent budget, an unusually costly run, a pause. */
+  readonly alertOwner?: (alert: {
+    readonly botId: BotId;
+    readonly owner: string;
+    readonly kind: string;
+    readonly text: string;
+  }) => Effect.Effect<void, BotChannelError>;
   /** A bot was saved, turned on or off, or deleted; called after running turns stopped. */
   readonly botChanged?: (
     change:

@@ -759,6 +759,28 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
+  it.effect("keeps who turned a bot off, and clears it when it is turned back on", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const sql = yield* SqlClient.SqlClient;
+          const { bot } = yield* bots.upsert(botInput());
+          yield* bots.setEnabled({ id: bot.id, enabled: false });
+          const open = () => sql<{ by_kind: string; reason: string }>`
+            SELECT by_kind, reason FROM routine_pause
+            WHERE subject_kind = 'bot' AND subject_id = ${bot.id} AND cleared_at IS NULL
+          `;
+          assert.deepStrictEqual(yield* open(), [{ by_kind: "person", reason: "disabled" }]);
+          yield* bots.setEnabled({ id: bot.id, enabled: true });
+          assert.deepStrictEqual(yield* open(), []);
+        }),
+      );
+    }),
+  );
+
   it.effect("posts only each finished turn's final answer to the conversation's channel", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

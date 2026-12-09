@@ -87,6 +87,7 @@ import {
   dedupeError,
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
+import { RoutineHooks, type RoutinePauseInput, type RoutineRunFinished } from "./RoutineHooks.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -261,6 +262,12 @@ interface ScheduledTaskRow {
   readonly run_count: number;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
+  readonly bot_id: string | null;
+  readonly time_zone: string | null;
+  readonly expires_at: string | null;
+  readonly runs_remaining: number | null;
+  readonly model_override_json: string | null;
+  readonly cost_cap_usd: number | null;
 }
 
 interface WebhookDeliveryRow {
@@ -289,8 +296,10 @@ export class ScheduledTaskService extends Context.Service<
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
+    /** `pause` says who paused or resumed a bot's routine; omitted, it was the person. */
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
+      pause?: RoutinePauseInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly delete: (
       input: ScheduledTaskDeleteInput,
@@ -348,14 +357,32 @@ const UNSUCCESSFUL_RUN_ERRORS = {
 } as const;
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
+type RoutineFields = Pick<
+  ScheduledTask,
+  "botId" | "timeZone" | "expiresAt" | "runsRemaining" | "modelOverride" | "costCapUsd"
+>;
+
+const optionalField = <K extends string, V>(key: K, value: V | undefined) =>
+  (value === undefined ? {} : { [key]: value }) as { [P in K]?: V };
+
+/** Fixed times resolve in the task's own zone when it has one, else in `from`'s. */
+function inTaskZone(
+  task: Pick<ScheduledTask, "timeZone">,
+  from: DateTime.DateTime,
+): DateTime.DateTime {
+  if (task.timeZone === undefined) return from;
+  const zone = DateTime.zoneMakeNamed(task.timeZone);
+  return Option.isSome(zone) ? DateTime.setZone(from, zone.value) : from;
+}
+
 function nextRunAt(
-  task: Pick<ScheduledTask, "enabled" | "schedule">,
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "timeZone">,
   from: DateTime.DateTime,
 ): string | null {
   if (!task.enabled) return null;
   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
   try {
-    const next = nextScheduledRunAt(task.schedule, from);
+    const next = nextScheduledRunAt(task.schedule, inTaskZone(task, from));
     return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
   } catch {
     return null;
@@ -369,7 +396,7 @@ function nextRunAt(
  * otherwise hand out the slot that just fired again.
  */
 function nextRunAfterRun(
-  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt" | "timeZone">,
   now: DateTime.Zoned,
 ): string | null {
   const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
@@ -465,6 +492,14 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
+      ...(row.bot_id === null ? {} : { botId: row.bot_id }),
+      ...(row.time_zone === null ? {} : { timeZone: row.time_zone }),
+      ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
+      ...(row.runs_remaining === null ? {} : { runsRemaining: row.runs_remaining }),
+      ...(row.model_override_json === null
+        ? {}
+        : { modelOverride: yield* decodeModelSelectionJson(row.model_override_json) }),
+      ...(row.cost_cap_usd === null ? {} : { costCapUsd: row.cost_cap_usd }),
     });
   },
   (effect, row, _origin?) =>
@@ -526,6 +561,7 @@ export const layer = Layer.effect(
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
+    const routineHooks = yield* RoutineHooks;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -603,7 +639,13 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        bot_id,
+        time_zone,
+        expires_at,
+        runs_remaining,
+        model_override_json,
+        cost_cap_usd
       FROM scheduled_tasks
       -- Not updated_at: toggles, runs and edits rewrite it, and clients render
       -- this order as-is, so rows would move under the pointer.
@@ -645,7 +687,13 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        bot_id,
+        time_zone,
+        expires_at,
+        runs_remaining,
+        model_override_json,
+        cost_cap_usd
       FROM scheduled_tasks
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
@@ -695,6 +743,8 @@ export const layer = Layer.effect(
       keptSchedule: ScheduledTask["schedule"] | null,
       /** The thread this save unbinds; any other stored thread is kept. */
       unboundThreadId: ThreadId | null,
+      /** The save left the run count alone, so a run spending one meanwhile is kept. */
+      keptRunsRemaining: boolean,
       webhook: {
         readonly token: string | null;
         readonly secret: string | null;
@@ -725,7 +775,13 @@ export const layer = Layer.effect(
           last_run_error,
           run_count,
           webhook_token,
-          webhook_secret
+          webhook_secret,
+          bot_id,
+          time_zone,
+          expires_at,
+          runs_remaining,
+          model_override_json,
+          cost_cap_usd
         )
         SELECT
           ${task.id},
@@ -750,7 +806,13 @@ export const layer = Layer.effect(
           ${task.lastRunError},
           ${task.runCount},
           ${webhook.token},
-          ${webhook.secret}
+          ${webhook.secret},
+          ${task.botId ?? null},
+          ${task.timeZone ?? null},
+          ${task.expiresAt ?? null},
+          ${task.runsRemaining ?? null},
+          ${task.modelOverride === undefined ? null : JSON.stringify(task.modelOverride)},
+          ${task.costCapUsd ?? null}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -773,6 +835,16 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           updated_at = excluded.updated_at,
+          bot_id = excluded.bot_id,
+          time_zone = excluded.time_zone,
+          expires_at = excluded.expires_at,
+          model_override_json = excluded.model_override_json,
+          cost_cap_usd = excluded.cost_cap_usd,
+          -- Runs spend this count, so a save only replaces it when it names a new one.
+          runs_remaining = CASE
+            WHEN ${keptRunsRemaining ? 1 : 0} = 1 THEN scheduled_tasks.runs_remaining
+            ELSE excluded.runs_remaining
+          END,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
           next_run_at = CASE
@@ -863,6 +935,8 @@ export const layer = Layer.effect(
             last_run_error = ${input.error},
             pending_outcome_thread_id = ${input.pendingOutcome?.threadId ?? null},
             pending_outcome_message_id = ${input.pendingOutcome?.messageId ?? null},
+            runs_remaining = CASE WHEN ${input.status} = 'succeeded'
+              THEN runs_remaining - 1 ELSE runs_remaining END,
             run_count = run_count + 1
         WHERE task_id = ${input.id}
           AND last_run_status = 'running'
@@ -1030,7 +1104,18 @@ export const layer = Layer.effect(
             AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
           RETURNING task_id
         `;
+      const finishRoutine = (status: RoutineRunFinished["status"], error: string | null) =>
+        routineHooks
+          .runFinished({ messageId, threadId, runId: run.id, status, error })
+          .pipe(
+            Effect.flatMap(({ pause }) =>
+              pause === undefined
+                ? Effect.void
+                : setEnabled({ id: taskId, enabled: false }, pause).pipe(Effect.ignore),
+            ),
+          );
       if (run.status === "completed") {
+        yield* finishRoutine("completed", null);
         const cleared = yield* clearHeldWarning();
         const removed = yield* sql`
           DELETE FROM scheduled_tasks
@@ -1066,6 +1151,7 @@ export const layer = Layer.effect(
       }
       const error =
         latestRootProviderFailure(run, turnItems)?.message ?? UNSUCCESSFUL_RUN_ERRORS[run.status];
+      yield* finishRoutine(run.status, error);
       const updated = yield* sql`
         UPDATE scheduled_tasks
         SET last_run_status = 'failed', last_run_error = ${error}
@@ -1091,6 +1177,17 @@ export const layer = Layer.effect(
         Effect.forkIn(serviceScope),
         Effect.asVoid,
       );
+
+    // A one-off task that used its last run or expired deletes itself; its threads stay.
+    const removeSpent = Effect.fn("ScheduledTaskService.removeSpent")(function* (
+      task: ScheduledTask,
+      reason: "expired" | "runs_used",
+    ) {
+      yield* deleteRow(task.id);
+      yield* forgetWebhookTask(task.id);
+      yield* notifyChanged;
+      if (task.botId !== undefined) yield* routineHooks.removed({ task, reason });
+    });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
@@ -1182,6 +1279,44 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        const fireKey =
+          webhook === undefined
+            ? directRunFireKey(active.id, startedAt, trigger)
+            : `${active.id}:webhook:${webhook.deliveryId}`;
+        const commandId = CommandId.make(`scheduled-task:${fireKey}`);
+        const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
+
+        const expiresAt =
+          active.expiresAt === undefined ? Option.none() : DateTime.make(active.expiresAt);
+        if (
+          Option.isSome(expiresAt) &&
+          DateTime.toEpochMillis(expiresAt.value) <= DateTime.toEpochMillis(startedAt)
+        ) {
+          yield* removeSpent(active, "expired");
+          if (trigger === "scheduled")
+            return { task: active, threadId: null, dispatchFailed: false };
+          if (webhook !== undefined) {
+            return yield* new WebhookDeliverySkipped({ reason: "The task expired." });
+          }
+          return yield* taskError("The task expired.", { taskId: active.id });
+        }
+        const gate =
+          active.botId === undefined
+            ? ({ _tag: "run" } as const)
+            : yield* routineHooks.beforeRun({
+                task: active,
+                messageId,
+                boundThreadId: active.threadId === null ? null : ThreadId.make(active.threadId),
+              });
+        if (gate._tag === "skip") {
+          if (webhook !== undefined)
+            return yield* new WebhookDeliverySkipped({ reason: gate.reason });
+          if (trigger !== "scheduled") return yield* taskError(gate.reason, { taskId: active.id });
+          yield* rescheduleMissedRun(active, startedAt, "refused by its bot", gate.reason);
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
+        const launch = active.threadId === null ? gate.launch : undefined;
+
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1200,12 +1335,6 @@ export const layer = Layer.effect(
 
         yield* notifyChanged;
 
-        const fireKey =
-          webhook === undefined
-            ? directRunFireKey(active.id, startedAt, trigger)
-            : `${active.id}:webhook:${webhook.deliveryId}`;
-        const commandId = CommandId.make(`scheduled-task:${fireKey}`);
-        const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
 
@@ -1254,11 +1383,12 @@ export const layer = Layer.effect(
                   Effect.flatMap((workspaceStrategy) =>
                     threadLaunch.launch({
                       commandId,
+                      ...(launch === undefined ? {} : { threadId: launch.threadId }),
                       projectId: active.projectId,
                       title: active.title,
                       titleRenamed: true,
-                      modelSelection: active.modelSelection,
-                      runtimeMode: active.runtimeMode,
+                      modelSelection: launch?.modelSelection ?? active.modelSelection,
+                      runtimeMode: launch?.runtimeMode ?? active.runtimeMode,
                       interactionMode: active.interactionMode,
                       workspaceStrategy,
                       initialMessage: {
@@ -1359,8 +1489,20 @@ export const layer = Layer.effect(
             ),
           );
         if (written) yield* notifyChanged;
+        if (written && active.botId !== undefined) {
+          yield* routineHooks.runDispatched({
+            task: active,
+            messageId,
+            startedAt: startedAtIso,
+            threadId,
+            error: lastRunError,
+          });
+        }
         if (written && threadId !== null) {
           yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId);
+        }
+        if (written && runSucceeded && recorded.runsRemaining === 1) {
+          yield* removeSpent(recorded, "runs_used");
         }
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
@@ -1472,7 +1614,7 @@ export const layer = Layer.effect(
             Effect.suspend(() => {
               // A missed slot does not skip a later one the server is back in time for.
               const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
+                ? currentFixedTimeSlot(task.schedule, inTaskZone(task, now))
                 : dueAt;
               return slot === null
                 ? rescheduleMissedRun(
@@ -1505,7 +1647,9 @@ export const layer = Layer.effect(
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
               const task = decoded.success;
-              const slot = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
+              const slot = task.enabled
+                ? currentFixedTimeSlot(task.schedule, inTaskZone(task, now))
+                : null;
               const startedAt =
                 task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
               const scheduledNext =
@@ -1788,9 +1932,23 @@ export const layer = Layer.effect(
         input.projectId,
         input.workspaceStrategy,
       );
+      // Omitted keeps the stored value; null clears it.
+      const kept = <K extends keyof RoutineFields>(key: K): RoutineFields[K] | undefined =>
+        input[key] === undefined
+          ? existingTask?.[key]
+          : ((input[key] ?? undefined) as RoutineFields[K] | undefined);
+      const routine: RoutineFields = {
+        ...optionalField("botId", kept("botId")),
+        ...optionalField("timeZone", kept("timeZone")),
+        ...optionalField("expiresAt", kept("expiresAt")),
+        ...optionalField("runsRemaining", kept("runsRemaining")),
+        ...optionalField("modelOverride", kept("modelOverride")),
+        ...optionalField("costCapUsd", kept("costCapUsd")),
+      };
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
+        existingTask.timeZone === routine.timeZone &&
         isSameSchedule(existingTask.schedule, schedule);
       if (!scheduleUnchanged)
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
@@ -1813,17 +1971,19 @@ export const layer = Layer.effect(
         updatedAt: iso(now),
         nextRunAt: scheduleUnchanged
           ? existingTask.nextRunAt
-          : nextRunAt({ enabled: input.enabled, schedule }, now),
+          : nextRunAt({ enabled: input.enabled, schedule, ...routine }, now),
         lastRunAt: existingTask?.lastRunAt ?? null,
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
+        ...routine,
       };
       yield* saveTask(
         task,
         input.requireExisting === true,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
+        input.runsRemaining === undefined,
         webhook,
       );
       yield* notifyChanged;
@@ -1832,7 +1992,7 @@ export const layer = Layer.effect(
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
-    )(function* (input) {
+    )(function* (input, pause?: RoutinePauseInput) {
       const existing = yield* loadTask(input.id);
       if (existing.enabled === input.enabled) return { task: existing };
       if (
@@ -1855,7 +2015,7 @@ export const layer = Layer.effect(
         now,
         input.id,
       );
-      const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
+      const next = nextRunAt({ ...existing, enabled: input.enabled }, now);
       // RETURNING so a task deleted between the load and this UPDATE is a
       // visible not-found error, not a false success.
       const updated = yield* sql<{ task_id: string }>`
@@ -1874,9 +2034,15 @@ export const layer = Layer.effect(
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
       yield* notifyChanged;
-      return {
-        task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
-      };
+      const task = { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) };
+      if (task.botId !== undefined) {
+        yield* routineHooks.enabledChanged({
+          task,
+          enabled: input.enabled,
+          pause: pause ?? { by: "person", reason: input.enabled ? "resumed" : "paused" },
+        });
+      }
+      return { task };
     });
 
     const forgetWebhookTask = (id: ScheduledTaskId) =>

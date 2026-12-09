@@ -1,7 +1,7 @@
 import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { visibleCommsTabs } from "./comms.logic";
+import { routinePauseText, spendText, visibleCommsTabs } from "./comms.logic";
 
 const connected = (
   orgRole: TeamRelayOrgRole,
@@ -72,5 +72,24 @@ describe("visibleCommsTabs", () => {
         status: { ...connected("admin"), state: "unbound", identity: null },
       }),
     ).toEqual(["chat"]);
+  });
+});
+
+describe("routine pause and spend copy", () => {
+  it("names system pauses in words and keeps a person's or bot's own reason", () => {
+    expect(
+      routinePauseText({ by: "system", reason: "repeated_failures", at: "2026-07-01T00:00:00Z" }),
+    ).toBe("Paused by the system: failed three times in a row");
+    expect(
+      routinePauseText({ by: "bot", reason: "nothing to report", at: "2026-07-01T00:00:00Z" }),
+    ).toBe("Paused by the bot: nothing to report");
+    expect(routinePauseText({ by: "person", reason: "disabled", at: "2026-07-01T00:00:00Z" })).toBe(
+      "Turned off by a person",
+    );
+  });
+
+  it("shows spend against a budget, or alone when there is none", () => {
+    expect(spendText(1.2, 5)).toBe("$1.20 of $5.00 today");
+    expect(spendText(0.256, null)).toBe("$0.26 today");
   });
 });

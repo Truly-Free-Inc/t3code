@@ -4,6 +4,7 @@ import {
   ForwardCompatibleArray,
   IsoDateTime,
   ProjectId,
+  ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -176,6 +177,125 @@ export const BotWakeResult = Schema.Struct({
 });
 export type BotWakeResult = typeof BotWakeResult.Type;
 
+/** Who paused a routine or bot. */
+export const RoutinePauseBy = Schema.Literals(["person", "bot", "system"]);
+export type RoutinePauseBy = typeof RoutinePauseBy.Type;
+
+/** Every reason the system pauses on its own; a system pause always names one. */
+export const RoutineSystemPauseReason = Schema.Literals([
+  "budget",
+  "auth_failed",
+  "repeated_failures",
+  "loop_guard",
+  "owner_disabled",
+]);
+export type RoutineSystemPauseReason = typeof RoutineSystemPauseReason.Type;
+
+export const RoutinePauseRecord = Schema.Struct({
+  by: RoutinePauseBy,
+  /** A system reason, or a person's or bot's own words. */
+  reason: Schema.String.check(Schema.isMaxLength(500)),
+  detail: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
+  at: IsoDateTime,
+  /** A pause that lifts on its own, such as a spent daily budget. */
+  until: Schema.optionalKey(IsoDateTime),
+});
+export type RoutinePauseRecord = typeof RoutinePauseRecord.Type;
+
+export const RoutineHealth = Schema.Literals(["ok", "degraded", "failing", "auth_failed"]);
+export type RoutineHealth = typeof RoutineHealth.Type;
+
+export const RoutineRunStatus = Schema.Literals([
+  "running",
+  "completed",
+  "failed",
+  "stopped_cost_cap",
+  "skipped",
+]);
+export type RoutineRunStatus = typeof RoutineRunStatus.Type;
+
+/** One routine run, its estimated cost and who it ran for. Never holds message text. */
+export const RoutineRun = Schema.Struct({
+  taskId: ScheduledTaskId,
+  botId: BotId,
+  threadId: Schema.NullOr(ThreadId),
+  asker: Schema.String,
+  status: Schema.Union([RoutineRunStatus, Schema.String]),
+  startedAt: IsoDateTime,
+  finishedAt: Schema.NullOr(IsoDateTime),
+  /** Estimated from the provider's reported tokens; `costPriced` is false when no rate was known. */
+  costUsd: Schema.Number,
+  costPriced: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+export type RoutineRun = typeof RoutineRun.Type;
+
+const UsdAmount = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Limits on a bot's routines. Null budgets mean no limit. */
+export const BotRoutineLimits = Schema.Struct({
+  dailyBudgetUsd: Schema.NullOr(UsdAmount),
+  /** The cap for a run whose routine sets none. */
+  runCostCapUsd: Schema.NullOr(UsdAmount),
+  /** Set by an Admin; null uses the server default. */
+  routineCapOverride: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type BotRoutineLimits = typeof BotRoutineLimits.Type;
+
+export const BotRoutineAlert = Schema.Struct({
+  id: Schema.Int,
+  at: IsoDateTime,
+  taskId: Schema.NullOr(ScheduledTaskId),
+  kind: Schema.String,
+  message: Schema.String,
+});
+export type BotRoutineAlert = typeof BotRoutineAlert.Type;
+
+export const BotRoutineSummary = Schema.Struct({
+  taskId: ScheduledTaskId,
+  title: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  health: RoutineHealth,
+  pause: Schema.NullOr(RoutinePauseRecord),
+  spentTodayUsd: Schema.Number,
+  lastRun: Schema.NullOr(RoutineRun),
+});
+export type BotRoutineSummary = typeof BotRoutineSummary.Type;
+
+export const BotRoutinesOverview = Schema.Struct({
+  botId: BotId,
+  limits: BotRoutineLimits,
+  /** The cap in force: the Admin override, else the default. */
+  routineCap: Schema.Int,
+  health: RoutineHealth,
+  pause: Schema.NullOr(RoutinePauseRecord),
+  spentTodayUsd: Schema.Number,
+  ownerDailyBudgetUsd: Schema.NullOr(UsdAmount),
+  ownerSpentTodayUsd: Schema.Number,
+  routines: ForwardCompatibleArray(BotRoutineSummary),
+  alerts: ForwardCompatibleArray(BotRoutineAlert),
+});
+export type BotRoutinesOverview = typeof BotRoutinesOverview.Type;
+
+export const BotRoutinesOverviewInput = Schema.Struct({ botId: BotId });
+export type BotRoutinesOverviewInput = typeof BotRoutinesOverviewInput.Type;
+
+export const BotSetRoutineLimitsInput = Schema.Struct({
+  botId: BotId,
+  dailyBudgetUsd: Schema.NullOr(UsdAmount),
+  runCostCapUsd: Schema.NullOr(UsdAmount),
+  /** The owner's budget across all their bots. Omitted keeps it. */
+  ownerDailyBudgetUsd: Schema.optionalKey(Schema.NullOr(UsdAmount)),
+});
+export type BotSetRoutineLimitsInput = typeof BotSetRoutineLimitsInput.Type;
+
+/** An Admin's override of how many routines a bot may own; null returns it to the default. */
+export const BotSetRoutineCapInput = Schema.Struct({
+  botId: BotId,
+  routineCapOverride: BotRoutineLimits.fields.routineCapOverride,
+});
+export type BotSetRoutineCapInput = typeof BotSetRoutineCapInput.Type;
+
 export const BotErrorReason = Schema.Literals([
   "disabled-in-settings",
   "not-found",
@@ -183,6 +303,8 @@ export const BotErrorReason = Schema.Literals([
   "provider-cannot-enforce-tool-policy",
   "invalid",
   "failed",
+  "routine-cap-reached",
+  "not-allowed",
 ]);
 export type BotErrorReason = typeof BotErrorReason.Type;
 

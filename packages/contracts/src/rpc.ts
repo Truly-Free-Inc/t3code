@@ -518,7 +518,11 @@ import {
   BotListResult,
   BotMessageInput,
   BotMutationResult,
+  BotRoutinesOverview,
+  BotRoutinesOverviewInput,
   BotSetEnabledInput,
+  BotSetRoutineCapInput,
+  BotSetRoutineLimitsInput,
   BotUpsertInput,
   BotWakeResult,
 } from "./bots.ts";
@@ -741,6 +745,9 @@ export const WS_METHODS = {
   botsMessage: "bots.message",
   botsPlanRoutineImport: "bots.planRoutineImport",
   botsApplyRoutineImport: "bots.applyRoutineImport",
+  botsRoutinesOverview: "bots.routinesOverview",
+  botsSetRoutineLimits: "bots.setRoutineLimits",
+  botsSetRoutineCap: "bots.setRoutineCap",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2816,6 +2823,25 @@ const WsBotsApplyRoutineImportRpc = Rpc.make(WS_METHODS.botsApplyRoutineImport, 
   error: Schema.Union([RoutineImportError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsRoutinesOverviewRpc = Rpc.make(WS_METHODS.botsRoutinesOverview, {
+  payload: BotRoutinesOverviewInput,
+  success: BotRoutinesOverview,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsSetRoutineLimitsRpc = Rpc.make(WS_METHODS.botsSetRoutineLimits, {
+  payload: BotSetRoutineLimitsInput,
+  success: BotRoutinesOverview,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+/** Admins only: how many routines a bot may own. */
+const WsBotsSetRoutineCapRpc = Rpc.make(WS_METHODS.botsSetRoutineCap, {
+  payload: BotSetRoutineCapInput,
+  success: BotRoutinesOverview,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3032,6 +3058,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsMessageRpc,
   WsBotsPlanRoutineImportRpc,
   WsBotsApplyRoutineImportRpc,
+  WsBotsRoutinesOverviewRpc,
+  WsBotsSetRoutineLimitsRpc,
+  WsBotsSetRoutineCapRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,

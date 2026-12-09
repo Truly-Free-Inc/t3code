@@ -13,6 +13,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -27,6 +28,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import * as ScheduledTaskService from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 
@@ -35,7 +37,8 @@ const runId = RunId.make("run-1");
 
 it.live("a finished bot turn reaches the Team Relay channel through the server's wiring", () =>
   Effect.gen(function* () {
-    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    // Every subscriber sees every event, as from the orchestrator; replay covers late subscribers.
+    const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>({ replay: 16 });
     const replies = yield* Queue.unbounded<Parameters<BotChannel.BotChannel["reply"]>[0]>();
     // The relay connection is the leaf: the channel the adapter registers is what's under test.
     const relayBots = Layer.mock(TeamRelayBots.TeamRelayBots)({
@@ -53,7 +56,10 @@ it.live("a finished bot turn reaches the Team Relay channel through the server's
       Layer.provideMerge(BotRuntime.layerBots),
       Layer.provideMerge(
         Layer.mergeAll(
-          Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.fromQueue(events) }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.fromPubSub(events),
+          }),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
           ModelManifest.layerTest,
@@ -168,7 +174,7 @@ it.live("a finished bot turn reaches the Team Relay channel through the server's
           contextHandoffId: null,
         },
       } as never);
-      yield* Queue.offer(events, {
+      yield* PubSub.publish(events, {
         type: "run.updated",
         threadId,
         payload: { id: runId, threadId, status: "completed" },

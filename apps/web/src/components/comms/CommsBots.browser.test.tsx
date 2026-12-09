@@ -70,6 +70,7 @@ vi.mock("~/state/use-atom-command", () => ({
 // "My bots" is BotsSettings' own section, covered by its own test.
 vi.mock("../settings/BotsSettings", () => ({ BotsSection: () => null }));
 vi.mock("./CommsRoutineImport", () => ({ RoutineImportSection: () => null }));
+vi.mock("./CommsBotRoutines", () => ({ BotRoutinesSection: () => null }));
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: (() => state.navigate) as never,
