@@ -37,7 +37,9 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useTeamRelayChatEnvironmentId } from "./teamRelayAvailability";
 import {
   displayName,
+  dmTitle,
   mergeConversation,
+  otherPeople,
   parseConversationKey,
   pendingRequests,
   readFileAsBase64,
@@ -173,14 +175,9 @@ function ConversationList({
   const pings = live.data?.pings ?? {};
   const unread = (key: string, lastActivityAt: number) =>
     key !== selectedKey && (pings[key] ?? 0) > lastActivityAt;
-  const others = overview.people.filter((person) => person.pubkey !== overview.me);
+  const others = otherPeople(overview);
   const nameOf = (channel: TeamRelayChatChannel) =>
-    channel.kind === "dm"
-      ? channel.members
-          .filter((member) => member !== overview.me)
-          .map((member) => displayName(member, overview.people))
-          .join(", ") || channel.name
-      : channel.name;
+    channel.kind === "dm" ? dmTitle(channel, overview) || channel.name : channel.name;
   const sections = [
     { title: gt`Channels`, kinds: ["public", "private"] },
     { title: gt`Direct messages`, kinds: ["dm"] },
@@ -403,10 +400,7 @@ function ConversationPane({
   const title = confidential
     ? displayName(conversation.peer, overview.people)
     : channel?.kind === "dm"
-      ? channel.members
-          .filter((member) => member !== overview.me)
-          .map((member) => displayName(member, overview.people))
-          .join(", ")
+      ? dmTitle(channel, overview)
       : (channel?.name ?? conversation.groupId);
 
   const loadOlder = async () => {

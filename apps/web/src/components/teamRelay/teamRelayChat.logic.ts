@@ -1,7 +1,9 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import type {
+  TeamRelayChatChannel,
   TeamRelayChatHistory,
   TeamRelayChatMessage,
+  TeamRelayChatOverview,
   TeamRelayChatPerson,
   TeamRelayConversation,
   TeamRelayThreadActivityEntry,
@@ -65,6 +67,23 @@ export function pendingRequests(items: ReadonlyArray<TeamRelayTimelineItem>) {
 
 export function displayName(pubkey: string, people: ReadonlyArray<TeamRelayChatPerson>) {
   return people.find((person) => person.pubkey === pubkey)?.displayName ?? pubkey.slice(0, 8);
+}
+
+/** People to start a conversation with: one entry each, never this person's own keys. */
+export function otherPeople(overview: Pick<TeamRelayChatOverview, "me" | "people">) {
+  return overview.people.filter(
+    (person) => person.pubkey !== overview.me && person.sameAs === undefined,
+  );
+}
+
+export function dmTitle(
+  channel: Pick<TeamRelayChatChannel, "members">,
+  overview: Pick<TeamRelayChatOverview, "me" | "people">,
+) {
+  return channel.members
+    .filter((member) => member !== overview.me)
+    .map((member) => displayName(member, overview.people))
+    .join(", ");
 }
 
 export async function readFileAsBase64(file: Blob): Promise<string> {

@@ -46,6 +46,10 @@ const HOST_KEY = new Uint8Array(32).fill(5);
 const ALICE = publicKeyOf(ALICE_KEY);
 const BOB = publicKeyOf(BOB_KEY);
 const HOST = publicKeyOf(HOST_KEY);
+const ALICE_LAPTOP_KEY = new Uint8Array(32).fill(3);
+const BOB_LAPTOP_KEY = new Uint8Array(32).fill(4);
+const ALICE_LAPTOP = publicKeyOf(ALICE_LAPTOP_KEY);
+const BOB_LAPTOP = publicKeyOf(BOB_LAPTOP_KEY);
 
 type Level = "view" | "comment" | "suggest" | "prompt" | "full";
 
@@ -77,10 +81,20 @@ interface Conn {
  */
 const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly checkLevels: boolean;
+  /** Alice and Bob each have a second key, a laptop. */
+  readonly laptops?: boolean;
 }) {
+  const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
+  const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
   const people = new Map<string, Person>([
-    [ALICE, { id: "p-alice", name: "Alice", confidential: false }],
-    [BOB, { id: "p-bob", name: "Bob", confidential: false }],
+    [ALICE, alice],
+    [BOB, bob],
+    ...(options.laptops
+      ? ([
+          [ALICE_LAPTOP, alice],
+          [BOB_LAPTOP, bob],
+        ] as const)
+      : []),
   ]);
   const hosts = new Map<string, string>();
   const channels = new Map<string, Channel>();
@@ -161,6 +175,10 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
           tags: [
             ["d", groupId],
             ...[...channel.members].flatMap((id) => keysOf(id).map((k) => ["p", k])),
+            ...[...channel.members]
+              .map(keysOf)
+              .filter((keys) => keys.length > 1)
+              .map((keys) => ["keys", ...keys]),
             ["h", groupId],
           ],
         }),
@@ -472,16 +490,16 @@ const makeLayer = (
   );
 };
 
-/** Bob's own client, straight on the relay. */
-const bobConnection = (fake: FakeRelay) =>
+/** Bob's own client (or another key's), straight on the relay. */
+const bobConnection = (fake: FakeRelay, secretKey: Uint8Array = BOB_KEY) =>
   Effect.gen(function* () {
     const sockets = yield* TeamRelaySocket.TeamRelaySocket;
     const wire = yield* sockets.open(RELAY_URL);
-    return yield* openRelayConnection(wire, RELAY_URL, BOB_KEY);
+    return yield* openRelayConnection(wire, RELAY_URL, secretKey);
   }).pipe(Effect.provide(fake.socket));
 
 const withRelay = <A, E>(
-  options: { readonly checkLevels: boolean },
+  options: { readonly checkLevels: boolean; readonly laptops?: boolean },
   body: (
     fake: FakeRelay,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof makeLayer>> | Scope.Scope>,
@@ -577,6 +595,42 @@ describe("TeamRelayChat", () => {
         yield* chat.act({ _tag: "delete", groupId: groupId!, eventId: posted.eventId! });
         expect(yield* Queue.take(live)).toMatchObject({ _tag: "deleted", ids: [posted.eventId] });
         expect((yield* chat.history({ conversation })).messages).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("treats a person's several keys as one person in DMs and the people list", () => {
+    return withRelay({ checkLevels: true, laptops: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        for (const [key, name] of [
+          [ALICE_LAPTOP_KEY, "Alice"],
+          [BOB_KEY, "Bob"],
+          [BOB_LAPTOP_KEY, "Bob"],
+        ] as const) {
+          const connection = yield* bobConnection(fake, key);
+          yield* connection.publish(
+            signEvent(key, {
+              kind: KIND.profile,
+              created_at: NOW,
+              tags: [],
+              content: JSON.stringify({ name }),
+            }),
+          );
+        }
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [BOB] });
+        expect((yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId).toBe(groupId);
+        expect((yield* chat.act({ _tag: "startDm", people: [BOB_LAPTOP] })).groupId).toBe(groupId);
+        const overview = yield* chat.overview;
+        expect(overview.channels.filter((c) => c.kind === "dm")).toHaveLength(1);
+        expect(overview.channels.find((c) => c.groupId === groupId)?.members).toEqual([ALICE, BOB]);
+        expect(overview.people).toEqual(
+          expect.arrayContaining([
+            { pubkey: ALICE_LAPTOP, displayName: "Alice", sameAs: ALICE },
+            { pubkey: BOB, displayName: "Bob" },
+            { pubkey: BOB_LAPTOP, displayName: "Bob", sameAs: BOB },
+          ]),
+        );
       }),
     );
   });
