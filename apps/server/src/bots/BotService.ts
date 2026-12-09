@@ -3,6 +3,7 @@ import {
   Bot,
   BotAsker,
   BotError,
+  BotGatewaySettings,
   BotId,
   CommandId,
   MessageId,
@@ -42,6 +43,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotChannel from "./BotChannel.ts";
+import * as BotGateway from "./BotGateway.ts";
 import * as BotThreads from "./BotThreads.ts";
 
 /** No answer from the asker in this long is No. */
@@ -55,6 +57,15 @@ const AUDITED_TOOL_ITEMS = new Set([
   "web_search",
   "dynamic_tool",
 ]);
+
+/** Codes an MCP gateway gives a tool it refuses a bot; the audit names the code. */
+const GATEWAY_REFUSAL_CODES = ["BOT_HARD_NO", "BOT_TOOL_NOT_ALLOWED"] as const;
+
+const gatewayRefusal = (output: unknown) => {
+  if (output === undefined || output === null) return undefined;
+  const text = typeof output === "string" ? output : JSON.stringify(output);
+  return GATEWAY_REFUSAL_CODES.find((code) => text.includes(code));
+};
 
 export interface BotWakeInput {
   readonly botId: BotId;
@@ -105,12 +116,15 @@ interface BotRow {
   readonly enabled: number;
   readonly created_at: string;
   readonly updated_at: string;
+  readonly gateway_json: string | null;
 }
 
 const decodeBot = Schema.decodeUnknownEffect(Bot);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
+const encodeGateway = Schema.encodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
+const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
 
 const fail = (reason: BotErrorReason, message: string, botId?: BotId, cause?: unknown) =>
   new BotError({
@@ -141,6 +155,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const random = yield* SecureRandom.SecureRandom;
+  const gateways = yield* BotGateway.BotGateway;
   const scheduledTimeouts = yield* Ref.make(new Set<string>());
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -203,6 +218,14 @@ const make = Effect.gen(function* () {
       projectId: row.project_id,
       workspaceStrategy: yield* decodeJson(row.workspace_strategy_json),
       toolPolicy: yield* decodeJson(row.tool_policy_json),
+      ...(row.gateway_json === null
+        ? {}
+        : {
+            gateway: {
+              ...(yield* decodeGateway(row.gateway_json)),
+              clientSecretSet: yield* gateways.hasClientSecret(BotId.make(row.bot_id)),
+            },
+          }),
       wake: yield* decodeJson(row.wake_json),
       enabled: row.enabled === 1,
       createdAt: row.created_at,
@@ -252,6 +275,25 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** A person's own server of the same name would otherwise answer with their credentials. */
+  const requireFreeGatewayName = Effect.fnUntraced(function* (
+    botId: BotId,
+    name: string,
+    projectId: Bot["projectId"],
+  ) {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError(failed("Could not read settings.", botId)),
+    );
+    const projectServers = current.projectSettingsOverrides[projectId]?.mcpServers ?? {};
+    if (Object.hasOwn(current.mcpServers, name) || Object.hasOwn(projectServers, name)) {
+      return yield* fail(
+        "invalid",
+        `An MCP server named "${name}" already exists in settings. Give the gateway another name.`,
+        botId,
+      );
+    }
+  });
+
   const list: BotService["Service"]["list"] = Effect.fn("BotService.list")(function* () {
     yield* requireEnabledInSettings;
     const rows = yield* sql<BotRow>`SELECT * FROM bot ORDER BY name, bot_id`.pipe(
@@ -276,9 +318,33 @@ const make = Effect.gen(function* () {
     const toolPolicyJson = yield* encodeJson(input.toolPolicy).pipe(
       Effect.mapError((cause) => fail("invalid", "The tool policy is not valid.", id, cause)),
     );
+    const { clientSecret, ...gatewaySettings } = input.gateway ?? {};
+    const gateway: BotGatewaySettings | undefined =
+      input.gateway === undefined
+        ? existing?.gateway === undefined
+          ? undefined
+          : (({ clientSecretSet: _set, ...stored }) => stored)(existing.gateway)
+        : input.gateway === null
+          ? undefined
+          : (gatewaySettings as BotGatewaySettings);
+    if (gateway !== undefined) yield* requireFreeGatewayName(id, gateway.name, input.projectId);
+    const gatewayJson =
+      gateway === undefined
+        ? null
+        : yield* encodeGateway(gateway).pipe(
+            Effect.mapError((cause) => fail("invalid", "The gateway is not valid.", id, cause)),
+          );
+    const existingGatewayJson =
+      existing?.gateway === undefined
+        ? null
+        : yield* encodeGateway(
+            (({ clientSecretSet: _set, ...stored }) => stored)(existing.gateway),
+          ).pipe(Effect.orDie);
     const rulesChanged =
       existing !== undefined &&
       (existing.instructions !== input.instructions ||
+        existingGatewayJson !== gatewayJson ||
+        (clientSecret !== undefined && clientSecret !== "") ||
         (yield* encodeJson(existing.toolPolicy).pipe(Effect.orDie)) !== toolPolicyJson);
     const rulesRev = existing === undefined ? 1 : existing.rulesRev + (rulesChanged ? 1 : 0);
     const bot = yield* decodeBot({
@@ -303,22 +369,34 @@ const make = Effect.gen(function* () {
       encodeJson(bot.workspaceStrategy),
       encodeJson(bot.wake),
     ]).pipe(Effect.mapError((cause) => fail("invalid", "The bot is not valid.", id, cause)));
+    if (clientSecret !== undefined && clientSecret !== "" && gateway !== undefined) {
+      yield* gateways
+        .saveClientSecret(id, clientSecret)
+        .pipe(Effect.mapError(failed("Could not store the gateway's client secret.", id)));
+    }
+    if (gateway === undefined && existing?.gateway !== undefined) {
+      yield* gateways
+        .removeClientSecret(id)
+        .pipe(Effect.mapError(failed("Could not remove the gateway's client secret.", id)));
+    }
+    if (rulesChanged || !bot.enabled) yield* gateways.forget(id);
     yield* sql`
       INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
         runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
-        created_at, updated_at)
+        created_at, updated_at, gateway_json)
       VALUES (${bot.id}, ${bot.name}, ${bot.kind}, ${bot.owner}, ${bot.instructions},
         ${bot.rulesRev}, ${modelSelectionJson}, ${bot.runtimeMode},
         ${bot.projectId}, ${workspaceStrategyJson}, ${toolPolicyJson}, ${wakeJson},
         ${bot.enabled ? 1 : 0},
-        ${bot.createdAt}, ${bot.updatedAt})
+        ${bot.createdAt}, ${bot.updatedAt}, ${gatewayJson})
       ON CONFLICT (bot_id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
         instructions = excluded.instructions, rules_rev = excluded.rules_rev,
         model_selection_json = excluded.model_selection_json,
         runtime_mode = excluded.runtime_mode, project_id = excluded.project_id,
         workspace_strategy_json = excluded.workspace_strategy_json,
         tool_policy_json = excluded.tool_policy_json, wake_json = excluded.wake_json,
-        enabled = excluded.enabled, updated_at = excluded.updated_at
+        enabled = excluded.enabled, updated_at = excluded.updated_at,
+        gateway_json = excluded.gateway_json
     `.pipe(Effect.mapError(failed("Could not save the bot.", id)));
     yield* audit({
       botId: id,
@@ -329,8 +407,9 @@ const make = Effect.gen(function* () {
     if (existing?.enabled === true && !bot.enabled) {
       yield* stopRunningTurns(id).pipe(Effect.mapError(failed("Could not stop the bot.", id)));
     }
-    yield* tellChannels({ _tag: "saved", bot });
-    return { bot };
+    const saved = yield* getBot(id);
+    yield* tellChannels({ _tag: "saved", bot: saved });
+    return { bot: saved };
   });
 
   const setEnabled: BotService["Service"]["setEnabled"] = Effect.fn("BotService.setEnabled")(
@@ -349,6 +428,7 @@ const make = Effect.gen(function* () {
         outcome: "ok",
       }).pipe(Effect.mapError(failed("Could not record the change.", input.id)));
       if (!input.enabled) {
+        yield* gateways.forget(input.id);
         yield* stopRunningTurns(input.id).pipe(
           Effect.mapError(failed("Could not stop the bot.", input.id)),
         );
@@ -369,6 +449,10 @@ const make = Effect.gen(function* () {
     yield* sql`DELETE FROM bot WHERE bot_id = ${input.id}`.pipe(
       Effect.mapError(failed("Could not delete the bot.", input.id)),
     );
+    yield* gateways.forget(input.id);
+    yield* gateways
+      .removeClientSecret(input.id)
+      .pipe(Effect.mapError(failed("Could not remove the gateway's client secret.", input.id)));
     yield* audit({ botId: input.id, kind: "admin", subject: "delete", outcome: "ok" }).pipe(
       Effect.mapError(failed("Could not record the change.", input.id)),
     );
@@ -693,7 +777,13 @@ const make = Effect.gen(function* () {
           kind: "tool",
           subject:
             item.type === "dynamic_tool" ? `dynamic_tool:${item.toolName ?? "unknown"}` : item.type,
-          outcome: item.status,
+          outcome:
+            item.status === "failed" && item.type === "dynamic_tool"
+              ? (() => {
+                  const code = gatewayRefusal(item.output);
+                  return code === undefined ? item.status : `refused:${code}`;
+                })()
+              : item.status,
           ref: item.id,
         });
       }

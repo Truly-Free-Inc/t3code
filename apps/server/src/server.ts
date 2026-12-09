@@ -11,6 +11,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as BotChannel from "./bots/BotChannel.ts";
+import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -781,6 +782,7 @@ const layerBotService = BotService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerBotThreads,
+      BotGateway.layerLive,
       ProjectionStoreV2.layer,
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
     ),

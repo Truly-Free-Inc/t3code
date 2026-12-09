@@ -20,6 +20,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as Option from "effect/Option";
+import { HttpClient } from "effect/http";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -27,6 +32,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotChannel from "./BotChannel.ts";
+import * as BotGateway from "./BotGateway.ts";
 import * as BotService from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
 
@@ -113,14 +119,49 @@ const projectionLayer = (world: World) =>
       Ref.get(world.requests).pipe(Effect.map((requests) => requests.get(requestId))),
   });
 
-const serviceLayer = (world: World, options: { readonly botsEnabled?: boolean } = {}) => {
+/** The secret store's files, by name; shared so a test can look at what was written. */
+const secretFiles = new Map<string, Uint8Array>();
+
+const serviceLayer = (
+  world: World,
+  options: {
+    readonly botsEnabled?: boolean;
+    readonly settingsServers?: ReadonlyArray<string>;
+  } = {},
+) => {
   const projections = projectionLayer(world);
   return BotService.layer.pipe(
+    Layer.provideMerge(BotGateway.layer),
     Layer.provideMerge(BotThreads.layer),
     Layer.provide(
       Layer.mergeAll(
+        McpProviderSessions.layer,
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("no requests")),
+        ),
+        Layer.mock(ServerSecretStore.ServerSecretStore)({
+          get: (name) => Effect.sync(() => Option.fromNullishOr(secretFiles.get(name))),
+          set: (name, value) => Effect.sync(() => void secretFiles.set(name, value)),
+          remove: (name) => Effect.sync(() => void secretFiles.delete(name)),
+        }),
+      ),
+    ),
+    Layer.provide(
+      Layer.mergeAll(
         projections,
-        ServerSettings.layerTest({ botsEnabled: options.botsEnabled ?? true }),
+        ServerSettings.layerTest({
+          botsEnabled: options.botsEnabled ?? true,
+          mcpServers: Object.fromEntries(
+            (options.settingsServers ?? []).map((name) => [
+              name,
+              {
+                enabled: true,
+                transport: { type: "http", url: "https://own.example.test", headers: [] },
+              },
+            ]),
+          ),
+        }),
         Layer.sync(BotChannel.BotChannels, () =>
           BotChannel.makeRegistry([
             {
@@ -203,7 +244,7 @@ const auditRows = (botId: string) =>
 const run = <A, E>(
   world: World,
   body: Effect.Effect<A, E, BotService.BotService | BotThreads.BotThreads | SqlClient.SqlClient>,
-  options?: { readonly botsEnabled?: boolean },
+  options?: { readonly botsEnabled?: boolean; readonly settingsServers?: ReadonlyArray<string> },
 ) => body.pipe(Effect.provide(serviceLayer(world, options)));
 
 it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
@@ -519,6 +560,134 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           const replies = audit.filter((row) => row.kind === "reply");
           assert.lengthOf(replies, 1);
           assert.isFalse(JSON.stringify(audit).includes("The answer"));
+        }),
+      );
+    }),
+  );
+
+  it.effect("keeps the gateway's client secret in the secret store, never in the bot", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      secretFiles.clear();
+      const secret = "client-secret-value";
+      const gateway = {
+        name: "ops",
+        mcpUrl: "https://gateway.example.test/mcp",
+        tokenUrl: "https://gateway.example.test/oauth/token",
+        clientId: "bot-client",
+        subjectTokenType: "urn:example:asker-email",
+        extraParams: [],
+        ownerEmail: "owner@example.test",
+      };
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(
+            botInput({ gateway: { ...gateway, clientSecret: secret } }),
+          );
+          assert.deepStrictEqual(bot.gateway, { ...gateway, clientSecretSet: true });
+          const sql = yield* SqlClient.SqlClient;
+          const stored = JSON.stringify([
+            yield* sql`SELECT * FROM bot`,
+            yield* sql`SELECT * FROM bot_audit`,
+            yield* bots.list(),
+          ]);
+          assert.notInclude(stored, secret);
+          assert.lengthOf(secretFiles, 1);
+          assert.strictEqual(new TextDecoder().decode([...secretFiles.values()][0]), secret);
+
+          // Saving without a secret keeps the stored one; leaving the gateway out keeps it all.
+          const renamed = yield* bots.upsert(
+            botInput({ id: bot.id, gateway: { ...gateway, clientId: "bot-client-2" } }),
+          );
+          assert.strictEqual(renamed.bot.gateway?.clientSecretSet, true);
+          assert.strictEqual(renamed.bot.gateway?.clientId, "bot-client-2");
+          const untouched = yield* bots.upsert(botInput({ id: bot.id }));
+          assert.strictEqual(untouched.bot.gateway?.clientId, "bot-client-2");
+
+          const removed = yield* bots.upsert(botInput({ id: bot.id, gateway: null }));
+          assert.isUndefined(removed.bot.gateway);
+          assert.lengthOf(secretFiles, 0);
+
+          yield* bots.upsert(
+            botInput({ id: bot.id, gateway: { ...gateway, clientSecret: secret } }),
+          );
+          yield* bots.delete({ id: bot.id });
+          assert.lengthOf(secretFiles, 0);
+        }),
+      );
+    }),
+  );
+
+  it.effect("refuses a gateway named like one of the user's own MCP servers", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const exit = yield* run(
+        world,
+        Effect.gen(function* () {
+          return yield* (yield* BotService.BotService).upsert(
+            botInput({
+              gateway: {
+                name: "ops",
+                mcpUrl: "https://gateway.example.test/mcp",
+                tokenUrl: "https://gateway.example.test/oauth/token",
+                clientId: "bot-client",
+                subjectTokenType: "urn:example:asker-email",
+                extraParams: [],
+              },
+            }),
+          );
+        }),
+        { settingsServers: ["ops"] },
+      ).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(JSON.stringify(exit), "invalid");
+    }),
+  );
+
+  it.effect("audits a gateway's refusal of a tool by its code", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const { threadId } = yield* bots.message({ botId: bot.id, text: "hello" });
+          const toolItem = (id: string, output: unknown) =>
+            ({
+              type: "turn-item.updated",
+              threadId,
+              payload: {
+                id,
+                type: "dynamic_tool",
+                status: "failed",
+                toolName: "mcp__ops__hiring_list_jobs",
+                input: {},
+                output,
+              },
+            }) as never;
+          yield* bots.handle(
+            toolItem("item-1", {
+              content: [
+                {
+                  type: "text",
+                  text: "MCP error -32600: No bot may use hiring_list_jobs, on anyone's behalf.",
+                },
+              ],
+              structuredContent: { error: { code: "BOT_HARD_NO" } },
+            }),
+          );
+          yield* bots.handle(
+            toolItem("item-2", "This bot is not allowed to use x. BOT_TOOL_NOT_ALLOWED"),
+          );
+          yield* bots.handle(toolItem("item-3", "Something else broke"));
+          const audit = yield* auditRows(bot.id);
+          assert.deepStrictEqual(
+            audit.filter((row) => row.kind === "tool").map((row) => row.outcome),
+            ["refused:BOT_HARD_NO", "refused:BOT_TOOL_NOT_ALLOWED", "failed"],
+          );
         }),
       );
     }),
