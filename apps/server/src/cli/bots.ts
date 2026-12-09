@@ -2,6 +2,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import {
@@ -9,6 +10,8 @@ import {
   summarizeRoutineImportPlan,
 } from "../bots/routineImport/routineImportPlan.ts";
 import { expandHomePath } from "../os-jank.ts";
+
+const encodePrettyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }));
 
 const importPlanCommand = Command.make("import-plan", {
   inventory: Flag.String("inventory").pipe(
@@ -38,7 +41,7 @@ const importPlanCommand = Command.make("import-plan", {
         { ...(inventoryCsv === undefined ? {} : { inventoryCsv }), selfExports: exports },
         { mappings: [], knownBotIds: new Set(), existingTaskIds: new Set() },
       );
-      yield* Console.log(JSON.stringify(json ? plan : summarizeRoutineImportPlan(plan), null, 2));
+      yield* Console.log(yield* encodePrettyJson(json ? plan : summarizeRoutineImportPlan(plan)));
     }),
   ),
 );
