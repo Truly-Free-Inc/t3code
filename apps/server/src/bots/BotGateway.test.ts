@@ -1,0 +1,493 @@
+import { assert, it } from "@effect/vitest";
+import {
+  type BotGateway as BotGatewayConfig,
+  type EnvironmentId,
+  MessageId,
+  type ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as BotGateway from "./BotGateway.ts";
+import * as BotThreads from "./BotThreads.ts";
+
+const SECRET = "s3cret-client-value";
+const botId = "bot:gw-1";
+const threadId = ThreadId.make("thread:bot:gw-1");
+const otherThreadId = ThreadId.make("thread:plain");
+const ownerMessage = MessageId.make("message-typed-in-thread");
+const patMessage = MessageId.make("bot-wake:pat");
+const samMessage = MessageId.make("bot-wake:sam");
+const nobodyMessage = MessageId.make("bot-wake:no-email");
+
+const gatewayConfig = (overrides: Partial<BotGatewayConfig> = {}): BotGatewayConfig => ({
+  name: "ops",
+  mcpUrl: "https://gateway.example.test/mcp",
+  tokenUrl: "https://gateway.example.test/oauth/token",
+  clientId: "bot client/1",
+  subjectTokenType: "urn:example:asker-email",
+  extraParams: [{ name: "resource", value: "https://gateway.example.test/mcp" }],
+  ownerEmail: "owner@example.test",
+  clientSecretSet: true,
+  ...overrides,
+});
+
+interface SentRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly authorization: string | undefined;
+  readonly form: URLSearchParams;
+}
+
+interface TokenEndpoint {
+  readonly sent: Array<SentRequest>;
+  respond: (request: SentRequest) => Response;
+}
+
+const tokenEndpoint = (): TokenEndpoint => {
+  let issued = 0;
+  return {
+    sent: [],
+    respond: () => {
+      issued += 1;
+      return Response.json({
+        access_token: `token-${issued}`,
+        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        token_type: "Bearer",
+        expires_in: 900,
+        scope: "mcp:read mcp:write",
+      });
+    },
+  };
+};
+
+const httpLayer = (endpoint: TokenEndpoint) =>
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request) =>
+      Effect.tryPromise({
+        try: async () => {
+          const body = request.body;
+          const text =
+            body._tag === "Uint8Array"
+              ? new TextDecoder().decode(body.body)
+              : body._tag === "Raw"
+                ? String(body.body)
+                : "";
+          const sent: SentRequest = {
+            url: request.url,
+            method: request.method,
+            authorization: request.headers["authorization"],
+            form: new URLSearchParams(text),
+          };
+          endpoint.sent.push(sent);
+          return HttpClientResponse.fromWeb(request, endpoint.respond(sent));
+        },
+        catch: (cause) =>
+          new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({ request, cause }),
+          }),
+      }),
+    ),
+  );
+
+const secretStoreLayer = (secrets: Map<string, Uint8Array>) =>
+  Layer.mock(ServerSecretStore.ServerSecretStore)({
+    get: (name) => Effect.sync(() => Option.fromNullishOr(secrets.get(name))),
+    set: (name, value) => Effect.sync(() => void secrets.set(name, value)),
+    remove: (name) => Effect.sync(() => void secrets.delete(name)),
+  });
+
+const mcpSessionConfig = (thread: ThreadId) => ({
+  environmentId: "environment-1" as EnvironmentId,
+  threadId: thread,
+  providerSessionId: `session-${thread}`,
+  providerInstanceId: "claudeAgent" as ProviderInstanceId,
+  endpoint: "http://127.0.0.1/mcp",
+  authorizationHeader: "Bearer t3-own",
+  browserToolsAvailable: false,
+  tools: {
+    servers: [
+      {
+        name: "ops",
+        transport: { type: "http" as const, url: "https://own.example.test", headers: [] },
+      },
+    ],
+    disabledSkills: [],
+    fingerprint: "stale",
+  },
+});
+
+const seed = (gateway: BotGatewayConfig | null) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM bot`;
+    yield* sql`DELETE FROM bot_conversation`;
+    yield* sql`DELETE FROM bot_turn`;
+    yield* sql`DELETE FROM bot_audit`;
+    const { clientSecretSet: _set, ...stored } = gateway ?? gatewayConfig();
+    yield* sql`
+      INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+        runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
+        created_at, updated_at, gateway_json)
+      VALUES (${botId}, 'Helper', 'team', 'owner', '', 1,
+        '{"instanceId":"claudeAgent","model":"claude-haiku-4-5"}', 'approval-required',
+        'project-1', '{"type":"root"}',
+        '{"mcpServers":[],"allow":["mcp__ops__*"],"deny":[]}',
+        '{"mentions":true,"directMessages":true,"routines":false}', 1,
+        '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z',
+        ${gateway === null ? null : JSON.stringify(stored)})
+    `;
+    yield* sql`
+      INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json,
+        created_at)
+      VALUES (${botId}, 'team-relay', 'conversation-1', ${threadId},
+        '{"channel":"team-relay","id":"pat","email":"pat@example.test","displayName":"Pat"}',
+        '2026-12-09T00:00:00.000Z')
+    `;
+    const turns = [
+      [
+        patMessage,
+        { channel: "team-relay", id: "pat", email: "pat@example.test", displayName: "Pat" },
+      ],
+      [
+        samMessage,
+        { channel: "team-relay", id: "sam", email: "sam@example.test", displayName: "Sam" },
+      ],
+      [nobodyMessage, { channel: "team-relay", id: "anon", displayName: "Anon" }],
+    ] as const;
+    for (const [messageId, asker] of turns) {
+      yield* sql`
+        INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+        VALUES (${messageId}, ${botId}, ${threadId}, ${JSON.stringify(asker)},
+          '2026-12-09T00:00:00.000Z')
+      `;
+    }
+  });
+
+const auditRows = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{
+    readonly kind: string;
+    readonly subject: string;
+    readonly outcome: string;
+    readonly asker: string | null;
+  }>`SELECT kind, subject, outcome, asker FROM bot_audit WHERE bot_id = ${botId} ORDER BY audit_id`;
+});
+
+const makeHarness = (options: { readonly secret?: boolean } = {}) => {
+  const endpoint = tokenEndpoint();
+  const secrets = new Map<string, Uint8Array>();
+  const logs: Array<string> = [];
+  const layer = BotGateway.layer.pipe(
+    Layer.provideMerge(BotThreads.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        httpLayer(endpoint),
+        secretStoreLayer(secrets),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Logger.layer([Logger.make((entry) => void logs.push(JSON.stringify(entry)))], {
+          mergeWithExisting: false,
+        }),
+      ),
+    ),
+  );
+  const run = <A, E>(
+    body: Effect.Effect<
+      A,
+      E,
+      | BotGateway.BotGateway
+      | McpProviderSessions.McpProviderSessions
+      | SqlClient.SqlClient
+      | BotThreads.BotThreads
+    >,
+  ) =>
+    Effect.gen(function* () {
+      const gateway = yield* BotGateway.BotGateway;
+      if (options.secret !== false) yield* gateway.saveClientSecret(botId as never, SECRET);
+      return yield* body;
+    }).pipe(Effect.provide(layer));
+  return { endpoint, secrets, logs, run };
+};
+
+const bearerOf = (server: { readonly transport: unknown } | undefined) => {
+  const transport = server?.transport as
+    | { readonly type: string; readonly headers: ReadonlyArray<{ name: string; value: string }> }
+    | undefined;
+  return transport?.headers.find((header) => header.name === "Authorization")?.value;
+};
+
+it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
+  it.effect("exchanges the bot's credentials for a token that acts for the asker", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const { endpoint, run } = makeHarness();
+      const server = yield* run(
+        Effect.gen(function* () {
+          return yield* (yield* BotGateway.BotGateway).prepareTurn({
+            threadId,
+            messageId: patMessage,
+          });
+        }),
+      );
+      assert.lengthOf(endpoint.sent, 1);
+      const sent = endpoint.sent[0]!;
+      assert.strictEqual(sent.method, "POST");
+      assert.strictEqual(sent.url, "https://gateway.example.test/oauth/token");
+      assert.strictEqual(
+        sent.authorization,
+        `Basic ${Buffer.from(`${encodeURIComponent("bot client/1")}:${encodeURIComponent(SECRET)}`).toString("base64")}`,
+      );
+      assert.deepStrictEqual(Object.fromEntries(sent.form), {
+        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subject_token: "pat@example.test",
+        subject_token_type: "urn:example:asker-email",
+        channel: "team_relay",
+        resource: "https://gateway.example.test/mcp",
+      });
+      assert.strictEqual(server?.name, "ops");
+      assert.deepInclude(server?.transport as object, {
+        type: "http",
+        url: "https://gateway.example.test/mcp",
+      });
+      assert.strictEqual(bearerOf(server), "Bearer token-1");
+    }),
+  );
+
+  it.effect("reuses a token until a minute before it expires, per asker", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const { endpoint, run } = makeHarness();
+      yield* run(
+        Effect.gen(function* () {
+          const gateway = yield* BotGateway.BotGateway;
+          const turn = (messageId: MessageId) => gateway.prepareTurn({ threadId, messageId });
+          assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-1");
+          assert.strictEqual(bearerOf(yield* turn(samMessage)), "Bearer token-2");
+          yield* TestClock.adjust("839 seconds");
+          assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-1");
+          assert.strictEqual(bearerOf(yield* gateway.turnServer(threadId)), "Bearer token-1");
+          yield* TestClock.adjust("2 seconds");
+          assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-3");
+          yield* gateway.forget(botId as never);
+          assert.strictEqual(bearerOf(yield* turn(samMessage)), "Bearer token-4");
+        }),
+      );
+      assert.lengthOf(endpoint.sent, 4);
+      assert.deepStrictEqual(
+        endpoint.sent.map((sent) => sent.form.get("subject_token")),
+        ["pat@example.test", "sam@example.test", "pat@example.test", "sam@example.test"],
+      );
+    }),
+  );
+
+  it.effect("acts for the owner's email when the turn was asked in T3 Code", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const { endpoint, run } = makeHarness();
+      yield* run(
+        Effect.gen(function* () {
+          yield* (yield* BotGateway.BotGateway).prepareTurn({ threadId, messageId: ownerMessage });
+        }),
+      );
+      assert.strictEqual(endpoint.sent[0]?.form.get("subject_token"), "owner@example.test");
+      assert.strictEqual(endpoint.sent[0]?.form.get("channel"), "t3");
+    }),
+  );
+
+  it.effect("fails the turn, with an audit row, when the asker has no email", () =>
+    Effect.gen(function* () {
+      const { ownerEmail: _owner, ...withoutOwner } = gatewayConfig();
+      yield* seed(withoutOwner);
+      const { endpoint, run } = makeHarness();
+      const exits = yield* run(
+        Effect.gen(function* () {
+          const gateway = yield* BotGateway.BotGateway;
+          return [
+            yield* gateway.prepareTurn({ threadId, messageId: nobodyMessage }).pipe(Effect.exit),
+            yield* gateway.prepareTurn({ threadId, messageId: ownerMessage }).pipe(Effect.exit),
+          ];
+        }),
+      );
+      assert.lengthOf(endpoint.sent, 0);
+      for (const exit of exits) {
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(JSON.stringify(exit), "no-asker-email");
+      }
+      const audit = yield* auditRows;
+      assert.deepStrictEqual(
+        audit.map((row) => [row.kind, row.subject, row.outcome]),
+        [
+          ["gateway", "gateway:ops", "failed:no-asker-email"],
+          ["gateway", "gateway:ops", "failed:no-asker-email"],
+        ],
+      );
+    }),
+  );
+
+  it.effect("fails the turn when the gateway refuses, and keeps no server for it", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const { endpoint, run } = makeHarness();
+      const result = yield* run(
+        Effect.gen(function* () {
+          const gateway = yield* BotGateway.BotGateway;
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
+          endpoint.respond = () =>
+            Response.json(
+              {
+                type: "https://errors.example.test/invalid_grant",
+                title: "INVALID GRANT",
+                status: 400,
+                detail: "The subject cannot be acted for by this client",
+              },
+              { status: 400, headers: { "content-type": "application/problem+json" } },
+            );
+          const exit = yield* gateway
+            .prepareTurn({ threadId, messageId: samMessage })
+            .pipe(Effect.exit);
+          return { exit, server: yield* gateway.turnServer(threadId) };
+        }),
+      );
+      assert.isTrue(Exit.isFailure(result.exit));
+      const error = Exit.isFailure(result.exit)
+        ? (result.exit.cause.reasons[0] as { error?: BotGateway.BotGatewayError }).error
+        : undefined;
+      assert.strictEqual(error?.reason, "refused");
+      assert.include(error?.message ?? "", "400");
+      assert.include(error?.message ?? "", "INVALID_GRANT");
+      assert.isUndefined(result.server);
+      const audit = yield* auditRows;
+      assert.deepStrictEqual(
+        audit.map((row) => [row.outcome, row.asker]),
+        [
+          ["exchanged", "team-relay:pat"],
+          ["failed:refused:INVALID_GRANT", "team-relay:sam"],
+        ],
+      );
+    }),
+  );
+
+  it.effect("fails the turn when no client secret is stored or the endpoint is down", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const missing = makeHarness({ secret: false });
+      const noSecret = yield* missing.run(
+        Effect.gen(function* () {
+          return yield* (yield* BotGateway.BotGateway)
+            .prepareTurn({ threadId, messageId: patMessage })
+            .pipe(Effect.exit);
+        }),
+      );
+      assert.include(JSON.stringify(noSecret), "no-client-secret");
+      assert.lengthOf(missing.endpoint.sent, 0);
+
+      const down = makeHarness();
+      down.endpoint.respond = () => {
+        throw new Error("connect ECONNREFUSED");
+      };
+      const unreachable = yield* down.run(
+        Effect.gen(function* () {
+          return yield* (yield* BotGateway.BotGateway)
+            .prepareTurn({ threadId, messageId: patMessage })
+            .pipe(Effect.exit);
+        }),
+      );
+      assert.include(JSON.stringify(unreachable), "unreachable");
+    }),
+  );
+
+  it.effect("never writes the secret or a token to logs, the bot row or the audit", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const { endpoint, run, logs } = makeHarness();
+      const failure = yield* run(
+        Effect.gen(function* () {
+          const gateway = yield* BotGateway.BotGateway;
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
+          endpoint.respond = () => {
+            throw new Error("connect ECONNREFUSED");
+          };
+          return yield* gateway.prepareTurn({ threadId, messageId: samMessage }).pipe(Effect.exit);
+        }),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const stored = JSON.stringify([
+        yield* sql`SELECT * FROM bot`,
+        yield* sql`SELECT * FROM bot_audit`,
+        logs,
+        Exit.isFailure(failure) ? String(failure.cause.reasons[0]) : "",
+      ]);
+      assert.notInclude(stored, SECRET);
+      assert.notInclude(stored, "token-1");
+      assert.notInclude(stored, Buffer.from(SECRET).toString("base64"));
+    }),
+  );
+
+  it.effect("gives the server to that bot thread's live session only, replacing its own", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const { run } = makeHarness();
+      const sessions = yield* run(
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const gateway = yield* BotGateway.BotGateway;
+          yield* mcpSessions.set(mcpSessionConfig(threadId));
+          yield* mcpSessions.set(mcpSessionConfig(otherThreadId));
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
+          yield* gateway.attachToSession(threadId);
+          yield* gateway.attachToSession(otherThreadId);
+          const afterPat = yield* mcpSessions.read(threadId);
+          yield* gateway.prepareTurn({ threadId, messageId: samMessage });
+          yield* gateway.attachToSession(threadId);
+          return {
+            afterPat,
+            afterSam: yield* mcpSessions.read(threadId),
+            other: yield* mcpSessions.read(otherThreadId),
+          };
+        }),
+      );
+      const servers = (config: typeof sessions.afterPat) => config?.tools?.servers ?? [];
+      assert.lengthOf(servers(sessions.afterPat), 1);
+      assert.strictEqual(bearerOf(servers(sessions.afterPat)[0]), "Bearer token-1");
+      assert.lengthOf(servers(sessions.afterSam), 1);
+      assert.strictEqual(bearerOf(servers(sessions.afterSam)[0]), "Bearer token-2");
+      assert.notStrictEqual(sessions.afterPat?.tools?.fingerprint, "stale");
+      assert.notStrictEqual(
+        sessions.afterPat?.tools?.fingerprint,
+        sessions.afterSam?.tools?.fingerprint,
+      );
+      assert.deepStrictEqual(sessions.other, mcpSessionConfig(otherThreadId));
+    }),
+  );
+
+  it.effect("leaves threads of bots without a gateway, and other threads, alone", () =>
+    Effect.gen(function* () {
+      yield* seed(null);
+      const { endpoint, run } = makeHarness();
+      const servers = yield* run(
+        Effect.gen(function* () {
+          const gateway = yield* BotGateway.BotGateway;
+          return [
+            yield* gateway.prepareTurn({ threadId, messageId: patMessage }),
+            yield* gateway.prepareTurn({ threadId: otherThreadId, messageId: patMessage }),
+          ];
+        }),
+      );
+      assert.deepStrictEqual(servers, [undefined, undefined]);
+      assert.lengthOf(endpoint.sent, 0);
+    }),
+  );
+});

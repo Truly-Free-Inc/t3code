@@ -1,8 +1,10 @@
 import {
   BOT_T3_CHANNEL,
   BotAsker,
+  BotGatewaySettings,
   BotId,
   BotToolPolicy,
+  MessageId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -29,6 +31,7 @@ export interface BotThreadPolicy {
   readonly toolPolicy: BotToolPolicy;
   readonly instructions: string;
   readonly rulesRev: number;
+  readonly gateway?: BotGatewaySettings;
 }
 
 export class BotThreadsReadError extends Schema.TaggedError<BotThreadsReadError>()(
@@ -63,6 +66,11 @@ export class BotThreads extends Context.Service<
       threadId: ThreadId,
       requestId: RuntimeRequestId,
     ) => Effect.Effect<BotAsker, BotThreadsReadError>;
+    /** Who asked for the turn this message started; a message typed into the thread is its owner's. */
+    readonly askerForMessage: (
+      threadId: ThreadId,
+      messageId: MessageId,
+    ) => Effect.Effect<BotAsker, BotThreadsReadError>;
     /** Lets the next answer to this request through; the caller has verified the asker. */
     readonly grantAnswer: (threadId: ThreadId, requestId: RuntimeRequestId) => Effect.Effect<void>;
     /** An answer from T3 Code's own UI counts only when the turn was asked there. */
@@ -87,12 +95,14 @@ interface BotPolicyRow {
   readonly tool_policy_json: string | null;
   readonly instructions: string | null;
   readonly rules_rev: number | null;
+  readonly gateway_json: string | null;
 }
 
 const NOTHING_ALLOWED: BotToolPolicy = { mcpServers: [], allow: [], deny: [] };
 
 const decodeToolPolicy = Schema.decodeUnknownEffect(Schema.fromJsonString(BotToolPolicy));
 const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
+const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -104,7 +114,7 @@ const make = Effect.gen(function* () {
     function* (threadId) {
       const rows = yield* sql<BotPolicyRow>`
         SELECT bot_conversation.bot_id, bot.enabled, bot.tool_policy_json, bot.instructions,
-          bot.rules_rev
+          bot.rules_rev, bot.gateway_json
         FROM bot_conversation LEFT JOIN bot ON bot.bot_id = bot_conversation.bot_id
         WHERE bot_conversation.thread_id = ${threadId}
       `.pipe(NodeSqliteClient.readOnly);
@@ -120,7 +130,22 @@ const make = Effect.gen(function* () {
             : yield* decodeToolPolicy(row.tool_policy_json),
         instructions: row.instructions ?? "",
         rulesRev: row.rules_rev ?? 0,
+        ...(row.gateway_json === null ? {} : { gateway: yield* decodeGateway(row.gateway_json) }),
       };
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
+  );
+
+  const askerForMessage: BotThreads["Service"]["askerForMessage"] = Effect.fn(
+    "BotThreads.askerForMessage",
+  )(
+    function* (threadId, messageId) {
+      const rows = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE message_id = ${messageId} AND thread_id = ${threadId}
+      `.pipe(NodeSqliteClient.readOnly);
+      // A message typed into the thread itself, rather than a wake, came from its owner.
+      return rows[0] === undefined ? T3_OWNER_ASKER : yield* decodeAsker(rows[0].asker_json);
     },
     (effect, threadId) =>
       effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
@@ -136,11 +161,7 @@ const make = Effect.gen(function* () {
       const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
       const messageId = runs[0]?.userMessageId;
       if (messageId === undefined) return T3_OWNER_ASKER;
-      const rows = yield* sql<{ readonly asker_json: string }>`
-        SELECT asker_json FROM bot_turn WHERE message_id = ${messageId} AND thread_id = ${threadId}
-      `.pipe(NodeSqliteClient.readOnly);
-      // A message typed into the thread itself, rather than a wake, came from its owner.
-      return rows[0] === undefined ? T3_OWNER_ASKER : yield* decodeAsker(rows[0].asker_json);
+      return yield* askerForMessage(threadId, messageId);
     },
     (effect, threadId) =>
       effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
@@ -175,7 +196,14 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  return BotThreads.of({ forThread, askerForRequest, grantAnswer, grantT3Answer, authorizeAnswer });
+  return BotThreads.of({
+    forThread,
+    askerForRequest,
+    askerForMessage,
+    grantAnswer,
+    grantT3Answer,
+    authorizeAnswer,
+  });
 });
 
 export const layer = Layer.effect(BotThreads, make);

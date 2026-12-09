@@ -63,7 +63,9 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as BotGateway from "../bots/BotGateway.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { agentTools, resolveAgentTools, resolveBotAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -507,6 +509,7 @@ export const layerWithOptions = (
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
+      const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -587,7 +590,19 @@ export const layerWithOptions = (
                 device: false,
                 tools: yield* withEnvironmentReferences(
                   threadId,
-                  resolveBotAgentTools(settings, thread.projectId, bot.toolPolicy),
+                  resolveBotAgentTools(
+                    settings,
+                    thread.projectId,
+                    bot.toolPolicy,
+                    bot.gateway === undefined
+                      ? undefined
+                      : {
+                          name: bot.gateway.name,
+                          turnServer: Option.isSome(botGateway)
+                            ? yield* botGateway.value.turnServer(threadId)
+                            : undefined,
+                        },
+                  ),
                 ),
               };
             }

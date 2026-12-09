@@ -7,6 +7,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { McpServerName } from "./agentTools.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -56,6 +57,51 @@ export const BotAsker = Schema.Struct({
 });
 export type BotAsker = typeof BotAsker.Type;
 
+const GatewayUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(2_000),
+  Schema.isPattern(/^https?:\/\/\S+$/),
+);
+
+/** An extra form field sent with every token exchange, such as `audience` or `resource`. */
+export const BotGatewayParam = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  value: Schema.String.check(Schema.isMaxLength(2_000)),
+});
+export type BotGatewayParam = typeof BotGatewayParam.Type;
+
+/**
+ * An MCP server the bot reaches as itself, on behalf of whoever asked. Each turn exchanges the
+ * bot's client credentials for a short-lived token whose subject is the asker (RFC 8693), and
+ * the turn gets this server with that token alone; nobody's own credentials are ever used.
+ * The gateway's tools still need an `allow` glob, as `mcp__<name>__<tool>`.
+ */
+export const BotGatewaySettings = Schema.Struct({
+  name: McpServerName,
+  mcpUrl: GatewayUrl,
+  tokenUrl: GatewayUrl,
+  clientId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /** How the asker is named in `subject_token`; the token is their email. */
+  subjectTokenType: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  extraParams: Schema.Array(BotGatewayParam),
+  /** Who T3 Code's own user is at the gateway; turns asked from T3 Code act for this email. */
+  ownerEmail: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
+});
+export type BotGatewaySettings = typeof BotGatewaySettings.Type;
+
+export const BotGateway = Schema.Struct({
+  ...BotGatewaySettings.fields,
+  /** Whether a client secret is stored. The secret itself never leaves the server. */
+  clientSecretSet: Schema.Boolean,
+});
+export type BotGateway = typeof BotGateway.Type;
+
+/** A gateway as the editor saves it: `clientSecret` is write-only and left out keeps the stored one. */
+export const BotGatewayInput = Schema.Struct({
+  ...BotGatewaySettings.fields,
+  clientSecret: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_000))),
+});
+export type BotGatewayInput = typeof BotGatewayInput.Type;
+
 const BOT_INSTRUCTIONS_MAX_LENGTH = 20_000;
 
 export const Bot = Schema.Struct({
@@ -71,6 +117,7 @@ export const Bot = Schema.Struct({
   projectId: ProjectId,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   toolPolicy: BotToolPolicy,
+  gateway: Schema.optionalKey(BotGateway),
   wake: BotWake,
   enabled: Schema.Boolean,
   createdAt: IsoDateTime,
@@ -95,6 +142,8 @@ export const BotUpsertInput = Schema.Struct({
   projectId: ProjectId,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   toolPolicy: BotToolPolicy,
+  /** Null removes the gateway and its stored secret; left out keeps the stored one. */
+  gateway: Schema.optionalKey(Schema.NullOr(BotGatewayInput)),
   wake: BotWake,
   enabled: Schema.Boolean,
 });

@@ -102,6 +102,25 @@ describe("resolveBotAgentTools", () => {
     expect(tools.servers.map((server) => server.name)).toEqual(["github"]);
   });
 
+  it("gives the gateway's name only to the gateway's turn server, never a settings server", () => {
+    const policy = { mcpServers: ["github", "docs"], allow: [], deny: [] };
+    const turnServer = {
+      name: "docs",
+      transport: {
+        type: "http" as const,
+        url: "https://gateway.example.test/mcp",
+        headers: [{ name: "Authorization", value: "Bearer turn-token", sensitive: true }],
+      },
+    };
+    const withTurn = resolveBotAgentTools(settings, projectId, policy, {
+      name: "docs",
+      turnServer,
+    });
+    expect(withTurn.servers).toEqual([turnServer, expect.objectContaining({ name: "github" })]);
+    const between = resolveBotAgentTools(settings, projectId, policy, { name: "docs" });
+    expect(between.servers.map((server) => server.name)).toEqual(["github"]);
+  });
+
   it("attaches none when the policy names none", () => {
     const tools = resolveBotAgentTools(settings, projectId, {
       mcpServers: [],

@@ -23,7 +23,16 @@ const thread = (id: ThreadId) =>
 
 const toolPolicy = { mcpServers: [], allow: ["Read"], deny: [] };
 
-const layer = (enabled = true) =>
+const gateway = {
+  name: "ops",
+  mcpUrl: "https://gateway.example.test/mcp",
+  tokenUrl: "https://gateway.example.test/oauth/token",
+  clientId: "bot-client",
+  subjectTokenType: "urn:example:asker-email",
+  extraParams: [],
+};
+
+const layer = (enabled = true, withGateway = false) =>
   RuntimePolicy.layerEnforcingBotPolicy.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -50,6 +59,7 @@ const layer = (enabled = true) =>
                     toolPolicy,
                     instructions: "Answer briefly.",
                     rulesRev: 1,
+                    ...(withGateway ? { gateway } : {}),
                   }
                 : undefined,
             ),
@@ -104,4 +114,13 @@ it.effect("refuses a turn for a bot that is turned off", () =>
     const error = yield* resolve(botThreadId).pipe(Effect.flip);
     assert.strictEqual(error._tag, "RuntimePolicyBotRefusedError");
   }).pipe(Effect.provide(layer(false))),
+);
+
+it.effect("attaches a bot's gateway server while its tools still need an allow glob", () =>
+  Effect.gen(function* () {
+    const policy = yield* resolve(botThreadId);
+    assert.deepStrictEqual(policy.bot?.toolPolicy, { ...toolPolicy, mcpServers: ["ops"] });
+    assert.include(policy.bot?.instructions ?? "", "Answer briefly.");
+    assert.include(policy.bot?.instructions ?? "", "BOT_HARD_NO");
+  }).pipe(Effect.provide(layer(true, true))),
 );

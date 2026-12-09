@@ -146,6 +146,9 @@ export const layerEnforcingCeiling: Layer.Layer<
   }),
 );
 
+const gatewayInstructions = (name: string) =>
+  `Tools from the ${name} MCP server act for the person who asked this turn, with their access. If one refuses with BOT_HARD_NO or BOT_TOOL_NOT_ALLOWED, the refusal is final: tell the person this bot may not do that, and don't retry it or reach the same result another way.`;
+
 /**
  * Lays a bot's rules over another runtime policy. A bot's thread is an ordinary thread whose mode
  * and model can change, so every turn is checked here rather than once at wake: it asks before
@@ -196,7 +199,22 @@ export const layerEnforcingBotPolicy: Layer.Layer<
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...policy,
           runtimeMode: "approval-required",
-          bot: { toolPolicy: bot.toolPolicy, instructions: bot.instructions },
+          bot:
+            bot.gateway === undefined
+              ? { toolPolicy: bot.toolPolicy, instructions: bot.instructions }
+              : {
+                  // The gateway's server is the bot's own; its tools still need an allow glob.
+                  toolPolicy: {
+                    ...bot.toolPolicy,
+                    mcpServers: [
+                      ...bot.toolPolicy.mcpServers.filter((name) => name !== bot.gateway!.name),
+                      bot.gateway.name,
+                    ],
+                  },
+                  instructions: [bot.instructions.trim(), gatewayInstructions(bot.gateway.name)]
+                    .filter((part) => part !== "")
+                    .join("\n\n"),
+                },
         });
       }),
     });

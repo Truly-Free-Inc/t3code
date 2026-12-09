@@ -81,6 +81,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as BotGateway from "../bots/BotGateway.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
@@ -434,6 +435,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1182,6 +1184,27 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      // A bot's gateway token acts for this turn's asker, so it is minted per turn, never reused
+      // from another asker's turn; without one the turn does not start.
+      const turnGateway =
+        resolvedRuntimePolicy.bot === undefined ? undefined : Option.getOrUndefined(botGateway);
+      if (turnGateway !== undefined) {
+        const prepared = yield* Effect.result(
+          turnGateway.prepareTurn({
+            threadId: projection.thread.id,
+            messageId: run.userMessageId,
+          }),
+        );
+        if (prepared._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "bot-gateway-failure",
+            title: "The bot couldn't act for the person who asked",
+            error: prepared.failure,
+            message: prepared.failure.message,
+          });
+          return;
+        }
+      }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
@@ -1308,6 +1331,8 @@ export const layer: Layer.Layer<
         return;
       }
       const session = sessionResult.success;
+      // A live session kept the previous turn's server; give it this turn's.
+      if (turnGateway !== undefined) yield* turnGateway.attachToSession(projection.thread.id);
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.

@@ -57,6 +57,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BotGateway from "../bots/BotGateway.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -526,6 +527,8 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  /** Runs the thread as a bot's, with this gateway. */
+  readonly botGateway?: Partial<BotGateway.BotGateway["Service"]>;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1345,6 +1348,14 @@ function makeLocalCommandHarness(input: {
       Effect.succeed({
         cwd: thread.worktreePath ?? "/tmp/native-account-command",
         runtimeMode: thread.runtimeMode,
+        ...(input.botGateway === undefined
+          ? {}
+          : {
+              bot: {
+                toolPolicy: { mcpServers: ["ops"], allow: ["mcp__ops__*"], deny: [] },
+                instructions: "",
+              },
+            }),
       } as never),
   );
   const updateWorktreeSubmodules = vi.fn<
@@ -1523,6 +1534,9 @@ function makeLocalCommandHarness(input: {
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
         }),
+        input.botGateway === undefined
+          ? Layer.empty
+          : Layer.mock(BotGateway.BotGateway)(input.botGateway),
       ),
     ),
   );
@@ -2902,5 +2916,62 @@ effectIt.effect.each([
     expect(harness.tryHandlePromptCommand).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ sentByPerson: false }),
     );
+  }),
+);
+
+effectIt.effect("fails a bot's turn before opening a session when its gateway refuses", () =>
+  Effect.gen(function* () {
+    const prepareTurn = vi.fn<BotGateway.BotGateway["Service"]["prepareTurn"]>(() =>
+      Effect.fail(
+        new BotGateway.BotGatewayError({
+          botId: "bot-1" as never,
+          gateway: "ops",
+          reason: "refused",
+          status: 400,
+          code: "INVALID_GRANT",
+        }),
+      ),
+    );
+    const attachToSession = vi.fn(() => Effect.void);
+    const harness = makeLocalCommandHarness({
+      text: "Look up my tickets",
+      botGateway: { prepareTurn, attachToSession },
+    });
+    yield* harness.start;
+    expect(prepareTurn).toHaveBeenCalledWith({
+      threadId: harness.projection().thread.id,
+      messageId: harness.projection().runs.at(-1)?.userMessageId,
+    });
+    expect(harness.open).not.toHaveBeenCalled();
+    expect(harness.startTurn).not.toHaveBeenCalled();
+    expect(attachToSession).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        failure: { message: expect.stringContaining("ops refused to let this bot act") },
+      },
+    ]);
+  }),
+);
+
+effectIt.effect("gives a bot's live session this turn's gateway server before the turn", () =>
+  Effect.gen(function* () {
+    const order: Array<string> = [];
+    const harness = makeLocalCommandHarness({
+      text: "Look up my tickets",
+      botGateway: {
+        prepareTurn: () => Effect.sync(() => void order.push("prepare")).pipe(Effect.as(undefined)),
+        attachToSession: () => Effect.sync(() => void order.push("attach")),
+      },
+    });
+    // The session only needs to open; what the turn does next is other tests' business.
+    harness.open.mockImplementationOnce(() =>
+      Effect.sync(() => void order.push("open")).pipe(
+        Effect.as({ driver: "claudeAgent", ensureThread: () => Effect.die("stop") } as never),
+      ),
+    );
+    yield* harness.start.pipe(Effect.exit);
+    expect(order).toEqual(["prepare", "open", "attach"]);
   }),
 );

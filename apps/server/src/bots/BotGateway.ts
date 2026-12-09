@@ -1,0 +1,338 @@
+import {
+  BOT_T3_CHANNEL,
+  type BotAsker,
+  type BotGatewaySettings,
+  BotId,
+  type MessageId,
+  type ResolvedMcpServer,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { agentTools } from "../mcp/resolveAgentTools.ts";
+import * as BotThreads from "./BotThreads.ts";
+
+const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
+/** A cached token is used only while it has at least this long left. */
+const REFRESH_BEFORE_EXPIRY_MS = 60_000;
+/** Some gateways only accept a channel of this shape; a channel id that isn't one is left out. */
+const CHANNEL_PARAM_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
+
+export const BotGatewayFailure = Schema.Literals([
+  "no-asker-email",
+  "no-client-secret",
+  "refused",
+  "unreachable",
+  "bad-response",
+]);
+export type BotGatewayFailure = typeof BotGatewayFailure.Type;
+
+/** Carries no request, response body, secret or email: it reaches the thread and the logs. */
+export class BotGatewayError extends Schema.TaggedError<BotGatewayError>()("BotGatewayError", {
+  botId: BotId,
+  gateway: Schema.String,
+  reason: BotGatewayFailure,
+  status: Schema.optional(Schema.Number),
+  code: Schema.optional(Schema.String),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "no-asker-email":
+        return `This bot acts for whoever asks at ${this.gateway}, but the person who asked has no email it knows. Set the owner email in the bot's gateway settings for turns asked in T3 Code.`;
+      case "no-client-secret":
+        return `This bot has no client secret for ${this.gateway}. Add it in the bot's gateway settings.`;
+      case "refused":
+        return `${this.gateway} refused to let this bot act for the person who asked (${[this.status, this.code].filter((part) => part !== undefined).join(" ")}).`;
+      case "unreachable":
+        return `This bot could not reach ${this.gateway}'s token endpoint.`;
+      case "bad-response":
+        return `${this.gateway}'s token endpoint sent a response this bot could not use.`;
+    }
+  }
+}
+
+export class BotGateway extends Context.Service<
+  BotGateway,
+  {
+    /**
+     * Before a bot thread's turn: exchanges the bot's credentials for a token acting for the turn's
+     * asker (or reuses one), and holds the gateway server for the thread until its next turn.
+     * Threads without a gateway get undefined, and any server held for them is dropped.
+     */
+    readonly prepareTurn: (input: {
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+    }) => Effect.Effect<
+      ResolvedMcpServer | undefined,
+      BotGatewayError | BotThreads.BotThreadsReadError
+    >;
+    /** The server the thread's current turn holds, for a session prepared during that turn. */
+    readonly turnServer: (threadId: ThreadId) => Effect.Effect<ResolvedMcpServer | undefined>;
+    /** Puts the held server into the thread's live MCP session, in place of an earlier turn's. */
+    readonly attachToSession: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly saveClientSecret: (
+      botId: BotId,
+      secret: string,
+    ) => Effect.Effect<void, ServerSecretStore.SecretStoreError>;
+    readonly removeClientSecret: (
+      botId: BotId,
+    ) => Effect.Effect<void, ServerSecretStore.SecretStoreError>;
+    readonly hasClientSecret: (
+      botId: BotId,
+    ) => Effect.Effect<boolean, ServerSecretStore.SecretStoreError>;
+    /** Drops the bot's cached tokens, after its gateway changes or it is turned off. */
+    readonly forget: (botId: BotId) => Effect.Effect<void>;
+  }
+>()("t3/bots/BotGateway") {}
+
+const TokenResponse = Schema.Struct({
+  access_token: Schema.String.check(Schema.isMinLength(1)),
+  token_type: Schema.optional(Schema.String),
+  expires_in: Schema.Number.check(Schema.isGreaterThan(0)),
+});
+const decodeTokenResponse = Schema.decodeUnknownEffect(TokenResponse);
+
+/** RFC 6749 errors name a code in `error`; problem details (RFC 9457) in `title` or `code`. */
+const refusalCode = (body: unknown): string | undefined => {
+  if (typeof body !== "object" || body === null) return undefined;
+  const record = body as Record<string, unknown>;
+  const raw = [record.error, record.code, record.title].find(
+    (value): value is string => typeof value === "string" && value.trim() !== "",
+  );
+  if (raw === undefined) return undefined;
+  const code = raw
+    .trim()
+    .replace(/[^A-Za-z0-9_.-]+/g, "_")
+    .slice(0, 64);
+  return code === "" ? undefined : code;
+};
+
+const clientSecretName = (botId: BotId) => `bot-gateway-${botId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+
+const isT3Owner = (asker: BotAsker) =>
+  asker.channel === BOT_T3_CHANNEL && asker.id === BotThreads.T3_OWNER_ASKER.id;
+
+interface CachedToken {
+  readonly accessToken: string;
+  readonly expiresAtMs: number;
+}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const http = yield* HttpClient.HttpClient;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const botThreads = yield* BotThreads.BotThreads;
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  // In memory only: tokens never touch disk.
+  const tokens = new Map<BotId, Map<string, CachedToken>>();
+  const held = new Map<ThreadId, ResolvedMcpServer>();
+  /** Every gateway name a thread's session was given, so a renamed gateway's old entry goes too. */
+  const attachedNames = new Map<ThreadId, Set<string>>();
+
+  const audit = Effect.fn("BotGateway.audit")(
+    function* (row: {
+      readonly botId: BotId;
+      readonly gateway: string;
+      readonly outcome: string;
+      readonly asker: BotAsker;
+    }) {
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+        VALUES (${at}, ${row.botId}, ${`${row.asker.channel}:${row.asker.id}`},
+          ${row.asker.channel}, 'gateway', ${`gateway:${row.gateway}`}, ${row.outcome}, NULL)
+      `;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("recording a bot gateway exchange failed", { cause }),
+        ),
+      ),
+  );
+
+  const readSecret = (botId: BotId) =>
+    secrets
+      .get(clientSecretName(botId))
+      .pipe(
+        Effect.map(Option.map((bytes) => new TextDecoder().decode(bytes))),
+        Effect.map(Option.filter((secret) => secret !== "")),
+      );
+
+  const exchange = Effect.fn("BotGateway.exchange")(function* (input: {
+    readonly botId: BotId;
+    readonly gateway: BotGatewaySettings;
+    readonly email: string;
+    readonly channel: string;
+  }) {
+    const fail = (reason: BotGatewayFailure, extra: { status?: number; code?: string } = {}) =>
+      new BotGatewayError({ botId: input.botId, gateway: input.gateway.name, reason, ...extra });
+    const secret = yield* readSecret(input.botId).pipe(
+      Effect.mapError(() => fail("no-client-secret")),
+    );
+    if (Option.isNone(secret)) return yield* fail("no-client-secret");
+    const channel = input.channel.toLowerCase().replace(/-/g, "_");
+    const request = HttpClientRequest.post(input.gateway.tokenUrl).pipe(
+      HttpClientRequest.acceptJson,
+      // RFC 6749 §2.3.1: both halves are form-encoded before Basic encoding.
+      HttpClientRequest.basicAuth(
+        Redacted.make(encodeURIComponent(input.gateway.clientId)),
+        Redacted.make(encodeURIComponent(secret.value)),
+      ),
+      HttpClientRequest.bodyUrlParams([
+        ...input.gateway.extraParams.map((param) => [param.name, param.value] as const),
+        ["grant_type", TOKEN_EXCHANGE_GRANT],
+        ["subject_token", input.email],
+        ["subject_token_type", input.gateway.subjectTokenType],
+        ...(CHANNEL_PARAM_PATTERN.test(channel) ? [["channel", channel] as const] : []),
+      ]),
+    );
+    const response = yield* http.execute(request).pipe(Effect.mapError(() => fail("unreachable")));
+    const body = yield* response.json.pipe(Effect.orElseSucceed(() => undefined));
+    if (response.status < 200 || response.status >= 300) {
+      const code = refusalCode(body);
+      return yield* fail("refused", {
+        status: response.status,
+        ...(code === undefined ? {} : { code }),
+      });
+    }
+    const token = yield* decodeTokenResponse(body).pipe(
+      Effect.mapError(() => fail("bad-response", { status: response.status })),
+    );
+    if (token.token_type !== undefined && token.token_type.toLowerCase() !== "bearer") {
+      return yield* fail("bad-response", { status: response.status });
+    }
+    return token;
+  });
+
+  const prepareTurn: BotGateway["Service"]["prepareTurn"] = Effect.fn("BotGateway.prepareTurn")(
+    function* ({ threadId, messageId }) {
+      held.delete(threadId);
+      const policy = yield* botThreads.forThread(threadId);
+      const gateway = policy?.gateway;
+      if (policy === undefined || gateway === undefined) return undefined;
+      const asker = yield* botThreads.askerForMessage(threadId, messageId);
+      const failed = (error: BotGatewayError) =>
+        audit({
+          botId: policy.botId,
+          gateway: gateway.name,
+          asker,
+          outcome: `failed:${error.reason}${error.code === undefined ? "" : `:${error.code}`}`,
+        }).pipe(Effect.andThen(Effect.fail(error)));
+      const email = isT3Owner(asker) ? gateway.ownerEmail : asker.email;
+      if (email === undefined) {
+        return yield* failed(
+          new BotGatewayError({
+            botId: policy.botId,
+            gateway: gateway.name,
+            reason: "no-asker-email",
+          }),
+        );
+      }
+      // Any change to how the token is asked for is a different token.
+      const key = [
+        gateway.tokenUrl,
+        gateway.clientId,
+        gateway.subjectTokenType,
+        ...gateway.extraParams.flatMap((param) => [param.name, param.value]),
+        email.toLowerCase(),
+        asker.channel,
+      ].join("\u0000");
+      const botTokens = tokens.get(policy.botId) ?? new Map<string, CachedToken>();
+      tokens.set(policy.botId, botTokens);
+      const now = yield* Clock.currentTimeMillis;
+      let cached = botTokens.get(key);
+      if (cached === undefined || cached.expiresAtMs - REFRESH_BEFORE_EXPIRY_MS <= now) {
+        botTokens.delete(key);
+        const issued = yield* exchange({
+          botId: policy.botId,
+          gateway,
+          email,
+          channel: asker.channel,
+        }).pipe(Effect.catch(failed));
+        cached = { accessToken: issued.access_token, expiresAtMs: now + issued.expires_in * 1_000 };
+        botTokens.set(key, cached);
+        yield* audit({ botId: policy.botId, gateway: gateway.name, asker, outcome: "exchanged" });
+      }
+      const server: ResolvedMcpServer = {
+        name: gateway.name,
+        transport: {
+          type: "http",
+          url: gateway.mcpUrl,
+          headers: [
+            { name: "Authorization", value: `Bearer ${cached.accessToken}`, sensitive: true },
+          ],
+        },
+      };
+      held.set(threadId, server);
+      return server;
+    },
+  );
+
+  const turnServer: BotGateway["Service"]["turnServer"] = (threadId) =>
+    Effect.sync(() => held.get(threadId));
+
+  const attachToSession: BotGateway["Service"]["attachToSession"] = Effect.fn(
+    "BotGateway.attachToSession",
+  )(function* (threadId) {
+    const server = held.get(threadId);
+    const names = attachedNames.get(threadId);
+    if (server === undefined && names === undefined) return;
+    const session = yield* mcpSessions.read(threadId);
+    if (session === undefined) return;
+    const drop = new Set(names);
+    if (server !== undefined) drop.add(server.name);
+    const tools = session.tools;
+    const servers = [
+      ...(tools?.servers ?? []).filter((entry) => !drop.has(entry.name)),
+      ...(server === undefined ? [] : [server]),
+    ].toSorted((left, right) => left.name.localeCompare(right.name));
+    if (server === undefined) attachedNames.delete(threadId);
+    else attachedNames.set(threadId, new Set([server.name]));
+    yield* mcpSessions.set({ ...session, tools: agentTools(servers, tools?.disabledSkills ?? []) });
+  });
+
+  const saveClientSecret: BotGateway["Service"]["saveClientSecret"] = (botId, secret) =>
+    secrets.set(clientSecretName(botId), new TextEncoder().encode(secret));
+
+  const removeClientSecret: BotGateway["Service"]["removeClientSecret"] = (botId) =>
+    secrets.remove(clientSecretName(botId));
+
+  const hasClientSecret: BotGateway["Service"]["hasClientSecret"] = (botId) =>
+    readSecret(botId).pipe(Effect.map(Option.isSome));
+
+  const forget: BotGateway["Service"]["forget"] = (botId) =>
+    Effect.sync(() => void tokens.delete(botId));
+
+  return BotGateway.of({
+    prepareTurn,
+    turnServer,
+    attachToSession,
+    saveClientSecret,
+    removeClientSecret,
+    hasClientSecret,
+    forget,
+  });
+});
+
+export const layer = Layer.effect(BotGateway, make);
+
+/**
+ * The one instance the server shares: held servers and cached tokens live in it, so turn start,
+ * session preparation and BotService must all get this same layer object.
+ */
+export const layerLive = layer.pipe(
+  Layer.provide(BotThreads.layerWithProjections),
+  Layer.provide(FetchHttpClient.layer),
+);

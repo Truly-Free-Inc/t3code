@@ -37,17 +37,26 @@ export function resolveAgentTools(
   return agentTools(servers, effective.disabledSkills);
 }
 
-/** A bot's thread gets the servers its policy names and no others; thread switches don't count. */
+/**
+ * A bot's thread gets the servers its policy names and no others; thread switches don't count.
+ * Its gateway's name belongs to the server its current turn holds, if any: a settings server of
+ * that name would act with someone's own credentials.
+ */
 export function resolveBotAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   policy: BotToolPolicy,
+  gateway?: { readonly name: string; readonly turnServer?: ResolvedMcpServer | undefined },
 ): McpProviderSessionTools {
+  const names = policy.mcpServers.filter((name) => name !== gateway?.name);
   const resolved = resolveAgentTools(settings, projectId, {
-    mcpServers: Object.fromEntries(policy.mcpServers.map((name) => [name, true])),
+    mcpServers: Object.fromEntries(names.map((name) => [name, true])),
   });
   return agentTools(
-    resolved.servers.filter((server) => policy.mcpServers.includes(server.name)),
+    [
+      ...resolved.servers.filter((server) => names.includes(server.name)),
+      ...(gateway?.turnServer === undefined ? [] : [gateway.turnServer]),
+    ].toSorted((left, right) => left.name.localeCompare(right.name)),
     resolved.disabledSkills,
   );
 }
