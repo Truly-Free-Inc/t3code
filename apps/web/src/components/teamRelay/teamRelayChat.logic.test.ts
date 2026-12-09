@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeConversation, parseConversationKey, pendingRequests } from "./teamRelayChat.logic";
+import {
+  dmTitle,
+  mergeConversation,
+  otherPeople,
+  parseConversationKey,
+  pendingRequests,
+} from "./teamRelayChat.logic";
 
 const ALICE = "a".repeat(64);
 const message = (id: string, createdAt: number, content = id) => ({
@@ -60,5 +66,26 @@ describe("mergeConversation", () => {
       null,
     );
     expect(pendingRequests(resolved)).toEqual([]);
+  });
+});
+
+describe("people with several keys", () => {
+  const BOB = "b".repeat(64);
+  const overview = {
+    me: ALICE,
+    people: [
+      { pubkey: ALICE, displayName: "Alice" },
+      { pubkey: "c".repeat(64), displayName: "Alice", sameAs: ALICE },
+      { pubkey: BOB, displayName: "Bob" },
+      { pubkey: "d".repeat(64), displayName: "Bob", sameAs: BOB },
+    ],
+  };
+
+  it("lists each other person once and none of my own keys", () => {
+    expect(otherPeople(overview)).toEqual([{ pubkey: BOB, displayName: "Bob" }]);
+  });
+
+  it("titles a DM by the other people", () => {
+    expect(dmTitle({ members: [ALICE, BOB] }, overview)).toBe("Bob");
   });
 });

@@ -81,6 +81,8 @@ export type TeamRelayThreadActivityEntry = typeof TeamRelayThreadActivityEntry.T
 export const TeamRelayChatPerson = Schema.Struct({
   pubkey: Pubkey,
   displayName: Schema.String,
+  /** Another of this person's keys, the one `members` and `me` use; absent for that key itself. */
+  sameAs: Schema.optionalKey(Pubkey),
 });
 export type TeamRelayChatPerson = typeof TeamRelayChatPerson.Type;
 
@@ -90,6 +92,7 @@ export const TeamRelayChatChannel = Schema.Struct({
   kind: TeamRelayChannelKind,
   /** Joined (public channels are readable without joining). */
   member: Schema.Boolean,
+  /** One key per person: `me` for this person, otherwise their first key. */
   members: Schema.Array(Pubkey),
   /** Shared threads only: this person's level, and whether they own it. */
   level: Schema.optionalKey(TeamRelayThreadShareLevel),

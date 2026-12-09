@@ -319,6 +319,14 @@ const make = Effect.gen(function* () {
       if (h) lastActivity.set(h, Math.max(lastActivity.get(h) ?? 0, event.created_at));
     }
     const membersByGroup = newestByD(members);
+    // The relay lists a person's several keys in one `keys` tag; map each to one key, `me` for mine.
+    const sameAs = new Map<string, string>();
+    for (const list of membersByGroup.values())
+      for (const [name, ...keys] of list.tags) {
+        if (name !== "keys" || keys.length < 2) continue;
+        const main = keys.includes(s.me) ? s.me : keys[0]!;
+        for (const key of keys) if (key !== main) sameAs.set(key, main);
+      }
     const grantsByGroup = new Map<string, NostrEvent>();
     for (const grant of grants) {
       const h = tagValue(grant, "h");
@@ -347,7 +355,7 @@ const make = Effect.gen(function* () {
         name: tagValue(meta, "name") ?? groupId,
         kind,
         member: memberKeys.includes(s.me),
-        members: memberKeys,
+        members: [...new Set(memberKeys.map((key) => sameAs.get(key) ?? key))],
         ...(level ? { level, owner: grant!.tags.some((t) => t[0] === "owner") } : {}),
         lastActivityAt: lastActivity.get(groupId) ?? meta.created_at,
       });
@@ -367,7 +375,10 @@ const make = Effect.gen(function* () {
       confidentialPeers: [...peers]
         .map(([peer, lastActivityAt]) => ({ peer, lastActivityAt }))
         .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
-      people: [...people].map(([pubkey, displayName]) => ({ pubkey, displayName })),
+      people: [...people].map(([pubkey, displayName]) => {
+        const main = sameAs.get(pubkey);
+        return main ? { pubkey, displayName, sameAs: main } : { pubkey, displayName };
+      }),
     } satisfies TeamRelayChatOverview;
   }).pipe(Effect.withSpan("TeamRelayChat.overview"));
 
@@ -576,10 +587,13 @@ const make = Effect.gen(function* () {
         return { groupId };
       }
       case "startDm": {
-        const people = [...new Set(action.people.filter((p) => p !== s.me))];
+        const view = yield* overview;
+        const mainKey = (key: string) =>
+          view.people.find((person) => person.pubkey === key)?.sameAs ?? key;
+        const people = [...new Set(action.people.map(mainKey).filter((p) => p !== s.me))];
         if (people.length === 0) return yield* refused("Pick at least one person.");
         const wanted = [s.me, ...people].sort().join(",");
-        const existing = (yield* overview).channels.find(
+        const existing = view.channels.find(
           (c) => c.kind === "dm" && c.member && [...c.members].sort().join(",") === wanted,
         );
         if (existing) return { groupId: existing.groupId };
