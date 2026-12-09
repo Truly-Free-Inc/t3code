@@ -58,8 +58,36 @@ export class TeamRelayHost extends Context.Service<
     readonly start: Effect.Effect<void>;
     /** One connect attempt, for `start` and tests. */
     readonly connect: Effect.Effect<void, TeamRelayError>;
+    /** This host's key, registered under this server's person (bots run on a registered host). */
+    readonly register: Effect.Effect<string, TeamRelayError>;
+    /** The bot thread for a bot's conversation: a shared thread tagged with the bot's key. */
+    readonly ensureBotThread: (
+      threadId: ThreadId,
+      botPubkey: string,
+    ) => Effect.Effect<string, TeamRelayError>;
+    /** One admin call signed by the host key, which may only `resolvekey` and `resolveperson`. */
+    readonly callAsHost: (
+      method: string,
+      params: ReadonlyArray<unknown>,
+    ) => Effect.Effect<unknown, TeamRelayError>;
+    /** Who answers approvals in bot threads; Team Relay bots set it when they start. */
+    readonly setBotThreads: (handler: BotThreadHandler) => Effect.Effect<void>;
   }
 >()("t3/teamRelay/TeamRelayHost") {}
+
+/**
+ * Bot threads, as the bot adapter knows them. A collaborator's `answer_approval` there goes to the
+ * adapter, which counts only the turn's asker; `prompt` may answer only while `live`.
+ */
+export interface BotThreadHandler {
+  readonly state: (threadId: ThreadId) => Effect.Effect<"live" | "stopped" | undefined>;
+  readonly answer: (input: {
+    readonly threadId: ThreadId;
+    readonly sender: string;
+    readonly requestId: string;
+    readonly decision: "accept" | "decline";
+  }) => Effect.Effect<{ readonly outcome: "done" | "refused"; readonly reason?: string }>;
+}
 
 const HOST_KEY_SECRET = "team-relay-host-key";
 const HOST_NAME = "T3 Code";
@@ -128,6 +156,7 @@ const make = Effect.gen(function* () {
   const layerScope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   let current: HostSession | null = null;
+  let botThreads: BotThreadHandler | null = null;
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
   const failed = (detail: string) => () => new TeamRelayError({ reason: "failed", detail });
@@ -143,7 +172,7 @@ const make = Effect.gen(function* () {
     const hosts = yield* relay
       .call("teamrelay.listhosts", [])
       .pipe(Effect.flatMap(decodeHosts), Effect.mapError(asRelayError("host list")));
-    if (hosts.some((host) => host.pubkey === pubkey)) return;
+    if (hosts.some((host) => host.pubkey === pubkey)) return pubkey;
     const identity = yield* relay
       .call("teamrelay.whoami", [])
       .pipe(Effect.flatMap(decodeIdentity), Effect.mapError(asRelayError("identity")));
@@ -154,6 +183,7 @@ const make = Effect.gen(function* () {
       content: "",
     });
     yield* relay.call("teamrelay.registerhost", [pubkey, HOST_NAME, proof]);
+    return pubkey;
   });
 
   const report = Effect.fn("TeamRelayHost.report")(
@@ -216,6 +246,13 @@ const make = Effect.gen(function* () {
       case "answer_approval": {
         if (!payload.requestId || !payload.decision)
           return { outcome: "refused" as const, reason: "name the request and a decision" };
+        if (botThreads !== null && (yield* botThreads.state(threadId)) !== undefined)
+          return yield* botThreads.answer({
+            threadId,
+            sender: event.pubkey,
+            requestId: payload.requestId,
+            decision: payload.decision,
+          });
         yield* orchestrator.dispatch({
           type: "runtime-request.respond",
           commandId: commandId("respond"),
@@ -264,6 +301,7 @@ const make = Effect.gen(function* () {
       relayPubkey: session.relayPubkey,
       threadId: groupId,
       now: yield* nowSeconds,
+      botThread: botThreads !== null && (yield* botThreads.state(threadId)) === "live",
     });
     if (verdict.decision !== "allow" || verdict.action === undefined) {
       const reason =
@@ -403,7 +441,10 @@ const make = Effect.gen(function* () {
   );
 
   /** Creates the thread's channel on first share and starts mirroring it. */
-  const ensureThread = Effect.fn("TeamRelayHost.ensureThread")(function* (threadId: ThreadId) {
+  const ensureThread = Effect.fn("TeamRelayHost.ensureThread")(function* (
+    threadId: ThreadId,
+    botPubkey?: string,
+  ) {
     yield* ensureRegistered();
     const s = yield* session;
     const groupId = threadGroupId(s.connection.pubkey, threadId);
@@ -423,6 +464,7 @@ const make = Effect.gen(function* () {
           ["name", shell.title.slice(0, 120) || "T3 thread"],
           ["t3_thread"],
           ["t3_thread_ref", threadId],
+          ...(botPubkey === undefined ? [] : [["bot", botPubkey]]),
         ],
         content: "",
       }),
@@ -515,7 +557,18 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return TeamRelayHost.of({ sharing, shareAction, start, connect });
+  return TeamRelayHost.of({
+    sharing,
+    shareAction,
+    start,
+    connect,
+    register: ensureRegistered(),
+    callAsHost: Effect.fn("TeamRelayHost.callAsHost")(function* (method, params) {
+      return yield* relay.call(method, params, yield* hostKey);
+    }),
+    ensureBotThread: (threadId, botPubkey) => ensureThread(threadId, botPubkey),
+    setBotThreads: (handler) => Effect.sync(() => void (botThreads = handler)),
+  });
 });
 
 export const layer = Layer.effect(TeamRelayHost, make);

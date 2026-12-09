@@ -69,7 +69,9 @@ export const makeRegistry = (initial: ReadonlyArray<BotChannel>) => {
   return BotChannels.of({
     get: (channel) => channels.get(channel),
     all: () => [...channels.values()],
-    register: (channel) => Effect.sync(() => void channels.set(channel.id, channel)),
+    register: Effect.fn("BotChannels.register")((channel: BotChannel) =>
+      Effect.sync(() => void channels.set(channel.id, channel)),
+    ),
   });
 };
 

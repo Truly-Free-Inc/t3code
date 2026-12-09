@@ -73,6 +73,7 @@ import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
+import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelaySocket from "./teamRelay/TeamRelaySocket.ts";
@@ -1015,6 +1016,14 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Keeps shared Team Relay threads mirrored and their collaborators' actions heard.
   Layer.effectDiscard(TeamRelayHost.TeamRelayHost.pipe(Effect.flatMap((host) => host.start))),
+  // Team Relay as a bot channel: the same BotChannels instance BotService asks.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const relayBots = yield* TeamRelayBots.TeamRelayBots;
+      yield* (yield* BotChannel.BotChannels).register(relayBots.channel);
+      yield* relayBots.start(yield* BotService.BotService);
+    }),
+  ).pipe(Layer.provide(BotChannel.layer)),
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
@@ -1040,7 +1049,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
   Layer.provide(
-    Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer).pipe(
+    TeamRelayBots.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
       Layer.provide(TeamRelaySocket.layer),
       Layer.provideMerge(TeamRelay.layer),
     ),

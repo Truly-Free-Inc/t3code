@@ -8,15 +8,21 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
+  BotError,
+  BotId,
   DEFAULT_SERVER_SETTINGS,
+  TeamRelayError,
   ThreadId,
   teamRelayConversationKey,
+  type Bot,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import type { BotWakeInput } from "../bots/BotService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -33,7 +39,9 @@ import {
   type NostrEvent,
 } from "./nostr.ts";
 import { openRelayConnection } from "./relayConnection.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamRelay from "./TeamRelay.ts";
+import * as TeamRelayBots from "./TeamRelayBots.ts";
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
@@ -62,16 +70,26 @@ interface Person {
 
 interface Channel {
   readonly kind: "public" | "private" | "dm" | "t3_thread";
+  /** Person ids, and bot pubkeys for bots in it. */
   readonly members: Set<string>;
   readonly owner?: string;
   readonly host?: string;
+  /** A bot thread's bot. */
+  readonly bot?: string;
+}
+
+interface FakeBot {
+  readonly ownerId: string;
+  readonly kind: "personal" | "team";
+  readonly host: string;
+  state: "pending" | "live" | "disabled";
 }
 
 interface Conn {
   readonly challenge: string;
   pubkey: string | null;
   readonly subs: Map<string, ReadonlyArray<Record<string, unknown>>>;
-  readonly out: Queue.Queue<ReadonlyArray<unknown>>;
+  readonly out: Queue.Queue<ReadonlyArray<unknown>, TeamRelayError>;
 }
 
 /**
@@ -98,6 +116,12 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       : []),
   ]);
   const hosts = new Map<string, string>();
+  /** Bot keys, as `teamrelay.registerbot` made them; `live` ones sign in. */
+  const bots = new Map<string, FakeBot>();
+  const isLiveBot = (pubkey: string | undefined) =>
+    pubkey !== undefined && bots.get(pubkey)?.state === "live";
+  /** A channel member id for a key: its person's id, or a bot's own key. */
+  const memberIdOf = (pubkey: string) => (bots.has(pubkey) ? pubkey : personOf(pubkey)?.id);
   const channels = new Map<string, Channel>();
   const shares = new Map<string, Map<string, Level>>();
   /** The thread argument of each `teamrelay.sharetargets` call ([] for a new thread). */
@@ -108,10 +132,18 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   const stored = yield* Queue.unbounded<NostrEvent>();
   const personOf = (pubkey: string) => people.get(pubkey);
   const keysOf = (personId: string) =>
-    [...people].filter(([, p]) => p.id === personId).map(([k]) => k);
+    bots.has(personId)
+      ? [personId]
+      : [...people].filter(([, p]) => p.id === personId).map(([k]) => k);
 
   const canRead = (pubkey: string, event: NostrEvent) => {
     if (event.kind === KIND.profile) return true;
+    if (bots.has(pubkey)) {
+      const channel = channels.get(tagValue(event, "h") ?? "");
+      return (
+        isLiveBot(pubkey) && channel?.kind !== "t3_thread" && channel?.members.has(pubkey) === true
+      );
+    }
     if (event.kind === KIND.giftWrap) return tagValue(event, "p") === pubkey;
     const channel = channels.get(tagValue(event, "h") ?? "");
     if (!channel) return false;
@@ -220,11 +252,21 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       const groupId = tagValue(event, "h");
       if (host) {
         if (event.kind === KIND.groupCreate && event.tags.some((t) => t[0] === "t3_thread")) {
+          const bot = tagValues(event, "bot");
+          if (
+            bot.length > 1 ||
+            (bot.length === 1 &&
+              (!isLiveBot(bot[0]) ||
+                bots.get(bot[0]!)!.ownerId !== host ||
+                bots.get(bot[0]!)!.host !== conn.pubkey))
+          )
+            return "restricted: a bot thread is only for a live bot of its owner on this host";
           channels.set(groupId!, {
             kind: "t3_thread",
             members: new Set([host]),
             owner: host,
             host: conn.pubkey!,
+            ...(bot[0] === undefined ? {} : { bot: bot[0] }),
           });
           yield* store(event);
           yield* publishState(groupId!);
@@ -238,14 +280,32 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
         }
         return "restricted: a T3 host posts only shared-thread activity";
       }
+      const saysBot = event.kind === KIND.profile && /"bot":\s*true/.test(event.content);
+      if (bots.has(conn.pubkey!)) {
+        if (event.kind === KIND.profile) {
+          if (!saysBot) return 'invalid: a bot\'s profile must say "bot": true';
+          yield* store(event);
+          return null;
+        }
+        const channel = channels.get(groupId ?? "");
+        if (event.kind !== KIND.chat || !channel?.members.has(conn.pubkey!))
+          return "restricted: a bot posts only in its DMs and channels";
+        const outsider = tagValues(event, "p").find(
+          (p) => !channel.members.has(memberIdOf(p) ?? ""),
+        );
+        if (outsider) return "invalid: a mention must name a member of the channel";
+        yield* store(event);
+        return null;
+      }
       const me = personOf(conn.pubkey!)!;
       if (event.kind === KIND.profile) {
+        if (saysBot) return "invalid: a person's profile can't say bot";
         yield* store(event);
         return null;
       }
       if (event.kind === KIND.groupCreate) {
         const dm = event.tags.some((t) => t[0] === "dm");
-        const members = new Set([me.id, ...tagValues(event, "p").map((p) => personOf(p)!.id)]);
+        const members = new Set([me.id, ...tagValues(event, "p").map((p) => memberIdOf(p)!)]);
         channels.set(groupId!, {
           kind: dm ? "dm" : event.tags.some((t) => t[0] === "private") ? "private" : "public",
           members,
@@ -262,13 +322,18 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
         if (!level && !forwardAnyway) return "invalid: no such channel";
         if (level && event.kind === KIND.threadAction && options.checkLevels) {
           const action = tagValue(event, "action") as Parameters<typeof decideThreadAction>[1];
-          if (decideThreadAction(level, action) === "deny")
+          if (decideThreadAction(level, action, { botThread: isLiveBot(channel.bot) }) === "deny")
             return `restricted: a ${level} share can't ${action}`;
         }
         yield* store(event);
         return null;
       }
       if (!channel.members.has(me.id)) return "restricted: join the channel to post in it";
+      if (
+        event.kind === KIND.chat &&
+        tagValues(event, "p").some((p) => !channel.members.has(memberIdOf(p) ?? ""))
+      )
+        return "invalid: a mention must name a member of the channel";
       if (event.kind === KIND.deletion) for (const id of tagValues(event, "e")) hidden.add(id);
       yield* store(event);
       return null;
@@ -279,7 +344,10 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       const [type, a, ...rest] = message;
       if (type === "AUTH") {
         const event = asNostrEvent(a)!;
-        const known = personOf(event.pubkey) !== undefined || hosts.has(event.pubkey);
+        const known =
+          personOf(event.pubkey) !== undefined ||
+          hosts.has(event.pubkey) ||
+          isLiveBot(event.pubkey);
         const valid =
           hasValidSignature(event) &&
           event.kind === KIND.clientAuth &&
@@ -330,7 +398,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
           challenge: `challenge-${++counter}`,
           pubkey: null,
           subs: new Map(),
-          out: yield* Queue.unbounded<ReadonlyArray<unknown>>(),
+          out: yield* Queue.unbounded<ReadonlyArray<unknown>, TeamRelayError>(),
         };
         conns.add(conn);
         yield* Effect.addFinalizer(() => Effect.sync(() => conns.delete(conn)));
@@ -360,6 +428,18 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
         const body =
           request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
         const { method, params } = JSON.parse(body) as { method: string; params: Array<unknown> };
+        if (!caller && (isLiveBot(auth.pubkey) || hosts.has(auth.pubkey))) {
+          if (method !== "teamrelay.resolvekey") return reply({ error: "not for this key" }, 403);
+          const person = personOf(params[0] as string);
+          if (!person) return reply({ error: "no such person" }, 404);
+          return reply({
+            result: {
+              personId: person.id,
+              displayName: person.name,
+              pubkeys: keysOf(person.id),
+            },
+          });
+        }
         if (!caller) return reply({ error: "unknown key" }, 403);
         switch (method) {
           case "teamrelay.whoami":
@@ -396,6 +476,50 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
               return reply({ error: "bad proof" }, 400);
             hosts.set(params[0] as string, caller.id);
             return reply({ result: { pubkey: params[0], registered: true } });
+          }
+          case "teamrelay.registerbot": {
+            const [pubkey, , kind, rawProof, hostKey] = params as [
+              string,
+              string,
+              "personal" | "team",
+              unknown,
+              string,
+            ];
+            const proof = asNostrEvent(rawProof);
+            if (
+              !proof ||
+              !hasValidSignature(proof) ||
+              proof.kind !== KIND.httpAuth ||
+              proof.pubkey !== pubkey ||
+              tagValue(proof, "t3_bot") !== caller.id
+            )
+              return reply({ error: "bad proof" }, 400);
+            if (hosts.get(hostKey) !== caller.id) return reply({ error: "not your host" }, 403);
+            if (bots.has(pubkey)) return reply({ result: { pubkey, registered: false } });
+            bots.set(pubkey, {
+              ownerId: caller.id,
+              kind,
+              host: hostKey,
+              state: kind === "team" ? "pending" : "live",
+            });
+            return reply({
+              result: { pubkey, registered: true, kind, host: hostKey, pending: kind === "team" },
+            });
+          }
+          case "teamrelay.disablebot":
+          case "teamrelay.enablebot": {
+            const bot = bots.get(params[0] as string);
+            if (!bot || bot.ownerId !== caller.id) return reply({ error: "not your bot" }, 403);
+            bot.state = method === "teamrelay.disablebot" ? "disabled" : "live";
+            // Cut off at once: the relay drops the bot's connections.
+            if (bot.state === "disabled")
+              for (const conn of conns)
+                if (conn.pubkey === params[0])
+                  yield* Queue.fail(
+                    conn.out,
+                    new TeamRelayError({ reason: "unreachable", detail: "disabled" }),
+                  );
+            return reply({ result: { [bot.state]: true } });
           }
           case "teamrelay.sharethread": {
             const [thread, , subjectId, level] = params as [string, string, string, Level];
@@ -455,7 +579,17 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   const next = (test: (event: NostrEvent) => boolean): Effect.Effect<NostrEvent> =>
     Queue.take(stored).pipe(Effect.filterOrElse(test, () => next(test)));
 
-  return { people, events, socket, http, next, shareTargetCalls };
+  /** Someone who may add members there adds a bot (kind 9000), or an Admin approves one. */
+  const addMember = (groupId: string, memberId: string) =>
+    Effect.gen(function* () {
+      channels.get(groupId)!.members.add(memberId);
+      yield* publishState(groupId);
+    });
+  const approveBot = (pubkey: string) => {
+    bots.get(pubkey)!.state = "live";
+  };
+
+  return { people, events, socket, http, next, shareTargetCalls, bots, addMember, approveBot };
 });
 
 type FakeRelay = Effect.Success<ReturnType<typeof makeFakeRelay>>;
@@ -479,14 +613,20 @@ const makeLayer = (
     }),
     Layer.mock(ServerSecretStore.ServerSecretStore)({
       get: (name) => Effect.succeed(Option.fromNullishOr(secrets.get(name))),
-      getOrCreateRandom: (name) => Effect.succeed(secrets.get(name)!),
+      getOrCreateRandom: (name) =>
+        Effect.sync(() => {
+          if (!secrets.has(name)) secrets.set(name, new Uint8Array(32).fill(20 + secrets.size));
+          return secrets.get(name)!;
+        }),
       remove: (name) => Effect.sync(() => void secrets.delete(name)),
     }),
   );
-  return Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer).pipe(
+  return TeamRelayBots.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
     Layer.provide(fake.socket),
     Layer.provide(Layer.mock(Orchestrator.OrchestratorV2)(orchestrator)),
     Layer.provideMerge(TeamRelay.layer),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(base),
   );
 };
@@ -959,5 +1099,315 @@ describe("TeamRelayHost", () => {
         }),
       );
     },
+  );
+});
+
+describe("TeamRelayBots", () => {
+  const bot = (kind: "personal" | "team", enabled = true): Bot =>
+    ({
+      id: BotId.make(kind === "personal" ? "bot:pal" : "bot:helper"),
+      name: kind === "personal" ? "Pal" : "Helper",
+      kind,
+      enabled,
+      wake: { mentions: true, directMessages: true, routines: false },
+    }) as Bot;
+
+  /** BotService's side, as the adapter sees it: wakes, and answers only from `turnAsker`. */
+  const makeWaker = Effect.gen(function* () {
+    const wakes = yield* Queue.unbounded<BotWakeInput>();
+    const answers: Array<{ readonly askerId: string; readonly decision: string }> = [];
+    const turnAsker = { id: "p-bob" };
+    const waker: TeamRelayBots.BotWaker = {
+      list: () => Effect.succeed({ bots: [] }),
+      wake: (input) =>
+        Queue.offer(wakes, input).pipe(
+          Effect.as({
+            threadId: ThreadId.make(`thread:bot:${input.conversationKey}`),
+            conversationKey: input.conversationKey,
+          }),
+        ),
+      answerApproval: (input) =>
+        input.asker.id === turnAsker.id
+          ? Effect.sync(
+              () => void answers.push({ askerId: input.asker.id, decision: input.decision }),
+            )
+          : Effect.fail(
+              new BotError({
+                reason: "invalid",
+                message: "Only the person who asked can answer this request.",
+              }),
+            ),
+    };
+    return { wakes, answers, turnAsker, waker };
+  });
+
+  const withBots = <A, E>(
+    options: { readonly checkLevels: boolean },
+    body: (harness: {
+      readonly fake: FakeRelay;
+      readonly waker: Effect.Success<typeof makeWaker>;
+      readonly bots: TeamRelayBots.TeamRelayBots["Service"];
+    }) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof makeLayer>> | Scope.Scope>,
+  ) =>
+    Effect.gen(function* () {
+      const waker = yield* makeWaker;
+      return yield* withRelay(
+        options,
+        (fake) =>
+          Effect.gen(function* () {
+            const bots = yield* TeamRelayBots.TeamRelayBots;
+            yield* bots.start(waker.waker);
+            return yield* body({ fake, waker, bots });
+          }),
+        {
+          getThreadShell: () => Effect.succeed({ title: "Bot chat" } as never),
+          getThreadEventSequence: () => Effect.succeed(0),
+          streamStoredEventsFrom: () => Stream.never,
+        },
+      );
+    });
+
+  const botKeyOf = (fake: FakeRelay, kind: "personal" | "team") =>
+    [...fake.bots].find(([, b]) => b.kind === kind)![0];
+
+  /** Someone's own client posts a kind 9 and the relay takes it. */
+  const post = (
+    fake: FakeRelay,
+    secretKey: Uint8Array,
+    groupId: string,
+    content: string,
+    tags: ReadonlyArray<ReadonlyArray<string>> = [],
+  ) =>
+    Effect.gen(function* () {
+      const connection = yield* bobConnection(fake, secretKey);
+      const event = signEvent(secretKey, {
+        kind: KIND.chat,
+        created_at: NOW,
+        tags: [["h", groupId], ...tags],
+        content,
+      });
+      yield* connection.publish(event);
+      return event;
+    });
+
+  const auditOutcomes = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{
+      readonly outcome: string;
+    }>`SELECT outcome FROM bot_audit ORDER BY audit_id`;
+  });
+
+  it.effect("registers a bot on this host with proof it holds its key, and a bot profile", () =>
+    withBots({ checkLevels: true }, ({ fake, bots }) =>
+      Effect.gen(function* () {
+        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("personal") });
+        const pal = botKeyOf(fake, "personal");
+        expect(fake.bots.get(pal)).toEqual({
+          ownerId: "p-alice",
+          kind: "personal",
+          host: HOST,
+          state: "live",
+        });
+        const profile = fake.events.find((e) => e.kind === KIND.profile && e.pubkey === pal);
+        expect(JSON.parse(profile!.content)).toEqual({ name: "Pal", bot: true });
+      }),
+    ),
+  );
+
+  it.effect("a DM wakes a personal bot only from its owner", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("personal") });
+        const pal = botKeyOf(fake, "personal");
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        // The real relay keeps anyone else out of a personal bot's DMs; the host checks anyway.
+        const bob = yield* bobConnection(fake);
+        yield* bob.publish(
+          signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW,
+            tags: [["h", "dm-bob-pal"], ["dm"], ["p", pal]],
+            content: "",
+          }),
+        );
+        yield* post(fake, BOB_KEY, "dm-bob-pal", "do my bidding");
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [pal] });
+        yield* chat.act({ _tag: "post", groupId: groupId!, content: "what's on today?" });
+        const woke = yield* Queue.take(waker.wakes);
+        expect(woke).toMatchObject({
+          botId: "bot:pal",
+          channel: "team-relay",
+          conversationKey: groupId,
+          asker: { channel: "team-relay", id: "p-alice", displayName: "Alice" },
+          text: "what's on today?",
+        });
+        expect(yield* Queue.size(waker.wakes)).toBe(0);
+        expect((yield* auditOutcomes).map((row) => row.outcome)).toContain("refused-not-owner");
+      }),
+    ),
+  );
+
+  it.effect("a mention wakes a team bot, and its reply carries the root and a thread link", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+        const helper = botKeyOf(fake, "team");
+        expect(fake.bots.get(helper)?.state).toBe("pending");
+        fake.approveBot(helper);
+        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+        const bob = yield* bobConnection(fake);
+        yield* bob.publish(
+          signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW,
+            tags: [["h", "launch"]],
+            content: "",
+          }),
+        );
+        yield* fake.addMember("launch", helper);
+        yield* post(fake, BOB_KEY, "launch", "no mention, no wake");
+        const asked = yield* post(fake, BOB_KEY, "launch", "@Helper ship it?", [["p", helper]]);
+        const woke = yield* Queue.take(waker.wakes);
+        expect(woke).toMatchObject({
+          botId: "bot:helper",
+          conversationKey: `launch/${asked.id}`,
+          asker: { id: "p-bob" },
+          wakeId: asked.id,
+        });
+        const threadId = ThreadId.make(`thread:bot:launch/${asked.id}`);
+        const botThread = TeamRelayHost.threadGroupId(HOST, threadId);
+        const created = yield* fake.next(
+          (e) => e.kind === KIND.groupCreate && tagValue(e, "h") === botThread,
+        );
+        expect(created.tags).toContainEqual(["bot", helper]);
+        // Shared with the asker at prompt, so they can read it and answer its Yes/No.
+        yield* fake.next(
+          (e) =>
+            e.kind === KIND.threadGrant &&
+            tagValue(e, "h") === botThread &&
+            tagValue(e, "p") === BOB &&
+            tagValue(e, "level") === "prompt",
+        );
+
+        yield* bots.channel.reply({
+          botId: BotId.make("bot:helper"),
+          conversationKey: `launch/${asked.id}`,
+          threadId,
+          text: "Shipped.",
+        });
+        const answer = yield* fake.next((e) => e.kind === KIND.chat && e.pubkey === helper);
+        expect(answer.content).toBe("Shipped.");
+        expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
+        expect(answer.tags).toContainEqual(["t3_thread", botThread]);
+
+        // A reply in the conversation wakes it without a mention.
+        yield* post(fake, BOB_KEY, "launch", "and the docs?", [["e", asked.id, "", "root"]]);
+        expect(yield* Queue.take(waker.wakes)).toMatchObject({
+          conversationKey: `launch/${asked.id}`,
+          text: "and the docs?",
+        });
+      }),
+    ),
+  );
+
+  /** Bob's team bot conversation, with an approval asked of him in it. */
+  const askedApproval = (
+    fake: FakeRelay,
+    waker: Effect.Success<typeof makeWaker>,
+    bots: TeamRelayBots.TeamRelayBots["Service"],
+  ) =>
+    Effect.gen(function* () {
+      yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+      const helper = botKeyOf(fake, "team");
+      fake.approveBot(helper);
+      yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+      const bob = yield* bobConnection(fake);
+      yield* bob.publish(
+        signEvent(BOB_KEY, {
+          kind: KIND.groupCreate,
+          created_at: NOW,
+          tags: [["h", "launch"]],
+          content: "",
+        }),
+      );
+      yield* fake.addMember("launch", helper);
+      yield* fake.addMember("launch", "p-alice");
+      const asked = yield* post(fake, BOB_KEY, "launch", "deploy", [["p", helper]]);
+      yield* Queue.take(waker.wakes);
+      const threadId = ThreadId.make(`thread:bot:launch/${asked.id}`);
+      const botThread = TeamRelayHost.threadGroupId(HOST, threadId);
+      yield* fake.next((e) => e.kind === KIND.threadGrant && tagValue(e, "p") === BOB);
+      yield* bots.channel.askApproval({
+        botId: BotId.make("bot:helper"),
+        asker: { channel: "team-relay", id: "p-bob", displayName: "Bob" },
+        threadId,
+        request: { id: "request-1", kind: "command" } as never,
+      });
+      const question = yield* fake.next(
+        (e) => e.kind === KIND.chat && e.pubkey === helper && tagValue(e, "approval") !== undefined,
+      );
+      return { helper, threadId, botThread, question };
+    });
+
+  const answer = (fake: FakeRelay, secretKey: Uint8Array, botThread: string) =>
+    Effect.gen(function* () {
+      const connection = yield* bobConnection(fake, secretKey);
+      const event = signEvent(secretKey, {
+        kind: KIND.threadAction,
+        created_at: NOW,
+        tags: [
+          ["h", botThread],
+          ["action", "answer_approval"],
+        ],
+        content: JSON.stringify({ requestId: "request-1", decision: "accept" }),
+      });
+      const published = yield* connection.publish(event).pipe(Effect.exit);
+      if (published._tag === "Failure") return { outcome: "refused by the relay" };
+      const result = yield* fake.next(
+        (e) => e.kind === KIND.threadActivity && e.content.includes(event.id),
+      );
+      return JSON.parse(result.content) as { outcome: string; reason?: string };
+    });
+
+  it.effect("asks Yes/No in the conversation; only the turn's asker's answer counts", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        const { botThread, question } = yield* askedApproval(fake, waker, bots);
+        expect(question.tags).toContainEqual(["approval", botThread, "request-1"]);
+        expect(question.tags).toContainEqual(["p", BOB]);
+        // Alice owns the bot thread (full), but Bob asked this turn.
+        expect(yield* answer(fake, ALICE_KEY, botThread)).toMatchObject({ outcome: "refused" });
+        expect(waker.answers).toEqual([]);
+        expect(yield* answer(fake, BOB_KEY, botThread)).toMatchObject({ outcome: "done" });
+        expect(waker.answers).toEqual([{ askerId: "p-bob", decision: "accept" }]);
+      }),
+    ),
+  );
+
+  it.effect("disabling stops wakes and replies, and prompt no longer answers in its thread", () =>
+    // A relay that lets every action through: the host alone holds the line.
+    withBots({ checkLevels: false }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        const { helper, threadId, botThread } = yield* askedApproval(fake, waker, bots);
+        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team", false) });
+        expect(fake.bots.get(helper)?.state).toBe("disabled");
+        const reply = yield* bots.channel
+          .reply({
+            botId: BotId.make("bot:helper"),
+            conversationKey: "launch",
+            threadId,
+            text: "still here",
+          })
+          .pipe(Effect.exit);
+        expect(reply._tag).toBe("Failure");
+        yield* post(fake, BOB_KEY, "launch", "are you there?", [["p", helper]]);
+        expect(yield* Queue.size(waker.wakes)).toBe(0);
+        expect(yield* answer(fake, BOB_KEY, botThread)).toMatchObject({ outcome: "refused" });
+        expect(waker.answers).toEqual([]);
+        expect(fake.events.some((e) => e.pubkey === helper && e.content === "still here")).toBe(
+          false,
+        );
+      }),
+    ),
   );
 });

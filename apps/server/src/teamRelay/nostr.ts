@@ -416,3 +416,9 @@ export const profileName = (content: string) => {
   const name = decoded.value.display_name ?? decoded.value.name;
   return typeof name === "string" && name.trim() ? name.trim() : undefined;
 };
+
+/** A kind 0 that says `"bot": true` (NIP-24). */
+export const profileIsBot = (content: string) => {
+  const decoded = decodeProfile(content);
+  return decoded._tag === "Some" && decoded.value.bot === true;
+};

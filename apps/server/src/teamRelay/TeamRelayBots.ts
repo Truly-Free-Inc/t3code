@@ -1,0 +1,685 @@
+/**
+ * Team Relay as a bot channel (team-relay docs/bots.md): each bot enabled here has its own key and
+ * relay session on this host, wakes through BotService for the person who wrote, and answers as
+ * itself. Only a turn's asker may answer its Yes/No, from the bot thread shared with them.
+ */
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
+import {
+  RuntimeRequestId,
+  TeamRelayError,
+  TeamRelayIdentity,
+  teamRelayConversationKey,
+  type Bot,
+  type BotAsker,
+  type BotChannelId,
+  type BotId,
+  type ThreadId,
+} from "@t3tools/contracts";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { BotChannelError, type BotChannel } from "../bots/BotChannel.ts";
+import type { BotService } from "../bots/BotService.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import {
+  hasValidSignature,
+  KIND,
+  ProfileContent,
+  profileIsBot,
+  profileName,
+  publicKeyOf,
+  signEvent,
+  tagValue,
+  tagValues,
+  type NostrEvent,
+} from "./nostr.ts";
+import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
+import * as TeamRelay from "./TeamRelay.ts";
+import * as TeamRelayHost from "./TeamRelayHost.ts";
+import * as TeamRelaySocket from "./TeamRelaySocket.ts";
+
+const TEAM_RELAY_BOT_CHANNEL: BotChannelId = "team-relay";
+
+/** What the adapter needs from BotService, handed over at start so the layers don't cycle. */
+export type BotWaker = Pick<BotService["Service"], "wake" | "answerApproval" | "list">;
+
+export class TeamRelayBots extends Context.Service<
+  TeamRelayBots,
+  {
+    readonly channel: BotChannel;
+    /** Hears bots' conversations and answers in their threads; keeps their sessions open. */
+    readonly start: (bots: BotWaker) => Effect.Effect<void>;
+  }
+>()("t3/teamRelay/TeamRelayBots") {}
+
+/** Replies longer than this are cut; the bot thread in T3 has the whole answer. */
+const REPLY_TEXT_LIMIT = 16 * 1024;
+const RECONCILE_EVERY = "2 minutes";
+
+const encoder = new TextEncoder();
+const encodeProfile = Schema.encodeSync(ProfileContent);
+const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
+const decodeRegistered = Schema.decodeUnknownEffect(Schema.Struct({ pending: Schema.Boolean }));
+const ResolvedKey = Schema.Struct({
+  personId: Schema.String,
+  displayName: Schema.String,
+  pubkeys: Schema.Array(Schema.String),
+});
+type ResolvedKey = typeof ResolvedKey.Type;
+const decodeResolved = Schema.decodeUnknownEffect(ResolvedKey);
+const PubkeysJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const decodePubkeys = Schema.decodeUnknownOption(PubkeysJson);
+const encodePubkeys = Schema.encodeSync(PubkeysJson);
+const isTeamRelayError = Schema.is(TeamRelayError);
+
+/** A file name safe on every OS: bot ids hold a colon. */
+const keySecretName = (botId: BotId) =>
+  `team-relay-bot-key-${bytesToHex(sha256(encoder.encode(botId))).slice(0, 32)}`;
+
+type RelayBotState = "live" | "pending" | "disabled" | "deleted";
+
+interface RelayBotRow {
+  readonly bot_id: string;
+  readonly pubkey: string;
+  readonly relay_url: string;
+  readonly state: RelayBotState;
+}
+
+interface BotThreadRow {
+  readonly thread_id: string;
+  readonly bot_id: string;
+  readonly conversation_group_id: string;
+  readonly root_id: string | null;
+  readonly bot_thread_group_id: string | null;
+}
+
+interface BotSession {
+  readonly botId: BotId;
+  readonly key: string;
+  readonly pubkey: string;
+  readonly secretKey: Uint8Array;
+  readonly connection: RelayConnection;
+  readonly scope: Scope.Closeable;
+  open: boolean;
+  readonly dms: Map<string, boolean>;
+}
+
+const make = Effect.gen(function* () {
+  const relay = yield* TeamRelay.TeamRelay;
+  const host = yield* TeamRelayHost.TeamRelayHost;
+  const sockets = yield* TeamRelaySocket.TeamRelaySocket;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const settings = yield* ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
+  const layerScope = yield* Effect.scope;
+  const sessionLock = yield* Semaphore.make(1);
+  const reconcileLock = yield* Semaphore.make(1);
+  const bots = new Map<BotId, Bot>();
+  const sessions = new Map<BotId, BotSession>();
+  let waker: BotWaker | null = null;
+  let ownerPersonId: string | null = null;
+
+  const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
+  const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  const relayOn = settings.getSettings.pipe(
+    Effect.map((s) => s.teamRelayEnabled && s.teamRelayUrl.trim() !== ""),
+    Effect.orElseSucceed(() => false),
+  );
+
+  const botKey = (botId: BotId) =>
+    secrets
+      .getOrCreateRandom(keySecretName(botId), 32)
+      .pipe(
+        Effect.mapError(
+          () =>
+            new TeamRelayError({ reason: "failed", detail: "The bot's key could not be read." }),
+        ),
+      );
+
+  /** Adapter-side refusals; BotService records wakes, questions and answers itself. */
+  const audit = Effect.fn("TeamRelayBots.audit")(
+    function* (row: {
+      readonly botId: BotId | string;
+      readonly kind: "wake" | "approval" | "admin";
+      readonly subject: string;
+      readonly outcome: string;
+      readonly askerId?: string;
+      readonly ref?: string;
+    }) {
+      const at = yield* nowIso;
+      yield* sql`
+        INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+        VALUES (${at}, ${row.botId},
+          ${row.askerId === undefined ? null : `${TEAM_RELAY_BOT_CHANNEL}:${row.askerId}`},
+          ${TEAM_RELAY_BOT_CHANNEL}, ${row.kind}, ${row.subject}, ${row.outcome}, ${row.ref ?? null})
+      `;
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
+  const owner = Effect.gen(function* () {
+    if (ownerPersonId !== null) return ownerPersonId;
+    const identity = yield* relay.call("teamrelay.whoami", []).pipe(Effect.flatMap(decodeIdentity));
+    ownerPersonId = identity.personId;
+    return identity.personId;
+  });
+
+  /** The active person holding `pubkey`, or undefined for a bot, a host or a stranger. */
+  const resolveKey = Effect.fn("TeamRelayBots.resolveKey")(function* (pubkey: string) {
+    const resolved = yield* host.callAsHost("teamrelay.resolvekey", [pubkey]).pipe(
+      Effect.flatMap(decodeResolved),
+      Effect.map((person): ResolvedKey | undefined => person),
+      Effect.catchIf(
+        (error) => isTeamRelayError(error) && error.status === 404,
+        () => Effect.succeed(undefined),
+      ),
+    );
+    if (resolved !== undefined) {
+      const at = yield* nowIso;
+      yield* sql`
+        INSERT INTO team_relay_bot_asker (person_id, pubkeys_json, updated_at)
+        VALUES (${resolved.personId}, ${encodePubkeys(resolved.pubkeys)}, ${at})
+        ON CONFLICT (person_id) DO UPDATE SET pubkeys_json = excluded.pubkeys_json,
+          updated_at = excluded.updated_at
+      `;
+    }
+    return resolved;
+  });
+
+  const relayRow = (botId: BotId) =>
+    sql<RelayBotRow>`SELECT * FROM team_relay_bot WHERE bot_id = ${botId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
+
+  const setState = Effect.fn("TeamRelayBots.setState")(function* (
+    botId: BotId,
+    state: RelayBotState,
+  ) {
+    const at = yield* nowIso;
+    yield* sql`UPDATE team_relay_bot SET state = ${state}, updated_at = ${at}
+      WHERE bot_id = ${botId}`;
+  });
+
+  const threadRow = (threadId: ThreadId) =>
+    sql<BotThreadRow>`SELECT * FROM team_relay_bot_thread WHERE thread_id = ${threadId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
+
+  /** NIP-24: the relay refuses a bot key's profile without `"bot": true`. */
+  const publishProfile = Effect.fn("TeamRelayBots.publishProfile")(function* (
+    session: BotSession,
+    bot: Bot,
+  ) {
+    const existing = yield* session.connection.query([
+      { kinds: [KIND.profile], authors: [session.pubkey], limit: 1 },
+    ]);
+    const current = existing[0];
+    if (current && profileIsBot(current.content) && profileName(current.content) === bot.name)
+      return;
+    yield* session.connection.publish(
+      signEvent(session.secretKey, {
+        kind: KIND.profile,
+        created_at: yield* nowSeconds,
+        tags: [],
+        content: encodeProfile({ name: bot.name, bot: true }),
+      }),
+    );
+  });
+
+  const disconnect = (botId: BotId) =>
+    sessionLock.withPermits(1)(
+      Effect.gen(function* () {
+        const session = sessions.get(botId);
+        if (!session) return;
+        sessions.delete(botId);
+        yield* Scope.close(session.scope, Exit.void);
+      }),
+    );
+
+  const isDm = Effect.fn("TeamRelayBots.isDm")(function* (session: BotSession, groupId: string) {
+    const known = session.dms.get(groupId);
+    if (known !== undefined) return known;
+    const metadata = yield* session.connection.query([
+      { kinds: [KIND.groupMetadata], "#d": [groupId] },
+    ]);
+    const newest = [...metadata].sort((a, b) => b.created_at - a.created_at)[0];
+    const dm = newest?.tags.some((tag) => tag[0] === "dm") === true;
+    session.dms.set(groupId, dm);
+    return dm;
+  });
+
+  /** A message the bot can read: wakes it when it's addressed to it by someone it may serve. */
+  const hear = Effect.fn("TeamRelayBots.hear")(function* (session: BotSession, event: NostrEvent) {
+    if (event.kind !== KIND.chat || event.pubkey === session.pubkey) return;
+    if (!hasValidSignature(event)) return;
+    const bots_ = waker;
+    const bot = bots.get(session.botId);
+    if (bots_ === null || bot === undefined || !bot.enabled) return;
+    const groupId = tagValue(event, "h");
+    if (!groupId) return;
+    const root = event.tags.find((tag) => tag[0] === "e" && tag[3] === "root")?.[1];
+    let rootId: string | null;
+    if (yield* isDm(session, groupId)) {
+      if (!bot.wake.directMessages) return;
+      // A DM is one conversation: the web client doesn't thread replies.
+      rootId = null;
+    } else if (bot.kind === "personal") {
+      return;
+    } else if (tagValues(event, "p").includes(session.pubkey)) {
+      if (!bot.wake.mentions) return;
+      rootId = root ?? event.id;
+    } else if (root !== undefined) {
+      const known = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM team_relay_bot_thread
+        WHERE bot_id = ${bot.id} AND conversation_group_id = ${groupId} AND root_id = ${root}
+      `;
+      if (known.length === 0) return;
+      rootId = root;
+    } else {
+      return;
+    }
+    // Bots, hosts and keys nobody holds resolve to no one: a bot never wakes another bot.
+    const person = yield* resolveKey(event.pubkey);
+    if (person === undefined) return;
+    if (bot.kind === "personal" && person.personId !== (yield* owner)) {
+      return yield* audit({
+        botId: bot.id,
+        kind: "wake",
+        subject: `group:${groupId}`,
+        outcome: "refused-not-owner",
+        askerId: person.personId,
+        ref: event.id,
+      });
+    }
+    const asker: BotAsker = {
+      channel: TEAM_RELAY_BOT_CHANNEL,
+      id: person.personId,
+      displayName: person.displayName.trim() || "Team Relay user",
+    };
+    const conversationKey = rootId === null ? groupId : `${groupId}/${rootId}`;
+    const { threadId } = yield* bots_.wake({
+      botId: bot.id,
+      channel: TEAM_RELAY_BOT_CHANNEL,
+      conversationKey,
+      asker,
+      text: event.content,
+      wakeId: event.id,
+    });
+    const at = yield* nowIso;
+    yield* sql`
+      INSERT OR IGNORE INTO team_relay_bot_thread
+        (thread_id, bot_id, conversation_group_id, root_id, bot_thread_group_id, created_at)
+      VALUES (${threadId}, ${bot.id}, ${groupId}, ${rootId}, NULL, ${at})
+    `;
+    const botThread = yield* host.ensureBotThread(threadId, session.pubkey);
+    yield* sql`UPDATE team_relay_bot_thread SET bot_thread_group_id = ${botThread}
+      WHERE thread_id = ${threadId}`;
+    if (person.personId === (yield* owner)) return;
+    const shared = yield* sql`SELECT 1 FROM team_relay_bot_share
+      WHERE thread_id = ${threadId} AND person_id = ${person.personId}`;
+    if (shared.length > 0) return;
+    yield* relay.call("teamrelay.sharethread", [botThread, "person", person.personId, "prompt"]);
+    yield* sql`INSERT OR IGNORE INTO team_relay_bot_share (thread_id, person_id)
+      VALUES (${threadId}, ${person.personId})`;
+  });
+
+  const connect = (bot: Bot, secretKey: Uint8Array) =>
+    sessionLock.withPermits(1)(
+      Effect.gen(function* () {
+        const credentials = yield* relay.credentials;
+        const pubkey = publicKeyOf(secretKey);
+        const sessionKey = `${credentials.url}|${pubkey}`;
+        const existing = sessions.get(bot.id);
+        if (existing && existing.open && existing.key === sessionKey) return existing;
+        if (existing) {
+          sessions.delete(bot.id);
+          yield* Scope.close(existing.scope, Exit.void);
+        }
+        const scope = yield* Scope.fork(layerScope);
+        const opened = yield* Effect.gen(function* () {
+          const wire = yield* sockets.open(credentials.url);
+          const connection = yield* openRelayConnection(wire, credentials.url, secretKey);
+          const session: BotSession = {
+            botId: bot.id,
+            key: sessionKey,
+            pubkey,
+            secretKey,
+            connection,
+            scope,
+            open: true,
+            dms: new Map(),
+          };
+          yield* connection.closed.pipe(
+            Effect.andThen(Effect.sync(() => (session.open = false))),
+            Effect.forkScoped,
+          );
+          yield* publishProfile(session, bot);
+          // One message at a time, in the relay's order, beside the reader that delivers them.
+          const inbox = yield* Queue.unbounded<NostrEvent>();
+          yield* Queue.take(inbox).pipe(
+            Effect.flatMap((event) =>
+              hear(session, event).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("team relay: a bot could not answer a message", { cause }),
+                ),
+              ),
+            ),
+            Effect.forever,
+            Effect.forkScoped,
+          );
+          yield* connection.subscribe(
+            "wake",
+            [{ kinds: [KIND.chat], since: yield* nowSeconds }],
+            (event) => Queue.offer(inbox, event).pipe(Effect.asVoid),
+          );
+          return session;
+        }).pipe(
+          Scope.provide(scope),
+          Effect.onError(() => Scope.close(scope, Exit.void)),
+        );
+        sessions.set(bot.id, opened);
+        return opened;
+      }),
+    );
+
+  /** Registers the bot's key on first use, re-enables it after a stop, and opens its session. */
+  const ensureLive = Effect.fn("TeamRelayBots.ensureLive")(function* (bot: Bot) {
+    const credentials = yield* relay.credentials;
+    const secretKey = yield* botKey(bot.id);
+    const pubkey = publicKeyOf(secretKey);
+    const row = yield* relayRow(bot.id);
+    let state: RelayBotState;
+    if (row === undefined || row.relay_url !== credentials.url || row.pubkey !== pubkey) {
+      const hostPubkey = yield* host.register;
+      const proof = signEvent(secretKey, {
+        kind: KIND.httpAuth,
+        created_at: yield* nowSeconds,
+        tags: [["t3_bot", yield* owner]],
+        content: "",
+      });
+      const registered = yield* relay
+        .call("teamrelay.registerbot", [pubkey, bot.name, bot.kind, proof, hostPubkey])
+        .pipe(Effect.flatMap(decodeRegistered));
+      state = registered.pending ? "pending" : "live";
+      const at = yield* nowIso;
+      yield* sql`
+        INSERT INTO team_relay_bot (bot_id, pubkey, relay_url, state, profile_name, registered_at,
+          updated_at)
+        VALUES (${bot.id}, ${pubkey}, ${credentials.url}, ${state}, ${bot.name}, ${at}, ${at})
+        ON CONFLICT (bot_id) DO UPDATE SET pubkey = excluded.pubkey,
+          relay_url = excluded.relay_url, state = excluded.state, updated_at = excluded.updated_at
+      `;
+      yield* audit({
+        botId: bot.id,
+        kind: "admin",
+        subject: "team-relay:register",
+        outcome: state,
+      });
+    } else if (row.state === "disabled" || row.state === "deleted") {
+      yield* relay.call("teamrelay.enablebot", [pubkey]);
+      state = "live";
+      yield* setState(bot.id, state);
+      yield* audit({ botId: bot.id, kind: "admin", subject: "team-relay:enable", outcome: "ok" });
+    } else {
+      state = row.state;
+    }
+    // A team bot signs in once an Admin approves it; until then the relay refuses the session.
+    const session = yield* connect(bot, secretKey).pipe(
+      Effect.catch((error) => (state === "pending" ? Effect.succeed(null) : Effect.fail(error))),
+    );
+    if (session === null) return;
+    if (state === "pending") yield* setState(bot.id, "live");
+    yield* publishProfile(session, bot);
+  });
+
+  /** The kill switch's relay half: the session ends here first, then the relay cuts the key off. */
+  const stop = Effect.fn("TeamRelayBots.stop")(function* (
+    botId: BotId,
+    state: "disabled" | "deleted",
+  ) {
+    yield* disconnect(botId);
+    const row = yield* relayRow(botId);
+    if (row === undefined || row.state === state) return;
+    if (row.state !== "disabled" && row.state !== "deleted") {
+      yield* relay.call("teamrelay.disablebot", [row.pubkey]);
+      yield* audit({ botId, kind: "admin", subject: "team-relay:disable", outcome: "ok" });
+    }
+    yield* setState(botId, state);
+  });
+
+  const reconcile = (bot: Bot | undefined, botId: BotId) =>
+    reconcileLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (!(yield* relayOn)) return;
+        if (bot === undefined) return yield* stop(botId, "deleted");
+        if (bot.enabled) return yield* ensureLive(bot);
+        return yield* stop(botId, "disabled");
+      }),
+    );
+
+  const reconcileAll = Effect.gen(function* () {
+    if (!(yield* relayOn)) return;
+    const rows = yield* sql<RelayBotRow>`SELECT * FROM team_relay_bot`;
+    const ids = new Set<BotId>([...bots.keys(), ...rows.map((row) => row.bot_id as BotId)]);
+    for (const botId of ids) {
+      const bot = bots.get(botId);
+      const row = rows.find((r) => r.bot_id === botId);
+      const session = sessions.get(botId);
+      if (bot?.enabled && session?.open === true && row?.state === "live") continue;
+      if (
+        !bot?.enabled &&
+        (row === undefined || row.state === "disabled" || row.state === "deleted")
+      )
+        continue;
+      yield* reconcile(bot, botId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("team relay: a bot could not be brought up to date", { cause }),
+        ),
+      );
+    }
+  });
+
+  const sessionFor = Effect.fn("TeamRelayBots.sessionFor")(function* (botId: BotId) {
+    const bot = bots.get(botId);
+    if (bot === undefined || !bot.enabled)
+      return yield* new TeamRelayError({ reason: "refused", detail: "The bot is turned off." });
+    const session = sessions.get(botId);
+    if (session?.open) return session;
+    yield* reconcile(bot, botId);
+    const reopened = sessions.get(botId);
+    if (!reopened?.open)
+      return yield* new TeamRelayError({
+        reason: "unreachable",
+        detail: "The bot isn't signed in.",
+      });
+    return reopened;
+  });
+
+  const conversationOf = Effect.fn("TeamRelayBots.conversationOf")(function* (threadId: ThreadId) {
+    const row = yield* threadRow(threadId);
+    if (row === undefined)
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail: "Not a Team Relay conversation.",
+      });
+    return row;
+  });
+
+  const conversationTags = (row: BotThreadRow) => [
+    ["h", row.conversation_group_id],
+    ...(row.root_id === null ? [] : [["e", row.root_id, "", "root"]]),
+  ];
+
+  const channelError = (operation: "reply" | "askApproval") => (cause: unknown) =>
+    new BotChannelError({ channel: TEAM_RELAY_BOT_CHANNEL, operation, cause });
+
+  const reply: BotChannel["reply"] = Effect.fn("TeamRelayBots.reply")(
+    function* (input) {
+      const row = yield* conversationOf(input.threadId);
+      const session = yield* sessionFor(input.botId);
+      const text =
+        input.text.length > REPLY_TEXT_LIMIT
+          ? `${input.text.slice(0, REPLY_TEXT_LIMIT)}…`
+          : input.text;
+      yield* session.connection.publish(
+        signEvent(session.secretKey, {
+          kind: KIND.chat,
+          created_at: yield* nowSeconds,
+          tags: [
+            ...conversationTags(row),
+            ...(row.bot_thread_group_id === null ? [] : [["t3_thread", row.bot_thread_group_id]]),
+          ],
+          content: text,
+        }),
+      );
+    },
+    (effect) => effect.pipe(Effect.mapError(channelError("reply"))),
+  );
+
+  const askApproval: BotChannel["askApproval"] = Effect.fn("TeamRelayBots.askApproval")(
+    function* (input) {
+      const row = yield* conversationOf(input.threadId);
+      if (row.bot_thread_group_id === null)
+        return yield* new TeamRelayError({
+          reason: "failed",
+          detail: "The bot thread is missing.",
+        });
+      const session = yield* sessionFor(input.botId);
+      const askers = yield* sql<{ readonly pubkeys_json: string }>`
+        SELECT pubkeys_json FROM team_relay_bot_asker WHERE person_id = ${input.asker.id}
+      `;
+      const decoded = askers[0] === undefined ? undefined : decodePubkeys(askers[0].pubkeys_json);
+      const pubkeys = decoded?._tag === "Some" ? decoded.value : [];
+      yield* session.connection.publish(
+        signEvent(session.secretKey, {
+          kind: KIND.chat,
+          created_at: yield* nowSeconds,
+          tags: [
+            ...conversationTags(row),
+            ["approval", row.bot_thread_group_id, input.request.id],
+            ...pubkeys.map((pubkey) => ["p", pubkey]),
+          ],
+          content: `${input.asker.displayName}, may I go ahead? (${input.request.kind}) Answer Yes or No; no answer in 10 minutes is No.`,
+        }),
+      );
+    },
+    (effect) => effect.pipe(Effect.mapError(channelError("askApproval"))),
+  );
+
+  let hostPubkey: string | null = null;
+  const linkToThread: BotChannel["linkToThread"] = (threadId) =>
+    hostPubkey === null
+      ? "/team-relay"
+      : `/team-relay?c=${encodeURIComponent(
+          teamRelayConversationKey({
+            _tag: "group",
+            groupId: TeamRelayHost.threadGroupId(hostPubkey, threadId),
+          }),
+        )}`;
+
+  const botChanged: NonNullable<BotChannel["botChanged"]> = (change) => {
+    const botId = change._tag === "saved" ? change.bot.id : change.id;
+    if (change._tag === "saved") bots.set(change.bot.id, change.bot);
+    else bots.delete(change.id);
+    return reconcile(change._tag === "saved" ? change.bot : undefined, botId).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("team relay: a bot change did not reach the relay", { cause }),
+      ),
+    );
+  };
+
+  const botThreadHandler: TeamRelayHost.BotThreadHandler = {
+    state: (threadId) =>
+      threadRow(threadId).pipe(
+        Effect.map((row) =>
+          row === undefined
+            ? undefined
+            : bots.get(row.bot_id as BotId)?.enabled === true
+              ? ("live" as const)
+              : ("stopped" as const),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    answer: Effect.fn("TeamRelayBots.answer")(
+      function* (input) {
+        const bots_ = waker;
+        const row = yield* threadRow(input.threadId);
+        if (bots_ === null || row === undefined)
+          return { outcome: "refused" as const, reason: "this bot isn't running here" };
+        const person = yield* resolveKey(input.sender);
+        if (person === undefined)
+          return { outcome: "refused" as const, reason: "only the person who asked can answer" };
+        return yield* bots_
+          .answerApproval({
+            threadId: input.threadId,
+            requestId: RuntimeRequestId.make(input.requestId),
+            asker: {
+              channel: TEAM_RELAY_BOT_CHANNEL,
+              id: person.personId,
+              displayName: person.displayName.trim() || "Team Relay user",
+            },
+            decision: input.decision,
+          })
+          .pipe(
+            Effect.as({ outcome: "done" as const }),
+            Effect.catch((error) =>
+              Effect.succeed({ outcome: "refused" as const, reason: error.message }),
+            ),
+          );
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.orElseSucceed(() => ({
+            outcome: "refused" as const,
+            reason: "the answer couldn't be checked",
+          })),
+        ),
+    ),
+  };
+
+  const start = Effect.fn("TeamRelayBots.start")(function* (bots_: BotWaker) {
+    waker = bots_;
+    yield* host.setBotThreads(botThreadHandler);
+    const listed = yield* bots_.list().pipe(
+      Effect.map((result) => result.bots),
+      Effect.orElseSucceed(() => []),
+    );
+    for (const bot of listed) if (!bots.has(bot.id)) bots.set(bot.id, bot);
+    yield* host.register.pipe(
+      Effect.tap((pubkey) => Effect.sync(() => (hostPubkey = pubkey))),
+      Effect.ignore,
+      Effect.andThen(reconcileAll),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("team relay: bots failed to start", { cause }),
+      ),
+      Effect.repeat(Schedule.spaced(RECONCILE_EVERY)),
+      Effect.forkIn(layerScope),
+    );
+  });
+
+  return TeamRelayBots.of({
+    channel: {
+      id: TEAM_RELAY_BOT_CHANNEL,
+      reply,
+      askApproval,
+      linkToThread,
+      botChanged,
+    },
+    start,
+  });
+});
+
+export const layer = Layer.effect(TeamRelayBots, make);
