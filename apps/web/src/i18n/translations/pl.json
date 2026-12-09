@@ -17654,7 +17654,7 @@
   "b7a9c0f19b3cabc3": "Wbudowane zachowania",
   "204da46f1a86acaf": "Praca proaktywna",
   "8f1a3dd56f4ff902": "Co (godzin)",
-  "c12956baaca55f4d": [
+  "5f305be635c6ac94": [
     "Działa we własnym wątku bota. ",
     {
       "i": 1,
@@ -17665,8 +17665,7 @@
       "i": 2,
       "v": "v"
     },
-    " ",
-    "są wypełniane za każdym razem."
+    " są wypełniane za każdym razem."
   ],
   "0a7482cd8e759216": "Przedstaw się, gdy ktoś pisze po raz pierwszy",
   "bbf4a46fdcb28a02": "Odezwij się, gdy ktoś długo milczy",
@@ -20873,6 +20872,7 @@
   "a844a27ea5562bea": "Scalanie uruchamia najnowszy ładunek raz, po zamknięciu okna liczonym od pierwszej dostawy. Puste klucze działają normalnie.",
   "3251afd79525a3fd": "Wymagaj podpisu",
   "c44384bc2871dca0": "Odrzucaj żądania bez prawidłowego podpisu HMAC-SHA256 treści.",
+  "f12ce4d03b545890": "Ten wyzwalacz ustawiają agenci. Zapisanie tutaj go zachowuje.",
   "aceef99b454c3fd2": "Uruchom o",
   "06c1387ed52a09c7": "w",
   "c252355a8f2e8f2d": "Uruchamiaj co",
@@ -23254,6 +23254,10 @@
   "de77a717df4b04a4": ["Dostępna aktualizacja: zainstaluj ", ["version"], "."],
   "84f8299ec3ca6406": "Dostępna aktualizacja: zainstaluj najnowszą wersję dostawcy.",
   "34eb59d0956c8bd9": "Przy webhooku",
+  "626df16dfe811477": "Przy wiadomości Slack",
+  "70cd181164628d7f": "Przy wzmiance w Slack",
+  "982a5d73c4d3653c": "Przy zdarzeniu GitHub",
+  "ee6389e801d2cf3e": "Przy e-mailu",
   "2b216db27a077978": ["Jednorazowo, ", ["time"]],
   "40373ae98a848e74": ["Co ", ["minutes"], " min"],
   "e072db7a156409f6": ["Co ", ["seconds"], " s"],
@@ -25366,10 +25370,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "f12ce4d03b545890": "Ten wyzwalacz ustawiają agenci. Zapisanie tutaj go zachowuje.",
-  "626df16dfe811477": "Przy wiadomości Slack",
-  "70cd181164628d7f": "Przy wzmiance w Slack",
-  "982a5d73c4d3653c": "Przy zdarzeniu GitHub",
-  "ee6389e801d2cf3e": "Przy e-mailu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

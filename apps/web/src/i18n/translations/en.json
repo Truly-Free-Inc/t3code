@@ -16101,7 +16101,7 @@
   "b7a9c0f19b3cabc3": "Built-in behaviours",
   "204da46f1a86acaf": "Proactive work",
   "8f1a3dd56f4ff902": "Every (hours)",
-  "c12956baaca55f4d": [
+  "5f305be635c6ac94": [
     "Runs in the bot's own thread. ",
     {
       "i": 1,
@@ -16112,8 +16112,7 @@
       "i": 2,
       "v": "v"
     },
-    " ",
-    "are filled in each time."
+    " are filled in each time."
   ],
   "0a7482cd8e759216": "Introduce itself the first time someone writes",
   "bbf4a46fdcb28a02": "Check in when someone has gone quiet",
@@ -19204,6 +19203,7 @@
   "a844a27ea5562bea": "Coalescing runs the latest payload once when the window from the first delivery closes. Empty keys run normally.",
   "3251afd79525a3fd": "Require signature",
   "c44384bc2871dca0": "Reject requests without a valid HMAC-SHA256 signature of the body.",
+  "f12ce4d03b545890": "Agents set this trigger. Saving here keeps it.",
   "aceef99b454c3fd2": "Run at",
   "06c1387ed52a09c7": "on",
   "c252355a8f2e8f2d": "Run every",
@@ -21476,6 +21476,10 @@
   "de77a717df4b04a4": ["Update available: install ", ["version"], "."],
   "84f8299ec3ca6406": "Update available: install the latest provider version.",
   "34eb59d0956c8bd9": "On webhook",
+  "626df16dfe811477": "On Slack message",
+  "70cd181164628d7f": "On Slack mention",
+  "982a5d73c4d3653c": "On GitHub event",
+  "ee6389e801d2cf3e": "On email",
   "2b216db27a077978": ["Once, ", ["time"]],
   "40373ae98a848e74": ["Every ", ["minutes"], " min"],
   "e072db7a156409f6": ["Every ", ["seconds"], " sec"],
@@ -23419,10 +23423,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "f12ce4d03b545890": "Agents set this trigger. Saving here keeps it.",
-  "626df16dfe811477": "On Slack message",
-  "70cd181164628d7f": "On Slack mention",
-  "982a5d73c4d3653c": "On GitHub event",
-  "ee6389e801d2cf3e": "On email"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

@@ -16299,7 +16299,7 @@
   "b7a9c0f19b3cabc3": "Comportamientos integrados",
   "204da46f1a86acaf": "Trabajo proactivo",
   "8f1a3dd56f4ff902": "Cada (horas)",
-  "c12956baaca55f4d": [
+  "5f305be635c6ac94": [
     "Se ejecuta en el hilo propio del bot. ",
     {
       "i": 1,
@@ -16310,8 +16310,7 @@
       "i": 2,
       "v": "v"
     },
-    " ",
-    "se rellenan cada vez."
+    " se rellenan cada vez."
   ],
   "0a7482cd8e759216": "Presentarse la primera vez que alguien escribe",
   "bbf4a46fdcb28a02": "Hacer seguimiento cuando alguien deja de escribir",
@@ -19430,6 +19429,7 @@
   "a844a27ea5562bea": "La agrupación ejecuta una vez la carga más reciente cuando se cierra la ventana abierta por la primera entrega. Las claves vacías se ejecutan con normalidad.",
   "3251afd79525a3fd": "Exigir firma",
   "c44384bc2871dca0": "Rechaza las solicitudes sin una firma HMAC-SHA256 válida del cuerpo.",
+  "f12ce4d03b545890": "Los agentes definen este disparador. Guardar aquí lo conserva.",
   "aceef99b454c3fd2": "Ejecutar a las",
   "06c1387ed52a09c7": "los",
   "c252355a8f2e8f2d": "Ejecutar cada",
@@ -21725,6 +21725,10 @@
   "de77a717df4b04a4": ["Actualización disponible: instala ", ["version"], "."],
   "84f8299ec3ca6406": "Actualización disponible: instala la última versión del proveedor.",
   "34eb59d0956c8bd9": "Al recibir un webhook",
+  "626df16dfe811477": "Al recibir un mensaje de Slack",
+  "70cd181164628d7f": "Al recibir una mención en Slack",
+  "982a5d73c4d3653c": "Al ocurrir un evento de GitHub",
+  "ee6389e801d2cf3e": "Al recibir un correo",
   "2b216db27a077978": ["Una vez, ", ["time"]],
   "40373ae98a848e74": ["Cada ", ["minutes"], " min"],
   "e072db7a156409f6": ["Cada ", ["seconds"], " s"],
@@ -23714,10 +23718,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "f12ce4d03b545890": "Los agentes definen este disparador. Guardar aquí lo conserva.",
-  "626df16dfe811477": "Al recibir un mensaje de Slack",
-  "70cd181164628d7f": "Al recibir una mención en Slack",
-  "982a5d73c4d3653c": "Al ocurrir un evento de GitHub",
-  "ee6389e801d2cf3e": "Al recibir un correo"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

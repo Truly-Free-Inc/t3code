@@ -16375,7 +16375,7 @@
   "b7a9c0f19b3cabc3": "Comportements intégrés",
   "204da46f1a86acaf": "Travail proactif",
   "8f1a3dd56f4ff902": "Toutes les (heures)",
-  "c12956baaca55f4d": [
+  "5f305be635c6ac94": [
     "S'exécute dans le fil propre au bot. ",
     {
       "i": 1,
@@ -16386,8 +16386,7 @@
       "i": 2,
       "v": "v"
     },
-    " ",
-    "sont remplis à chaque fois."
+    " sont remplis à chaque fois."
   ],
   "0a7482cd8e759216": "Se présenter la première fois que quelqu'un écrit",
   "bbf4a46fdcb28a02": "Prendre des nouvelles quand quelqu'un ne donne plus signe de vie",
@@ -19526,6 +19525,7 @@
   "a844a27ea5562bea": "Le regroupement exécute une fois la dernière charge utile quand la fenêtre ouverte par la première livraison se ferme. Les clés vides s’exécutent normalement.",
   "3251afd79525a3fd": "Exiger une signature",
   "c44384bc2871dca0": "Rejette les requêtes sans signature HMAC-SHA256 valide du corps.",
+  "f12ce4d03b545890": "Les agents définissent ce déclencheur. L’enregistrer ici le conserve.",
   "aceef99b454c3fd2": "Exécuter à",
   "06c1387ed52a09c7": "le",
   "c252355a8f2e8f2d": "Exécuter toutes les",
@@ -21847,6 +21847,10 @@
   "de77a717df4b04a4": ["Mise à jour disponible : installez ", ["version"], "."],
   "84f8299ec3ca6406": "Mise à jour disponible : installez la dernière version du fournisseur.",
   "34eb59d0956c8bd9": "Sur webhook",
+  "626df16dfe811477": "Sur message Slack",
+  "70cd181164628d7f": "Sur mention Slack",
+  "982a5d73c4d3653c": "Sur événement GitHub",
+  "ee6389e801d2cf3e": "Sur e-mail",
   "2b216db27a077978": ["Une fois, ", ["time"]],
   "40373ae98a848e74": ["Toutes les ", ["minutes"], " min"],
   "e072db7a156409f6": ["Toutes les ", ["seconds"], " s"],
@@ -23821,10 +23825,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "f12ce4d03b545890": "Les agents définissent ce déclencheur. L’enregistrer ici le conserve.",
-  "626df16dfe811477": "Sur message Slack",
-  "70cd181164628d7f": "Sur mention Slack",
-  "982a5d73c4d3653c": "Sur événement GitHub",
-  "ee6389e801d2cf3e": "Sur e-mail"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

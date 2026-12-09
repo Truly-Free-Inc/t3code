@@ -34,7 +34,7 @@ const checkInText = (days: number) =>
   `[Built-in check-in: this person hasn't written to you for ${days} days. Send them a short, friendly check-in: ask whether anything you were helping with needs a follow-up. Don't repeat earlier answers.]`;
 
 /** The behaviour's own conversation, so proactive work keeps one thread per bot. */
-export const PROACTIVE_CONVERSATION_KEY = "behaviour:proactive";
+const PROACTIVE_CONVERSATION_KEY = "behaviour:proactive";
 
 const decodeBehaviours = Schema.decodeUnknownEffect(Schema.fromJsonString(BotBehaviours));
 const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
