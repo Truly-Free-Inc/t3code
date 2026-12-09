@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { BotId } from "./bots.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -251,6 +252,36 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+/** An IANA zone such as Europe/Berlin; checked against the runtime's zone database. */
+export const ScheduledTaskTimeZone = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(64),
+  Schema.makeFilter((value) => isKnownTimeZone(value) || "Expected an IANA time zone."),
+);
+
+function isKnownTimeZone(value: string): boolean {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** Fields a routine (a task a bot owns) adds; ordinary tasks may use the one-off ones too. */
+const ScheduledTaskRoutineFields = {
+  /** The bot that owns this task, making it one of the bot's routines. */
+  botId: Schema.optionalKey(BotId),
+  /** Fixed times resolve in this zone. Omitted: the server's zone. */
+  timeZone: Schema.optionalKey(ScheduledTaskTimeZone),
+  /** After this time the task deletes itself instead of running. */
+  expiresAt: Schema.optionalKey(IsoDateTime),
+  /** Runs left; the task deletes itself once the last one is dispatched. */
+  runsRemaining: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  /** A routine's model, effort and speed; omitted runs on the bot's own selection. */
+  modelOverride: Schema.optionalKey(ModelSelection),
+  /** Estimated spend in USD at which a run is stopped. Omitted: the bot's default cap. */
+  costCapUsd: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThan(0))),
+};
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -276,6 +307,7 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  ...ScheduledTaskRoutineFields,
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -313,6 +345,13 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  // Omitted keeps the stored value, so editors that predate routines cannot drop them; null clears.
+  botId: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.botId.schema)),
+  timeZone: Schema.optionalKey(Schema.NullOr(ScheduledTaskTimeZone)),
+  expiresAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+  runsRemaining: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.runsRemaining.schema)),
+  modelOverride: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  costCapUsd: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.costCapUsd.schema)),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 
