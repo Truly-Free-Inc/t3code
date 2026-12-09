@@ -284,12 +284,17 @@ export const BotSetRoutineLimitsInput = Schema.Struct({
   botId: BotId,
   dailyBudgetUsd: Schema.NullOr(UsdAmount),
   runCostCapUsd: Schema.NullOr(UsdAmount),
-  /** Only an Admin may change it; omitted keeps the stored override. */
-  routineCapOverride: Schema.optionalKey(BotRoutineLimits.fields.routineCapOverride),
   /** The owner's budget across all their bots. Omitted keeps it. */
   ownerDailyBudgetUsd: Schema.optionalKey(Schema.NullOr(UsdAmount)),
 });
 export type BotSetRoutineLimitsInput = typeof BotSetRoutineLimitsInput.Type;
+
+/** An Admin's override of how many routines a bot may own; null returns it to the default. */
+export const BotSetRoutineCapInput = Schema.Struct({
+  botId: BotId,
+  routineCapOverride: BotRoutineLimits.fields.routineCapOverride,
+});
+export type BotSetRoutineCapInput = typeof BotSetRoutineCapInput.Type;
 
 export const BotErrorReason = Schema.Literals([
   "disabled-in-settings",

@@ -46,6 +46,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { scrubSecretsText } from "../feedback/scrubFeedback.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
+import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
 
 /** No answer from the asker in this long is No. */
@@ -434,6 +435,12 @@ const make = Effect.gen(function* () {
       subject: existing === undefined ? "create" : rulesChanged ? `rules:${rulesRev}` : "update",
       outcome: "ok",
     }).pipe(Effect.mapError(failed("Could not record the change.", id)));
+    if (existing !== undefined && existing.enabled !== bot.enabled) {
+      yield* recordBotSwitch(id, bot.enabled, { by: "person", reason: "disabled" }).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(failed("Could not record the change.", id)),
+      );
+    }
     if (existing?.enabled === true && !bot.enabled) {
       yield* stopRunningTurns(id).pipe(Effect.mapError(failed("Could not stop the bot.", id)));
     }
@@ -457,6 +464,12 @@ const make = Effect.gen(function* () {
         subject: input.enabled ? "enable" : "disable",
         outcome: "ok",
       }).pipe(Effect.mapError(failed("Could not record the change.", input.id)));
+      if (bot.enabled !== input.enabled) {
+        yield* recordBotSwitch(input.id, input.enabled, { by: "person", reason: "disabled" }).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(failed("Could not record the change.", input.id)),
+        );
+      }
       if (!input.enabled) {
         yield* gateways.forget(input.id);
         yield* stopRunningTurns(input.id).pipe(

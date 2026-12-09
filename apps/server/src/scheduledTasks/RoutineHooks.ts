@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 /** What a bot routine's run is launched with, and the thread recorded as the bot's beforehand. */
 export interface RoutineLaunch {
@@ -85,3 +86,37 @@ export class RoutineHooks extends Context.Reference<RoutineHooksShape>(
   "t3/scheduledTasks/RoutineHooks",
   { defaultValue: () => noRoutineHooks },
 ) {}
+
+/**
+ * Where bots install their hooks once they start. The scheduler is built before bots are, so it
+ * reads the hooks through this slot; until bots install theirs, routines run with the defaults.
+ */
+export class RoutineHooksSlot extends Context.Service<
+  RoutineHooksSlot,
+  { readonly install: (hooks: RoutineHooksShape) => Effect.Effect<void> }
+>()("t3/scheduledTasks/RoutineHooks/RoutineHooksSlot") {}
+
+/** One slot for the server: the scheduler reads it and bots fill it. */
+export const layerSlot = Layer.effectContext(
+  Effect.sync(() => {
+    let installed: RoutineHooksShape = noRoutineHooks;
+    const hooks: RoutineHooksShape = {
+      beforeRun: (input) => Effect.suspend(() => installed.beforeRun(input)),
+      runDispatched: (input) => Effect.suspend(() => installed.runDispatched(input)),
+      runFinished: (input) => Effect.suspend(() => installed.runFinished(input)),
+      enabledChanged: (input) => Effect.suspend(() => installed.enabledChanged(input)),
+      removed: (input) => Effect.suspend(() => installed.removed(input)),
+    };
+    return Context.make(RoutineHooks, hooks).pipe(
+      Context.add(
+        RoutineHooksSlot,
+        RoutineHooksSlot.of({
+          install: (next) =>
+            Effect.sync(() => {
+              installed = next;
+            }).pipe(Effect.withSpan("RoutineHooksSlot.install")),
+        }),
+      ),
+    );
+  }),
+);

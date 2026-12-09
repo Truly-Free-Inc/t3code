@@ -1,25 +1,23 @@
 import type { RoutineHealth, TurnTokenUsage } from "@t3tools/contracts";
 
-import {
-  createOverrideRateTable,
-  lookupRate,
-  priceUsage,
-  type RateTable,
-} from "../usage/usagePricing.ts";
+import { lookupRate, priceUsage, type RateTable } from "../usage/usagePricing.ts";
 
 /**
- * List prices per family for models the rate table does not know yet, so a run is never left
- * without a cost. A cost from these is marked unpriced.
+ * List prices per million tokens by family, for models the rate table does not know yet, so a
+ * run is never left without a cost. A cost from these is marked unpriced. Cache reads are a tenth.
  */
-const FALLBACK_RATES = createOverrideRateTable({
-  opus: { inputCostPerMillionTokens: 15, outputCostPerMillionTokens: 75 },
-  sonnet: { inputCostPerMillionTokens: 3, outputCostPerMillionTokens: 15 },
-  haiku: { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 5 },
-  other: { inputCostPerMillionTokens: 3, outputCostPerMillionTokens: 15 },
-});
+const FALLBACK_RATES = {
+  opus: { input: 15, output: 75 },
+  sonnet: { input: 3, output: 15 },
+  haiku: { input: 1, output: 5 },
+  other: { input: 3, output: 15 },
+} as const;
 
-const fallbackKey = (model: string) =>
-  ["opus", "sonnet", "haiku"].find((family) => model.toLowerCase().includes(family)) ?? "other";
+const fallbackRate = (model: string) =>
+  FALLBACK_RATES[
+    (["opus", "sonnet", "haiku"] as const).find((family) => model.toLowerCase().includes(family)) ??
+      "other"
+  ];
 
 export interface RunCost {
   readonly costUsd: number;
@@ -40,20 +38,26 @@ export function estimateRunCost(
     const cacheCreation = usage.cacheCreationTokens ?? 0;
     const known = lookupRate(table, model) !== null;
     if (!known || usage.usageStatus !== "complete") priced = false;
-    const rates = known ? table : FALLBACK_RATES;
-    const rateModel = known ? model : fallbackKey(model);
+    const fallback = fallbackRate(model);
     const price = (totals: {
       uncachedInputTokens: number;
       cachedInputTokens: number;
       cacheCreationTokens: number;
       outputTokens: number;
     }) =>
-      priceUsage(rates, {
-        model: rateModel,
-        totals: { ...totals, reasoningTokens: 0 },
-        reportedCostUsd: null,
-        speed: "standard",
-      }).costUsd;
+      known
+        ? priceUsage(table, {
+            model,
+            totals: { ...totals, reasoningTokens: 0 },
+            reportedCostUsd: null,
+            speed: "standard",
+          }).costUsd
+        : ((totals.uncachedInputTokens +
+            totals.cacheCreationTokens +
+            totals.cachedInputTokens / 10) *
+            fallback.input +
+            totals.outputTokens * fallback.output) /
+          1_000_000;
     costUsd += price({
       uncachedInputTokens: Math.max(0, input - cached - cacheCreation),
       cachedInputTokens: cached,

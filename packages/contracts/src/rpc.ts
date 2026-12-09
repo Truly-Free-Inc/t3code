@@ -518,7 +518,11 @@ import {
   BotListResult,
   BotMessageInput,
   BotMutationResult,
+  BotRoutinesOverview,
+  BotRoutinesOverviewInput,
   BotSetEnabledInput,
+  BotSetRoutineCapInput,
+  BotSetRoutineLimitsInput,
   BotUpsertInput,
   BotWakeResult,
 } from "./bots.ts";
@@ -733,6 +737,9 @@ export const WS_METHODS = {
   botsSetEnabled: "bots.setEnabled",
   botsDelete: "bots.delete",
   botsMessage: "bots.message",
+  botsRoutinesOverview: "bots.routinesOverview",
+  botsSetRoutineLimits: "bots.setRoutineLimits",
+  botsSetRoutineCap: "bots.setRoutineCap",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2796,6 +2803,25 @@ const WsBotsMessageRpc = Rpc.make(WS_METHODS.botsMessage, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsRoutinesOverviewRpc = Rpc.make(WS_METHODS.botsRoutinesOverview, {
+  payload: BotRoutinesOverviewInput,
+  success: BotRoutinesOverview,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsSetRoutineLimitsRpc = Rpc.make(WS_METHODS.botsSetRoutineLimits, {
+  payload: BotSetRoutineLimitsInput,
+  success: BotRoutinesOverview,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+/** Admins only: how many routines a bot may own. */
+const WsBotsSetRoutineCapRpc = Rpc.make(WS_METHODS.botsSetRoutineCap, {
+  payload: BotSetRoutineCapInput,
+  success: BotRoutinesOverview,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3010,6 +3036,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsSetEnabledRpc,
   WsBotsDeleteRpc,
   WsBotsMessageRpc,
+  WsBotsRoutinesOverviewRpc,
+  WsBotsSetRoutineLimitsRpc,
+  WsBotsSetRoutineCapRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,

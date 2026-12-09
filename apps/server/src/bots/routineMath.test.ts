@@ -48,6 +48,14 @@ describe("estimateRunCost", () => {
     expect(cost.costUsd).toBeGreaterThan(0);
     expect(cost.priced).toBe(false);
   });
+
+  it("prices a known family the table lacks at that family's list price", () => {
+    const cost = estimateRunCost(
+      [{ model: "claude-sonnet-9", usage: usage({ outputTokens: 0 }) }],
+      new Map(),
+    );
+    expect(cost.costUsd).toBeCloseTo(3, 9);
+  });
 });
 
 describe("costAlertThreshold", () => {
