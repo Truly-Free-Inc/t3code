@@ -119,13 +119,14 @@ describe("authorizeThreadAction", () => {
         ["action", name],
       ],
     });
-  const check = (name: string, grants: ReadonlyArray<NostrEvent>) =>
+  const check = (name: string, grants: ReadonlyArray<NostrEvent>, botThread?: boolean) =>
     authorizeThreadAction({
       action: action(name),
       grants,
       relayPubkey: publicKeyOf(RELAY),
       threadId: thread,
       now: NOW,
+      ...(botThread === undefined ? {} : { botThread }),
     }).decision;
 
   it("allows each action from its level up, and nothing above", () => {
@@ -136,6 +137,14 @@ describe("authorizeThreadAction", () => {
     expect(check("answer_approval", [grant(bob, "prompt")])).toBe("deny");
     expect(check("answer_approval", [grant(bob, "full")])).toBe("allow");
     expect(check("send_prompt", [grant(bob, "suggest")])).toBe("queued_for_owner");
+  });
+
+  it("in a live bot's thread, a prompt share answers approvals and still changes nothing else", () => {
+    const bob = publicKeyOf(BOB);
+    expect(check("answer_approval", [grant(bob, "prompt")], true)).toBe("allow");
+    expect(check("answer_approval", [grant(bob, "suggest")], true)).toBe("deny");
+    expect(check("change_settings", [grant(bob, "prompt")], true)).toBe("deny");
+    expect(check("answer_approval", [grant(bob, "prompt")], false)).toBe("deny");
   });
 
   it("ignores grants not signed by the pinned relay key", () => {

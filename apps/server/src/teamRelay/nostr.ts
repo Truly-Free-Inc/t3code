@@ -272,11 +272,19 @@ const MIN_LEVEL: Record<TeamRelayThreadAction, TeamRelayThreadShareLevel> = {
 
 export type ThreadActionDecision = "allow" | "queued_for_owner" | "deny";
 
+/**
+ * `botThread`: the thread mirrors a live bot's conversation (team-relay docs/bots.md §6), where the
+ * asker, shared at `prompt`, also answers the bot's approvals. The host passes it from its own
+ * records, and only while the bot is enabled here.
+ */
 export const decideThreadAction = (
   level: TeamRelayThreadShareLevel,
   action: TeamRelayThreadAction,
+  options: { readonly botThread?: boolean } = {},
 ): ThreadActionDecision => {
-  if (threadShareRank(level) >= threadShareRank(MIN_LEVEL[action])) return "allow";
+  const min =
+    action === "answer_approval" && options.botThread === true ? "prompt" : MIN_LEVEL[action];
+  if (threadShareRank(level) >= threadShareRank(min)) return "allow";
   if (action === "send_prompt" && level === "suggest") return "queued_for_owner";
   return "deny";
 };
@@ -354,6 +362,7 @@ export const authorizeThreadAction = (input: {
   readonly relayPubkey: string;
   readonly threadId: string;
   readonly now: number;
+  readonly botThread?: boolean;
 }): {
   readonly decision: ThreadActionDecision;
   readonly reason?: string;
@@ -373,7 +382,11 @@ export const authorizeThreadAction = (input: {
   if (!latest) return { decision: "deny", reason: "no_grant", action: name };
   const check = verifyThreadGrant(latest, { ...ctx, now: input.now });
   if (!check.ok) return { decision: "deny", reason: check.reason, action: name };
-  return { decision: decideThreadAction(check.level, name), action: name, level: check.level };
+  return {
+    decision: decideThreadAction(check.level, name, { botThread: input.botThread === true }),
+    action: name,
+    level: check.level,
+  };
 };
 
 /** What a kind 4010 carries for the host, as JSON content. */
@@ -390,6 +403,8 @@ export const ProfileContent = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.optionalKey(Schema.Unknown),
     display_name: Schema.optionalKey(Schema.Unknown),
+    /** NIP-24: the key is a bot's. Team Relay requires it on a bot's profile. */
+    bot: Schema.optionalKey(Schema.Unknown),
   }),
 );
 
