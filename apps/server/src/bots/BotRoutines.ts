@@ -53,7 +53,7 @@ import {
 } from "./routineMath.ts";
 
 /** Routines a bot may own unless an Admin sets otherwise. */
-export const DEFAULT_ROUTINE_CAP = 20;
+const DEFAULT_ROUTINE_CAP = 20;
 /** A routine's memory is a note between runs, not a store. */
 export const MEMORY_MAX_CHARS = 8_000;
 /** Runs a routine's health and the bot's median are read from. */
@@ -62,11 +62,11 @@ const RECENT_RUNS = 20;
 const AUTH_FAILURE =
   /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[_ ]?(token|grant|credentials)|auth(entication)? (failed|required|expired)/i;
 
-/** Prices routine runs. Defaults to none, so runs are priced at family list prices. */
-export class RoutineRates extends Context.Reference<Effect.Effect<RateTable>>(
-  "t3/bots/BotRoutines/RoutineRates",
-  { defaultValue: () => Effect.succeed(new Map()) },
-) {}
+/**
+ * Runs are priced at each family's list price (routineMath), so every run has a cost even before
+ * the server has fetched a rate table. Wiring UsageService's live table in would sharpen it.
+ */
+const RATES: RateTable = new Map();
 
 /** What a bot sends to create or edit one of its own routines. */
 export interface BotRoutineSave {
@@ -206,7 +206,6 @@ const make = Effect.gen(function* () {
   const channels = yield* BotChannel.BotChannels;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const random = yield* SecureRandom.SecureRandom;
-  const rates = yield* RoutineRates;
   // Budgets reset at midnight where the server runs, as fixed-time routines default to.
   const zone = Option.getOrUndefined(yield* Effect.serviceOption(DateTime.CurrentTimeZone));
   const now =
@@ -431,7 +430,7 @@ const make = Effect.gen(function* () {
           ]
         : [],
     );
-    return estimateRunCost(turns, yield* rates);
+    return estimateRunCost(turns, RATES);
   });
 
   const runCap = Effect.fnUntraced(function* (taskId: string, botId: string) {

@@ -95,7 +95,7 @@ export interface RecentRun {
   readonly failureKind?: string | null;
 }
 
-export const FAILURES_BEFORE_PAUSE = 3;
+const FAILURES_BEFORE_PAUSE = 3;
 
 const failed = (run: RecentRun) => run.status === "failed" || run.status === "stopped_cost_cap";
 
