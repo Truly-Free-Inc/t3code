@@ -86,6 +86,13 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
       toolPolicy: BotToolPolicy,
       instructions: Schema.String,
       gateway: Schema.optional(Schema.String),
+      /**
+       * The bot's accepted skills this turn loads, written by T3 as a Claude plugin folder.
+       * Adapters that load it offer the Skill tool for these skills only.
+       */
+      skills: Schema.optional(
+        Schema.Struct({ pluginDir: Schema.String, names: Schema.Array(Schema.String) }),
+      ),
     }),
   ),
 });

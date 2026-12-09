@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as BotRoutines from "../bots/BotRoutines.ts";
+import * as BotSkills from "../bots/BotSkills.ts";
 import { noRoutineHooks } from "../scheduledTasks/RoutineHooks.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -71,6 +72,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(BotRoutines.BotRoutines)({ hooks: noRoutineHooks }),
+  Layer.mock(BotSkills.BotSkills)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(EnvironmentThemeService)({}),

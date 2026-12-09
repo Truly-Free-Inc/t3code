@@ -1104,3 +1104,50 @@ it.effect("checks a task's destination thread only when the destination changes"
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("a routine keeps its skills list until a save clears it", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const projectId = ProjectId.make("project:test");
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input = {
+        id: ScheduledTaskId.make("task:skills"),
+        title: "Weekly report",
+        prompt: "Write the weekly report",
+        enabled: false,
+        schedule: { type: "interval" as const, everyMs: 3_600_000 },
+        projectId,
+        threadId: ThreadId.make("thread:bot"),
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+      };
+      const saved = yield* service.upsert({ ...input, skills: ["weekly-report"] });
+      assert.deepStrictEqual(saved.task.skills, ["weekly-report"]);
+      const kept = yield* service.upsert({ ...input, title: "Weekly report v2" });
+      assert.deepStrictEqual(kept.task.skills, ["weekly-report"]);
+      const cleared = yield* service.upsert({ ...input, skills: null });
+      assert.isUndefined(cleared.task.skills);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

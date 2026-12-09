@@ -93,7 +93,9 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
+  BOT_SKILL_PROPOSE_TOOL,
   botBuiltInTools,
+  botSkillInvocationAllowed,
   botToolAllowed,
   claudeDisallowedToolsForBot,
 } from "../../bots/toolPolicy.ts";
@@ -2748,7 +2750,7 @@ export function makeClaudeQueryOptions(input: {
    * A bot's turn: the user's launch arguments, plugins and settings files are left out, since
    * their allow rules and modes would skip the asker's Yes/No.
    */
-  readonly bot?: { readonly instructions: string };
+  readonly bot?: { readonly instructions: string; readonly skillsPluginDir?: string };
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
 }): ClaudeAgentSdkQueryOptions {
@@ -2785,9 +2787,13 @@ export function makeClaudeQueryOptions(input: {
     extraArgs["thinking-display"] = "summarized";
   }
   const pluginDirectories =
-    input.settings === undefined || input.bot !== undefined
-      ? []
-      : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
+    input.bot !== undefined
+      ? input.bot.skillsPluginDir === undefined
+        ? []
+        : [input.bot.skillsPluginDir]
+      : input.settings === undefined
+        ? []
+        : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
   // A bare --plugin-dir still reaches Claude, which reports the missing path.
   if (launchArgPluginDir === null) extraArgs["plugin-dir"] = null;
   const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
@@ -3107,7 +3113,10 @@ export function claudeMcpQueryOverrides(input: {
   const bot = input.bot;
   const mcpAllowedTools =
     bot !== undefined
-      ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS.filter((tool) => botToolAllowed(bot, tool))
+      ? [
+          ...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS.filter((tool) => botToolAllowed(bot, tool)),
+          BOT_SKILL_PROPOSE_TOOL,
+        ]
       : input.readOnlySandbox
         ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
         : [CLAUDE_T3_MCP_TOOL_WILDCARD];
@@ -4141,7 +4150,10 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
   if (runtimePolicy.bot !== undefined) {
     return {
       permissionMode: "default",
-      tools: botBuiltInTools(runtimePolicy.bot.toolPolicy, CLAUDE_BUILTIN_TOOL_NAMES),
+      tools: [
+        ...botBuiltInTools(runtimePolicy.bot.toolPolicy, CLAUDE_BUILTIN_TOOL_NAMES),
+        ...(runtimePolicy.bot.skills === undefined ? [] : ["Skill"]),
+      ],
       installPermissionCallback: true,
       bot: runtimePolicy.bot,
     };
@@ -14219,6 +14231,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const botPolicy = context.queryPolicy.bot;
+          if (botPolicy !== undefined && toolName === "Skill") {
+            return botPolicy.skills !== undefined &&
+              botSkillInvocationAllowed(botPolicy.skills.names, toolInput)
+              ? ({
+                  behavior: "allow",
+                  updatedInput: toolInput,
+                  toolUseID: callbackOptions.toolUseID,
+                } satisfies PermissionResult)
+              : ({
+                  behavior: "deny",
+                  message: "This bot runs only its own skills.",
+                  toolUseID: callbackOptions.toolUseID,
+                } satisfies PermissionResult);
+          }
           if (botPolicy !== undefined && !botToolAllowed(botPolicy.toolPolicy, toolName)) {
             return {
               behavior: "deny",
@@ -15270,7 +15296,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { disallowedTools: mcpOverrides.disallowedTools }),
             ...(queryPolicy.bot === undefined
               ? {}
-              : { bot: { instructions: queryPolicy.bot.instructions } }),
+              : {
+                  bot: {
+                    instructions: queryPolicy.bot.instructions,
+                    ...(queryPolicy.bot.skills === undefined
+                      ? {}
+                      : { skillsPluginDir: queryPolicy.bot.skills.pluginDir }),
+                  },
+                }),
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),

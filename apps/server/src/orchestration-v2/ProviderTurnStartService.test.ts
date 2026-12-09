@@ -58,6 +58,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotSkills from "../bots/BotSkills.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
@@ -533,6 +534,7 @@ function makeLocalCommandHarness(input: {
   /** Runs the thread as a bot's whose gateway this server has no service for. */
   readonly botGatewayUnavailable?: boolean;
   readonly botThreads?: Partial<BotThreads.BotThreads["Service"]>;
+  readonly botSkills?: Partial<BotSkills.BotSkills["Service"]>;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1545,6 +1547,9 @@ function makeLocalCommandHarness(input: {
         input.botThreads === undefined
           ? Layer.empty
           : Layer.mock(BotThreads.BotThreads)(input.botThreads),
+        input.botSkills === undefined
+          ? Layer.empty
+          : Layer.mock(BotSkills.BotSkills)(input.botSkills),
       ),
     ),
   );
@@ -3018,5 +3023,50 @@ effectIt.effect("records an agent's follow-up in a bot thread before minting its
       messageId: harness.projection().runs.at(-1)?.userMessageId,
     });
     expect(order.slice(0, 2)).toEqual(["record", "prepare"]);
+  }),
+);
+
+effectIt.effect("opens a routine's bot turn with only the skills that routine names", () =>
+  Effect.gen(function* () {
+    const forTurn = vi.fn<BotSkills.BotSkills["Service"]["forTurn"]>(() =>
+      Effect.succeed({
+        pluginDir: "/state/bot-skills/abc",
+        skills: [{ name: "weekly-report", version: 3 }],
+      }),
+    );
+    const harness = makeLocalCommandHarness({
+      text: "Write this week's report",
+      scheduledTaskId: ScheduledTaskId.make("task:weekly"),
+      botGateway: {
+        prepareTurn: () => Effect.undefined,
+        attachToSession: () => Effect.void,
+      },
+      botThreads: {
+        forThread: () =>
+          Effect.succeed({
+            botId: "bot-1" as never,
+            enabled: true,
+            toolPolicy: { mcpServers: [], allow: [], deny: [] },
+            instructions: "",
+            rulesRev: 1,
+          }),
+        recordContinuation: () => Effect.void,
+      },
+      botSkills: { forTurn },
+    });
+    yield* harness.start.pipe(Effect.exit);
+    expect(forTurn).toHaveBeenCalledWith({
+      botId: "bot-1",
+      scheduledTaskId: ScheduledTaskId.make("task:weekly"),
+    });
+    expect(harness.open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runtimePolicy: expect.objectContaining({
+          bot: expect.objectContaining({
+            skills: { pluginDir: "/state/bot-skills/abc", names: ["weekly-report"] },
+          }),
+        }),
+      }),
+    );
   }),
 );

@@ -31,7 +31,9 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -44,6 +46,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { scrubSecretsText } from "../feedback/scrubFeedback.ts";
+import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
 import { recordBotSwitch } from "./BotRoutines.ts";
@@ -106,6 +109,8 @@ export interface BotWakeInput {
   readonly text: string;
   /** The channel's id for this message; a repeat wake with it is a no-op. */
   readonly wakeId?: string;
+  /** A built-in behaviour woke the bot: no person wrote in, so it is not a contact. */
+  readonly origin?: "behaviour";
 }
 
 export class BotService extends Context.Service<
@@ -176,7 +181,11 @@ const sameAsker = (left: BotAsker, right: BotAsker) =>
 /** Owner of every bot made in this environment; channel adapters map people to it later. */
 const LOCAL_OWNER = "owner";
 
+/** How often due check-ins and proactive work are looked for; their own intervals are longer. */
+const BEHAVIOUR_SWEEP_INTERVAL = Duration.minutes(5);
+
 const make = Effect.gen(function* () {
+  const behaviourRunner = yield* Effect.serviceOption(BotBehaviourRunner.BotBehaviourRunner);
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
   const botThreads = yield* BotThreads.BotThreads;
@@ -524,6 +533,9 @@ const make = Effect.gen(function* () {
     yield* requireEnforcingProvider(bot);
     const wakeId = input.wakeId ?? (yield* uuid);
     const messageId = MessageId.make(`bot-wake:${bot.id}:${wakeId}`);
+    const text = Option.isSome(behaviourRunner)
+      ? yield* behaviourRunner.value.prepareWake(input)
+      : input.text;
     const now = yield* nowIso;
     const proposedThreadId = ThreadId.make(`thread:bot:${yield* uuid}`);
     // The conversation is recorded before its thread exists, so the first turn already runs fenced.
@@ -557,7 +569,7 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`bot-wake:${bot.id}:${wakeId}`),
         threadId,
         messageId,
-        text: input.text,
+        text,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "user",
@@ -579,7 +591,7 @@ const make = Effect.gen(function* () {
           runtimeMode: "approval-required",
           interactionMode: "default",
           workspaceStrategy: bot.workspaceStrategy,
-          initialMessage: { messageId, text: input.text, attachments: [] },
+          initialMessage: { messageId, text, attachments: [] },
           createdBy: "user",
           creationSource: "server",
         })
@@ -927,6 +939,12 @@ const make = Effect.gen(function* () {
         Effect.catchCause((cause) => Effect.logWarning("bot event stream failed", { cause })),
       ),
     );
+    if (Option.isSome(behaviourRunner)) {
+      const runner = behaviourRunner.value;
+      yield* forkParked(
+        runner.sweep(wake).pipe(Effect.repeat(Schedule.spaced(BEHAVIOUR_SWEEP_INTERVAL))),
+      );
+    }
     // After the subscription, so a request opened during the sweep is still seen.
     yield* forkParked(
       sweepPending().pipe(

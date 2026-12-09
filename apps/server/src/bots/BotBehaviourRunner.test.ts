@@ -1,0 +1,161 @@
+import { assert, it } from "@effect/vitest";
+import { BotId, DEFAULT_BOT_BEHAVIOURS, type BotBehaviours } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
+import type { BotWakeInput } from "./BotService.ts";
+import * as BotThreads from "./BotThreads.ts";
+
+const botId = BotId.make("bot:behaviours");
+const alice = { channel: "team-relay", id: "alice", displayName: "Alice" } as const;
+const DAY = 24 * 60 * 60 * 1000;
+const START = Date.parse("2026-12-01T09:00:00.000Z");
+
+const seed = (behaviours: Partial<BotBehaviours>, enabled = true) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM bot`;
+    yield* sql`DELETE FROM bot_behaviour`;
+    yield* sql`DELETE FROM bot_contact`;
+    yield* sql`DELETE FROM bot_audit`;
+    yield* sql`
+      INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+        runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
+        created_at, updated_at)
+      VALUES (${botId}, 'Helper', 'team', 'owner', '', 1, '{}', 'approval-required', 'p',
+        '{"type":"root"}', '{"mcpServers":[],"allow":[],"deny":[]}',
+        '{"mentions":true,"directMessages":true,"routines":true}', ${enabled ? 1 : 0},
+        '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')
+    `;
+    yield* sql`
+      INSERT INTO bot_behaviour (bot_id, behaviours_json)
+      VALUES (${botId}, ${JSON.stringify({ ...DEFAULT_BOT_BEHAVIOURS, ...behaviours })})
+    `;
+  });
+
+const recorder = Effect.gen(function* () {
+  const wakes = yield* Ref.make<Array<BotWakeInput>>([]);
+  const wake = (input: BotWakeInput) => Ref.update(wakes, (all) => [...all, input]);
+  return { wakes, wake };
+});
+
+const layer = BotBehaviourRunner.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+
+const message = (text: string) => ({
+  botId,
+  channel: alice.channel,
+  conversationKey: "dm:alice",
+  asker: alice,
+  text,
+});
+
+it.layer(layer)("BotBehaviourRunner", (it) => {
+  it.effect("introduces the bot on a person's first message only while intros are on", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const runner = yield* BotBehaviourRunner.BotBehaviourRunner;
+      yield* seed({});
+      assert.strictEqual(yield* runner.prepareWake(message("hi")), "hi");
+
+      yield* seed({ intro: { enabled: true } });
+      const first = yield* runner.prepareWake(message("hi"));
+      assert.include(first, "first time");
+      assert.isTrue(first.endsWith("hi"));
+      assert.strictEqual(yield* runner.prepareWake(message("again")), "again");
+    }),
+  );
+
+  it.effect("never counts the owner in T3 Code as a contact", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const runner = yield* BotBehaviourRunner.BotBehaviourRunner;
+      yield* seed({ intro: { enabled: true } });
+      const text = yield* runner.prepareWake({
+        botId,
+        channel: "t3",
+        conversationKey: "c",
+        asker: BotThreads.T3_OWNER_ASKER,
+        text: "hi",
+      });
+      assert.strictEqual(text, "hi");
+      const sql = yield* SqlClient.SqlClient;
+      assert.lengthOf(yield* sql`SELECT * FROM bot_contact`, 0);
+    }),
+  );
+
+  it.effect("checks in once with a person who has been quiet for the set number of days", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const runner = yield* BotBehaviourRunner.BotBehaviourRunner;
+      yield* seed({ checkIn: { enabled: true, afterDays: 7 } });
+      yield* runner.prepareWake(message("hi"));
+      const { wakes, wake } = yield* recorder;
+
+      yield* TestClock.setTime(START + 6 * DAY);
+      yield* runner.sweep(wake);
+      assert.lengthOf(yield* Ref.get(wakes), 0);
+
+      yield* TestClock.setTime(START + 8 * DAY);
+      yield* runner.sweep(wake);
+      yield* runner.sweep(wake);
+      const sent = yield* Ref.get(wakes);
+      assert.lengthOf(sent, 1);
+      assert.deepStrictEqual(
+        [sent[0]?.channel, sent[0]?.conversationKey, sent[0]?.asker.id, sent[0]?.origin],
+        ["team-relay", "dm:alice", "alice", "behaviour"],
+      );
+
+      // The check-in itself is not the person coming back.
+      yield* TestClock.setTime(START + 16 * DAY);
+      yield* runner.sweep(wake);
+      assert.lengthOf(yield* Ref.get(wakes), 1);
+    }),
+  );
+
+  it.effect("runs proactive work at its interval with the instruction filled in", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const runner = yield* BotBehaviourRunner.BotBehaviourRunner;
+      yield* seed({
+        proactive: {
+          enabled: true,
+          intervalMinutes: 60,
+          instruction: "{{bot}}: look over open tickets for {{date}}.",
+        },
+      });
+      const { wakes, wake } = yield* recorder;
+      yield* runner.sweep(wake);
+      yield* TestClock.setTime(START + 30 * 60 * 1000);
+      yield* runner.sweep(wake);
+      assert.lengthOf(yield* Ref.get(wakes), 1);
+      assert.strictEqual(
+        (yield* Ref.get(wakes))[0]?.text,
+        "Helper: look over open tickets for 2026-12-01.",
+      );
+      yield* TestClock.setTime(START + 61 * 60 * 1000);
+      yield* runner.sweep(wake);
+      assert.lengthOf(yield* Ref.get(wakes), 2);
+    }),
+  );
+
+  it.effect("does nothing for a bot that is off or has every switch off", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const runner = yield* BotBehaviourRunner.BotBehaviourRunner;
+      const { wakes, wake } = yield* recorder;
+      yield* seed({});
+      yield* runner.sweep(wake);
+      yield* seed(
+        { proactive: { enabled: true, intervalMinutes: 60, instruction: "Look." } },
+        false,
+      );
+      yield* runner.sweep(wake);
+      assert.lengthOf(yield* Ref.get(wakes), 0);
+    }),
+  );
+});

@@ -532,6 +532,16 @@ import {
   RoutineImportInput,
   RoutineImportPlan,
 } from "./routineImport.ts";
+import {
+  BotBehavioursSetInput,
+  BotSkillDecideInput,
+  BotSkillGetInput,
+  BotSkillGetResult,
+  BotSkillRemoveInput,
+  BotSkillSaveInput,
+  BotSkillsListInput,
+  BotSkillsListResult,
+} from "./botSkills.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -748,6 +758,13 @@ export const WS_METHODS = {
   botsRoutinesOverview: "bots.routinesOverview",
   botsSetRoutineLimits: "bots.setRoutineLimits",
   botsSetRoutineCap: "bots.setRoutineCap",
+  botSkillsList: "botSkills.list",
+  botSkillsGet: "botSkills.get",
+  botSkillsSave: "botSkills.save",
+  botSkillsAccept: "botSkills.accept",
+  botSkillsDiscard: "botSkills.discard",
+  botSkillsRemove: "botSkills.remove",
+  botBehavioursSet: "botSkills.setBehaviours",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2842,6 +2859,50 @@ const WsBotsSetRoutineCapRpc = Rpc.make(WS_METHODS.botsSetRoutineCap, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const botSkillsError = Schema.Union([BotError, EnvironmentAuthorizationError]);
+
+const WsBotSkillsListRpc = Rpc.make(WS_METHODS.botSkillsList, {
+  payload: BotSkillsListInput,
+  success: BotSkillsListResult,
+  error: botSkillsError,
+});
+
+const WsBotSkillsGetRpc = Rpc.make(WS_METHODS.botSkillsGet, {
+  payload: BotSkillGetInput,
+  success: BotSkillGetResult,
+  error: botSkillsError,
+});
+
+const WsBotSkillsSaveRpc = Rpc.make(WS_METHODS.botSkillsSave, {
+  payload: BotSkillSaveInput,
+  success: BotSkillsListResult,
+  error: botSkillsError,
+});
+
+const WsBotSkillsAcceptRpc = Rpc.make(WS_METHODS.botSkillsAccept, {
+  payload: BotSkillDecideInput,
+  success: BotSkillsListResult,
+  error: botSkillsError,
+});
+
+const WsBotSkillsDiscardRpc = Rpc.make(WS_METHODS.botSkillsDiscard, {
+  payload: BotSkillDecideInput,
+  success: BotSkillsListResult,
+  error: botSkillsError,
+});
+
+const WsBotSkillsRemoveRpc = Rpc.make(WS_METHODS.botSkillsRemove, {
+  payload: BotSkillRemoveInput,
+  success: BotSkillsListResult,
+  error: botSkillsError,
+});
+
+const WsBotBehavioursSetRpc = Rpc.make(WS_METHODS.botBehavioursSet, {
+  payload: BotBehavioursSetInput,
+  success: BotSkillsListResult,
+  error: botSkillsError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3061,6 +3122,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsRoutinesOverviewRpc,
   WsBotsSetRoutineLimitsRpc,
   WsBotsSetRoutineCapRpc,
+  WsBotSkillsListRpc,
+  WsBotSkillsGetRpc,
+  WsBotSkillsSaveRpc,
+  WsBotSkillsAcceptRpc,
+  WsBotSkillsDiscardRpc,
+  WsBotSkillsRemoveRpc,
+  WsBotBehavioursSetRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,

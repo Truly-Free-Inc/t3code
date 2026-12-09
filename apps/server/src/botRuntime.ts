@@ -3,6 +3,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as BotBehaviourRunner from "./bots/BotBehaviourRunner.ts";
 import * as BotChannel from "./bots/BotChannel.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
@@ -18,6 +19,8 @@ const layerBotService = BotService.layer.pipe(
   Layer.provideMerge(BotChannel.layer),
   Layer.provide(
     Layer.mergeAll(
+      // Intros, check-ins and proactive work, run once for every bot.
+      BotBehaviourRunner.layer,
       BotThreads.layerWithProjections,
       BotGateway.layerLive,
       ProjectionStoreV2.layer,

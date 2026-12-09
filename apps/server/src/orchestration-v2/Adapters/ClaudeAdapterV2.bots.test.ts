@@ -66,7 +66,7 @@ describe("Claude turns for a bot", () => {
     });
     assert.notInclude(overrides.allowedTools ?? [], "mcp__t3-code__*");
     for (const tool of overrides.allowedTools ?? []) {
-      assert.strictEqual(tool, "mcp__t3-code__t3_thread_read");
+      assert.include(["mcp__t3-code__t3_thread_read", "mcp__t3-code__t3_bot_skill_propose"], tool);
     }
     assert.include(overrides.disallowedTools ?? [], "mcp__tracker__delete_item");
     assert.include(overrides.disallowedTools ?? [], "mcp__t3-code__t3_thread_launch");
@@ -132,5 +132,38 @@ describe("Claude turns for a bot", () => {
       bot: { instructions: "" },
     });
     assert.deepStrictEqual(options.tools, []);
+  });
+
+  it("loads the bot's accepted skills as a plugin and offers the Skill tool only then", () => {
+    const withSkills = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...botRuntimePolicy("approval-required"),
+        bot: { ...bot, skills: { pluginDir: "/state/bot-skills/abc", names: ["weekly-report"] } },
+      }),
+    );
+    assert.include([...(withSkills.tools as ReadonlyArray<string>)], "Skill");
+    const without = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+      botRuntimePolicy("approval-required"),
+    );
+    assert.notInclude([...(without.tools as ReadonlyArray<string>)], "Skill");
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection,
+      nativeThreadId: "bot-thread-skills",
+      resume: false,
+      cwd: "/workspace",
+      permissionMode: "default",
+      settings: { ...defaultClaudeSettings, launchArgs: "--plugin-dir /home/user/plugin" },
+      bot: { instructions: "", skillsPluginDir: "/state/bot-skills/abc" },
+    });
+    assert.deepStrictEqual(options.plugins, [{ type: "local", path: "/state/bot-skills/abc" }]);
+  });
+
+  it("pre-approves a bot's skill proposal, which only waits for the owner", () => {
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+      bot: { mcpServers: [], allow: [], deny: [] },
+    });
+    assert.include(overrides.allowedTools ?? [], "mcp__t3-code__t3_bot_skill_propose");
   });
 });

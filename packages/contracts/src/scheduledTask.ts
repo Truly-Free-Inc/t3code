@@ -11,6 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { BotId } from "./bots.ts";
+import { BotSkillName } from "./botSkills.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -308,6 +309,8 @@ export const ScheduledTask = Schema.Struct({
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
   ...ScheduledTaskRoutineFields,
+  /** In a bot's thread, the bot's skills this task's runs load; absent loads all of them. */
+  skills: Schema.optionalKey(Schema.Array(BotSkillName)),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -352,6 +355,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   runsRemaining: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.runsRemaining.schema)),
   modelOverride: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   costCapUsd: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.costCapUsd.schema)),
+  /** Omitted keeps the stored list; null clears it, so runs load every skill. */
+  skills: Schema.optional(Schema.NullOr(Schema.Array(BotSkillName))),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

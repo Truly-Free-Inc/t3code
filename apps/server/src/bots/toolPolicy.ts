@@ -38,6 +38,25 @@ export function mcpToolName(server: string, tool: string): string {
   return `mcp__${server}__${tool}`;
 }
 
+/** Every bot may propose a skill: a proposal changes nothing until the bot's owner accepts it. */
+export const BOT_SKILL_PROPOSE_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_skill_propose");
+
+/** The plugin name a bot's skills load under; Claude names them `bot-skills:<name>`. */
+export const BOT_SKILLS_PLUGIN = "bot-skills";
+
+/** The Skill tool runs only the bot's own accepted skills this turn loaded, never another. */
+export function botSkillInvocationAllowed(
+  names: ReadonlyArray<string>,
+  input: Readonly<Record<string, unknown>>,
+): boolean {
+  const requested = input["skill"];
+  if (typeof requested !== "string") return false;
+  const name = requested.startsWith(`${BOT_SKILLS_PLUGIN}:`)
+    ? requested.slice(BOT_SKILLS_PLUGIN.length + 1)
+    : requested;
+  return names.includes(name);
+}
+
 const globCache = new Map<string, RegExp>();
 function globMatches(glob: string, name: string): boolean {
   let pattern = globCache.get(glob);
@@ -55,6 +74,7 @@ function globMatches(glob: string, name: string): boolean {
 /** A tool runs only when an allow glob matches it and no deny glob does. */
 export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean {
   if (NEVER_FOR_BOTS.has(toolName)) return false;
+  if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   return policy.allow.some((glob) => globMatches(glob, toolName));
 }

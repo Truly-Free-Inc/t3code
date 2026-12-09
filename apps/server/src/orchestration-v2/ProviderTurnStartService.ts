@@ -82,6 +82,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotSkills from "../bots/BotSkills.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -438,6 +439,7 @@ export const layer: Layer.Layer<
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
     const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
+    const botSkills = yield* Effect.serviceOption(BotSkills.BotSkills);
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1184,7 +1186,48 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
+      const turnMessage = projection.messages.find(
+        (candidate) => candidate.id === run.userMessageId,
+      );
+      // A bot turn loads its accepted skills; a routine's run loads only the ones it names.
+      const turnSkills =
+        resolvedPolicy.success.bot === undefined ||
+        Option.isNone(botThreads) ||
+        Option.isNone(botSkills)
+          ? undefined
+          : yield* botThreads.value.forThread(projection.thread.id).pipe(
+              Effect.flatMap((bot) =>
+                bot === undefined
+                  ? Effect.undefined
+                  : botSkills.value.forTurn({
+                      botId: bot.botId,
+                      scheduledTaskId: turnMessage?.scheduledTaskId ?? undefined,
+                    }),
+              ),
+              Effect.result,
+            );
+      if (turnSkills?._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "bot-skills-failure",
+          title: "The bot's skills couldn't be loaded",
+          error: turnSkills.failure,
+          message: turnSkills.failure.message,
+        });
+        return;
+      }
+      const resolvedRuntimePolicy =
+        turnSkills?.success === undefined || resolvedPolicy.success.bot === undefined
+          ? resolvedPolicy.success
+          : {
+              ...resolvedPolicy.success,
+              bot: {
+                ...resolvedPolicy.success.bot,
+                skills: {
+                  pluginDir: turnSkills.success.pluginDir,
+                  names: turnSkills.success.skills.map((skill) => skill.name),
+                },
+              },
+            };
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A bot's gateway token acts for this turn's asker, so it is minted per turn, never reused
       // from another asker's turn; without one the turn does not start.
@@ -1202,9 +1245,6 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const turnMessage = projection.messages.find(
-        (candidate) => candidate.id === run.userMessageId,
-      );
       // A bot turn nobody typed acts for whoever asked the work it continues: its gateway token
       // and its approvals both read the asker recorded here.
       if (

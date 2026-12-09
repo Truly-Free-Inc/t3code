@@ -164,6 +164,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Bots from "./bots/BotService.ts";
 import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
+import * as BotSkills from "./bots/BotSkills.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2072,6 +2073,7 @@ export const layerWsRpc = (
       const bots = yield* Bots.BotService;
       const routineImport = yield* RoutineImportService.RoutineImportService;
       const botRoutines = yield* BotRoutines.BotRoutines;
+      const botSkills = yield* BotSkills.BotSkills;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3219,6 +3221,13 @@ export const layerWsRpc = (
         [WS_METHODS.botsRoutinesOverview]: (input) => botRoutines.overview(input.botId),
         [WS_METHODS.botsSetRoutineLimits]: (input) => botRoutines.setLimits(input),
         [WS_METHODS.botsSetRoutineCap]: (input) => botRoutines.setRoutineCap(input),
+        [WS_METHODS.botSkillsList]: (input) => botSkills.list(input),
+        [WS_METHODS.botSkillsGet]: (input) => botSkills.get(input),
+        [WS_METHODS.botSkillsSave]: (input) => botSkills.save(input),
+        [WS_METHODS.botSkillsAccept]: (input) => botSkills.accept(input),
+        [WS_METHODS.botSkillsDiscard]: (input) => botSkills.discard(input),
+        [WS_METHODS.botSkillsRemove]: (input) => botSkills.remove(input),
+        [WS_METHODS.botBehavioursSet]: (input) => botSkills.setBehaviours(input),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(

@@ -27,6 +27,7 @@ import {
   managedPolicyDeniedMessage,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
+  BotSkillName,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -218,6 +219,9 @@ const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeSkillsJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(BotSkillName)),
+);
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -268,6 +272,8 @@ interface ScheduledTaskRow {
   readonly runs_remaining: number | null;
   readonly model_override_json: string | null;
   readonly cost_cap_usd: number | null;
+  /** The bot skills this routine's runs load, as JSON; null loads all of them. */
+  readonly skills_json: string | null;
 }
 
 interface WebhookDeliveryRow {
@@ -469,6 +475,7 @@ const decodeRow = Effect.fnUntraced(
     const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
+    const skills = row.skills_json == null ? undefined : yield* decodeSkillsJson(row.skills_json);
     return yield* decodeTask({
       id: row.task_id,
       title: row.title,
@@ -500,6 +507,7 @@ const decodeRow = Effect.fnUntraced(
         ? {}
         : { modelOverride: yield* decodeModelSelectionJson(row.model_override_json) }),
       ...(row.cost_cap_usd === null ? {} : { costCapUsd: row.cost_cap_usd }),
+      ...(skills === undefined ? {} : { skills }),
     });
   },
   (effect, row, _origin?) =>
@@ -645,7 +653,8 @@ export const layer = Layer.effect(
         expires_at,
         runs_remaining,
         model_override_json,
-        cost_cap_usd
+        cost_cap_usd,
+        skills_json
       FROM scheduled_tasks
       -- Not updated_at: toggles, runs and edits rewrite it, and clients render
       -- this order as-is, so rows would move under the pointer.
@@ -693,7 +702,8 @@ export const layer = Layer.effect(
         expires_at,
         runs_remaining,
         model_override_json,
-        cost_cap_usd
+        cost_cap_usd,
+        skills_json
       FROM scheduled_tasks
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
@@ -781,7 +791,8 @@ export const layer = Layer.effect(
           expires_at,
           runs_remaining,
           model_override_json,
-          cost_cap_usd
+          cost_cap_usd,
+          skills_json
         )
         SELECT
           ${task.id},
@@ -812,7 +823,8 @@ export const layer = Layer.effect(
           ${task.expiresAt ?? null},
           ${task.runsRemaining ?? null},
           ${task.modelOverride === undefined ? null : JSON.stringify(task.modelOverride)},
-          ${task.costCapUsd ?? null}
+          ${task.costCapUsd ?? null},
+          ${task.skills === undefined ? null : JSON.stringify(task.skills)}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -834,6 +846,7 @@ export const layer = Layer.effect(
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
+          skills_json = excluded.skills_json,
           updated_at = excluded.updated_at,
           bot_id = excluded.bot_id,
           time_zone = excluded.time_zone,
@@ -1977,6 +1990,11 @@ export const layer = Layer.effect(
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
         ...routine,
+        // Omitted keeps the stored list; null clears it.
+        ...optionalField(
+          "skills",
+          input.skills === null ? undefined : (input.skills ?? existingTask?.skills),
+        ),
       };
       yield* saveTask(
         task,
