@@ -2994,8 +2994,8 @@ effectIt.effect("fails a bot's turn when this server cannot reach the bot's gate
 
 effectIt.effect("continues the earlier asker's work for an agent's follow-up in a bot thread", () =>
   Effect.gen(function* () {
-    const prepareTurn = vi.fn<BotGateway.BotGateway["Service"]["prepareTurn"]>(() =>
-      Effect.succeed(undefined),
+    const prepareTurn = vi.fn<BotGateway.BotGateway["Service"]["prepareTurn"]>(
+      () => Effect.undefined,
     );
     const harness = makeLocalCommandHarness({
       text: "Background task finished",
