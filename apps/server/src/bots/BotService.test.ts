@@ -35,6 +35,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
+import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as BotService from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
 
@@ -194,6 +195,7 @@ const serviceLayer = (
             ]),
           ),
         }),
+        BotBehaviourRunner.layer,
         Layer.sync(BotChannel.BotChannels, () =>
           BotChannel.makeRegistry([
             {
@@ -382,6 +384,35 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             ["team-relay:person-1", "team-relay:person-1"],
           );
           assert.isFalse(JSON.stringify(audit).includes("secret question"));
+        }),
+      );
+    }),
+  );
+
+  it.effect("introduces the bot to a new person when its intro switch is on", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO bot_behaviour (bot_id, behaviours_json)
+            VALUES (${bot.id}, '{"intro":{"enabled":true}}')
+          `;
+          yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "root-intro",
+            asker: relayAsker,
+            text: "hello",
+            wakeId: "event-intro",
+          });
+          const launched = (yield* Ref.get(world.launches))[0]?.initialMessage?.text ?? "";
+          assert.include(launched, "first time");
+          assert.isTrue(launched.endsWith("hello"));
         }),
       );
     }),
