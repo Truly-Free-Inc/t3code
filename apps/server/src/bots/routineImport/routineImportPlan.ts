@@ -304,3 +304,36 @@ export function planRoutineImport(
   }
   return { bots: [...plans.values()], problems: [...read.problems] };
 }
+
+export interface RoutineImportSummary {
+  readonly bots: number;
+  readonly botsWithSelfExport: number;
+  readonly create: number;
+  readonly skip: Partial<Record<string, number>>;
+  readonly attention: Partial<Record<string, number>>;
+}
+
+/** Counts only: what an import would create, skip and leave for a person, by reason. */
+export function summarizeRoutineImportPlan(plan: RoutineImportPlan): RoutineImportSummary {
+  const skip: Record<string, number> = {};
+  const attention: Record<string, number> = {};
+  let create = 0;
+  const add = (counts: Record<string, number>, reason: string, by: number) => {
+    if (by > 0) counts[reason] = (counts[reason] ?? 0) + by;
+  };
+  for (const bot of plan.bots) {
+    add(skip, "deleted", bot.deleted);
+    add(skip, "paused", bot.paused);
+    for (const item of bot.items) {
+      if (item.action === "create") create++;
+      else add(item.action === "skip" ? skip : attention, item.reason ?? "unknown", 1);
+    }
+  }
+  return {
+    bots: plan.bots.length,
+    botsWithSelfExport: plan.bots.filter((bot) => bot.hasSelfExport).length,
+    create,
+    skip,
+    attention,
+  };
+}

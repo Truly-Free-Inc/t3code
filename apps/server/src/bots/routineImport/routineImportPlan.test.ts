@@ -3,7 +3,12 @@ import { BotId, ROUTINE_SELF_EXPORT_FORMAT, type RoutineImportPlanItem } from "@
 
 import { parseCsv } from "./csv.ts";
 import { cronToSchedule } from "./cron.ts";
-import { importTaskIdFor, planRoutineImport, type PlanContext } from "./routineImportPlan.ts";
+import {
+  importTaskIdFor,
+  planRoutineImport,
+  summarizeRoutineImportPlan,
+  type PlanContext,
+} from "./routineImportPlan.ts";
 
 const HEADER =
   "owner,sand_agent_id,automation_id,name,other_names,state,trigger_type,scope,execution_runtime,creation_source,created_in_window,first_seen,last_seen,last_action,events,owner_inferred";
@@ -299,5 +304,31 @@ describe("planRoutineImport", () => {
     );
     expect(plan.problems).toHaveLength(2);
     expect(byId(plan, "r-1").reason).toBe("needs_self_export");
+  });
+});
+
+describe("summarizeRoutineImportPlan", () => {
+  it("counts what would be created, skipped and held, by reason", () => {
+    const plan = planRoutineImport(
+      {
+        inventoryCsv: csv(
+          row({ id: "d", name: "Gone", state: "deleted" }),
+          row({ id: "p", name: "Resting", state: "paused" }),
+          row({ id: "1", name: "Primary intro", trigger: "unknown" }),
+          row({ id: "2", name: "No text" }),
+          row({ id: "3", name: "No text" }),
+          row({ id: "4", name: "Other", bot: "bot-z" }),
+        ),
+        selfExports: [selfExport([routine({ automation_id: "r-9" })], "bot-a")],
+      },
+      context,
+    );
+    expect(summarizeRoutineImportPlan(plan)).toEqual({
+      bots: 2,
+      botsWithSelfExport: 1,
+      create: 1,
+      skip: { deleted: 1, paused: 1, platform_default: 1, duplicate: 1 },
+      attention: { needs_self_export: 2 },
+    });
   });
 });
