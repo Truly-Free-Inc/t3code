@@ -1,4 +1,4 @@
-import { BotError, WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import { BotError, WS_METHODS, type BotId, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -30,6 +30,22 @@ export function createBotsEnvironmentAtoms<R, E>(
   });
   const refreshList = (environmentId: EnvironmentId, registry: AtomRegistry.AtomRegistry) =>
     Effect.sync(() => registry.refresh(list({ environmentId, input: {} })));
+  const skills = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:skills",
+    tag: WS_METHODS.botSkillsList,
+  });
+  const skillVersion = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:skill-version",
+    tag: WS_METHODS.botSkillsGet,
+  });
+  const refreshSkills = (
+    {
+      environmentId,
+      input,
+    }: { readonly environmentId: EnvironmentId; readonly input: { readonly botId: BotId } },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => registry.refresh(skills({ environmentId, input: { botId: input.botId } })));
   const serialPerEnvironment = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -56,6 +72,45 @@ export function createBotsEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    /** A bot's skills with their versions, and its built-in behaviour switches. */
+    skills,
+    /** One skill version's body and files. */
+    skillVersion,
+    saveSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:save-skill",
+      tag: WS_METHODS.botSkillsSave,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshSkills,
+    }),
+    acceptSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:accept-skill",
+      tag: WS_METHODS.botSkillsAccept,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshSkills,
+    }),
+    discardSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:discard-skill",
+      tag: WS_METHODS.botSkillsDiscard,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshSkills,
+    }),
+    removeSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:remove-skill",
+      tag: WS_METHODS.botSkillsRemove,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshSkills,
+    }),
+    setBehaviours: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:set-behaviours",
+      tag: WS_METHODS.botBehavioursSet,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshSkills,
     }),
     /** Starts or continues a bot conversation as a thread; a bot message does not change the list. */
     message: createEnvironmentRpcCommand(runtime, {

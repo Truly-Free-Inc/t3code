@@ -15,7 +15,7 @@ import type {
 import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { MessageSquareIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { MessageSquareIcon, PencilIcon, PlusIcon, BookOpenIcon, Trash2Icon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -30,6 +30,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { Badge } from "../ui/badge";
+import { BotSkillsPanel } from "./BotSkillsPanel";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -192,6 +193,7 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
   });
   const [editing, setEditing] = useState<Draft | null>(null);
   const [messaging, setMessaging] = useState<{ id: BotId; text: string } | null>(null);
+  const [skillsOf, setSkillsOf] = useState<BotId | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -285,6 +287,15 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
               <Button
                 size="icon-xs"
                 variant="ghost"
+                aria-label={gt`Skills and behaviours for ${{ name: bot.name }}`}
+                aria-expanded={skillsOf === bot.id}
+                onClick={() => setSkillsOf(skillsOf === bot.id ? null : bot.id)}
+              >
+                <BookOpenIcon className="size-3.5" />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
                 aria-label={gt`Edit ${{ name: bot.name }}`}
                 disabled={!canOperate}
                 onClick={() => setEditing(botToDraft(bot))}
@@ -324,6 +335,9 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
                 <T>Cancel</T>
               </Button>
             </div>
+          ) : null}
+          {skillsOf === bot.id ? (
+            <BotSkillsPanel environmentId={environmentId} botId={bot.id} canOperate={canOperate} />
           ) : null}
         </SettingsRow>
       ))}

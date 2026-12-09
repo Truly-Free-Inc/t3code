@@ -74,6 +74,9 @@ const state = vi.hoisted(() => ({
   message: vi.fn(),
   navigate: vi.fn(),
   confirm: vi.fn(),
+  acceptSkill: vi.fn(),
+  discardSkill: vi.fn(),
+  setBehaviours: vi.fn(),
 }));
 const allowed = Atom.make(true);
 
@@ -84,11 +87,17 @@ vi.mock("../../state/bots", () => ({
     setEnabled: { run: state.setEnabled, permissionAtom: () => allowed },
     delete: { run: state.remove, permissionAtom: () => allowed },
     message: { run: state.message, permissionAtom: () => allowed },
+    skills: () => "skills",
+    saveSkill: { run: vi.fn(), permissionAtom: () => allowed },
+    acceptSkill: { run: state.acceptSkill, permissionAtom: () => allowed },
+    discardSkill: { run: state.discardSkill, permissionAtom: () => allowed },
+    removeSkill: { run: vi.fn(), permissionAtom: () => allowed },
+    setBehaviours: { run: state.setBehaviours, permissionAtom: () => allowed },
   },
 }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: () => ({
-    data: { bots: state.bots },
+  useEnvironmentQuery: (atom: unknown) => ({
+    data: atom === "skills" ? skillsResult : { bots: state.bots },
     error: null,
     isPending: false,
     refresh: () => {},
@@ -130,6 +139,40 @@ vi.mock(import("../../confirmDialog"), async (original) => ({
 
 const success = (value: unknown) => ({ _tag: "Success", value });
 
+const skillsResult = {
+  skills: [
+    {
+      name: "weekly-report",
+      acceptedVersion: 1,
+      versions: [
+        {
+          version: 2,
+          status: "pending",
+          proposedBy: "bot",
+          description: "Shorter weekly report.",
+          fileCount: 0,
+          createdAt: "2026-12-02T00:00:00.000Z",
+          decidedAt: null,
+        },
+        {
+          version: 1,
+          status: "accepted",
+          proposedBy: "owner",
+          description: "Weekly report.",
+          fileCount: 0,
+          createdAt: "2026-12-01T00:00:00.000Z",
+          decidedAt: "2026-12-01T00:00:00.000Z",
+        },
+      ],
+    },
+  ],
+  behaviours: {
+    proactive: { enabled: false, intervalMinutes: 1440, instruction: "" },
+    intro: { enabled: false },
+    checkIn: { enabled: false, afterDays: 7 },
+  },
+};
+
 function setup() {
   state.bots = [bot];
   state.upsert.mockReset().mockResolvedValue(success({ bot }));
@@ -138,6 +181,9 @@ function setup() {
   state.message.mockReset();
   state.navigate.mockReset();
   state.confirm.mockReset().mockReturnValue(true);
+  state.acceptSkill.mockReset().mockResolvedValue(success(skillsResult));
+  state.discardSkill.mockReset().mockResolvedValue(success(skillsResult));
+  state.setBehaviours.mockReset().mockResolvedValue(success(skillsResult));
 }
 
 describe("BotsSection", () => {
@@ -229,6 +275,30 @@ describe("BotsSection", () => {
     expect(state.navigate).toHaveBeenCalledWith({
       to: "/$environmentId/$threadId",
       params: { environmentId, threadId: "bot-thread" },
+    });
+  });
+
+  it("accepts a skill version the bot proposed and turns on its intro", async () => {
+    setup();
+    await using _ = await render(<BotsSection />);
+    await userEvent.click(page.getByRole("button", { name: "Skills and behaviours for Helper" }));
+    await expect.element(page.getByText("Runs v1")).toBeVisible();
+    await expect.element(page.getByText("proposed by the bot")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Accept" }));
+    expect(state.acceptSkill).toHaveBeenCalledWith({
+      environmentId,
+      input: { botId: bot.id, name: "weekly-report", version: 2 },
+    });
+    await userEvent.click(
+      page.getByRole("switch", { name: "Introduce itself the first time someone writes" }),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Save behaviours" }));
+    expect(state.setBehaviours).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        botId: bot.id,
+        behaviours: { ...skillsResult.behaviours, intro: { enabled: true } },
+      },
     });
   });
 });
