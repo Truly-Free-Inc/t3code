@@ -1,0 +1,64 @@
+import {
+  IsoDateTime,
+  ModelSelection,
+  OrchestratorMcpFailure,
+  ScheduledTask,
+  ScheduledTaskId,
+  ScheduledTaskUpsertSchedule,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import * as BotRoutines from "../../../bots/BotRoutines.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+/** The only tool for a bot's own routines; listed only in a bot's threads. */
+export const BOT_ROUTINES_TOOL = "bot_routines";
+
+const BotRoutinesTool = Tool.make(BOT_ROUTINES_TOOL, {
+  description:
+    "Manage your own routines (scheduled tasks you own). `list`; `save` creates, or edits `taskId`; `pause`/`resume`/`delete` need `taskId` (pause needs `reason`); `read_memory`/`write_memory` keep a short note per routine between runs. You can own a limited number of routines; each change is recorded as yours.",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "list",
+      "save",
+      "pause",
+      "resume",
+      "delete",
+      "read_memory",
+      "write_memory",
+    ]),
+    taskId: Schema.optionalKey(ScheduledTaskId),
+    title: Schema.optionalKey(TrimmedNonEmptyString),
+    prompt: Schema.optionalKey(TrimmedNonEmptyString),
+    schedule: Schema.optionalKey(ScheduledTaskUpsertSchedule),
+    timeZone: Schema.optionalKey(TrimmedNonEmptyString).annotate({
+      description: "IANA zone the schedule runs in, such as Europe/Berlin.",
+    }),
+    expiresAt: Schema.optionalKey(IsoDateTime),
+    runsRemaining: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+    modelOverride: Schema.optionalKey(ModelSelection),
+    costCapUsd: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThan(0))),
+    reason: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
+    memory: Schema.optionalKey(Schema.String),
+  }),
+  success: Schema.Struct({
+    routines: Schema.optionalKey(Schema.Array(ScheduledTask)),
+    routine: Schema.optionalKey(ScheduledTask),
+    memory: Schema.optionalKey(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BotRoutines.BotRoutines,
+  ],
+})
+  .annotate(Tool.Title, "Manage my routines")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const BotRoutinesToolkit = Toolkit.make(BotRoutinesTool);

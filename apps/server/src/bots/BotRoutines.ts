@@ -879,6 +879,7 @@ const make = Effect.gen(function* () {
 
   const writeMemory: BotRoutines["Service"]["writeMemory"] = Effect.fn("BotRoutines.writeMemory")(
     function* (botId, taskId, text) {
+      yield* ownRoutine(botId, taskId);
       if (text.length > MEMORY_MAX_CHARS) {
         return yield* fail(
           "invalid",

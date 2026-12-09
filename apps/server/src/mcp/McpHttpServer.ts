@@ -124,6 +124,8 @@ import {
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
+import { BOT_ROUTINES_TOOL, BotRoutinesToolkit } from "./toolkits/botRoutines/tools.ts";
+import * as BotRoutinesHandlers from "./toolkits/botRoutines/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -1581,6 +1583,8 @@ const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandle
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
+const layerBotRoutinesToolkit = toolkitRegistration(BotRoutinesToolkit, BotRoutinesHandlers.layer);
+
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1687,6 +1691,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerBotRoutinesToolkit,
 );
 
 const enabledWhenFallbackClient = {
@@ -1894,14 +1899,16 @@ const layerBotToolFence = McpServer.visibility(
     const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
-      if (Option.isNone(bots) || (method !== "tools/list" && method !== "tools/call")) return true;
+      if (method !== "tools/list" && method !== "tools/call") return true;
+      if (Option.isNone(bots)) return target !== BOT_ROUTINES_TOOL;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const threadId = Option.getOrUndefined(scope)?.thread?.threadId;
-      if (threadId === undefined) return true;
+      if (threadId === undefined) return target !== BOT_ROUTINES_TOOL;
       const bot = yield* bots.value.forThread(threadId).pipe(Effect.orElseSucceed(() => null));
       // An unreadable policy hides everything rather than nothing.
       if (bot === null) return false;
-      if (bot === undefined) return true;
+      // A bot's own routines tool means nothing outside a bot's thread.
+      if (bot === undefined) return target !== BOT_ROUTINES_TOOL;
       return (
         target !== McpToolExposure.TOOL_CALL &&
         botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
