@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   type BotUpsertInput,
   CommandId,
+  MessageId,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ServerCommand,
   NodeId,
@@ -491,6 +492,92 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             .pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(again));
         }),
+      );
+    }),
+  );
+
+  it.effect("a turn that continues someone's work is theirs to approve", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const threads = yield* BotThreads.BotThreads;
+          const { bot } = yield* bots.upsert(botInput());
+          const bob = { ...relayAsker, id: "person-2", displayName: "Bob" };
+          const ask = (asker: typeof relayAsker, wakeId: string) =>
+            bots.wake({
+              botId: bot.id,
+              channel: "team-relay",
+              conversationKey: "root-1",
+              asker,
+              text: "do it",
+              wakeId,
+            });
+          // Alice starts work, Bob asks something, then Alice's work continues on its own.
+          const { threadId } = yield* ask(relayAsker, "event-1");
+          yield* ask(bob, "event-2");
+          const followUp = MessageId.make("background-wake");
+          yield* threads.recordContinuation({
+            threadId,
+            messageId: followUp,
+            continuesMessageId: MessageId.make(`bot-wake:${bot.id}:event-1`),
+          });
+          yield* Ref.set(world.runMessage, followUp);
+          const requestId = RuntimeRequestId.make("request-1");
+
+          const fromBob = yield* bots
+            .answerApproval({ threadId, requestId, asker: bob, decision: "accept" })
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(fromBob));
+          const fromT3 = yield* threads
+            .grantT3Answer(threadId, requestId, CommandId.make("t3-answer"))
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(fromT3));
+          yield* bots.answerApproval({
+            threadId,
+            requestId,
+            asker: relayAsker,
+            decision: "accept",
+          });
+        }),
+      );
+    }),
+  );
+
+  it.effect("a continuation continues the run it names, else the work still running", () =>
+    Effect.sync(() => {
+      const run = (id: string, ordinal: number, extra: Record<string, unknown> = {}) =>
+        ({ id: RunId.make(id), ordinal, ...extra }) as never;
+      const runs = [run("alice", 1), run("bob", 2), run("wake", 3)];
+      assert.strictEqual(
+        BotThreads.continuedRunId({
+          run: run("wake", 3),
+          runs,
+          inheritedBackgroundRunIds: [RunId.make("alice")],
+        }),
+        "alice",
+      );
+      assert.strictEqual(
+        BotThreads.continuedRunId({
+          run: run("wake", 3, { restartContinuationOfRunId: RunId.make("bob") }),
+          runs,
+          inheritedBackgroundRunIds: [RunId.make("alice")],
+        }),
+        "bob",
+      );
+      assert.strictEqual(
+        BotThreads.continuedRunId({
+          run: run("wake", 3),
+          message: { delegatedCompletion: { parentRunId: RunId.make("alice") } } as never,
+          runs,
+          inheritedBackgroundRunIds: [],
+        }),
+        "alice",
+      );
+      assert.isUndefined(
+        BotThreads.continuedRunId({ run: run("wake", 3), runs, inheritedBackgroundRunIds: [] }),
       );
     }),
   );

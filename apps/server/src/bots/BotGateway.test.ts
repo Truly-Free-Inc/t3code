@@ -239,7 +239,6 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
           return yield* (yield* BotGateway.BotGateway).prepareTurn({
             threadId,
             messageId: patMessage,
-            continuation: false,
           });
         }),
       );
@@ -276,8 +275,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         yield* run(
           Effect.gen(function* () {
             const gateway = yield* BotGateway.BotGateway;
-            const turn = (messageId: MessageId) =>
-              gateway.prepareTurn({ threadId, messageId, continuation: false });
+            const turn = (messageId: MessageId) => gateway.prepareTurn({ threadId, messageId });
             assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-1");
             // The same asker's next turn still gets its own token.
             assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-2");
@@ -312,7 +310,6 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
           yield* (yield* BotGateway.BotGateway).prepareTurn({
             threadId,
             messageId: ownerMessage,
-            continuation: false,
           });
         }),
       );
@@ -330,12 +327,8 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         Effect.gen(function* () {
           const gateway = yield* BotGateway.BotGateway;
           return [
-            yield* gateway
-              .prepareTurn({ threadId, messageId: nobodyMessage, continuation: false })
-              .pipe(Effect.exit),
-            yield* gateway
-              .prepareTurn({ threadId, messageId: ownerMessage, continuation: false })
-              .pipe(Effect.exit),
+            yield* gateway.prepareTurn({ threadId, messageId: nobodyMessage }).pipe(Effect.exit),
+            yield* gateway.prepareTurn({ threadId, messageId: ownerMessage }).pipe(Effect.exit),
           ];
         }),
       );
@@ -362,7 +355,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       const result = yield* run(
         Effect.gen(function* () {
           const gateway = yield* BotGateway.BotGateway;
-          yield* gateway.prepareTurn({ threadId, messageId: patMessage, continuation: false });
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
           endpoint.respond = () =>
             Response.json(
               {
@@ -374,7 +367,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
               { status: 400, headers: { "content-type": "application/problem+json" } },
             );
           const exit = yield* gateway
-            .prepareTurn({ threadId, messageId: samMessage, continuation: false })
+            .prepareTurn({ threadId, messageId: samMessage })
             .pipe(Effect.exit);
           return { exit, server: yield* gateway.turnServer(threadId) };
         }),
@@ -405,7 +398,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       const noSecret = yield* missing.run(
         Effect.gen(function* () {
           return yield* (yield* BotGateway.BotGateway)
-            .prepareTurn({ threadId, messageId: patMessage, continuation: false })
+            .prepareTurn({ threadId, messageId: patMessage })
             .pipe(Effect.exit);
         }),
       );
@@ -419,7 +412,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       const unreachable = yield* down.run(
         Effect.gen(function* () {
           return yield* (yield* BotGateway.BotGateway)
-            .prepareTurn({ threadId, messageId: patMessage, continuation: false })
+            .prepareTurn({ threadId, messageId: patMessage })
             .pipe(Effect.exit);
         }),
       );
@@ -434,13 +427,11 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       const failure = yield* run(
         Effect.gen(function* () {
           const gateway = yield* BotGateway.BotGateway;
-          yield* gateway.prepareTurn({ threadId, messageId: patMessage, continuation: false });
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
           endpoint.respond = () => {
             throw new Error("connect ECONNREFUSED");
           };
-          return yield* gateway
-            .prepareTurn({ threadId, messageId: samMessage, continuation: false })
-            .pipe(Effect.exit);
+          return yield* gateway.prepareTurn({ threadId, messageId: samMessage }).pipe(Effect.exit);
         }),
       );
       const sql = yield* SqlClient.SqlClient;
@@ -466,11 +457,11 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
           const gateway = yield* BotGateway.BotGateway;
           yield* mcpSessions.set(mcpSessionConfig(threadId));
           yield* mcpSessions.set(mcpSessionConfig(otherThreadId));
-          yield* gateway.prepareTurn({ threadId, messageId: patMessage, continuation: false });
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
           yield* gateway.attachToSession(threadId);
           yield* gateway.attachToSession(otherThreadId);
           const afterPat = yield* mcpSessions.read(threadId);
-          yield* gateway.prepareTurn({ threadId, messageId: samMessage, continuation: false });
+          yield* gateway.prepareTurn({ threadId, messageId: samMessage });
           yield* gateway.attachToSession(threadId);
           return {
             afterPat,
@@ -501,11 +492,10 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         Effect.gen(function* () {
           const gateway = yield* BotGateway.BotGateway;
           return [
-            yield* gateway.prepareTurn({ threadId, messageId: patMessage, continuation: false }),
+            yield* gateway.prepareTurn({ threadId, messageId: patMessage }),
             yield* gateway.prepareTurn({
               threadId: otherThreadId,
               messageId: patMessage,
-              continuation: false,
             }),
           ];
         }),
@@ -515,7 +505,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
     }),
   );
 
-  it.effect("acts for the asker being continued when a turn was not typed by a person", () =>
+  it.effect("a continuation turn acts for whoever asked the work it continues", () =>
     Effect.gen(function* () {
       yield* seed(gatewayConfig());
       const followUp = MessageId.make("agent-follow-up");
@@ -523,12 +513,23 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       const continued = yield* run(
         Effect.gen(function* () {
           const gateway = yield* BotGateway.BotGateway;
-          yield* gateway.prepareTurn({ threadId, messageId: samMessage, continuation: false });
-          return yield* gateway.prepareTurn({ threadId, messageId: followUp, continuation: true });
+          const threads = yield* BotThreads.BotThreads;
+          // Pat starts work, Sam asks something, then Pat's work continues.
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
+          yield* gateway.prepareTurn({ threadId, messageId: samMessage });
+          yield* threads.recordContinuation({
+            threadId,
+            messageId: followUp,
+            continuesMessageId: patMessage,
+          });
+          const server = yield* gateway.prepareTurn({ threadId, messageId: followUp });
+          // Approvals in that turn read the same record as its token.
+          assert.strictEqual((yield* threads.askerForMessage(threadId, followUp)).id, "pat");
+          return server;
         }),
       );
-      assert.strictEqual(bearerOf(continued), "Bearer token-2");
-      // A fresh server, as after a restart, continues the thread's latest asker.
+      assert.strictEqual(bearerOf(continued), "Bearer token-3");
+      // With no run to inherit from, the thread's latest asker is the best guess.
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
         INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
@@ -536,21 +537,19 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
           '{"channel":"team-relay","id":"lee","email":"lee@example.test","displayName":"Lee"}',
           '2026-12-09T01:00:00.000Z')
       `;
+      const orphan = MessageId.make("agent-follow-up-2");
       const restarted = makeHarness();
       yield* restarted.run(
         Effect.gen(function* () {
-          yield* (yield* BotGateway.BotGateway).prepareTurn({
-            threadId,
-            messageId: followUp,
-            continuation: true,
-          });
+          yield* (yield* BotThreads.BotThreads).recordContinuation({ threadId, messageId: orphan });
+          yield* (yield* BotGateway.BotGateway).prepareTurn({ threadId, messageId: orphan });
         }),
       );
       assert.deepStrictEqual(
         [...endpoint.sent, ...restarted.endpoint.sent].map((sent) =>
           sent.form.get("subject_token"),
         ),
-        ["sam@example.test", "sam@example.test", "lee@example.test"],
+        ["pat@example.test", "sam@example.test", "pat@example.test", "lee@example.test"],
       );
     }),
   );

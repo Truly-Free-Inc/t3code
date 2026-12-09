@@ -58,6 +58,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -531,6 +532,7 @@ function makeLocalCommandHarness(input: {
   readonly botGateway?: Partial<BotGateway.BotGateway["Service"]>;
   /** Runs the thread as a bot's whose gateway this server has no service for. */
   readonly botGatewayUnavailable?: boolean;
+  readonly botThreads?: Partial<BotThreads.BotThreads["Service"]>;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1540,6 +1542,9 @@ function makeLocalCommandHarness(input: {
         input.botGateway === undefined
           ? Layer.empty
           : Layer.mock(BotGateway.BotGateway)(input.botGateway),
+        input.botThreads === undefined
+          ? Layer.empty
+          : Layer.mock(BotThreads.BotThreads)(input.botThreads),
       ),
     ),
   );
@@ -2944,7 +2949,6 @@ effectIt.effect("fails a bot's turn before opening a session when its gateway re
     expect(prepareTurn).toHaveBeenCalledWith({
       threadId: harness.projection().thread.id,
       messageId: harness.projection().runs.at(-1)?.userMessageId,
-      continuation: false,
     });
     expect(harness.open).not.toHaveBeenCalled();
     expect(harness.startTurn).not.toHaveBeenCalled();
@@ -2992,17 +2996,27 @@ effectIt.effect("fails a bot's turn when this server cannot reach the bot's gate
   }),
 );
 
-effectIt.effect("continues the earlier asker's work for an agent's follow-up in a bot thread", () =>
+effectIt.effect("records an agent's follow-up in a bot thread before minting its token", () =>
   Effect.gen(function* () {
-    const prepareTurn = vi.fn<BotGateway.BotGateway["Service"]["prepareTurn"]>(
-      () => Effect.undefined,
+    const order: Array<string> = [];
+    const recordContinuation = vi.fn<BotThreads.BotThreads["Service"]["recordContinuation"]>(() =>
+      Effect.sync(() => void order.push("record")),
     );
     const harness = makeLocalCommandHarness({
       text: "Background task finished",
       createdBy: "agent",
-      botGateway: { prepareTurn, attachToSession: () => Effect.void },
+      botGateway: {
+        prepareTurn: () => Effect.sync(() => void order.push("prepare")).pipe(Effect.as(undefined)),
+        attachToSession: () => Effect.void,
+      },
+      botThreads: { recordContinuation },
     });
     yield* harness.start.pipe(Effect.exit);
-    expect(prepareTurn).toHaveBeenCalledWith(expect.objectContaining({ continuation: true }));
+    // Nothing names the work it continues, so BotThreads falls back to the latest asker.
+    expect(recordContinuation).toHaveBeenCalledWith({
+      threadId: harness.projection().thread.id,
+      messageId: harness.projection().runs.at(-1)?.userMessageId,
+    });
+    expect(order.slice(0, 2)).toEqual(["record", "prepare"]);
   }),
 );

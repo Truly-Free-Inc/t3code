@@ -6,11 +6,15 @@ import {
   BotToolPolicy,
   CommandId,
   MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type RunId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -54,8 +58,34 @@ export class BotAnswerRefusedError extends Schema.TaggedError<BotAnswerRefusedEr
 }
 
 /**
+ * The earlier run a turn nobody typed continues: a link the run or its message names, else the
+ * newest run whose background work is still going. Undefined when nothing says.
+ */
+export const continuedRunId = (input: {
+  readonly run: Pick<
+    OrchestrationV2Run,
+    "restartContinuationOfRunId" | "manualContinuationOfRunId" | "usageLimitContinuationOfRunId"
+  >;
+  readonly message?: Pick<OrchestrationV2ConversationMessage, "delegatedCompletion">;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal">>;
+  readonly inheritedBackgroundRunIds: ReadonlyArray<RunId>;
+}): RunId | undefined => {
+  const linked =
+    input.run.restartContinuationOfRunId ??
+    input.run.manualContinuationOfRunId ??
+    input.run.usageLimitContinuationOfRunId ??
+    input.message?.delegatedCompletion?.parentRunId;
+  if (linked !== undefined) return linked;
+  const background = new Set(input.inheritedBackgroundRunIds);
+  return input.runs
+    .filter((run) => background.has(run.id))
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0]?.id;
+};
+
+/**
  * What orchestration needs to know about bot threads: the policy a turn runs under, and whether an
- * answer to an approval came from the turn's asker. Reads only; BotService owns the records.
+ * answer to an approval came from the turn's asker. BotService owns the records, except that a
+ * turn nobody typed is recorded here as its continued work's asker's.
  */
 export class BotThreads extends Context.Service<
   BotThreads,
@@ -72,6 +102,15 @@ export class BotThreads extends Context.Service<
       threadId: ThreadId,
       messageId: MessageId,
     ) => Effect.Effect<BotAsker, BotThreadsReadError>;
+    /**
+     * Records who a turn nobody typed acts for: the asker of the message it continues, or the
+     * thread's latest asker when that is unknown. Its token and its approvals both read this.
+     */
+    readonly recordContinuation: (input: {
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly continuesMessageId?: MessageId;
+    }) => Effect.Effect<void, BotThreadsReadError>;
     /**
      * Lets this one command's answer to the request through; the caller has verified the asker.
      * Scoped to the command so a grant left by a failed dispatch lets no other answer through.
@@ -118,6 +157,7 @@ const NOTHING_ALLOWED: BotToolPolicy = { mcpServers: [], allow: [], deny: [] };
 
 const decodeToolPolicy = Schema.decodeUnknownEffect(Schema.fromJsonString(BotToolPolicy));
 const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
+const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
 
 const make = Effect.gen(function* () {
@@ -184,6 +224,36 @@ const make = Effect.gen(function* () {
       effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
   );
 
+  /** The thread's latest asker, for a continued turn whose source is unknown. */
+  const latestAsker = (threadId: ThreadId) =>
+    sql<{ readonly asker_json: string }>`
+      SELECT asker_json FROM bot_turn WHERE thread_id = ${threadId}
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.flatMap((rows) =>
+        rows[0] === undefined ? Effect.succeed(T3_OWNER_ASKER) : decodeAsker(rows[0].asker_json),
+      ),
+      Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause })),
+    );
+
+  const recordContinuation: BotThreads["Service"]["recordContinuation"] = Effect.fn(
+    "BotThreads.recordContinuation",
+  )(function* ({ threadId, messageId, continuesMessageId }) {
+    const policy = yield* forThread(threadId);
+    if (policy === undefined) return;
+    const asker =
+      continuesMessageId === undefined
+        ? yield* latestAsker(threadId)
+        : yield* askerForMessage(threadId, continuesMessageId);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    // A retried start keeps the asker it was first given.
+    yield* sql`
+      INSERT OR IGNORE INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+      VALUES (${messageId}, ${policy.botId}, ${threadId}, ${encodeAsker(asker)}, ${now})
+    `.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause })));
+  });
+
   const grantAnswer: BotThreads["Service"]["grantAnswer"] = (threadId, requestId, commandId) =>
     Ref.update(grants, (current) => new Set(current).add(grantKey(threadId, requestId, commandId)));
 
@@ -226,6 +296,7 @@ const make = Effect.gen(function* () {
     forThread,
     askerForRequest,
     askerForMessage,
+    recordContinuation,
     grantAnswer,
     grantT3Answer,
     revokeAnswer,

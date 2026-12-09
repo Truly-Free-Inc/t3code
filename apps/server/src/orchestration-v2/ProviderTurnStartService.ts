@@ -82,6 +82,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
@@ -436,6 +437,7 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
+    const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1200,15 +1202,48 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      if (turnGateway !== undefined) {
-        const turnMessage = projection.messages.find(
-          (candidate) => candidate.id === run.userMessageId,
+      const turnMessage = projection.messages.find(
+        (candidate) => candidate.id === run.userMessageId,
+      );
+      // A bot turn nobody typed acts for whoever asked the work it continues: its gateway token
+      // and its approvals both read the asker recorded here.
+      if (
+        resolvedRuntimePolicy.bot !== undefined &&
+        Option.isSome(botThreads) &&
+        turnMessage !== undefined &&
+        turnMessage.createdBy !== "user"
+      ) {
+        const continuedId = BotThreads.continuedRunId({
+          run,
+          message: turnMessage,
+          runs: projection.runs,
+          inheritedBackgroundRunIds: inheritedBackgroundTurnItems.map((item) => item.runId),
+        });
+        const continuesMessageId = projection.runs.find(
+          (candidate) => candidate.id === continuedId,
+        )?.userMessageId;
+        const recorded = yield* Effect.result(
+          botThreads.value.recordContinuation({
+            threadId: projection.thread.id,
+            messageId: run.userMessageId,
+            ...(continuesMessageId === undefined ? {} : { continuesMessageId }),
+          }),
         );
+        if (recorded._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "bot-gateway-failure",
+            title: "The bot couldn't act for the person who asked",
+            error: recorded.failure,
+            message: recorded.failure.message,
+          });
+          return;
+        }
+      }
+      if (turnGateway !== undefined) {
         const prepared = yield* Effect.result(
           turnGateway.prepareTurn({
             threadId: projection.thread.id,
             messageId: run.userMessageId,
-            continuation: turnMessage !== undefined && turnMessage.createdBy !== "user",
           }),
         );
         if (prepared._tag === "Failure") {
