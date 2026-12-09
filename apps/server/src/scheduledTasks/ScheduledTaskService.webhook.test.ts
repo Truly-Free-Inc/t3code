@@ -903,3 +903,94 @@ it.effect("checks filters after the signature and max age, and runs only matchin
     }),
   ),
 );
+
+it.effect(
+  "a GitHub routine verifies GitHub's signature, filters events and trips loop guards",
+  () =>
+    withService(({ service, launches, sql }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* webhookTaskInput({
+            schedule: {
+              type: "github",
+              events: ["pull_request", "issue_comment"],
+              repos: ["acme/app"],
+              secret: "gh-secret",
+            },
+          }),
+        );
+        assert.deepEqual(task.schedule, {
+          type: "github",
+          events: ["pull_request", "issue_comment"],
+          repos: ["acme/app"],
+        });
+        assert.isTrue(task.webhook?.hasSecret);
+        assert.equal(task.nextRunAt, null);
+
+        let deliveryNumber = 0;
+        const delivery = (
+          event: string,
+          payload: object,
+          options: { readonly signed?: boolean } = {},
+        ) => {
+          const body = new TextEncoder().encode(JSON.stringify(payload));
+          const signature = `sha256=${NodeCrypto.createHmac("sha256", "gh-secret").update(body).digest("hex")}`;
+          deliveryNumber += 1;
+          return requestFor(task, {
+            headers: {
+              "content-type": "application/json",
+              "x-github-event": event,
+              "x-github-delivery": `delivery-${deliveryNumber}`,
+              ...(options.signed === false ? {} : { "x-hub-signature-256": signature }),
+            },
+            body,
+            bodyText: new TextDecoder().decode(body),
+          });
+        };
+        const opened = {
+          action: "opened",
+          repository: { full_name: "acme/app" },
+          sender: { login: "ada", type: "User" },
+          pull_request: { number: 7, base: { ref: "main" }, head: { ref: "f", sha: "abc" } },
+        };
+
+        const unsigned = yield* service.triggerWebhook(
+          delivery("pull_request", opened, { signed: false }),
+        );
+        assert.equal(unsigned._tag, "rejected_signature");
+
+        const otherRepo = yield* service.triggerWebhook(
+          delivery("pull_request", { ...opened, repository: { full_name: "o/x" } }),
+        );
+        assert.deepInclude(otherRepo, { _tag: "accepted", outcome: "filtered" });
+
+        const fromBot = yield* service.triggerWebhook(
+          delivery("pull_request", {
+            ...opened,
+            sender: { login: "renovate[bot]", type: "Bot" },
+          }),
+        );
+        assert.deepInclude(fromBot, { _tag: "accepted", outcome: "filtered" });
+
+        const matched = yield* service.triggerWebhook(delivery("pull_request", opened));
+        assert.deepInclude(matched, { _tag: "accepted", outcome: "accepted" });
+        yield* Queue.take(launches);
+
+        // GitHub sent the same change again under a new delivery id within 120 s.
+        const repeated = yield* service.triggerWebhook(delivery("pull_request", opened));
+        assert.deepInclude(repeated, { _tag: "accepted", outcome: "filtered" });
+        assert.equal(yield* Queue.size(launches), 0);
+
+        const skips = yield* sql<{ reason: string; detail: string | null; trigger_type: string }>`
+        SELECT reason, detail, trigger_type FROM routine_trigger_skip ORDER BY skip_id
+      `;
+        assert.deepEqual(
+          skips.map((skip) => [skip.trigger_type, skip.reason, skip.detail]),
+          [
+            ["github", "loop_guard", "bot_message"],
+            ["github", "loop_guard", "repeat"],
+          ],
+        );
+      }),
+    ),
+);

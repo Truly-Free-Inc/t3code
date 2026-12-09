@@ -1,4 +1,6 @@
 import {
+  isWebhookBackedSchedule,
+  type ScheduledTaskSchedule,
   CommandId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -28,6 +30,13 @@ import {
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
+import {
+  GITHUB_SIGNATURE,
+  matchGitHubDelivery,
+  webhookScheduleOf,
+} from "../routineTriggers/githubTrigger.ts";
+import { checkLoopGuard, RecentTriggers } from "../routineTriggers/loopGuard.ts";
+import { loopGuardSkip, recordTriggerSkip } from "../routineTriggers/triggerSkips.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -439,7 +448,7 @@ function webhookEndpoint(
 const decodeRow = Effect.fnUntraced(
   function* (row: ScheduledTaskRow, origin: WebhookOrigin | null = null) {
     const schedule = yield* decodeScheduleJson(row.schedule_json);
-    const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
+    const webhook = isWebhookBackedSchedule(schedule) ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
     return yield* decodeTask({
@@ -548,7 +557,7 @@ export const layer = Layer.effect(
         ? undefined
         : managedPolicyDeniedMessage(webhookPolicyOrganization, "webhook tasks");
     const withPolicy = (task: ScheduledTask): ScheduledTask =>
-      webhookPolicyBlock !== undefined && task.schedule.type === "webhook"
+      webhookPolicyBlock !== undefined && isWebhookBackedSchedule(task.schedule)
         ? { ...task, blockedByPolicy: webhookPolicyBlock }
         : task;
     const webhookPermits = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
@@ -557,6 +566,7 @@ export const layer = Layer.effect(
     // Include creation time so late deliveries cannot decrement a recreated task's count.
     const webhookQueued = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const webhookRateWindows = yield* Ref.make<ReadonlyMap<ScheduledTaskId, RateWindow>>(new Map());
+    const recentTriggers = new RecentTriggers();
     const webhookRejectedRateWindows = yield* Ref.make<ReadonlyMap<ScheduledTaskId, RateWindow>>(
       new Map(),
     );
@@ -1172,7 +1182,7 @@ export const layer = Layer.effect(
           const reason =
             active.createdAt !== task.createdAt
               ? "The task was replaced before this delivery ran."
-              : active.schedule.type !== "webhook"
+              : !isWebhookBackedSchedule(active.schedule)
                 ? "The task's trigger changed before this delivery ran."
                 : webhookPolicyBlock !== undefined
                   ? webhookPolicyBlock
@@ -1666,7 +1676,11 @@ export const layer = Layer.effect(
       "ScheduledTaskService.upsert",
     )(function* (input) {
       // A webhook task the policy blocks can still be edited while it is off.
-      if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
+      if (
+        input.enabled &&
+        isWebhookBackedSchedule(input.schedule) &&
+        webhookPolicyBlock !== undefined
+      ) {
         return yield* taskError(
           webhookPolicyBlock,
           input.id === undefined ? {} : { taskId: input.id },
@@ -1747,13 +1761,29 @@ export const layer = Layer.effect(
             }
           : input.schedule.type === "once"
             ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
-            : input.schedule;
+            : input.schedule.type === "github"
+              ? (({ secret: _secret, secretRef: _secretRef, ...github }) => github)(input.schedule)
+              : input.schedule;
       const webhook =
-        input.schedule.type === "webhook"
+        input.schedule.type === "webhook" || input.schedule.type === "github"
           ? yield* Effect.gen(function* () {
               const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
               const token = existing?.token ?? (yield* newWebhookToken);
-              const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
+              // GitHub always signs; its secret is the routine's webhook secret.
+              const signature =
+                input.schedule.type === "webhook"
+                  ? input.schedule.signature
+                  : input.schedule.type === "github"
+                    ? {
+                        ...GITHUB_SIGNATURE,
+                        ...(input.schedule.secret === undefined
+                          ? {}
+                          : { secret: input.schedule.secret }),
+                        ...(input.schedule.secretRef === undefined
+                          ? {}
+                          : { secretRef: input.schedule.secretRef }),
+                      }
+                    : null;
               // A secretRef is a value the user entered for an agent; this
               // save consumes it, so it cannot be used again. A replay of a
               // save that already used it keeps the secret that save stored.
@@ -1837,7 +1867,7 @@ export const layer = Layer.effect(
       if (existing.enabled === input.enabled) return { task: existing };
       if (
         input.enabled &&
-        existing.schedule.type === "webhook" &&
+        isWebhookBackedSchedule(existing.schedule) &&
         webhookPolicyBlock !== undefined
       ) {
         return yield* taskError(webhookPolicyBlock, { taskId: input.id });
@@ -1966,7 +1996,7 @@ export const layer = Layer.effect(
       "ScheduledTaskService.runNow",
     )(function* (input: ScheduledTaskRunNowInput) {
       const task = yield* loadTask(input.id);
-      if (task.schedule.type === "webhook") {
+      if (isWebhookBackedSchedule(task.schedule)) {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
         });
@@ -1984,7 +2014,7 @@ export const layer = Layer.effect(
       "ScheduledTaskService.rotateWebhookToken",
     )(function* (input) {
       const task = yield* loadTask(input.id);
-      if (task.schedule.type !== "webhook") {
+      if (!isWebhookBackedSchedule(task.schedule)) {
         return yield* taskError("Only webhook tasks have a URL token.", { taskId: input.id });
       }
       const token = yield* newWebhookToken;
@@ -2413,8 +2443,8 @@ export const layer = Layer.effect(
       }
       const task = yield* decodeRow(row);
       yield* Effect.annotateCurrentSpan({ "scheduled_task.id": task.id });
-      const schedule = task.schedule;
-      if (schedule.type !== "webhook") return yield* notFound;
+      const schedule = webhookScheduleOf(task.schedule);
+      if (schedule === null) return yield* notFound;
 
       const now = yield* localNow;
       // Anyone can reach the tunnel directly and set the relay's header, so
@@ -2561,6 +2591,63 @@ export const layer = Layer.effect(
                 signatureVerified: signature !== null,
                 error: describeFailedWebhookFilter(failedFilter),
               });
+            }
+            yield* refundRejectionSlot;
+            yield* observe("filtered");
+            return yield* releaseClaim({
+              _tag: "accepted" as const,
+              deliveryId,
+              outcome: "filtered" as const,
+            });
+          }
+
+          // A GitHub routine: its event filters, then the loop guards every event trigger has.
+          const githubSkip =
+            task.schedule.type !== "github"
+              ? null
+              : yield* Effect.gen(function* () {
+                  const github = task.schedule as Extract<
+                    ScheduledTaskSchedule,
+                    { type: "github" }
+                  >;
+                  const payload = (() => {
+                    try {
+                      return JSON.parse(request.bodyText) as unknown;
+                    } catch {
+                      return undefined;
+                    }
+                  })();
+                  const match = matchGitHubDelivery(
+                    github,
+                    request.headers["x-github-event"],
+                    payload,
+                  );
+                  if (match._tag === "filtered") return `Filtered: ${match.reason}.`;
+                  const guard =
+                    checkLoopGuard(
+                      {
+                        authorIsSelf: false,
+                        authorIsBot: match.context.authorIsBot,
+                        hops: match.context.hops,
+                      },
+                      { allowBots: github.allowBots === true },
+                    ) ??
+                    (recentTriggers.admit(
+                      task.id,
+                      match.context.fingerprint,
+                      DateTime.toEpochMillis(now),
+                    )
+                      ? null
+                      : "repeat");
+                  if (guard === null) return null;
+                  yield* recordTriggerSkip(
+                    loopGuardSkip({ taskId: task.id, triggerType: "github", at: iso(now) }, guard),
+                  ).pipe(Effect.ignore);
+                  return `Skipped by loop guard: ${guard}.`;
+                });
+          if (githubSkip !== null) {
+            if (yield* takeFilteredLogSlot(task.id, DateTime.toEpochMillis(now))) {
+              yield* log("filtered", { signatureVerified: signature !== null, error: githubSkip });
             }
             yield* refundRejectionSlot;
             yield* observe("filtered");

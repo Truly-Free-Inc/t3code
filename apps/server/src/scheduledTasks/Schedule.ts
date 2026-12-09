@@ -22,7 +22,7 @@ export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
 ): DateTime.DateTime | null {
-  if (isScheduledTaskEventSchedule(schedule)) return null;
+  if (schedule.type === "webhook" || isScheduledTaskEventSchedule(schedule)) return null;
   if (schedule.type === "once") {
     const runAt = DateTime.make(schedule.runAt);
     return Option.isSome(runAt) &&

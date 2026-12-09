@@ -161,3 +161,17 @@ export function matchGitHubDelivery(
     },
   };
 }
+
+type WebhookSchedule = Extract<ScheduledTaskSchedule, { type: "webhook" }>;
+
+/** How the webhook endpoint serves a schedule: a GitHub trigger is a preset webhook. */
+export function webhookScheduleOf(schedule: ScheduledTaskSchedule): WebhookSchedule | null {
+  if (schedule.type === "webhook") return schedule;
+  if (schedule.type !== "github") return null;
+  return {
+    type: "webhook",
+    signature: GITHUB_SIGNATURE,
+    maxDeliveryAgeMinutes: schedule.maxDeliveryAgeMinutes ?? null,
+    dedupe: { replayKey: GITHUB_REPLAY_KEY },
+  };
+}
