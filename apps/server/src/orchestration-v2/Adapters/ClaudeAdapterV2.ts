@@ -4444,6 +4444,9 @@ export function claudeEffectiveQueryPolicyKey(
         ? {}
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
+    // Includes each bot turn's gateway bearer, so a gateway bot reopens its query every turn. That
+    // is deliberate: the open query keeps its MCP headers, and reusing it would run one asker's
+    // turn on another asker's token.
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
