@@ -43,6 +43,8 @@ export interface BotChannel {
     readonly asker: BotAsker;
     readonly threadId: ThreadId;
     readonly request: OrchestrationV2RuntimeRequest;
+    /** What is being approved, as T3's approval card says it: one line, cut short, scrubbed. */
+    readonly summary: string | undefined;
   }) => Effect.Effect<void, BotChannelError>;
   /** Where the asker opens the bot's thread in T3 Code. */
   readonly linkToThread: (threadId: ThreadId) => string;

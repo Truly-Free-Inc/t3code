@@ -42,6 +42,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { scrubSecretsText } from "../feedback/scrubFeedback.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
 import * as BotThreads from "./BotThreads.ts";
@@ -57,6 +58,34 @@ const AUDITED_TOOL_ITEMS = new Set([
   "web_search",
   "dynamic_tool",
 ]);
+
+const APPROVAL_SUMMARY_MAX_CHARS = 200;
+// JSON arguments named like a credential lose their value before the general scrub.
+const CREDENTIAL_ARGUMENT =
+  /("[^"\n]*(?:token|secret|password|passwd|key|auth|credential|cookie|session)[^"\n]*"\s*:\s*)"(?:[^"\\\n]|\\.)*"/giu;
+
+/**
+ * The approval card's text (`approval_request.prompt`, what T3's UI shows) for a chat others read:
+ * led by the tool's name, one line, anything secret-shaped scrubbed, cut short.
+ */
+function approvalSummary(
+  prompt: string | undefined,
+  toolName: string | undefined,
+): string | undefined {
+  const text = prompt?.replaceAll(/\s+/gu, " ").trim() ?? "";
+  const named =
+    toolName === undefined || text.startsWith(toolName)
+      ? text
+      : text === ""
+        ? toolName
+        : `${toolName}: ${text}`;
+  if (named === "") return undefined;
+  const scrubbed = scrubSecretsText(
+    named.replaceAll(CREDENTIAL_ARGUMENT, '$1"[redacted]"'),
+    APPROVAL_SUMMARY_MAX_CHARS,
+  );
+  return scrubbed.cut ? `${scrubbed.text}…` : scrubbed.text;
+}
 
 /** Codes an MCP gateway gives a tool it refuses a bot; the audit names the code. */
 const GATEWAY_REFUSAL_CODES = ["BOT_HARD_NO", "BOT_TOOL_NOT_ALLOWED"] as const;
@@ -683,6 +712,54 @@ const make = Effect.gen(function* () {
   const isHeldRequest = (request: OrchestrationV2RuntimeRequest) =>
     request.kind !== "user_input" && request.kind !== "auth_refresh";
 
+  /** Asks the turn's asker once, when the request is pending and its card is projected. */
+  const askIfDescribed = Effect.fnUntraced(function* (
+    botId: BotId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  ) {
+    const context = yield* projections.getRuntimeResponseContext(threadId, requestId);
+    const { request, item, node } = context;
+    if (request === undefined || request.status !== "pending" || !isHeldRequest(request)) return;
+    if (item?.type !== "approval_request") return;
+    const asker = yield* botThreads.askerForRequest(threadId, requestId);
+    const channel = channels.get(asker.channel);
+    if (channel === undefined) return;
+    const at = yield* nowIso;
+    // The once-only marker; like every audit row it holds no message text.
+    const inserted = yield* sql<{ readonly audit_id: number }>`
+      INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+      VALUES (${at}, ${botId}, ${askerRef(asker)}, ${asker.channel}, 'approval',
+        ${`request:${request.id}:${request.kind}`}, 'posted', ${`${request.id}:posted`})
+      RETURNING audit_id
+    `;
+    if (inserted.length === 0) return;
+    const parentNodeId = node?.parentNodeId ?? null;
+    const toolName =
+      parentNodeId === null
+        ? undefined
+        : (yield* projections.getThreadRecords(threadId, ["turnItems"], {
+            turnItemNodeIds: [parentNodeId],
+          })).turnItems.flatMap((candidate) =>
+            candidate.type === "dynamic_tool" && candidate.toolName !== null
+              ? [candidate.toolName]
+              : [],
+          )[0];
+    yield* channel
+      .askApproval({
+        botId,
+        asker,
+        threadId,
+        request,
+        summary: approvalSummary(item.prompt, toolName),
+      })
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("asking a bot's asker for approval failed", { cause }),
+        ),
+      );
+  });
+
   // Runs for every domain event; most return after one indexed lookup.
   const handle: BotService["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
@@ -700,17 +777,8 @@ const make = Effect.gen(function* () {
             asker,
             ref: `${request.id}:asked`,
           });
-          const channel = channels.get(asker.channel);
-          if (channel !== undefined) {
-            yield* channel
-              .askApproval({ botId: policy.botId, asker, threadId: event.threadId, request })
-              .pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("asking a bot's asker for approval failed", { cause }),
-                ),
-              );
-          }
           yield* timeOutLater(policy.botId, event.threadId, request);
+          yield* askIfDescribed(policy.botId, event.threadId, request.id);
           return;
         }
         yield* audit({
@@ -720,6 +788,13 @@ const make = Effect.gen(function* () {
           outcome: request.decision ?? request.status,
           ref: `${request.id}:${request.status}`,
         });
+        return;
+      }
+      // Providers report a request before the card describing it; the question waits for both.
+      if (event.type === "turn-item.updated" && event.payload.type === "approval_request") {
+        const policy = yield* botThreads.forThread(event.threadId);
+        if (policy === undefined) return;
+        yield* askIfDescribed(policy.botId, event.threadId, event.payload.requestId);
         return;
       }
       // A bot answers once per finished turn; its working messages stay in the bot thread.

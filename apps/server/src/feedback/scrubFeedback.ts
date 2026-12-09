@@ -124,6 +124,28 @@ export function scrubFeedbackText(
   };
 }
 
+/**
+ * Secrets only, for text a person must read whole to decide on it (an approval question): what
+ * looks like a token, key, JWT, email or URL with credentials goes; paths and commands stay.
+ */
+export function scrubSecretsText(
+  text: string,
+  maxChars: number,
+): { readonly text: string; readonly cut: boolean } {
+  const chars = Array.from(text);
+  // A secret crossing the window's end is cut to fit anyway; a long random run still goes whole.
+  const window = chars.slice(0, maxChars * 4).join("");
+  const scrubbed = Array.from(
+    redactAll(window, [CREDENTIAL_URL, TOKEN_PREFIX, JWT, EMAIL]).replaceAll(LONG_RUN, (run) =>
+      run.length >= 32 && (run.includes(REDACTED) || looksRandom(run)) ? REDACTED : run,
+    ),
+  );
+  return {
+    text: scrubbed.slice(0, maxChars).join(""),
+    cut: chars.length > maxChars * 4 || scrubbed.length > maxChars,
+  };
+}
+
 export const scrubFeedback = (
   text: string,
   sensitive: ReadonlyArray<string>,

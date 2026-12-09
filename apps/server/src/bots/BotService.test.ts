@@ -69,6 +69,8 @@ interface World {
   readonly told: Ref.Ref<Array<string>>;
   /** The thread's projected messages, as the run's final answer is read from them. */
   readonly messages: Ref.Ref<Array<Record<string, unknown>>>;
+  /** The approval card's item and the tool call it belongs to, once projected. */
+  readonly approvalItems: Ref.Ref<Array<Record<string, unknown>>>;
 }
 
 const makeWorld = Effect.gen(function* () {
@@ -82,6 +84,7 @@ const makeWorld = Effect.gen(function* () {
     launchRace: yield* Ref.make(false),
     told: yield* Ref.make<Array<string>>([]),
     messages: yield* Ref.make<Array<Record<string, unknown>>>([]),
+    approvalItems: yield* Ref.make<Array<Record<string, unknown>>>([]),
   } satisfies World;
 });
 
@@ -123,14 +126,26 @@ const projectionLayer = (world: World) =>
                     filter.messageRoles.includes(message.role as never)),
               )
             : [],
+          turnItems: fields.includes("turnItems")
+            ? (yield* Ref.get(world.approvalItems)).filter(
+                (item) =>
+                  filter?.turnItemNodeIds === undefined ||
+                  filter.turnItemNodeIds.includes(item.nodeId as NodeId),
+              )
+            : [],
         };
       })) as never,
-    getRuntimeResponseContext: () =>
-      Effect.succeed({
-        request: undefined,
-        node: { runId: RunId.make("run-1") } as never,
-        item: undefined,
-        session: undefined,
+    getRuntimeResponseContext: (_threadId, requestId) =>
+      Effect.gen(function* () {
+        const items = yield* Ref.get(world.approvalItems);
+        return {
+          request: (yield* Ref.get(world.requests)).get(requestId),
+          node: { runId: RunId.make("run-1"), parentNodeId: NodeId.make("tool-node") } as never,
+          item: items.find(
+            (item) => item.type === "approval_request" && item.requestId === requestId,
+          ) as never,
+          session: undefined,
+        };
       }),
     getRuntimeRequest: (_threadId, requestId) =>
       Ref.get(world.requests).pipe(Effect.map((requests) => requests.get(requestId))),
@@ -188,7 +203,8 @@ const serviceLayer = (
                   ...all,
                   `reply:${input.conversationKey}:${input.text}`,
                 ]),
-              askApproval: () => Effect.void,
+              askApproval: (input) =>
+                Ref.update(world.told, (all) => [...all, `ask:${input.summary ?? ""}`]),
               linkToThread: (threadId) => `/env/${threadId}`,
               botChanged: (change) =>
                 change._tag === "deleted"
@@ -490,6 +506,92 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             audit.filter((row) => row.kind === "approval").map((row) => row.outcome),
             ["asked", "timed-out"],
           );
+        }),
+      );
+    }),
+  );
+
+  it.effect("asks the asker once, naming the tool and a short, scrubbed summary of it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const { threadId } = yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "root-1",
+            asker: relayAsker,
+            text: "file it",
+            wakeId: "event-1",
+          });
+          yield* Ref.set(world.runMessage, `bot-wake:${bot.id}:event-1`);
+          yield* Ref.set(world.told, []);
+          const request = pendingRequest("request-7");
+          yield* Ref.update(world.requests, (all) => new Map(all).set(request.id, request));
+          // Providers report the request before the card that describes it.
+          yield* bots.handle({
+            type: "runtime-request.updated",
+            threadId,
+            payload: request,
+          } as never);
+          assert.deepStrictEqual(yield* Ref.get(world.told), []);
+          const secret = "sk-live1234567890abcdefghij";
+          const prompt = `{"title":"Printer down","api_key":"${secret}","note":"${"x".repeat(400)}"}`;
+          const card = {
+            id: "item-approval",
+            type: "approval_request",
+            nodeId: "node-1",
+            requestId: request.id,
+            requestKind: "command",
+            prompt,
+          };
+          yield* Ref.set(world.approvalItems, [
+            {
+              id: "item-tool",
+              type: "dynamic_tool",
+              nodeId: "tool-node",
+              toolName: "mcp__ops__create_ticket",
+              input: {},
+            },
+            card,
+          ]);
+          yield* bots.handle({ type: "turn-item.updated", threadId, payload: card } as never);
+          yield* bots.handle({ type: "turn-item.updated", threadId, payload: card } as never);
+          const told = yield* Ref.get(world.told);
+          assert.lengthOf(told, 1);
+          const summary = told[0]!.slice("ask:".length);
+          assert.match(summary, /^mcp__ops__create_ticket: \{"title":"Printer down"/);
+          assert.notInclude(summary, secret);
+          assert.isAtMost(summary.length, 201);
+          assert.isTrue(summary.endsWith("…"));
+          // The audit says a question went out, never what it said.
+          const audit = JSON.stringify(yield* auditRows(bot.id));
+          assert.notInclude(audit, "Printer down");
+          assert.notInclude(audit, "create_ticket");
+
+          // A command is shown whole: scrubbing a path must not hide what the command does.
+          const command = pendingRequest("request-8");
+          yield* Ref.update(world.requests, (all) => new Map(all).set(command.id, command));
+          const commandCard = {
+            id: "item-command-approval",
+            type: "approval_request",
+            nodeId: "node-1",
+            requestId: command.id,
+            requestKind: "command",
+            prompt: "cd /srv/app && rm -rf build",
+          };
+          yield* Ref.set(world.approvalItems, [commandCard]);
+          yield* bots.handle({
+            type: "runtime-request.updated",
+            threadId,
+            payload: command,
+          } as never);
+          assert.deepStrictEqual((yield* Ref.get(world.told)).slice(1), [
+            "ask:cd /srv/app && rm -rf build",
+          ]);
         }),
       );
     }),

@@ -580,7 +580,9 @@ const make = Effect.gen(function* () {
             ["approval", row.bot_thread_group_id, input.request.id],
             ...pubkeys.map((pubkey) => ["p", pubkey]),
           ],
-          content: `${input.asker.displayName}, may I go ahead? (${input.request.kind}) Answer Yes or No; no answer in 10 minutes is No.`,
+          content: `${input.asker.displayName}, may I go ahead ${
+            input.summary === undefined ? `(${input.request.kind})` : `with ${input.summary}`
+          }? Answer Yes or No; no answer in 10 minutes is No.`,
         }),
       );
     },
