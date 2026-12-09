@@ -778,7 +778,7 @@ const layerBotService = BotService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerBotThreads,
-      BotChannel.layerT3Only,
+      BotChannel.layer,
       ProjectionStoreV2.layer,
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
     ),

@@ -1,5 +1,6 @@
 import {
   BOT_T3_CHANNEL,
+  type Bot,
   type BotAsker,
   type BotChannelId,
   type BotId,
@@ -45,12 +46,32 @@ export interface BotChannel {
   }) => Effect.Effect<void, BotChannelError>;
   /** Where the asker opens the bot's thread in T3 Code. */
   readonly linkToThread: (threadId: ThreadId) => string;
+  /** A bot was saved, turned on or off, or deleted; called after running turns stopped. */
+  readonly botChanged?: (
+    change:
+      | { readonly _tag: "saved"; readonly bot: Bot }
+      | { readonly _tag: "deleted"; readonly id: BotId },
+  ) => Effect.Effect<void>;
 }
 
+/** The channels on this server. Adapters register at start, since they wake bots through BotService. */
 export class BotChannels extends Context.Service<
   BotChannels,
-  { readonly get: (channel: BotChannelId) => BotChannel | undefined }
+  {
+    readonly get: (channel: BotChannelId) => BotChannel | undefined;
+    readonly all: () => ReadonlyArray<BotChannel>;
+    readonly register: (channel: BotChannel) => Effect.Effect<void>;
+  }
 >()("t3/bots/BotChannel/BotChannels") {}
+
+export const makeRegistry = (initial: ReadonlyArray<BotChannel>) => {
+  const channels = new Map(initial.map((channel) => [channel.id, channel] as const));
+  return BotChannels.of({
+    get: (channel) => channels.get(channel),
+    all: () => [...channels.values()],
+    register: (channel) => Effect.sync(() => void channels.set(channel.id, channel)),
+  });
+};
 
 /** T3 Code's own UI: the thread is the conversation, and its approval card is the question. */
 const makeT3Channel = (environmentId: EnvironmentId): BotChannel => ({
@@ -61,11 +82,11 @@ const makeT3Channel = (environmentId: EnvironmentId): BotChannel => ({
     `/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`,
 });
 
-export const layerT3Only = Layer.effect(
+/** T3 Code's own channel, open to adapters registering theirs. */
+export const layer = Layer.effect(
   BotChannels,
   Effect.gen(function* () {
     const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
-    const t3 = makeT3Channel(environmentId);
-    return BotChannels.of({ get: (channel) => (channel === BOT_T3_CHANNEL ? t3 : undefined) });
+    return makeRegistry([makeT3Channel(environmentId)]);
   }),
 );

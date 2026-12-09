@@ -59,6 +59,8 @@ interface World {
   readonly runMessage: Ref.Ref<string | undefined>;
   /** Another wake is starting the thread: it is not visible yet and its launch replays. */
   readonly launchRace: Ref.Ref<boolean>;
+  /** What the test channel ("team-relay") was told: replies and bot changes. */
+  readonly told: Ref.Ref<Array<string>>;
 }
 
 const makeWorld = Effect.gen(function* () {
@@ -70,6 +72,7 @@ const makeWorld = Effect.gen(function* () {
     requests: yield* Ref.make(new Map<RuntimeRequestId, OrchestrationV2RuntimeRequest>()),
     runMessage: yield* Ref.make<string | undefined>(undefined),
     launchRace: yield* Ref.make(false),
+    told: yield* Ref.make<Array<string>>([]),
   } satisfies World;
 });
 
@@ -118,7 +121,27 @@ const serviceLayer = (world: World, options: { readonly botsEnabled?: boolean } 
       Layer.mergeAll(
         projections,
         ServerSettings.layerTest({ botsEnabled: options.botsEnabled ?? true }),
-        Layer.succeed(BotChannel.BotChannels, BotChannel.BotChannels.of({ get: () => undefined })),
+        Layer.sync(BotChannel.BotChannels, () =>
+          BotChannel.makeRegistry([
+            {
+              id: "team-relay",
+              reply: (input) =>
+                Ref.update(world.told, (all) => [
+                  ...all,
+                  `reply:${input.conversationKey}:${input.text}`,
+                ]),
+              askApproval: () => Effect.void,
+              linkToThread: (threadId) => `/env/${threadId}`,
+              botChanged: (change) =>
+                change._tag === "deleted"
+                  ? Ref.update(world.told, (all) => [...all, "deleted"])
+                  : Ref.update(world.told, (all) => [
+                      ...all,
+                      `saved:${change.bot.enabled ? "on" : "off"}`,
+                    ]),
+            },
+          ]),
+        ),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (input) =>
             Ref.update(world.launches, (all) => [...all, input]).pipe(
@@ -438,6 +461,64 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             (command) => command.type === "message.dispatch",
           );
           assert.lengthOf(sent, 1);
+        }),
+      );
+    }),
+  );
+  it.effect("tells channels about every saved, toggled and deleted bot, after stopping turns", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          yield* bots.setEnabled({ id: bot.id, enabled: false });
+          yield* bots.setEnabled({ id: bot.id, enabled: true });
+          yield* bots.delete({ id: bot.id });
+          assert.deepStrictEqual(yield* Ref.get(world.told), [
+            "saved:on",
+            "saved:off",
+            "saved:on",
+            "deleted",
+          ]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("posts each finished assistant message to the conversation's channel once", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const { threadId } = yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "root-1",
+            asker: relayAsker,
+            text: "question",
+            wakeId: "event-1",
+          });
+          yield* Ref.set(world.told, []);
+          const message = (id: string, role: string, streaming: boolean, text: string) =>
+            bots.handle({
+              type: "message.updated",
+              threadId,
+              payload: { id, threadId, role, streaming, text },
+            } as never);
+          yield* message("m-1", "assistant", true, "Partial");
+          yield* message("m-0", "user", false, "question");
+          yield* message("m-1", "assistant", false, "The answer");
+          yield* message("m-1", "assistant", false, "The answer");
+          assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:The answer"]);
+          const audit = yield* auditRows(bot.id);
+          const replies = audit.filter((row) => row.kind === "reply");
+          assert.lengthOf(replies, 1);
+          assert.isFalse(JSON.stringify(audit).includes("The answer"));
         }),
       );
     }),
