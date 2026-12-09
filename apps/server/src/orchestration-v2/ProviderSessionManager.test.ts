@@ -15,6 +15,7 @@ import {
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2TurnItem,
   type Project,
+  BotId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -46,6 +47,9 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -5180,6 +5184,106 @@ it.effect(
       });
       assert.isFalse(denied?.capabilities?.has("device"));
     }),
+);
+
+it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP gateway", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const mcpConfigs = yield* Ref.make<
+      ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+    >([]);
+    const projectId = ProjectId.make("project-provider-session-manager-bot-gateway");
+    const threadId = ThreadId.make("thread-provider-session-manager-bot-gateway");
+    // The asker's short-lived bearer, which must reach the bot's gateway exactly as minted.
+    const turnServer = {
+      name: "ops",
+      transport: {
+        type: "http" as const,
+        url: "https://gateway.example.test/mcp",
+        headers: [{ name: "Authorization", value: "Bearer asker-token", sensitive: true }],
+      },
+    };
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const gateway = yield* McpGateway.McpGateway;
+      const now = yield* DateTime.now;
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId })],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const captured = (yield* Ref.get(mcpConfigs)).at(-1);
+      const servers = captured?.tools?.servers ?? [];
+      assert.deepEqual(
+        servers.find((server) => server.name === "ops"),
+        turnServer,
+      );
+      // The bot's other servers still go the way T3 routes them.
+      const linear = servers.find((server) => server.name === "linear");
+      assert.equal(
+        linear?.transport.type === "http" ? linear.transport.url : undefined,
+        `${captured?.endpoint}/up/linear`,
+      );
+      assert.isTrue(yield* gateway.routes(threadId, "linear"));
+      assert.isFalse(yield* gateway.routes(threadId, "ops"));
+      assert.isUndefined(yield* gateway.signInTarget(threadId, modelSelection.instanceId, "ops"));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1_000,
+          mcpConfigs,
+          serverSettingsLayer: ServerSettings.layerTest({
+            mcpGatewayEnabled: true,
+            mcpServers: {
+              linear: {
+                enabled: true,
+                transport: { type: "http", url: "https://mcp.linear.app/mcp", headers: [] },
+              },
+            },
+          }),
+        }).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              McpGateway.layer.pipe(
+                Layer.provide(
+                  Layer.mock(McpClientOAuth.McpClientOAuth)({
+                    holdsToken: () => Effect.succeed(true),
+                  }),
+                ),
+              ),
+              Layer.mock(BotThreads.BotThreads)({
+                forThread: () =>
+                  Effect.succeed({
+                    botId: BotId.make("bot-gateway"),
+                    enabled: true,
+                    toolPolicy: { mcpServers: ["linear", "ops"], allow: ["*"], deny: [] },
+                    instructions: "",
+                    rulesRev: 1,
+                    gateway: {
+                      name: "ops",
+                      mcpUrl: "https://gateway.example.test/mcp",
+                      tokenUrl: "https://gateway.example.test/oauth/token",
+                      clientId: "bot-client",
+                      subjectTokenType: "urn:example:asker-email",
+                      extraParams: [],
+                    },
+                  }),
+              }),
+              Layer.mock(BotGateway.BotGateway)({
+                turnServer: () => Effect.succeed(turnServer),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  }),
 );
 
 it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>

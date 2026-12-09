@@ -22,6 +22,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  type ResolvedMcpServer,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -594,16 +595,13 @@ export const layerWithOptions = (
                     settings,
                     thread.projectId,
                     bot.toolPolicy,
-                    bot.gateway === undefined
-                      ? undefined
-                      : {
-                          name: bot.gateway.name,
-                          turnServer: Option.isSome(botGateway)
-                            ? yield* botGateway.value.turnServer(threadId)
-                            : undefined,
-                        },
+                    bot.gateway === undefined ? undefined : { name: bot.gateway.name },
                   ),
                 ),
+                botTurnServer:
+                  bot.gateway !== undefined && Option.isSome(botGateway)
+                    ? yield* botGateway.value.turnServer(threadId)
+                    : undefined,
               };
             }
             const entries = Object.values(settings.projectSettingsOverrides);
@@ -746,7 +744,11 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.mcpGatewayEnabled),
             Effect.orElseSucceed(() => false),
           );
-      /** Labs: points servers T3 signed in to at /mcp/up/<name>; anything else is unchanged. */
+      /**
+       * Labs: points servers T3 signed in to at /mcp/up/<name>; anything else is unchanged. A bot's
+       * gateway server never enters the gateway, not even as a candidate: its bearer acts for the
+       * turn's asker and must not be relayed or swapped for a sign-in T3 holds.
+       */
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
         function* (
           threadId: ThreadId,
@@ -757,17 +759,26 @@ export const layerWithOptions = (
             readonly authorizationHeader: string;
           },
           tools: McpProviderSessionTools,
+          botTurnServer: ResolvedMcpServer | undefined,
         ) {
-          if (Option.isNone(mcpGateway)) return tools;
-          return yield* mcpGateway.value.route({
-            enabled: yield* mcpGatewayEnabled,
-            providerInstanceId,
-            threadId,
-            credentialId: credential.providerSessionId,
-            endpoint: credential.endpoint,
-            authorizationHeader: credential.authorizationHeader,
-            tools,
-          });
+          const routed = Option.isNone(mcpGateway)
+            ? tools
+            : yield* mcpGateway.value.route({
+                enabled: yield* mcpGatewayEnabled,
+                providerInstanceId,
+                threadId,
+                credentialId: credential.providerSessionId,
+                endpoint: credential.endpoint,
+                authorizationHeader: credential.authorizationHeader,
+                tools,
+              });
+          if (botTurnServer === undefined) return routed;
+          return agentTools(
+            [...routed.servers, botTurnServer].toSorted((left, right) =>
+              left.name.localeCompare(right.name),
+            ),
+            routed.disabledSkills,
+          );
         },
       );
       const gatewaySignInRequiredFor = (threadId: ThreadId) =>
@@ -791,11 +802,13 @@ export const layerWithOptions = (
               threadId,
               Effect.gen(function* () {
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
+                const access = yield* agentAccessSettings(threadId);
                 const {
                   browser: browserToolsAvailable,
                   device: deviceToolsAvailable,
                   tools,
-                } = yield* agentAccessSettings(threadId);
+                } = access;
+                const botTurnServer = "botTurnServer" in access ? access.botTurnServer : undefined;
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
@@ -853,6 +866,7 @@ export const layerWithOptions = (
                           providerInstanceId,
                           existing,
                           tools,
+                          botTurnServer,
                         ),
                       });
                     }).pipe(
@@ -893,6 +907,7 @@ export const layerWithOptions = (
                     providerInstanceId,
                     credential.config,
                     tools,
+                    botTurnServer,
                   ),
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
