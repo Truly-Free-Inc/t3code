@@ -94,6 +94,7 @@ const HOST_NAME = "T3 Code";
 /** Mirrored text is capped; collaborators read the rest on the owner's screen. */
 const MIRROR_TEXT_LIMIT = 16 * 1024;
 const HANDLED_LIMIT = 2048;
+const PENDING_LIMIT = 256;
 /** Stored actions from before a session are not asked for again; this covers clock skew. */
 const REPLAY_SKEW_SECONDS = 60;
 /** An action this old is refused even if the relay delivers it: its sender has moved on. */
@@ -148,6 +149,8 @@ interface HostSession {
   open: boolean;
   readonly threads: Map<string, ThreadId>;
   readonly grants: Map<string, Array<NostrEvent>>;
+  /** Actions that came before any grant for their sender, by event id. */
+  readonly pending: Map<string, NostrEvent>;
   readonly mirrored: Set<string>;
 }
 
@@ -280,49 +283,84 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /** Collaborator actions and the grants that cover them, in the order the relay sent them. */
+  const markHandled = (id: string) => {
+    handled.add(id);
+    if (handled.size > HANDLED_LIMIT) handled.delete(handled.values().next().value!);
+  };
+
+  /**
+   * Collaborator actions and the grants that cover them, in the order the relay sent them. An
+   * action can arrive before its grant, so one with no grant yet waits for the next grant.
+   */
   const onRelayEvent = (session: HostSession) => (event: NostrEvent) =>
     Effect.gen(function* () {
       const groupId = tagValue(event, "h");
       if (!groupId) return;
+      const threadId = session.threads.get(groupId);
       if (event.kind === KIND.threadGrant) {
         const grants = session.grants.get(groupId) ?? [];
         grants.push(event);
         session.grants.set(groupId, grants);
+        if (!threadId) return;
+        // A snapshot: an action still without its grant is put back, and must not be revisited.
+        for (const waiting of Array.from(session.pending.values())) {
+          if (tagValue(waiting, "h") !== groupId) continue;
+          session.pending.delete(waiting.id);
+          yield* considerAction(session, groupId, threadId, waiting);
+        }
         return;
       }
       if (event.kind !== KIND.threadAction) return;
-      const threadId = session.threads.get(groupId);
-      if (!threadId || handled.has(event.id)) return;
-      handled.add(event.id);
-      if (handled.size > HANDLED_LIMIT) handled.delete(handled.values().next().value!);
-      // Answering waits for the relay's OK, which this reader fiber delivers: run it beside it.
-      yield* handleAction(session, groupId, threadId, event).pipe(Effect.forkIn(session.scope));
+      if (!threadId || handled.has(event.id) || session.pending.has(event.id)) return;
+      yield* considerAction(session, groupId, threadId, event);
     });
 
-  const handleAction = Effect.fn("TeamRelayHost.handleAction")(function* (
+  /** Decides in the reader fiber, so no grant can land between the verdict and the wait. */
+  const considerAction = Effect.fn("TeamRelayHost.considerAction")(function* (
     session: HostSession,
     groupId: string,
     threadId: ThreadId,
     event: NostrEvent,
   ) {
-    if (event.created_at < (yield* nowSeconds) - ACTION_MAX_AGE_SECONDS) {
+    const now = yield* nowSeconds;
+    if (event.created_at < now - ACTION_MAX_AGE_SECONDS) {
+      markHandled(event.id);
       yield* Effect.logInfo("team relay: refused a stale thread action");
       return yield* report(session, groupId, {
         _tag: "actionResult",
         actionId: event.id,
         outcome: "refused",
         reason: "refused: this action is too old",
-      });
+      }).pipe(Effect.forkIn(session.scope), Effect.asVoid);
     }
     const verdict = authorizeThreadAction({
       action: event,
       grants: session.grants.get(groupId) ?? [],
       relayPubkey: session.relayPubkey,
       threadId: groupId,
-      now: yield* nowSeconds,
+      now,
       botThread: botThreads !== null && (yield* botThreads.state(threadId)) === "live",
     });
+    if (verdict.reason === "no_grant") {
+      if (session.pending.size >= PENDING_LIMIT)
+        session.pending.delete(session.pending.keys().next().value!);
+      session.pending.set(event.id, event);
+      return;
+    }
+    markHandled(event.id);
+    // Answering waits for the relay's OK, which this reader fiber delivers: run it beside it.
+    yield* handleAction(session, groupId, threadId, event, verdict).pipe(
+      Effect.forkIn(session.scope),
+    );
+  });
+
+  const handleAction = Effect.fn("TeamRelayHost.handleAction")(function* (
+    session: HostSession,
+    groupId: string,
+    threadId: ThreadId,
+    event: NostrEvent,
+    verdict: ReturnType<typeof authorizeThreadAction>,
+  ) {
     if (verdict.decision !== "allow" || verdict.action === undefined) {
       const reason =
         verdict.decision === "queued_for_owner"
@@ -440,6 +478,7 @@ const make = Effect.gen(function* () {
           open: true,
           threads: new Map(),
           grants: new Map(),
+          pending: new Map(),
           mirrored: new Set(),
         };
         yield* connection.closed.pipe(

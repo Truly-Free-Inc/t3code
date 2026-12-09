@@ -1138,6 +1138,46 @@ describe("TeamRelayHost", () => {
     ),
   );
 
+  it.effect("runs an action that arrives before the grant covering it", () =>
+    withHost(false, ({ fake, dispatched }) =>
+      Effect.gen(function* () {
+        const host = yield* TeamRelayHost.TeamRelayHost;
+        // Shares the thread with a group, which grants Bob nothing yet.
+        yield* host.shareAction({
+          _tag: "share",
+          threadId,
+          subjectType: "group",
+          subjectId: "g-1",
+          level: "view",
+        });
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        const bob = yield* bobConnection(fake);
+        const event = signEvent(BOB_KEY, {
+          kind: KIND.threadAction,
+          created_at: NOW,
+          tags: [
+            ["h", groupId],
+            ["action", "interrupt"],
+          ],
+          content: "{}",
+        });
+        yield* bob.publish(event);
+        yield* host.shareAction({
+          _tag: "share",
+          threadId,
+          subjectType: "person",
+          subjectId: "p-bob",
+          level: "full",
+        });
+        const answer = yield* fake.next(
+          (e) => e.kind === KIND.threadActivity && e.content.includes(event.id),
+        );
+        expect(JSON.parse(answer.content)).toMatchObject({ outcome: "done" });
+        expect(dispatched.filter((command) => command.type === "thread.stop")).toHaveLength(1);
+      }),
+    ),
+  );
+
   it.effect(
     "refuses an action above the sender's grant even when the relay lets it through",
     () => {
