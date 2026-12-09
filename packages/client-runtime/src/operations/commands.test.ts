@@ -1138,6 +1138,7 @@ describe("V2 environment commands", () => {
                   nativeRequestIds: "none",
                 },
                 runtimePolicy: { enforcement: "client-boundary" },
+                toolPolicy: { enforcement: "none" },
               },
               extensionStatuses: [],
               createdAt: v2Now,

@@ -6312,6 +6312,7 @@ it.effect(
             nativeRequestIds: "none",
           },
           runtimePolicy: { enforcement: "client-boundary" },
+          toolPolicy: { enforcement: "none" },
         },
         extensionStatuses: [],
         createdAt: now,

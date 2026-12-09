@@ -80,9 +80,14 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
 );
 
-const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
-  Layer.provide(layerWorkspaceFoldersProvided),
-  Layer.provide(ProjectStore.layer),
+const layerRuntimePolicyProvided = RuntimePolicy.layerEnforcingBotPolicy.pipe(
+  Layer.provide(
+    RuntimePolicy.layerFromProjectStore.pipe(
+      Layer.provide(layerWorkspaceFoldersProvided),
+      Layer.provide(ProjectStore.layer),
+    ),
+  ),
+  Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
 );
 
 const layerEventStoreProvided = EventStore.layerFromOrchestrationEventStore.pipe(

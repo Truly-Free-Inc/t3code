@@ -362,6 +362,7 @@ describe("orchestration V2 contracts", () => {
       runtimePolicy: { enforcement: "native" },
     });
     expect(explicit.runtimePolicy).toEqual({ enforcement: "native" });
+    expect(decoded.toolPolicy).toEqual({ enforcement: "none" });
   });
 
   it("decodes historical provider-thread JSON without pendingBackgroundTasks as empty roster", () => {

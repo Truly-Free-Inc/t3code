@@ -1,0 +1,680 @@
+import {
+  BOT_T3_CHANNEL,
+  Bot,
+  BotAsker,
+  BotError,
+  BotId,
+  CommandId,
+  MessageId,
+  ThreadId,
+  type BotChannelId,
+  type BotDeleteInput,
+  type BotDeleteResult,
+  type BotErrorReason,
+  type BotListResult,
+  type BotMessageInput,
+  type BotMutationResult,
+  type BotSetEnabledInput,
+  type BotUpsertInput,
+  type BotWakeResult,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2RuntimeRequest,
+  type ProviderApprovalDecision,
+  type RuntimeRequestId,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as BotChannel from "./BotChannel.ts";
+import * as BotThreads from "./BotThreads.ts";
+
+/** No answer from the asker in this long is No. */
+const BOT_APPROVAL_TIMEOUT = Duration.minutes(10);
+
+const ACTIVE_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
+const AUDITED_TOOL_ITEMS = new Set([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+]);
+
+export interface BotWakeInput {
+  readonly botId: BotId;
+  readonly channel: BotChannelId;
+  readonly conversationKey: string;
+  readonly asker: BotAsker;
+  readonly text: string;
+  /** The channel's id for this message; a repeat wake with it is a no-op. */
+  readonly wakeId?: string;
+}
+
+export class BotService extends Context.Service<
+  BotService,
+  {
+    readonly list: () => Effect.Effect<BotListResult, BotError>;
+    readonly upsert: (input: BotUpsertInput) => Effect.Effect<BotMutationResult, BotError>;
+    /** Disabling is the kill switch: running turns stop and new wakes are refused. */
+    readonly setEnabled: (input: BotSetEnabledInput) => Effect.Effect<BotMutationResult, BotError>;
+    readonly delete: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
+    readonly wake: (input: BotWakeInput) => Effect.Effect<BotWakeResult, BotError>;
+    /** A wake from T3 Code's own UI, asked by the environment's owner. */
+    readonly message: (input: BotMessageInput) => Effect.Effect<BotWakeResult, BotError>;
+    /** An asker's Yes/No from their channel; anyone else's answer is refused. */
+    readonly answerApproval: (input: {
+      readonly threadId: ThreadId;
+      readonly requestId: RuntimeRequestId;
+      readonly asker: BotAsker;
+      readonly decision: ProviderApprovalDecision;
+    }) => Effect.Effect<void, BotError>;
+    readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+  }
+>()("t3/bots/BotService") {}
+
+interface BotRow {
+  readonly bot_id: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly owner: string;
+  readonly instructions: string;
+  readonly rules_rev: number;
+  readonly model_selection_json: string;
+  readonly runtime_mode: string;
+  readonly project_id: string;
+  readonly workspace_strategy_json: string;
+  readonly tool_policy_json: string;
+  readonly wake_json: string;
+  readonly enabled: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+const decodeBot = Schema.decodeUnknownEffect(Bot);
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
+
+const fail = (reason: BotErrorReason, message: string, botId?: BotId, cause?: unknown) =>
+  new BotError({
+    reason,
+    message,
+    ...(botId === undefined ? {} : { botId }),
+    ...(cause === undefined ? {} : { cause }),
+  });
+
+const failed = (message: string, botId?: BotId) => (cause: unknown) =>
+  fail("failed", message, botId, cause);
+
+const askerRef = (asker: BotAsker) => `${asker.channel}:${asker.id}`;
+
+const sameAsker = (left: BotAsker, right: BotAsker) =>
+  left.channel === right.channel && left.id === right.id;
+
+/** Owner of every bot made in this environment; channel adapters map people to it later. */
+const LOCAL_OWNER = "owner";
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const botThreads = yield* BotThreads.BotThreads;
+  const channels = yield* BotChannel.BotChannels;
+  const launcher = yield* ThreadLaunchService.ThreadLaunchService;
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const random = yield* SecureRandom.SecureRandom;
+  const scheduledTimeouts = yield* Ref.make(new Set<string>());
+
+  const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+  const uuid = random.uuidV4();
+
+  const requireEnabledInSettings = settings.getSettings.pipe(
+    Effect.mapError(failed("Could not read settings.")),
+    Effect.filterOrFail(
+      (current) => current.botsEnabled,
+      () => fail("disabled-in-settings", "Bots are off. Turn them on in Settings → Labs."),
+    ),
+    Effect.asVoid,
+  );
+
+  const audit = Effect.fnUntraced(function* (row: {
+    readonly botId: BotId;
+    readonly kind: "wake" | "tool" | "approval" | "admin";
+    readonly subject: string;
+    readonly outcome: string;
+    readonly asker?: BotAsker;
+    readonly ref?: string;
+  }) {
+    const at = yield* nowIso;
+    yield* sql`
+      INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+      VALUES (${at}, ${row.botId}, ${row.asker === undefined ? null : askerRef(row.asker)},
+        ${row.asker?.channel ?? null}, ${row.kind}, ${row.subject}, ${row.outcome},
+        ${row.ref ?? null})
+    `;
+  });
+
+  const decodeRow = Effect.fnUntraced(function* (row: BotRow) {
+    return yield* decodeBot({
+      id: row.bot_id,
+      name: row.name,
+      kind: row.kind,
+      owner: row.owner,
+      instructions: row.instructions,
+      rulesRev: row.rules_rev,
+      modelSelection: yield* decodeJson(row.model_selection_json),
+      runtimeMode: row.runtime_mode,
+      projectId: row.project_id,
+      workspaceStrategy: yield* decodeJson(row.workspace_strategy_json),
+      toolPolicy: yield* decodeJson(row.tool_policy_json),
+      wake: yield* decodeJson(row.wake_json),
+      enabled: row.enabled === 1,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+  });
+
+  const findBot = Effect.fnUntraced(function* (id: BotId) {
+    const rows = yield* sql<BotRow>`SELECT * FROM bot WHERE bot_id = ${id}`.pipe(
+      NodeSqliteClient.readOnly,
+    );
+    return rows[0] === undefined ? undefined : yield* decodeRow(rows[0]);
+  });
+
+  const getBot = (id: BotId) =>
+    findBot(id).pipe(
+      Effect.mapError(failed("Could not read the bot.", id)),
+      Effect.filterOrFail(
+        (bot): bot is Bot => bot !== undefined,
+        () => fail("not-found", "Bot not found.", id),
+      ),
+    );
+
+  const conversationThreadIds = Effect.fnUntraced(function* (botId?: BotId) {
+    const rows =
+      botId === undefined
+        ? yield* sql<{ readonly thread_id: string }>`SELECT thread_id FROM bot_conversation`
+        : yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM bot_conversation WHERE bot_id = ${botId}
+          `;
+    return rows.map((row) => ThreadId.make(row.thread_id));
+  });
+
+  const stopRunningTurns = Effect.fnUntraced(function* (botId: BotId) {
+    for (const threadId of yield* conversationThreadIds(botId)) {
+      const thread = yield* projections.findThread(threadId);
+      if (thread === null) continue;
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      if (!runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status))) continue;
+      yield* engine.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`bot-stop:${botId}:${threadId}:${yield* nowIso}`),
+        threadId,
+        reason: "The bot was turned off.",
+      });
+      yield* audit({ botId, kind: "admin", subject: `thread:${threadId}`, outcome: "stopped" });
+    }
+  });
+
+  const list: BotService["Service"]["list"] = Effect.fn("BotService.list")(function* () {
+    yield* requireEnabledInSettings;
+    const rows = yield* sql<BotRow>`SELECT * FROM bot ORDER BY name, bot_id`.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.flatMap(Effect.forEach(decodeRow)),
+      Effect.mapError(failed("Could not read bots.")),
+    );
+    return { bots: rows };
+  });
+
+  const upsert: BotService["Service"]["upsert"] = Effect.fn("BotService.upsert")(function* (input) {
+    yield* requireEnabledInSettings;
+    const now = yield* nowIso;
+    const existing =
+      input.id === undefined
+        ? undefined
+        : yield* findBot(input.id).pipe(Effect.mapError(failed("Could not read the bot.")));
+    if (input.id !== undefined && existing === undefined) {
+      return yield* fail("not-found", "Bot not found.", input.id);
+    }
+    const id = existing?.id ?? BotId.make(`bot:${yield* uuid}`);
+    const toolPolicyJson = yield* encodeJson(input.toolPolicy).pipe(
+      Effect.mapError((cause) => fail("invalid", "The tool policy is not valid.", id, cause)),
+    );
+    const rulesChanged =
+      existing !== undefined &&
+      (existing.instructions !== input.instructions ||
+        (yield* encodeJson(existing.toolPolicy).pipe(Effect.orDie)) !== toolPolicyJson);
+    const rulesRev = existing === undefined ? 1 : existing.rulesRev + (rulesChanged ? 1 : 0);
+    const bot = yield* decodeBot({
+      id,
+      name: input.name,
+      kind: input.kind,
+      owner: existing?.owner ?? LOCAL_OWNER,
+      instructions: input.instructions,
+      rulesRev,
+      modelSelection: input.modelSelection,
+      runtimeMode: input.runtimeMode,
+      projectId: input.projectId,
+      workspaceStrategy: input.workspaceStrategy,
+      toolPolicy: input.toolPolicy,
+      wake: input.wake,
+      enabled: input.enabled,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    }).pipe(Effect.mapError((cause) => fail("invalid", "The bot is not valid.", id, cause)));
+    const [modelSelectionJson, workspaceStrategyJson, wakeJson] = yield* Effect.all([
+      encodeJson(bot.modelSelection),
+      encodeJson(bot.workspaceStrategy),
+      encodeJson(bot.wake),
+    ]).pipe(Effect.mapError((cause) => fail("invalid", "The bot is not valid.", id, cause)));
+    yield* sql`
+      INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+        runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
+        created_at, updated_at)
+      VALUES (${bot.id}, ${bot.name}, ${bot.kind}, ${bot.owner}, ${bot.instructions},
+        ${bot.rulesRev}, ${modelSelectionJson}, ${bot.runtimeMode},
+        ${bot.projectId}, ${workspaceStrategyJson}, ${toolPolicyJson}, ${wakeJson},
+        ${bot.enabled ? 1 : 0},
+        ${bot.createdAt}, ${bot.updatedAt})
+      ON CONFLICT (bot_id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
+        instructions = excluded.instructions, rules_rev = excluded.rules_rev,
+        model_selection_json = excluded.model_selection_json,
+        runtime_mode = excluded.runtime_mode, project_id = excluded.project_id,
+        workspace_strategy_json = excluded.workspace_strategy_json,
+        tool_policy_json = excluded.tool_policy_json, wake_json = excluded.wake_json,
+        enabled = excluded.enabled, updated_at = excluded.updated_at
+    `.pipe(Effect.mapError(failed("Could not save the bot.", id)));
+    yield* audit({
+      botId: id,
+      kind: "admin",
+      subject: existing === undefined ? "create" : rulesChanged ? `rules:${rulesRev}` : "update",
+      outcome: "ok",
+    }).pipe(Effect.mapError(failed("Could not record the change.", id)));
+    if (existing?.enabled === true && !bot.enabled) {
+      yield* stopRunningTurns(id).pipe(Effect.mapError(failed("Could not stop the bot.", id)));
+    }
+    return { bot };
+  });
+
+  const setEnabled: BotService["Service"]["setEnabled"] = Effect.fn("BotService.setEnabled")(
+    function* (input) {
+      yield* requireEnabledInSettings;
+      const bot = yield* getBot(input.id);
+      const now = yield* nowIso;
+      yield* sql`
+        UPDATE bot SET enabled = ${input.enabled ? 1 : 0}, updated_at = ${now}
+        WHERE bot_id = ${input.id}
+      `.pipe(Effect.mapError(failed("Could not save the bot.", input.id)));
+      yield* audit({
+        botId: input.id,
+        kind: "admin",
+        subject: input.enabled ? "enable" : "disable",
+        outcome: "ok",
+      }).pipe(Effect.mapError(failed("Could not record the change.", input.id)));
+      if (!input.enabled) {
+        yield* stopRunningTurns(input.id).pipe(
+          Effect.mapError(failed("Could not stop the bot.", input.id)),
+        );
+      }
+      return { bot: { ...bot, enabled: input.enabled, updatedAt: now } };
+    },
+  );
+
+  const remove: BotService["Service"]["delete"] = Effect.fn("BotService.delete")(function* (input) {
+    yield* requireEnabledInSettings;
+    yield* getBot(input.id);
+    yield* stopRunningTurns(input.id).pipe(
+      Effect.mapError(failed("Could not stop the bot.", input.id)),
+    );
+    // Conversations stay, so the bot's threads stay fenced and can no longer run.
+    yield* sql`DELETE FROM bot WHERE bot_id = ${input.id}`.pipe(
+      Effect.mapError(failed("Could not delete the bot.", input.id)),
+    );
+    yield* audit({ botId: input.id, kind: "admin", subject: "delete", outcome: "ok" }).pipe(
+      Effect.mapError(failed("Could not record the change.", input.id)),
+    );
+    return { id: input.id };
+  });
+
+  const requireEnforcingProvider = Effect.fnUntraced(function* (bot: Bot) {
+    const capabilities = yield* adapters.get(bot.modelSelection.instanceId).pipe(
+      Effect.flatMap((adapter) => adapter.getCapabilities()),
+      Effect.mapError(failed("Could not read the bot's provider.", bot.id)),
+    );
+    if (capabilities.toolPolicy.enforcement !== "native") {
+      return yield* fail(
+        "provider-cannot-enforce-tool-policy",
+        "This bot's provider cannot keep tools outside the bot's policy from the model, so the bot does not run on it. Choose a Claude model.",
+        bot.id,
+      );
+    }
+  });
+
+  const wake: BotService["Service"]["wake"] = Effect.fn("BotService.wake")(function* (input) {
+    yield* requireEnabledInSettings;
+    const bot = yield* getBot(input.botId);
+    if (!bot.enabled) return yield* fail("bot-disabled", "This bot is turned off.", bot.id);
+    yield* requireEnforcingProvider(bot);
+    const wakeId = input.wakeId ?? (yield* uuid);
+    const messageId = MessageId.make(`bot-wake:${bot.id}:${wakeId}`);
+    const now = yield* nowIso;
+    const proposedThreadId = ThreadId.make(`thread:bot:${yield* uuid}`);
+    // The conversation is recorded before its thread exists, so the first turn already runs fenced.
+    const threadId = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+          INSERT OR IGNORE INTO bot_conversation
+            (bot_id, channel, conversation_key, thread_id, asker_json, created_at)
+          VALUES (${bot.id}, ${input.channel}, ${input.conversationKey}, ${proposedThreadId},
+            ${encodeAsker(input.asker)}, ${now})
+        `;
+          const rows = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM bot_conversation
+          WHERE bot_id = ${bot.id} AND channel = ${input.channel}
+            AND conversation_key = ${input.conversationKey}
+        `;
+          yield* sql`
+          INSERT OR IGNORE INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+          VALUES (${messageId}, ${bot.id}, ${rows[0]!.thread_id}, ${encodeAsker(input.asker)},
+            ${now})
+        `;
+          return ThreadId.make(rows[0]!.thread_id);
+        }),
+      )
+      .pipe(Effect.mapError(failed("Could not record the conversation.", bot.id)));
+
+    const existing = yield* projections
+      .findThread(threadId)
+      .pipe(Effect.mapError(failed("Could not read the bot's thread.", bot.id)));
+    if (existing === null) {
+      yield* launcher
+        .launch({
+          commandId: CommandId.make(`bot-conversation:${threadId}`),
+          threadId,
+          reuseExistingThread: true,
+          projectId: bot.projectId,
+          title: bot.name,
+          titleRenamed: true,
+          modelSelection: bot.modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          workspaceStrategy: bot.workspaceStrategy,
+          initialMessage: { messageId, text: input.text, attachments: [] },
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.mapError(failed("Could not start the bot's thread.", bot.id)));
+    } else {
+      yield* engine
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`bot-wake:${bot.id}:${wakeId}`),
+          threadId,
+          messageId,
+          text: input.text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.mapError(failed("Could not send the message to the bot.", bot.id)));
+    }
+    yield* audit({
+      botId: bot.id,
+      kind: "wake",
+      subject: `thread:${threadId}`,
+      outcome: "ok",
+      asker: input.asker,
+      ref: messageId,
+    }).pipe(Effect.mapError(failed("Could not record the wake.", bot.id)));
+    return { threadId, conversationKey: input.conversationKey };
+  });
+
+  const message: BotService["Service"]["message"] = Effect.fn("BotService.message")(
+    function* (input) {
+      return yield* wake({
+        botId: input.botId,
+        channel: BOT_T3_CHANNEL,
+        conversationKey: input.conversationKey ?? (yield* uuid),
+        asker: BotThreads.T3_OWNER_ASKER,
+        text: input.text,
+      });
+    },
+  );
+
+  const respond = Effect.fnUntraced(function* (input: {
+    readonly threadId: ThreadId;
+    readonly requestId: RuntimeRequestId;
+    readonly decision: ProviderApprovalDecision;
+    readonly commandId: CommandId;
+  }) {
+    yield* botThreads.grantAnswer(input.threadId, input.requestId);
+    yield* engine.dispatch({
+      type: "runtime-request.respond",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      requestId: input.requestId,
+      decision: input.decision,
+    });
+  });
+
+  const answerApproval: BotService["Service"]["answerApproval"] = Effect.fn(
+    "BotService.answerApproval",
+  )(function* (input) {
+    yield* requireEnabledInSettings;
+    const policy = yield* botThreads
+      .forThread(input.threadId)
+      .pipe(Effect.mapError(failed("Could not read the bot thread.")));
+    if (policy === undefined) return yield* fail("not-found", "Not a bot thread.");
+    const turnAsker = yield* botThreads
+      .askerForRequest(input.threadId, input.requestId)
+      .pipe(Effect.mapError(failed("Could not read who asked.", policy.botId)));
+    if (!sameAsker(turnAsker, input.asker)) {
+      yield* audit({
+        botId: policy.botId,
+        kind: "approval",
+        subject: `request:${input.requestId}`,
+        outcome: "refused-not-asker",
+        asker: input.asker,
+      }).pipe(Effect.ignore);
+      return yield* fail(
+        "invalid",
+        "Only the person who asked can answer this request.",
+        policy.botId,
+      );
+    }
+    yield* respond({
+      ...input,
+      commandId: CommandId.make(`bot-answer:${input.threadId}:${input.requestId}`),
+    }).pipe(Effect.mapError(failed("Could not answer the request.", policy.botId)));
+  });
+
+  const timeOutLater = Effect.fnUntraced(function* (
+    botId: BotId,
+    threadId: ThreadId,
+    request: OrchestrationV2RuntimeRequest,
+  ) {
+    const key = `${threadId}\n${request.id}`;
+    const first = yield* Ref.modify(scheduledTimeouts, (current) =>
+      current.has(key) ? [false, current] : [true, new Set(current).add(key)],
+    );
+    if (!first) return;
+    const deadline = DateTime.addDuration(request.createdAt, BOT_APPROVAL_TIMEOUT);
+    const now = yield* DateTime.now;
+    const remaining = Duration.max(
+      Duration.millis(DateTime.toEpochMillis(deadline) - DateTime.toEpochMillis(now)),
+      Duration.zero,
+    );
+    yield* Effect.forkDetach(
+      Effect.sleep(remaining).pipe(
+        Effect.andThen(projections.getRuntimeRequest(threadId, request.id)),
+        Effect.flatMap((current) =>
+          current?.status !== "pending"
+            ? Effect.void
+            : respond({
+                threadId,
+                requestId: request.id,
+                decision: "decline",
+                commandId: CommandId.make(`bot-timeout:${threadId}:${request.id}`),
+              }).pipe(
+                Effect.andThen(
+                  audit({
+                    botId,
+                    kind: "approval",
+                    subject: `request:${request.id}`,
+                    outcome: "timed-out",
+                    ref: `${request.id}:timeout`,
+                  }),
+                ),
+              ),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("declining an unanswered bot approval failed", {
+            threadId,
+            requestId: request.id,
+            cause,
+          }),
+        ),
+        Effect.ensuring(
+          Ref.update(scheduledTimeouts, (current) => {
+            const next = new Set(current);
+            next.delete(key);
+            return next;
+          }),
+        ),
+      ),
+    );
+  });
+
+  const isHeldRequest = (request: OrchestrationV2RuntimeRequest) =>
+    request.kind !== "user_input" && request.kind !== "auth_refresh";
+
+  // Runs for every domain event; most return after one indexed lookup.
+  const handle: BotService["Service"]["handle"] = Effect.fnUntraced(
+    function* (event) {
+      if (event.type === "runtime-request.updated") {
+        const policy = yield* botThreads.forThread(event.threadId);
+        if (policy === undefined || !isHeldRequest(event.payload)) return;
+        const request = event.payload;
+        if (request.status === "pending") {
+          const asker = yield* botThreads.askerForRequest(event.threadId, request.id);
+          yield* audit({
+            botId: policy.botId,
+            kind: "approval",
+            subject: `request:${request.id}:${request.kind}`,
+            outcome: "asked",
+            asker,
+            ref: `${request.id}:asked`,
+          });
+          const channel = channels.get(asker.channel);
+          if (channel !== undefined) {
+            yield* channel
+              .askApproval({ botId: policy.botId, asker, threadId: event.threadId, request })
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("asking a bot's asker for approval failed", { cause }),
+                ),
+              );
+          }
+          yield* timeOutLater(policy.botId, event.threadId, request);
+          return;
+        }
+        yield* audit({
+          botId: policy.botId,
+          kind: "approval",
+          subject: `request:${request.id}:${request.kind}`,
+          outcome: request.decision ?? request.status,
+          ref: `${request.id}:${request.status}`,
+        });
+        return;
+      }
+      if (event.type === "turn-item.updated") {
+        const item = event.payload;
+        if (!AUDITED_TOOL_ITEMS.has(item.type)) return;
+        if (item.status !== "completed" && item.status !== "failed") return;
+        const policy = yield* botThreads.forThread(event.threadId);
+        if (policy === undefined) return;
+        yield* audit({
+          botId: policy.botId,
+          kind: "tool",
+          subject:
+            item.type === "dynamic_tool" ? `dynamic_tool:${item.toolName ?? "unknown"}` : item.type,
+          outcome: item.status,
+          ref: item.id,
+        });
+      }
+    },
+    (effect, event) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("recording a bot event failed", { threadId: event.threadId, cause }),
+        ),
+      ),
+  );
+
+  // A restart must not leave a held request open past its deadline.
+  const sweepPending = Effect.fnUntraced(function* () {
+    for (const threadId of yield* conversationThreadIds()) {
+      const policy = yield* botThreads.forThread(threadId);
+      if (policy === undefined) continue;
+      if ((yield* projections.findThread(threadId)) === null) continue;
+      const { runtimeRequests } = yield* projections.getThreadRecords(
+        threadId,
+        ["runtimeRequests"],
+        { runtimeRequestStatuses: ["pending"] },
+      );
+      for (const request of runtimeRequests) {
+        if (isHeldRequest(request)) yield* timeOutLater(policy.botId, threadId, request);
+      }
+    }
+  });
+
+  const start: BotService["Service"]["start"] = Effect.fn("BotService.start")(function* () {
+    yield* forkParked(
+      Stream.runForEach(engine.streamDomainEvents, handle).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("bot event stream failed", { cause })),
+      ),
+    );
+    // After the subscription, so a request opened during the sweep is still seen.
+    yield* forkParked(
+      sweepPending().pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("sweeping held bot approvals failed", { cause }),
+        ),
+      ),
+    );
+  });
+
+  return BotService.of({
+    list,
+    upsert,
+    setEnabled,
+    delete: remove,
+    wake,
+    message,
+    answerApproval,
+    start,
+    handle,
+  });
+});
+
+export const layer = Layer.effect(BotService, make);

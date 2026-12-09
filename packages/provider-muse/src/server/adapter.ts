@@ -111,6 +111,8 @@ const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
 const MuseProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "native" },
+  // Bots refuse to run here: this adapter cannot keep tools outside a bot's policy from the model.
+  toolPolicy: { enforcement: "none" },
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: true,

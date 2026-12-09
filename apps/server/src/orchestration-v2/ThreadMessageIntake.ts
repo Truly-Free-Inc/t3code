@@ -6,10 +6,12 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -139,6 +141,22 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
         : incoming;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  if (command.type === "runtime-request.respond") {
+    // Answers from T3 Code's own UI count for a bot turn only when it was asked here.
+    const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+    if (Option.isSome(bots)) {
+      yield* bots.value.grantT3Answer(command.threadId, command.requestId).pipe(
+        Effect.mapError(
+          (refusal) =>
+            new Orchestrator.OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: refusal.message,
+            }),
+        ),
+      );
+    }
+  }
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;

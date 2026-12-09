@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
+import { listAgentTools, resolveAgentTools, resolveBotAgentTools } from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -89,5 +89,25 @@ describe("listAgentTools", () => {
     expect(
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
+  });
+});
+
+describe("resolveBotAgentTools", () => {
+  it("attaches exactly the bot's servers, whatever settings and the thread say", () => {
+    const tools = resolveBotAgentTools(settings, projectId, {
+      mcpServers: ["github", "missing"],
+      allow: [],
+      deny: [],
+    });
+    expect(tools.servers.map((server) => server.name)).toEqual(["github"]);
+  });
+
+  it("attaches none when the policy names none", () => {
+    const tools = resolveBotAgentTools(settings, projectId, {
+      mcpServers: [],
+      allow: [],
+      deny: [],
+    });
+    expect(tools.servers).toEqual([]);
   });
 });

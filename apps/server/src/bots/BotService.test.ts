@@ -1,0 +1,406 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import {
+  type BotUpsertInput,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ServerCommand,
+  NodeId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as BotChannel from "./BotChannel.ts";
+import * as BotService from "./BotService.ts";
+import * as BotThreads from "./BotThreads.ts";
+
+const projectId = ProjectId.make("project-1");
+const claude = ProviderInstanceId.make("claudeAgent");
+const codex = ProviderInstanceId.make("codex");
+
+const botInput = (overrides: Partial<BotUpsertInput> = {}): BotUpsertInput => ({
+  name: "Helper",
+  kind: "personal",
+  instructions: "Answer briefly.",
+  modelSelection: { instanceId: claude, model: "claude-haiku-4-5" },
+  runtimeMode: "full-access",
+  projectId,
+  workspaceStrategy: { type: "root" },
+  toolPolicy: { mcpServers: [], allow: ["Read"], deny: [] },
+  wake: { mentions: true, directMessages: true, routines: false },
+  enabled: true,
+  ...overrides,
+});
+
+const relayAsker = { channel: "team-relay", id: "person-1", displayName: "Pat" };
+
+interface World {
+  readonly launches: Ref.Ref<Array<ThreadLaunchService.ThreadLaunchInput>>;
+  readonly commands: Ref.Ref<Array<OrchestrationV2ServerCommand>>;
+  readonly threads: Ref.Ref<Set<ThreadId>>;
+  readonly activeRuns: Ref.Ref<Set<ThreadId>>;
+  readonly requests: Ref.Ref<Map<RuntimeRequestId, OrchestrationV2RuntimeRequest>>;
+  readonly runMessage: Ref.Ref<string | undefined>;
+}
+
+const makeWorld = Effect.gen(function* () {
+  return {
+    launches: yield* Ref.make<Array<ThreadLaunchService.ThreadLaunchInput>>([]),
+    commands: yield* Ref.make<Array<OrchestrationV2ServerCommand>>([]),
+    threads: yield* Ref.make(new Set<ThreadId>()),
+    activeRuns: yield* Ref.make(new Set<ThreadId>()),
+    requests: yield* Ref.make(new Map<RuntimeRequestId, OrchestrationV2RuntimeRequest>()),
+    runMessage: yield* Ref.make<string | undefined>(undefined),
+  } satisfies World;
+});
+
+const projectionLayer = (world: World) =>
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    findThread: (threadId) =>
+      Ref.get(world.threads).pipe(
+        Effect.map((threads) => (threads.has(threadId) ? ({ id: threadId } as never) : null)),
+      ),
+    getThreadRecords: ((threadId: ThreadId, fields: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const active = (yield* Ref.get(world.activeRuns)).has(threadId);
+        const messageId = yield* Ref.get(world.runMessage);
+        const requests = [...(yield* Ref.get(world.requests)).values()];
+        return {
+          runs: fields.includes("runs")
+            ? [
+                {
+                  id: RunId.make("run-1"),
+                  status: active ? "running" : "completed",
+                  userMessageId: messageId,
+                },
+              ]
+            : [],
+          runtimeRequests: requests.filter((request) => request.status === "pending"),
+        };
+      })) as never,
+    getRuntimeResponseContext: () =>
+      Effect.succeed({
+        request: undefined,
+        node: { runId: RunId.make("run-1") } as never,
+        item: undefined,
+        session: undefined,
+      }),
+    getRuntimeRequest: (_threadId, requestId) =>
+      Ref.get(world.requests).pipe(Effect.map((requests) => requests.get(requestId))),
+  });
+
+const serviceLayer = (world: World, options: { readonly botsEnabled?: boolean } = {}) => {
+  const projections = projectionLayer(world);
+  return BotService.layer.pipe(
+    Layer.provideMerge(BotThreads.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        projections,
+        ServerSettings.layerTest({ botsEnabled: options.botsEnabled ?? true }),
+        Layer.succeed(BotChannel.BotChannels, BotChannel.BotChannels.of({ get: () => undefined })),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+          launch: (input) =>
+            Ref.update(world.launches, (all) => [...all, input]).pipe(
+              Effect.andThen(Ref.update(world.threads, (all) => new Set(all).add(input.threadId!))),
+              Effect.as({ threadId: input.threadId!, projection: {} as never, resumed: false }),
+            ),
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          dispatch: (command) =>
+            Ref.update(world.commands, (all) => [...all, command]).pipe(
+              Effect.as({ sequence: 1 } as never),
+            ),
+          streamDomainEvents: Stream.empty,
+        }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          get: (instanceId) =>
+            Effect.succeed({
+              getCapabilities: () =>
+                Effect.succeed({
+                  toolPolicy: { enforcement: instanceId === claude ? "native" : "none" },
+                } as never),
+            } as never),
+        }),
+        NodeCrypto.layer,
+      ),
+    ),
+    Layer.provideMerge(projections),
+  );
+};
+
+const pendingRequest = (id: string): OrchestrationV2RuntimeRequest => ({
+  id: RuntimeRequestId.make(id),
+  nodeId: NodeId.make("node-1"),
+  providerTurnId: null,
+  nativeRequestRef: null,
+  kind: "command",
+  status: "pending",
+  responseCapability: { type: "live", providerSessionId: "session-1" as never },
+  createdAt: DateTime.makeUnsafe(0),
+  resolvedAt: null,
+});
+
+const auditRows = (botId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{
+      readonly kind: string;
+      readonly subject: string;
+      readonly outcome: string;
+      readonly asker: string | null;
+    }>`SELECT kind, subject, outcome, asker FROM bot_audit WHERE bot_id = ${botId} ORDER BY audit_id`;
+  });
+
+const run = <A, E>(
+  world: World,
+  body: Effect.Effect<A, E, BotService.BotService | BotThreads.BotThreads | SqlClient.SqlClient>,
+  options?: { readonly botsEnabled?: boolean },
+) => body.pipe(Effect.provide(serviceLayer(world, options)));
+
+it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
+  it.effect("refuses every call while the Labs flag is off", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const exit = yield* run(
+        world,
+        Effect.gen(function* () {
+          return yield* (yield* BotService.BotService).list();
+        }),
+        { botsEnabled: false },
+      ).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(JSON.stringify(exit), "disabled-in-settings");
+    }),
+  );
+
+  it.effect("saves a bot, lists it, and audits the change without its instructions", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          assert.strictEqual(bot.rulesRev, 1);
+          const edited = yield* bots.upsert(botInput({ id: bot.id, instructions: "Be kind." }));
+          assert.strictEqual(edited.bot.rulesRev, 2);
+          const renamed = yield* bots.upsert(
+            botInput({ id: bot.id, name: "Renamed", instructions: "Be kind." }),
+          );
+          assert.strictEqual(renamed.bot.rulesRev, 2);
+          const { bots: listed } = yield* bots.list();
+          assert.deepStrictEqual(
+            listed.map((entry) => entry.name),
+            ["Renamed"],
+          );
+          const audit = yield* auditRows(bot.id);
+          assert.isFalse(JSON.stringify(audit).includes("Be kind"));
+          yield* bots.delete({ id: bot.id });
+          assert.lengthOf((yield* bots.list()).bots, 0);
+        }),
+      );
+    }),
+  );
+
+  it.effect("starts one thread per conversation and sends later wakes into it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const first = yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "root-1",
+            asker: relayAsker,
+            text: "secret question",
+            wakeId: "event-1",
+          });
+          const second = yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "root-1",
+            asker: relayAsker,
+            text: "follow up",
+            wakeId: "event-2",
+          });
+          assert.strictEqual(first.threadId, second.threadId);
+          const launches = yield* Ref.get(world.launches);
+          assert.lengthOf(launches, 1);
+          assert.strictEqual(launches[0]!.runtimeMode, "approval-required");
+          assert.strictEqual(launches[0]!.threadId, first.threadId);
+          const commands = yield* Ref.get(world.commands);
+          assert.deepStrictEqual(
+            commands.map((command) => command.type),
+            ["message.dispatch"],
+          );
+          const policy = yield* (yield* BotThreads.BotThreads).forThread(first.threadId);
+          assert.strictEqual(policy?.botId, bot.id);
+          const audit = yield* auditRows(bot.id);
+          assert.deepStrictEqual(
+            audit.filter((row) => row.kind === "wake").map((row) => row.asker),
+            ["team-relay:person-1", "team-relay:person-1"],
+          );
+          assert.isFalse(JSON.stringify(audit).includes("secret question"));
+        }),
+      );
+    }),
+  );
+
+  it.effect("refuses to wake a bot on a provider that cannot enforce its tool policy", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const exit = yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(
+            botInput({ modelSelection: { instanceId: codex, model: "gpt-5" } }),
+          );
+          return yield* bots.message({ botId: bot.id, text: "hello" });
+        }),
+      ).pipe(Effect.exit);
+      assert.include(JSON.stringify(exit), "provider-cannot-enforce-tool-policy");
+      assert.lengthOf(yield* Ref.get(world.launches), 0);
+    }),
+  );
+
+  it.effect("disabling stops running turns and refuses new wakes", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const { threadId } = yield* bots.message({ botId: bot.id, text: "hello" });
+          yield* Ref.update(world.activeRuns, (all) => new Set(all).add(threadId));
+          yield* bots.setEnabled({ id: bot.id, enabled: false });
+          const stops = (yield* Ref.get(world.commands)).filter(
+            (command) => command.type === "thread.stop",
+          );
+          assert.deepStrictEqual(
+            stops.map((command) => (command.type === "thread.stop" ? command.threadId : null)),
+            [threadId],
+          );
+          const exit = yield* bots.message({ botId: bot.id, text: "again" }).pipe(Effect.exit);
+          assert.include(JSON.stringify(exit), "bot-disabled");
+          const policy = yield* (yield* BotThreads.BotThreads).forThread(threadId);
+          assert.isFalse(policy?.enabled);
+        }),
+      );
+    }),
+  );
+
+  it.effect("only the turn's asker can answer its approval", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const threads = yield* BotThreads.BotThreads;
+          const { bot } = yield* bots.upsert(botInput());
+          const { threadId } = yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "root-1",
+            asker: relayAsker,
+            text: "do it",
+            wakeId: "event-1",
+          });
+          yield* Ref.set(world.runMessage, `bot-wake:${bot.id}:event-1`);
+          const requestId = RuntimeRequestId.make("request-1");
+
+          const stranger = yield* bots
+            .answerApproval({
+              threadId,
+              requestId,
+              asker: { ...relayAsker, id: "person-2" },
+              decision: "accept",
+            })
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(stranger));
+          const fromT3 = yield* threads.grantT3Answer(threadId, requestId).pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(fromT3));
+          const ungranted = yield* threads.authorizeAnswer(threadId, requestId).pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(ungranted));
+
+          yield* bots.answerApproval({
+            threadId,
+            requestId,
+            asker: relayAsker,
+            decision: "accept",
+          });
+          const responds = (yield* Ref.get(world.commands)).filter(
+            (command) => command.type === "runtime-request.respond",
+          );
+          assert.lengthOf(responds, 1);
+          // The grant is the asker's, and is taken once.
+          yield* threads.authorizeAnswer(threadId, requestId);
+          const again = yield* threads.authorizeAnswer(threadId, requestId).pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(again));
+        }),
+      );
+    }),
+  );
+
+  it.effect("declines a held request nobody answers within ten minutes", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const { threadId } = yield* bots.message({ botId: bot.id, text: "hello" });
+          const request = pendingRequest("request-9");
+          yield* Ref.update(world.requests, (all) => new Map(all).set(request.id, request));
+          yield* bots.handle({
+            type: "runtime-request.updated",
+            threadId,
+            payload: request,
+          } as never);
+          yield* TestClock.adjust("9 minutes");
+          const respondsBefore = (yield* Ref.get(world.commands)).filter(
+            (command) => command.type === "runtime-request.respond",
+          );
+          assert.lengthOf(respondsBefore, 0);
+          yield* TestClock.adjust("1 minute");
+          const responds = (yield* Ref.get(world.commands)).filter(
+            (command) => command.type === "runtime-request.respond",
+          );
+          assert.deepStrictEqual(
+            responds.map((command) =>
+              command.type === "runtime-request.respond" ? command.decision : null,
+            ),
+            ["decline"],
+          );
+          const audit = yield* auditRows(bot.id);
+          assert.deepStrictEqual(
+            audit.filter((row) => row.kind === "approval").map((row) => row.outcome),
+            ["asked", "timed-out"],
+          );
+        }),
+      );
+    }),
+  );
+});

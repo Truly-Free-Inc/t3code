@@ -228,6 +228,8 @@ const OpenCode2ProviderCapabilities = {
     nativeRequestIds: "strong",
   },
   runtimePolicy: { enforcement: "native" },
+  // Bots refuse to run here: this adapter cannot keep tools outside a bot's policy from the model.
+  toolPolicy: { enforcement: "none" },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 type EventOf<T extends OpenCodeEvent["type"]> = Extract<OpenCodeEvent, { readonly type: T }>;

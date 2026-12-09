@@ -107,6 +107,8 @@ const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 
 const PiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
+  // Bots refuse to run here: this adapter cannot keep tools outside a bot's policy from the model.
+  toolPolicy: { enforcement: "none" },
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: true,

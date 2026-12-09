@@ -14,11 +14,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -54,9 +56,25 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
 
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
+/** A bot's thread may not run: the bot is off or deleted, or its provider cannot fence its tools. */
+export class RuntimePolicyBotRefusedError extends Schema.TaggedError<RuntimePolicyBotRefusedError>()(
+  "RuntimePolicyBotRefusedError",
+  {
+    threadId: ThreadId,
+    reason: Schema.Literals(["bot-disabled", "provider-cannot-enforce-tool-policy"]),
+  },
+) {
+  override get message(): string {
+    return this.reason === "bot-disabled"
+      ? "This bot is turned off, so its thread cannot run."
+      : "This bot's provider cannot keep tools outside the bot's policy from the model, so the bot does not run on it. Switch the thread to a Claude model.";
+  }
+}
+
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyBotRefusedError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -123,6 +141,63 @@ export const layerEnforcingCeiling: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolveWithinCeiling")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         return yield* base.resolve(input);
+      }),
+    });
+  }),
+);
+
+/**
+ * Lays a bot's rules over another runtime policy. A bot's thread is an ordinary thread whose mode
+ * and model can change, so every turn is checked here rather than once at wake: it asks before
+ * writes, carries the bot's tool policy and instructions, and runs only where the adapter fences.
+ */
+export const layerEnforcingBotPolicy: Layer.Layer<
+  RuntimePolicyV2,
+  never,
+  RuntimePolicyV2 | ProviderAdapterRegistry.ProviderAdapterRegistryV2
+> = Layer.effect(
+  RuntimePolicyV2,
+  Effect.gen(function* () {
+    const base = yield* RuntimePolicyV2;
+    const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+    const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+    if (Option.isNone(bots)) return base;
+    const resolveError =
+      (input: Parameters<RuntimePolicyV2Shape["resolve"]>[0]) => (cause: unknown) =>
+        new RuntimePolicyResolveError({
+          projectId: input.thread.projectId,
+          providerInstanceId: input.modelSelection.instanceId,
+          cause,
+        });
+    return RuntimePolicyV2.of({
+      resolve: Effect.fn("RuntimePolicyV2.resolveForBot")(function* (input) {
+        const bot = yield* bots.value
+          .forThread(input.thread.id)
+          .pipe(Effect.mapError(resolveError(input)));
+        if (bot === undefined) return yield* base.resolve(input);
+        if (!bot.enabled) {
+          return yield* new RuntimePolicyBotRefusedError({
+            threadId: input.thread.id,
+            reason: "bot-disabled",
+          });
+        }
+        const capabilities = yield* adapters.get(input.modelSelection.instanceId).pipe(
+          Effect.flatMap((adapter) => adapter.getCapabilities()),
+          Effect.mapError(resolveError(input)),
+        );
+        if (capabilities.toolPolicy.enforcement !== "native") {
+          return yield* new RuntimePolicyBotRefusedError({
+            threadId: input.thread.id,
+            reason: "provider-cannot-enforce-tool-policy",
+          });
+        }
+        const thread = { ...input.thread, runtimeMode: "approval-required" as const };
+        const policy = yield* base.resolve({ ...input, thread });
+        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...policy,
+          runtimeMode: "approval-required",
+          bot: { toolPolicy: bot.toolPolicy, instructions: bot.instructions },
+        });
       }),
     });
   }),

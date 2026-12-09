@@ -64,7 +64,8 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import { agentTools, resolveAgentTools, resolveBotAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
   expandEnvironmentReferences,
@@ -505,6 +506,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -576,6 +578,19 @@ export const layerWithOptions = (
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
+            const bot = Option.isSome(botThreads)
+              ? yield* botThreads.value.forThread(threadId)
+              : undefined;
+            if (bot !== undefined) {
+              return {
+                browser: false,
+                device: false,
+                tools: yield* withEnvironmentReferences(
+                  threadId,
+                  resolveBotAgentTools(settings, thread.projectId, bot.toolPolicy),
+                ),
+              };
+            }
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,

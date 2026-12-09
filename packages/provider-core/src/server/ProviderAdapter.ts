@@ -1,5 +1,6 @@
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
+  BotToolPolicy,
   type AgentFeedbackMode,
   ChatAttachment,
   CheckpointId,
@@ -74,6 +75,12 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /**
+   * Set for a bot's thread. Only adapters declaring native `toolPolicy` enforcement ever receive
+   * it: they must keep tools outside the policy from the model and refuse any it still calls, and
+   * apply the instructions as standing system instructions.
+   */
+  bot: Schema.optional(Schema.Struct({ toolPolicy: BotToolPolicy, instructions: Schema.String })),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

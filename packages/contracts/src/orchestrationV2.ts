@@ -475,6 +475,16 @@ export const OrchestrationV2RuntimePolicyCapabilities = Schema.Struct({
 export type OrchestrationV2RuntimePolicyCapabilities =
   typeof OrchestrationV2RuntimePolicyCapabilities.Type;
 
+/**
+ * Whether the adapter fences a turn to a bot's tool policy: tools outside it are neither offered
+ * to the model nor run. `none` means bots refuse to run on this provider.
+ */
+export const OrchestrationV2ToolPolicyCapabilities = Schema.Struct({
+  enforcement: Schema.Literals(["native", "none"]),
+});
+export type OrchestrationV2ToolPolicyCapabilities =
+  typeof OrchestrationV2ToolPolicyCapabilities.Type;
+
 export const OrchestrationV2IdentityCapabilities = Schema.Struct({
   nativeThreadIds: OrchestrationV2NativeRefStrength,
   nativeTurnIds: OrchestrationV2NativeRefStrength,
@@ -498,6 +508,10 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
   // Replay defaults old events to the weaker client-boundary guarantee.
   runtimePolicy: OrchestrationV2RuntimePolicyCapabilities.pipe(
     Schema.withDecodingDefault(Effect.succeed({ enforcement: "client-boundary" as const })),
+  ),
+  // Replay defaults old events to no fence, so a bot never runs on a guess.
+  toolPolicy: OrchestrationV2ToolPolicyCapabilities.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ enforcement: "none" as const })),
   ),
 });
 export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2ProviderCapabilities.Type;

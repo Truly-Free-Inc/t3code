@@ -10,6 +10,9 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
+import * as BotChannel from "./bots/BotChannel.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotThreads from "./bots/BotThreads.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -681,7 +684,11 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+// One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
+const layerBotThreads = BotThreads.layer.pipe(Layer.provide(ProjectionStoreV2.layer));
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(layerBotThreads),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -767,7 +774,25 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerBotService = BotService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerBotThreads,
+      BotChannel.layerT3Only,
+      ProjectionStoreV2.layer,
+      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
+    ),
+  ),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  layerBotThreads,
+  layerBotService,
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* BotService.BotService).start();
+    }),
+  ).pipe(Layer.provide(layerBotService)),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,

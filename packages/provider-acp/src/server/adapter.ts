@@ -1100,6 +1100,8 @@ export const AcpProviderCapabilitiesV2 = {
   runtimePolicy: {
     enforcement: "client-boundary",
   },
+  // Bots refuse to run here: this adapter cannot keep tools outside a bot's policy from the model.
+  toolPolicy: { enforcement: "none" },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 function canSwitchModelInSession(

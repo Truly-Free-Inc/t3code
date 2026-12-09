@@ -183,6 +183,8 @@ export const CursorProviderCapabilitiesV2 = {
   runtimePolicy: {
     enforcement: "native",
   },
+  // Bots refuse to run here: this adapter cannot keep tools outside a bot's policy from the model.
+  toolPolicy: { enforcement: "none" },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 export interface CursorRuntimeAgentPolicy {

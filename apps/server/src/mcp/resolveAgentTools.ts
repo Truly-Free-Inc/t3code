@@ -2,6 +2,7 @@ import {
   type AgentToolsList,
   type AgentToolsMcpServer,
   type AgentToolsSkill,
+  type BotToolPolicy,
   mcpServerTransportSummary,
   type ProjectId,
   type ProviderInstanceId,
@@ -34,6 +35,21 @@ export function resolveAgentTools(
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   return agentTools(servers, effective.disabledSkills);
+}
+
+/** A bot's thread gets the servers its policy names and no others; thread switches don't count. */
+export function resolveBotAgentTools(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  policy: BotToolPolicy,
+): McpProviderSessionTools {
+  const resolved = resolveAgentTools(settings, projectId, {
+    mcpServers: Object.fromEntries(policy.mcpServers.map((name) => [name, true])),
+  });
+  return agentTools(
+    resolved.servers.filter((server) => policy.mcpServers.includes(server.name)),
+    resolved.disabledSkills,
+  );
 }
 
 export function agentTools(

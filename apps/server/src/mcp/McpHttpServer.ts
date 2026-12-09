@@ -56,6 +56,8 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -1883,8 +1885,35 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
+/**
+ * A bot's thread lists and calls only the T3 tools its policy allows. `tool_call` would reach the
+ * others by name, so it is never offered to a bot.
+ */
+const layerBotToolFence = McpServer.visibility(
+  Effect.gen(function* () {
+    const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+    // Untraced: it runs once per tool on every list request.
+    return Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+      if (Option.isNone(bots) || (method !== "tools/list" && method !== "tools/call")) return true;
+      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      const threadId = Option.getOrUndefined(scope)?.thread?.threadId;
+      if (threadId === undefined) return true;
+      const bot = yield* bots.value.forThread(threadId).pipe(Effect.orElseSucceed(() => null));
+      // An unreadable policy hides everything rather than nothing.
+      if (bot === null) return false;
+      if (bot === undefined) return true;
+      return (
+        target !== McpToolExposure.TOOL_CALL &&
+        botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
+      );
+    });
+  }),
+  { global: true },
+);
+
 /** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
 export const layerToolSearch = Layer.mergeAll(
+  layerBotToolFence,
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
   layerDeferredListing,

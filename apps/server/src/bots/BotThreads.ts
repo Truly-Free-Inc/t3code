@@ -1,0 +1,177 @@
+import {
+  BOT_T3_CHANNEL,
+  BotAsker,
+  BotId,
+  BotToolPolicy,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+
+/** Whoever drives T3 Code's own UI: the environment's owner, on any of their paired devices. */
+export const T3_OWNER_ASKER: BotAsker = {
+  channel: BOT_T3_CHANNEL,
+  id: "owner",
+  displayName: "T3 Code user",
+};
+
+export interface BotThreadPolicy {
+  readonly botId: BotId;
+  readonly enabled: boolean;
+  readonly toolPolicy: BotToolPolicy;
+  readonly instructions: string;
+  readonly rulesRev: number;
+}
+
+export class BotThreadsReadError extends Schema.TaggedError<BotThreadsReadError>()(
+  "BotThreadsReadError",
+  { threadId: ThreadId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Failed to read the bot behind thread ${this.threadId}.`;
+  }
+}
+
+export class BotAnswerRefusedError extends Schema.TaggedError<BotAnswerRefusedError>()(
+  "BotAnswerRefusedError",
+  { threadId: ThreadId, requestId: RuntimeRequestId },
+) {
+  override get message(): string {
+    return "Only the person who asked this bot can answer this request, from where they asked.";
+  }
+}
+
+/**
+ * What orchestration needs to know about bot threads: the policy a turn runs under, and whether an
+ * answer to an approval came from the turn's asker. Reads only; BotService owns the records.
+ */
+export class BotThreads extends Context.Service<
+  BotThreads,
+  {
+    readonly forThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<BotThreadPolicy | undefined, BotThreadsReadError>;
+    readonly askerForRequest: (
+      threadId: ThreadId,
+      requestId: RuntimeRequestId,
+    ) => Effect.Effect<BotAsker, BotThreadsReadError>;
+    /** Lets the next answer to this request through; the caller has verified the asker. */
+    readonly grantAnswer: (threadId: ThreadId, requestId: RuntimeRequestId) => Effect.Effect<void>;
+    /** An answer from T3 Code's own UI counts only when the turn was asked there. */
+    readonly grantT3Answer: (
+      threadId: ThreadId,
+      requestId: RuntimeRequestId,
+    ) => Effect.Effect<void, BotAnswerRefusedError | BotThreadsReadError>;
+    /** Takes the grant for an answer to a bot thread's request; other threads pass. */
+    readonly authorizeAnswer: (
+      threadId: ThreadId,
+      requestId: RuntimeRequestId,
+    ) => Effect.Effect<void, BotAnswerRefusedError | BotThreadsReadError>;
+  }
+>()("t3/bots/BotThreads") {}
+
+interface BotPolicyRow {
+  readonly bot_id: string;
+  readonly enabled: number | null;
+  readonly tool_policy_json: string | null;
+  readonly instructions: string | null;
+  readonly rules_rev: number | null;
+}
+
+const NOTHING_ALLOWED: BotToolPolicy = { mcpServers: [], allow: [], deny: [] };
+
+const decodeToolPolicy = Schema.decodeUnknownEffect(Schema.fromJsonString(BotToolPolicy));
+const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const grants = yield* Ref.make(new Set<string>());
+  const grantKey = (threadId: ThreadId, requestId: RuntimeRequestId) => `${threadId}\n${requestId}`;
+
+  const forThread: BotThreads["Service"]["forThread"] = Effect.fn("BotThreads.forThread")(
+    function* (threadId) {
+      const rows = yield* sql<BotPolicyRow>`
+        SELECT bot_conversation.bot_id, bot.enabled, bot.tool_policy_json, bot.instructions,
+          bot.rules_rev
+        FROM bot_conversation LEFT JOIN bot ON bot.bot_id = bot_conversation.bot_id
+        WHERE bot_conversation.thread_id = ${threadId}
+      `.pipe(NodeSqliteClient.readOnly);
+      const row = rows[0];
+      if (row === undefined) return undefined;
+      // A deleted bot's threads stay bot threads that can no longer run.
+      return {
+        botId: BotId.make(row.bot_id),
+        enabled: row.enabled === 1,
+        toolPolicy:
+          row.tool_policy_json === null
+            ? NOTHING_ALLOWED
+            : yield* decodeToolPolicy(row.tool_policy_json),
+        instructions: row.instructions ?? "",
+        rulesRev: row.rules_rev ?? 0,
+      };
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
+  );
+
+  const askerForRequest: BotThreads["Service"]["askerForRequest"] = Effect.fn(
+    "BotThreads.askerForRequest",
+  )(
+    function* (threadId, requestId) {
+      const context = yield* projections.getRuntimeResponseContext(threadId, requestId);
+      const runId = context.node?.runId ?? null;
+      if (runId === null) return T3_OWNER_ASKER;
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+      const messageId = runs[0]?.userMessageId;
+      if (messageId === undefined) return T3_OWNER_ASKER;
+      const rows = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE message_id = ${messageId} AND thread_id = ${threadId}
+      `.pipe(NodeSqliteClient.readOnly);
+      // A message typed into the thread itself, rather than a wake, came from its owner.
+      return rows[0] === undefined ? T3_OWNER_ASKER : yield* decodeAsker(rows[0].asker_json);
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
+  );
+
+  const grantAnswer: BotThreads["Service"]["grantAnswer"] = (threadId, requestId) =>
+    Ref.update(grants, (current) => new Set(current).add(grantKey(threadId, requestId)));
+
+  const grantT3Answer: BotThreads["Service"]["grantT3Answer"] = Effect.fn(
+    "BotThreads.grantT3Answer",
+  )(function* (threadId, requestId) {
+    if ((yield* forThread(threadId)) === undefined) return;
+    const asker = yield* askerForRequest(threadId, requestId);
+    if (asker.channel !== BOT_T3_CHANNEL) {
+      return yield* new BotAnswerRefusedError({ threadId, requestId });
+    }
+    yield* grantAnswer(threadId, requestId);
+  });
+
+  const authorizeAnswer: BotThreads["Service"]["authorizeAnswer"] = Effect.fn(
+    "BotThreads.authorizeAnswer",
+  )(function* (threadId, requestId) {
+    if ((yield* forThread(threadId)) === undefined) return;
+    const key = grantKey(threadId, requestId);
+    const granted = yield* Ref.modify(grants, (current) => {
+      if (!current.has(key)) return [false, current];
+      const next = new Set(current);
+      next.delete(key);
+      return [true, next];
+    });
+    if (!granted) return yield* new BotAnswerRefusedError({ threadId, requestId });
+  });
+
+  return BotThreads.of({ forThread, askerForRequest, grantAnswer, grantT3Answer, authorizeAnswer });
+});
+
+export const layer = Layer.effect(BotThreads, make);
