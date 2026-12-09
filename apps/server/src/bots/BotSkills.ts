@@ -34,9 +34,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotThreads from "./BotThreads.ts";
-
-/** The plugin name a bot's skills load under; Claude names them `bot-skills:<name>`. */
-export const BOT_SKILLS_PLUGIN = "bot-skills";
+import { BOT_SKILLS_PLUGIN } from "./toolPolicy.ts";
 
 /** A bot turn's skills: the accepted versions it loads and the plugin folder T3 wrote for them. */
 export interface BotTurnSkills {

@@ -3,6 +3,8 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   botBuiltInTools,
   botMcpServerAllowed,
+  BOT_SKILL_PROPOSE_TOOL,
+  botSkillInvocationAllowed,
   botToolAllowed,
   claudeDisallowedToolsForBot,
 } from "./toolPolicy.ts";
@@ -70,5 +72,20 @@ describe("Claude options for a bot", () => {
     assert.include(disallowed, "mcp__trusphere__tickets_delete");
     assert.notInclude(disallowed, "mcp__trusphere");
     assert.notInclude(disallowed, "mcp__t3-code");
+  });
+});
+
+describe("bot skills", () => {
+  it("lets every bot propose a skill, since a proposal waits for the owner", () => {
+    assert.isTrue(botToolAllowed({ mcpServers: [], allow: [], deny: [] }, BOT_SKILL_PROPOSE_TOOL));
+  });
+
+  it("runs only the bot's own loaded skills through the Skill tool", () => {
+    const names = ["weekly-report"];
+    assert.isTrue(botSkillInvocationAllowed(names, { skill: "bot-skills:weekly-report" }));
+    assert.isTrue(botSkillInvocationAllowed(names, { skill: "weekly-report" }));
+    assert.isFalse(botSkillInvocationAllowed(names, { skill: "bot-skills:other" }));
+    assert.isFalse(botSkillInvocationAllowed(names, { skill: "init" }));
+    assert.isFalse(botSkillInvocationAllowed(names, {}));
   });
 });

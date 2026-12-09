@@ -14,6 +14,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotSkills from "./BotSkills.ts";
 import * as BotThreads from "./BotThreads.ts";
+import { BOT_SKILLS_PLUGIN } from "./toolPolicy.ts";
 
 const botId = BotId.make("bot:skills");
 const botThread = ThreadId.make("thread:bot:skills");
@@ -225,7 +226,7 @@ it.layer(SqlitePersistence.layerMemory)("BotSkills", (it) => {
       );
       assert.include(
         yield* fs.readFileString(path.join(turn!.pluginDir, ".claude-plugin", "plugin.json")),
-        BotSkills.BOT_SKILLS_PLUGIN,
+        BOT_SKILLS_PLUGIN,
       );
     }).pipe(Effect.provide(testLayer)),
   );
