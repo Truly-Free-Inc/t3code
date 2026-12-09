@@ -599,7 +599,29 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     bots.get(pubkey)!.state = "live";
   };
 
-  return { people, events, socket, http, next, shareTargetCalls, bots, addMember, approveBot };
+  /** Drops a key's connections, as a relay restart or a network change would. */
+  const drop = (pubkey: string) =>
+    Effect.forEach(
+      [...conns].filter((conn) => conn.pubkey === pubkey),
+      (conn) =>
+        Queue.fail(conn.out, new TeamRelayError({ reason: "unreachable", detail: "dropped" })).pipe(
+          Effect.andThen(Effect.sync(() => conns.delete(conn))),
+        ),
+      { discard: true },
+    );
+
+  return {
+    people,
+    events,
+    socket,
+    http,
+    next,
+    shareTargetCalls,
+    bots,
+    addMember,
+    approveBot,
+    drop,
+  };
 });
 
 type FakeRelay = Effect.Success<ReturnType<typeof makeFakeRelay>>;
@@ -974,12 +996,18 @@ describe("TeamRelayHost", () => {
     });
 
   /** Bob sends a kind 4010 and waits for the host's answer to it. */
-  const bobActs = (fake: FakeRelay, groupId: string, action: string, text?: string) =>
+  const bobActs = (
+    fake: FakeRelay,
+    groupId: string,
+    action: string,
+    text?: string,
+    createdAt = NOW,
+  ) =>
     Effect.gen(function* () {
       const bob = yield* bobConnection(fake);
       const event = signEvent(BOB_KEY, {
         kind: KIND.threadAction,
-        created_at: NOW,
+        created_at: createdAt,
         tags: [
           ["h", groupId],
           ["action", action],
@@ -1069,6 +1097,45 @@ describe("TeamRelayHost", () => {
         }),
       );
     },
+  );
+
+  it.effect("runs a collaborator's stored action once, never again after a reconnect", () =>
+    withHost(true, ({ fake, dispatched }) =>
+      Effect.gen(function* () {
+        const host = yield* TeamRelayHost.TeamRelayHost;
+        yield* host.shareAction({
+          _tag: "share",
+          threadId,
+          subjectType: "person",
+          subjectId: "p-bob",
+          level: "full",
+        });
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        const stops = () => dispatched.filter((command) => command.type === "thread.stop");
+        const reconnect = Effect.gen(function* () {
+          yield* fake.drop(HOST);
+          for (let i = 0; i < 5; i++) yield* Effect.yieldNow;
+          yield* host.connect;
+        });
+        expect(yield* bobActs(fake, groupId, "interrupt")).toMatchObject({ outcome: "done" });
+        expect(stops()).toHaveLength(1);
+        // A quick reconnect redelivers the interrupt inside the clock-skew window.
+        yield* reconnect;
+        // Later, the relay replays it again, now long stale.
+        yield* TestClock.adjust("10 minutes");
+        yield* reconnect;
+        expect(yield* bobActs(fake, groupId, "interrupt", undefined, NOW + 600)).toMatchObject({
+          outcome: "done",
+        });
+        expect(stops()).toHaveLength(2);
+        // One the relay delivers live but that was signed long ago is refused too.
+        yield* TestClock.adjust("10 minutes");
+        expect(
+          yield* bobActs(fake, groupId, "interrupt", undefined, NOW + 1200 - 301),
+        ).toMatchObject({ outcome: "refused" });
+        expect(stops()).toHaveLength(2);
+      }),
+    ),
   );
 
   it.effect(

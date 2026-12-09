@@ -94,6 +94,10 @@ const HOST_NAME = "T3 Code";
 /** Mirrored text is capped; collaborators read the rest on the owner's screen. */
 const MIRROR_TEXT_LIMIT = 16 * 1024;
 const HANDLED_LIMIT = 2048;
+/** Stored actions from before a session are not asked for again; this covers clock skew. */
+const REPLAY_SKEW_SECONDS = 60;
+/** An action this old is refused even if the relay delivers it: its sender has moved on. */
+const ACTION_MAX_AGE_SECONDS = 5 * 60;
 
 const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
 const decodeHosts = Schema.decodeUnknownEffect(
@@ -140,10 +144,10 @@ interface HostSession {
   readonly connection: RelayConnection;
   readonly scope: Scope.Closeable;
   readonly relayPubkey: string;
+  readonly startedAt: number;
   open: boolean;
   readonly threads: Map<string, ThreadId>;
   readonly grants: Map<string, Array<NostrEvent>>;
-  readonly handled: Set<string>;
   readonly mirrored: Set<string>;
 }
 
@@ -157,6 +161,8 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   let current: HostSession | null = null;
   let botThreads: BotThreadHandler | null = null;
+  // Outlives sessions: a reconnect inside the skew window redelivers actions already run.
+  const handled = new Set<string>();
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
   const failed = (detail: string) => () => new TeamRelayError({ reason: "failed", detail });
@@ -287,10 +293,9 @@ const make = Effect.gen(function* () {
       }
       if (event.kind !== KIND.threadAction) return;
       const threadId = session.threads.get(groupId);
-      if (!threadId || session.handled.has(event.id)) return;
-      session.handled.add(event.id);
-      if (session.handled.size > HANDLED_LIMIT)
-        session.handled.delete(session.handled.values().next().value!);
+      if (!threadId || handled.has(event.id)) return;
+      handled.add(event.id);
+      if (handled.size > HANDLED_LIMIT) handled.delete(handled.values().next().value!);
       // Answering waits for the relay's OK, which this reader fiber delivers: run it beside it.
       yield* handleAction(session, groupId, threadId, event).pipe(Effect.forkIn(session.scope));
     });
@@ -301,6 +306,15 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     event: NostrEvent,
   ) {
+    if (event.created_at < (yield* nowSeconds) - ACTION_MAX_AGE_SECONDS) {
+      yield* Effect.logInfo("team relay: refused a stale thread action");
+      return yield* report(session, groupId, {
+        _tag: "actionResult",
+        actionId: event.id,
+        outcome: "refused",
+        reason: "refused: this action is too old",
+      });
+    }
     const verdict = authorizeThreadAction({
       action: event,
       grants: session.grants.get(groupId) ?? [],
@@ -339,7 +353,14 @@ const make = Effect.gen(function* () {
       : session.connection
           .subscribe(
             "actions",
-            [{ kinds: [KIND.threadAction, KIND.threadGrant], "#h": [...session.threads.keys()] }],
+            [
+              { kinds: [KIND.threadGrant], "#h": [...session.threads.keys()] },
+              {
+                kinds: [KIND.threadAction],
+                "#h": [...session.threads.keys()],
+                since: session.startedAt - REPLAY_SKEW_SECONDS,
+              },
+            ],
             onRelayEvent(session),
           )
           .pipe(Scope.provide(session.scope));
@@ -415,10 +436,10 @@ const make = Effect.gen(function* () {
           connection,
           scope,
           relayPubkey,
+          startedAt: yield* nowSeconds,
           open: true,
           threads: new Map(),
           grants: new Map(),
-          handled: new Set(),
           mirrored: new Set(),
         };
         yield* connection.closed.pipe(
