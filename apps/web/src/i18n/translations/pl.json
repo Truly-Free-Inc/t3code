@@ -13173,6 +13173,90 @@
   "79078ad21bf57544": "administracja organizacji",
   "c3ecfc3bc68981ad": "zgodność",
   "a962846abd7b0dbe": "Comms",
+  "8df3194e64d8da13": "Usunięta",
+  "c97bf538aae34268": "Wstrzymana",
+  "c72d1136350214ab": "Domyślna dla platformy",
+  "f2e50cb94861bdc4": "Duplikat innej rutyny",
+  "7c26c85199cee74d": "Już zaimportowana",
+  "381b2233aecb7b7a": "Wymaga samodzielnego eksportu bota, by poznać instrukcję",
+  "ea028aef594ee92f": "Nieznany wyzwalacz",
+  "e4a524652cb84da5": "Wymaga wyzwalacza, którego T3 jeszcze nie obsługuje",
+  "1f424b5128560c67": "Harmonogram, którego T3 nie potrafi wyrazić",
+  "49ebc30f9f7d0485": "Nieznana strefa czasowa",
+  "cf9e718aa6bf7a8c": "Nie wybrano bota T3",
+  "e053681b8fc2e2d6": "Praca proaktywna",
+  "31da045dc10769a9": "Przedstawienie się przy pierwszym kontakcie",
+  "7890f6ca03ce8242": "Kontakt po bezczynności",
+  "be64d4e2470ffca4": ["Czeka na wyzwalacz ", ["trigger"]],
+  "065ac4cee8562546": ["Domyślna dla platformy: zamiast tego włącz ", ["behaviour"]],
+  "c12b716ebc42ebc3": "Importuj rutyny",
+  "477b687c94329863": "Przenieś rutyny z eksportu innej platformy. Najpierw sprawdź podgląd; zaimportowane rutyny są na start wyłączone i należą do wybranego bota T3.",
+  "7ffd2dc7a9bace36": "Pliki eksportu",
+  "1c957cef06662540": "CSV ze spisem rutyn i samodzielny eksport JSON każdego bota.",
+  "cd4935c920190e43": "CSV ze spisem",
+  "9b1895fbe39b6e5c": "Samodzielne eksporty botów",
+  "4bdf0671c904b74b": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Wybierz eksporty botów",
+        "one": ["", ["count"], " eksport bota"],
+        "few": ["", ["count"], " eksporty botów"],
+        "many": ["", ["count"], " eksportów botów"],
+        "other": ["", ["count"], " eksportu botów"]
+      }
+    ]
+  ],
+  "4487855365fc1375": [
+    "Do utworzenia: ",
+    ["create"],
+    ", do pominięcia: ",
+    ["skip"],
+    ", do sprawdzenia: ",
+    ["attention"]
+  ],
+  "52ddb372b51121a0": "Usunięte i wstrzymane rutyny są liczone dla każdego bota i nigdy nie są importowane.",
+  "fb2625cb8078c0b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Zaimportowano ",
+          ["count"],
+          " rutynę, wyłączoną. Włącz ją w Rutynach, gdy będzie gotowa."
+        ],
+        "few": [
+          "Zaimportowano ",
+          ["count"],
+          " rutyny, wyłączone. Włącz każdą w Rutynach, gdy będzie gotowa."
+        ],
+        "many": [
+          "Zaimportowano ",
+          ["count"],
+          " rutyn, wyłączonych. Włącz każdą w Rutynach, gdy będzie gotowa."
+        ],
+        "other": [
+          "Zaimportowano ",
+          ["count"],
+          " rutyny, wyłączone. Włącz każdą w Rutynach, gdy będzie gotowa."
+        ]
+      }
+    ]
+  ],
+  "6440d3ae448a5343": "Nie udało się odczytać pliku",
+  "9ea67821002c1597": ["Usunięte: ", ["deleted"], ", wstrzymane: ", ["paused"]],
+  "f9cec17cf40e0dd3": "brak eksportu bota",
+  "d283f92dfadb8f00": "Utwórz",
+  "8dbf6ee7fe746e73": "Pomiń",
+  "154fe01dbd97062d": "Do sprawdzenia",
+  "5022fbc80ccef6c8": ["Bot T3 dla ", ["bot"]],
+  "8ecb957b43937efe": "Wybierz bota T3",
+  "08f5bb3bc0511983": "Wybierz CSV",
+  "3d79420be7448bcb": "Wybrano CSV",
+  "74d30d60822d04a6": "Podgląd importu",
+  "e30b840393c5dc4c": "Importuj",
   "e34688462aff7e34": "Ustawienia organizacji",
   "df86b0d46fd58238": "Nie udało się wczytać administracji organizacji",
   "98d972592024c01a": "Nie udało się otworzyć linku",
