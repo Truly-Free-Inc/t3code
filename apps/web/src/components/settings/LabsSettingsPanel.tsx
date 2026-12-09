@@ -12,6 +12,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
+import { BotsSection } from "./BotsSettings";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -36,6 +37,7 @@ import { threadPopoutsSupported } from "~/threadPopoutStore";
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();
+  const settings = useScopedSettings();
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
@@ -48,12 +50,14 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <TeamRelayRow />
+        <BotsRow />
         <PromptSuggestionsRow />
         <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
+      {settings.botsEnabled ? <BotsSection /> : null}
     </SettingsPageContainer>
   );
 }
@@ -303,6 +307,29 @@ function TeamRelayRow() {
           checked={settings.teamRelayEnabled}
           onCheckedChange={(checked) => updateSettings({ teamRelayEnabled: Boolean(checked) })}
           aria-label={gt`Team Relay`}
+        />
+      }
+    />
+  );
+}
+
+function BotsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bots-beta")}
+      settingKeys={["botsEnabled"]}
+      description={gt`Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["botsEnabled"]}
+          checked={settings.botsEnabled}
+          onCheckedChange={(checked) => updateSettings({ botsEnabled: Boolean(checked) })}
+          aria-label={gt`Bots`}
         />
       }
     />

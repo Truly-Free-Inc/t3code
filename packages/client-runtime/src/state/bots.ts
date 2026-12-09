@@ -1,0 +1,66 @@
+import { BotError, WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Atom, AtomRegistry } from "effect/reactivity";
+
+import {
+  createAtomCommandScheduler,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
+import type { EnvironmentRegistry } from "../connection/registry.ts";
+import * as Persistence from "../platform/persistence.ts";
+
+const isBotError = Schema.is(BotError);
+
+/** The server's own text for a refused bot call (English), or the error's message. */
+export function botFailure(error: unknown): string | null {
+  if (isBotError(error)) return error.message;
+  return error instanceof Error ? error.message : null;
+}
+
+/** Bots (Labs) per environment: the list, and the commands that change it or wake a bot. */
+export function createBotsEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
+) {
+  const commandScheduler = createAtomCommandScheduler();
+  const list = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:list",
+    tag: WS_METHODS.botsList,
+  });
+  const refreshList = (environmentId: EnvironmentId, registry: AtomRegistry.AtomRegistry) =>
+    Effect.sync(() => registry.refresh(list({ environmentId, input: {} })));
+  const serialPerEnvironment = {
+    mode: "serial" as const,
+    key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
+  };
+  return {
+    list,
+    upsert: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:upsert",
+      tag: WS_METHODS.botsUpsert,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    setEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:set-enabled",
+      tag: WS_METHODS.botsSetEnabled,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    delete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:delete",
+      tag: WS_METHODS.botsDelete,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    /** Starts or continues a bot conversation as a thread; a bot message does not change the list. */
+    message: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:message",
+      tag: WS_METHODS.botsMessage,
+    }),
+  };
+}

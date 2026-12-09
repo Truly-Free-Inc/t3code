@@ -663,6 +663,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta nostr org chat relay team people roles admin")],
   },
   {
+    id: "bots-beta",
+    title: msg("Bots"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta bot agent assistant mention direct message tools allow deny mcp")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",
