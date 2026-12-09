@@ -11,6 +11,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
   DEFAULT_SERVER_SETTINGS,
   ThreadId,
+  teamRelayConversationKey,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
@@ -691,6 +692,67 @@ describe("TeamRelayChat", () => {
       }),
     );
   });
+
+  it.effect(
+    "sends a confidential DM to every key of both people and reads it as one conversation",
+    () => {
+      return withRelay({ checkLevels: true, laptops: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          fake.people.get(ALICE)!.confidential = true;
+          fake.people.get(BOB)!.confidential = true;
+          yield* chat.act({ _tag: "startDm", people: [BOB] });
+          const pings = yield* Queue.unbounded<{ _tag: string; key?: string }>();
+          yield* chat.subscribe({ conversation: null }).pipe(
+            Stream.runForEach((event) => Queue.offer(pings, event)),
+            Effect.forkScoped,
+          );
+          const nextPing = Effect.gen(function* () {
+            while (true) {
+              const event = yield* Queue.take(pings);
+              if (event._tag === "ping") return event;
+            }
+          });
+          yield* chat.act({ _tag: "sendConfidential", peer: BOB, content: "secret" });
+          const wraps = fake.events.filter((e) => e.kind === KIND.giftWrap);
+          expect(wraps.map((w) => tagValue(w, "p")).sort()).toEqual(
+            [ALICE, ALICE_LAPTOP, BOB, BOB_LAPTOP].sort(),
+          );
+          const toBobLaptop = wraps.find((w) => tagValue(w, "p") === BOB_LAPTOP)!;
+          expect(unwrapGiftWrap(BOB_LAPTOP_KEY, toBobLaptop)).toMatchObject({ content: "secret" });
+
+          const reply = giftWrapDm({
+            senderKey: BOB_LAPTOP_KEY,
+            recipient: ALICE,
+            content: "from Bob's laptop",
+            now: NOW + 1,
+          });
+          const fromMyLaptop = giftWrapDm({
+            senderKey: ALICE_LAPTOP_KEY,
+            recipient: BOB,
+            alsoTo: [ALICE],
+            content: "from my laptop",
+            now: NOW + 2,
+          });
+          const bobLaptop = yield* bobConnection(fake, BOB_LAPTOP_KEY);
+          for (const wrap of reply.wraps) yield* bobLaptop.publish(wrap);
+          const aliceLaptop = yield* bobConnection(fake, ALICE_LAPTOP_KEY);
+          for (const wrap of fromMyLaptop.wraps) yield* aliceLaptop.publish(wrap);
+          const bobKey = teamRelayConversationKey({ _tag: "confidential", peer: BOB });
+          expect(yield* nextPing).toMatchObject({ key: bobKey });
+          expect(yield* nextPing).toMatchObject({ key: bobKey });
+
+          const page = yield* chat.history({ conversation: { _tag: "confidential", peer: BOB } });
+          expect(page.messages.map((m) => [m.author, m.content])).toEqual([
+            [ALICE, "secret"],
+            [BOB, "from Bob's laptop"],
+            [ALICE, "from my laptop"],
+          ]);
+          expect((yield* chat.overview).confidentialPeers.map((p) => p.peer)).toEqual([BOB]);
+        }),
+      );
+    },
+  );
 
   it.effect("shows confidential messages live in the open conversation, sent and received", () => {
     return withRelay({ checkLevels: true }, (fake) =>

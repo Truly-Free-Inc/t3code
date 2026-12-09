@@ -160,8 +160,10 @@ const slug = (name: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "channel";
 
+/** A message as its wrap said it: `author` and `to` may be any key of their person. */
 interface ConfidentialEntry {
-  readonly peer: string;
+  readonly author: string;
+  readonly to: string;
   readonly message: TeamRelayChatMessage;
 }
 
@@ -175,7 +177,36 @@ interface Session {
   /** Decrypted confidential DMs by rumor id; loaded once per session, then kept live. */
   readonly confidential: Map<string, ConfidentialEntry>;
   confidentialLoaded: boolean;
+  /** Each other key of a person with several, to the one key that stands for them (`me` for mine). */
+  sameAs: ReadonlyMap<string, string>;
 }
+
+const sameAsFrom = (members: Iterable<NostrEvent>, me: string) => {
+  const sameAs = new Map<string, string>();
+  for (const list of members)
+    for (const [name, ...keys] of list.tags) {
+      if (name !== "keys" || keys.length < 2) continue;
+      const main = keys.includes(me) ? me : keys[0]!;
+      for (const key of keys) if (key !== main) sameAs.set(key, main);
+    }
+  return sameAs;
+};
+
+const mainKey = (s: Session, key: string) => s.sameAs.get(key) ?? key;
+
+const keysOf = (s: Session, main: string) => [
+  main,
+  ...[...s.sameAs].flatMap(([key, to]) => (to === main ? [key] : [])),
+];
+
+/** The conversation partner and the message with its author's main key. */
+const confidentialView = (s: Session, entry: ConfidentialEntry) => {
+  const author = mainKey(s, entry.author);
+  return {
+    peer: author === s.me ? mainKey(s, entry.to) : author,
+    message: { ...entry.message, author },
+  };
+};
 
 const make = Effect.gen(function* () {
   const relay = yield* TeamRelay.TeamRelay;
@@ -189,7 +220,6 @@ const make = Effect.gen(function* () {
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
 
-  /** Adds a wrap's message to the session cache; returns it if it was new and authentic. */
   /**
    * Opens a wrap addressed to this person and keeps its message. `isNew` is false for one already
    * kept: a message sent from here, or one another subscription opened first.
@@ -202,10 +232,11 @@ const make = Effect.gen(function* () {
     if (rumor === null) return null;
     const known = session.confidential.get(rumor.id);
     if (known) return { entry: known, isNew: false };
-    const peer = rumor.pubkey === session.me ? tagValue(rumor, "p") : rumor.pubkey;
-    if (!peer) return null;
+    const to = tagValue(rumor, "p");
+    if (!to) return null;
     const entry = {
-      peer,
+      author: rumor.pubkey,
+      to,
       message: {
         id: rumor.id,
         author: rumor.pubkey,
@@ -260,6 +291,7 @@ const make = Effect.gen(function* () {
           open: true,
           confidential: new Map(),
           confidentialLoaded: false,
+          sameAs: new Map(),
         };
         yield* connection.closed.pipe(
           Effect.andThen(Effect.sync(() => (created.open = false))),
@@ -299,6 +331,11 @@ const make = Effect.gen(function* () {
     s.confidentialLoaded = true;
   });
 
+  const loadSameAs = Effect.fn("TeamRelayChat.loadSameAs")(function* (s: Session) {
+    const members = yield* s.connection.query([{ kinds: [KIND.groupMembers] }]);
+    s.sameAs = sameAsFrom(newestByD(members).values(), s.me);
+  });
+
   const overview = Effect.gen(function* () {
     const s = yield* session;
     const [metadata, members, grants, profiles, recent, permissions] = yield* Effect.all(
@@ -319,14 +356,8 @@ const make = Effect.gen(function* () {
       if (h) lastActivity.set(h, Math.max(lastActivity.get(h) ?? 0, event.created_at));
     }
     const membersByGroup = newestByD(members);
-    // The relay lists a person's several keys in one `keys` tag; map each to one key, `me` for mine.
-    const sameAs = new Map<string, string>();
-    for (const list of membersByGroup.values())
-      for (const [name, ...keys] of list.tags) {
-        if (name !== "keys" || keys.length < 2) continue;
-        const main = keys.includes(s.me) ? s.me : keys[0]!;
-        for (const key of keys) if (key !== main) sameAs.set(key, main);
-      }
+    s.sameAs = sameAsFrom(membersByGroup.values(), s.me);
+    const sameAs = s.sameAs;
     const grantsByGroup = new Map<string, NostrEvent>();
     for (const grant of grants) {
       const h = tagValue(grant, "h");
@@ -361,8 +392,10 @@ const make = Effect.gen(function* () {
       });
     }
     const peers = new Map<string, number>();
-    for (const { peer, message } of s.confidential.values())
+    for (const entry of s.confidential.values()) {
+      const { peer, message } = confidentialView(s, entry);
       peers.set(peer, Math.max(peers.get(peer) ?? 0, message.createdAt));
+    }
     const people = new Map<string, string>();
     for (const profile of [...profiles].sort((a, b) => a.created_at - b.created_at)) {
       const name = profileName(profile.content);
@@ -409,9 +442,10 @@ const make = Effect.gen(function* () {
     const s = yield* session;
     const until = input.before === undefined ? {} : { until: input.before - 1 };
     if (input.conversation._tag === "confidential") {
-      yield* loadConfidential(s);
-      const peer = input.conversation.peer;
+      yield* Effect.all([loadConfidential(s), loadSameAs(s)], { concurrency: "unbounded" });
+      const peer = mainKey(s, input.conversation.peer);
       const older = [...s.confidential.values()]
+        .map((entry) => confidentialView(s, entry))
         .filter(
           (e) =>
             e.peer === peer && (input.before === undefined || e.message.createdAt < input.before),
@@ -456,11 +490,11 @@ const make = Effect.gen(function* () {
     if (event.kind === KIND.giftWrap) {
       const remembered = remember(s, event);
       if (!remembered) return [];
-      const { entry, isNew } = remembered;
-      const key = teamRelayConversationKey({ _tag: "confidential", peer: entry.peer });
+      const { peer, message } = confidentialView(s, remembered.entry);
+      const key = teamRelayConversationKey({ _tag: "confidential", peer });
       // Every subscription sees the same wrap; the conversation on screen shows it either way.
-      if (key === onScreen) return [{ _tag: "message", key, message: entry.message }];
-      return isNew ? [{ _tag: "ping", key, at: entry.message.createdAt }] : [];
+      if (key === onScreen) return [{ _tag: "message", key, message }];
+      return remembered.isNew ? [{ _tag: "ping", key, at: message.createdAt }] : [];
     }
     if (
       event.kind === KIND.groupMetadata ||
@@ -610,15 +644,20 @@ const make = Effect.gen(function* () {
         const permissions = yield* relay.myPermissions;
         if (!permissions.confidentialMode)
           return yield* refused("Confidential mode is off for you. Ask an Admin for it.");
+        yield* loadSameAs(s);
+        const peer = mainKey(s, action.peer);
+        // Every device of both people holds its own key, so each key gets its own wrap.
         const { rumor, wraps } = giftWrapDm({
           senderKey: s.secretKey,
-          recipient: action.peer,
+          recipient: peer,
+          alsoTo: [...keysOf(s, peer), ...keysOf(s, s.me)],
           content: action.content,
           now: yield* nowSeconds,
         });
         for (const wrap of wraps) yield* s.connection.publish(wrap);
         s.confidential.set(rumor.id, {
-          peer: action.peer,
+          author: s.me,
+          to: peer,
           message: {
             id: rumor.id,
             author: s.me,
