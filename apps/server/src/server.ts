@@ -10,9 +10,8 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
-import * as BotChannel from "./bots/BotChannel.ts";
+import * as BotRuntime from "./botRuntime.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
-import * as BotService from "./bots/BotService.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -778,27 +777,9 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
-// BotChannels comes out with BotService so adapters register with the registry it reads.
-const layerBotService = BotService.layer.pipe(
-  Layer.provideMerge(BotChannel.layer),
-  Layer.provide(
-    Layer.mergeAll(
-      layerBotThreads,
-      BotGateway.layerLive,
-      ProjectionStoreV2.layer,
-      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
-    ),
-  ),
-);
-
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerBotThreads,
-  layerBotService,
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      yield* (yield* BotService.BotService).start();
-    }),
-  ).pipe(Layer.provide(layerBotService)),
+  BotRuntime.layerBots,
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
@@ -1021,14 +1002,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Keeps shared Team Relay threads mirrored and their collaborators' actions heard.
   Layer.effectDiscard(TeamRelayHost.TeamRelayHost.pipe(Effect.flatMap((host) => host.start))),
-  // Team Relay as a bot channel, registered with the BotChannels that BotService reads.
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const relayBots = yield* TeamRelayBots.TeamRelayBots;
-      yield* (yield* BotChannel.BotChannels).register(relayBots.channel);
-      yield* relayBots.start(yield* BotService.BotService);
-    }),
-  ),
+  BotRuntime.layerTeamRelayBotChannel,
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
