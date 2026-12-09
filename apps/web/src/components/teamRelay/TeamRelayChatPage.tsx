@@ -562,7 +562,7 @@ function ConversationPane({
                 }
                 onOpenThread={(groupId) =>
                   void navigate({
-                    to: "/team-relay",
+                    to: "/comms/chat",
                     search: { c: teamRelayConversationKey({ _tag: "group", groupId }) },
                   })
                 }
