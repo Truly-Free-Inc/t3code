@@ -214,6 +214,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
                   instructions: [bot.instructions.trim(), gatewayInstructions(bot.gateway.name)]
                     .filter((part) => part !== "")
                     .join("\n\n"),
+                  gateway: bot.gateway.name,
                 },
         });
       }),

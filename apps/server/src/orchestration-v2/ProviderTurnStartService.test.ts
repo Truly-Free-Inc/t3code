@@ -529,6 +529,8 @@ function makeLocalCommandHarness(input: {
   readonly text: string;
   /** Runs the thread as a bot's, with this gateway. */
   readonly botGateway?: Partial<BotGateway.BotGateway["Service"]>;
+  /** Runs the thread as a bot's whose gateway this server has no service for. */
+  readonly botGatewayUnavailable?: boolean;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1348,12 +1350,13 @@ function makeLocalCommandHarness(input: {
       Effect.succeed({
         cwd: thread.worktreePath ?? "/tmp/native-account-command",
         runtimeMode: thread.runtimeMode,
-        ...(input.botGateway === undefined
+        ...(input.botGateway === undefined && input.botGatewayUnavailable !== true
           ? {}
           : {
               bot: {
                 toolPolicy: { mcpServers: ["ops"], allow: ["mcp__ops__*"], deny: [] },
                 instructions: "",
+                gateway: "ops",
               },
             }),
       } as never),
@@ -2941,6 +2944,7 @@ effectIt.effect("fails a bot's turn before opening a session when its gateway re
     expect(prepareTurn).toHaveBeenCalledWith({
       threadId: harness.projection().thread.id,
       messageId: harness.projection().runs.at(-1)?.userMessageId,
+      continuation: false,
     });
     expect(harness.open).not.toHaveBeenCalled();
     expect(harness.startTurn).not.toHaveBeenCalled();
@@ -2973,5 +2977,32 @@ effectIt.effect("gives a bot's live session this turn's gateway server before th
     );
     yield* harness.start.pipe(Effect.exit);
     expect(order).toEqual(["prepare", "open", "attach"]);
+  }),
+);
+
+effectIt.effect("fails a bot's turn when this server cannot reach the bot's gateway", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Look up my tickets",
+      botGatewayUnavailable: true,
+    });
+    yield* harness.start;
+    expect(harness.open).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+  }),
+);
+
+effectIt.effect("continues the earlier asker's work for an agent's follow-up in a bot thread", () =>
+  Effect.gen(function* () {
+    const prepareTurn = vi.fn<BotGateway.BotGateway["Service"]["prepareTurn"]>(() =>
+      Effect.succeed(undefined),
+    );
+    const harness = makeLocalCommandHarness({
+      text: "Background task finished",
+      createdBy: "agent",
+      botGateway: { prepareTurn, attachToSession: () => Effect.void },
+    });
+    yield* harness.start.pipe(Effect.exit);
+    expect(prepareTurn).toHaveBeenCalledWith(expect.objectContaining({ continuation: true }));
   }),
 );

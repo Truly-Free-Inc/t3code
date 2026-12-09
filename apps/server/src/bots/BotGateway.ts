@@ -1,6 +1,6 @@
 import {
   BOT_T3_CHANNEL,
-  type BotAsker,
+  BotAsker,
   type BotGatewaySettings,
   BotId,
   type MessageId,
@@ -73,6 +73,11 @@ export class BotGateway extends Context.Service<
     readonly prepareTurn: (input: {
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
+      /**
+       * The turn continues earlier work rather than answering a person (an agent's or the
+       * provider's follow-up): it acts for whoever asked the work it continues.
+       */
+      readonly continuation: boolean;
     }) => Effect.Effect<
       ResolvedMcpServer | undefined,
       BotGatewayError | BotThreads.BotThreadsReadError
@@ -102,6 +107,7 @@ const TokenResponse = Schema.Struct({
   expires_in: Schema.Number.check(Schema.isGreaterThan(0)),
 });
 const decodeTokenResponse = Schema.decodeUnknownEffect(TokenResponse);
+const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
 
 /** RFC 6749 errors name a code in `error`; problem details (RFC 9457) in `title` or `code`. */
 const refusalCode = (body: unknown): string | undefined => {
@@ -137,6 +143,7 @@ const make = Effect.gen(function* () {
   // In memory only: tokens never touch disk.
   const tokens = new Map<BotId, Map<string, CachedToken>>();
   const held = new Map<ThreadId, ResolvedMcpServer>();
+  const lastAsker = new Map<ThreadId, BotAsker>();
   /** Every gateway name a thread's session was given, so a renamed gateway's old entry goes too. */
   const attachedNames = new Map<ThreadId, Set<string>>();
 
@@ -159,6 +166,23 @@ const make = Effect.gen(function* () {
         Effect.catchCause((cause) =>
           Effect.logWarning("recording a bot gateway exchange failed", { cause }),
         ),
+      ),
+  );
+
+  /** After a restart, a continued turn's asker is the thread's latest. */
+  const latestAsker = Effect.fn("BotGateway.latestAsker")(
+    function* (threadId: ThreadId) {
+      const rows = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE thread_id = ${threadId}
+        ORDER BY created_at DESC, rowid DESC LIMIT 1
+      `;
+      return rows[0] === undefined
+        ? BotThreads.T3_OWNER_ASKER
+        : yield* decodeAsker(rows[0].asker_json);
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.mapError((cause) => new BotThreads.BotThreadsReadError({ threadId, cause })),
       ),
   );
 
@@ -217,12 +241,15 @@ const make = Effect.gen(function* () {
   });
 
   const prepareTurn: BotGateway["Service"]["prepareTurn"] = Effect.fn("BotGateway.prepareTurn")(
-    function* ({ threadId, messageId }) {
+    function* ({ threadId, messageId, continuation }) {
       held.delete(threadId);
       const policy = yield* botThreads.forThread(threadId);
       const gateway = policy?.gateway;
       if (policy === undefined || gateway === undefined) return undefined;
-      const asker = yield* botThreads.askerForMessage(threadId, messageId);
+      const asker = continuation
+        ? (lastAsker.get(threadId) ?? (yield* latestAsker(threadId)))
+        : yield* botThreads.askerForMessage(threadId, messageId);
+      lastAsker.set(threadId, asker);
       const failed = (error: BotGatewayError) =>
         audit({
           botId: policy.botId,

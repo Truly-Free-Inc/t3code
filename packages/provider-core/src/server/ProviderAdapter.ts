@@ -78,9 +78,16 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   /**
    * Set for a bot's thread. Only adapters declaring native `toolPolicy` enforcement ever receive
    * it: they must keep tools outside the policy from the model and refuse any it still calls, and
-   * apply the instructions as standing system instructions.
+   * apply the instructions as standing system instructions. `gateway` names the bot's MCP
+   * gateway server, which turn start gives the session per turn; never its token.
    */
-  bot: Schema.optional(Schema.Struct({ toolPolicy: BotToolPolicy, instructions: Schema.String })),
+  bot: Schema.optional(
+    Schema.Struct({
+      toolPolicy: BotToolPolicy,
+      instructions: Schema.String,
+      gateway: Schema.optional(Schema.String),
+    }),
+  ),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

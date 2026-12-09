@@ -1188,11 +1188,27 @@ export const layer: Layer.Layer<
       // from another asker's turn; without one the turn does not start.
       const turnGateway =
         resolvedRuntimePolicy.bot === undefined ? undefined : Option.getOrUndefined(botGateway);
+      if (resolvedRuntimePolicy.bot?.gateway !== undefined && turnGateway === undefined) {
+        const error = new Error(
+          "This server cannot reach bot gateways, so this bot's turn cannot run.",
+        );
+        yield* settleStartFailure({
+          signal: "bot-gateway-failure",
+          title: "The bot couldn't act for the person who asked",
+          error,
+          message: error.message,
+        });
+        return;
+      }
       if (turnGateway !== undefined) {
+        const turnMessage = projection.messages.find(
+          (candidate) => candidate.id === run.userMessageId,
+        );
         const prepared = yield* Effect.result(
           turnGateway.prepareTurn({
             threadId: projection.thread.id,
             messageId: run.userMessageId,
+            continuation: turnMessage !== undefined && turnMessage.createdBy !== "user",
           }),
         );
         if (prepared._tag === "Failure") {

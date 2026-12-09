@@ -668,19 +668,34 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
                 output,
               },
             }) as never;
+          // What a gateway returns for a refused call: `{ error: { code, message } }` as the text
+          // content (Claude's content block) and as structured content.
+          const refusal = (code: string, message: string) => ({ error: { code, message } });
           yield* bots.handle(
-            toolItem("item-1", {
+            toolItem("item-1", [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  refusal("BOT_HARD_NO", "No bot may use hiring_list_jobs, on anyone's behalf."),
+                ),
+              },
+            ]),
+          );
+          yield* bots.handle(
+            toolItem("item-2", {
               content: [
                 {
                   type: "text",
-                  text: "MCP error -32600: No bot may use hiring_list_jobs, on anyone's behalf.",
+                  text: JSON.stringify(
+                    refusal("BOT_TOOL_NOT_ALLOWED", "This bot is not allowed to use x."),
+                  ),
                 },
               ],
-              structuredContent: { error: { code: "BOT_HARD_NO" } },
+              structuredContent: refusal(
+                "BOT_TOOL_NOT_ALLOWED",
+                "This bot is not allowed to use x.",
+              ),
             }),
-          );
-          yield* bots.handle(
-            toolItem("item-2", "This bot is not allowed to use x. BOT_TOOL_NOT_ALLOWED"),
           );
           yield* bots.handle(toolItem("item-3", "Something else broke"));
           const audit = yield* auditRows(bot.id);
