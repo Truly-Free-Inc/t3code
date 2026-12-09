@@ -72,6 +72,12 @@ export interface McpProviderSessionConfig {
    * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
+  /**
+   * A bot thread's own gateway server: true while a call to it must not start, because the token
+   * this turn holds for its asker has lapsed or would before the call ends. The bearer is fixed in
+   * the provider's MCP client for the turn, so the call is refused and the next turn re-attaches.
+   */
+  readonly botGatewayTokenExpired?: (server: string) => Effect.Effect<boolean>;
 }
 
 export function withAgentDeviceEnvironment(

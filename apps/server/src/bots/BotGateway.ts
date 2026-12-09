@@ -24,8 +24,8 @@ import { agentTools } from "../mcp/resolveAgentTools.ts";
 import * as BotThreads from "./BotThreads.ts";
 
 const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
-/** A cached token is used only while it has at least this long left. */
-const REFRESH_BEFORE_EXPIRY_MS = 60_000;
+/** A tool call may start only while its turn's token has at least this long left. */
+const TOOL_CALL_MARGIN_MS = 30_000;
 /** Some gateways only accept a channel of this shape; a channel id that isn't one is left out. */
 const CHANNEL_PARAM_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
 
@@ -67,7 +67,7 @@ export class BotGateway extends Context.Service<
   {
     /**
      * Before a bot thread's turn: exchanges the bot's credentials for a token acting for the turn's
-     * asker (or reuses one), and holds the gateway server for the thread until its next turn.
+     * asker, fresh every turn, and holds the gateway server for the thread until its next turn.
      * Threads without a gateway get undefined, and any server held for them is dropped.
      */
     readonly prepareTurn: (input: {
@@ -84,6 +84,11 @@ export class BotGateway extends Context.Service<
     >;
     /** The server the thread's current turn holds, for a session prepared during that turn. */
     readonly turnServer: (threadId: ThreadId) => Effect.Effect<ResolvedMcpServer | undefined>;
+    /**
+     * Whether a call to the thread's gateway server must not start: its turn holds no token, or
+     * the token would lapse before the call could finish. Other servers are never expired.
+     */
+    readonly tokenExpired: (threadId: ThreadId, server: string) => Effect.Effect<boolean>;
     /** Puts the held server into the thread's live MCP session, in place of an earlier turn's. */
     readonly attachToSession: (threadId: ThreadId) => Effect.Effect<void>;
     readonly saveClientSecret: (
@@ -96,7 +101,7 @@ export class BotGateway extends Context.Service<
     readonly hasClientSecret: (
       botId: BotId,
     ) => Effect.Effect<boolean, ServerSecretStore.SecretStoreError>;
-    /** Drops the bot's cached tokens, after its gateway changes or it is turned off. */
+    /** Ends the tokens the bot's turns hold, after its gateway changes or it is turned off. */
     readonly forget: (botId: BotId) => Effect.Effect<void>;
   }
 >()("t3/bots/BotGateway") {}
@@ -129,8 +134,9 @@ const clientSecretName = (botId: BotId) => `bot-gateway-${botId.replace(/[^A-Za-
 const isT3Owner = (asker: BotAsker) =>
   asker.channel === BOT_T3_CHANNEL && asker.id === BotThreads.T3_OWNER_ASKER.id;
 
-interface CachedToken {
-  readonly accessToken: string;
+interface HeldToken {
+  readonly botId: BotId;
+  readonly server: ResolvedMcpServer;
   readonly expiresAtMs: number;
 }
 
@@ -141,8 +147,9 @@ const make = Effect.gen(function* () {
   const botThreads = yield* BotThreads.BotThreads;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   // In memory only: tokens never touch disk.
-  const tokens = new Map<BotId, Map<string, CachedToken>>();
-  const held = new Map<ThreadId, ResolvedMcpServer>();
+  const held = new Map<ThreadId, HeldToken>();
+  /** The gateway each bot thread's sessions may carry, held token or not. */
+  const gatewayNames = new Map<ThreadId, string>();
   const lastAsker = new Map<ThreadId, BotAsker>();
   /** Every gateway name a thread's session was given, so a renamed gateway's old entry goes too. */
   const attachedNames = new Map<ThreadId, Set<string>>();
@@ -245,7 +252,11 @@ const make = Effect.gen(function* () {
       held.delete(threadId);
       const policy = yield* botThreads.forThread(threadId);
       const gateway = policy?.gateway;
-      if (policy === undefined || gateway === undefined) return undefined;
+      if (policy === undefined || gateway === undefined) {
+        gatewayNames.delete(threadId);
+        return undefined;
+      }
+      gatewayNames.set(threadId, gateway.name);
       const asker = continuation
         ? (lastAsker.get(threadId) ?? (yield* latestAsker(threadId)))
         : yield* botThreads.askerForMessage(threadId, messageId);
@@ -267,53 +278,50 @@ const make = Effect.gen(function* () {
           }),
         );
       }
-      // Any change to how the token is asked for is a different token.
-      const key = [
-        gateway.tokenUrl,
-        gateway.clientId,
-        gateway.subjectTokenType,
-        ...gateway.extraParams.flatMap((param) => [param.name, param.value]),
-        email.toLowerCase(),
-        asker.channel,
-      ].join("\u0000");
-      const botTokens = tokens.get(policy.botId) ?? new Map<string, CachedToken>();
-      tokens.set(policy.botId, botTokens);
+      // Never reused, not even for the same asker: each turn starts with its token's full life.
       const now = yield* Clock.currentTimeMillis;
-      let cached = botTokens.get(key);
-      if (cached === undefined || cached.expiresAtMs - REFRESH_BEFORE_EXPIRY_MS <= now) {
-        botTokens.delete(key);
-        const issued = yield* exchange({
-          botId: policy.botId,
-          gateway,
-          email,
-          channel: asker.channel,
-        }).pipe(Effect.catch(failed));
-        cached = { accessToken: issued.access_token, expiresAtMs: now + issued.expires_in * 1_000 };
-        botTokens.set(key, cached);
-        yield* audit({ botId: policy.botId, gateway: gateway.name, asker, outcome: "exchanged" });
-      }
+      const issued = yield* exchange({
+        botId: policy.botId,
+        gateway,
+        email,
+        channel: asker.channel,
+      }).pipe(Effect.catch(failed));
+      yield* audit({ botId: policy.botId, gateway: gateway.name, asker, outcome: "exchanged" });
       const server: ResolvedMcpServer = {
         name: gateway.name,
         transport: {
           type: "http",
           url: gateway.mcpUrl,
           headers: [
-            { name: "Authorization", value: `Bearer ${cached.accessToken}`, sensitive: true },
+            { name: "Authorization", value: `Bearer ${issued.access_token}`, sensitive: true },
           ],
         },
       };
-      held.set(threadId, server);
+      held.set(threadId, {
+        botId: policy.botId,
+        server,
+        expiresAtMs: now + issued.expires_in * 1_000,
+      });
       return server;
     },
   );
 
   const turnServer: BotGateway["Service"]["turnServer"] = (threadId) =>
-    Effect.sync(() => held.get(threadId));
+    Effect.sync(() => held.get(threadId)?.server);
+
+  const tokenExpired: BotGateway["Service"]["tokenExpired"] = Effect.fn("BotGateway.tokenExpired")(
+    function* (threadId, server) {
+      if (gatewayNames.get(threadId) !== server) return false;
+      const token = held.get(threadId);
+      if (token === undefined || token.server.name !== server) return true;
+      return token.expiresAtMs - TOOL_CALL_MARGIN_MS <= (yield* Clock.currentTimeMillis);
+    },
+  );
 
   const attachToSession: BotGateway["Service"]["attachToSession"] = Effect.fn(
     "BotGateway.attachToSession",
   )(function* (threadId) {
-    const server = held.get(threadId);
+    const server = held.get(threadId)?.server;
     const names = attachedNames.get(threadId);
     if (server === undefined && names === undefined) return;
     const session = yield* mcpSessions.read(threadId);
@@ -340,11 +348,16 @@ const make = Effect.gen(function* () {
     readSecret(botId).pipe(Effect.map(Option.isSome));
 
   const forget: BotGateway["Service"]["forget"] = (botId) =>
-    Effect.sync(() => void tokens.delete(botId));
+    Effect.sync(() => {
+      for (const [threadId, token] of held) {
+        if (token.botId === botId) held.set(threadId, { ...token, expiresAtMs: 0 });
+      }
+    });
 
   return BotGateway.of({
     prepareTurn,
     turnServer,
+    tokenExpired,
     attachToSession,
     saveClientSecret,
     removeClientSecret,

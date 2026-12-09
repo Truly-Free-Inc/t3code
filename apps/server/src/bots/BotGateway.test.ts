@@ -267,32 +267,40 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
     }),
   );
 
-  it.effect("reuses a token until a minute before it expires, per asker", () =>
-    Effect.gen(function* () {
-      yield* seed(gatewayConfig());
-      const { endpoint, run } = makeHarness();
-      yield* run(
-        Effect.gen(function* () {
-          const gateway = yield* BotGateway.BotGateway;
-          const turn = (messageId: MessageId) =>
-            gateway.prepareTurn({ threadId, messageId, continuation: false });
-          assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-1");
-          assert.strictEqual(bearerOf(yield* turn(samMessage)), "Bearer token-2");
-          yield* TestClock.adjust("839 seconds");
-          assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-1");
-          assert.strictEqual(bearerOf(yield* gateway.turnServer(threadId)), "Bearer token-1");
-          yield* TestClock.adjust("2 seconds");
-          assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-3");
-          yield* gateway.forget(botId as never);
-          assert.strictEqual(bearerOf(yield* turn(samMessage)), "Bearer token-4");
-        }),
-      );
-      assert.lengthOf(endpoint.sent, 4);
-      assert.deepStrictEqual(
-        endpoint.sent.map((sent) => sent.form.get("subject_token")),
-        ["pat@example.test", "sam@example.test", "pat@example.test", "sam@example.test"],
-      );
-    }),
+  it.effect(
+    "exchanges a fresh token every turn; one that won't outlast a tool call is expired",
+    () =>
+      Effect.gen(function* () {
+        yield* seed(gatewayConfig());
+        const { endpoint, run } = makeHarness();
+        yield* run(
+          Effect.gen(function* () {
+            const gateway = yield* BotGateway.BotGateway;
+            const turn = (messageId: MessageId) =>
+              gateway.prepareTurn({ threadId, messageId, continuation: false });
+            assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-1");
+            // The same asker's next turn still gets its own token.
+            assert.strictEqual(bearerOf(yield* turn(patMessage)), "Bearer token-2");
+            assert.strictEqual(bearerOf(yield* gateway.turnServer(threadId)), "Bearer token-2");
+            assert.isFalse(yield* gateway.tokenExpired(threadId, "ops"));
+            // A turn waiting on a Yes outlives its 15-minute token; a call needs 30 seconds left.
+            yield* TestClock.adjust("869 seconds");
+            assert.isFalse(yield* gateway.tokenExpired(threadId, "ops"));
+            yield* TestClock.adjust("1 second");
+            assert.isTrue(yield* gateway.tokenExpired(threadId, "ops"));
+            assert.isFalse(yield* gateway.tokenExpired(threadId, "linear"));
+            assert.strictEqual(bearerOf(yield* turn(samMessage)), "Bearer token-3");
+            assert.isFalse(yield* gateway.tokenExpired(threadId, "ops"));
+            // Turning the bot off or changing its gateway ends the token its turn holds.
+            yield* gateway.forget(botId as never);
+            assert.isTrue(yield* gateway.tokenExpired(threadId, "ops"));
+          }),
+        );
+        assert.deepStrictEqual(
+          endpoint.sent.map((sent) => sent.form.get("subject_token")),
+          ["pat@example.test", "pat@example.test", "sam@example.test"],
+        );
+      }),
   );
 
   it.effect("acts for the owner's email when the turn was asked in T3 Code", () =>
@@ -519,7 +527,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
           return yield* gateway.prepareTurn({ threadId, messageId: followUp, continuation: true });
         }),
       );
-      assert.strictEqual(bearerOf(continued), "Bearer token-1");
+      assert.strictEqual(bearerOf(continued), "Bearer token-2");
       // A fresh server, as after a restart, continues the thread's latest asker.
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
@@ -542,7 +550,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         [...endpoint.sent, ...restarted.endpoint.sent].map((sent) =>
           sent.form.get("subject_token"),
         ),
-        ["sam@example.test", "lee@example.test"],
+        ["sam@example.test", "sam@example.test", "lee@example.test"],
       );
     }),
   );

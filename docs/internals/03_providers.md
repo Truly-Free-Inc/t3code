@@ -55,7 +55,10 @@ and permission claims match what the protocol can enforce.
   never approximate the fence by declining approvals in T3. A bot's gateway server carries a token
   in the name of the turn's asker, so such an adapter must read the thread's MCP servers for every
   turn a person asks: a session that kept the previous turn's servers would act for the previous
-  asker. Agent and provider follow-ups continue the earlier asker's work and may keep them.
+  asker. Agent and provider follow-ups continue the earlier asker's work and may keep them. The
+  token is minted per turn and cannot change mid-turn (the provider holds the header), so before
+  each call to that server, and again after an approval wait, the adapter checks the session's
+  `botGatewayTokenExpired` and refuses the call with a "retry" message; never pre-approve it.
 - **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
   `startupPhase` on its provider session, and only when the protocol says so: a notification or an
   awaited request with one meaning, never a timer. Clear it the moment the provider can be doing

@@ -788,6 +788,13 @@ export const layerWithOptions = (
               gatewaySignInRequired: (server: string) =>
                 mcpGateway.value.signInRequired(threadId, server),
             };
+      const botGatewayExpiryFor = (threadId: ThreadId) =>
+        Option.isNone(botGateway)
+          ? {}
+          : {
+              botGatewayTokenExpired: (server: string) =>
+                botGateway.value.tokenExpired(threadId, server),
+            };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
@@ -861,6 +868,7 @@ export const layerWithOptions = (
                       yield* mcpSessions.set({
                         ...existing,
                         ...gatewaySignInRequiredFor(threadId),
+                        ...botGatewayExpiryFor(threadId),
                         tools: yield* routeThroughGateway(
                           threadId,
                           providerInstanceId,
@@ -902,6 +910,7 @@ export const layerWithOptions = (
                 yield* mcpSessions.set({
                   ...credential.config,
                   ...gatewaySignInRequiredFor(threadId),
+                  ...botGatewayExpiryFor(threadId),
                   tools: yield* routeThroughGateway(
                     threadId,
                     providerInstanceId,

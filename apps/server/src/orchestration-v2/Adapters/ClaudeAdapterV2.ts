@@ -14223,6 +14223,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }
+          // The bearer is fixed in the CLI's MCP client for the whole turn; a lapsed one never runs.
+          const gateway = context.input.runtimePolicy.bot?.gateway;
+          const gatewayTool =
+            gateway !== undefined && toolName.startsWith(claudeMcpToolPrefix(gateway));
+          const gatewayTokenExpired = !gatewayTool
+            ? Effect.succeed(false)
+            : mcpSessions
+                .read(context.input.threadId)
+                .pipe(
+                  Effect.flatMap((session) =>
+                    session?.botGatewayTokenExpired === undefined
+                      ? Effect.succeed(false)
+                      : session.botGatewayTokenExpired(gateway),
+                  ),
+                );
+          const expiredGatewayCall = (): PermissionResult => ({
+            behavior: "deny",
+            message: `${toolName} did not run: this turn's sign-in to ${gateway} on the asker's behalf expired. Ask again to retry; the next turn gets a fresh one.`,
+            toolUseID: callbackOptions.toolUseID,
+          });
+          if (yield* gatewayTokenExpired) return expiredGatewayCall();
 
           const nativeRequestId = callbackOptions.toolUseID;
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
@@ -14462,10 +14483,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          // A Yes can come long after the request: the token it would run with may have lapsed.
+          if (
+            (resolvedDecision.decision === "accept" ||
+              resolvedDecision.decision === "acceptForSession") &&
+            (yield* gatewayTokenExpired)
+          ) {
+            return expiredGatewayCall();
+          }
 
           return permissionResultFromDecision({
             toolName,
             ...resolvedDecision,
+            // Every gateway call comes back here, so none can skip the token check.
+            ...(gatewayTool && resolvedDecision.decision === "acceptForSession"
+              ? { decision: "accept" as const }
+              : {}),
             toolInput,
             toolUseID: callbackOptions.toolUseID,
             managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,

@@ -1122,6 +1122,162 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
   );
 });
 
+describe("ClaudeAdapterV2 bot gateway tokens", () => {
+  it.effect("refuses a gateway call whose token lapsed, even one the asker approved", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-bot-gateway-",
+      });
+      let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+      const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CLAUDE_SETTINGS,
+        environment: {},
+        attachmentsDir,
+        fileSystem,
+        path: yield* Path.Path,
+        random: yield* SecureRandom.SecureRandom,
+        idAllocator,
+        queryRunner: {
+          allocateSessionId: Effect.succeed("native-thread-claude-bot-gateway"),
+          open: (input) =>
+            Effect.sync(() => {
+              openedOptions = input.options;
+              return {
+                messages: Stream.never,
+                offer: () => Effect.void,
+                setModel: () => Effect.void,
+                applyFlagSettings: () => Effect.void,
+                setPermissionMode: () => Effect.void,
+                renameSession: () => Effect.void,
+                backgroundTasks: () => Effect.succeed(false),
+                mcpServerStatus: Effect.succeed([]),
+                readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+                listPermissionRules: Effect.die("unexpected permission rules read"),
+                stopTask: () => Effect.void,
+                interrupt: Effect.void,
+                close: Effect.void,
+              };
+            }),
+          forkSession: () => Effect.die("unused"),
+          subagentLaunchToolUseId: () => Effect.succeed(null),
+          subagentModel: () => Effect.succeed(null),
+          assertComplete: Effect.void,
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: "/workspace",
+        bot: {
+          toolPolicy: { mcpServers: ["ops"], allow: ["mcp__ops__*"], deny: [] },
+          instructions: "",
+          gateway: "ops",
+        },
+      });
+      const threadId = ThreadId.make("thread-claude-bot-gateway");
+      const expired = yield* Ref.make(false);
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-claude-bot-gateway"),
+        threadId,
+        providerSessionId: "mcp-session-claude-bot-gateway",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer t3-token",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: "ops",
+              transport: {
+                type: "http",
+                url: "https://gateway.example.test/mcp",
+                headers: [{ name: "Authorization", value: "Bearer asker-token", sensitive: true }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "bot-gateway",
+        },
+        botGatewayTokenExpired: (server) =>
+          server === "ops" ? Ref.get(expired) : Effect.succeed(false),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-claude-bot-gateway"),
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId,
+          providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-bot-gateway"),
+          text: "File a ticket.",
+          attachments: [],
+          runtimePolicy,
+        }),
+      );
+      const canUseTool = openedOptions?.canUseTool;
+      assert.isFunction(canUseTool);
+      const callTool = (toolUseID: string) =>
+        Effect.promise(() =>
+          canUseTool!(
+            "mcp__ops__create_ticket",
+            { title: "Printer down" },
+            { signal: new AbortController().signal, toolUseID, requestId: `request-${toolUseID}` },
+          ),
+        );
+
+      // The asker's Yes arrives after the token lapsed: the call must not run with it.
+      const requestEvent = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "runtime_request.updated"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const decision = yield* callTool("tool-waited").pipe(Effect.forkScoped);
+      const request = (yield* Fiber.join(requestEvent)).findLast(
+        (event) => event.type === "runtime_request.updated",
+      );
+      assert.isDefined(request);
+      yield* Ref.set(expired, true);
+      yield* runtime.respondToRuntimeRequest({
+        requestId: request!.runtimeRequest.id,
+        decision: "accept",
+      });
+      const refused = yield* Fiber.join(decision);
+      assert.equal(refused?.behavior, "deny");
+      assert.include(refused?.behavior === "deny" ? refused.message : "", "Ask again");
+
+      // A later call in the same turn is refused before anyone is asked.
+      const later = yield* callTool("tool-later");
+      assert.equal(later?.behavior, "deny");
+      assert.include(later?.behavior === "deny" ? later.message : "", "did not run");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
+
 describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
   const startTurnWithLaunchArgs = Effect.fnUntraced(function* (
     launchArgs: string,

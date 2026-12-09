@@ -5232,6 +5232,8 @@ it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP
       assert.isTrue(yield* gateway.routes(threadId, "linear"));
       assert.isFalse(yield* gateway.routes(threadId, "ops"));
       assert.isUndefined(yield* gateway.signInTarget(threadId, modelSelection.instanceId, "ops"));
+      // The provider asks the bot's gateway, before each call, whether this turn's token still holds.
+      assert.isTrue(yield* captured!.botGatewayTokenExpired!("ops"));
     }).pipe(
       Effect.provide(
         layerTest({
@@ -5277,6 +5279,7 @@ it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP
               }),
               Layer.mock(BotGateway.BotGateway)({
                 turnServer: () => Effect.succeed(turnServer),
+                tokenExpired: (_threadId, server) => Effect.succeed(server === "ops"),
               }),
             ),
           ),
