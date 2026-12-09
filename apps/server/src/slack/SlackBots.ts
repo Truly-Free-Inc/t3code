@@ -93,7 +93,7 @@ export class SlackBots extends Context.Service<
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const configSecretName = (botId: BotId) =>
+export const slackSecretName = (botId: string) =>
   `slack-bot-${bytesToHex(sha256(encoder.encode(botId))).slice(0, 32)}`;
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -137,7 +137,7 @@ const make = Effect.gen(function* () {
 
   const readConfig = Effect.fn("SlackBots.readConfig")(function* (botId: BotId) {
     const stored = yield* secrets
-      .get(configSecretName(botId))
+      .get(slackSecretName(botId))
       .pipe(Effect.orElseSucceed(Option.none));
     if (Option.isNone(stored)) return undefined;
     return yield* decodeConfig(decoder.decode(stored.value)).pipe(
@@ -515,7 +515,7 @@ const make = Effect.gen(function* () {
   const configure = Effect.fn("SlackBots.configure")(
     function* (botId: BotId, config: SlackBotConfig) {
       const json = yield* encodeConfig(config);
-      yield* secrets.set(configSecretName(botId), encoder.encode(json));
+      yield* secrets.set(slackSecretName(botId), encoder.encode(json));
       yield* reconcileBot(botId);
     },
     (effect, botId) =>
@@ -529,7 +529,7 @@ const make = Effect.gen(function* () {
   const unconfigure = Effect.fn("SlackBots.unconfigure")(
     function* (botId: BotId) {
       yield* disconnect(botId);
-      yield* secrets.remove(configSecretName(botId));
+      yield* secrets.remove(slackSecretName(botId));
     },
     (effect, botId) =>
       effect.pipe(

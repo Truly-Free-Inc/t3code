@@ -81,6 +81,15 @@ With **Settings → Labs → Bots** on as well, Comms has a **Bots** tab:
 - **Approvals**, for Admins: a team bot waits for an Admin to **Approve** it. **Reject** disables a pending bot; **Enable** returns it to pending. Admins can also **Disable** and **Enable** any bot.
 - **Tool access** for each bot is set in TruSphere, under Admin Center → Integrations → MCP → Bots.
 
+### Slack and Gmail for team bots
+
+A team bot can also answer in Slack and run routines on mail to its own Google mailbox. Each needs setup outside T3 Code, then one command on the bot's host (the JSON goes on stdin, so tokens stay out of shell history and settings):
+
+- **Slack.** Create one Slack app per team bot. Turn on Socket Mode and make an app-level token with `connections:write`. Give the bot token `app_mentions:read`, `chat:write`, `im:history`, `channels:history`, `groups:history`, `users:read` and `users:read.email`. Subscribe to the `app_mention` and `message.im` events, plus `message.channels` for routines on channel messages, and turn on Interactivity. Install it, then run `t3 bot-connect slack <bot-id>` with `{"botToken":"xoxb-…","appToken":"xapp-…","linkBaseUrl":"https://<where people open T3 Code>"}`. Add `"people":{"U123":"name@company.com"}` for anyone whose Slack profile has no email.
+- **Gmail.** In Google Cloud, make a service account and a JSON key. In the Google Admin console, give its client ID domain-wide delegation for `https://www.googleapis.com/auth/gmail.readonly`. Then run `t3 bot-connect gmail <bot-id>` with `{"mailbox":"bot@company.com","clientEmail":"…@….iam.gserviceaccount.com","privateKey":"-----BEGIN PRIVATE KEY-----…"}`.
+
+`t3 bot-connect slack|gmail <bot-id> --clear` removes one. A running server picks changes up within two minutes.
+
 ## Where it works
 
 Comms, sharing and Team Relay settings are on web and desktop. The mobile app doesn't support Team Relay.
