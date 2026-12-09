@@ -1003,9 +1003,9 @@ it.effect("stores a routine's typed outputs: omitted keeps them, [] clears them"
         { type: "pr_comment" },
       ];
       const { task } = yield* service.upsert(yield* webhookTaskInput({ outputs }));
-      assert.deepEqual(task.outputs, outputs);
+      assert.deepEqual(task.outputs as unknown, outputs);
       const kept = yield* service.upsert(yield* webhookTaskInput({ title: "Renamed" }));
-      assert.deepEqual(kept.task.outputs, outputs);
+      assert.deepEqual(kept.task.outputs as unknown, outputs);
       const cleared = yield* service.upsert(yield* webhookTaskInput({ outputs: [] }));
       assert.isUndefined(cleared.task.outputs);
     }),

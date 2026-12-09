@@ -8,6 +8,7 @@ import {
   type ProjectId,
   ScheduledTask,
   ScheduledTaskOutput,
+  type RunId,
   ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
@@ -40,6 +41,11 @@ import {
 import { checkLoopGuard, RecentTriggers } from "../routineTriggers/loopGuard.ts";
 import { loopGuardSkip, recordTriggerSkip } from "../routineTriggers/triggerSkips.ts";
 import type { RoutineTriggerContext } from "../routineTriggers/triggerContext.ts";
+import {
+  makeOutputTargets,
+  performRoutineOutputs,
+  RoutineOutputTargets,
+} from "../routineTriggers/RoutineOutputs.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -557,6 +563,11 @@ export const layer = Layer.effect(
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    // Adapters register where outputs go; a server without them posts nothing.
+    const outputTargets = Option.getOrElse(
+      yield* Effect.serviceOption(RoutineOutputTargets),
+      makeOutputTargets,
+    );
     const serviceScope = yield* Effect.scope;
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
@@ -1036,6 +1047,41 @@ export const layer = Layer.effect(
     // pending_outcome columns again after a restart). A one-time task whose turn completed at
     // or after its runAt is spent, so it is removed; its thread stays. A paused task always
     // has a NULL next_run_at, so that alone proves nothing.
+    /** The host, not the model, posts a completed routine run's final answer to its outputs. */
+    const postRoutineOutputs = Effect.fn("ScheduledTaskService.postRoutineOutputs")(function* (
+      taskId: ScheduledTaskId,
+      threadId: ThreadId,
+      thread: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+      runId: RunId,
+      messageId: MessageId,
+    ) {
+      const [row] = yield* sql<{ outputs_json: string }>`
+        SELECT outputs_json FROM scheduled_task_outputs WHERE task_id = ${taskId}
+      `.pipe(NodeSqliteClient.readOnly);
+      if (row === undefined) return;
+      const outputs = Option.getOrElse(decodeOutputsJson(row.outputs_json), () => []);
+      if (outputs.every((output) => output.type === "none")) return;
+      const { messages } = yield* threadManagement.getProjectThreadRecords(thread, ["messages"], {
+        messageRunIds: [runId],
+        messageRoles: ["assistant"],
+      });
+      const answer = messages
+        .filter(
+          (message) =>
+            message.role === "assistant" && !message.streaming && message.text.trim() !== "",
+        )
+        .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
+        .at(-1);
+      if (answer === undefined) return;
+      yield* performRoutineOutputs(outputTargets, {
+        taskId,
+        messageId,
+        threadId,
+        answer: answer.text,
+        outputs,
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    });
+
     const recordRunOutcome = Effect.fn("ScheduledTaskService.recordRunOutcome")(function* (
       taskId: ScheduledTaskId,
       startedAtIso: string,
@@ -1072,6 +1118,11 @@ export const layer = Layer.effect(
           RETURNING task_id
         `;
       if (run.status === "completed") {
+        yield* postRoutineOutputs(taskId, threadId, thread, run.id, messageId).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not post a routine's outputs", { taskId, cause }),
+          ),
+        );
         const cleared = yield* clearHeldWarning();
         const removed = yield* sql`
           DELETE FROM scheduled_tasks

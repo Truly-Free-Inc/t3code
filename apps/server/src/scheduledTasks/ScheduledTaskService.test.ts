@@ -4,6 +4,7 @@ import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  BotId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskError,
@@ -34,6 +35,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as RoutineOutputs from "../routineTriggers/RoutineOutputs.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 
@@ -1101,6 +1103,86 @@ it.effect("checks a task's destination thread only when the destination changes"
         new Map(all).set(destination, threadShell(project, { archivedAt })),
       );
       assert.equal((yield* save(destination)).task.threadId, destination);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a completed routine run posts its final answer to the routine's outputs", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:test");
+    const sent = yield* Ref.make("");
+    const posted = yield* Deferred.make<{ readonly groupId: string; readonly text: string }>();
+    const run = { id: "run:3", status: "completed", rootNodeId: "node:root" };
+    const targets = RoutineOutputs.makeOutputTargets();
+    yield* targets.register({
+      teamRelayPost: (input) => Deferred.succeed(posted, input).pipe(Effect.asVoid),
+    });
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.succeed(RoutineOutputs.RoutineOutputTargets, targets),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getProjectThreadRecords: (_thread, _fields, filter) =>
+              Effect.map(Ref.get(sent), (userMessageId) =>
+                filter?.messageRoles?.includes("assistant")
+                  ? ({
+                      messages: [
+                        {
+                          id: "assistant:1",
+                          role: "assistant",
+                          text: "Shipped.",
+                          streaming: false,
+                          runId: "run:3",
+                          createdAt: DateTime.makeUnsafe("2026-12-09T00:00:00.000Z"),
+                        },
+                      ],
+                    } as never)
+                  : ({
+                      runs: [{ ...run, userMessageId }],
+                      messages: [{ id: userMessageId, runId: "run:3" }],
+                      turnItems: [],
+                    } as never),
+              ),
+            waitForThread: (input) =>
+              Effect.succeed({
+                threadId: input.threadId,
+                run: { ...run, id: input.runId, userMessageId: "" },
+                timedOut: false,
+              } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:report"),
+        title: "Daily report",
+        prompt: "Write the report",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: ThreadId.make("thread:report"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        outputs: [{ type: "team_relay_post", botId: BotId.make("bot-1"), groupId: "g1" }],
+      });
+      yield* service.runNow({ id: task.id });
+      const post = yield* Deferred.await(posted);
+      assert.deepEqual([post.groupId, post.text], ["g1", "Shipped."]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
