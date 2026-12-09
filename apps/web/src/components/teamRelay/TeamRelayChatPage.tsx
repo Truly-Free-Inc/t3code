@@ -10,6 +10,7 @@ import {
   type TeamRelayChatAction,
   type TeamRelayChatChannel,
   type TeamRelayChatHistory,
+  type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
   type TeamRelayThreadActivityEntry,
@@ -378,6 +379,7 @@ function ConversationPane({
   const [older, setOlder] = useState<ReadonlyArray<TeamRelayChatHistory>>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const { act, failure, busy, setFailure } = useChatAction(environmentId);
+  const navigate = useNavigate();
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [pending, setPending] = useState<ReadonlyArray<TeamRelayAttachment>>([]);
@@ -549,6 +551,22 @@ function ConversationPane({
                   void act({ _tag: "delete", groupId: conversation.groupId, eventId: id })
                 }
                 onDownload={(attachment) => void download(attachment)}
+                onAnswer={(approval, decision) =>
+                  void act({
+                    _tag: "threadAction",
+                    groupId: approval.groupId,
+                    action: "answer_approval",
+                    requestId: approval.requestId,
+                    decision,
+                  })
+                }
+                onOpenThread={(groupId) =>
+                  void navigate({
+                    to: "/team-relay",
+                    search: { c: teamRelayConversationKey({ _tag: "group", groupId }) },
+                  })
+                }
+                busy={busy}
               />
             )}
           />
@@ -695,6 +713,9 @@ function TimelineRow({
   onEdit,
   onDelete,
   onDownload,
+  onAnswer,
+  onOpenThread,
+  busy,
 }: {
   readonly item: TeamRelayTimelineItem;
   readonly overview: TeamRelayChatOverview;
@@ -703,14 +724,31 @@ function TimelineRow({
   readonly onEdit: (id: string, content: string) => void;
   readonly onDelete: (id: string) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
+  readonly onAnswer: (
+    approval: NonNullable<TeamRelayChatMessage["approval"]>,
+    decision: "accept" | "decline",
+  ) => void;
+  readonly onOpenThread: (groupId: string) => void;
+  readonly busy: boolean;
 }) {
   const gt = useGT();
   if (item.kind === "activity") return <ActivityRow entry={item.entry} />;
   const message = item.message;
+  const author = overview.people.find((person) => person.pubkey === message.author);
+  const botThread = message.botThread;
+  const canOpenThread =
+    botThread !== undefined && overview.channels.some((c) => c.groupId === botThread);
+  // The bot's host accepts only the asker's answer; everyone else sees the buttons disabled.
+  const asker = message.approval?.askers.includes(overview.me) === true;
   return (
     <div className="group flex flex-col gap-0.5 px-4 py-1.5">
       <div className="flex items-baseline gap-2 text-xs">
         <span className="font-medium">{displayName(message.author, overview.people)}</span>
+        {author?.bot ? (
+          <Badge variant="outline" size="sm">
+            <T context="noun, an AI bot">Bot</T>
+          </Badge>
+        ) : null}
         <time
           className="text-muted-foreground"
           dateTime={new Date(message.createdAt * 1000).toISOString()}
@@ -733,6 +771,28 @@ function TimelineRow({
         ) : null}
       </div>
       <p className="whitespace-pre-wrap break-words text-sm">{message.content}</p>
+      {message.approval !== undefined ? (
+        <div className="flex gap-1">
+          {(["accept", "decline"] as const).map((decision) => (
+            <Button
+              key={decision}
+              size="xs"
+              variant={decision === "accept" ? "default" : "outline"}
+              disabled={busy || !asker}
+              onClick={() => onAnswer(message.approval!, decision)}
+            >
+              {decision === "accept" ? gt`Yes` : gt`No`}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      {canOpenThread ? (
+        <div>
+          <Button size="xs" variant="link" onClick={() => onOpenThread(botThread)}>
+            <T>Open the bot's thread</T>
+          </Button>
+        </div>
+      ) : null}
       {message.attachments.length > 0 ? (
         <div className="flex flex-wrap gap-1">
           {message.attachments.map((attachment) => (

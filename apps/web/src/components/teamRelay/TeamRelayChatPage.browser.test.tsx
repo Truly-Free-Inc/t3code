@@ -218,6 +218,49 @@ describe("TeamRelayChatPage", () => {
     });
     expect(page.getByRole("button", { name: "Approve" }).elements()).toHaveLength(0);
   });
+
+  it("badges a bot, and lets only the asker answer its Yes/No in the bot's thread", async () => {
+    const HELPER = "c".repeat(64);
+    const question = (askers: ReadonlyArray<string>) => ({
+      id: "m2",
+      author: HELPER,
+      createdAt: 1_765_000_000,
+      content: "Me, may I go ahead?",
+      edited: false,
+      attachments: [],
+      approval: { groupId: "t3-bot", requestId: "request-1", askers },
+    });
+    const people = [
+      { pubkey: ME, displayName: "Me" },
+      { pubkey: BOB, displayName: "Bob" },
+      { pubkey: HELPER, displayName: "Helper", bot: true as const },
+    ];
+    setup({
+      overview: overview({ people }),
+      history: { messages: [question([BOB])], activity: [], hasMore: false },
+    });
+    {
+      await using _ = await renderAt("g:general");
+      await expect.element(page.getByText("Bot", { exact: true })).toBeVisible();
+      await expect.element(page.getByRole("button", { name: "Yes" })).toBeDisabled();
+    }
+    setup({
+      overview: overview({ people }),
+      history: { messages: [question([ME])], activity: [], hasMore: false },
+    });
+    await using _ = await renderAt("g:general");
+    await userEvent.click(page.getByRole("button", { name: "Yes" }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        _tag: "threadAction",
+        groupId: "t3-bot",
+        action: "answer_approval",
+        requestId: "request-1",
+        decision: "accept",
+      },
+    });
+  });
 });
 
 describe("TeamRelayShareDialog", () => {

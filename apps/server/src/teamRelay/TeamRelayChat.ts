@@ -39,6 +39,7 @@ import {
   giftWrapDm,
   KIND,
   ProfileContent,
+  profileIsBot,
   profileName,
   signEvent,
   tagValue,
@@ -119,14 +120,31 @@ const attachmentsOf = (event: Pick<NostrEvent, "tags">): Array<TeamRelayAttachme
     ];
   });
 
-const messageOf = (event: NostrEvent): TeamRelayChatMessage => ({
-  id: event.id,
-  author: event.pubkey,
-  createdAt: event.created_at,
-  content: event.content,
-  edited: false,
-  attachments: attachmentsOf(event),
-});
+const GROUP_ID = /^[a-z0-9_-]{1,64}$/;
+const PUBKEY = /^[0-9a-f]{64}$/;
+
+const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
+  const botThread = tagValue(event, "t3_thread");
+  const approval = event.tags.find((tag) => tag[0] === "approval");
+  return {
+    id: event.id,
+    author: event.pubkey,
+    createdAt: event.created_at,
+    content: event.content,
+    edited: false,
+    attachments: attachmentsOf(event),
+    ...(botThread !== undefined && GROUP_ID.test(botThread) ? { botThread } : {}),
+    ...(approval?.[1] !== undefined && approval[2] !== undefined && GROUP_ID.test(approval[1])
+      ? {
+          approval: {
+            groupId: approval[1],
+            requestId: approval[2],
+            askers: tagValues(event, "p").filter((p) => PUBKEY.test(p)),
+          },
+        }
+      : {}),
+  };
+};
 
 const activityOf = (event: NostrEvent): TeamRelayThreadActivityEntry | null => {
   const activity = decodeActivity(event.content);
@@ -397,9 +415,12 @@ const make = Effect.gen(function* () {
       peers.set(peer, Math.max(peers.get(peer) ?? 0, message.createdAt));
     }
     const people = new Map<string, string>();
+    const bots = new Set<string>();
     for (const profile of [...profiles].sort((a, b) => a.created_at - b.created_at)) {
       const name = profileName(profile.content);
       if (name) people.set(profile.pubkey, name);
+      if (profileIsBot(profile.content)) bots.add(profile.pubkey);
+      else bots.delete(profile.pubkey);
     }
     return {
       me: s.me,
@@ -410,7 +431,12 @@ const make = Effect.gen(function* () {
         .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       people: [...people].map(([pubkey, displayName]) => {
         const main = sameAs.get(pubkey);
-        return main ? { pubkey, displayName, sameAs: main } : { pubkey, displayName };
+        return {
+          pubkey,
+          displayName,
+          ...(main ? { sameAs: main } : {}),
+          ...(bots.has(pubkey) ? { bot: true as const } : {}),
+        };
       }),
     } satisfies TeamRelayChatOverview;
   }).pipe(Effect.withSpan("TeamRelayChat.overview"));

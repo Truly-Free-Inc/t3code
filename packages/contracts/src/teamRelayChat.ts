@@ -44,6 +44,15 @@ export const TeamRelayChatMessage = Schema.Struct({
   content: Schema.String,
   edited: Schema.Boolean,
   attachments: Schema.Array(TeamRelayAttachment),
+  /** A bot's reply: the bot thread (a shared T3 thread) that answered it. */
+  botThread: Schema.optionalKey(GroupId),
+  /**
+   * A bot asking Yes/No: answering sends `answer_approval` to `groupId`, the bot thread. Only
+   * the asker's keys (`askers`) can answer; the bot's host checks that itself.
+   */
+  approval: Schema.optionalKey(
+    Schema.Struct({ groupId: GroupId, requestId: Schema.String, askers: Schema.Array(Pubkey) }),
+  ),
 });
 export type TeamRelayChatMessage = typeof TeamRelayChatMessage.Type;
 
@@ -83,6 +92,8 @@ export const TeamRelayChatPerson = Schema.Struct({
   displayName: Schema.String,
   /** Another of this person's keys, the one `members` and `me` use; absent for that key itself. */
   sameAs: Schema.optionalKey(Pubkey),
+  /** The key is a bot's (its profile says `"bot": true`). */
+  bot: Schema.optionalKey(Schema.Literal(true)),
 });
 export type TeamRelayChatPerson = typeof TeamRelayChatPerson.Type;
 

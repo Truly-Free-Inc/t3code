@@ -1372,9 +1372,24 @@ describe("TeamRelayBots", () => {
   it.effect("asks Yes/No in the conversation; only the turn's asker's answer counts", () =>
     withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
       Effect.gen(function* () {
-        const { botThread, question } = yield* askedApproval(fake, waker, bots);
+        const { helper, botThread, question } = yield* askedApproval(fake, waker, bots);
         expect(question.tags).toContainEqual(["approval", botThread, "request-1"]);
         expect(question.tags).toContainEqual(["p", BOB]);
+        // Clients see who's a bot, and the question with the keys that may answer it.
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        expect((yield* chat.overview).people).toContainEqual({
+          pubkey: helper,
+          displayName: "Helper",
+          bot: true,
+        });
+        const history = yield* chat.history({
+          conversation: { _tag: "group", groupId: "launch" },
+        });
+        expect(history.messages.find((m) => m.id === question.id)?.approval).toEqual({
+          groupId: botThread,
+          requestId: "request-1",
+          askers: [BOB],
+        });
         // Alice owns the bot thread (full), but Bob asked this turn.
         expect(yield* answer(fake, ALICE_KEY, botThread)).toMatchObject({ outcome: "refused" });
         expect(waker.answers).toEqual([]);
