@@ -88,6 +88,7 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  hideModelPicker?: boolean;
 }) {
   const {
     environmentId,
@@ -133,6 +134,7 @@ export function ComposerControlsBar(props: {
     onModelPickerOpenChange,
     modelPickerIconClassName,
     getModelDisabledReason,
+    hideModelPicker = false,
   } = props;
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
@@ -251,7 +253,7 @@ export function ComposerControlsBar(props: {
       {...(onAddProvider ? { onAddProvider } : {})}
     />
   );
-  return showProviderUnavailable ? (
+  return showProviderUnavailable && !hideModelPicker ? (
     <ComposerControl
       type="button"
       disabled={!providerSetupInstanceId}
@@ -268,7 +270,7 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {composerModelPicker}
+      {hideModelPicker ? null : composerModelPicker}
 
       <>
         {restingBlockDefs.map((def, index) => {

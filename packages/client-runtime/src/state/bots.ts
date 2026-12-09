@@ -148,10 +148,11 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: refreshSkills,
     }),
-    /** Starts or continues a bot conversation as a thread; a bot message does not change the list. */
+    /** Starts or continues a bot conversation as a thread and refreshes latestThreadId on the list. */
     message: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:message",
       tag: WS_METHODS.botsMessage,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
     }),
     /** The dry run of a routine import from another platform's export: changes nothing. */
     planRoutineImport: createEnvironmentRpcCommand(runtime, {

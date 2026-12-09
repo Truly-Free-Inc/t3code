@@ -153,6 +153,7 @@ interface BotRow {
   readonly created_at: string;
   readonly updated_at: string;
   readonly gateway_json: string | null;
+  readonly latest_thread_id: string | null;
 }
 
 const decodeBot = Schema.decodeUnknownEffect(Bot);
@@ -268,15 +269,22 @@ const make = Effect.gen(function* () {
           }),
       wake: yield* decodeJson(row.wake_json),
       enabled: row.enabled === 1,
+      ...(row.latest_thread_id === null ? {} : { latestThreadId: row.latest_thread_id }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
   });
 
   const findBot = Effect.fnUntraced(function* (id: BotId) {
-    const rows = yield* sql<BotRow>`SELECT * FROM bot WHERE bot_id = ${id}`.pipe(
-      NodeSqliteClient.readOnly,
-    );
+    const rows = yield* sql<BotRow>`
+      SELECT bot.*, (
+        SELECT thread_id FROM bot_conversation
+        WHERE bot_conversation.bot_id = bot.bot_id AND bot_conversation.channel = ${BOT_T3_CHANNEL}
+        ORDER BY created_at DESC, rowid DESC LIMIT 1
+      ) AS latest_thread_id
+      FROM bot
+      WHERE bot.bot_id = ${id}
+    `.pipe(NodeSqliteClient.readOnly);
     return rows[0] === undefined ? undefined : yield* decodeRow(rows[0]);
   });
 
@@ -336,7 +344,15 @@ const make = Effect.gen(function* () {
 
   const list: BotService["Service"]["list"] = Effect.fn("BotService.list")(function* () {
     yield* requireEnabledInSettings;
-    const rows = yield* sql<BotRow>`SELECT * FROM bot ORDER BY name, bot_id`.pipe(
+    const rows = yield* sql<BotRow>`
+      SELECT bot.*, (
+        SELECT thread_id FROM bot_conversation
+        WHERE bot_conversation.bot_id = bot.bot_id AND bot_conversation.channel = ${BOT_T3_CHANNEL}
+        ORDER BY created_at DESC, rowid DESC LIMIT 1
+      ) AS latest_thread_id
+      FROM bot
+      ORDER BY name, bot_id
+    `.pipe(
       NodeSqliteClient.readOnly,
       Effect.flatMap(Effect.forEach(decodeRow)),
       Effect.mapError(failed("Could not read bots.")),

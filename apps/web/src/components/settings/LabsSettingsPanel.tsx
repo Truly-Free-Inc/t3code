@@ -338,7 +338,14 @@ function BotsRow() {
         settings.botsEnabled && commsManagesBots ? (
           <T>
             Named bots that answer messages as threads on this server and ask before any write. They
-            run only on Claude models. Manage them in <Link to="/comms/bots">Comms → Bots</Link>.
+            run only on Claude models. Open <Link to="/bots">Bots</Link> or manage team approvals in{" "}
+            <Link to="/comms/bots">Comms → Bots</Link>.
+          </T>
+        ) : settings.botsEnabled ? (
+          <T>
+            Named bots that answer messages as threads on this server and ask before any write. They
+            run only on Claude models. Open the <Link to="/bots">Bots</Link> workspace from the
+            sidebar switcher.
           </T>
         ) : (
           gt`Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.`

@@ -121,6 +121,8 @@ export const Bot = Schema.Struct({
   gateway: Schema.optionalKey(BotGateway),
   wake: BotWake,
   enabled: Schema.Boolean,
+  /** Most recent T3 Code conversation thread with this bot, if one exists. */
+  latestThreadId: Schema.optionalKey(ThreadId),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });

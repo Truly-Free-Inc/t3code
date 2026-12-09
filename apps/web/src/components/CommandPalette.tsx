@@ -295,6 +295,7 @@ import {
   useTeamRelayChatEnvironmentId,
 } from "./teamRelay/teamRelayAvailability";
 import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
+import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
 import { useCommsTabs } from "./comms/useCommsTabs";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
@@ -586,6 +587,7 @@ function OpenCommandPaletteDialog(props: {
     canShareOnTeamRelayAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
   const commsTabs = useCommsTabs(useTeamRelayChatEnvironmentId()).tabs;
+  const botsEnabledEnvironmentIds = useBotsEnabledEnvironmentIds();
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
       ? null
@@ -2021,6 +2023,28 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "teamRelay.open",
       run: async () => {
         await navigate({ to: "/comms/chat" });
+      },
+    });
+  }
+  if (botsEnabledEnvironmentIds.length > 0) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-bots",
+      searchTerms: ["bots", "bot", "routines", "skills", "agents"],
+      title: gt`Open Bots`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/bots" });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:new-bot",
+      searchTerms: ["new bot", "create bot", "bot"],
+      title: gt`New bot`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/bots/new" });
       },
     });
   }

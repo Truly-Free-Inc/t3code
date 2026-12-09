@@ -59,6 +59,10 @@ export function BotSkillsPanel({
   });
   const [failure, setFailure] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [inspecting, setInspecting] = useState<{
+    readonly name: BotSkillSummary["name"];
+    readonly version: number;
+  } | null>(null);
 
   const report = (result: { readonly _tag: string }) => {
     if (result._tag === "Success") return;
@@ -144,41 +148,68 @@ export function BotSkillsPanel({
               ) : null}
             </div>
             <ul className="space-y-1">
-              {skill.versions.map((version) => (
-                <li key={version.version} className="flex items-center gap-2 text-xs">
-                  <span className="font-mono">{gt`v${{ version: version.version }}`}</span>
-                  <span className="text-muted-foreground">
-                    {version.proposedBy === "bot" ? gt`proposed by the bot` : gt`written by you`}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{version.description}</span>
-                  {version.status === "pending" ? (
-                    <>
-                      <Badge variant="warning">
-                        <T>Waiting for you</T>
-                      </Badge>
+              {skill.versions.map((version) => {
+                const isInspecting =
+                  inspecting?.name === skill.name && inspecting.version === version.version;
+                return (
+                  <li key={version.version} className="space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono">{gt`v${{ version: version.version }}`}</span>
+                      <span className="text-muted-foreground">
+                        {version.proposedBy === "bot"
+                          ? gt`proposed by the bot`
+                          : gt`written by you`}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{version.description}</span>
                       <Button
                         size="xs"
-                        disabled={!canOperate}
-                        onClick={() => void decide(accept, skill, version)}
+                        variant="ghost"
+                        onClick={() =>
+                          setInspecting(
+                            isInspecting ? null : { name: skill.name, version: version.version },
+                          )
+                        }
                       >
-                        <T>Accept</T>
+                        {isInspecting ? <T>Hide</T> : <T>Inspect</T>}
                       </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={!canOperate}
-                        onClick={() => void decide(discard, skill, version)}
-                      >
-                        <T>Discard</T>
-                      </Button>
-                    </>
-                  ) : version.status === "discarded" ? (
-                    <Badge variant="outline">
-                      <T>Discarded</T>
-                    </Badge>
-                  ) : null}
-                </li>
-              ))}
+                      {version.status === "pending" ? (
+                        <>
+                          <Badge variant="warning">
+                            <T>Waiting for you</T>
+                          </Badge>
+                          <Button
+                            size="xs"
+                            disabled={!canOperate}
+                            onClick={() => void decide(accept, skill, version)}
+                          >
+                            <T>Accept</T>
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={!canOperate}
+                            onClick={() => void decide(discard, skill, version)}
+                          >
+                            <T>Discard</T>
+                          </Button>
+                        </>
+                      ) : version.status === "discarded" ? (
+                        <Badge variant="outline">
+                          <T>Discarded</T>
+                        </Badge>
+                      ) : null}
+                    </div>
+                    {isInspecting ? (
+                      <SkillVersionPreview
+                        environmentId={environmentId}
+                        botId={botId}
+                        name={skill.name}
+                        version={version.version}
+                      />
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}
@@ -198,6 +229,53 @@ export function BotSkillsPanel({
         initial={behaviours}
         canOperate={canOperate}
       />
+    </div>
+  );
+}
+
+function SkillVersionPreview({
+  environmentId,
+  botId,
+  name,
+  version,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: BotId;
+  readonly name: BotSkillSummary["name"];
+  readonly version: number;
+}) {
+  const gt = useGT();
+  const detail = useEnvironmentQuery(
+    botsEnvironment.skillVersion({ environmentId, input: { botId, name, version } }),
+  );
+  if (detail.data === null) {
+    return (
+      <p className="rounded bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground">
+        {detail.isPending ? <T>Loading skill…</T> : (detail.error ?? gt`The request failed.`)}
+      </p>
+    );
+  }
+  const { skill } = detail.data;
+  return (
+    <div className="space-y-2 rounded-md border border-border/60 bg-muted/30 p-2.5">
+      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground">
+        {skill.body}
+      </pre>
+      {skill.files.length > 0 ? (
+        <div className="space-y-1.5 border-t border-border/50 pt-2">
+          <p className="font-medium text-2xs text-muted-foreground">
+            <T>Attached files</T>
+          </p>
+          {skill.files.map((file) => (
+            <details key={file.path} className="rounded border border-border/50 bg-background/60">
+              <summary className="cursor-pointer px-2 py-1 font-mono text-2xs">{file.path}</summary>
+              <pre className="max-h-48 overflow-auto border-t border-border/40 px-2 py-1.5 whitespace-pre-wrap break-words font-mono text-2xs">
+                {file.content}
+              </pre>
+            </details>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

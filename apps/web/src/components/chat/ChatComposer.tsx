@@ -582,6 +582,8 @@ export interface ChatComposerProps {
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
+  /** Hides the model picker when the model is fixed externally (e.g. bot threads). */
+  hideModelPicker?: boolean;
 }
 
 const LazyComposerAddProviderDialog = lazy(() =>
@@ -2968,6 +2970,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
+        {...(props.hideModelPicker ? { hideModelPicker: true } : {})}
       />
     </RuntimeModeLimitsTargetContext>
   );

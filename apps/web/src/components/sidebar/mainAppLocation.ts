@@ -4,6 +4,11 @@ import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
+/** Dedicated Bots workspace routes share the main sidebar in Bots mode. */
+export function isBotsPage(pathname: string) {
+  return pathname === "/bots" || pathname.startsWith("/bots/");
+}
+
 /** Settings and Usage open as modals over the last main-app view. */
 export function isAppModalPage(pathname: string) {
   return pathname === "/settings" || pathname.startsWith("/settings/") || pathname === "/usage";
@@ -27,6 +32,8 @@ export function isSidebarUtilityPage(pathname: string) {
 const SHELL_LESS_PATHS = new Set(["/pair", "/connect", "/connect-agent", GUEST_PAGE_PATH]);
 
 let mainAppHref: string | null = null;
+let lastCodeHref: string | null = null;
+let lastBotsHref: string | null = null;
 let appModalReturnHref: string | null = null;
 let appModalReturnHistoryIndex: number | null = null;
 let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
@@ -74,7 +81,14 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     appModalReturnThreadTarget = resolveThreadRouteTarget(
       router.state.matches.at(-1)?.params ?? {},
     );
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    if (!isSidebarUtilityPage(pathname)) {
+      mainAppHref = href;
+      if (isBotsPage(pathname)) {
+        lastBotsHref = href;
+      } else {
+        lastCodeHref = href;
+      }
+    }
   };
   record();
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
@@ -96,9 +110,26 @@ export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
 }
 
+/** Whether the current Settings or Usage modal opened over the Bots workspace. */
+export function isAppModalOverBots() {
+  if (!appModalReturnHref) return false;
+  const pathname = appModalReturnHref.split(/[?#]/, 1)[0] ?? "";
+  return isBotsPage(pathname);
+}
+
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
   return () => navigate({ href: mainAppHref ?? "/" });
+}
+
+export function useNavigateToCodeMode() {
+  const navigate = useNavigate();
+  return () => navigate({ href: lastCodeHref ?? "/" });
+}
+
+export function useNavigateToBotsMode() {
+  const navigate = useNavigate();
+  return () => navigate({ href: lastBotsHref ?? "/bots" });
 }
 
 /** Leaves Settings or Usage for the page that opened it. */

@@ -499,6 +499,8 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      /** Hides the composer model picker when the model is owned externally (e.g. a bot). */
+      hideModelPicker?: boolean;
       routeKind: "server";
       draftId?: never;
     }
@@ -4281,6 +4283,9 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                {...(props.routeKind === "server" && props.hideModelPicker
+                                  ? { hideModelPicker: true }
+                                  : {})}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
