@@ -4,6 +4,7 @@ import {
   BotGatewaySettings,
   BotId,
   BotToolPolicy,
+  CommandId,
   MessageId,
   RuntimeRequestId,
   ThreadId,
@@ -71,13 +72,27 @@ export class BotThreads extends Context.Service<
       threadId: ThreadId,
       messageId: MessageId,
     ) => Effect.Effect<BotAsker, BotThreadsReadError>;
-    /** Lets the next answer to this request through; the caller has verified the asker. */
-    readonly grantAnswer: (threadId: ThreadId, requestId: RuntimeRequestId) => Effect.Effect<void>;
+    /**
+     * Lets this one command's answer to the request through; the caller has verified the asker.
+     * Scoped to the command so a grant left by a failed dispatch lets no other answer through.
+     */
+    readonly grantAnswer: (
+      threadId: ThreadId,
+      requestId: RuntimeRequestId,
+      commandId: CommandId,
+    ) => Effect.Effect<void>;
     /** An answer from T3 Code's own UI counts only when the turn was asked there. */
     readonly grantT3Answer: (
       threadId: ThreadId,
       requestId: RuntimeRequestId,
+      commandId: CommandId,
     ) => Effect.Effect<void, BotAnswerRefusedError | BotThreadsReadError>;
+    /** Drops a grant its command no longer needs, taken or not. */
+    readonly revokeAnswer: (
+      threadId: ThreadId,
+      requestId: RuntimeRequestId,
+      commandId: CommandId,
+    ) => Effect.Effect<void>;
     /**
      * Takes the grant for an answer to a bot thread's request; other threads pass. True when the
      * thread is a bot's, so the caller can narrow the answer.
@@ -85,6 +100,7 @@ export class BotThreads extends Context.Service<
     readonly authorizeAnswer: (
       threadId: ThreadId,
       requestId: RuntimeRequestId,
+      commandId: CommandId,
     ) => Effect.Effect<boolean, BotAnswerRefusedError | BotThreadsReadError>;
   }
 >()("t3/bots/BotThreads") {}
@@ -108,7 +124,8 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const grants = yield* Ref.make(new Set<string>());
-  const grantKey = (threadId: ThreadId, requestId: RuntimeRequestId) => `${threadId}\n${requestId}`;
+  const grantKey = (threadId: ThreadId, requestId: RuntimeRequestId, commandId: CommandId) =>
+    `${threadId}\n${requestId}\n${commandId}`;
 
   const forThread: BotThreads["Service"]["forThread"] = Effect.fn("BotThreads.forThread")(
     function* (threadId) {
@@ -167,25 +184,34 @@ const make = Effect.gen(function* () {
       effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
   );
 
-  const grantAnswer: BotThreads["Service"]["grantAnswer"] = (threadId, requestId) =>
-    Ref.update(grants, (current) => new Set(current).add(grantKey(threadId, requestId)));
+  const grantAnswer: BotThreads["Service"]["grantAnswer"] = (threadId, requestId, commandId) =>
+    Ref.update(grants, (current) => new Set(current).add(grantKey(threadId, requestId, commandId)));
+
+  const revokeAnswer: BotThreads["Service"]["revokeAnswer"] = (threadId, requestId, commandId) =>
+    Ref.update(grants, (current) => {
+      const key = grantKey(threadId, requestId, commandId);
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
 
   const grantT3Answer: BotThreads["Service"]["grantT3Answer"] = Effect.fn(
     "BotThreads.grantT3Answer",
-  )(function* (threadId, requestId) {
+  )(function* (threadId, requestId, commandId) {
     if ((yield* forThread(threadId)) === undefined) return;
     const asker = yield* askerForRequest(threadId, requestId);
     if (asker.channel !== BOT_T3_CHANNEL) {
       return yield* new BotAnswerRefusedError({ threadId, requestId });
     }
-    yield* grantAnswer(threadId, requestId);
+    yield* grantAnswer(threadId, requestId, commandId);
   });
 
   const authorizeAnswer: BotThreads["Service"]["authorizeAnswer"] = Effect.fn(
     "BotThreads.authorizeAnswer",
-  )(function* (threadId, requestId) {
+  )(function* (threadId, requestId, commandId) {
     if ((yield* forThread(threadId)) === undefined) return false;
-    const key = grantKey(threadId, requestId);
+    const key = grantKey(threadId, requestId, commandId);
     const granted = yield* Ref.modify(grants, (current) => {
       if (!current.has(key)) return [false, current];
       const next = new Set(current);
@@ -202,6 +228,7 @@ const make = Effect.gen(function* () {
     askerForMessage,
     grantAnswer,
     grantT3Answer,
+    revokeAnswer,
     authorizeAnswer,
   });
 });

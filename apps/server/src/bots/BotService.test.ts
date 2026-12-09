@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   type BotUpsertInput,
+  CommandId,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ServerCommand,
   NodeId,
@@ -459,9 +460,13 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             })
             .pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(stranger));
-          const fromT3 = yield* threads.grantT3Answer(threadId, requestId).pipe(Effect.exit);
+          const fromT3 = yield* threads
+            .grantT3Answer(threadId, requestId, CommandId.make("t3-answer"))
+            .pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(fromT3));
-          const ungranted = yield* threads.authorizeAnswer(threadId, requestId).pipe(Effect.exit);
+          const ungranted = yield* threads
+            .authorizeAnswer(threadId, requestId, CommandId.make("t3-answer"))
+            .pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(ungranted));
 
           yield* bots.answerApproval({
@@ -474,9 +479,16 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             (command) => command.type === "runtime-request.respond",
           );
           assert.lengthOf(responds, 1);
-          // The grant is the asker's, and is taken once.
-          yield* threads.authorizeAnswer(threadId, requestId);
-          const again = yield* threads.authorizeAnswer(threadId, requestId).pipe(Effect.exit);
+          // The grant is the asker's command's, and is taken once.
+          const answerCommand = CommandId.make(`bot-answer:${threadId}:${requestId}`);
+          const otherCommand = yield* threads
+            .authorizeAnswer(threadId, requestId, CommandId.make("mcp-answer"))
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(otherCommand));
+          yield* threads.authorizeAnswer(threadId, requestId, answerCommand);
+          const again = yield* threads
+            .authorizeAnswer(threadId, requestId, answerCommand)
+            .pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(again));
         }),
       );

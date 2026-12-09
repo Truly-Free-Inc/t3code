@@ -140,23 +140,29 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       : incoming.type === "queued-run.edit" && !sender.managesProviders
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
         : incoming;
+  if (command.type !== "runtime-request.respond") return yield* dispatchAccepted(command);
+  // Answers from T3 Code's own UI count for a bot turn only when it was asked here.
+  const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+  if (Option.isNone(bots)) return yield* dispatchAccepted(command);
+  yield* bots.value.grantT3Answer(command.threadId, command.requestId, command.commandId).pipe(
+    Effect.mapError(
+      (refusal) =>
+        new Orchestrator.OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: refusal.message,
+        }),
+    ),
+  );
+  return yield* dispatchAccepted(command).pipe(
+    Effect.ensuring(
+      bots.value.revokeAnswer(command.threadId, command.requestId, command.commandId),
+    ),
+  );
+});
+
+const dispatchAccepted = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  if (command.type === "runtime-request.respond") {
-    // Answers from T3 Code's own UI count for a bot turn only when it was asked here.
-    const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
-    if (Option.isSome(bots)) {
-      yield* bots.value.grantT3Answer(command.threadId, command.requestId).pipe(
-        Effect.mapError(
-          (refusal) =>
-            new Orchestrator.OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: refusal.message,
-            }),
-        ),
-      );
-    }
-  }
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;

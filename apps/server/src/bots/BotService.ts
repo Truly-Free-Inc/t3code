@@ -611,7 +611,7 @@ const make = Effect.gen(function* () {
     readonly decision: ProviderApprovalDecision;
     readonly commandId: CommandId;
   }) {
-    yield* botThreads.grantAnswer(input.threadId, input.requestId);
+    yield* botThreads.grantAnswer(input.threadId, input.requestId, input.commandId);
     yield* engine.dispatch({
       type: "runtime-request.respond",
       commandId: input.commandId,

@@ -17586,16 +17586,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "runtime-request.respond":
         // A bot's approval counts only from its turn's asker; internal cancels skip this.
         const botAnswer = Option.isSome(botThreads)
-          ? yield* botThreads.value.authorizeAnswer(command.threadId, command.requestId).pipe(
-              Effect.mapError(
-                (refusal) =>
-                  new OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause: refusal.message,
-                  }),
-              ),
-            )
+          ? yield* botThreads.value
+              .authorizeAnswer(command.threadId, command.requestId, command.commandId)
+              .pipe(
+                Effect.mapError(
+                  (refusal) =>
+                    new OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      cause: refusal.message,
+                    }),
+                ),
+              )
           : false;
         // One asker's "always" must not let later writes, or later askers' turns, skip the hold.
         yield* dispatchRuntimeRequestRespond(

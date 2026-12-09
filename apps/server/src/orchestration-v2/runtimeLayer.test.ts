@@ -13344,7 +13344,11 @@ it.effect("the runtime fences a bot thread's answers with the server's shared gr
 
     const refused = yield* respond("respond:bot-wiring:ungranted").pipe(Effect.result);
     assert.isTrue(Result.isFailure(refused));
-    yield* botThreads.grantAnswer(threadId, requestId);
+    yield* botThreads.grantAnswer(
+      threadId,
+      requestId,
+      CommandId.make("respond:bot-wiring:granted"),
+    );
     yield* respond("respond:bot-wiring:granted");
     const answered = yield* projections.getRuntimeRequest(threadId, requestId);
     assert.equal(answered?.status, "resolved");
