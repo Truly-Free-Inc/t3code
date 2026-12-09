@@ -49,6 +49,10 @@ and permission claims match what the protocol can enforce.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
   declined.
 - **Hide plan mode unless it produces proposed-plan cards.**
+- **Bot tool fences are native or absent.** Declare `toolPolicy: native` only when the adapter keeps
+  tools outside a bot's policy from the model and refuses any it still calls, and asks for every
+  write even where the user's own provider settings would allow it. Bots refuse to run elsewhere;
+  never approximate the fence by declining approvals in T3.
 - **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
   `startupPhase` on its provider session, and only when the protocol says so: a notification or an
   awaited request with one meaning, never a timer. Clear it the moment the provider can be doing
