@@ -722,9 +722,10 @@ const make = Effect.gen(function* () {
         });
         return;
       }
-      if (event.type === "message.updated") {
-        const message = event.payload;
-        if (message.role !== "assistant" || message.streaming || message.text.trim() === "") return;
+      // A bot answers once per finished turn; its working messages stay in the bot thread.
+      if (event.type === "run.updated") {
+        const finished = event.payload;
+        if (finished.status !== "completed") return;
         const rows = yield* sql<{
           readonly bot_id: string;
           readonly channel: string;
@@ -737,13 +738,22 @@ const make = Effect.gen(function* () {
         if (conversation === undefined) return;
         const channel = channels.get(conversation.channel);
         if (channel === undefined || conversation.channel === BOT_T3_CHANNEL) return;
+        const { messages } = yield* projections.getThreadRecords(event.threadId, ["messages"], {
+          messageRunIds: [finished.id],
+          messageRoles: ["assistant"],
+        });
+        const answer = messages
+          .filter((message) => !message.streaming && message.text.trim() !== "")
+          .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
+          .at(-1);
+        if (answer === undefined) return;
         const botId = BotId.make(conversation.bot_id);
         // The audit row is the once-only marker: a replayed or repeated update posts nothing.
         const at = yield* nowIso;
         const inserted = yield* sql<{ readonly audit_id: number }>`
           INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
           VALUES (${at}, ${botId}, NULL, ${conversation.channel}, 'reply',
-            ${`thread:${event.threadId}`}, 'posted', ${message.id})
+            ${`thread:${event.threadId}`}, 'posted', ${finished.id})
           RETURNING audit_id
         `;
         if (inserted.length === 0) return;
@@ -752,14 +762,14 @@ const make = Effect.gen(function* () {
             botId,
             conversationKey: conversation.conversation_key,
             threadId: event.threadId,
-            text: message.text,
+            text: answer.text,
           })
           .pipe(
             Effect.catch((cause) =>
               Effect.logWarning("posting a bot's reply to its channel failed", { cause }).pipe(
                 Effect.andThen(
                   sql`UPDATE bot_audit SET outcome = 'failed'
-                    WHERE bot_id = ${botId} AND kind = 'reply' AND ref = ${message.id}`,
+                    WHERE bot_id = ${botId} AND kind = 'reply' AND ref = ${finished.id}`,
                 ),
               ),
             ),

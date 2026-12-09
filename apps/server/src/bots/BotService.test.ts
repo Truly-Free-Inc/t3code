@@ -67,6 +67,8 @@ interface World {
   readonly launchRace: Ref.Ref<boolean>;
   /** What the test channel ("team-relay") was told: replies and bot changes. */
   readonly told: Ref.Ref<Array<string>>;
+  /** The thread's projected messages, as the run's final answer is read from them. */
+  readonly messages: Ref.Ref<Array<Record<string, unknown>>>;
 }
 
 const makeWorld = Effect.gen(function* () {
@@ -79,6 +81,7 @@ const makeWorld = Effect.gen(function* () {
     runMessage: yield* Ref.make<string | undefined>(undefined),
     launchRace: yield* Ref.make(false),
     told: yield* Ref.make<Array<string>>([]),
+    messages: yield* Ref.make<Array<Record<string, unknown>>>([]),
   } satisfies World;
 });
 
@@ -90,7 +93,11 @@ const projectionLayer = (world: World) =>
         return (yield* Ref.get(world.threads)).has(threadId) ? ({ id: threadId } as never) : null;
       }),
     getMessagesById: () => Effect.succeed(new Map()),
-    getThreadRecords: ((threadId: ThreadId, fields: ReadonlyArray<string>) =>
+    getThreadRecords: ((
+      threadId: ThreadId,
+      fields: ReadonlyArray<string>,
+      filter?: ProjectionStore.ProjectionRecordFilter,
+    ) =>
       Effect.gen(function* () {
         const active = (yield* Ref.get(world.activeRuns)).has(threadId);
         const messageId = yield* Ref.get(world.runMessage);
@@ -106,6 +113,16 @@ const projectionLayer = (world: World) =>
               ]
             : [],
           runtimeRequests: requests.filter((request) => request.status === "pending"),
+          messages: fields.includes("messages")
+            ? (yield* Ref.get(world.messages)).filter(
+                (message) =>
+                  message.threadId === threadId &&
+                  (filter?.messageRunIds === undefined ||
+                    filter.messageRunIds.includes(message.runId as RunId)) &&
+                  (filter?.messageRoles === undefined ||
+                    filter.messageRoles.includes(message.role as never)),
+              )
+            : [],
         };
       })) as never,
     getRuntimeResponseContext: () =>
@@ -528,7 +545,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
-  it.effect("posts each finished assistant message to the conversation's channel once", () =>
+  it.effect("posts only each finished turn's final answer to the conversation's channel", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
       yield* run(
@@ -546,15 +563,37 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           });
           yield* Ref.set(world.told, []);
           const message = (id: string, role: string, streaming: boolean, text: string) =>
+            Effect.gen(function* () {
+              const payload = {
+                id,
+                threadId,
+                runId: "run-1",
+                role,
+                streaming,
+                text,
+                createdAt: DateTime.makeUnsafe(`2026-12-09T00:00:0${id.slice(-1)}.000Z`),
+              };
+              yield* Ref.update(world.messages, (all) => [
+                ...all.filter((existing) => existing.id !== id),
+                payload,
+              ]);
+              yield* bots.handle({ type: "message.updated", threadId, payload } as never);
+            });
+          const runUpdated = (status: string) =>
             bots.handle({
-              type: "message.updated",
+              type: "run.updated",
               threadId,
-              payload: { id, threadId, role, streaming, text },
+              payload: { id: "run-1", threadId, status },
             } as never);
-          yield* message("m-1", "assistant", true, "Partial");
           yield* message("m-0", "user", false, "question");
-          yield* message("m-1", "assistant", false, "The answer");
-          yield* message("m-1", "assistant", false, "The answer");
+          yield* message("m-1", "assistant", true, "Let me look");
+          yield* message("m-1", "assistant", false, "Let me look that up.");
+          yield* message("m-2", "assistant", false, "The answer");
+          yield* runUpdated("running");
+          // Messages before the turn finishes stay in the bot thread.
+          assert.deepStrictEqual(yield* Ref.get(world.told), []);
+          yield* runUpdated("completed");
+          yield* runUpdated("completed");
           assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:The answer"]);
           const audit = yield* auditRows(bot.id);
           const replies = audit.filter((row) => row.kind === "reply");
