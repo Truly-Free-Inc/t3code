@@ -566,8 +566,12 @@ const make = Effect.gen(function* () {
     callAsHost: Effect.fn("TeamRelayHost.callAsHost")(function* (method, params) {
       return yield* relay.call(method, params, yield* hostKey);
     }),
-    ensureBotThread: (threadId, botPubkey) => ensureThread(threadId, botPubkey),
-    setBotThreads: (handler) => Effect.sync(() => void (botThreads = handler)),
+    ensureBotThread: Effect.fn("TeamRelayHost.ensureBotThread")(function* (threadId, botPubkey) {
+      return yield* ensureThread(threadId, botPubkey);
+    }),
+    setBotThreads: Effect.fn("TeamRelayHost.setBotThreads")(function* (handler) {
+      botThreads = handler;
+    }),
   });
 });
 

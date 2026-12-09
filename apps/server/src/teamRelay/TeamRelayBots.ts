@@ -184,7 +184,7 @@ const make = Effect.gen(function* () {
       Effect.map((person): ResolvedKey | undefined => person),
       Effect.catchIf(
         (error) => isTeamRelayError(error) && error.status === 404,
-        () => Effect.succeed(undefined),
+        () => Effect.undefined,
       ),
     );
     if (resolved !== undefined) {
