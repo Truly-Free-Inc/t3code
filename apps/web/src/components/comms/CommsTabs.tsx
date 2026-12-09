@@ -35,22 +35,23 @@ export function CommsBotsTab() {
   );
 }
 
+type TabProps = { readonly environmentId: EnvironmentId; readonly status: TeamRelayStatus | null };
+
 export function CommsPeopleTab() {
-  return (
-    <CommsTabPage tab="people">
-      {({ environmentId, status }) => {
-        const identity = status?.identity;
-        if (!identity) return null;
-        if (!isRelayAdminRole(identity.orgRole)) {
-          const invites = status.permissions?.invites ?? "none";
-          return invites === "none" ? null : (
-            <InviteSection environmentId={environmentId} mode={invites} />
-          );
-        }
-        return <AdminPeople environmentId={environmentId} identity={identity} />;
-      }}
-    </CommsTabPage>
-  );
+  return <CommsTabPage tab="people">{(context) => <CommsPeople {...context} />}</CommsTabPage>;
+}
+
+/** Admins manage people, invite requests and groups; a Member who may invite gets the form. */
+export function CommsPeople({ environmentId, status }: TabProps) {
+  const identity = status?.identity;
+  if (!identity) return null;
+  if (!isRelayAdminRole(identity.orgRole)) {
+    const invites = status.permissions?.invites ?? "none";
+    return invites === "none" ? null : (
+      <InviteSection environmentId={environmentId} mode={invites} />
+    );
+  }
+  return <AdminPeople environmentId={environmentId} identity={identity} />;
 }
 
 type Identity = TeamRelayIdentity;
@@ -91,15 +92,13 @@ function AdminPeople({
 }
 
 export function CommsOrgTab() {
-  return (
-    <CommsTabPage tab="org">
-      {({ environmentId, status }) =>
-        status?.identity ? (
-          <AdminOrg environmentId={environmentId} identity={status.identity} />
-        ) : null
-      }
-    </CommsTabPage>
-  );
+  return <CommsTabPage tab="org">{(context) => <CommsOrg {...context} />}</CommsTabPage>;
+}
+
+export function CommsOrg({ environmentId, status }: TabProps) {
+  return status?.identity ? (
+    <AdminOrg environmentId={environmentId} identity={status.identity} />
+  ) : null;
 }
 
 function AdminOrg({
@@ -138,12 +137,12 @@ function AdminOrg({
 
 export function CommsComplianceTab() {
   return (
-    <CommsTabPage tab="compliance">
-      {({ environmentId, status }) =>
-        status?.identity ? <Compliance environmentId={environmentId} status={status} /> : null
-      }
-    </CommsTabPage>
+    <CommsTabPage tab="compliance">{(context) => <CommsCompliance {...context} />}</CommsTabPage>
   );
+}
+
+export function CommsCompliance({ environmentId, status }: TabProps) {
+  return status?.identity ? <Compliance environmentId={environmentId} status={status} /> : null;
 }
 
 function Compliance({
