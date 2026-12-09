@@ -21,6 +21,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type ProviderApprovalDecision,
+  type RunId,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -712,6 +713,56 @@ const make = Effect.gen(function* () {
   const isHeldRequest = (request: OrchestrationV2RuntimeRequest) =>
     request.kind !== "user_input" && request.kind !== "auth_refresh";
 
+  /** Posts a completed run's last answer to its conversation's channel, once. */
+  const postAnswer = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+    const rows = yield* sql<{
+      readonly bot_id: string;
+      readonly channel: string;
+      readonly conversation_key: string;
+    }>`
+      SELECT bot_id, channel, conversation_key FROM bot_conversation
+      WHERE thread_id = ${threadId}
+    `.pipe(NodeSqliteClient.readOnly);
+    const conversation = rows[0];
+    if (conversation === undefined) return;
+    const channel = channels.get(conversation.channel);
+    if (channel === undefined || conversation.channel === BOT_T3_CHANNEL) return;
+    const { runs, messages } = yield* projections.getThreadRecords(threadId, ["runs", "messages"], {
+      runIds: [runId],
+      messageRunIds: [runId],
+      messageRoles: ["assistant"],
+    });
+    if (runs.find((run) => run.id === runId)?.status !== "completed") return;
+    if (messages.some((message) => message.streaming)) return;
+    const answer = messages
+      .filter((message) => message.text.trim() !== "")
+      .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
+      .at(-1);
+    if (answer === undefined) return;
+    const botId = BotId.make(conversation.bot_id);
+    // The audit row is the once-only marker: a replayed or repeated update posts nothing.
+    const at = yield* nowIso;
+    const inserted = yield* sql<{ readonly audit_id: number }>`
+      INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+      VALUES (${at}, ${botId}, NULL, ${conversation.channel}, 'reply',
+        ${`thread:${threadId}`}, 'posted', ${runId})
+      RETURNING audit_id
+    `;
+    if (inserted.length === 0) return;
+    yield* channel
+      .reply({ botId, conversationKey: conversation.conversation_key, threadId, text: answer.text })
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("posting a bot's reply to its channel failed", { cause }).pipe(
+            Effect.andThen(
+              sql`UPDATE bot_audit SET outcome = 'failed'
+                WHERE bot_id = ${botId} AND kind = 'reply' AND ref = ${runId}`,
+            ),
+          ),
+        ),
+      );
+  });
+
   /** Asks the turn's asker once, when the request is pending and its card is projected. */
   const askIfDescribed = Effect.fnUntraced(function* (
     botId: BotId,
@@ -797,58 +848,18 @@ const make = Effect.gen(function* () {
         yield* askIfDescribed(policy.botId, event.threadId, event.payload.requestId);
         return;
       }
-      // A bot answers once per finished turn; its working messages stay in the bot thread.
+      // A bot answers once per finished turn; its working messages stay in the bot thread. The run
+      // can complete before its last message stops streaming, so whichever comes last posts.
       if (event.type === "run.updated") {
-        const finished = event.payload;
-        if (finished.status !== "completed") return;
-        const rows = yield* sql<{
-          readonly bot_id: string;
-          readonly channel: string;
-          readonly conversation_key: string;
-        }>`
-          SELECT bot_id, channel, conversation_key FROM bot_conversation
-          WHERE thread_id = ${event.threadId}
-        `.pipe(NodeSqliteClient.readOnly);
-        const conversation = rows[0];
-        if (conversation === undefined) return;
-        const channel = channels.get(conversation.channel);
-        if (channel === undefined || conversation.channel === BOT_T3_CHANNEL) return;
-        const { messages } = yield* projections.getThreadRecords(event.threadId, ["messages"], {
-          messageRunIds: [finished.id],
-          messageRoles: ["assistant"],
-        });
-        const answer = messages
-          .filter((message) => !message.streaming && message.text.trim() !== "")
-          .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
-          .at(-1);
-        if (answer === undefined) return;
-        const botId = BotId.make(conversation.bot_id);
-        // The audit row is the once-only marker: a replayed or repeated update posts nothing.
-        const at = yield* nowIso;
-        const inserted = yield* sql<{ readonly audit_id: number }>`
-          INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
-          VALUES (${at}, ${botId}, NULL, ${conversation.channel}, 'reply',
-            ${`thread:${event.threadId}`}, 'posted', ${finished.id})
-          RETURNING audit_id
-        `;
-        if (inserted.length === 0) return;
-        yield* channel
-          .reply({
-            botId,
-            conversationKey: conversation.conversation_key,
-            threadId: event.threadId,
-            text: answer.text,
-          })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("posting a bot's reply to its channel failed", { cause }).pipe(
-                Effect.andThen(
-                  sql`UPDATE bot_audit SET outcome = 'failed'
-                    WHERE bot_id = ${botId} AND kind = 'reply' AND ref = ${finished.id}`,
-                ),
-              ),
-            ),
-          );
+        if (event.payload.status === "completed")
+          yield* postAnswer(event.threadId, event.payload.id);
+        return;
+      }
+      if (event.type === "message.updated") {
+        const message = event.payload;
+        if (message.role === "assistant" && !message.streaming && message.runId !== null) {
+          yield* postAnswer(event.threadId, message.runId);
+        }
         return;
       }
       if (event.type === "turn-item.updated") {

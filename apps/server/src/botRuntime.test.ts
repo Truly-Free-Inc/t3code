@@ -145,6 +145,29 @@ it.live("a finished bot turn reaches the Team Relay channel through the server's
           updatedAt: at,
         },
       } as never);
+      yield* projections.apply({
+        id: "event:run" as never,
+        type: "run.created",
+        threadId,
+        occurredAt: at,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:question"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: at,
+          startedAt: at,
+          completedAt: at,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      } as never);
       yield* Queue.offer(events, {
         type: "run.updated",
         threadId,

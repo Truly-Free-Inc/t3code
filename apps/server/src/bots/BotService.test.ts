@@ -107,13 +107,11 @@ const projectionLayer = (world: World) =>
         const requests = [...(yield* Ref.get(world.requests)).values()];
         return {
           runs: fields.includes("runs")
-            ? [
-                {
-                  id: RunId.make("run-1"),
-                  status: active ? "running" : "completed",
-                  userMessageId: messageId,
-                },
-              ]
+            ? (filter?.runIds ?? [RunId.make("run-1")]).map((id) => ({
+                id,
+                status: active ? "running" : "completed",
+                userMessageId: messageId,
+              }))
             : [],
           runtimeRequests: requests.filter((request) => request.status === "pending"),
           messages: fields.includes("messages")
@@ -687,6 +685,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
               threadId,
               payload: { id: "run-1", threadId, status },
             } as never);
+          yield* Ref.update(world.activeRuns, (all) => new Set(all).add(threadId));
           yield* message("m-0", "user", false, "question");
           yield* message("m-1", "assistant", true, "Let me look");
           yield* message("m-1", "assistant", false, "Let me look that up.");
@@ -694,6 +693,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           yield* runUpdated("running");
           // Messages before the turn finishes stay in the bot thread.
           assert.deepStrictEqual(yield* Ref.get(world.told), []);
+          yield* Ref.set(world.activeRuns, new Set());
           yield* runUpdated("completed");
           yield* runUpdated("completed");
           assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:The answer"]);
@@ -701,6 +701,35 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           const replies = audit.filter((row) => row.kind === "reply");
           assert.lengthOf(replies, 1);
           assert.isFalse(JSON.stringify(audit).includes("The answer"));
+          // The run can finish before its answer stops streaming; the answer still goes once.
+          yield* Ref.set(world.told, []);
+          const second = (id: string, streaming: boolean, text: string) =>
+            Effect.gen(function* () {
+              const payload = {
+                id,
+                threadId,
+                runId: "run-2",
+                role: "assistant",
+                streaming,
+                text,
+                createdAt: DateTime.makeUnsafe("2026-12-09T00:01:00.000Z"),
+              };
+              yield* Ref.update(world.messages, (all) => [
+                ...all.filter((existing) => existing.id !== id),
+                payload,
+              ]);
+              yield* bots.handle({ type: "message.updated", threadId, payload } as never);
+            });
+          yield* second("m-3", true, "Still writ");
+          yield* bots.handle({
+            type: "run.updated",
+            threadId,
+            payload: { id: "run-2", threadId, status: "completed" },
+          } as never);
+          assert.deepStrictEqual(yield* Ref.get(world.told), []);
+          yield* second("m-3", false, "Still writing, done.");
+          yield* second("m-3", false, "Still writing, done.");
+          assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:Still writing, done."]);
         }),
       );
     }),
