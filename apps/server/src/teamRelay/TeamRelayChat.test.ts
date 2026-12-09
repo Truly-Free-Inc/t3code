@@ -431,7 +431,17 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
         if (!caller && (isLiveBot(auth.pubkey) || hosts.has(auth.pubkey))) {
           if (method !== "teamrelay.resolvekey") return reply({ error: "not for this key" }, 403);
           const person = personOf(params[0] as string);
-          if (!person) return reply({ error: "no such person" }, 404);
+          // A bot resolves only keys it can see: its owner, or members of its channels and DMs.
+          const bot = bots.get(auth.pubkey);
+          const visible =
+            bot === undefined ||
+            (bot.kind === "personal"
+              ? person?.id === bot.ownerId
+              : [...channels.values()].some(
+                  (c) =>
+                    c.members.has(auth.pubkey) && person !== undefined && c.members.has(person.id),
+                ));
+          if (!person || !visible) return reply({ error: "no such person" }, 404);
           return reply({
             result: {
               personId: person.id,
