@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isWebhookDedupeTemplate } from "@t3tools/contracts";
+import { isScheduledTaskEventSchedule, isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
   filterSearchableThreads,
   threadTitleMatchesQuery,
@@ -11,6 +11,7 @@ import {
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
+  type ScheduledTaskEventSchedule,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertSchedule,
@@ -64,6 +65,10 @@ export function scheduleLabel(
   locale: string = getActiveLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
+  if (schedule.type === "slack_message") return resolve(msg("On Slack message"));
+  if (schedule.type === "slack_mention") return resolve(msg("On Slack mention"));
+  if (schedule.type === "github") return resolve(msg("On GitHub event"));
+  if (schedule.type === "gmail_received") return resolve(msg("On email"));
   if (schedule.type === "once") {
     return resolve(
       msg`Once, ${{ time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }}`,
@@ -129,7 +134,8 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
   };
 }
 
-export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+/** `event`: a Slack, GitHub or mail trigger, set by agents and kept as is by the form. */
+export type ScheduleMode = "fixed" | "once" | "interval" | "webhook" | "event";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
 export interface DraftState {
@@ -170,6 +176,7 @@ export interface DraftState {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
+  readonly eventSchedule?: ScheduledTaskEventSchedule;
 }
 
 export const WEBHOOK_SIGNATURE_DEFAULTS = {
@@ -256,6 +263,7 @@ export function webhookDeliveryLabel(
 }
 
 export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedule | null {
+  if (draft.scheduleMode === "event") return draft.eventSchedule ?? null;
   if (scheduleDraftErrors(draft).length > 0) return null;
   if (draft.scheduleMode === "once") {
     const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
@@ -336,7 +344,11 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     title: task.title,
     prompt: task.prompt,
     enabled: task.enabled,
-    scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
+    scheduleMode: isScheduledTaskEventSchedule(schedule)
+      ? "event"
+      : schedule.type === "fixed_time"
+        ? "fixed"
+        : schedule.type,
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
@@ -382,6 +394,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
         : "",
     filters,
     savedFilters: filters,
+    ...(isScheduledTaskEventSchedule(schedule) ? { eventSchedule: schedule } : {}),
   };
 }
 

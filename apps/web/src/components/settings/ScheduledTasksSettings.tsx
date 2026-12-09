@@ -1999,7 +1999,8 @@ function ScheduledTaskEditorForm({
                     mode === "fixed" ||
                     mode === "once" ||
                     mode === "interval" ||
-                    mode === "webhook"
+                    mode === "webhook" ||
+                    (mode === "event" && draft.eventSchedule !== undefined)
                   )
                     setDraft((current) => {
                       const suggested =
@@ -2041,6 +2042,9 @@ function ScheduledTaskEditorForm({
                 >
                   <T>On webhook</T>
                 </Toggle>
+                {draft.eventSchedule === undefined ? null : (
+                  <Toggle value="event">{scheduleLabel(draft.eventSchedule, "locale")}</Toggle>
+                )}
               </ToggleGroup>
             </div>
 
@@ -2227,6 +2231,15 @@ function ScheduledTaskEditorForm({
                     </Field>
                   </div>
                 ) : null}
+              </div>
+            ) : draft.scheduleMode === "event" ? (
+              <div className="space-y-2">
+                {draft.eventSchedule?.type === "github" ? (
+                  <WebhookEndpointField environmentId={environmentId} task={liveTask} />
+                ) : null}
+                <p className="text-xs text-muted-foreground">
+                  <T>Agents set this trigger. Saving here keeps it.</T>
+                </p>
               </div>
             ) : draft.scheduleMode === "once" ? (
               <div className="flex items-center gap-2">

@@ -132,6 +132,10 @@ function describeSchedule(
   locale: string,
 ): string {
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
+  if (task.schedule.type === "slack_message") return resolve(msg("On Slack message"));
+  if (task.schedule.type === "slack_mention") return resolve(msg("On Slack mention"));
+  if (task.schedule.type === "github") return resolve(msg("On GitHub event"));
+  if (task.schedule.type === "gmail_received") return resolve(msg("On email"));
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
@@ -1156,6 +1160,10 @@ function TaskForm({
                 ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
                   ? [{ value: "webhook" as const, label: gt`On webhook` }]
                   : []),
+                // Slack, GitHub and mail triggers are set by agents; the form keeps them as is.
+                ...(draft.schedule.eventSchedule === undefined
+                  ? []
+                  : [{ value: "event" as const, label: gt`On event` }]),
               ]}
               selected={draft.schedule.mode}
               onSelect={(mode) => {
