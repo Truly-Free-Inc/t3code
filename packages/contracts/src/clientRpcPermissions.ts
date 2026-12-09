@@ -94,6 +94,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsMessage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsPlanRoutineImport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsApplyRoutineImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,

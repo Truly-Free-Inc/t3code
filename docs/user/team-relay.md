@@ -78,6 +78,7 @@ With **Settings → Labs → Bots** on as well, Comms has a **Bots** tab:
 
 - **Directory** lists the org's bots with their owner, kind (personal or team), state and host. Choose **Message** on a live team bot to start a DM with it.
 - **Bots** below it creates and edits this server's own bots.
+- **Import routines** brings routines over from another platform's export. See [Import routines](./routine-import.md).
 - **Approvals**, for Admins: a team bot waits for an Admin to **Approve** it. **Reject** disables a pending bot; **Enable** returns it to pending. Admins can also **Disable** and **Enable** any bot.
 - **Tool access** for each bot is set in TruSphere, under Admin Center → Integrations → MCP → Bots.
 

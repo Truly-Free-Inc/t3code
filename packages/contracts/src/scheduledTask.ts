@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { BotId } from "./bots.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -276,6 +277,10 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  /** The bot that owns this routine. Absent: no owning bot. */
+  botId: Schema.optionalKey(BotId),
+  /** IANA zone the schedule is read in. Absent: the server's zone. */
+  timeZone: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -313,6 +318,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  botId: Schema.optionalKey(BotId),
+  timeZone: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

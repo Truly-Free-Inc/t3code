@@ -1,4 +1,4 @@
-import { BotError, WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import { BotError, RoutineImportError, WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -12,10 +12,11 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 
 const isBotError = Schema.is(BotError);
+const isRoutineImportError = Schema.is(RoutineImportError);
 
 /** The server's own text for a refused bot call (English), or the error's message. */
 export function botFailure(error: unknown): string | null {
-  if (isBotError(error)) return error.message;
+  if (isBotError(error) || isRoutineImportError(error)) return error.message;
   return error instanceof Error ? error.message : null;
 }
 
@@ -61,6 +62,18 @@ export function createBotsEnvironmentAtoms<R, E>(
     message: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:message",
       tag: WS_METHODS.botsMessage,
+    }),
+    /** The dry run of a routine import from another platform's export: changes nothing. */
+    planRoutineImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:plan-routine-import",
+      tag: WS_METHODS.botsPlanRoutineImport,
+    }),
+    /** Creates the planned routines, disabled, for their mapped bots. */
+    applyRoutineImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:apply-routine-import",
+      tag: WS_METHODS.botsApplyRoutineImport,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
     }),
   };
 }

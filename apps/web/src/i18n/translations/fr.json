@@ -12205,6 +12205,78 @@
   "79078ad21bf57544": "administration de l’organisation",
   "c3ecfc3bc68981ad": "conformité",
   "a962846abd7b0dbe": "Comms",
+  "8df3194e64d8da13": "Supprimée",
+  "c97bf538aae34268": "En pause",
+  "c72d1136350214ab": "Par défaut de la plateforme",
+  "f2e50cb94861bdc4": "Doublon d'une autre routine",
+  "7c26c85199cee74d": "Déjà importée",
+  "381b2233aecb7b7a": "Nécessite l'auto-export du bot pour son instruction",
+  "ea028aef594ee92f": "Déclencheur inconnu",
+  "e4a524652cb84da5": "Nécessite un déclencheur que T3 n'exécute pas encore",
+  "1f424b5128560c67": "Planification que T3 ne peut pas exprimer",
+  "49ebc30f9f7d0485": "Fuseau horaire inconnu",
+  "cf9e718aa6bf7a8c": "Aucun bot T3 choisi",
+  "e053681b8fc2e2d6": "Travail proactif",
+  "31da045dc10769a9": "Présentation au premier contact",
+  "7890f6ca03ce8242": "Relance après inactivité",
+  "be64d4e2470ffca4": ["Attend le déclencheur ", ["trigger"]],
+  "065ac4cee8562546": ["Par défaut de la plateforme : activez plutôt ", ["behaviour"]],
+  "c12b716ebc42ebc3": "Importer des routines",
+  "477b687c94329863": "Récupérez des routines depuis l'export d'une autre plateforme. Vérifiez d'abord l'aperçu ; les routines importées sont désactivées au départ et appartiennent au bot T3 choisi.",
+  "7ffd2dc7a9bace36": "Fichiers d'export",
+  "1c957cef06662540": "Le CSV d'inventaire des routines et l'auto-export JSON de chaque bot.",
+  "cd4935c920190e43": "CSV d'inventaire",
+  "9b1895fbe39b6e5c": "Auto-exports des bots",
+  "4bdf0671c904b74b": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Choisir les auto-exports",
+        "one": ["", ["count"], " auto-export"],
+        "other": ["", ["count"], " auto-exports"]
+      }
+    ]
+  ],
+  "4487855365fc1375": [
+    ["create"],
+    " à créer, ",
+    ["skip"],
+    " à ignorer, ",
+    ["attention"],
+    " à vérifier"
+  ],
+  "52ddb372b51121a0": "Les routines supprimées et en pause sont comptées par bot et jamais importées.",
+  "fb2625cb8078c0b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "",
+          ["count"],
+          " routine importée, désactivée. Activez-la dans Routines quand elle est prête."
+        ],
+        "other": [
+          "",
+          ["count"],
+          " routines importées, désactivées. Activez chacune dans Routines quand elle est prête."
+        ]
+      }
+    ]
+  ],
+  "6440d3ae448a5343": "Impossible de lire un fichier",
+  "9ea67821002c1597": [["deleted"], " supprimées, ", ["paused"], " en pause"],
+  "f9cec17cf40e0dd3": "pas d'auto-export",
+  "d283f92dfadb8f00": "Créer",
+  "8dbf6ee7fe746e73": "Ignorer",
+  "154fe01dbd97062d": "À vérifier",
+  "5022fbc80ccef6c8": ["Bot T3 pour ", ["bot"]],
+  "8ecb957b43937efe": "Choisir un bot T3",
+  "08f5bb3bc0511983": "Choisir le CSV",
+  "3d79420be7448bcb": "CSV choisi",
+  "74d30d60822d04a6": "Aperçu de l'import",
+  "e30b840393c5dc4c": "Importer",
   "e34688462aff7e34": "Paramètres de l'organisation",
   "df86b0d46fd58238": "Impossible de charger l'administration de l'organisation",
   "98d972592024c01a": "Impossible d’ouvrir le lien",
