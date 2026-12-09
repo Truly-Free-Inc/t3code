@@ -1586,6 +1586,8 @@ export const ServerSettings = Schema.Struct({
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: the org's Team Relay. Off refuses every Team Relay call; the stored key is kept. */
   teamRelayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
+  botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** The Team Relay's wss:// URL; empty when not set. */
   teamRelayUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The Google OAuth web client id the relay accepts; empty hides Google sign-in. */
@@ -2289,6 +2291,7 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
+  botsEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
