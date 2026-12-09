@@ -1,4 +1,4 @@
-import { BotError, WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import { BotError, type BotId, WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -30,12 +30,41 @@ export function createBotsEnvironmentAtoms<R, E>(
   });
   const refreshList = (environmentId: EnvironmentId, registry: AtomRegistry.AtomRegistry) =>
     Effect.sync(() => registry.refresh(list({ environmentId, input: {} })));
+  const routines = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:routines",
+    tag: WS_METHODS.botsRoutinesOverview,
+  });
+  const refreshRoutines = (
+    {
+      environmentId,
+      input,
+    }: { readonly environmentId: EnvironmentId; readonly input: { readonly botId: BotId } },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => registry.refresh(routines({ environmentId, input: { botId: input.botId } })));
   const serialPerEnvironment = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   };
   return {
     list,
+    /** A bot's routines, spend, health and pauses. */
+    routines,
+    setRoutineLimits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:set-routine-limits",
+      tag: WS_METHODS.botsSetRoutineLimits,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshRoutines,
+    }),
+    /** Admins only. */
+    setRoutineCap: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:set-routine-cap",
+      tag: WS_METHODS.botsSetRoutineCap,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshRoutines,
+    }),
     upsert: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:upsert",
       tag: WS_METHODS.botsUpsert,

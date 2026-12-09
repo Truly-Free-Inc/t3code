@@ -16,6 +16,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { BotsSection } from "../settings/BotsSettings";
+import { BotRoutinesSection } from "./CommsBotRoutines";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { FailureNote, useTeamRelayAdmin } from "../settings/teamRelayCommon";
 import { Badge } from "../ui/badge";
@@ -70,6 +71,7 @@ export function CommsBots({
         ownerName={ownerName}
       />
       <BotsSection />
+      <BotRoutinesSection />
       {admin && bots.data ? (
         <ApprovalsSection environmentId={environmentId} bots={bots.data} ownerName={ownerName} />
       ) : null}

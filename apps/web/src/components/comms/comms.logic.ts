@@ -1,4 +1,10 @@
-import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts";
+import type {
+  RoutinePauseRecord,
+  RoutineSystemPauseReason,
+  TeamRelayOrgRole,
+  TeamRelayStatus,
+} from "@t3tools/contracts";
+import { mFallback, msg, type M } from "gt-react";
 
 export type CommsTab = "chat" | "bots" | "people" | "org" | "compliance";
 
@@ -33,4 +39,44 @@ export function visibleCommsTabs(input: {
   if (admin) tabs.push("org");
   if (role !== null && officer) tabs.push("compliance");
   return tabs;
+}
+
+const SYSTEM_PAUSE_REASONS = {
+  budget: msg("the daily budget is spent"),
+  auth_failed: msg("a connector refused the bot's credentials"),
+  repeated_failures: msg("failed three times in a row"),
+  loop_guard: msg("the loop guard stopped it"),
+  owner_disabled: msg("its owner turned it off"),
+} as const satisfies Record<RoutineSystemPauseReason, string>;
+
+const isSystemReason = (reason: string): reason is RoutineSystemPauseReason =>
+  Object.hasOwn(SYSTEM_PAUSE_REASONS, reason);
+
+/** Who paused a routine or bot, and why: system reasons in words, others in their own. */
+export function routinePauseText(pause: RoutinePauseRecord, resolve: M = mFallback): string {
+  if (pause.reason === "disabled") {
+    return pause.by === "bot"
+      ? resolve(msg("Turned off by the bot"))
+      : pause.by === "system"
+        ? resolve(msg("Turned off by the system"))
+        : resolve(msg("Turned off by a person"));
+  }
+  const reason = isSystemReason(pause.reason)
+    ? resolve(SYSTEM_PAUSE_REASONS[pause.reason])
+    : pause.reason;
+  return pause.by === "bot"
+    ? resolve(msg`Paused by the bot: ${{ reason }}`)
+    : pause.by === "system"
+      ? resolve(msg`Paused by the system: ${{ reason }}`)
+      : resolve(msg`Paused by a person: ${{ reason }}`);
+}
+
+const usd = (amount: number) => `$${amount.toFixed(2)}`;
+
+/** Today's estimated spend, against its budget when there is one. */
+export function spendText(spent: number, budget: number | null, resolve: M = mFallback): string {
+  const amount = usd(spent);
+  return budget === null
+    ? resolve(msg`${{ amount }} today`)
+    : resolve(msg`${{ amount }} of ${{ budget: usd(budget) }} today`);
 }
