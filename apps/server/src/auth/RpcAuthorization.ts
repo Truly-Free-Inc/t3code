@@ -177,6 +177,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayStatus]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPeople]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayBots]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayAdmin]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayRotateKey]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayOrg]: AuthSettingsWriteScope,

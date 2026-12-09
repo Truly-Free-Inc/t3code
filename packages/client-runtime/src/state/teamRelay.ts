@@ -37,6 +37,10 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     label: "environment-data:team-relay:people",
     tag: WS_METHODS.teamRelayPeople,
   });
+  const bots = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:team-relay:bots",
+    tag: WS_METHODS.teamRelayBots,
+  });
   const org = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:org",
     tag: WS_METHODS.teamRelayOrg,
@@ -49,6 +53,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       registry.refresh(status({ environmentId, input: {} }));
       registry.refresh(people({ environmentId, input: {} }));
+      registry.refresh(bots({ environmentId, input: {} }));
       registry.refresh(org({ environmentId, input: {} }));
       registry.refresh(holds({ environmentId, input: {} }));
     });
@@ -60,6 +65,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
   return {
     status,
     people,
+    bots,
     org,
     holds,
     ...chat,

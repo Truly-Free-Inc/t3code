@@ -196,6 +196,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.issueTrackersBindProject]: "issues",
   [WS_METHODS.teamRelayStatus]: "server",
   [WS_METHODS.teamRelayPeople]: "server",
+  [WS_METHODS.teamRelayBots]: "server",
   [WS_METHODS.teamRelayAdmin]: "server",
   [WS_METHODS.teamRelayRotateKey]: "server",
   [WS_METHODS.teamRelayOrg]: "server",

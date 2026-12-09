@@ -2688,6 +2688,7 @@ export const layerWsRpc = (
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
         [WS_METHODS.teamRelayStatus]: () => teamRelay.status,
         [WS_METHODS.teamRelayPeople]: () => teamRelay.people,
+        [WS_METHODS.teamRelayBots]: () => teamRelay.bots,
         [WS_METHODS.teamRelayAdmin]: (action) => teamRelay.admin(action),
         [WS_METHODS.teamRelayRotateKey]: () => teamRelay.rotateKey,
         [WS_METHODS.teamRelayOrg]: () => teamRelay.org,
