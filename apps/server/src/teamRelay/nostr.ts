@@ -188,6 +188,8 @@ const randomPast = (now: number) =>
 export const giftWrapDm = (input: {
   readonly senderKey: Uint8Array;
   readonly recipient: string;
+  /** More keys to wrap the same message for: the recipient's and sender's other keys. */
+  readonly alsoTo?: ReadonlyArray<string>;
   readonly content: string;
   readonly now: number;
 }) => {
@@ -215,11 +217,8 @@ export const giftWrapDm = (input: {
       content: nip44Encrypt(JSON.stringify(seal), nip44ConversationKey(wrapKey, to)),
     });
   };
-  const toRecipient = wrapFor(input.recipient);
-  return {
-    rumor,
-    wraps: input.recipient === sender ? [toRecipient] : [toRecipient, wrapFor(sender)],
-  };
+  const keys = new Set([input.recipient, sender, ...(input.alsoTo ?? [])]);
+  return { rumor, wraps: [...keys].map(wrapFor) };
 };
 
 /** The kind 14 inside a wrap addressed to this key, or null if it's forged or not a DM. */
