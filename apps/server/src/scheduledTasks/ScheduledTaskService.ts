@@ -1,11 +1,13 @@
 import {
   isWebhookBackedSchedule,
+  isScheduledTaskEventSchedule,
   type ScheduledTaskSchedule,
   CommandId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
   ScheduledTask,
+  ScheduledTaskOutput,
   ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
@@ -37,6 +39,7 @@ import {
 } from "../routineTriggers/githubTrigger.ts";
 import { checkLoopGuard, RecentTriggers } from "../routineTriggers/loopGuard.ts";
 import { loopGuardSkip, recordTriggerSkip } from "../routineTriggers/triggerSkips.ts";
+import type { RoutineTriggerContext } from "../routineTriggers/triggerContext.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -229,6 +232,9 @@ const decodeModelSelectionJson = Schema.decodeUnknownEffect(
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
+const OutputsJson = Schema.fromJsonString(Schema.Array(ScheduledTaskOutput));
+const decodeOutputsJson = Schema.decodeUnknownOption(OutputsJson);
+const encodeOutputsJson = Schema.encodeSync(OutputsJson);
 const decodeMissingFieldsJson = Schema.decodeUnknownOption(MissingFieldsJson);
 const encodeHeadersJson = Schema.encodeSync(HeadersJson);
 const encodeMissingFieldsJson = Schema.encodeSync(MissingFieldsJson);
@@ -270,6 +276,8 @@ interface ScheduledTaskRow {
   readonly run_count: number;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
+  /** From scheduled_task_outputs; absent where a query does not join it. */
+  readonly outputs_json?: string | null;
 }
 
 interface WebhookDeliveryRow {
@@ -331,6 +339,20 @@ export class ScheduledTaskService extends Context.Service<
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
+    /**
+     * Runs an event routine (Slack, mail) for one event that already passed its filters and loop
+     * guards. The event id makes it once-only; the payload is the prompt's {{body}}.
+     */
+    readonly triggerEvent: (input: {
+      readonly taskId: string;
+      readonly eventId: string;
+      readonly payload: unknown;
+      readonly context: RoutineTriggerContext;
+    }) => Effect.Effect<
+      | { readonly _tag: "started"; readonly threadId: ThreadId | null }
+      | { readonly _tag: "skipped"; readonly reason: string },
+      ScheduledTaskError
+    >;
   }
 >()("t3/scheduledTasks/ScheduledTaskService") {}
 
@@ -474,6 +496,11 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
+      ...(() => {
+        if (row.outputs_json == null) return {};
+        const outputs = Option.getOrElse(decodeOutputsJson(row.outputs_json), () => []);
+        return outputs.length === 0 ? {} : { outputs };
+      })(),
     });
   },
   (effect, row, _origin?) =>
@@ -613,7 +640,9 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        (SELECT outputs_json FROM scheduled_task_outputs o
+          WHERE o.task_id = scheduled_tasks.task_id) AS outputs_json
       FROM scheduled_tasks
       -- Not updated_at: toggles, runs and edits rewrite it, and clients render
       -- this order as-is, so rows would move under the pointer.
@@ -655,7 +684,9 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        (SELECT outputs_json FROM scheduled_task_outputs o
+          WHERE o.task_id = scheduled_tasks.task_id) AS outputs_json
       FROM scheduled_tasks
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
@@ -1111,6 +1142,7 @@ export const layer = Layer.effect(
         readonly dispatched: Ref.Ref<boolean>;
       },
       slot?: DateTime.DateTime,
+      event?: { readonly eventId: string; readonly prompt: string },
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1211,12 +1243,14 @@ export const layer = Layer.effect(
         yield* notifyChanged;
 
         const fireKey =
-          webhook === undefined
-            ? directRunFireKey(active.id, startedAt, trigger)
-            : `${active.id}:webhook:${webhook.deliveryId}`;
+          webhook !== undefined
+            ? `${active.id}:webhook:${webhook.deliveryId}`
+            : event !== undefined
+              ? `${active.id}:event:${event.eventId}`
+              : directRunFireKey(active.id, startedAt, trigger);
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-        const prompt = webhook?.prompt ?? active.prompt;
+        const prompt = webhook?.prompt ?? event?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
 
         // A bound thread can move to another project (No project to a project) while
@@ -1856,6 +1890,24 @@ export const layer = Layer.effect(
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
       );
+      // A new task never inherits outputs stored under a reused id.
+      const outputs = input.outputs ?? (existingTask === null ? [] : undefined);
+      if (outputs !== undefined) {
+        yield* (
+          outputs.length === 0
+            ? sql`DELETE FROM scheduled_task_outputs WHERE task_id = ${id}`
+            : sql`
+                INSERT INTO scheduled_task_outputs (task_id, outputs_json, updated_at)
+                VALUES (${id}, ${encodeOutputsJson(outputs)}, ${iso(now)})
+                ON CONFLICT (task_id) DO UPDATE SET
+                  outputs_json = excluded.outputs_json, updated_at = excluded.updated_at
+              `
+        ).pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not save the routine's outputs.", { taskId: id, cause }),
+          ),
+        );
+      }
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
@@ -2008,6 +2060,69 @@ export const layer = Layer.effect(
             : taskError("Could not run schedule task.", { taskId: input.id, cause }),
         ),
       );
+    });
+
+    const saveTriggerContext = Effect.fn("ScheduledTaskService.saveTriggerContext")(
+      function* (runKey: string, taskId: string, context: RoutineTriggerContext) {
+        const now = iso(yield* localNow);
+        const claimed = yield* sql<{ run_key: string }>`
+          INSERT INTO routine_trigger_context (run_key, task_id, context_json, created_at)
+          VALUES (${runKey}, ${taskId}, ${JSON.stringify(context)}, ${now})
+          ON CONFLICT (run_key) DO NOTHING
+          RETURNING run_key
+        `;
+        yield* sql`
+          DELETE FROM routine_trigger_context
+          WHERE julianday(created_at) < julianday(${now}) - 7
+        `;
+        return claimed.length > 0;
+      },
+      Effect.mapError((cause) =>
+        taskError("Could not record what triggered the routine.", { cause }),
+      ),
+    );
+
+    const triggerEvent: ScheduledTaskService["Service"]["triggerEvent"] = Effect.fn(
+      "ScheduledTaskService.triggerEvent",
+    )(function* (input) {
+      const skipped = (reason: string) => ({ _tag: "skipped" as const, reason });
+      const taskId = decodeTaskId(input.taskId);
+      if (Option.isNone(taskId)) return skipped("No such routine.");
+      const task = yield* findTask(taskId.value);
+      if (task === null) return skipped("No such routine.");
+      if (!isScheduledTaskEventSchedule(task.schedule) || isWebhookBackedSchedule(task.schedule))
+        return skipped("The routine's trigger is not an event.");
+      if (!task.enabled) return skipped("The routine is paused.");
+      const fireKey = `${task.id}:event:${input.eventId}`;
+      if (!(yield* saveTriggerContext(`scheduled-task-message:${fireKey}`, task.id, input.context)))
+        return skipped("The routine already ran for this event.");
+      const frameId = Buffer.from(
+        yield* random
+          .randomBytes(6)
+          .pipe(Effect.mapError((cause) => taskError("Could not frame the event.", { cause }))),
+      ).toString("hex");
+      const { prompt } = renderWebhookPrompt(
+        task.prompt,
+        {
+          method: "EVENT",
+          path: "",
+          query: "",
+          headers: {},
+          bodyText: JSON.stringify(input.payload),
+        },
+        frameId,
+      );
+      const result = yield* runTask(task, "manual", undefined, undefined, {
+        eventId: input.eventId,
+        prompt,
+      }).pipe(
+        Effect.mapError((cause) =>
+          isScheduledTaskError(cause)
+            ? cause
+            : taskError("Could not run the routine.", { taskId: task.id, cause }),
+        ),
+      );
+      return { _tag: "started" as const, threadId: result.threadId };
     });
 
     const rotateWebhookToken: ScheduledTaskService["Service"]["rotateWebhookToken"] = Effect.fn(
@@ -2639,7 +2754,20 @@ export const layer = Layer.effect(
                     )
                       ? null
                       : "repeat");
-                  if (guard === null) return null;
+                  if (guard === null) {
+                    yield* saveTriggerContext(
+                      `scheduled-task-message:${task.id}:webhook:${deliveryId}`,
+                      task.id,
+                      {
+                        github: {
+                          ...(match.context.repo === undefined ? {} : { repo: match.context.repo }),
+                          ...(match.context.pr === undefined ? {} : { pr: match.context.pr }),
+                        },
+                        hops: match.context.hops,
+                      },
+                    ).pipe(Effect.ignore);
+                    return null;
+                  }
                   yield* recordTriggerSkip(
                     loopGuardSkip({ taskId: task.id, triggerType: "github", at: iso(now) }, guard),
                   ).pipe(Effect.ignore);
@@ -2991,6 +3119,7 @@ export const layer = Layer.effect(
       listWebhookDeliveries,
       getWebhookDelivery,
       triggerWebhook,
+      triggerEvent,
     });
   }),
 );
