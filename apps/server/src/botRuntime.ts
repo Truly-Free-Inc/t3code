@@ -10,6 +10,7 @@ import * as BotService from "./bots/BotService.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as BotMailbox from "./routineTriggers/BotMailbox.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as RoutineOutputs from "./routineTriggers/RoutineOutputs.ts";
@@ -91,4 +92,11 @@ export const layerRoutineOutputTargets = Layer.effectDiscard(
           .pipe(Effect.mapError(outputFailed)),
     });
   }),
+);
+
+/** Slack, routine outputs and bots' mailboxes: what wakes routines and where they answer. */
+export const layerRoutineChannels = Layer.mergeAll(
+  layerSlackBotChannel,
+  layerRoutineOutputTargets,
+  BotMailbox.layerPollerRunning.pipe(Layer.provide(BotMailbox.layerGmail)),
 );

@@ -148,6 +148,7 @@ import Migration0134 from "./Migrations/134_Bots.ts";
 import Migration0135 from "./Migrations/135_TeamRelayBots.ts";
 import Migration0136 from "./Migrations/136_BotGateway.ts";
 import Migration0150 from "./Migrations/150_RoutineTriggers.ts";
+import Migration0151 from "./Migrations/151_RoutineMailboxCursor.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -289,6 +290,7 @@ const migrationEntries = [
   [136, "BotGateway", Migration0136],
   // 137-149 are left for sibling bot branches; renumber at integration if needed.
   [150, "RoutineTriggers", Migration0150],
+  [151, "RoutineMailboxCursor", Migration0151],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
