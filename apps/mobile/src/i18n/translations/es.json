@@ -14004,5 +14004,10 @@
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "20102b1884591f73": "Aún no hay agentes"
+  "20102b1884591f73": "Aún no hay agentes",
+  "d46b1146311eaa37": "Al ocurrir un evento",
+  "626df16dfe811477": "Al recibir un mensaje de Slack",
+  "70cd181164628d7f": "Al recibir una mención en Slack",
+  "982a5d73c4d3653c": "Al ocurrir un evento de GitHub",
+  "ee6389e801d2cf3e": "Al recibir un correo"
 }

@@ -45,8 +45,12 @@ const withRouter = (
     const sql = yield* SqlClient.SqlClient;
     yield* body({ router, triggered, sql });
   }).pipe(
-    Effect.provide(RoutineEventRouter.layer.pipe(Layer.provide(scheduled))),
-    Effect.provide(SqlitePersistence.layerMemory),
+    Effect.provide(
+      RoutineEventRouter.layer.pipe(
+        Layer.provide(scheduled),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
   );
 };
 

@@ -694,6 +694,10 @@ function ScheduledTaskEditor(props: {
     ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
       ? [{ value: "webhook" as const, label: m(msg("On webhook")) }]
       : []),
+    // Slack, GitHub and mail triggers are set by agents; the form keeps them as is.
+    ...(draft.schedule.eventSchedule === undefined
+      ? []
+      : [{ value: "event" as const, label: m(msg("On event")) }]),
   ];
   const runAt = new Date(draft.schedule.runAt);
   const intervalValid = parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1;

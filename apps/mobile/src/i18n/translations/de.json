@@ -14038,5 +14038,10 @@
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "20102b1884591f73": "Noch keine Agenten"
+  "20102b1884591f73": "Noch keine Agenten",
+  "d46b1146311eaa37": "Bei Ereignis",
+  "626df16dfe811477": "Bei Slack-Nachricht",
+  "70cd181164628d7f": "Bei Slack-Erwähnung",
+  "982a5d73c4d3653c": "Bei GitHub-Ereignis",
+  "ee6389e801d2cf3e": "Bei E-Mail"
 }

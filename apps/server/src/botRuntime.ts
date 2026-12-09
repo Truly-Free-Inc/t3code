@@ -48,7 +48,7 @@ export const layerTeamRelayBotChannel = Layer.effectDiscard(
 );
 
 /** Slack as a bot channel, and every Slack message to the bot's routines. */
-export const layerSlackBotChannel = Layer.effectDiscard(
+const layerSlackBotChannel = Layer.effectDiscard(
   Effect.gen(function* () {
     const slack = yield* SlackBots.SlackBots;
     const channels = yield* BotChannel.BotChannels;

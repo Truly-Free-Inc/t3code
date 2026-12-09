@@ -12,7 +12,7 @@ export const GITHUB_SIGNATURE: ScheduledTaskWebhookSignature = {
 };
 
 /** GitHub retries a delivery under the same id, so it is the replay key. */
-export const GITHUB_REPLAY_KEY = "{{headers.x-github-delivery}}";
+const GITHUB_REPLAY_KEY = "{{headers.x-github-delivery}}";
 
 export interface GitHubTriggerContext {
   readonly event: string;

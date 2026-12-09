@@ -248,7 +248,7 @@ const ScheduledTaskSlackMentionSchedule = Schema.Struct({
     "Run when someone mentions the bot in Slack, instead of a conversation. Prompt can use {{body.text}}.",
 });
 
-export const GITHUB_TRIGGER_EVENTS = [
+const GITHUB_TRIGGER_EVENTS = [
   "pull_request",
   "pull_request_review",
   "pull_request_review_comment",

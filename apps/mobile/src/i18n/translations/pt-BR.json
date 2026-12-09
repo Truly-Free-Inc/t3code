@@ -13984,5 +13984,10 @@
   "5a6ecd53c23f1ef1": [["address"], " · pareado diretamente"],
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
-  "20102b1884591f73": "Nenhum agente ainda"
+  "20102b1884591f73": "Nenhum agente ainda",
+  "d46b1146311eaa37": "Em evento",
+  "626df16dfe811477": "Em mensagem do Slack",
+  "70cd181164628d7f": "Em menção no Slack",
+  "982a5d73c4d3653c": "Em evento do GitHub",
+  "ee6389e801d2cf3e": "Em e-mail"
 }

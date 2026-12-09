@@ -4,8 +4,8 @@
  * chain stops after three hops, and an identical trigger within two minutes runs once.
  */
 
-export const MAX_BOT_HOPS = 3;
-export const REPEAT_WINDOW_MS = 120_000;
+const MAX_BOT_HOPS = 3;
+const REPEAT_WINDOW_MS = 120_000;
 
 export type LoopGuardReason = "own_message" | "bot_message" | "max_hops" | "repeat";
 

@@ -32,7 +32,7 @@ import * as TeamRelayHost from "../teamRelay/TeamRelayHost.ts";
 import * as SlackApiLive from "./SlackApi.ts";
 import { SlackApi, type SlackClient, type SlackEnvelope } from "./SlackApi.ts";
 
-export const SLACK_BOT_CHANNEL: BotChannelId = "slack";
+const SLACK_BOT_CHANNEL: BotChannelId = "slack";
 const APPROVAL_ACTION = "t3_approval";
 const HOPS_EVENT = "t3_routine";
 /** Slack refuses text blocks over 3000 characters; the T3 thread has the whole answer. */
@@ -106,7 +106,7 @@ const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 const escape = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-export const conversationKeyOf = (channel: string, rootTs: string) => `slack:${channel}:${rootTs}`;
+const conversationKeyOf = (channel: string, rootTs: string) => `slack:${channel}:${rootTs}`;
 const parseConversationKey = (key: string) => {
   const match = /^slack:([^:]+):(.+)$/u.exec(key);
   return match === null ? undefined : { channel: match[1]!, threadTs: match[2]! };
@@ -565,7 +565,7 @@ const ResolvedPerson = Schema.Struct({ personId: Schema.String, displayName: Sch
 const decodeResolvedPerson = Schema.decodeUnknownEffect(ResolvedPerson);
 
 /** Slack askers become relay people through the host's teamrelay.resolveperson. */
-export const layerPeopleFromTeamRelay = Layer.effect(
+const layerPeopleFromTeamRelay = Layer.effect(
   SlackPeople,
   Effect.gen(function* () {
     const host = yield* TeamRelayHost.TeamRelayHost;
