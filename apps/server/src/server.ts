@@ -691,6 +691,8 @@ const layerBotThreads = BotThreads.layerWithProjections;
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerBotThreads),
+  // Read where present: turn start and session preparation give bot turns their gateway.
+  Layer.provide(BotGateway.layerLive),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
