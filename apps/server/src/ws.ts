@@ -162,6 +162,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Bots from "./bots/BotService.ts";
+import * as BotSkills from "./bots/BotSkills.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2068,6 +2069,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const bots = yield* Bots.BotService;
+      const botSkills = yield* BotSkills.BotSkills;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3210,6 +3212,13 @@ export const layerWsRpc = (
         [WS_METHODS.botsSetEnabled]: (input) => bots.setEnabled(input),
         [WS_METHODS.botsDelete]: (input) => bots.delete(input),
         [WS_METHODS.botsMessage]: (input) => bots.message(input),
+        [WS_METHODS.botSkillsList]: (input) => botSkills.list(input),
+        [WS_METHODS.botSkillsGet]: (input) => botSkills.get(input),
+        [WS_METHODS.botSkillsSave]: (input) => botSkills.save(input),
+        [WS_METHODS.botSkillsAccept]: (input) => botSkills.accept(input),
+        [WS_METHODS.botSkillsDiscard]: (input) => botSkills.discard(input),
+        [WS_METHODS.botSkillsRemove]: (input) => botSkills.remove(input),
+        [WS_METHODS.botBehavioursSet]: (input) => botSkills.setBehaviours(input),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(

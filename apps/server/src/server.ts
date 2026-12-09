@@ -12,6 +12,7 @@ import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchRea
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as BotRuntime from "./botRuntime.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
+import * as BotSkills from "./bots/BotSkills.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -687,11 +688,14 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
 const layerBotThreads = BotThreads.layerWithProjections;
+const layerBotSkills = BotSkills.layer.pipe(Layer.provide(layerBotThreads));
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerBotThreads),
   // Read where present: turn start and session preparation give bot turns their gateway.
   Layer.provide(BotGateway.layerLive),
+  // Read where present: turn start loads a bot turn's accepted skills.
+  Layer.provide(layerBotSkills),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -779,6 +783,7 @@ const layerServerRestart = Layer.effect(
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerBotThreads,
+  layerBotSkills,
   BotRuntime.layerBots,
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -991,6 +996,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(layerBotSkills),
     Layer.provide(BotThreads.layerWithProjections),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),

@@ -1,3 +1,4 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest names the plugin folder.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -89,6 +90,10 @@ const encodeFiles = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Arra
 const decodeBehaviours = Schema.decodeUnknownEffect(Schema.fromJsonString(BotBehaviours));
 const encodeBehaviours = Schema.encodeUnknownEffect(Schema.fromJsonString(BotBehaviours));
 const decodeNames = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(BotSkillName)));
+
+const isBotError = Schema.is(BotError);
+const sameBehaviours = Schema.toEquivalence(BotBehaviours);
+const encodeDigestPart = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 const fail = (reason: BotErrorReason, message: string, botId?: BotId, cause?: unknown) =>
   new BotError({
@@ -194,7 +199,7 @@ const make = Effect.gen(function* () {
   const listAfter = (botId: BotId) =>
     listUnchecked(botId).pipe(
       Effect.mapError((cause) =>
-        cause instanceof BotError ? cause : fail("failed", "Could not read skills.", botId, cause),
+        isBotError(cause) ? cause : fail("failed", "Could not read skills.", botId, cause),
       ),
     );
 
@@ -370,7 +375,7 @@ const make = Effect.gen(function* () {
         const after = input.behaviours[key];
         if (before.enabled !== after.enabled) {
           yield* audit(input.botId, `behaviour.${key}`, after.enabled ? "on" : "off");
-        } else if (JSON.stringify(before) !== JSON.stringify(after)) {
+        } else if (!sameBehaviours({ ...previous, [key]: after }, previous)) {
           yield* audit(input.botId, `behaviour.${key}`, "updated");
         }
       }
@@ -385,7 +390,7 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
       Effect.flatMap((rows) => {
         const json = rows[0]?.skills_json ?? null;
-        return json === null ? Effect.succeed(undefined) : decodeNames(json);
+        return json === null ? Effect.undefined : decodeNames(json);
       }),
     );
 
@@ -398,13 +403,15 @@ const make = Effect.gen(function* () {
   ) {
     const digest = NodeCrypto.createHash("sha256");
     for (const row of rows) {
-      digest.update(JSON.stringify([row.name, row.version, row.description, row.body, row.files]));
+      digest.update(
+        yield* encodeDigestPart([row.name, row.version, row.description, row.body, row.files]),
+      );
     }
     const pluginDir = path.join(config.stateDir, "bot-skills", digest.digest("hex").slice(0, 32));
     yield* fs.makeDirectory(path.join(pluginDir, ".claude-plugin"), { recursive: true });
     yield* fs.writeFileString(
       path.join(pluginDir, ".claude-plugin", "plugin.json"),
-      `${JSON.stringify({ name: BOT_SKILLS_PLUGIN, version: "1.0.0" })}\n`,
+      `{"name":"${BOT_SKILLS_PLUGIN}","version":"1.0.0"}\n`,
     );
     for (const row of rows) {
       const skillDir = path.join(pluginDir, "skills", row.name);
@@ -449,7 +456,7 @@ const make = Effect.gen(function* () {
     (effect, input) =>
       effect.pipe(
         Effect.mapError((cause) =>
-          cause instanceof BotError
+          isBotError(cause)
             ? cause
             : fail("failed", "Could not load the bot's skills.", input.botId, cause),
         ),
