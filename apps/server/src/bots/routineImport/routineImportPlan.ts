@@ -179,6 +179,15 @@ function readGrokBotExport(input: RoutineImportSourceInput): ReadExport {
   return { routines: [...routines.values()], bots, problems };
 }
 
+/** Instruction text by source routine id; plans leave it out so they stay small on the wire. */
+export function routineInstructions(input: RoutineImportSourceInput): ReadonlyMap<string, string> {
+  return new Map(
+    readGrokBotExport(input).routines.flatMap((routine) =>
+      routine.instruction === null ? [] : [[routine.sourceId, routine.instruction] as const],
+    ),
+  );
+}
+
 type Verdict = Omit<RoutineImportPlanItem, "sourceId" | "name" | "sourceTrigger">;
 
 const attention = (

@@ -199,6 +199,7 @@ import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as TeamRelay from "../src/teamRelay/TeamRelay.ts";
 import * as TeamRelayChat from "../src/teamRelay/TeamRelayChat.ts";
 import * as TeamRelayHost from "../src/teamRelay/TeamRelayHost.ts";
+import * as RoutineImportService from "../src/bots/routineImport/RoutineImportService.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
@@ -1384,6 +1385,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(TeamRelay.TeamRelay)({}),
         Layer.mock(TeamRelayChat.TeamRelayChat)({}),
         Layer.mock(TeamRelayHost.TeamRelayHost)({}),
+        Layer.mock(RoutineImportService.RoutineImportService)({}),
         Layer.mock(Bots.BotService)({}),
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),

@@ -11,6 +11,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as BotRuntime from "./botRuntime.ts";
+import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -1028,10 +1029,13 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
   Layer.provide(
-    TeamRelayBots.layer.pipe(
-      Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
-      Layer.provide(TeamRelaySocket.layer),
-      Layer.provideMerge(TeamRelay.layer),
+    Layer.merge(
+      TeamRelayBots.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
+        Layer.provide(TeamRelaySocket.layer),
+        Layer.provideMerge(TeamRelay.layer),
+      ),
+      RoutineImportService.layer,
     ),
   ),
   // The same activity instance RunExecutionService reports to, by layer memoization.

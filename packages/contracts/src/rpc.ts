@@ -522,6 +522,12 @@ import {
   BotUpsertInput,
   BotWakeResult,
 } from "./bots.ts";
+import {
+  RoutineImportApplyResult,
+  RoutineImportError,
+  RoutineImportInput,
+  RoutineImportPlan,
+} from "./routineImport.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -733,6 +739,8 @@ export const WS_METHODS = {
   botsSetEnabled: "bots.setEnabled",
   botsDelete: "bots.delete",
   botsMessage: "bots.message",
+  botsPlanRoutineImport: "bots.planRoutineImport",
+  botsApplyRoutineImport: "bots.applyRoutineImport",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2796,6 +2804,18 @@ const WsBotsMessageRpc = Rpc.make(WS_METHODS.botsMessage, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsPlanRoutineImportRpc = Rpc.make(WS_METHODS.botsPlanRoutineImport, {
+  payload: RoutineImportInput,
+  success: RoutineImportPlan,
+  error: Schema.Union([RoutineImportError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsApplyRoutineImportRpc = Rpc.make(WS_METHODS.botsApplyRoutineImport, {
+  payload: RoutineImportInput,
+  success: RoutineImportApplyResult,
+  error: Schema.Union([RoutineImportError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3010,6 +3030,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsSetEnabledRpc,
   WsBotsDeleteRpc,
   WsBotsMessageRpc,
+  WsBotsPlanRoutineImportRpc,
+  WsBotsApplyRoutineImportRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,

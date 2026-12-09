@@ -132,6 +132,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsSetEnabled]: "bots",
   [WS_METHODS.botsDelete]: "bots",
   [WS_METHODS.botsMessage]: "bots",
+  [WS_METHODS.botsPlanRoutineImport]: "bots",
+  [WS_METHODS.botsApplyRoutineImport]: "bots",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",

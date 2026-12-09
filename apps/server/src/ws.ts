@@ -162,6 +162,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Bots from "./bots/BotService.ts";
+import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2068,6 +2069,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const bots = yield* Bots.BotService;
+      const routineImport = yield* RoutineImportService.RoutineImportService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3210,6 +3212,8 @@ export const layerWsRpc = (
         [WS_METHODS.botsSetEnabled]: (input) => bots.setEnabled(input),
         [WS_METHODS.botsDelete]: (input) => bots.delete(input),
         [WS_METHODS.botsMessage]: (input) => bots.message(input),
+        [WS_METHODS.botsPlanRoutineImport]: (input) => routineImport.plan(input),
+        [WS_METHODS.botsApplyRoutineImport]: (input) => routineImport.apply(input),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -4766,6 +4770,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const routineImport = yield* RoutineImportService.RoutineImportService;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4872,6 +4877,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelay.TeamRelay, teamRelay),
                   Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
+                  Layer.succeed(RoutineImportService.RoutineImportService, routineImport),
                 ),
               ),
               Layer.provide(OtlpEndpointCheck.layer),
