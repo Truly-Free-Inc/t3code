@@ -222,6 +222,12 @@ const make = Effect.gen(function* () {
       case "send_prompt": {
         const text = payload.text?.trim();
         if (!text) return { outcome: "refused" as const, reason: "empty prompt" };
+        // A turn here would run as the owner's; people talk to a bot where they asked it.
+        if (botThreads !== null && (yield* botThreads.state(threadId)) !== undefined)
+          return {
+            outcome: "refused" as const,
+            reason: "talk to the bot in the conversation where you asked it",
+          };
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",

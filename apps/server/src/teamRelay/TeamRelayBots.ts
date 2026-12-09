@@ -61,6 +61,8 @@ export class TeamRelayBots extends Context.Service<
     readonly channel: BotChannel;
     /** Hears bots' conversations and answers in their threads; keeps their sessions open. */
     readonly start: (bots: BotWaker) => Effect.Effect<void>;
+    /** One pass of what `start` repeats: brings every bot's key and session in line with BotService. */
+    readonly reconcile: Effect.Effect<void>;
   }
 >()("t3/teamRelay/TeamRelayBots") {}
 
@@ -130,6 +132,7 @@ const make = Effect.gen(function* () {
   const sessions = new Map<BotId, BotSession>();
   let waker: BotWaker | null = null;
   let ownerPersonId: string | null = null;
+  let hostPubkey: string | null = null;
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -401,9 +404,9 @@ const make = Effect.gen(function* () {
     const secretKey = yield* botKey(bot.id);
     const pubkey = publicKeyOf(secretKey);
     const row = yield* relayRow(bot.id);
+    if (hostPubkey === null) hostPubkey = yield* host.register;
     let state: RelayBotState;
     if (row === undefined || row.relay_url !== credentials.url || row.pubkey !== pubkey) {
-      const hostPubkey = yield* host.register;
       const proof = signEvent(secretKey, {
         kind: KIND.httpAuth,
         created_at: yield* nowSeconds,
@@ -471,7 +474,12 @@ const make = Effect.gen(function* () {
     );
 
   const reconcileAll = Effect.gen(function* () {
-    if (!(yield* relayOn)) return;
+    if (waker === null || !(yield* relayOn)) return;
+    // Bots off, or unreadable: leave every bot as it is rather than read that as deleted.
+    const listed = yield* waker.list().pipe(Effect.option);
+    if (listed._tag === "None") return;
+    bots.clear();
+    for (const bot of listed.value.bots) bots.set(bot.id, bot);
     const rows = yield* sql<RelayBotRow>`SELECT * FROM team_relay_bot`;
     const ids = new Set<BotId>([...bots.keys(), ...rows.map((row) => row.bot_id as BotId)]);
     for (const botId of ids) {
@@ -579,7 +587,6 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.mapError(channelError("askApproval"))),
   );
 
-  let hostPubkey: string | null = null;
   const linkToThread: BotChannel["linkToThread"] = (threadId) =>
     hostPubkey === null
       ? "/team-relay"
@@ -653,15 +660,7 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("TeamRelayBots.start")(function* (bots_: BotWaker) {
     waker = bots_;
     yield* host.setBotThreads(botThreadHandler);
-    const listed = yield* bots_.list().pipe(
-      Effect.map((result) => result.bots),
-      Effect.orElseSucceed(() => []),
-    );
-    for (const bot of listed) if (!bots.has(bot.id)) bots.set(bot.id, bot);
-    yield* host.register.pipe(
-      Effect.tap((pubkey) => Effect.sync(() => (hostPubkey = pubkey))),
-      Effect.ignore,
-      Effect.andThen(reconcileAll),
+    yield* reconcileAll.pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("team relay: bots failed to start", { cause }),
       ),
@@ -679,6 +678,9 @@ const make = Effect.gen(function* () {
       botChanged,
     },
     start,
+    reconcile: reconcileAll.pipe(
+      Effect.catchCause((cause) => Effect.logWarning("team relay: bots failed to sync", { cause })),
+    ),
   });
 });
 

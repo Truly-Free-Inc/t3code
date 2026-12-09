@@ -1117,8 +1117,14 @@ describe("TeamRelayBots", () => {
     const wakes = yield* Queue.unbounded<BotWakeInput>();
     const answers: Array<{ readonly askerId: string; readonly decision: string }> = [];
     const turnAsker = { id: "p-bob" };
+    /** The bots BotService has saved, as its `list` returns them. */
+    const saved = new Map<string, Bot>();
+    const listing = { fails: false };
     const waker: TeamRelayBots.BotWaker = {
-      list: () => Effect.succeed({ bots: [] }),
+      list: () =>
+        listing.fails
+          ? Effect.fail(new BotError({ reason: "disabled-in-settings", message: "Bots are off." }))
+          : Effect.sync(() => ({ bots: [...saved.values()] })),
       wake: (input) =>
         Queue.offer(wakes, input).pipe(
           Effect.as({
@@ -1138,7 +1144,7 @@ describe("TeamRelayBots", () => {
               }),
             ),
     };
-    return { wakes, answers, turnAsker, waker };
+    return { wakes, answers, turnAsker, waker, saved, listing };
   });
 
   const withBots = <A, E>(
@@ -1165,6 +1171,17 @@ describe("TeamRelayBots", () => {
           streamStoredEventsFrom: () => Stream.never,
         },
       );
+    });
+
+  /** BotService saved the bot, then told its channels. */
+  const save = (
+    bots: TeamRelayBots.TeamRelayBots["Service"],
+    waker: Effect.Success<typeof makeWaker>,
+    saved: Bot,
+  ) =>
+    Effect.suspend(() => {
+      waker.saved.set(saved.id, saved);
+      return bots.channel.botChanged!({ _tag: "saved", bot: saved });
     });
 
   const botKeyOf = (fake: FakeRelay, kind: "personal" | "team") =>
@@ -1198,9 +1215,9 @@ describe("TeamRelayBots", () => {
   });
 
   it.effect("registers a bot on this host with proof it holds its key, and a bot profile", () =>
-    withBots({ checkLevels: true }, ({ fake, bots }) =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
       Effect.gen(function* () {
-        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("personal") });
+        yield* save(bots, waker, bot("personal"));
         const pal = botKeyOf(fake, "personal");
         expect(fake.bots.get(pal)).toEqual({
           ownerId: "p-alice",
@@ -1214,10 +1231,26 @@ describe("TeamRelayBots", () => {
     ),
   );
 
+  it.effect("keeps bots up when BotService can't list them, and stops one deleted meanwhile", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        yield* save(bots, waker, bot("personal"));
+        const pal = botKeyOf(fake, "personal");
+        waker.listing.fails = true;
+        yield* bots.reconcile;
+        expect(fake.bots.get(pal)?.state).toBe("live");
+        waker.listing.fails = false;
+        waker.saved.clear();
+        yield* bots.reconcile;
+        expect(fake.bots.get(pal)?.state).toBe("disabled");
+      }),
+    ),
+  );
+
   it.effect("a DM wakes a personal bot only from its owner", () =>
     withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
       Effect.gen(function* () {
-        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("personal") });
+        yield* save(bots, waker, bot("personal"));
         const pal = botKeyOf(fake, "personal");
         const chat = yield* TeamRelayChat.TeamRelayChat;
         // The real relay keeps anyone else out of a personal bot's DMs; the host checks anyway.
@@ -1250,11 +1283,11 @@ describe("TeamRelayBots", () => {
   it.effect("a mention wakes a team bot, and its reply carries the root and a thread link", () =>
     withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
       Effect.gen(function* () {
-        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+        yield* save(bots, waker, bot("team"));
         const helper = botKeyOf(fake, "team");
         expect(fake.bots.get(helper)?.state).toBe("pending");
         fake.approveBot(helper);
-        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+        yield* save(bots, waker, bot("team"));
         const bob = yield* bobConnection(fake);
         yield* bob.publish(
           signEvent(BOB_KEY, {
@@ -1317,10 +1350,10 @@ describe("TeamRelayBots", () => {
     bots: TeamRelayBots.TeamRelayBots["Service"],
   ) =>
     Effect.gen(function* () {
-      yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+      yield* save(bots, waker, bot("team"));
       const helper = botKeyOf(fake, "team");
       fake.approveBot(helper);
-      yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team") });
+      yield* save(bots, waker, bot("team"));
       const bob = yield* bobConnection(fake);
       yield* bob.publish(
         signEvent(BOB_KEY, {
@@ -1349,7 +1382,13 @@ describe("TeamRelayBots", () => {
       return { helper, threadId, botThread, question };
     });
 
-  const answer = (fake: FakeRelay, secretKey: Uint8Array, botThread: string) =>
+  const answer = (
+    fake: FakeRelay,
+    secretKey: Uint8Array,
+    botThread: string,
+    action = "answer_approval",
+    payload: object = { requestId: "request-1", decision: "accept" },
+  ) =>
     Effect.gen(function* () {
       const connection = yield* bobConnection(fake, secretKey);
       const event = signEvent(secretKey, {
@@ -1357,9 +1396,9 @@ describe("TeamRelayBots", () => {
         created_at: NOW,
         tags: [
           ["h", botThread],
-          ["action", "answer_approval"],
+          ["action", action],
         ],
-        content: JSON.stringify({ requestId: "request-1", decision: "accept" }),
+        content: JSON.stringify(payload),
       });
       const published = yield* connection.publish(event).pipe(Effect.exit);
       if (published._tag === "Failure") return { outcome: "refused by the relay" };
@@ -1395,6 +1434,10 @@ describe("TeamRelayBots", () => {
         expect(waker.answers).toEqual([]);
         expect(yield* answer(fake, BOB_KEY, botThread)).toMatchObject({ outcome: "done" });
         expect(waker.answers).toEqual([{ askerId: "p-bob", decision: "accept" }]);
+        // A prompt straight into the bot thread would run as the owner's turn.
+        expect(
+          yield* answer(fake, BOB_KEY, botThread, "send_prompt", { text: "rm -rf /" }),
+        ).toMatchObject({ outcome: "refused" });
       }),
     ),
   );
@@ -1404,7 +1447,7 @@ describe("TeamRelayBots", () => {
     withBots({ checkLevels: false }, ({ fake, waker, bots }) =>
       Effect.gen(function* () {
         const { helper, threadId, botThread } = yield* askedApproval(fake, waker, bots);
-        yield* bots.channel.botChanged!({ _tag: "saved", bot: bot("team", false) });
+        yield* save(bots, waker, bot("team", false));
         expect(fake.bots.get(helper)?.state).toBe("disabled");
         const reply = yield* bots.channel
           .reply({

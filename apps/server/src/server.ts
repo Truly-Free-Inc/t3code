@@ -775,11 +775,12 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+// BotChannels comes out with BotService so adapters register with the registry it reads.
 const layerBotService = BotService.layer.pipe(
+  Layer.provideMerge(BotChannel.layer),
   Layer.provide(
     Layer.mergeAll(
       layerBotThreads,
-      BotChannel.layer,
       ProjectionStoreV2.layer,
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
     ),
@@ -1016,14 +1017,14 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Keeps shared Team Relay threads mirrored and their collaborators' actions heard.
   Layer.effectDiscard(TeamRelayHost.TeamRelayHost.pipe(Effect.flatMap((host) => host.start))),
-  // Team Relay as a bot channel: the same BotChannels instance BotService asks.
+  // Team Relay as a bot channel, registered with the BotChannels that BotService reads.
   Layer.effectDiscard(
     Effect.gen(function* () {
       const relayBots = yield* TeamRelayBots.TeamRelayBots;
       yield* (yield* BotChannel.BotChannels).register(relayBots.channel);
       yield* relayBots.start(yield* BotService.BotService);
     }),
-  ).pipe(Layer.provide(BotChannel.layer)),
+  ),
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
