@@ -1669,41 +1669,18 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "team-relay",
     title: msg("Team Relay connection"),
     to: "/settings/team-relay",
-    searchTerms: [
-      msg("nostr relay url key org people roles deactivate guests admin google sign in client id"),
-    ],
+    searchTerms: [msg("nostr relay url key org sign in status google client id")],
     teamRelayOnly: true,
   },
   {
-    id: "team-relay-org-settings",
-    title: msg("Team Relay org admin"),
+    id: "team-relay-comms",
+    title: msg("Comms: people, bots and org admin"),
     to: "/settings/team-relay",
     searchTerms: [
       msg(
-        "org settings invite requests approve user groups confidential mode grants thread sharing",
+        "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention",
       ),
     ],
-    teamRelayOnly: true,
-  },
-  {
-    id: "team-relay-full-access",
-    title: msg("Team Relay full-access thread shares"),
-    to: "/settings/team-relay",
-    searchTerms: [msg("shared threads full access share owner approvals audit")],
-    teamRelayOnly: true,
-  },
-  {
-    id: "team-relay-compliance",
-    title: msg("Team Relay compliance"),
-    to: "/settings/team-relay",
-    searchTerms: [msg("compliance officer legal hold ediscovery search export audit session")],
-    teamRelayOnly: true,
-  },
-  {
-    id: "team-relay-retention",
-    title: msg("Team Relay retention"),
-    to: "/settings/team-relay",
-    searchTerms: [msg("retention policy delete keep days messages")],
     teamRelayOnly: true,
   },
   {

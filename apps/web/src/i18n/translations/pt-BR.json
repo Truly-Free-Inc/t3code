@@ -6684,7 +6684,6 @@
   "6e63446be265174c": "Abrir issues",
   "c239ef746faef305": "Usar o T3 Code em outro app (MCP)",
   "c4a57796810f295b": "Abrir workflows",
-  "83d7b4539ed33567": "Abrir Team Relay",
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
@@ -17398,7 +17397,6 @@
   "51bd15d8252ba5c0": "Seletor de arquivos: alternar",
   "cee9ef2f56b8a6fe": "Pesquisa no projeto: alternar",
   "f5ba039534aba954": "Uso: Mostrar ou ocultar",
-  "b281260e131e3d56": "Team Relay: Abrir",
   "29da4b42e31e8c18": "Tema: selecionar",
   "3c179a2c2a4a2564": "Aparência: alternar ciclicamente",
   "5e3be85aabbe71d4": "Editor de temas: alternar",
@@ -17542,15 +17540,6 @@
       "c": "Conexões"
     },
     ". Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam."
-  ],
-  "95e8f4797927128b": [
-    "Conecte este servidor ao Team Relay auto-hospedado da sua organização e gerencie as pessoas dele. Configure em ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Configurações → Team Relay"
-    },
-    "."
   ],
   "ce6a3933a976ac7e": [
     "Permite que o painel Dispositivo reserve simuladores e emuladores do seu próprio pool",
@@ -21479,15 +21468,6 @@
   "1530004d22f67c92": "Adicionar provedor de segredos",
   "f1d6eafab620f7a8": "novo 1password cofre op cli conta",
   "c56033ada73c4024": "Conexão do Team Relay",
-  "dbc0bb13ab36a3d0": "nostr relay url key org people roles deactivate guests admin google sign in client id chave pessoas funções desativar convidados google login id do cliente",
-  "516b30395b282fa4": "Administração da organização no Team Relay",
-  "63e186323ceddf78": "org settings invite requests approve user groups confidential mode grants thread sharing configurações organização pedidos convite aprovar grupos usuários modo confidencial concessões compartilhamento threads",
-  "ef86121f0b999931": "Team Relay: threads com acesso total",
-  "51649dd85894153b": "threads compartilhados acesso total compartilhar proprietário aprovações auditoria shared threads full access",
-  "971644d892cfe536": "Conformidade no Team Relay",
-  "8d87c2b53755e4ed": "compliance officer legal hold ediscovery search export audit session responsável conformidade retenção legal pesquisa exportação auditoria sessão",
-  "653392ed2c7726bc": "Retenção de dados no Team Relay",
-  "48ef19f414a172eb": "retention policy delete keep days messages retenção política excluir manter dias mensagens",
   "3ef2f40a87c9dfca": "Threads arquivadas",
   "bdf0ae3b21ae39bf": "restaurar reabrir excluídos histórico projetos",
   "848e3a957d60d93d": "Dê um rótulo ao host.",
@@ -23506,5 +23486,68 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
+  "c7157a06900deddf": "Open Comms",
+  "817e64ef8ae6c799": "Open Comms bots",
+  "b7cd88747cef3d09": "Open Comms people",
+  "f180b5cbb0585f5a": "Open Comms org admin",
+  "e3bfb460b6f76e0e": "Open Comms compliance",
+  "1ddc276cc88cb5f9": "Directory",
+  "0989bdc84092403e": "Bots on your org's relay. Message a live team bot to start a DM with it.",
+  "5c86c5e0059b9518": "Could not load bots",
+  "690858e095ebf46a": ["Runs on host ", ["host"]],
+  "14126f0dda922d95": ["Owner: ", ["owner"], " · runs on host ", ["host"]],
+  "688fefe633059e3b": "Approvals",
+  "13fea3644134910d": "Team bots wait for an Admin before they can act. Rejecting a pending bot disables it; enabling it again returns it to pending.",
+  "88963ac28680b5d7": "Tool access",
+  "acf1de4fa164d787": "Managed in TruSphere",
+  "2299e94da321d04e": "Which tools each bot may call is set in TruSphere: Admin Center → Integrations → MCP → Bots. Every call is also limited to what the person who asked may do.",
+  "e32ee2e33ee54388": "Live",
+  "0a293ffdc4825d63": "Pending",
+  "8d1c24f287b500d6": "Disabled",
+  "aebd87f1fcfb1702": "Personal",
+  "bb2535d1ee84d914": "Team",
+  "df0b13d74a5eae90": "Enable",
+  "8b9848bccc678371": "Comms breadcrumb",
+  "d700cb474ad870f3": "Comms sections",
+  "cace16dec1afac2f": "Chat",
+  "34ff3e4bbce4b87f": "Bots",
+  "1af57f9598e1c6c0": "People",
+  "79078ad21bf57544": "Org admin",
+  "c3ecfc3bc68981ad": "Compliance",
+  "a962846abd7b0dbe": "Comms",
+  "19992f109cc49c40": "Comms: Open",
+  "f02dd199e0381e22": [
+    "Connect this server to your org's self-hosted Team Relay. Set it up in",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Settings → Team Relay"
+    },
+    ", and manage people, bots and the org in ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Comms"
+    },
+    "."
+  ],
+  "fee7adedb166a647": [
+    "Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. Manage them in",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Comms → Bots"
+    },
+    "."
+  ],
+  "a98b9e398c3438cc": "Comms",
+  "4e62e15c4016d843": "People, bots and org admin",
+  "f8cf4cb9d7890716": "Manage people, roles, groups, bots, org settings and compliance in Comms.",
+  "21ba7e7ab73bab4d": "Open Comms",
+  "96402a2df1a1cc12": "nostr relay url key org sign in status google client id",
+  "33a55d98c5462724": "Comms: people, bots and org admin",
+  "5a93a2584e728181": "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention"
 }

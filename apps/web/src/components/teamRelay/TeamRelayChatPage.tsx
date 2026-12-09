@@ -81,7 +81,7 @@ export function TeamRelayChatPage() {
   );
 }
 
-function TeamRelayChat({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function TeamRelayChat({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
@@ -92,7 +92,7 @@ function TeamRelayChat({ environmentId }: { readonly environmentId: EnvironmentI
     messages,
   );
   const select = (next: TeamRelayConversation) =>
-    void navigate({ to: "/team-relay", search: { c: teamRelayConversationKey(next) } });
+    void navigate({ to: "/comms/chat", search: { c: teamRelayConversationKey(next) } });
 
   if (overview.data === null) {
     return (

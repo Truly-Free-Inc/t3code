@@ -57,7 +57,8 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
-      {settings.botsEnabled ? <BotsSection /> : null}
+      {/* With Team Relay on, bots are managed in Comms → Bots; the link is in the Bots row. */}
+      {settings.botsEnabled && !settings.teamRelayEnabled ? <BotsSection /> : null}
     </SettingsPageContainer>
   );
 }
@@ -294,8 +295,9 @@ function TeamRelayRow() {
       description={
         settings.teamRelayEnabled ? (
           <T>
-            Connect this server to your org's self-hosted Team Relay and manage its people. Set it
-            up in <Link to="/settings/team-relay">Settings → Team Relay</Link>.
+            Connect this server to your org's self-hosted Team Relay. Set it up in{" "}
+            <Link to="/settings/team-relay">Settings → Team Relay</Link>, and manage people, bots
+            and the org in <Link to="/comms/chat">Comms</Link>.
           </T>
         ) : (
           gt`Connect this server to your org's self-hosted Team Relay and manage its people. While off, this server makes no Team Relay calls; its key is kept.`
@@ -323,7 +325,16 @@ function BotsRow() {
       serverScoped
       {...searchableSetting("bots-beta")}
       settingKeys={["botsEnabled"]}
-      description={gt`Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.`}
+      description={
+        settings.botsEnabled && settings.teamRelayEnabled ? (
+          <T>
+            Named bots that answer messages as threads on this server and ask before any write. They
+            run only on Claude models. Manage them in <Link to="/comms/bots">Comms → Bots</Link>.
+          </T>
+        ) : (
+          gt`Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.`
+        )
+      }
       control={
         <ScopedSwitch
           settingKeys={["botsEnabled"]}

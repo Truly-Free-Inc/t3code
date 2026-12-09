@@ -29,27 +29,32 @@ import {
   useTeamRelayAdmin,
 } from "./teamRelayCommon";
 
-/**
- * Org admin for relay Admins and Super Admins: org settings, invite requests, groups,
- * confidential-mode grants and, for Super Admins, Compliance Officers. The relay decides each
- * change; controls a role can't use are disabled, not hidden, so the policy stays visible.
- */
-export function TeamRelayOrgAdminSections({
-  environmentId,
-  org,
-  people,
-  myRole,
-}: {
+type OrgAdminProps = {
   readonly environmentId: EnvironmentId;
   readonly org: TeamRelayOrg;
   readonly people: ReadonlyArray<TeamRelayPerson> | null;
   readonly myRole: TeamRelayOrgRole;
-}) {
+};
+
+/** Comms → People, after the people list: invite requests and user groups. */
+export function TeamRelayPeopleAdminSections({ environmentId, org, people }: OrgAdminProps) {
+  return (
+    <>
+      <InviteRequestsSection org={org} people={people} environmentId={environmentId} />
+      <GroupsSection org={org} people={people} environmentId={environmentId} />
+    </>
+  );
+}
+
+/**
+ * Comms → Org admin for relay Admins and Super Admins: org settings, confidential-mode grants,
+ * full-access shares and, for Super Admins, Compliance Officers. The relay decides each change;
+ * controls a role can't use are disabled, not hidden, so the policy stays visible.
+ */
+export function TeamRelayOrgAdminSections({ environmentId, org, people, myRole }: OrgAdminProps) {
   return (
     <>
       <OrgSettingsSection settings={org.settings} myRole={myRole} environmentId={environmentId} />
-      <InviteRequestsSection org={org} people={people} environmentId={environmentId} />
-      <GroupsSection org={org} people={people} environmentId={environmentId} />
       <ConfidentialSection org={org} people={people} environmentId={environmentId} />
       <FullAccessSharesSection org={org} people={people} />
       {myRole === "super_admin" ? (

@@ -6050,7 +6050,6 @@
   "6e63446be265174c": "打开 issue",
   "c239ef746faef305": "在其他应用中使用 T3 Code（MCP）",
   "c4a57796810f295b": "打开工作流",
-  "83d7b4539ed33567": "打开 Team Relay",
   "cb786d50180baabf": "打开用量",
   "43bf8f748f083289": "聚焦下一个工作区区域",
   "b67bb846c01caafa": "聚焦上一个工作区区域",
@@ -16128,7 +16127,6 @@
   "51bd15d8252ba5c0": "文件选择器：切换显示",
   "cee9ef2f56b8a6fe": "项目搜索：切换显示",
   "f5ba039534aba954": "用量：显示或隐藏",
-  "b281260e131e3d56": "Team Relay：打开",
   "29da4b42e31e8c18": "主题：选择",
   "3c179a2c2a4a2564": "外观：循环切换",
   "5e3be85aabbe71d4": "主题编辑器：切换显示",
@@ -16272,15 +16270,6 @@
       "c": "连接"
     },
     "中关联它们。关闭时，不会通过关联启动新任务；正在运行的任务会继续完成。"
-  ],
-  "95e8f4797927128b": [
-    "将此服务器连接到你组织自托管的 Team Relay 并管理其成员。请在",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "设置 → Team Relay"
-    },
-    "中进行设置。"
   ],
   "ce6a3933a976ac7e": [
     "让设备面板从你自己的",
@@ -20072,15 +20061,6 @@
   "1530004d22f67c92": "添加凭据提供方",
   "f1d6eafab620f7a8": "新建 1password 保管库 op cli 账户",
   "c56033ada73c4024": "Team Relay 连接",
-  "dbc0bb13ab36a3d0": "nostr relay url key org people roles deactivate guests admin google sign in client id 密钥 成员 角色 停用 访客 google 登录 客户端 id",
-  "516b30395b282fa4": "Team Relay 组织管理",
-  "63e186323ceddf78": "org settings invite requests approve user groups confidential mode grants thread sharing 组织设置 邀请申请 批准 用户组 机密模式 授权 线程共享",
-  "ef86121f0b999931": "Team Relay 完全访问权限的线程共享",
-  "51649dd85894153b": "共享线程 完全访问 共享 所有者 审批 审计 shared threads full access",
-  "971644d892cfe536": "Team Relay 合规",
-  "8d87c2b53755e4ed": "compliance officer legal hold ediscovery search export audit session 合规专员 法律保全 搜索 导出 审计 会话",
-  "653392ed2c7726bc": "Team Relay 保留策略",
-  "48ef19f414a172eb": "retention policy delete keep days messages 保留策略 删除 保留 天数 消息",
   "3ef2f40a87c9dfca": "已归档会话",
   "bdf0ae3b21ae39bf": "恢复 重新打开 已删除 历史 项目",
   "848e3a957d60d93d": "请填写主机名称。",
@@ -21925,5 +21905,68 @@
   "56a3cb02e961194c": "暂无子智能体",
   "1108860eb12b1a2c": "自动打开子智能体、PR 与改动面板",
   "5343a6d5a58c9fee": "优先打开运行中的子智能体和关联的 pull request；否则在改动至少 3 个文件或 50 行时打开“改动”面板。",
-  "03f05e395eb0ecad": "主动 自动打开 子智能体 智能体 差异 PR pr 右侧面板 完成"
+  "03f05e395eb0ecad": "主动 自动打开 子智能体 智能体 差异 PR pr 右侧面板 完成",
+  "c7157a06900deddf": "Open Comms",
+  "817e64ef8ae6c799": "Open Comms bots",
+  "b7cd88747cef3d09": "Open Comms people",
+  "f180b5cbb0585f5a": "Open Comms org admin",
+  "e3bfb460b6f76e0e": "Open Comms compliance",
+  "1ddc276cc88cb5f9": "Directory",
+  "0989bdc84092403e": "Bots on your org's relay. Message a live team bot to start a DM with it.",
+  "5c86c5e0059b9518": "Could not load bots",
+  "690858e095ebf46a": ["Runs on host ", ["host"]],
+  "14126f0dda922d95": ["Owner: ", ["owner"], " · runs on host ", ["host"]],
+  "688fefe633059e3b": "Approvals",
+  "13fea3644134910d": "Team bots wait for an Admin before they can act. Rejecting a pending bot disables it; enabling it again returns it to pending.",
+  "88963ac28680b5d7": "Tool access",
+  "acf1de4fa164d787": "Managed in TruSphere",
+  "2299e94da321d04e": "Which tools each bot may call is set in TruSphere: Admin Center → Integrations → MCP → Bots. Every call is also limited to what the person who asked may do.",
+  "e32ee2e33ee54388": "Live",
+  "0a293ffdc4825d63": "Pending",
+  "8d1c24f287b500d6": "Disabled",
+  "aebd87f1fcfb1702": "Personal",
+  "bb2535d1ee84d914": "Team",
+  "df0b13d74a5eae90": "Enable",
+  "8b9848bccc678371": "Comms breadcrumb",
+  "d700cb474ad870f3": "Comms sections",
+  "cace16dec1afac2f": "Chat",
+  "34ff3e4bbce4b87f": "Bots",
+  "1af57f9598e1c6c0": "People",
+  "79078ad21bf57544": "Org admin",
+  "c3ecfc3bc68981ad": "Compliance",
+  "a962846abd7b0dbe": "Comms",
+  "19992f109cc49c40": "Comms: Open",
+  "f02dd199e0381e22": [
+    "Connect this server to your org's self-hosted Team Relay. Set it up in",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Settings → Team Relay"
+    },
+    ", and manage people, bots and the org in ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Comms"
+    },
+    "."
+  ],
+  "fee7adedb166a647": [
+    "Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. Manage them in",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Comms → Bots"
+    },
+    "."
+  ],
+  "a98b9e398c3438cc": "Comms",
+  "4e62e15c4016d843": "People, bots and org admin",
+  "f8cf4cb9d7890716": "Manage people, roles, groups, bots, org settings and compliance in Comms.",
+  "21ba7e7ab73bab4d": "Open Comms",
+  "96402a2df1a1cc12": "nostr relay url key org sign in status google client id",
+  "33a55d98c5462724": "Comms: people, bots and org admin",
+  "5a93a2584e728181": "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention"
 }

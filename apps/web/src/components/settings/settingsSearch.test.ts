@@ -127,7 +127,7 @@ describe("searchSettings", () => {
         "legal hold",
         filterAvailableSettingsSearchItems({ ...availability, hasTeamRelayEnvironment: enabled }),
       ).map((item) => item.id);
-      expect(legalHold.includes("team-relay-compliance")).toBe(enabled);
+      expect(legalHold.includes("team-relay-comms")).toBe(enabled);
     }
   });
 

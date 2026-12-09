@@ -6219,7 +6219,6 @@
   "6e63446be265174c": "이슈 열기",
   "c239ef746faef305": "다른 앱에서 T3 Code 사용(MCP)",
   "c4a57796810f295b": "워크플로 열기",
-  "83d7b4539ed33567": "Team Relay 열기",
   "cb786d50180baabf": "사용량 열기",
   "43bf8f748f083289": "다음 작업 영역으로 포커스 이동",
   "b67bb846c01caafa": "이전 작업 영역으로 포커스 이동",
@@ -16422,7 +16421,6 @@
   "51bd15d8252ba5c0": "파일 선택기: 전환",
   "cee9ef2f56b8a6fe": "프로젝트 검색: 전환",
   "f5ba039534aba954": "사용량: 표시 전환",
-  "b281260e131e3d56": "Team Relay: 열기",
   "29da4b42e31e8c18": "테마: 선택",
   "3c179a2c2a4a2564": "모양: 순환",
   "5e3be85aabbe71d4": "테마 편집기: 전환",
@@ -16566,15 +16564,6 @@
       "c": "연결"
     },
     "에서 연결하세요. 꺼져 있으면 링크를 통해 새 작업이 시작되지 않으며, 실행 중인 작업은 끝까지 진행됩니다."
-  ],
-  "95e8f4797927128b": [
-    "이 서버를 조직의 자체 호스팅 Team Relay에 연결하고 구성원을 관리합니다. ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "설정 → Team Relay"
-    },
-    "에서 설정하세요."
   ],
   "ce6a3933a976ac7e": [
     "기기 패널이",
@@ -20411,15 +20400,6 @@
   "1530004d22f67c92": "시크릿 제공자 추가",
   "f1d6eafab620f7a8": "새 1Password 볼트 op cli 계정",
   "c56033ada73c4024": "Team Relay 연결",
-  "dbc0bb13ab36a3d0": "nostr relay url key org people roles deactivate guests admin google sign in client id 키 구성원 역할 비활성화 게스트 google 로그인 클라이언트 id",
-  "516b30395b282fa4": "Team Relay 조직 관리",
-  "63e186323ceddf78": "org settings invite requests approve user groups confidential mode grants thread sharing 조직 설정 초대 요청 승인 사용자 그룹 기밀 모드 권한 스레드 공유",
-  "ef86121f0b999931": "Team Relay 전체 액세스 스레드 공유",
-  "51649dd85894153b": "공유 스레드 전체 액세스 공유 소유자 승인 감사 shared threads full access",
-  "971644d892cfe536": "Team Relay 컴플라이언스",
-  "8d87c2b53755e4ed": "compliance officer legal hold ediscovery search export audit session 컴플라이언스 담당자 법적 보존 검색 내보내기 감사 세션",
-  "653392ed2c7726bc": "Team Relay 보존 기간",
-  "48ef19f414a172eb": "retention policy delete keep days messages 보존 기간 정책 삭제 보관 일수 메시지",
   "3ef2f40a87c9dfca": "보관된 스레드",
   "bdf0ae3b21ae39bf": "복원 다시 열기 삭제된 기록 프로젝트",
   "848e3a957d60d93d": "호스트에 레이블을 지정하세요.",
@@ -22305,5 +22285,68 @@
   "56a3cb02e961194c": "아직 서브에이전트가 없습니다",
   "1108860eb12b1a2c": "서브에이전트, 풀 리퀘스트 및 변경 사항 패널 미리 열기",
   "5343a6d5a58c9fee": "활성 서브에이전트와 연결된 풀 리퀘스트를 먼저 엽니다. 없으면 3개 이상의 파일 또는 50줄 이상이 편집되었을 때 변경 사항을 엽니다.",
-  "03f05e395eb0ecad": "자동 열기 서브에이전트 에이전트 변경 사항 풀 리퀘스트 PR 오른쪽 패널 완료"
+  "03f05e395eb0ecad": "자동 열기 서브에이전트 에이전트 변경 사항 풀 리퀘스트 PR 오른쪽 패널 완료",
+  "c7157a06900deddf": "Open Comms",
+  "817e64ef8ae6c799": "Open Comms bots",
+  "b7cd88747cef3d09": "Open Comms people",
+  "f180b5cbb0585f5a": "Open Comms org admin",
+  "e3bfb460b6f76e0e": "Open Comms compliance",
+  "1ddc276cc88cb5f9": "Directory",
+  "0989bdc84092403e": "Bots on your org's relay. Message a live team bot to start a DM with it.",
+  "5c86c5e0059b9518": "Could not load bots",
+  "690858e095ebf46a": ["Runs on host ", ["host"]],
+  "14126f0dda922d95": ["Owner: ", ["owner"], " · runs on host ", ["host"]],
+  "688fefe633059e3b": "Approvals",
+  "13fea3644134910d": "Team bots wait for an Admin before they can act. Rejecting a pending bot disables it; enabling it again returns it to pending.",
+  "88963ac28680b5d7": "Tool access",
+  "acf1de4fa164d787": "Managed in TruSphere",
+  "2299e94da321d04e": "Which tools each bot may call is set in TruSphere: Admin Center → Integrations → MCP → Bots. Every call is also limited to what the person who asked may do.",
+  "e32ee2e33ee54388": "Live",
+  "0a293ffdc4825d63": "Pending",
+  "8d1c24f287b500d6": "Disabled",
+  "aebd87f1fcfb1702": "Personal",
+  "bb2535d1ee84d914": "Team",
+  "df0b13d74a5eae90": "Enable",
+  "8b9848bccc678371": "Comms breadcrumb",
+  "d700cb474ad870f3": "Comms sections",
+  "cace16dec1afac2f": "Chat",
+  "34ff3e4bbce4b87f": "Bots",
+  "1af57f9598e1c6c0": "People",
+  "79078ad21bf57544": "Org admin",
+  "c3ecfc3bc68981ad": "Compliance",
+  "a962846abd7b0dbe": "Comms",
+  "19992f109cc49c40": "Comms: Open",
+  "f02dd199e0381e22": [
+    "Connect this server to your org's self-hosted Team Relay. Set it up in",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Settings → Team Relay"
+    },
+    ", and manage people, bots and the org in ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Comms"
+    },
+    "."
+  ],
+  "fee7adedb166a647": [
+    "Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. Manage them in",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Comms → Bots"
+    },
+    "."
+  ],
+  "a98b9e398c3438cc": "Comms",
+  "4e62e15c4016d843": "People, bots and org admin",
+  "f8cf4cb9d7890716": "Manage people, roles, groups, bots, org settings and compliance in Comms.",
+  "21ba7e7ab73bab4d": "Open Comms",
+  "96402a2df1a1cc12": "nostr relay url key org sign in status google client id",
+  "33a55d98c5462724": "Comms: people, bots and org admin",
+  "5a93a2584e728181": "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention"
 }

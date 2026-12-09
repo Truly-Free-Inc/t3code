@@ -80,6 +80,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  ShieldIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -89,6 +90,7 @@ import {
   UserPlusIcon,
   MessagesSquareIcon,
   WorkflowIcon,
+  UsersIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -293,6 +295,7 @@ import {
   useTeamRelayChatEnvironmentId,
 } from "./teamRelay/teamRelayAvailability";
 import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
+import { useCommsTabs } from "./comms/useCommsTabs";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -582,7 +585,7 @@ function OpenCommandPaletteDialog(props: {
   const canShareActiveThreadOnTeamRelay = useAtomValue(
     canShareOnTeamRelayAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
-  const teamRelayReachable = useTeamRelayChatEnvironmentId() !== null;
+  const commsTabs = useCommsTabs(useTeamRelayChatEnvironmentId()).tabs;
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
       ? null
@@ -1999,16 +2002,81 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (teamRelayReachable) {
+  if (commsTabs.includes("chat")) {
     actionItems.push({
       kind: "action",
       value: "action:team-relay",
-      searchTerms: ["team", "relay", "chat", "channels", "messages", "dm", "shared threads"],
-      title: gt`Open Team Relay`,
+      searchTerms: [
+        "comms",
+        "team",
+        "relay",
+        "chat",
+        "channels",
+        "messages",
+        "dm",
+        "shared threads",
+      ],
+      title: gt`Open Comms`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "teamRelay.open",
       run: async () => {
-        await navigate({ to: "/team-relay" });
+        await navigate({ to: "/comms/chat" });
+      },
+    });
+  }
+  if (commsTabs.includes("bots")) {
+    actionItems.push({
+      kind: "action",
+      value: "action:comms-bots",
+      searchTerms: ["comms", "bots", "bot", "directory", "approve", "approvals", "tool access"],
+      title: gt`Open Comms bots`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/comms/bots" });
+      },
+    });
+  }
+  if (commsTabs.includes("people")) {
+    actionItems.push({
+      kind: "action",
+      value: "action:comms-people",
+      searchTerms: ["comms", "people", "roles", "invite", "groups", "members", "relay"],
+      title: gt`Open Comms people`,
+      icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/comms/people" });
+      },
+    });
+  }
+  if (commsTabs.includes("org")) {
+    actionItems.push({
+      kind: "action",
+      value: "action:comms-org",
+      searchTerms: [
+        "comms",
+        "org",
+        "admin",
+        "settings",
+        "confidential",
+        "full access",
+        "retention",
+      ],
+      title: gt`Open Comms org admin`,
+      icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/comms/org" });
+      },
+    });
+  }
+  if (commsTabs.includes("compliance")) {
+    actionItems.push({
+      kind: "action",
+      value: "action:comms-compliance",
+      searchTerms: ["comms", "compliance", "legal hold", "ediscovery", "search", "export"],
+      title: gt`Open Comms compliance`,
+      icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/comms/compliance" });
       },
     });
   }

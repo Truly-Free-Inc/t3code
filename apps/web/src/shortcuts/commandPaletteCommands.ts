@@ -110,7 +110,7 @@ export function installCommandPaletteCommands(
         consume(event);
         if (event.repeat) return;
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
-        void router.navigate({ to: "/team-relay" });
+        void router.navigate({ to: "/comms/chat" });
       },
       "usage.open": (event) => {
         consume(event);
