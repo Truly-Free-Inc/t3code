@@ -92,6 +92,7 @@ import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryServic
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -13248,4 +13249,106 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
       }),
     );
   },
+);
+
+// The server shares one BotThreads layer object; the runtime must see that same instance.
+const layerBotWiringTest = Layer.mergeAll(
+  RuntimeLayer.layer,
+  ProjectionStore.layer,
+  BotThreads.layerWithProjections,
+).pipe(
+  Layer.provide(McpSessionRegistryTestkit.layer),
+  Layer.provide(McpProviderSessions.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(layerCheckpointStoreTest),
+  Layer.provide(layerServerConfig),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerTestProviderInstanceRegistry),
+  Layer.provide(layerGitWorkflowTest),
+  Layer.provide(layerProjectServiceTest),
+  Layer.provide(layerPlatformTest),
+);
+
+it.effect("the runtime fences a bot thread's answers with the server's shared grants", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const botThreads = yield* BotThreads.BotThreads;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:bot-wiring");
+    const sessionId = ProviderSessionId.make("session:bot-wiring");
+    const requestId = RuntimeRequestId.make("request:bot-wiring");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:bot-wiring"),
+      createdBy: "user",
+      creationSource: "server",
+      threadId,
+      projectId: ProjectId.make("project:bot-wiring"),
+      title: "Bot",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+    yield* sql`
+      INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json, created_at)
+      VALUES ('bot-1', 'team-relay', 'root-1', ${threadId},
+        '{"channel":"team-relay","id":"p1","displayName":"Pat"}', '2026-12-09T00:00:00.000Z')
+    `;
+    yield* projections.apply({
+      id: EventId.make("session:bot-wiring"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: modelSelection.instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("request:bot-wiring"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: requestId,
+        nodeId: NodeId.make("node:bot-wiring"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: { type: "live", providerSessionId: sessionId },
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+    const respond = (commandId: string) =>
+      orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make(commandId),
+        threadId,
+        requestId,
+        decision: "acceptAlways",
+      });
+
+    const refused = yield* respond("respond:bot-wiring:ungranted").pipe(Effect.result);
+    assert.isTrue(Result.isFailure(refused));
+    yield* botThreads.grantAnswer(threadId, requestId);
+    yield* respond("respond:bot-wiring:granted");
+    const answered = yield* projections.getRuntimeRequest(threadId, requestId);
+    assert.equal(answered?.status, "resolved");
+    // A bot's "always" is narrowed to this one call.
+    assert.equal(answered?.decision, "accept");
+  }).pipe(Effect.provide(layerBotWiringTest)),
 );

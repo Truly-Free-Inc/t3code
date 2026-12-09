@@ -57,6 +57,8 @@ interface World {
   readonly activeRuns: Ref.Ref<Set<ThreadId>>;
   readonly requests: Ref.Ref<Map<RuntimeRequestId, OrchestrationV2RuntimeRequest>>;
   readonly runMessage: Ref.Ref<string | undefined>;
+  /** Another wake is starting the thread: it is not visible yet and its launch replays. */
+  readonly launchRace: Ref.Ref<boolean>;
 }
 
 const makeWorld = Effect.gen(function* () {
@@ -67,15 +69,18 @@ const makeWorld = Effect.gen(function* () {
     activeRuns: yield* Ref.make(new Set<ThreadId>()),
     requests: yield* Ref.make(new Map<RuntimeRequestId, OrchestrationV2RuntimeRequest>()),
     runMessage: yield* Ref.make<string | undefined>(undefined),
+    launchRace: yield* Ref.make(false),
   } satisfies World;
 });
 
 const projectionLayer = (world: World) =>
   Layer.mock(ProjectionStore.ProjectionStoreV2)({
     findThread: (threadId) =>
-      Ref.get(world.threads).pipe(
-        Effect.map((threads) => (threads.has(threadId) ? ({ id: threadId } as never) : null)),
-      ),
+      Effect.gen(function* () {
+        if (yield* Ref.get(world.launchRace)) return null;
+        return (yield* Ref.get(world.threads)).has(threadId) ? ({ id: threadId } as never) : null;
+      }),
+    getMessagesById: () => Effect.succeed(new Map()),
     getThreadRecords: ((threadId: ThreadId, fields: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         const active = (yield* Ref.get(world.activeRuns)).has(threadId);
@@ -118,7 +123,12 @@ const serviceLayer = (world: World, options: { readonly botsEnabled?: boolean } 
           launch: (input) =>
             Ref.update(world.launches, (all) => [...all, input]).pipe(
               Effect.andThen(Ref.update(world.threads, (all) => new Set(all).add(input.threadId!))),
-              Effect.as({ threadId: input.threadId!, projection: {} as never, resumed: false }),
+              Effect.andThen(Ref.get(world.launchRace)),
+              Effect.map((resumed) => ({
+                threadId: input.threadId!,
+                projection: {} as never,
+                resumed,
+              })),
             ),
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
@@ -399,6 +409,35 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             audit.filter((row) => row.kind === "approval").map((row) => row.outcome),
             ["asked", "timed-out"],
           );
+        }),
+      );
+    }),
+  );
+
+  it.effect("keeps a second wake that arrives while the first is still starting the thread", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const wake = (wakeId: string) =>
+            bots.wake({
+              botId: bot.id,
+              channel: "team-relay",
+              conversationKey: "root-race",
+              asker: relayAsker,
+              text: "hi",
+              wakeId,
+            });
+          yield* wake("event-1");
+          yield* Ref.set(world.launchRace, true);
+          yield* wake("event-2");
+          const sent = (yield* Ref.get(world.commands)).filter(
+            (command) => command.type === "message.dispatch",
+          );
+          assert.lengthOf(sent, 1);
         }),
       );
     }),

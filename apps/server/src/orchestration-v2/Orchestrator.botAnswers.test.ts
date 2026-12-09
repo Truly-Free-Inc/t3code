@@ -49,7 +49,7 @@ const layerBotThreads = Layer.mock(BotThreads.BotThreads)({
       Effect.andThen(
         threadId === botThreadId
           ? Effect.fail(new BotThreads.BotAnswerRefusedError({ threadId, requestId }))
-          : Effect.void,
+          : Effect.succeed(false),
       ),
     ),
 });

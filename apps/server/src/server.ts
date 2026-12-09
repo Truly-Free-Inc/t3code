@@ -685,7 +685,7 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
-const layerBotThreads = BotThreads.layer.pipe(Layer.provide(ProjectionStoreV2.layer));
+const layerBotThreads = BotThreads.layerWithProjections;
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerBotThreads),
@@ -1004,6 +1004,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(BotThreads.layerWithProjections),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),

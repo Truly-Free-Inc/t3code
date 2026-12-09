@@ -88,6 +88,7 @@ describe("Claude turns for a bot", () => {
     });
     assert.strictEqual(options.permissionMode, "default");
     assert.deepStrictEqual(options.settingSources, []);
+    assert.isTrue(options.strictMcpConfig);
     assert.isUndefined(options.extraArgs?.["allowedTools"]);
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
     assert.deepStrictEqual(options.disallowedTools, ["mcp__tracker__delete_item"]);
@@ -112,5 +113,24 @@ describe("Claude turns for a bot", () => {
       {},
     );
     assert.notStrictEqual(before, after);
+  });
+
+  it("offers no built-in tools at all when the policy allows none", () => {
+    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...botRuntimePolicy("approval-required"),
+        bot: { ...bot, toolPolicy: { mcpServers: [], allow: [], deny: [] } },
+      }),
+    );
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection,
+      nativeThreadId: "bot-thread-empty",
+      resume: false,
+      cwd: "/workspace",
+      permissionMode: policy.permissionMode,
+      ...(policy.tools === undefined ? {} : { tools: policy.tools }),
+      bot: { instructions: "" },
+    });
+    assert.deepStrictEqual(options.tools, []);
   });
 });

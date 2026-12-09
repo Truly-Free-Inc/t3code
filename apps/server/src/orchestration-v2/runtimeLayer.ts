@@ -54,6 +54,7 @@ import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -80,7 +81,9 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
 );
 
+// Provided where each consumer is built, so no layer order can leave a bot thread unfenced.
 const layerRuntimePolicyProvided = RuntimePolicy.layerEnforcingBotPolicy.pipe(
+  Layer.provide(BotThreads.layerWithProjections),
   Layer.provide(
     RuntimePolicy.layerFromProjectStore.pipe(
       Layer.provide(layerWorkspaceFoldersProvided),
@@ -168,6 +171,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       ProjectionStore.layer,
       ProviderInstallationGate.layer,
       ThreadCommandExecutor.layer,
+      BotThreads.layerWithProjections,
     ),
   ),
 );
@@ -271,6 +275,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerProviderSwitchServiceProvided,
       layerRunExecutionServiceProvided,
       ThreadForkService.layer,
+      BotThreads.layerWithProjections,
     ),
   ),
 );

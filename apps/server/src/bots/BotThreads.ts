@@ -70,11 +70,14 @@ export class BotThreads extends Context.Service<
       threadId: ThreadId,
       requestId: RuntimeRequestId,
     ) => Effect.Effect<void, BotAnswerRefusedError | BotThreadsReadError>;
-    /** Takes the grant for an answer to a bot thread's request; other threads pass. */
+    /**
+     * Takes the grant for an answer to a bot thread's request; other threads pass. True when the
+     * thread is a bot's, so the caller can narrow the answer.
+     */
     readonly authorizeAnswer: (
       threadId: ThreadId,
       requestId: RuntimeRequestId,
-    ) => Effect.Effect<void, BotAnswerRefusedError | BotThreadsReadError>;
+    ) => Effect.Effect<boolean, BotAnswerRefusedError | BotThreadsReadError>;
   }
 >()("t3/bots/BotThreads") {}
 
@@ -160,7 +163,7 @@ const make = Effect.gen(function* () {
   const authorizeAnswer: BotThreads["Service"]["authorizeAnswer"] = Effect.fn(
     "BotThreads.authorizeAnswer",
   )(function* (threadId, requestId) {
-    if ((yield* forThread(threadId)) === undefined) return;
+    if ((yield* forThread(threadId)) === undefined) return false;
     const key = grantKey(threadId, requestId);
     const granted = yield* Ref.modify(grants, (current) => {
       if (!current.has(key)) return [false, current];
@@ -169,9 +172,16 @@ const make = Effect.gen(function* () {
       return [true, next];
     });
     if (!granted) return yield* new BotAnswerRefusedError({ threadId, requestId });
+    return true;
   });
 
   return BotThreads.of({ forThread, askerForRequest, grantAnswer, grantT3Answer, authorizeAnswer });
 });
 
 export const layer = Layer.effect(BotThreads, make);
+
+/**
+ * The one instance the server shares: answer grants live in it, so orchestration, BotService and
+ * the transports must all get this same layer object, which memoizes to one service.
+ */
+export const layerWithProjections = layer.pipe(Layer.provide(ProjectionStore.layer));

@@ -402,11 +402,24 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(failed("Could not record the conversation.", bot.id)));
 
+    const sendToThread = engine
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`bot-wake:${bot.id}:${wakeId}`),
+        threadId,
+        messageId,
+        text: input.text,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "server",
+      })
+      .pipe(Effect.mapError(failed("Could not send the message to the bot.", bot.id)));
     const existing = yield* projections
       .findThread(threadId)
       .pipe(Effect.mapError(failed("Could not read the bot's thread.", bot.id)));
     if (existing === null) {
-      yield* launcher
+      const launched = yield* launcher
         .launch({
           commandId: CommandId.make(`bot-conversation:${threadId}`),
           threadId,
@@ -423,20 +436,16 @@ const make = Effect.gen(function* () {
           creationSource: "server",
         })
         .pipe(Effect.mapError(failed("Could not start the bot's thread.", bot.id)));
+      // Another wake started this thread first and its launch replayed: send this message too,
+      // unless it is the replay of this very wake.
+      if (launched.resumed) {
+        const sent = yield* projections
+          .getMessagesById(threadId, [messageId])
+          .pipe(Effect.mapError(failed("Could not read the bot's thread.", bot.id)));
+        if (!sent.has(messageId)) yield* sendToThread;
+      }
     } else {
-      yield* engine
-        .dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`bot-wake:${bot.id}:${wakeId}`),
-          threadId,
-          messageId,
-          text: input.text,
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "user",
-          creationSource: "server",
-        })
-        .pipe(Effect.mapError(failed("Could not send the message to the bot.", bot.id)));
+      yield* sendToThread;
     }
     yield* audit({
       botId: bot.id,
