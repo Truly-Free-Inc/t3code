@@ -1198,7 +1198,7 @@ export const layer: Layer.Layer<
           : yield* botThreads.value.forThread(projection.thread.id).pipe(
               Effect.flatMap((bot) =>
                 bot === undefined
-                  ? Effect.succeed(undefined)
+                  ? Effect.undefined
                   : botSkills.value.forTurn({
                       botId: bot.botId,
                       scheduledTaskId: turnMessage?.scheduledTaskId ?? undefined,
