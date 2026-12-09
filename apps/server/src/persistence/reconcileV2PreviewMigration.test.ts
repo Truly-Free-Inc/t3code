@@ -119,6 +119,8 @@ describe("V2 preview upgrade", () => {
         [138, "BotRoutineLedger"],
         [139, "BotSkills"],
         [140, "ScheduledTaskSkills"],
+        [141, "RoutineTriggers"],
+        [142, "RoutineMailboxCursor"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

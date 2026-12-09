@@ -205,14 +205,187 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
     "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
 });
 
+const SlackChannel = TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
+  description: "Slack channel id, such as C0123ABCD.",
+});
+
+const AllowBots = Schema.optional(Schema.Boolean).annotate({
+  description:
+    "Also run for messages from bots, this one included. Default false. Bot-to-bot chains still stop after 3 hops.",
+});
+
+const TriggerRegex = Schema.String.check(
+  Schema.isMaxLength(200),
+  Schema.makeFilter((value) => {
+    try {
+      return new RegExp(value, "iu") instanceof RegExp;
+    } catch {
+      return "Expected a valid regular expression.";
+    }
+  }),
+);
+
+/** A message in one Slack channel the bot's Slack app is in. */
+const ScheduledTaskSlackMessageSchedule = Schema.Struct({
+  type: Schema.Literal("slack_message"),
+  botId: BotId.annotate({ description: "The bot whose Slack app listens." }),
+  channel: SlackChannel,
+  keyword: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).annotate({
+    description: "Run only when the text contains this, ignoring case.",
+  }),
+  regex: Schema.optional(TriggerRegex).annotate({
+    description: "Run only when the text matches, ignoring case.",
+  }),
+  allowBots: AllowBots,
+}).annotate({ description: "Run on each matching Slack message. Prompt can use {{body.text}}." });
+
+const ScheduledTaskSlackMentionSchedule = Schema.Struct({
+  type: Schema.Literal("slack_mention"),
+  botId: BotId.annotate({ description: "The bot whose Slack app is mentioned." }),
+  channel: Schema.optional(SlackChannel).annotate({ description: "Default: any channel." }),
+  allowBots: AllowBots,
+}).annotate({
+  description:
+    "Run when someone mentions the bot in Slack, instead of a conversation. Prompt can use {{body.text}}.",
+});
+
+const GITHUB_TRIGGER_EVENTS = [
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "issue_comment",
+  "check_run",
+  "check_suite",
+  "workflow_run",
+  "status",
+  "push",
+] as const;
+
+const GitHubTriggerFields = {
+  type: Schema.Literal("github"),
+  events: Schema.Array(Schema.Literals(GITHUB_TRIGGER_EVENTS)).check(Schema.isMinLength(1)),
+  actions: Schema.optional(Schema.Array(TrimmedNonEmptyString)).annotate({
+    description: "Such as opened, synchronize, completed. Default: any.",
+  }),
+  repos: Schema.optional(Schema.Array(TrimmedNonEmptyString)).annotate({
+    description: "owner/name. Default: any.",
+  }),
+  branches: Schema.optional(Schema.Array(TrimmedNonEmptyString)).annotate({
+    description: "A PR's base branch, a check's or push's branch. Default: any.",
+  }),
+  allowBots: AllowBots,
+  maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
+};
+
+/** A GitHub webhook: a webhook trigger with GitHub's signature, delivery id and event filters. */
+const ScheduledTaskGitHubSchedule = Schema.Struct(GitHubTriggerFields).annotate({
+  description: "Run on matching GitHub PR and CI webhook events.",
+});
+
+const ScheduledTaskUpsertGitHubSchedule = Schema.Struct({
+  ...GitHubTriggerFields,
+  secret: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "The GitHub webhook secret. Default: stored secret.",
+  }),
+  secretRef: Schema.optional(SecretRef).annotate({
+    description: "From `request_secret`. Instead of `secret`. Spent by this save.",
+  }),
+}).annotate({
+  description:
+    "Run on matching GitHub PR and CI webhook events. Prompt can use {{body.path}} and {{headers.x-github-event}}.",
+});
+
+/** Mail arriving in the bot's own mailbox. */
+const ScheduledTaskGmailReceivedSchedule = Schema.Struct({
+  type: Schema.Literal("gmail_received"),
+  botId: BotId.annotate({ description: "The bot whose mailbox is watched." }),
+  from: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "Run only for senders containing this, ignoring case.",
+  }),
+  subjectContains: Schema.optional(TrimmedNonEmptyString),
+  allowBots: AllowBots,
+}).annotate({
+  description:
+    "Run on each new message in the bot's mailbox. Prompt can use {{body.from}}, {{body.subject}}, {{body.snippet}}.",
+});
+
+export type ScheduledTaskEventSchedule =
+  | typeof ScheduledTaskSlackMessageSchedule.Type
+  | typeof ScheduledTaskSlackMentionSchedule.Type
+  | typeof ScheduledTaskGitHubSchedule.Type
+  | typeof ScheduledTaskGmailReceivedSchedule.Type;
+
+/** Schedules the webhook endpoint serves: a URL token, an optional secret and the delivery log. */
+export function isWebhookBackedSchedule(schedule: { readonly type: string }): boolean {
+  return schedule.type === "webhook" || schedule.type === "github";
+}
+
+/**
+ * Where the host posts a routine's final answer. The run's model never posts these itself.
+ * `thread: "trigger"` and an omitted PR address mean the Slack thread or PR that triggered the run.
+ */
+export const ScheduledTaskOutput = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("slack_post"),
+    botId: BotId,
+    channel: Schema.optional(SlackChannel),
+    threadTs: Schema.optional(TrimmedNonEmptyString),
+    thread: Schema.optional(Schema.Literal("trigger")),
+  }).check(
+    Schema.makeFilter(
+      (output) =>
+        (output.thread === "trigger") !== (output.channel !== undefined) ||
+        "Give a channel, or thread 'trigger', not both.",
+    ),
+  ),
+  Schema.Struct({
+    type: Schema.Literal("pr_comment"),
+    repo: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^[^/\s]+\/[^/\s]+$/))),
+    pr: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  }).check(
+    Schema.makeFilter(
+      (output) =>
+        (output.repo === undefined) === (output.pr === undefined) ||
+        "Give repo and pr together, or neither for the triggering PR.",
+    ),
+  ),
+  Schema.Struct({
+    type: Schema.Literal("team_relay_post"),
+    botId: BotId,
+    groupId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({ type: Schema.Literal("none") }),
+]);
+export type ScheduledTaskOutput = typeof ScheduledTaskOutput.Type;
+
+const ScheduledTaskOutputs = Schema.Array(ScheduledTaskOutput)
+  .check(Schema.isMaxLength(4))
+  .annotate({ description: "Where the host posts the run's final answer. Default: none." });
+
 /** Accept legacy sub-minute schedules so users can still manage them. */
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
+  ScheduledTaskSlackMessageSchedule,
+  ScheduledTaskSlackMentionSchedule,
+  ScheduledTaskGitHubSchedule,
+  ScheduledTaskGmailReceivedSchedule,
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
+
+/** Runs come from an event (Slack, GitHub, mail), never from the clock or a plain webhook. */
+export function isScheduledTaskEventSchedule(
+  schedule: ScheduledTaskSchedule,
+): schedule is ScheduledTaskEventSchedule {
+  return (
+    schedule.type === "slack_message" ||
+    schedule.type === "slack_mention" ||
+    schedule.type === "github" ||
+    schedule.type === "gmail_received"
+  );
+}
 
 export const ScheduledTaskUpsertSchedule = Schema.Union([
   Schema.Struct({
@@ -226,6 +399,10 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
+  ScheduledTaskSlackMessageSchedule,
+  ScheduledTaskSlackMentionSchedule,
+  ScheduledTaskUpsertGitHubSchedule,
+  ScheduledTaskGmailReceivedSchedule,
 ]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
 
@@ -306,6 +483,7 @@ export const ScheduledTask = Schema.Struct({
   lastRunError: Schema.NullOr(Schema.String),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
+  outputs: Schema.optional(ScheduledTaskOutputs),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
   ...ScheduledTaskRoutineFields,
@@ -357,6 +535,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   costCapUsd: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.costCapUsd.schema)),
   /** Omitted keeps the stored list; null clears it, so runs load every skill. */
   skills: Schema.optional(Schema.NullOr(Schema.Array(BotSkillName))),
+  /** Omitted: keep the stored outputs. [] clears. */
+  outputs: Schema.optional(ScheduledTaskOutputs),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

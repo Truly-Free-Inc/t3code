@@ -23714,5 +23714,10 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "f12ce4d03b545890": "Los agentes definen este disparador. Guardar aquí lo conserva.",
+  "626df16dfe811477": "Al recibir un mensaje de Slack",
+  "70cd181164628d7f": "Al recibir una mención en Slack",
+  "982a5d73c4d3653c": "Al ocurrir un evento de GitHub",
+  "ee6389e801d2cf3e": "Al recibir un correo"
 }

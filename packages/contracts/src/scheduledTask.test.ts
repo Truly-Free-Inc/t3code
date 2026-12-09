@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+import { ScheduledTaskOutput, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
 describe("ScheduledTaskSchedule", () => {
@@ -31,3 +31,20 @@ it.each(["literal", "{{body.bad", "{{unknown.field}}"])(
     ).toThrow();
   },
 );
+
+describe("event triggers and outputs", () => {
+  it("refuses a Slack filter regex that does not compile", () => {
+    const base = { type: "slack_message", botId: "bot:1", channel: "C0123" };
+    expect(decodeUpsertSchedule({ ...base, regex: "deploy (prod|stage)" })).toMatchObject(base);
+    expect(() => decodeUpsertSchedule({ ...base, regex: "deploy (prod" })).toThrow();
+  });
+
+  it("needs a place for a Slack post and both halves of a PR address", () => {
+    const decodeOutput = Schema.decodeUnknownSync(ScheduledTaskOutput);
+    expect(decodeOutput({ type: "slack_post", botId: "bot:1", channel: "C0123" })).toBeTruthy();
+    expect(decodeOutput({ type: "slack_post", botId: "bot:1", thread: "trigger" })).toBeTruthy();
+    expect(() => decodeOutput({ type: "slack_post", botId: "bot:1" })).toThrow();
+    expect(decodeOutput({ type: "pr_comment" })).toEqual({ type: "pr_comment" });
+    expect(() => decodeOutput({ type: "pr_comment", repo: "o/r" })).toThrow();
+  });
+});

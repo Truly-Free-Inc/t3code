@@ -68,6 +68,7 @@ import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as RoutineHooks from "../scheduledTasks/RoutineHooks.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as RoutineOutputs from "../routineTriggers/RoutineOutputs.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -366,6 +367,8 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       RoutineHooks.layerSlot,
     ),
   ),
+  // Out with the service, so channel adapters register where routine outputs go.
+  Layer.provideMerge(RoutineOutputs.layer),
 );
 const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
   Layer.provide(

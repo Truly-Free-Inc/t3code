@@ -4,6 +4,15 @@ import * as DateTime from "effect/DateTime";
 import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
+  it("never puts an event trigger on the clock", () => {
+    const slack = { type: "slack_message", botId: "bot:1", channel: "C1" } as never;
+    expect(nextScheduledRunAt(slack, DateTime.makeUnsafe("2026-12-09T10:00:00Z"))).toBeNull();
+    expect(isSameSchedule(slack, slack)).toBe(true);
+    expect(
+      isSameSchedule(slack, { type: "slack_message", botId: "bot:1", channel: "C2" } as never),
+    ).toBe(false);
+  });
+
   it("skips to the next matching fixed-time weekday", () => {
     const next = nextScheduledRunAt(
       { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },

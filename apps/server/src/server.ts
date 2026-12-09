@@ -76,6 +76,8 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
+import * as SlackBots from "./slack/SlackBots.ts";
+import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelaySocket from "./teamRelay/TeamRelaySocket.ts";
@@ -1010,6 +1012,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // Keeps shared Team Relay threads mirrored and their collaborators' actions heard.
   Layer.effectDiscard(TeamRelayHost.TeamRelayHost.pipe(Effect.flatMap((host) => host.start))),
   BotRuntime.layerTeamRelayBotChannel,
+  BotRuntime.layerRoutineChannels,
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
@@ -1034,14 +1037,16 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
+  // Slack bots resolve askers through the relay host that the Team Relay layers provide.
   Layer.provide(
-    Layer.merge(
-      TeamRelayBots.layer.pipe(
-        Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
-        Layer.provide(TeamRelaySocket.layer),
-        Layer.provideMerge(TeamRelay.layer),
+    Layer.mergeAll(SlackBots.layerLive, RoutineEventRouter.layer, RoutineImportService.layer).pipe(
+      Layer.provideMerge(
+        TeamRelayBots.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
+          Layer.provide(TeamRelaySocket.layer),
+          Layer.provideMerge(TeamRelay.layer),
+        ),
       ),
-      RoutineImportService.layer,
     ),
   ),
   // The same activity instance RunExecutionService reports to, by layer memoization.

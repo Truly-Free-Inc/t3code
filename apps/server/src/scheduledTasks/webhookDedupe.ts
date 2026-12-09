@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
+import { webhookScheduleOf } from "../routineTriggers/githubTrigger.ts";
 
 function key(template: string | undefined, request: WebhookRequest): string {
   if (template === undefined) return "";
@@ -53,7 +54,7 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
   replaceDeliveryRequest: (ownerId: string) => Effect.Effect<void, ScheduledTaskError>,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const dedupe = task.schedule.type === "webhook" ? task.schedule.dedupe : undefined;
+  const dedupe = webhookScheduleOf(task.schedule)?.dedupe;
   if (dedupe === undefined) return "run" as const;
   const replayKey = key(dedupe.replayKey, request);
   if (yield* hasReplayKey(task.id, replayKey, now)) return "duplicate" as const;
@@ -100,10 +101,7 @@ export const acceptImmediateWebhookDedupe = Effect.fn(
   now: number,
   reserve: Effect.Effect<void, "first_rejected" | "rejected" | "queue_full" | ScheduledTaskError>,
 ) {
-  const replayKey = key(
-    task.schedule.type === "webhook" ? task.schedule.dedupe?.replayKey : undefined,
-    request,
-  );
+  const replayKey = key(webhookScheduleOf(task.schedule)?.dedupe?.replayKey, request);
   if (yield* hasReplayKey(task.id, replayKey, now)) return "duplicate" as const;
   yield* reserve;
   yield* claimReplayKey(task.id, replayKey, deliveryId, now);

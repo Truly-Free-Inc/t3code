@@ -23722,5 +23722,10 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "f12ce4d03b545890": "Os agentes definem este gatilho. Salvar aqui o mantém.",
+  "626df16dfe811477": "Em mensagem do Slack",
+  "70cd181164628d7f": "Em menção no Slack",
+  "982a5d73c4d3653c": "Em evento do GitHub",
+  "ee6389e801d2cf3e": "Em e-mail"
 }
