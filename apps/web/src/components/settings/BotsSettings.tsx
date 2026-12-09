@@ -5,6 +5,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   Bot,
   BotId,
+  BotGatewayInput,
   BotKind,
   BotUpsertInput,
   EnvironmentId,
@@ -63,7 +64,75 @@ interface Draft {
   readonly deny: string;
   readonly mcpServers: string;
   readonly enabled: boolean;
+  readonly gateway: GatewayDraft | null;
+  /** The bot had a gateway when the editor opened, so turning it off removes it. */
+  readonly hadGateway: boolean;
 }
+
+interface GatewayDraft {
+  readonly name: string;
+  readonly mcpUrl: string;
+  readonly tokenUrl: string;
+  readonly clientId: string;
+  /** A new secret to store; empty keeps the stored one. */
+  readonly clientSecret: string;
+  readonly clientSecretSet: boolean;
+  readonly subjectTokenType: string;
+  /** `name=value`, one per line. */
+  readonly extraParams: string;
+  readonly ownerEmail: string;
+}
+
+const EMPTY_GATEWAY: GatewayDraft = {
+  name: "",
+  mcpUrl: "",
+  tokenUrl: "",
+  clientId: "",
+  clientSecret: "",
+  clientSecretSet: false,
+  subjectTokenType: "",
+  extraParams: "",
+  ownerEmail: "",
+};
+
+const parseParams = (value: string) =>
+  splitLines(value).flatMap((line) => {
+    const at = line.indexOf("=");
+    return at <= 0 ? [] : [{ name: line.slice(0, at).trim(), value: line.slice(at + 1).trim() }];
+  });
+
+const gatewayToDraft = (gateway: NonNullable<Bot["gateway"]>): GatewayDraft => ({
+  name: gateway.name,
+  mcpUrl: gateway.mcpUrl,
+  tokenUrl: gateway.tokenUrl,
+  clientId: gateway.clientId,
+  clientSecret: "",
+  clientSecretSet: gateway.clientSecretSet,
+  subjectTokenType: gateway.subjectTokenType,
+  extraParams: gateway.extraParams.map((param) => `${param.name}=${param.value}`).join("\n"),
+  ownerEmail: gateway.ownerEmail ?? "",
+});
+
+const gatewayComplete = (gateway: GatewayDraft) =>
+  [
+    gateway.name,
+    gateway.mcpUrl,
+    gateway.tokenUrl,
+    gateway.clientId,
+    gateway.subjectTokenType,
+  ].every((value) => value.trim() !== "") &&
+  (gateway.clientSecretSet || gateway.clientSecret !== "");
+
+const gatewayInput = (gateway: GatewayDraft): BotGatewayInput => ({
+  name: gateway.name.trim(),
+  mcpUrl: gateway.mcpUrl.trim(),
+  tokenUrl: gateway.tokenUrl.trim(),
+  clientId: gateway.clientId.trim(),
+  subjectTokenType: gateway.subjectTokenType.trim(),
+  extraParams: parseParams(gateway.extraParams),
+  ...(gateway.ownerEmail.trim() === "" ? {} : { ownerEmail: gateway.ownerEmail.trim() }),
+  ...(gateway.clientSecret === "" ? {} : { clientSecret: gateway.clientSecret }),
+});
 
 const EMPTY_DRAFT: Draft = {
   id: null,
@@ -76,6 +145,8 @@ const EMPTY_DRAFT: Draft = {
   deny: "",
   mcpServers: "",
   enabled: true,
+  gateway: null,
+  hadGateway: false,
 };
 
 const botToDraft = (bot: Bot): Draft => ({
@@ -89,6 +160,8 @@ const botToDraft = (bot: Bot): Draft => ({
   deny: bot.toolPolicy.deny.join("\n"),
   mcpServers: bot.toolPolicy.mcpServers.join(", "),
   enabled: bot.enabled,
+  gateway: bot.gateway === undefined ? null : gatewayToDraft(bot.gateway),
+  hadGateway: bot.gateway !== undefined,
 });
 
 /** Bots (Labs) for the selected environment: the list, a message box per bot, and one editor. */
@@ -342,7 +415,13 @@ function BotEditor({
     draft.name.trim() !== "" &&
     selection !== null &&
     selectedProjectId !== "" &&
-    draft.instructions.length <= 20_000;
+    draft.instructions.length <= 20_000 &&
+    (draft.gateway === null || gatewayComplete(draft.gateway));
+  const setGateway = (patch: Partial<GatewayDraft>) =>
+    setDraft((current) => ({
+      ...current,
+      gateway: { ...(current.gateway ?? EMPTY_GATEWAY), ...patch },
+    }));
 
   const save = async () => {
     if (!canSave || selection === null) return;
@@ -364,6 +443,11 @@ function BotEditor({
       },
       wake: { mentions: true, directMessages: true, routines: false },
       enabled: draft.enabled,
+      ...(draft.gateway !== null
+        ? { gateway: gatewayInput(draft.gateway) }
+        : draft.hadGateway
+          ? { gateway: null }
+          : {}),
     };
     const result = await upsert({ environmentId, input });
     setSaving(false);
@@ -477,6 +561,112 @@ function BotEditor({
           onChange={(event) => set({ mcpServers: event.currentTarget.value })}
         />
       </Field>
+      <div className="space-y-3 rounded-md border border-border/70 p-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium">
+              <T>Gateway</T>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              <T>
+                An MCP server the bot reaches as itself, acting for whoever asked. Each turn trades
+                the bot's client credentials for a short-lived token in that person's name. Its
+                tools still need an allowed-tools entry.
+              </T>
+            </p>
+          </div>
+          <Switch
+            checked={draft.gateway !== null}
+            onCheckedChange={(checked) =>
+              set({ gateway: checked ? (initial.gateway ?? EMPTY_GATEWAY) : null })
+            }
+            aria-label={gt`Use a gateway`}
+          />
+        </div>
+        {draft.gateway !== null ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field
+              label={gt`Server name`}
+              htmlFor="bot-gateway-name"
+              hint={gt`Tools are mcp__<name>__*`}
+            >
+              <Input
+                id="bot-gateway-name"
+                value={draft.gateway.name}
+                onChange={(event) => setGateway({ name: event.currentTarget.value })}
+              />
+            </Field>
+            <Field label={gt`MCP URL`} htmlFor="bot-gateway-mcp-url">
+              <Input
+                id="bot-gateway-mcp-url"
+                type="url"
+                value={draft.gateway.mcpUrl}
+                onChange={(event) => setGateway({ mcpUrl: event.currentTarget.value })}
+              />
+            </Field>
+            <Field label={gt`Token URL`} htmlFor="bot-gateway-token-url">
+              <Input
+                id="bot-gateway-token-url"
+                type="url"
+                value={draft.gateway.tokenUrl}
+                onChange={(event) => setGateway({ tokenUrl: event.currentTarget.value })}
+              />
+            </Field>
+            <Field label={gt`Client ID`} htmlFor="bot-gateway-client-id">
+              <Input
+                id="bot-gateway-client-id"
+                value={draft.gateway.clientId}
+                onChange={(event) => setGateway({ clientId: event.currentTarget.value })}
+              />
+            </Field>
+            <Field
+              label={gt`Client secret`}
+              htmlFor="bot-gateway-client-secret"
+              hint={draft.gateway.clientSecretSet ? gt`Set` : gt`Not set`}
+            >
+              <Input
+                id="bot-gateway-client-secret"
+                type="password"
+                autoComplete="off"
+                placeholder={draft.gateway.clientSecretSet ? gt`Leave empty to keep it` : ""}
+                value={draft.gateway.clientSecret}
+                onChange={(event) => setGateway({ clientSecret: event.currentTarget.value })}
+              />
+            </Field>
+            <Field label={gt`Subject token type`} htmlFor="bot-gateway-subject-type">
+              <Input
+                id="bot-gateway-subject-type"
+                value={draft.gateway.subjectTokenType}
+                onChange={(event) => setGateway({ subjectTokenType: event.currentTarget.value })}
+              />
+            </Field>
+            <Field
+              label={gt`Your email at the gateway`}
+              htmlFor="bot-gateway-owner-email"
+              hint={gt`For messages you send from T3 Code`}
+            >
+              <Input
+                id="bot-gateway-owner-email"
+                type="email"
+                value={draft.gateway.ownerEmail}
+                onChange={(event) => setGateway({ ownerEmail: event.currentTarget.value })}
+              />
+            </Field>
+            <Field
+              label={gt`Extra parameters`}
+              htmlFor="bot-gateway-params"
+              hint={gt`name=value, one per line`}
+            >
+              <Textarea
+                id="bot-gateway-params"
+                size="sm"
+                value={draft.gateway.extraParams}
+                onChange={(event) => setGateway({ extraParams: event.target.value })}
+              />
+            </Field>
+          </div>
+        ) : null}
+      </div>
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm">
           <Switch
