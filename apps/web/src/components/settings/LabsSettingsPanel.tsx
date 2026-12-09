@@ -13,6 +13,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { BotsSection } from "./BotsSettings";
+import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -35,9 +36,17 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 /** Features still settling in. */
+/** Comms serves one relay server; bots on any other server stay managed here. */
+function useCommsManagesBots() {
+  const { environment } = useSettingsScope();
+  const commsEnvironmentId = useTeamRelayChatEnvironmentId();
+  return commsEnvironmentId !== null && environment?.environmentId === commsEnvironmentId;
+}
+
 export function LabsSettingsPanel() {
   const gt = useGT();
   const settings = useScopedSettings();
+  const commsManagesBots = useCommsManagesBots();
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
@@ -57,8 +66,7 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
-      {/* With Team Relay on, bots are managed in Comms → Bots; the link is in the Bots row. */}
-      {settings.botsEnabled && !settings.teamRelayEnabled ? <BotsSection /> : null}
+      {settings.botsEnabled && !commsManagesBots ? <BotsSection /> : null}
     </SettingsPageContainer>
   );
 }
@@ -318,6 +326,7 @@ function TeamRelayRow() {
 function BotsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
+  const commsManagesBots = useCommsManagesBots();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
   return (
@@ -326,7 +335,7 @@ function BotsRow() {
       {...searchableSetting("bots-beta")}
       settingKeys={["botsEnabled"]}
       description={
-        settings.botsEnabled && settings.teamRelayEnabled ? (
+        settings.botsEnabled && commsManagesBots ? (
           <T>
             Named bots that answer messages as threads on this server and ask before any write. They
             run only on Claude models. Manage them in <Link to="/comms/bots">Comms → Bots</Link>.

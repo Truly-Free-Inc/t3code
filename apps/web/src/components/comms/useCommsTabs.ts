@@ -13,9 +13,15 @@ export function useCommsTabs(environmentId: EnvironmentId | null) {
   const botsEnabled =
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.settings.botsEnabled === true;
-  const status = useEnvironmentQuery(
+  const query = useEnvironmentQuery(
     environmentId === null ? null : teamRelayEnvironment.status({ environmentId, input: {} }),
     messages,
-  ).data;
-  return { status, tabs: environmentId === null ? [] : visibleCommsTabs({ botsEnabled, status }) };
+  );
+  const status = query.data;
+  return {
+    status,
+    /** The relay answered, or the status call failed; either way the role won't arrive. */
+    statusSettled: status !== null || query.error !== null,
+    tabs: environmentId === null ? [] : visibleCommsTabs({ botsEnabled, status }),
+  };
 }

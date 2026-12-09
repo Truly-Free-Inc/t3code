@@ -28,6 +28,7 @@ interface CommsContextValue {
   readonly environmentId: EnvironmentId;
   /** Null until the relay answered. */
   readonly status: TeamRelayStatus | null;
+  readonly statusSettled: boolean;
   readonly tabs: ReadonlyArray<CommsTab>;
 }
 
@@ -68,9 +69,9 @@ export function CommsLayout() {
 }
 
 function CommsBody({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { status, tabs } = useCommsTabs(environmentId);
+  const { status, statusSettled, tabs } = useCommsTabs(environmentId);
   return (
-    <CommsContext value={{ environmentId, status, tabs }}>
+    <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
       <CommsHeader tabs={tabs} />
       {/* Bots and People reuse Settings rows, which read the scope; pin it to this server. */}
       <SettingsScopeProvider search={{ machine: environmentId }} singleEnvironment onChange={noop}>
@@ -126,9 +127,8 @@ export function CommsTabPage({
   readonly children: (context: CommsContextValue) => ReactNode;
 }) {
   const context = useComms();
-  const roleKnown = context.status !== null;
   if (!context.tabs.includes(tab)) {
-    if (!roleKnown && tab !== "bots") return <CommsTabSkeleton />;
+    if (!context.statusSettled && tab !== "bots") return <CommsTabSkeleton />;
     return <Navigate to="/comms/chat" replace />;
   }
   return (

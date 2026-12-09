@@ -77,7 +77,7 @@ Compliance Officers see a **Compliance** tab in Comms, whether or not they're Ad
 With **Settings → Labs → Bots** on as well, Comms has a **Bots** tab:
 
 - **Directory** lists the org's bots with their owner, kind (personal or team), state and host. Choose **Message** on a live team bot to start a DM with it.
-- **My bots** creates and edits this server's bots.
+- **Bots** below it creates and edits this server's own bots.
 - **Approvals**, for Admins: a team bot waits for an Admin to **Approve** it. **Reject** disables a pending bot; **Enable** returns it to pending. Admins can also **Disable** and **Enable** any bot.
 - **Tool access** for each bot is set in TruSphere, under Admin Center → Integrations → MCP → Bots.
 
