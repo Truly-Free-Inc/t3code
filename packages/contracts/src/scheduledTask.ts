@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { BotSkillName } from "./botSkills.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -276,6 +277,8 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  /** In a bot's thread, the bot's skills this task's runs load; absent loads all of them. */
+  skills: Schema.optionalKey(Schema.Array(BotSkillName)),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -313,6 +316,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Omitted keeps the stored list; null clears it, so runs load every skill. */
+  skills: Schema.optional(Schema.NullOr(Schema.Array(BotSkillName))),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 
