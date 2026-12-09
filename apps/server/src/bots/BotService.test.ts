@@ -216,7 +216,22 @@ const serviceLayer = (
         ),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (input) =>
-            Ref.update(world.launches, (all) => [...all, input]).pipe(
+            Effect.gen(function* () {
+              // Like the real launcher: reusing a thread needs an empty thread that already exists.
+              if (
+                input.reuseExistingThread === true &&
+                !(yield* Ref.get(world.threads)).has(input.threadId!)
+              ) {
+                return yield* new ThreadLaunchService.ThreadLaunchError({
+                  operation: "update-thread",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: input.threadId,
+                  cause: new Error("No orchestration projection exists for this thread."),
+                });
+              }
+            }).pipe(
+              Effect.andThen(Ref.update(world.launches, (all) => [...all, input])),
               Effect.andThen(Ref.update(world.threads, (all) => new Set(all).add(input.threadId!))),
               Effect.andThen(Ref.get(world.launchRace)),
               Effect.map((resumed) => ({

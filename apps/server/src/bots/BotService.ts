@@ -559,7 +559,6 @@ const make = Effect.gen(function* () {
         .launch({
           commandId: CommandId.make(`bot-conversation:${threadId}`),
           threadId,
-          reuseExistingThread: true,
           projectId: bot.projectId,
           title: bot.name,
           titleRenamed: true,
