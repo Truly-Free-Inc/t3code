@@ -14,7 +14,16 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { formatHopMarker } from "./loopGuard.ts";
-import type { RoutineTriggerContext } from "./triggerContext.ts";
+import { type RoutineTriggerContext, RoutineTriggerContextJson } from "./triggerContext.ts";
+
+export class RoutineOutputError extends Schema.TaggedError<RoutineOutputError>()(
+  "RoutineOutputError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 
 /** Where outputs go. Adapters (Slack, Team Relay, GitHub) register theirs at start. */
 export interface OutputTargetFns {
@@ -26,19 +35,19 @@ export interface OutputTargetFns {
     /** Bot-to-bot hops this post carries; the adapter puts it in the message metadata. */
     readonly hops: number;
     readonly threadId: string;
-  }) => Effect.Effect<void, unknown>;
+  }) => Effect.Effect<void, RoutineOutputError>;
   readonly prComment?: (input: {
     readonly repo: string;
     readonly pr: number;
     readonly text: string;
-  }) => Effect.Effect<void, unknown>;
+  }) => Effect.Effect<void, RoutineOutputError>;
   readonly teamRelayPost?: (input: {
     readonly botId: string;
     readonly groupId: string;
     readonly text: string;
     readonly hops: number;
     readonly threadId: string;
-  }) => Effect.Effect<void, unknown>;
+  }) => Effect.Effect<void, RoutineOutputError>;
 }
 
 export class RoutineOutputTargets extends Context.Service<
@@ -53,34 +62,20 @@ export const makeOutputTargets = () => {
   let current: OutputTargetFns = {};
   return RoutineOutputTargets.of({
     get: () => current,
-    register: (fns) => Effect.sync(() => void (current = { ...current, ...fns })),
+    register: Effect.fn("RoutineOutputTargets.register")((fns: OutputTargetFns) =>
+      Effect.sync(() => void (current = { ...current, ...fns })),
+    ),
   });
 };
 
 /** One registry per server, shared by the routine runner and the adapters that post. */
 export const layer = Layer.sync(RoutineOutputTargets, makeOutputTargets);
 
-const decodeContext = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      slack: Schema.optional(
-        Schema.Struct({
-          botId: Schema.String,
-          channel: Schema.String,
-          threadTs: Schema.optional(Schema.String),
-        }),
-      ),
-      github: Schema.optional(
-        Schema.Struct({ repo: Schema.optional(Schema.String), pr: Schema.optional(Schema.Number) }),
-      ),
-      hops: Schema.Number,
-    }),
-  ),
-);
+const decodeContext = Schema.decodeUnknownOption(RoutineTriggerContextJson);
 
 type Planned =
   | { readonly _tag: "skip"; readonly reason: string }
-  | { readonly _tag: "post"; readonly post: Effect.Effect<void, unknown> };
+  | { readonly _tag: "post"; readonly post: Effect.Effect<void, RoutineOutputError> };
 
 function plan(
   output: ScheduledTaskOutput,
@@ -147,9 +142,6 @@ function plan(
   }
 }
 
-const errorText = (cause: unknown) =>
-  (cause instanceof Error ? cause.message : String(cause)).slice(0, 300);
-
 export const performRoutineOutputs = Effect.fn("RoutineOutputs.perform")(function* (
   targets: RoutineOutputTargets["Service"],
   input: {
@@ -187,9 +179,13 @@ export const performRoutineOutputs = Effect.fn("RoutineOutputs.perform")(functio
         ? (["skipped", planned.reason] as const)
         : yield* planned.post.pipe(
             Effect.as(["posted", null] as const),
-            Effect.catchCause((cause) =>
-              Effect.succeed(["failed", errorText(Cause.squash(cause))] as const),
-            ),
+            Effect.catchCause((cause) => {
+              const error = Cause.squash(cause);
+              return Effect.succeed([
+                "failed",
+                (error instanceof Error ? error.message : String(error)).slice(0, 300),
+              ] as const);
+            }),
           );
     if (outcome === "failed")
       yield* Effect.logWarning("routine output failed", {

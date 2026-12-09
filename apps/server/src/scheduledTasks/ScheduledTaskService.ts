@@ -40,7 +40,10 @@ import {
 } from "../routineTriggers/githubTrigger.ts";
 import { checkLoopGuard, RecentTriggers } from "../routineTriggers/loopGuard.ts";
 import { loopGuardSkip, recordTriggerSkip } from "../routineTriggers/triggerSkips.ts";
-import type { RoutineTriggerContext } from "../routineTriggers/triggerContext.ts";
+import {
+  type RoutineTriggerContext,
+  RoutineTriggerContextJson,
+} from "../routineTriggers/triggerContext.ts";
 import {
   makeOutputTargets,
   performRoutineOutputs,
@@ -239,6 +242,8 @@ const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.St
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
 const OutputsJson = Schema.fromJsonString(Schema.Array(ScheduledTaskOutput));
+const encodeTriggerContext = Schema.encodeEffect(RoutineTriggerContextJson);
+const encodeEventPayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeOutputsJson = Schema.decodeUnknownOption(OutputsJson);
 const encodeOutputsJson = Schema.encodeSync(OutputsJson);
 const decodeMissingFieldsJson = Schema.decodeUnknownOption(MissingFieldsJson);
@@ -2116,9 +2121,10 @@ export const layer = Layer.effect(
     const saveTriggerContext = Effect.fn("ScheduledTaskService.saveTriggerContext")(
       function* (runKey: string, taskId: string, context: RoutineTriggerContext) {
         const now = iso(yield* localNow);
+        const contextJson = yield* encodeTriggerContext(context);
         const claimed = yield* sql<{ run_key: string }>`
           INSERT INTO routine_trigger_context (run_key, task_id, context_json, created_at)
-          VALUES (${runKey}, ${taskId}, ${JSON.stringify(context)}, ${now})
+          VALUES (${runKey}, ${taskId}, ${contextJson}, ${now})
           ON CONFLICT (run_key) DO NOTHING
           RETURNING run_key
         `;
@@ -2159,7 +2165,11 @@ export const layer = Layer.effect(
           path: "",
           query: "",
           headers: {},
-          bodyText: JSON.stringify(input.payload),
+          bodyText: yield* encodeEventPayload(input.payload).pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not read the event.", { taskId: task.id, cause }),
+            ),
+          ),
         },
         frameId,
       );
@@ -2821,7 +2831,7 @@ export const layer = Layer.effect(
                   }
                   yield* recordTriggerSkip(
                     loopGuardSkip({ taskId: task.id, triggerType: "github", at: iso(now) }, guard),
-                  ).pipe(Effect.ignore);
+                  ).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.ignore);
                   return `Skipped by loop guard: ${guard}.`;
                 });
           if (githubSkip !== null) {

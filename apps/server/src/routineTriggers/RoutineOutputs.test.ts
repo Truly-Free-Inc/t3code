@@ -5,7 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { parseHopMarker } from "./loopGuard.ts";
-import { makeOutputTargets, performRoutineOutputs } from "./RoutineOutputs.ts";
+import { makeOutputTargets, performRoutineOutputs, RoutineOutputError } from "./RoutineOutputs.ts";
 
 const outputs = (value: ReadonlyArray<object>) => value as ReadonlyArray<ScheduledTaskOutput>;
 
@@ -85,7 +85,7 @@ it.layer(SqlitePersistence.layerMemory)("routine outputs", (it) => {
       const targets = makeOutputTargets();
       const posted: string[] = [];
       yield* targets.register({
-        slackPost: () => Effect.fail(new Error("channel_not_found")),
+        slackPost: () => Effect.fail(new RoutineOutputError({ detail: "channel_not_found" })),
         teamRelayPost: (input) => Effect.sync(() => void posted.push(input.groupId)),
       });
       yield* performRoutineOutputs(targets, {
