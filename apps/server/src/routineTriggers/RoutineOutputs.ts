@@ -37,6 +37,8 @@ export interface OutputTargetFns {
     readonly threadId: string;
   }) => Effect.Effect<void, RoutineOutputError>;
   readonly prComment?: (input: {
+    /** The routine's project, whose forge account posts the comment. */
+    readonly projectId: string;
     readonly repo: string;
     readonly pr: number;
     readonly text: string;
@@ -81,7 +83,7 @@ function plan(
   output: ScheduledTaskOutput,
   targets: OutputTargetFns,
   context: RoutineTriggerContext,
-  input: { readonly answer: string; readonly threadId: string },
+  input: { readonly answer: string; readonly threadId: string; readonly projectId: string },
 ): Planned {
   const hops = context.hops + 1;
   const missing = (what: string): Planned => ({ _tag: "skip", reason: `${what} is not set up` });
@@ -121,6 +123,7 @@ function plan(
       return {
         _tag: "post",
         post: targets.prComment({
+          projectId: input.projectId,
           repo,
           pr,
           text: `${input.answer}\n\n${formatHopMarker(hops)}`,
@@ -149,6 +152,7 @@ export const performRoutineOutputs = Effect.fn("RoutineOutputs.perform")(functio
     /** The run's scheduled message id: the run key its trigger context is stored under. */
     readonly messageId: string;
     readonly threadId: string;
+    readonly projectId: string;
     readonly answer: string;
     readonly outputs: ReadonlyArray<ScheduledTaskOutput>;
   },

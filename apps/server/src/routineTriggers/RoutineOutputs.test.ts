@@ -32,6 +32,7 @@ it.layer(SqlitePersistence.layerMemory)("routine outputs", (it) => {
         taskId: "t1",
         messageId: "m1",
         threadId: "thread-1",
+        projectId: "project-1",
         answer: "All green.",
         outputs: outputs([
           { type: "slack_post", botId: "bot-1", thread: "trigger" },
@@ -65,7 +66,7 @@ it.layer(SqlitePersistence.layerMemory)("routine outputs", (it) => {
             "slack",
             { botId: "bot-1", channel: "C9", hops: 2, threadId: "thread-1", text: undefined },
           ],
-          ["pr", { repo: "acme/app", pr: 7, text: undefined }],
+          ["pr", { projectId: "project-1", repo: "acme/app", pr: 7, text: undefined }],
           [
             "relay",
             { botId: "bot-1", groupId: "g1", hops: 2, threadId: "thread-1", text: undefined },
@@ -92,6 +93,7 @@ it.layer(SqlitePersistence.layerMemory)("routine outputs", (it) => {
         taskId: "t2",
         messageId: "m2",
         threadId: "thread-2",
+        projectId: "project-1",
         answer: "Hi",
         outputs: outputs([
           { type: "slack_post", botId: "bot-1", channel: "C1" },

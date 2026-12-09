@@ -1082,6 +1082,7 @@ export const layer = Layer.effect(
         taskId,
         messageId,
         threadId,
+        projectId: thread.projectId,
         answer: answer.text,
         outputs,
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));

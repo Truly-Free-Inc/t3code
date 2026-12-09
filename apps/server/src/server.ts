@@ -1005,7 +1005,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // Keeps shared Team Relay threads mirrored and their collaborators' actions heard.
   Layer.effectDiscard(TeamRelayHost.TeamRelayHost.pipe(Effect.flatMap((host) => host.start))),
   BotRuntime.layerTeamRelayBotChannel,
-  BotRuntime.layerSlackBotChannel,
+  Layer.merge(BotRuntime.layerSlackBotChannel, BotRuntime.layerRoutineOutputTargets),
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),

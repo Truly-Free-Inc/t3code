@@ -61,6 +61,13 @@ export class TeamRelayBots extends Context.Service<
     readonly channel: BotChannel;
     /** Hears bots' conversations and answers in their threads; keeps their sessions open. */
     readonly start: (bots: BotWaker) => Effect.Effect<void>;
+    /** A routine's output: the bot posts in a relay group it is in, as itself. */
+    readonly postToGroup: (input: {
+      readonly botId: string;
+      readonly groupId: string;
+      readonly text: string;
+      readonly hops: number;
+    }) => Effect.Effect<void, TeamRelayError>;
     /** One pass of what `start` repeats: brings every bot's key and session in line with BotService. */
     readonly reconcile: Effect.Effect<void>;
   }
@@ -589,6 +596,36 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.mapError(channelError("askApproval"))),
   );
 
+  const postToGroup = Effect.fn("TeamRelayBots.postToGroup")(
+    function* (input: {
+      readonly botId: string;
+      readonly groupId: string;
+      readonly text: string;
+      readonly hops: number;
+    }) {
+      const session = yield* sessionFor(input.botId as BotId);
+      yield* session.connection.publish(
+        signEvent(session.secretKey, {
+          kind: KIND.chat,
+          created_at: yield* nowSeconds,
+          tags: [
+            ["h", input.groupId],
+            ["t3_hops", String(input.hops)],
+          ],
+          content:
+            input.text.length > REPLY_TEXT_LIMIT
+              ? `${input.text.slice(0, REPLY_TEXT_LIMIT)}…`
+              : input.text,
+        }),
+      );
+    },
+    Effect.mapError((cause) =>
+      isTeamRelayError(cause)
+        ? cause
+        : new TeamRelayError({ reason: "failed", detail: "The bot could not post." }),
+    ),
+  );
+
   const linkToThread: BotChannel["linkToThread"] = (threadId) =>
     hostPubkey === null
       ? "/team-relay"
@@ -680,6 +717,7 @@ const make = Effect.gen(function* () {
       botChanged,
     },
     start,
+    postToGroup,
     reconcile: reconcileAll.pipe(
       Effect.catchCause((cause) => Effect.logWarning("team relay: bots failed to sync", { cause })),
     ),
