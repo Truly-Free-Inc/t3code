@@ -123,6 +123,8 @@ import {
 } from "./toolkits/device/tools.ts";
 import * as BotSkillsHandlers from "./toolkits/botSkills/handlers.ts";
 import { BotSkillsToolkit } from "./toolkits/botSkills/tools.ts";
+import * as BotFleetHandlers from "./toolkits/botFleet/handlers.ts";
+import { BotFleetToolkit } from "./toolkits/botFleet/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -344,12 +346,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
       threadGroups: settings.threadGroupsEnabled,
+      bots: settings.botsEnabled,
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
       threadGroups: false,
+      bots: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -428,7 +432,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows, threadGroups } = yield* settingsFlags;
+    const { linkedEnvironments, agentFeedback, workflows, threadGroups, bots } =
+      yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -449,6 +454,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentFeedback,
       workflows,
       threadGroups,
+      bots,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1633,6 +1639,8 @@ const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.lay
 
 const layerBotSkillsToolkit = toolkitRegistration(BotSkillsToolkit, BotSkillsHandlers.layer);
 
+export const layerBotFleetToolkit = toolkitRegistration(BotFleetToolkit, BotFleetHandlers.layer);
+
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -1697,6 +1705,7 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   layerBotRoutinesToolkit,
   layerBotSkillsToolkit,
+  layerBotFleetToolkit,
 );
 
 const enabledWhenFallbackClient = {

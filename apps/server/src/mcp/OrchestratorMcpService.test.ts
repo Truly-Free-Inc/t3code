@@ -2561,6 +2561,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                     toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
                     instructions: "",
                     rulesRev: 0,
+                    runtimeMode: "approval-required" as const,
                   }
                 : undefined,
             ),

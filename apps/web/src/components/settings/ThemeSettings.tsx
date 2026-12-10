@@ -23,6 +23,7 @@ import {
   type ThemeDefinition,
   type ThemeHalves,
   T3_CHAT_THEME,
+  TRULY_FREE_THEME,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
@@ -56,6 +57,7 @@ import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT, plural, part } from "gt-react";
 
 const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
+  TRULY_FREE_THEME,
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
@@ -687,6 +689,9 @@ export function ThemeLibrary({
   const handlePairPick = (cardId: string | null) => (mode: ThemeMode) => {
     if (mode === "system") return;
     assignHalf(mode, cardId);
+    if (initialAppearance !== mode) {
+      setMode(mode);
+    }
   };
 
   const pickedModesFor = (cardId: string | null): ThemeMode[] => {

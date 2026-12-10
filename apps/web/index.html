@@ -49,9 +49,24 @@
             chrome: "oklch(0.22813 0.020366 307.469)",
           },
         };
+        const DEFAULT_THEME_ID = "truly-free";
         // Keep this small boot-time copy in sync with the built-in palettes so
         // the selected theme is visible before the app has mounted.
         const BUILT_IN_THEME_PALETTES = {
+          "truly-free": {
+            light: {
+              background: "#ffffff",
+              foreground: "#091e42",
+              accent: "#006cd8",
+              chrome: "#f5f8fc",
+            },
+            dark: {
+              background: "#16191e",
+              foreground: "#f0f3f8",
+              accent: "#4ba3ff",
+              chrome: "#121519",
+            },
+          },
           "t3-chat": {
             light: {
               background: "oklch(0.982446 0.010114 325.653)",
@@ -133,6 +148,7 @@
           "system",
           "light",
           "dark",
+          "truly-free",
           "t3-chat",
           "grove",
           "ocean",
@@ -246,8 +262,13 @@
             storedTheme === "dark" ||
             storedTheme === "system" ||
             themeModes !== null;
-          const theme = isKnownTheme && storedTheme ? storedTheme : "system";
-          const isThemed = isKnownTheme && themeModes !== null;
+          const hasStoredTheme = isKnownTheme && storedTheme !== null;
+          const theme = hasStoredTheme ? storedTheme : DEFAULT_THEME_ID;
+          const resolvedThemeId = hasStoredTheme ? themeId : DEFAULT_THEME_ID;
+          const resolvedThemeModes = hasStoredTheme
+            ? themeModes
+            : (BUILT_IN_THEME_MODES[DEFAULT_THEME_ID] ?? null);
+          const isThemed = resolvedThemeModes !== null;
           const baseAppearance = customTheme ? customTheme.appearance : "light";
           const systemMode = prefersDark ? "dark" : "light";
           const storedAppearanceMode = window.localStorage.getItem(
@@ -262,7 +283,7 @@
               ? "system"
               : storedFollowSystem === "false"
                 ? preferenceMode
-                : theme === "system"
+                : theme === "system" || !hasStoredTheme
                   ? "system"
                   : preferenceMode;
           // A valid mix half for the wanted appearance takes over: it decides
@@ -296,10 +317,10 @@
           const themeMode = !isThemed
             ? null
             : appearanceMode === "system"
-              ? themeModes.includes(systemMode)
+              ? resolvedThemeModes.includes(systemMode)
                 ? systemMode
                 : baseAppearance
-              : themeModes.includes(appearanceMode)
+              : resolvedThemeModes.includes(appearanceMode)
                 ? appearanceMode
                 : baseAppearance;
           const isDark =
@@ -311,7 +332,7 @@
                   ? prefersDark
                   : appearanceMode === "dark";
           const effectiveIsThemed = halfThemeId !== null || isThemed;
-          const effectiveThemeId = halfThemeId ?? themeId;
+          const effectiveThemeId = halfThemeId ?? resolvedThemeId;
           const effectiveCustomTheme = halfThemeId !== null ? halfCustomTheme : customTheme;
           const effectiveThemeMode = halfThemeId !== null ? wantedMode : themeMode;
           const customColors =
@@ -352,9 +373,8 @@
           } else {
             delete document.documentElement.dataset.themeId;
           }
-          // A resolved half is a selection even when the base theme is gone
-          // (deleting the base leaves the mix pointing at a real theme).
-          const hasSelection = halfThemeId !== null || (isKnownTheme && storedTheme !== null);
+          // A resolved half or themed default paints the boot splash in its own palette.
+          const hasSelection = halfThemeId !== null || hasStoredTheme || effectiveIsThemed;
           if (hasSelection) {
             document.documentElement.dataset.themeSelected = "true";
           } else {
@@ -383,12 +403,16 @@
           try {
             prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           } catch {}
-          delete document.documentElement.dataset.themeId;
-          delete document.documentElement.dataset.themeSelected;
+          const fallbackPalette =
+            BUILT_IN_THEME_PALETTES[DEFAULT_THEME_ID][prefersDark ? "dark" : "light"];
+          document.documentElement.dataset.themeId = DEFAULT_THEME_ID;
+          document.documentElement.dataset.themeSelected = "true";
           document.documentElement.classList.toggle("dark", prefersDark);
-          const fallbackColor = prefersDark ? DARK_BACKGROUND : LIGHT_BACKGROUND;
-          document.documentElement.style.backgroundColor = fallbackColor;
-          setThemeColor(fallbackColor);
+          document.documentElement.style.backgroundColor = fallbackPalette.chrome;
+          for (const [name, value] of Object.entries(fallbackPalette)) {
+            document.documentElement.style.setProperty(`--boot-${name}`, value);
+          }
+          setThemeColor(fallbackPalette.chrome);
         }
       })();
     </script>

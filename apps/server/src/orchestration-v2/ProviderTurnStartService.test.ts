@@ -3051,6 +3051,7 @@ effectIt.effect("opens a routine's bot turn with only the skills that routine na
             toolPolicy: { mcpServers: [], allow: [], deny: [] },
             instructions: "",
             rulesRev: 1,
+            runtimeMode: "approval-required",
           }),
         recordContinuation: () => Effect.void,
       },

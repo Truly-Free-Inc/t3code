@@ -24,6 +24,7 @@ import * as BotRuntime from "./botRuntime.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -31,6 +32,7 @@ import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.t
 import * as ScheduledTaskService from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
+import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 
 const threadId = ThreadId.make("thread:bot:launch/root-1");
 const runId = RunId.make("run-1");
@@ -62,6 +64,8 @@ it.live("a finished bot turn reaches the Team Relay channel through the server's
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
+          Layer.mock(ProjectStore.ProjectStoreV2)({}),
+          Layer.mock(TextGeneration.TextGeneration)({}),
           ModelManifest.layerTest,
           Layer.mock(ServerEnvironment.ServerEnvironment)({
             getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-bots")),

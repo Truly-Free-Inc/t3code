@@ -145,7 +145,7 @@ export const BotUpsertInput = Schema.Struct({
   kind: BotKind,
   instructions: Bot.fields.instructions,
   modelSelection: ModelSelection,
-  /** Bot turns always ask before writes; a higher mode is stored but clamped when a turn runs. */
+  /** The mode bot turns run in, still capped by the managed policy and the provider's supported modes. */
   runtimeMode: RuntimeMode,
   /** Omit to automatically provision this bot's dedicated brain folder under T3's managed bots root. */
   projectId: Schema.optional(ProjectId),

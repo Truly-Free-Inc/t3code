@@ -8,7 +8,7 @@ import { isElectron } from "~/env";
 import { botsEnvironment } from "~/state/bots";
 import { useEnvironmentIdentities } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { SettingsSection } from "../settings/settingsLayout";
+import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
@@ -22,7 +22,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "../ui/empty";
-import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
@@ -201,54 +200,61 @@ export function BotCreatePage() {
         </WorkspaceBreadcrumb>
       </WorkspacePageHeader>
       <div className="topbar-scroll-fade flex-1 overflow-y-auto">
-        <WorkspacePageContainer width="wide" className="gap-6">
+        <WorkspacePageContainer className="gap-8">
+          <div className="space-y-1 px-3 sm:px-4">
+            <h2 className="text-lg font-semibold text-foreground">
+              <T>Create a bot</T>
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              <T>
+                A bot is a named Claude agent with its own thread, tool fence, routines and skills.
+              </T>
+            </p>
+          </div>
           {environmentIds.length > 1 ? (
-            <div className="max-w-xs space-y-1.5">
-              <Label htmlFor="new-bot-environment">
-                <T>Server</T>
-              </Label>
-              <Select
-                value={environmentId}
-                onValueChange={(value) => value && setSelectedEnvId(value as EnvironmentId)}
-              >
-                <SelectTrigger size="sm" id="new-bot-environment">
-                  <SelectValue>
-                    {environmentLabelById.get(environmentId) ?? environmentId}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {environmentIds.map((id) => {
-                    const label = environmentLabelById.get(id) ?? id;
-                    return (
-                      <SelectItem key={id} value={id} label={label}>
-                        {label}
-                      </SelectItem>
-                    );
-                  })}
-                </SelectPopup>
-              </Select>
-            </div>
+            <SettingsSection title={gt`Server`}>
+              <SettingsRow
+                title={<T>Server</T>}
+                description={<T>Where this bot runs and keeps its brain folder.</T>}
+                control={
+                  <Select
+                    value={environmentId}
+                    onValueChange={(value) => value && setSelectedEnvId(value as EnvironmentId)}
+                  >
+                    <SelectTrigger id="new-bot-environment" aria-label={gt`Server`}>
+                      <SelectValue>
+                        {environmentLabelById.get(environmentId) ?? environmentId}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {environmentIds.map((id) => {
+                        const label = environmentLabelById.get(id) ?? id;
+                        return (
+                          <SelectItem key={id} value={id} label={label}>
+                            {label}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectPopup>
+                  </Select>
+                }
+              />
+            </SettingsSection>
           ) : null}
-          <SettingsSection
-            id="new-bot-form"
-            title={gt`New bot`}
-            description={gt`A bot is a named Claude agent with its own thread, tool fence, routines and skills.`}
-          >
-            <BotEditorForm
-              key={environmentId}
-              environmentId={environmentId}
-              initial={EMPTY_BOT_DRAFT}
-              saveLabel={gt`Create bot`}
-              onClose={() => void navigate({ to: "/bots" })}
-              onSaved={(bot) =>
-                void navigate({
-                  to: "/bots/$environmentId/$botId",
-                  params: buildBotRouteParams(environmentId, bot.id),
-                  replace: true,
-                })
-              }
-            />
-          </SettingsSection>
+          <BotEditorForm
+            key={environmentId}
+            environmentId={environmentId}
+            initial={EMPTY_BOT_DRAFT}
+            saveLabel={gt`Create bot`}
+            onClose={() => void navigate({ to: "/bots" })}
+            onSaved={(bot) =>
+              void navigate({
+                to: "/bots/$environmentId/$botId",
+                params: buildBotRouteParams(environmentId, bot.id),
+                replace: true,
+              })
+            }
+          />
         </WorkspacePageContainer>
       </div>
     </>

@@ -68,6 +68,7 @@ const layer = (
                     toolPolicy,
                     instructions: "Answer briefly.",
                     rulesRev: 1,
+                    runtimeMode: "approval-required" as const,
                     ...(withGateway ? { gateway } : {}),
                     ...bot,
                   }
@@ -113,9 +114,18 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
     assert.include(instructions, "You are Virginia, a personal bot running in T3 Code");
     assert.include(instructions, "t3_bot_skill_propose");
     assert.notInclude(instructions, "bot_routines");
+    assert.notInclude(instructions, "t3_bot_list");
     assert.isTrue(instructions.endsWith("## Your standing instructions\n\nAnswer briefly."));
     assert.notInclude(instructions, "## Your brain workspace");
   }).pipe(Effect.provide(layer())),
+);
+
+it.effect("runs a bot's turn in the bot's own mode, still through the base policy", () =>
+  Effect.gen(function* () {
+    const policy = yield* resolve(botThreadId);
+    assert.strictEqual(policy.runtimeMode, "auto-accept-edits");
+    assert.deepStrictEqual(policy.bot?.toolPolicy, toolPolicy);
+  }).pipe(Effect.provide(layer(true, false, { runtimeMode: "auto-accept-edits" }))),
 );
 
 it.effect("tells a bot with blank instructions who it is, and about routines it may manage", () =>
@@ -123,6 +133,7 @@ it.effect("tells a bot with blank instructions who it is, and about routines it 
     const instructions = (yield* resolve(botThreadId)).bot?.instructions ?? "";
     assert.include(instructions, "You are a team bot running in T3 Code");
     assert.include(instructions, "bot_routines");
+    assert.include(instructions, "t3_bot_list, t3_bot_create, t3_bot_message");
     assert.notInclude(instructions, "## Your standing instructions");
   }).pipe(
     Effect.provide(
@@ -142,15 +153,17 @@ it.effect("tells a bot with a brain folder how to use it", () =>
     assert.include(instructions, "## Your brain workspace");
     assert.include(instructions, "(/t3/bots/virginia-bot1) is your own private brain folder");
     assert.include(instructions, "`MEMORY.md`");
+    assert.include(instructions, "`AGENTS.md`");
     assert.include(instructions, "`journal/`");
     assert.include(instructions, "`scratch/`");
     assert.include(instructions, "NO_ACTION: <short reason>");
     assert.notInclude(instructions, "## Core memory");
+    assert.notInclude(instructions, "## Your operating manual");
   }).pipe(Effect.provide(layer(true, false, { brainPath: "/t3/bots/virginia-bot1" }))),
 );
 
 it.effect(
-  "hands the adapter a bot's brain and puts its core memory last, after the fixed prefix",
+  "hands the adapter a bot's brain and puts AGENTS.md then core memory last, after the fixed prefix",
   () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -158,11 +171,20 @@ it.effect(
       const brainPath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-brain-policy-" });
       const memory = path.join(brainPath, "MEMORY.md");
       yield* fileSystem.writeFileString(memory, "# Memory\n\n## Owner & preferences\n");
+      yield* fileSystem.writeFileString(
+        path.join(brainPath, "AGENTS.md"),
+        "# Virginia\n\nTriage the inbox.\n",
+      );
       const blank = yield* resolve(botThreadId).pipe(
         Effect.provide(layer(true, false, { brainPath })),
       );
       assert.strictEqual(blank.bot?.brainPath, brainPath);
       assert.notInclude(blank.bot?.instructions ?? "", "## Core memory");
+      assert.isTrue(
+        (blank.bot?.instructions ?? "").endsWith(
+          "## Your operating manual (AGENTS.md)\n\nYour own manual, kept current by you; your standing instructions win where they disagree.\n\n# Virginia\n\nTriage the inbox.",
+        ),
+      );
 
       yield* fileSystem.writeFileString(memory, "# Memory\n\n- Owner prefers tea.\n");
       const instructions =
@@ -172,6 +194,7 @@ it.effect(
         "## You are a T3 Code bot",
         "## Your brain workspace",
         "## Your standing instructions",
+        "## Your operating manual (AGENTS.md)",
         "## Core memory (MEMORY.md)",
       ].map((heading) => instructions.indexOf(heading));
       assert.deepStrictEqual(

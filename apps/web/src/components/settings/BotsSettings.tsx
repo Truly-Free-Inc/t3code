@@ -97,129 +97,137 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
 
   const list = bots.data?.bots ?? [];
   return (
-    <SettingsSection
-      id="bots"
-      title={gt`Bots`}
-      headerAction={
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!canOperate || editing !== null}
-          onClick={() => setEditing(EMPTY_BOT_DRAFT)}
-        >
-          <PlusIcon className="size-3.5" />
-          <T>New bot</T>
-        </Button>
-      }
-    >
-      <SettingsRow
-        title={gt`How bots work`}
-        description={gt`A bot is a named agent that answers messages as its own thread. It asks the person who asked before any write. Bots run only on Claude models.`}
-      />
-      {failure ? (
-        <p role="alert" className="px-3 py-2 text-sm text-destructive sm:px-4">
-          {failure}
-        </p>
-      ) : null}
-      {list.length === 0 && bots.data !== null ? <SettingsRow title={gt`No bots yet`} /> : null}
-      {list.map((bot) => (
+    <div className="space-y-8">
+      <SettingsSection
+        id="bots"
+        title={gt`Bots`}
+        headerAction={
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canOperate || editing !== null}
+            onClick={() => setEditing(EMPTY_BOT_DRAFT)}
+          >
+            <PlusIcon className="size-3.5" />
+            <T>New bot</T>
+          </Button>
+        }
+      >
         <SettingsRow
-          key={bot.id}
-          title={
-            <span className="flex items-center gap-2">
-              <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
-              <span>{bot.name}</span>
-              <Badge variant="outline">{bot.kind === "team" ? gt`Team` : gt`Personal`}</Badge>
-            </span>
-          }
-          description={bot.modelSelection.model}
-          control={
-            <div className="flex items-center gap-1">
-              <Button
-                size="xs"
-                variant="outline"
-                render={
-                  <Link
-                    to="/bots/$environmentId/$botId"
-                    params={buildBotRouteParams(environmentId, bot.id)}
-                  />
-                }
-              >
-                <T>Open</T>
-                <ArrowUpRightIcon className="size-3" />
-              </Button>
-              <Switch
-                checked={bot.enabled}
-                disabled={!canOperate}
-                onCheckedChange={(checked) => void toggle(bot, Boolean(checked))}
-                aria-label={gt`Enable ${{ name: bot.name }}`}
+          title={gt`How bots work`}
+          description={gt`A bot is a named agent that answers messages as its own thread. It asks the person who asked before any write. Bots run only on Claude models.`}
+        />
+        {failure ? (
+          <p role="alert" className="px-3 py-2 text-sm text-destructive sm:px-4">
+            {failure}
+          </p>
+        ) : null}
+        {list.length === 0 && bots.data !== null ? <SettingsRow title={gt`No bots yet`} /> : null}
+        {list.map((bot) => (
+          <SettingsRow
+            key={bot.id}
+            title={
+              <span className="flex items-center gap-2">
+                <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
+                <span>{bot.name}</span>
+                <Badge variant="outline">{bot.kind === "team" ? gt`Team` : gt`Personal`}</Badge>
+              </span>
+            }
+            description={bot.modelSelection.model}
+            control={
+              <div className="flex items-center gap-1">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  render={
+                    <Link
+                      to="/bots/$environmentId/$botId"
+                      params={buildBotRouteParams(environmentId, bot.id)}
+                    />
+                  }
+                >
+                  <T>Open</T>
+                  <ArrowUpRightIcon className="size-3" />
+                </Button>
+                <Switch
+                  checked={bot.enabled}
+                  disabled={!canOperate}
+                  onCheckedChange={(checked) => void toggle(bot, Boolean(checked))}
+                  aria-label={gt`Enable ${{ name: bot.name }}`}
+                />
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Message ${{ name: bot.name }}`}
+                  disabled={!canOperate}
+                  onClick={() => setMessaging({ id: bot.id, text: "" })}
+                >
+                  <MessageSquareIcon className="size-3.5" />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Skills and behaviours for ${{ name: bot.name }}`}
+                  aria-expanded={skillsOf === bot.id}
+                  onClick={() => setSkillsOf(skillsOf === bot.id ? null : bot.id)}
+                >
+                  <BookOpenIcon className="size-3.5" />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Edit ${{ name: bot.name }}`}
+                  disabled={!canOperate}
+                  onClick={() => setEditing(botToDraft(bot))}
+                >
+                  <PencilIcon className="size-3.5" />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Delete ${{ name: bot.name }}`}
+                  disabled={!canOperate}
+                  onClick={() => void deleteBot(bot)}
+                >
+                  <Trash2Icon className="size-3.5" />
+                </Button>
+              </div>
+            }
+          >
+            {messaging?.id === bot.id ? (
+              <div className="mt-2 flex items-center gap-2">
+                <Input
+                  aria-label={gt`Message to ${{ name: bot.name }}`}
+                  value={messaging.text}
+                  onChange={(event) =>
+                    setMessaging({ id: bot.id, text: event.currentTarget.value })
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void send(messaging);
+                  }}
+                />
+                <Button
+                  size="xs"
+                  disabled={busy || messaging.text.trim() === ""}
+                  onClick={() => void send(messaging)}
+                >
+                  <T>Send</T>
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setMessaging(null)}>
+                  <T>Cancel</T>
+                </Button>
+              </div>
+            ) : null}
+            {skillsOf === bot.id ? (
+              <BotSkillsPanel
+                environmentId={environmentId}
+                botId={bot.id}
+                canOperate={canOperate}
               />
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Message ${{ name: bot.name }}`}
-                disabled={!canOperate}
-                onClick={() => setMessaging({ id: bot.id, text: "" })}
-              >
-                <MessageSquareIcon className="size-3.5" />
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Skills and behaviours for ${{ name: bot.name }}`}
-                aria-expanded={skillsOf === bot.id}
-                onClick={() => setSkillsOf(skillsOf === bot.id ? null : bot.id)}
-              >
-                <BookOpenIcon className="size-3.5" />
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Edit ${{ name: bot.name }}`}
-                disabled={!canOperate}
-                onClick={() => setEditing(botToDraft(bot))}
-              >
-                <PencilIcon className="size-3.5" />
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Delete ${{ name: bot.name }}`}
-                disabled={!canOperate}
-                onClick={() => void deleteBot(bot)}
-              >
-                <Trash2Icon className="size-3.5" />
-              </Button>
-            </div>
-          }
-        >
-          {messaging?.id === bot.id ? (
-            <div className="mt-2 flex items-center gap-2">
-              <Input
-                aria-label={gt`Message to ${{ name: bot.name }}`}
-                value={messaging.text}
-                onChange={(event) => setMessaging({ id: bot.id, text: event.currentTarget.value })}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void send(messaging);
-                }}
-              />
-              <Button
-                size="xs"
-                disabled={busy || messaging.text.trim() === ""}
-                onClick={() => void send(messaging)}
-              >
-                <T>Send</T>
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => setMessaging(null)}>
-                <T>Cancel</T>
-              </Button>
-            </div>
-          ) : null}
-          {skillsOf === bot.id ? (
-            <BotSkillsPanel environmentId={environmentId} botId={bot.id} canOperate={canOperate} />
-          ) : null}
-        </SettingsRow>
-      ))}
+            ) : null}
+          </SettingsRow>
+        ))}
+      </SettingsSection>
       {editing ? (
         <BotEditorForm
           // A new draft per bot keeps the form's state from leaking between edits.
@@ -229,6 +237,6 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
           onClose={() => setEditing(null)}
         />
       ) : null}
-    </SettingsSection>
+    </div>
   );
 }

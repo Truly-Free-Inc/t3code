@@ -1,0 +1,704 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { expect, it } from "@effect/vitest";
+import {
+  type Bot,
+  type BotAsker,
+  BotError,
+  BotId,
+  BrowserProfileId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type BotUpsertInput,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { McpSchema, McpServer } from "effect/ai";
+
+import * as BotService from "../../../bots/BotService.ts";
+import * as BotThreads from "../../../bots/BotThreads.ts";
+import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import {
+  BOT_CHANNEL,
+  BOT_CREATE_TOOL,
+  BOT_LIST_TOOL,
+  BOT_MESSAGE_TOOL,
+  BotFleetToolkit,
+  DEFAULT_BOT_ALLOW_TOOLS,
+  MAX_BOT_HOPS,
+  formatBotAskerId,
+  layer as botFleetHandlersLayer,
+} from "./index.ts";
+
+const NOW = "2026-12-09T00:00:00.000Z" as Bot["createdAt"];
+const CLAUDE_INSTANCE = ProviderInstanceId.make("claudeAgent");
+const CLAUDE_MODEL = { instanceId: CLAUDE_INSTANCE, model: "claude-sonnet-4-6" };
+
+const BOT_ALPHA_ID = BotId.make("bot:alpha");
+const BOT_BETA_ID = BotId.make("bot:beta");
+const BOT_OFF_ID = BotId.make("bot:off");
+
+const ALPHA_THREAD_ID = ThreadId.make("thread:bot:alpha");
+const REGULAR_THREAD_ID = ThreadId.make("thread:regular");
+const SUBAGENT_THREAD_ID = ThreadId.make("thread:subagent");
+const ACTIVE_RUN_ID = RunId.make("run:active");
+const ACTIVE_MESSAGE_ID = MessageId.make("msg:wake-1");
+
+const makeBot = (overrides: Partial<Bot> & { readonly id: BotId; readonly name: string }): Bot => ({
+  kind: "personal",
+  owner: "owner",
+  instructions: "Help the owner.",
+  rulesRev: 1,
+  modelSelection: CLAUDE_MODEL,
+  runtimeMode: "auto",
+  projectId: ProjectId.make("project:bots"),
+  workspaceStrategy: { type: "existing_worktree", worktreePath: `/tmp/bots/${overrides.id}` },
+  toolPolicy: { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_TOOLS], deny: [] },
+  wake: { mentions: true, directMessages: true, routines: false },
+  enabled: true,
+  brainPath: `/tmp/bots/${overrides.id}`,
+  browserProfileId: BrowserProfileId.make(`bot-${overrides.id}`),
+  createdAt: NOW,
+  updatedAt: NOW,
+  ...overrides,
+});
+
+const BOT_ALPHA = makeBot({
+  id: BOT_ALPHA_ID,
+  name: "Alpha",
+  instructions: "Research lead bot.   ".repeat(20),
+  latestThreadId: ALPHA_THREAD_ID,
+});
+
+const BOT_BETA = makeBot({
+  id: BOT_BETA_ID,
+  name: "Beta",
+  kind: "team",
+  instructions: "Release coordinator.",
+  latestThreadId: ThreadId.make("thread:bot:beta"),
+});
+
+const BOT_OFF = makeBot({
+  id: BOT_OFF_ID,
+  name: "Dormant",
+  enabled: false,
+  instructions: "Turned off.",
+});
+
+const makeScope = (
+  overrides: Partial<McpInvocationContext.McpInvocationScope> = {},
+): McpInvocationContext.McpInvocationScope => ({
+  environmentId: EnvironmentId.make("environment:bot-fleet"),
+  requestNamespace: "session:bot-fleet",
+  thread: {
+    threadId: ALPHA_THREAD_ID,
+    providerSessionId: "session:bot-fleet",
+    providerInstanceId: CLAUDE_INSTANCE,
+  },
+  client: undefined,
+  capabilities: new Set(["orchestration", "bot"] as const),
+  bots: true,
+  issuedAt: 0,
+  ...overrides,
+});
+
+const makeThreadsLayer = (options?: {
+  readonly subagentThreadIds?: ReadonlySet<ThreadId>;
+  readonly providerInstanceId?: ProviderInstanceId;
+  readonly runUserMessageId?: MessageId;
+}) =>
+  Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (threadId) => {
+      const base = McpToolAccessTestkit.liveThreadShell(threadId, {
+        activeRunId: ACTIVE_RUN_ID,
+      });
+      const providerInstanceId = options?.providerInstanceId ?? CLAUDE_INSTANCE;
+      const isSubagent = options?.subagentThreadIds?.has(threadId) === true;
+      return Effect.succeed({
+        ...base,
+        title: `Title ${threadId}`,
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "claude-sonnet-4-6" },
+        lineage: isSubagent
+          ? {
+              rootThreadId: ALPHA_THREAD_ID,
+              parentThreadId: ALPHA_THREAD_ID,
+              relationshipToParent: "subagent" as const,
+            }
+          : base.lineage,
+      });
+    },
+    getThreadRecords: () =>
+      Effect.succeed({
+        runs: [
+          {
+            id: ACTIVE_RUN_ID,
+            threadId: ALPHA_THREAD_ID,
+            ordinal: 1,
+            userMessageId: options?.runUserMessageId ?? ACTIVE_MESSAGE_ID,
+            status: "running",
+            createdAt: DateTime.makeUnsafe(NOW),
+            updatedAt: DateTime.makeUnsafe(NOW),
+          },
+        ],
+      } as never),
+  });
+
+const makeBotThreadsLayer = (options?: {
+  readonly threadBot?: Partial<Record<ThreadId, BotThreads.BotThreadPolicy>>;
+  readonly asker?: BotAsker;
+}) =>
+  Layer.mock(BotThreads.BotThreads)({
+    forThread: (threadId) => Effect.succeed(options?.threadBot?.[threadId]),
+    askerForMessage: () => Effect.succeed(options?.asker ?? BotThreads.T3_OWNER_ASKER),
+  });
+
+const ALPHA_POLICY: BotThreads.BotThreadPolicy = {
+  botId: BOT_ALPHA_ID,
+  name: "Alpha",
+  kind: "personal",
+  enabled: true,
+  runtimeMode: "auto",
+  toolPolicy: BOT_ALPHA.toolPolicy,
+  instructions: BOT_ALPHA.instructions,
+  rulesRev: 1,
+  ...(BOT_ALPHA.brainPath === undefined ? {} : { brainPath: BOT_ALPHA.brainPath }),
+};
+
+const handlersWith = (options: {
+  readonly botService?: Partial<BotService.BotService["Service"]>;
+  readonly botThreads?: Parameters<typeof makeBotThreadsLayer>[0];
+  readonly threads?: Parameters<typeof makeThreadsLayer>[0];
+  readonly scope?: Partial<McpInvocationContext.McpInvocationScope>;
+}) =>
+  McpToolAccess.HandlersLayer.layer(botFleetHandlersLayer).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        NodeCrypto.layer,
+        makeThreadsLayer(options.threads),
+        makeBotThreadsLayer(options.botThreads),
+        Layer.succeed(McpInvocationContext.McpInvocationContext, makeScope(options.scope)),
+        Layer.mock(BotService.BotService)(options.botService ?? {}),
+      ),
+    ),
+  );
+
+const callTool = (
+  name: typeof BOT_LIST_TOOL | typeof BOT_CREATE_TOOL | typeof BOT_MESSAGE_TOOL,
+  input: Record<string, unknown>,
+) =>
+  Effect.gen(function* () {
+    const toolkit = yield* BotFleetToolkit;
+    return yield* toolkit.handle(name as never, input as never).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((parts): unknown => parts.at(-1)?.result),
+    );
+  });
+
+const testClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "bot-fleet-test", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "bot-fleet-test", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+it("default allowTools permits every botFleet tool under toolPolicy", () => {
+  const policy = { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_TOOLS], deny: [] };
+  for (const tool of [BOT_LIST_TOOL, BOT_CREATE_TOOL, BOT_MESSAGE_TOOL]) {
+    expect(botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, tool))).toBe(true);
+  }
+});
+
+it.effect("t3_bot_list filters disabled bots by default and includes them when requested", () =>
+  Effect.gen(function* () {
+    const layer = handlersWith({
+      botService: {
+        list: () => Effect.succeed({ bots: [BOT_ALPHA, BOT_BETA, BOT_OFF] }),
+      },
+    });
+    const enabledOnly = (yield* callTool(BOT_LIST_TOOL, {}).pipe(Effect.provide(layer))) as {
+      readonly bots: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(enabledOnly.bots.map((bot) => bot.id)).toEqual([BOT_ALPHA_ID, BOT_BETA_ID]);
+    expect(enabledOnly.bots[0]).toMatchObject({
+      id: BOT_ALPHA_ID,
+      name: "Alpha",
+      kind: "personal",
+      enabled: true,
+      brainPath: BOT_ALPHA.brainPath,
+      latestThreadId: ALPHA_THREAD_ID,
+      modelSelection: CLAUDE_MODEL,
+    });
+    const preview = String(enabledOnly.bots[0]?.instructionsPreview ?? "");
+    expect(preview.endsWith("…")).toBe(true);
+    expect(Array.from(preview).length).toBe(201);
+
+    const allBots = (yield* callTool(BOT_LIST_TOOL, { includeDisabled: true }).pipe(
+      Effect.provide(layer),
+    )) as { readonly bots: ReadonlyArray<Record<string, unknown>> };
+    expect(allBots.bots.map((bot) => bot.id)).toEqual([BOT_ALPHA_ID, BOT_BETA_ID, BOT_OFF_ID]);
+  }),
+);
+
+it.effect("t3_bot_list reports capability_denied when Bots is off in settings", () =>
+  Effect.gen(function* () {
+    const result = yield* callTool(BOT_LIST_TOOL, {}).pipe(
+      Effect.provide(
+        handlersWith({
+          botService: {
+            list: () =>
+              Effect.fail(
+                new BotError({
+                  reason: "disabled-in-settings",
+                  message: "Bots are off. Turn them on in Settings → Labs.",
+                }),
+              ),
+          },
+        }),
+      ),
+    );
+    expect(result).toMatchObject({
+      code: "capability_denied",
+      message: "Bots are off. Turn them on in Settings → Labs.",
+    });
+  }),
+);
+
+it.effect("McpServer hides botFleet tools while scope.bots is off and exposes them when on", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const invoke = (botsFlag: boolean | undefined) => {
+      const { bots: _defaultBots, ...base } = makeScope();
+      return server
+        .callTool({ name: BOT_LIST_TOOL, arguments: {} })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            botsFlag === undefined ? base : { ...base, bots: botsFlag },
+          ),
+          Effect.provideService(McpSchema.McpServerClient, testClient),
+        );
+    };
+
+    const hiddenOff = yield* invoke(false).pipe(Effect.flip);
+    expect(hiddenOff.message).toContain(`Tool '${BOT_LIST_TOOL}' not found`);
+
+    const hiddenUnset = yield* invoke(undefined).pipe(Effect.flip);
+    expect(hiddenUnset.message).toContain(`Tool '${BOT_LIST_TOOL}' not found`);
+
+    const shown = yield* invoke(true);
+    expect(shown.isError).toBe(false);
+    expect(shown.structuredContent).toEqual({
+      bots: [
+        {
+          id: BOT_BETA_ID,
+          name: "Beta",
+          kind: "team",
+          enabled: true,
+          instructionsPreview: "Release coordinator.",
+          brainPath: BOT_BETA.brainPath,
+          latestThreadId: BOT_BETA.latestThreadId,
+          modelSelection: CLAUDE_MODEL,
+        },
+      ],
+    });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerBotFleetToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(makeThreadsLayer()),
+        Layer.provide(makeBotThreadsLayer()),
+        Layer.provide(
+          Layer.mock(BotService.BotService)({
+            list: () => Effect.succeed({ bots: [BOT_BETA] }),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "t3_bot_create inherits caller bot modelSelection, defaults to auto and dedicated brain folder",
+  () =>
+    Effect.gen(function* () {
+      const upserted: Array<BotUpsertInput> = [];
+      const createdId = BotId.make("bot:scout");
+      const createdThreadId = ThreadId.make("thread:bot:scout-onboarding");
+      const layer = handlersWith({
+        botThreads: { threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY } },
+        botService: {
+          list: () => Effect.succeed({ bots: [BOT_ALPHA] }),
+          upsert: (input) => {
+            upserted.push(input);
+            return Effect.succeed({
+              bot: makeBot({
+                id: createdId,
+                name: input.name,
+                kind: input.kind,
+                instructions: input.instructions,
+                modelSelection: input.modelSelection,
+                runtimeMode: input.runtimeMode,
+                toolPolicy: input.toolPolicy,
+                wake: input.wake,
+                enabled: input.enabled,
+                brainPath: "/tmp/bots/scout",
+                browserProfileId: BrowserProfileId.make("bot-scout"),
+                latestThreadId: createdThreadId,
+              }),
+            });
+          },
+        },
+      });
+
+      const result = yield* callTool(BOT_CREATE_TOOL, {
+        name: "Scout",
+        instructions: "Track competitor launches and summarize weekly.",
+        wake: { routines: true },
+      }).pipe(Effect.provide(layer));
+
+      expect(upserted).toHaveLength(1);
+      const saved = upserted[0]!;
+      expect(saved.projectId).toBeUndefined();
+      expect(saved.workspaceStrategy).toBeUndefined();
+      expect(saved.modelSelection).toEqual(CLAUDE_MODEL);
+      expect(saved.kind).toBe("personal");
+      expect(saved.runtimeMode).toBe("auto");
+      expect(saved.enabled).toBe(true);
+      expect(saved.wake).toEqual({ mentions: true, directMessages: true, routines: true });
+      expect(saved.toolPolicy.allow).toEqual([
+        ...DEFAULT_BOT_ALLOW_TOOLS,
+        "mcp__t3-code__bot_routines",
+      ]);
+      expect(saved.toolPolicy.deny).toEqual([]);
+      expect(saved.toolPolicy.mcpServers).toEqual([]);
+
+      expect(result).toEqual({
+        bot: {
+          id: createdId,
+          name: "Scout",
+          kind: "personal",
+          enabled: true,
+          brainPath: "/tmp/bots/scout",
+          browserProfileId: BrowserProfileId.make("bot-scout"),
+          latestThreadId: createdThreadId,
+        },
+      });
+    }),
+);
+
+it.effect("t3_bot_create requires modelSelection when called from a non-bot thread", () =>
+  Effect.gen(function* () {
+    let upserts = 0;
+    const layer = handlersWith({
+      scope: {
+        thread: {
+          threadId: REGULAR_THREAD_ID,
+          providerSessionId: "session:regular",
+          providerInstanceId: CLAUDE_INSTANCE,
+        },
+        capabilities: new Set(["orchestration"] as const),
+      },
+      botThreads: { threadBot: {} },
+      botService: {
+        upsert: () => {
+          upserts += 1;
+          return Effect.succeed({ bot: BOT_BETA });
+        },
+      },
+    });
+
+    const missing = yield* callTool(BOT_CREATE_TOOL, {
+      name: "Helper",
+      instructions: "Assist with ops.",
+    }).pipe(Effect.provide(layer));
+    expect(missing).toMatchObject({ code: "invalid_request" });
+    expect((missing as { readonly message: string }).message).toContain("modelSelection");
+    expect(upserts).toBe(0);
+
+    const explicit = yield* callTool(BOT_CREATE_TOOL, {
+      name: "Helper",
+      instructions: "Assist with ops.",
+      modelSelection: CLAUDE_MODEL,
+    }).pipe(Effect.provide(layer));
+    expect(upserts).toBe(1);
+    expect(explicit).toMatchObject({ bot: { id: BOT_BETA_ID, name: "Beta" } });
+  }),
+);
+
+it.effect("t3_bot_create refuses nested subagent threads", () =>
+  Effect.gen(function* () {
+    let upserts = 0;
+    const layer = handlersWith({
+      scope: {
+        thread: {
+          threadId: SUBAGENT_THREAD_ID,
+          providerSessionId: "session:subagent",
+          providerInstanceId: CLAUDE_INSTANCE,
+        },
+      },
+      threads: { subagentThreadIds: new Set([SUBAGENT_THREAD_ID]) },
+      botThreads: { threadBot: { [SUBAGENT_THREAD_ID]: ALPHA_POLICY } },
+      botService: {
+        upsert: () => {
+          upserts += 1;
+          return Effect.succeed({ bot: BOT_BETA });
+        },
+      },
+    });
+
+    const result = yield* callTool(BOT_CREATE_TOOL, {
+      name: "Nested",
+      instructions: "Should not spawn.",
+      modelSelection: CLAUDE_MODEL,
+    }).pipe(Effect.provide(layer));
+    expect(result).toMatchObject({ code: "capability_denied" });
+    expect(upserts).toBe(0);
+  }),
+);
+
+it.effect("t3_bot_message wakes target bot with bot channel, shared key, and hop tracking", () =>
+  Effect.gen(function* () {
+    const wakes: Array<BotService.BotWakeInput> = [];
+    const targetThreadId = ThreadId.make("thread:bot:beta-from-alpha");
+    const layer = handlersWith({
+      botThreads: {
+        threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY },
+        asker: BotThreads.T3_OWNER_ASKER,
+      },
+      botService: {
+        list: () => Effect.succeed({ bots: [BOT_ALPHA, BOT_BETA] }),
+        wake: (input) => {
+          wakes.push(input);
+          return Effect.succeed({
+            threadId: targetThreadId,
+            conversationKey: input.conversationKey,
+          });
+        },
+      },
+    });
+
+    const result = yield* callTool(BOT_MESSAGE_TOOL, {
+      botId: BOT_BETA_ID,
+      text: "Can you check the release notes?",
+    }).pipe(Effect.provide(layer));
+
+    expect(wakes).toEqual([
+      {
+        botId: BOT_BETA_ID,
+        channel: BOT_CHANNEL,
+        conversationKey: `bot-chat:${BOT_ALPHA_ID}`,
+        asker: {
+          channel: BOT_CHANNEL,
+          id: formatBotAskerId(BOT_ALPHA_ID, 1),
+          displayName: "Alpha",
+        },
+        text: "Can you check the release notes?",
+      },
+    ]);
+    expect(result).toEqual({
+      botId: BOT_BETA_ID,
+      botName: "Beta",
+      threadId: targetThreadId,
+      conversationKey: `bot-chat:${BOT_ALPHA_ID}`,
+    });
+  }),
+);
+
+it.effect("t3_bot_message defaults conversationKey to thread:<id> from a regular thread", () =>
+  Effect.gen(function* () {
+    const wakes: Array<BotService.BotWakeInput> = [];
+    const targetThreadId = ThreadId.make("thread:bot:beta-from-regular");
+    const layer = handlersWith({
+      scope: {
+        thread: {
+          threadId: REGULAR_THREAD_ID,
+          providerSessionId: "session:regular",
+          providerInstanceId: CLAUDE_INSTANCE,
+        },
+        capabilities: new Set(["orchestration"] as const),
+      },
+      botThreads: { threadBot: {} },
+      botService: {
+        list: () => Effect.succeed({ bots: [BOT_BETA] }),
+        wake: (input) => {
+          wakes.push(input);
+          return Effect.succeed({
+            threadId: targetThreadId,
+            conversationKey: input.conversationKey,
+          });
+        },
+      },
+    });
+
+    const result = yield* callTool(BOT_MESSAGE_TOOL, {
+      botId: BOT_BETA_ID,
+      text: "Hello from a normal thread.",
+    }).pipe(Effect.provide(layer));
+
+    expect(wakes[0]?.conversationKey).toBe(`thread:${REGULAR_THREAD_ID}`);
+    expect(wakes[0]?.asker).toEqual({
+      channel: BOT_CHANNEL,
+      id: formatBotAskerId(`thread:${REGULAR_THREAD_ID}`, 1),
+      displayName: `Title ${REGULAR_THREAD_ID}`,
+    });
+    expect(result).toEqual({
+      botId: BOT_BETA_ID,
+      botName: "Beta",
+      threadId: targetThreadId,
+      conversationKey: `thread:${REGULAR_THREAD_ID}`,
+    });
+  }),
+);
+
+it.effect("t3_bot_message refuses when a bot tries to message itself", () =>
+  Effect.gen(function* () {
+    let wakes = 0;
+    const layer = handlersWith({
+      botThreads: { threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY } },
+      botService: {
+        list: () => Effect.succeed({ bots: [BOT_ALPHA] }),
+        wake: () => {
+          wakes += 1;
+          return Effect.succeed({
+            threadId: ALPHA_THREAD_ID,
+            conversationKey: "bot-chat:self",
+          });
+        },
+      },
+    });
+
+    const result = yield* callTool(BOT_MESSAGE_TOOL, {
+      botId: BOT_ALPHA_ID,
+      text: "Talking to myself.",
+    }).pipe(Effect.provide(layer));
+
+    expect(result).toMatchObject({
+      code: "invalid_request",
+      message: "A bot cannot message itself.",
+    });
+    expect(wakes).toBe(0);
+  }),
+);
+
+it.effect("t3_bot_message enforces MAX_BOT_HOPS across bot-to-bot chains", () =>
+  Effect.gen(function* () {
+    const wakes: Array<BotService.BotWakeInput> = [];
+    const botService = {
+      list: () => Effect.succeed({ bots: [BOT_ALPHA, BOT_BETA] }),
+      wake: (input: BotService.BotWakeInput) => {
+        wakes.push(input);
+        return Effect.succeed({
+          threadId: ThreadId.make("thread:bot:beta-hop"),
+          conversationKey: input.conversationKey,
+        });
+      },
+    };
+
+    // At hop 2, forwarding to hop 3 (MAX_BOT_HOPS) is still allowed.
+    const hop3 = yield* callTool(BOT_MESSAGE_TOOL, {
+      botId: BOT_BETA_ID,
+      text: "Final allowed hop.",
+    }).pipe(
+      Effect.provide(
+        handlersWith({
+          botThreads: {
+            threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY },
+            asker: {
+              channel: BOT_CHANNEL,
+              id: formatBotAskerId("bot:origin", MAX_BOT_HOPS - 1),
+              displayName: "Origin",
+            },
+          },
+          botService,
+        }),
+      ),
+    );
+    expect(hop3).toMatchObject({ botId: BOT_BETA_ID, botName: "Beta" });
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0]?.asker.id).toBe(formatBotAskerId(BOT_ALPHA_ID, MAX_BOT_HOPS));
+
+    // At hop 3 (MAX_BOT_HOPS), forwarding again is refused.
+    const refused = yield* callTool(BOT_MESSAGE_TOOL, {
+      botId: BOT_BETA_ID,
+      text: "Should stop here.",
+    }).pipe(
+      Effect.provide(
+        handlersWith({
+          botThreads: {
+            threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY },
+            asker: {
+              channel: BOT_CHANNEL,
+              id: formatBotAskerId("bot:origin", MAX_BOT_HOPS),
+              displayName: "Origin",
+            },
+          },
+          botService,
+        }),
+      ),
+    );
+    expect(refused).toMatchObject({ code: "invalid_request" });
+    expect((refused as { readonly message: string }).message).toContain(
+      `hop limit (${MAX_BOT_HOPS})`,
+    );
+    expect(wakes).toHaveLength(1);
+  }),
+);
+
+it.effect("t3_bot_message honors explicit conversationKey and rejects unknown botId", () =>
+  Effect.gen(function* () {
+    const wakes: Array<BotService.BotWakeInput> = [];
+    const layer = handlersWith({
+      botThreads: { threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY } },
+      botService: {
+        list: () => Effect.succeed({ bots: [BOT_ALPHA, BOT_BETA] }),
+        wake: (input) => {
+          wakes.push(input);
+          return Effect.succeed({
+            threadId: ThreadId.make("thread:bot:custom-key"),
+            conversationKey: input.conversationKey,
+          });
+        },
+      },
+    });
+
+    const missing = yield* callTool(BOT_MESSAGE_TOOL, {
+      botId: BotId.make("bot:missing"),
+      text: "Hello?",
+    }).pipe(Effect.provide(layer));
+    expect(missing).toMatchObject({ code: "invalid_request" });
+    expect((missing as { readonly message: string }).message).toContain("was not found");
+    expect(wakes).toHaveLength(0);
+
+    const custom = yield* callTool(BOT_MESSAGE_TOOL, {
+      botId: BOT_BETA_ID,
+      text: "Coordinate launch.",
+      conversationKey: "launch-2026",
+    }).pipe(Effect.provide(layer));
+    expect(custom).toEqual({
+      botId: BOT_BETA_ID,
+      botName: "Beta",
+      threadId: ThreadId.make("thread:bot:custom-key"),
+      conversationKey: "launch-2026",
+    });
+    expect(wakes[0]?.conversationKey).toBe("launch-2026");
+  }),
+);

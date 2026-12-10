@@ -55,12 +55,18 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const brain = yield* workspace.ensureBrainFolder({ botId, name: "Café Helper!" });
+      const brain = yield* workspace.ensureBrainFolder({
+        botId,
+        name: "Café Helper!",
+        kind: "team",
+        instructions: "  Triage the team's support inbox.\n",
+      });
       assert.strictEqual(brain.projectId, botsProjectId);
       assert.strictEqual(brain.brainPath, path.join(baseDir, "bots", "cafe-helper-abcd5678"));
       assert.isTrue(BotWorkspace.isBrainPath(brain.brainPath, baseDir, path));
       assert.isFalse(BotWorkspace.isBrainPath(path.join(baseDir, "bots"), baseDir, path));
       for (const file of [
+        "AGENTS.md",
         "BRAIN.md",
         "MEMORY.md",
         "notes/README.md",
@@ -73,6 +79,23 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
         yield* fileSystem.readFileString(path.join(brain.brainPath, "MEMORY.md")),
         "# Memory\n\n## Owner & preferences\n\n## Key facts & context\n\n## Standing learnings\n",
       );
+      const agents = yield* fileSystem.readFileString(path.join(brain.brainPath, "AGENTS.md"));
+      assert.isTrue(agents.startsWith("# Café Helper!\n"));
+      assert.include(agents, "You are Café Helper!, a team bot in T3 Code.");
+      assert.include(agents, "## Mission & Initial Context\n\nTriage the team's support inbox.\n");
+      assert.include(agents, "## First-Time Onboarding");
+      assert.include(agents, "introduce yourself as Café Helper!");
+      const unbriefed = yield* fileSystem.readFileString(
+        path.join(
+          (yield* workspace.ensureBrainFolder({
+            botId: BotId.make("bot:0f9c2d1e-aaaa-bbbb-cccc-0000ffff0000"),
+            name: "Scout",
+          })).brainPath,
+          "AGENTS.md",
+        ),
+      );
+      assert.include(unbriefed, "You are Scout, a personal bot in T3 Code.");
+      assert.include(unbriefed, "Your owner has not written standing instructions yet");
     }),
   ),
 );
@@ -85,14 +108,18 @@ it.effect("keeps a renamed bot's folder and never overwrites what it wrote", () 
       const first = yield* workspace.ensureBrainFolder({ botId, name: "Helper" });
       const memory = path.join(first.brainPath, "MEMORY.md");
       yield* fileSystem.writeFileString(memory, "# Memory\n\nLikes tea.\n");
+      const agents = path.join(first.brainPath, "AGENTS.md");
+      yield* fileSystem.writeFileString(agents, "# Helper\n\nMy own rules.\n");
       yield* fileSystem.remove(path.join(first.brainPath, "journal"), { recursive: true });
       const renamed = yield* workspace.ensureBrainFolder({
         botId,
         name: "Renamed",
+        instructions: "New standing instructions.",
         existingPath: first.brainPath,
       });
       assert.strictEqual(renamed.brainPath, first.brainPath);
       assert.strictEqual(yield* fileSystem.readFileString(memory), "# Memory\n\nLikes tea.\n");
+      assert.strictEqual(yield* fileSystem.readFileString(agents), "# Helper\n\nMy own rules.\n");
       assert.isTrue(
         yield* fileSystem.exists(path.join(first.brainPath, "journal", "README.md")),
         "a removed seed folder comes back",
@@ -135,6 +162,7 @@ it.effect("lists, reads and writes brain files, tiered, and never outside the br
       assert.deepStrictEqual(
         files.map((file) => [file.path, file.tier, file.alwaysInContext]),
         [
+          ["AGENTS.md", "core", true],
           ["MEMORY.md", "core", true],
           ["BRAIN.md", "core", false],
           ["notes/deep/plan.md", "notes", false],
@@ -206,6 +234,22 @@ it.effect("injects core memory only once it holds more than the seed's headings"
       );
       yield* fileSystem.remove(memory);
       assert.isNull(yield* BotWorkspace.readCoreMemorySnapshot(brainPath));
+
+      const agents = path.join(brainPath, "AGENTS.md");
+      assert.isTrue(
+        ((yield* BotWorkspace.readCoreAgentsSnapshot(brainPath)) ?? "").startsWith("# Helper"),
+      );
+      yield* fileSystem.writeFileString(agents, "  \n");
+      assert.isNull(yield* BotWorkspace.readCoreAgentsSnapshot(brainPath));
+      yield* fileSystem.writeFileString(
+        agents,
+        "x".repeat(BotWorkspace.CORE_MEMORY_MAX_BYTES + 10),
+      );
+      assert.isTrue(
+        ((yield* BotWorkspace.readCoreAgentsSnapshot(brainPath)) ?? "").endsWith("\n…(truncated)"),
+      );
+      yield* fileSystem.remove(agents);
+      assert.isNull(yield* BotWorkspace.readCoreAgentsSnapshot(brainPath));
     }),
   ),
 );

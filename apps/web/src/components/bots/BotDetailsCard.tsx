@@ -146,7 +146,8 @@ export function BotDetailsCard({
   );
 
   const brainFileEntries = brainFiles.data?.files ?? [];
-  const coreBrainFile = brainFileEntries.find((file) => file.alwaysInContext) ?? null;
+  const coreBrainFiles = brainFileEntries.filter((file) => file.alwaysInContext);
+  const coreBrainFile = coreBrainFiles[0] ?? null;
   const brainFileCount = brainFileEntries.length;
 
   const subagentsOverview =
@@ -476,6 +477,10 @@ export function BotDetailsCard({
                   <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
                     {brainPath === null ? (
                       <T>Off</T>
+                    ) : coreBrainFiles.length > 1 ? (
+                      <span className="max-w-28 truncate tabular-nums">
+                        {gt`${{ core: coreBrainFiles.length }} core · ${{ total: brainFileCount }}`}
+                      </span>
                     ) : coreBrainFile !== null ? (
                       <span className="max-w-28 truncate font-mono">
                         {brainFileCount > 1

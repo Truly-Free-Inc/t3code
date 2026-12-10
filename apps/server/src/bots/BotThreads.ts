@@ -11,6 +11,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type RunId,
+  RuntimeMode,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -44,6 +45,7 @@ export interface BotThreadPolicy {
   readonly toolPolicy: BotToolPolicy;
   readonly instructions: string;
   readonly rulesRev: number;
+  readonly runtimeMode: RuntimeMode;
   readonly gateway?: BotGatewaySettings;
   /** The bot's own brain folder, when its threads run there rather than in a project. */
   readonly brainPath?: string;
@@ -162,11 +164,14 @@ interface BotPolicyRow {
   readonly tool_policy_json: string | null;
   readonly instructions: string | null;
   readonly rules_rev: number | null;
+  readonly runtime_mode: string | null;
   readonly gateway_json: string | null;
   readonly workspace_strategy_json: string | null;
 }
 
 const NOTHING_ALLOWED: BotToolPolicy = { mcpServers: [], allow: [], deny: [] };
+
+const decodeRuntimeMode = Schema.decodeUnknownEffect(RuntimeMode);
 
 const decodeToolPolicy = Schema.decodeUnknownEffect(Schema.fromJsonString(BotToolPolicy));
 const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
@@ -198,7 +203,8 @@ const make = Effect.gen(function* () {
     function* (threadId) {
       const rows = yield* sql<BotPolicyRow>`
         SELECT bot_conversation.bot_id, bot.name, bot.kind, bot.enabled, bot.tool_policy_json,
-          bot.instructions, bot.rules_rev, bot.gateway_json, bot.workspace_strategy_json
+          bot.instructions, bot.rules_rev, bot.runtime_mode, bot.gateway_json,
+          bot.workspace_strategy_json
         FROM bot_conversation LEFT JOIN bot ON bot.bot_id = bot_conversation.bot_id
         WHERE bot_conversation.thread_id = ${threadId}
       `.pipe(NodeSqliteClient.readOnly);
@@ -217,6 +223,10 @@ const make = Effect.gen(function* () {
             : yield* decodeToolPolicy(row.tool_policy_json),
         instructions: row.instructions ?? "",
         rulesRev: row.rules_rev ?? 0,
+        runtimeMode:
+          row.runtime_mode === null
+            ? ("approval-required" as const)
+            : yield* decodeRuntimeMode(row.runtime_mode),
         ...(row.gateway_json === null ? {} : { gateway: yield* decodeGateway(row.gateway_json) }),
         ...(brainPath === undefined ? {} : { brainPath }),
       };

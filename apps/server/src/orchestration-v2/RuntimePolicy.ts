@@ -150,16 +150,28 @@ export const layerEnforcingCeiling: Layer.Layer<
   }),
 );
 
+const fleetSentence = (allowed: (tool: string) => boolean): string => {
+  const tools = ["t3_bot_list", "t3_bot_create", "t3_bot_message"].filter(allowed);
+  return tools.length === 0
+    ? ""
+    : ` You can see and work with your owner's other bots with ${tools.join(", ")}.`;
+};
+
+interface BotCoreContext {
+  readonly agents: string | null;
+  readonly memory: string | null;
+}
+
 /**
- * Who the bot is, its brain, its owner's standing instructions, then its core memory. The order is
- * fixed and the memory comes last, so the stable prefix stays cached while `MEMORY.md` changes.
+ * Who the bot is, its brain, its owner's standing instructions, then `AGENTS.md` and core memory.
+ * The order is fixed and the files the bot rewrites come last, so the stable prefix stays cached.
  */
-const botInstructions = (bot: BotThreads.BotThreadPolicy, coreMemory: string | null): string => {
+const botInstructions = (bot: BotThreads.BotThreadPolicy, core: BotCoreContext): string => {
   const allowed = (tool: string) =>
     botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, tool));
   const identity = [
     `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in T3 Code, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
-    `You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("bot_routines") ? " You can inspect and manage your own scheduled routines with bot_routines." : ""}${allowed("delegate_task") ? " You can hand self-contained work to another agent with delegate_task." : ""}`,
+    `You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("bot_routines") ? " You can inspect and manage your own scheduled routines with bot_routines." : ""}${allowed("delegate_task") ? " You can hand self-contained work to another agent with delegate_task." : ""}${fleetSentence(allowed)}`,
     ...(bot.gateway === undefined
       ? []
       : [
@@ -173,8 +185,8 @@ const botInstructions = (bot: BotThreads.BotThreadPolicy, coreMemory: string | n
           "## Your brain workspace",
           [
             `Your working directory (${bot.brainPath}) is your own private brain folder, not a code repository. You may read and write files inside it without asking.`,
-            "Layout: `BRAIN.md` (index), `MEMORY.md` (core memory: durable preferences, facts, and learnings; shown to you every turn, so keep it short), `notes/` (working notes, research, drafts), `journal/` (dated `YYYY-MM-DD.md` logs and reflections), and `scratch/` (throwaway files and oversized tool output, deleted after about an hour).",
-            "Save durable learnings to `MEMORY.md`, detail to `notes/`, and meaningful takeaways to `journal/`. Never write secrets, tokens, or credentials into brain files.",
+            "Layout: `BRAIN.md` (index), `AGENTS.md` (your operating manual: role, workflows, and rules; shown to you every turn), `MEMORY.md` (core memory: durable preferences, facts, and learnings; shown to you every turn, so keep it short), `notes/` (working notes, research, drafts), `journal/` (dated `YYYY-MM-DD.md` logs and reflections), and `scratch/` (throwaway files and oversized tool output, deleted after about an hour).",
+            "Update `AGENTS.md` as your role and workflows evolve. Save durable learnings to `MEMORY.md`, detail to `notes/`, and meaningful takeaways to `journal/`. Never write secrets, tokens, or credentials into brain files.",
           ].join(" "),
           "To get something done, reach for the cheapest capability that works: your memory and brain files, then MCP tools and APIs, then web search, then the browser, then the shell. Ask your owner only when none of those can.",
           "On a routine or proactive run, when nothing warrants interrupting anyone, reply only `NO_ACTION: <short reason>`; nothing is posted.",
@@ -185,20 +197,27 @@ const botInstructions = (bot: BotThreads.BotThreadPolicy, coreMemory: string | n
     ...identity,
     ...brain,
     ...(standing === "" ? [] : ["## Your standing instructions", standing]),
-    ...(coreMemory === null
+    ...(core.agents === null
+      ? []
+      : [
+          "## Your operating manual (AGENTS.md)",
+          "Your own manual, kept current by you; your standing instructions win where they disagree.",
+          core.agents,
+        ]),
+    ...(core.memory === null
       ? []
       : [
           "## Core memory (MEMORY.md)",
           "Your own notes from earlier turns; your standing instructions win where they disagree.",
-          coreMemory,
+          core.memory,
         ]),
   ].join("\n\n");
 };
 
 /**
  * Lays a bot's rules over another runtime policy. A bot's thread is an ordinary thread whose mode
- * and model can change, so every turn is checked here rather than once at wake: it asks before
- * writes, carries the bot's tool policy and instructions, and runs only where the adapter fences.
+ * and model can change, so every turn is checked here rather than once at wake: it runs in the
+ * bot's own mode, carries its tool policy and instructions, and runs only where the adapter fences.
  */
 export const layerEnforcingBotPolicy: Layer.Layer<
   RuntimePolicyV2,
@@ -213,10 +232,13 @@ export const layerEnforcingBotPolicy: Layer.Layer<
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
     const pathService = yield* Effect.serviceOption(Path.Path);
     if (Option.isNone(bots)) return base;
-    const coreMemoryOf = (brainPath: string | undefined) =>
+    const coreContextOf = (brainPath: string | undefined): Effect.Effect<BotCoreContext> =>
       brainPath === undefined || Option.isNone(fileSystem) || Option.isNone(pathService)
-        ? Effect.succeed(null)
-        : BotWorkspace.readCoreMemorySnapshot(brainPath).pipe(
+        ? Effect.succeed({ agents: null, memory: null })
+        : Effect.all({
+            agents: BotWorkspace.readCoreAgentsSnapshot(brainPath),
+            memory: BotWorkspace.readCoreMemorySnapshot(brainPath),
+          }).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem.value),
             Effect.provideService(Path.Path, pathService.value),
           );
@@ -249,13 +271,13 @@ export const layerEnforcingBotPolicy: Layer.Layer<
             reason: "provider-cannot-enforce-tool-policy",
           });
         }
-        const thread = { ...input.thread, runtimeMode: "approval-required" as const };
+        // The bot's own mode, still under the managed ceiling and the provider's supported modes.
+        const thread = { ...input.thread, runtimeMode: bot.runtimeMode };
         const policy = yield* base.resolve({ ...input, thread });
-        const instructions = botInstructions(bot, yield* coreMemoryOf(bot.brainPath));
+        const instructions = botInstructions(bot, yield* coreContextOf(bot.brainPath));
         const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...policy,
-          runtimeMode: "approval-required",
           bot:
             bot.gateway === undefined
               ? { toolPolicy: bot.toolPolicy, instructions, ...brain }

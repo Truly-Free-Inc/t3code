@@ -157,6 +157,7 @@ it.effect("preview_open opens a bot thread in the bot's own profile unless it na
                           toolPolicy: { mcpServers: [], allow: [], deny: [] },
                           instructions: "",
                           rulesRev: 0,
+                          runtimeMode: "approval-required" as const,
                         }
                       : undefined,
                   ),

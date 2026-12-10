@@ -4,6 +4,7 @@ import { BOT_T3_CHANNEL, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as BotActivity from "./bots/BotActivity.ts";
 import * as BotBehaviourRunner from "./bots/BotBehaviourRunner.ts";
 import * as BotChannel from "./bots/BotChannel.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
@@ -27,6 +28,10 @@ const layerBotService = BotService.layer.pipe(
     Layer.mergeAll(
       // Intros, check-ins and proactive work, run once for every bot.
       BotBehaviourRunner.layer,
+      // What each bot is doing, as its thread title, from the text generation model.
+      BotActivity.layer.pipe(
+        Layer.provide(Layer.merge(BotThreads.layerWithProjections, ProjectionStoreV2.layer)),
+      ),
       BotThreads.layerWithProjections,
       BotGateway.layerLive,
       ProjectionStoreV2.layer,

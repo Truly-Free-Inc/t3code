@@ -5,6 +5,7 @@ import {
   BotError,
   BotGatewaySettings,
   BotId,
+  type BotKind,
   CommandId,
   MessageId,
   ThreadId,
@@ -55,6 +56,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { scrubSecretsText } from "../feedback/scrubFeedback.ts";
+import * as BotActivity from "./BotActivity.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
@@ -207,6 +209,8 @@ const BEHAVIOUR_SWEEP_INTERVAL = Duration.minutes(5);
 
 const make = Effect.gen(function* () {
   const behaviourRunner = yield* Effect.serviceOption(BotBehaviourRunner.BotBehaviourRunner);
+  const activity = yield* Effect.serviceOption(BotActivity.BotActivity);
+  const serviceScope = yield* Effect.scope;
   const workspace = yield* Effect.serviceOption(BotWorkspace.BotWorkspace);
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const pathService = yield* Effect.serviceOption(Path.Path);
@@ -403,7 +407,7 @@ const make = Effect.gen(function* () {
 
   const provisionBrain = Effect.fnUntraced(function* (
     botId: BotId,
-    name: string,
+    seed: { readonly name: string; readonly kind: BotKind; readonly instructions: string },
     existingPath: string | undefined,
   ) {
     if (Option.isNone(workspace)) {
@@ -416,7 +420,7 @@ const make = Effect.gen(function* () {
     const brain = yield* workspace.value
       .ensureBrainFolder({
         botId,
-        name,
+        ...seed,
         ...(existingPath === undefined ? {} : { existingPath }),
       })
       .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", botId)));
@@ -439,7 +443,11 @@ const make = Effect.gen(function* () {
     const id = existing?.id ?? BotId.make(`bot:${yield* uuid}`);
     const { projectId, workspaceStrategy } =
       input.projectId === undefined
-        ? yield* provisionBrain(id, input.name, existing?.brainPath)
+        ? yield* provisionBrain(
+            id,
+            { name: input.name, kind: input.kind, instructions: input.instructions },
+            existing?.brainPath,
+          )
         : {
             projectId: input.projectId,
             workspaceStrategy:
@@ -549,7 +557,23 @@ const make = Effect.gen(function* () {
     }
     const saved = yield* getBot(id);
     yield* tellChannels({ _tag: "saved", bot: saved });
-    return { bot: saved };
+    if (existing !== undefined || !saved.enabled || saved.brainPath === undefined) {
+      return { bot: saved };
+    }
+    // A new bot greets its owner first; creating it never fails on a provider that can't run yet.
+    yield* wake({
+      botId: id,
+      channel: BOT_T3_CHANNEL,
+      conversationKey: "onboarding",
+      wakeId: "onboarding",
+      asker: BotThreads.T3_OWNER_ASKER,
+      text: `You were just created by your owner. Review your AGENTS.md and standing instructions, introduce yourself warmly as ${saved.name}, acknowledge what you were set up to help with, and ask a few focused questions to learn their workflow and preferences so you can update your AGENTS.md and MEMORY.md.`,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("bot onboarding wake skipped", { botId: id, cause }),
+      ),
+    );
+    return { bot: yield* getBot(id) };
   });
 
   const setEnabled: BotService["Service"]["setEnabled"] = Effect.fn("BotService.setEnabled")(
@@ -624,7 +648,13 @@ const make = Effect.gen(function* () {
   const ensureBrain = Effect.fnUntraced(function* (bot: Bot) {
     if (bot.brainPath === undefined || Option.isNone(workspace)) return undefined;
     yield* workspace.value
-      .ensureBrainFolder({ botId: bot.id, name: bot.name, existingPath: bot.brainPath })
+      .ensureBrainFolder({
+        botId: bot.id,
+        name: bot.name,
+        kind: bot.kind,
+        instructions: bot.instructions,
+        existingPath: bot.brainPath,
+      })
       .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", bot.id)));
     return { workspace: workspace.value, brainPath: bot.brainPath };
   });
@@ -758,7 +788,7 @@ const make = Effect.gen(function* () {
           title: bot.name,
           titleRenamed: true,
           modelSelection: bot.modelSelection,
-          runtimeMode: "approval-required",
+          runtimeMode: bot.runtimeMode,
           interactionMode: "default",
           workspaceStrategy: bot.workspaceStrategy,
           initialMessage: { messageId, text, attachments: [] },
@@ -1050,6 +1080,10 @@ const make = Effect.gen(function* () {
       // A bot answers once per finished turn; its working messages stay in the bot thread. The run
       // can complete before its last message stops streaming, so whichever comes last posts.
       if (event.type === "run.updated") {
+        // A model call per turn; the event stream must not wait on it.
+        if (Option.isSome(activity)) {
+          yield* Effect.forkIn(activity.value.observe(event), serviceScope);
+        }
         if (event.payload.status === "completed")
           yield* postAnswer(event.threadId, event.payload.id);
         return;

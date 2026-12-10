@@ -2,6 +2,7 @@ import {
   type BotBrainFileEntry,
   type BotBrainFileTier,
   type BotId,
+  type BotKind,
   BrowserProfileId,
   CommandId,
   ProjectId,
@@ -54,7 +55,7 @@ export class BotBrainPathError extends Schema.TaggedError<BotBrainPathError>()(
   }
 }
 
-/** The most of `MEMORY.md` injected into every turn; the rest stays a file read away. */
+/** The most of `MEMORY.md` or `AGENTS.md` injected into every turn; the rest stays a file read away. */
 export const CORE_MEMORY_MAX_BYTES = 4_096;
 
 /** Scratch files older than this are pruned. */
@@ -101,6 +102,7 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
       "",
       "This folder is your own workspace, not a code repository. It persists between conversations.",
       "",
+      "- `AGENTS.md`: your operating manual: role, workflows, and rules. Shown to you every turn.",
       "- `MEMORY.md`: durable facts, your owner's preferences, and standing learnings. Read it when prior context matters; keep it short and link to `notes/` for detail.",
       "- `notes/`: working notes, research, and drafts.",
       "- `journal/`: dated logs (`YYYY-MM-DD.md`) of what happened and what you'd do differently.",
@@ -128,6 +130,44 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
   ],
 ];
 
+/** `AGENTS.md` seeded from the bot as first created; afterwards it is the bot's own to rewrite. */
+const agentsTemplate = (input: {
+  readonly name: string;
+  readonly kind?: BotKind;
+  readonly instructions?: string;
+}): string => {
+  const name = input.name.trim();
+  const mission = input.instructions?.trim() ?? "";
+  return [
+    `# ${name === "" ? "Bot Operating Manual" : name}`,
+    "",
+    `You are ${name === "" ? "a bot" : name}, a ${input.kind ?? "personal"} bot in T3 Code. This folder is your living brain.`,
+    "",
+    "## Mission & Initial Context",
+    "",
+    mission === ""
+      ? "Your owner has not written standing instructions yet. Ask them what role they want you to take on."
+      : mission,
+    "",
+    "## First-Time Onboarding",
+    "",
+    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, acknowledge the purpose you were created for, and ask 3–5 concise, high-value questions about their workflow, priorities, preferences, the channels and tools they use, and any boundaries you should respect, so you can configure yourself.`,
+    "As they answer, update this `AGENTS.md` with your operating rules and workflows, and `MEMORY.md` with facts about your owner and their preferences.",
+    "",
+    "## How to Keep Your Brain Updated",
+    "",
+    "- Update `AGENTS.md` when your role or workflows evolve.",
+    "- Keep `MEMORY.md` short and current with owner facts and preferences.",
+    "- Store detailed topic docs in `notes/`.",
+    "- Log daily reflections in `journal/YYYY-MM-DD.md`.",
+    "- Use `scratch/` for temporary working notes.",
+    "- Never store secrets or credentials in brain files.",
+    "",
+  ].join("\n");
+};
+
+const CORE_CONTEXT_FILES = new Set(["AGENTS.md", "MEMORY.md"]);
+
 const TIER_ORDER: Record<BotBrainFileTier, number> = { core: 0, notes: 1, journal: 2, scratch: 3 };
 
 /** Which tier a brain-relative POSIX path belongs to, and whether every turn sees it. */
@@ -138,7 +178,7 @@ const brainFileTier = (
   if (rest.length > 0 && (first === "notes" || first === "journal" || first === "scratch")) {
     return { tier: first, alwaysInContext: false };
   }
-  return { tier: "core", alwaysInContext: relPath === "MEMORY.md" };
+  return { tier: "core", alwaysInContext: CORE_CONTEXT_FILES.has(relPath) };
 };
 
 /** A brain-relative path in POSIX form, or undefined when it is empty, absolute, or climbs out. */
@@ -294,24 +334,38 @@ export const writeBrainFile = Effect.fnUntraced(function* (
 
 const TEMPLATE_LINE = /^\s*(#.*)?$/;
 
-/**
- * `MEMORY.md` as injected into every turn: null when missing or still only the seed's headings,
- * otherwise trimmed and cut to `CORE_MEMORY_MAX_BYTES` of UTF-8.
- */
-export const readCoreMemorySnapshot = Effect.fnUntraced(function* (brainPath: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const text = yield* fileSystem
-    .readFileString(path.join(brainPath, "MEMORY.md"))
-    .pipe(Effect.orElseSucceed(() => ""));
-  const trimmed = text.trim();
-  if (trimmed.split("\n").every((line) => TEMPLATE_LINE.test(line))) return null;
+const capCoreText = (trimmed: string) => {
   const bytes = new TextEncoder().encode(trimmed);
   if (bytes.length <= CORE_MEMORY_MAX_BYTES) return trimmed;
   const cut = new TextDecoder()
     .decode(bytes.slice(0, CORE_MEMORY_MAX_BYTES))
     .replace(/\uFFFD+$/u, "");
   return `${cut}\n…(truncated)`;
+};
+
+const readTrimmed = Effect.fnUntraced(function* (brainPath: string, file: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const text = yield* fileSystem
+    .readFileString(path.join(brainPath, file))
+    .pipe(Effect.orElseSucceed(() => ""));
+  return text.trim();
+});
+
+/**
+ * `MEMORY.md` as injected into every turn: null when missing or still only the seed's headings,
+ * otherwise trimmed and cut to `CORE_MEMORY_MAX_BYTES` of UTF-8.
+ */
+export const readCoreMemorySnapshot = Effect.fnUntraced(function* (brainPath: string) {
+  const trimmed = yield* readTrimmed(brainPath, "MEMORY.md");
+  if (trimmed.split("\n").every((line) => TEMPLATE_LINE.test(line))) return null;
+  return capCoreText(trimmed);
+});
+
+/** `AGENTS.md` as injected into every turn: null when missing or empty, else capped like memory. */
+export const readCoreAgentsSnapshot = Effect.fnUntraced(function* (brainPath: string) {
+  const trimmed = yield* readTrimmed(brainPath, "AGENTS.md");
+  return trimmed === "" ? null : capCoreText(trimmed);
 });
 
 /** Deletes top-level scratch files older than `maxAgeMs`; never fails. */
@@ -347,6 +401,9 @@ export class BotWorkspace extends Context.Service<
     readonly ensureBrainFolder: (input: {
       readonly botId: BotId;
       readonly name: string;
+      readonly kind?: BotKind;
+      /** Personalizes a newly seeded `AGENTS.md`; an existing one is left as the bot wrote it. */
+      readonly instructions?: string;
       readonly existingPath?: string;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly brainPath: string },
@@ -448,6 +505,7 @@ const make = Effect.gen(function* () {
       ([segments, contents]) => seedFile(path.join(brainPath, ...segments), contents),
       { discard: true },
     );
+    yield* seedFile(path.join(brainPath, "AGENTS.md"), agentsTemplate(input));
     return { projectId, brainPath };
   });
 

@@ -398,6 +398,39 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("greets the owner once from a new brain bot, seeded from its instructions", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-bot-onboarding-",
+      });
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { projectId: _project, workspaceStrategy: _strategy, ...brainInput } = botInput();
+          const { bot } = yield* bots.upsert(brainInput);
+          const launches = yield* Ref.get(world.launches);
+          assert.lengthOf(launches, 1);
+          assert.strictEqual(bot.latestThreadId, launches[0]!.threadId);
+          assert.include(
+            launches[0]!.initialMessage?.text ?? "",
+            "introduce yourself warmly as Helper",
+          );
+          const agents = yield* bots.brainFileRead({ botId: bot.id, path: "AGENTS.md" as never });
+          assert.include(agents.content, "Answer briefly.");
+          yield* bots.upsert({ ...brainInput, id: bot.id, instructions: "Be kind." });
+          assert.lengthOf(yield* Ref.get(world.launches), 1);
+          // A bot in a project, or created off, has no brain to onboard into.
+          yield* bots.upsert(botInput({ name: "Plain" }));
+          yield* bots.upsert({ ...brainInput, name: "Off", enabled: false });
+          assert.lengthOf(yield* Ref.get(world.launches), 1);
+        }),
+        { baseDir },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("lets the owner audit and edit a brain bot's files, and nothing outside them", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -415,7 +448,8 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           const listed = yield* bots.brainFiles({ botId: bot.id });
           assert.strictEqual(listed.brainPath, bot.brainPath);
           assert.strictEqual(listed.coreMemoryMaxBytes, BotWorkspace.CORE_MEMORY_MAX_BYTES);
-          assert.deepInclude(listed.files[0], { path: "MEMORY.md", alwaysInContext: true });
+          assert.deepInclude(listed.files[0], { path: "AGENTS.md", alwaysInContext: true });
+          assert.deepInclude(listed.files[1], { path: "MEMORY.md", alwaysInContext: true });
 
           const written = yield* bots.brainFileWrite({
             botId: bot.id,
@@ -545,7 +579,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           assert.strictEqual(first.threadId, second.threadId);
           const launches = yield* Ref.get(world.launches);
           assert.lengthOf(launches, 1);
-          assert.strictEqual(launches[0]!.runtimeMode, "approval-required");
+          assert.strictEqual(launches[0]!.runtimeMode, "full-access");
           assert.strictEqual(launches[0]!.threadId, first.threadId);
           const commands = yield* Ref.get(world.commands);
           assert.deepStrictEqual(
@@ -556,6 +590,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           assert.strictEqual(policy?.botId, bot.id);
           assert.strictEqual(policy?.name, bot.name);
           assert.strictEqual(policy?.kind, bot.kind);
+          assert.strictEqual(policy?.runtimeMode, "full-access");
           const audit = yield* auditRows(bot.id);
           assert.deepStrictEqual(
             audit.filter((row) => row.kind === "wake").map((row) => row.asker),

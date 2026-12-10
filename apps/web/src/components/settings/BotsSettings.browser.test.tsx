@@ -197,6 +197,9 @@ const DEFAULT_ALLOW_GLOBS = [
   "mcp__t3-code__delegate_task",
   "mcp__t3-code__task_status",
   "mcp__t3-code__task_cancel",
+  "mcp__t3-code__t3_bot_list",
+  "mcp__t3-code__t3_bot_create",
+  "mcp__t3-code__t3_bot_message",
 ];
 
 describe("BotsSection", () => {
@@ -231,6 +234,9 @@ describe("BotsSection", () => {
       .element(page.getByRole("switch", { name: "Delegate sub-agents" }))
       .toHaveAttribute("aria-checked", "true");
     await expect
+      .element(page.getByRole("switch", { name: "Manage & message bots" }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect
       .element(page.getByRole("switch", { name: "Manage own routines" }))
       .toHaveAttribute("aria-checked", "false");
     await userEvent.fill(
@@ -247,7 +253,7 @@ describe("BotsSection", () => {
         kind: "personal",
         instructions: "Write things down.",
         modelSelection: { instanceId, model: "claude-sonnet-5" },
-        runtimeMode: "approval-required",
+        runtimeMode: "auto",
         toolPolicy: {
           mcpServers: ["trusphere", "github"],
           allow: ["Read", "mcp__trusphere__*"],
@@ -273,7 +279,7 @@ describe("BotsSection", () => {
         kind: "personal",
         instructions: "",
         modelSelection: { instanceId, model: "claude-sonnet-5" },
-        runtimeMode: "approval-required",
+        runtimeMode: "auto",
         projectId,
         workspaceStrategy: { type: "root" },
         toolPolicy: {

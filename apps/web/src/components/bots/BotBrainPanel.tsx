@@ -118,8 +118,8 @@ export function BotBrainPanel({
             <EmptyDescription>
               <T>
                 This bot is attached to a project instead of a dedicated brain folder. Move it to a
-                brain folder to inspect and edit <code>MEMORY.md</code>, notes, and journal files
-                here.
+                brain folder to inspect and edit <code>AGENTS.md</code>, <code>MEMORY.md</code>,
+                notes, and journal files here.
               </T>
             </EmptyDescription>
           </EmptyHeader>
@@ -182,6 +182,7 @@ function BotBrainPanelBody({
   const coreMemoryMaxBytes = brainFilesQuery.data?.coreMemoryMaxBytes ?? 0;
 
   const defaultPath =
+    files.find((entry) => entry.path === "AGENTS.md")?.path ??
     files.find((entry) => entry.path === "MEMORY.md")?.path ??
     files.find((entry) => entry.alwaysInContext)?.path ??
     files[0]?.path ??
@@ -189,14 +190,24 @@ function BotBrainPanelBody({
   const activePath = selectedPath ?? defaultPath;
   const activeEntry = files.find((entry) => entry.path === activePath) ?? null;
 
-  const coreContextBytes = files.reduce((sum, entry) => {
-    if (!entry.alwaysInContext) return sum;
+  const alwaysInContextEntries = files.filter((entry) => entry.alwaysInContext);
+  const coreContextBytes = alwaysInContextEntries.reduce((sum, entry) => {
     if (liveEditorBytes !== null && liveEditorBytes.path === entry.path) {
       return sum + liveEditorBytes.bytes;
     }
     return sum + entry.sizeBytes;
   }, 0);
-  const overBudget = coreMemoryMaxBytes > 0 && coreContextBytes > coreMemoryMaxBytes;
+  const totalCoreBudgetBytes = coreMemoryMaxBytes * Math.max(1, alwaysInContextEntries.length);
+  const overBudget =
+    coreMemoryMaxBytes > 0 &&
+    (coreContextBytes > totalCoreBudgetBytes ||
+      alwaysInContextEntries.some((entry) => {
+        const bytes =
+          liveEditorBytes !== null && liveEditorBytes.path === entry.path
+            ? liveEditorBytes.bytes
+            : entry.sizeBytes;
+        return bytes > coreMemoryMaxBytes;
+      }));
 
   const groupedTiers = TIER_ORDER.map((tier) => ({
     tier,
@@ -275,7 +286,7 @@ function BotBrainPanelBody({
             <span>
               <T>
                 Core context budget: <Var>{formatBytes(coreContextBytes)}</Var> /{" "}
-                <Var>{formatBytes(coreMemoryMaxBytes)}</Var> always in context
+                <Var>{formatBytes(totalCoreBudgetBytes)}</Var> always in context
               </T>
             </span>
           </div>

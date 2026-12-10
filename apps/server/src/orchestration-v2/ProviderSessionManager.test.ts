@@ -5269,6 +5269,7 @@ it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP
                     toolPolicy: { mcpServers: ["linear", "ops"], allow: ["*"], deny: [] },
                     instructions: "",
                     rulesRev: 1,
+                    runtimeMode: "approval-required",
                     gateway: {
                       name: "ops",
                       mcpUrl: "https://gateway.example.test/mcp",

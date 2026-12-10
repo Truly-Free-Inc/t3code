@@ -363,6 +363,11 @@ function SidebarBotRow({
   const goalObjective = threadShell?.goal?.objective.trim() ?? "";
   const lastError = threadShell?.runtime?.lastError ?? null;
   const threadTitle = threadShell?.title.trim() ?? "";
+  // The server keeps a bot thread's title on what the bot is doing (BotActivity).
+  const activityTitle =
+    threadTitle !== "" && threadTitle !== bot.name && threadTitle !== "New thread"
+      ? threadTitle
+      : null;
   const activity = threadShell?.hasPendingApprovals
     ? gt`Waiting for approval`
     : threadShell?.hasPendingUserInput
@@ -373,14 +378,14 @@ function SidebarBotRow({
           ? goalObjective
           : runningRoutineTitle !== null
             ? runningRoutineTitle
-            : working
-              ? gt({ context: "bot activity" })`Working…`
-              : lastError !== null
-                ? threadShell?.runtime?.lastErrorClass === "usage_limit"
-                  ? gt`Usage limit reached`
-                  : gt`Error occurred`
-                : threadTitle !== "" && threadTitle !== bot.name && threadTitle !== "New thread"
-                  ? threadTitle
+            : !working && lastError !== null
+              ? threadShell?.runtime?.lastErrorClass === "usage_limit"
+                ? gt`Usage limit reached`
+                : gt`Error occurred`
+              : activityTitle !== null
+                ? activityTitle
+                : working
+                  ? gt({ context: "bot activity" })`Working…`
                   : botPreviewText(bot);
 
   const status = !bot.enabled ? (

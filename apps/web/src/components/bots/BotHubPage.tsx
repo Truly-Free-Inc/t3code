@@ -1111,19 +1111,13 @@ function BotSettingsSection({
 
   return (
     <div className="grid gap-8">
-      <SettingsSection
-        id="bot-configuration"
-        title={gt`Configuration`}
-        description={gt`Identity, instructions, Claude model, wake triggers, tool fence and MCP gateway.`}
-      >
-        <BotEditorForm
-          key={`${bot.id}:${bot.updatedAt}`}
-          environmentId={environmentId}
-          initial={botToDraft(bot)}
-          showCancel={false}
-          saveLabel={gt`Save changes`}
-        />
-      </SettingsSection>
+      <BotEditorForm
+        key={`${bot.id}:${bot.updatedAt}`}
+        environmentId={environmentId}
+        initial={botToDraft(bot)}
+        showCancel={false}
+        saveLabel={gt`Save changes`}
+      />
 
       <SettingsSection id="bot-danger-zone" title={gt`Danger zone`}>
         {deleteFailure ? (
