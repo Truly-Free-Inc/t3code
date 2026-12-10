@@ -7,10 +7,13 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServer from "effect/http/HttpServer";
+import * as NetAddress from "effect/net/NetAddress";
 import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
@@ -29,11 +32,13 @@ import {
   TeamRelayOrgSettings,
   TeamRelayPeople,
   TeamRelayRetentionPolicy,
+  TEAM_RELAY_TRUSPHERE_RETURN_PATH,
   type TeamRelayAdminAction,
   type TeamRelayComplianceAction,
   type TeamRelayComplianceResult,
   type TeamRelayOrg,
   type TeamRelayStatus,
+  type TeamRelayTruSphereSignIn,
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -43,6 +48,10 @@ const TEAM_RELAY_KEY_SECRET = "team-relay-nostr-key";
 const NIP98_KIND = 27235;
 const ADMIN_CONTENT_TYPE = "application/nostr+json+rpc";
 const GOOGLE_SIGN_IN_PATH = "/auth/google";
+const TRUSPHERE_START_PATH = "/api/v1/auth/relay/start";
+// TruSphere keeps its side of a sign-in for ten minutes too (team-relay docs/auth.md).
+const TRUSPHERE_SIGN_IN_MILLIS = 10 * 60_000;
+const MAX_PENDING_TRUSPHERE_SIGN_INS = 16;
 const encoder = new TextEncoder();
 const isTeamRelayError = Schema.is(TeamRelayError);
 
@@ -82,6 +91,14 @@ export class TeamRelay extends Context.Service<
     readonly bots: Effect.Effect<typeof TeamRelayBots.Type, TeamRelayError>;
     readonly admin: (action: TeamRelayAdminAction) => Effect.Effect<void, TeamRelayError>;
     readonly rotateKey: Effect.Effect<TeamRelayStatus, TeamRelayError>;
+    /** Starts binding this server's key through TruSphere's Google login; one use, 10 minutes. */
+    readonly startTruSphereSignIn: Effect.Effect<TeamRelayTruSphereSignIn, TeamRelayError>;
+    /** Binds with what TruSphere posted back for a started sign-in, or fails with why not. */
+    readonly finishTruSphereSignIn: (form: {
+      readonly state: string;
+      readonly idToken?: string | undefined;
+      readonly error?: string | undefined;
+    }) => Effect.Effect<void, TeamRelayError>;
     readonly org: Effect.Effect<TeamRelayOrg, TeamRelayError>;
     readonly holds: Effect.Effect<typeof TeamRelayHolds.Type, TeamRelayError>;
     readonly compliance: (
@@ -100,6 +117,35 @@ const adminEndpoint = (relayUrl: string) => {
 /** The relay's Google sign-in endpoint, at the root of its https form. */
 const googleSignInEndpoint = (relayUrl: string) =>
   new URL(GOOGLE_SIGN_IN_PATH, adminEndpoint(relayUrl)).toString();
+
+/** TruSphere's base URL: https, or http on this machine for development. */
+const truSphereBase = (setting: string) => {
+  try {
+    const url = new URL(setting);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+    if (url.username || url.password || url.search || url.hash) return null;
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The callback a browser on this machine reaches this server at. TruSphere posts tokens only to
+ * loopback, so a server listening elsewhere (or on a socket) can't take one.
+ */
+const loopbackReturnUrl = (address: NetAddress.SocketAddress) => {
+  if (!NetAddress.isInetAddress(address)) return null;
+  const ip = NetAddress.formatIp(address.address);
+  const host =
+    NetAddress.isUnspecified(address.address) || ip === "127.0.0.1"
+      ? "127.0.0.1"
+      : ip === "::1"
+        ? "localhost"
+        : null;
+  return host === null ? null : `http://${host}:${address.port}${TEAM_RELAY_TRUSPHERE_RETURN_PATH}`;
+};
 
 const hexSha256 = (text: string) => bytesToHex(sha256(encoder.encode(text)));
 
@@ -289,8 +335,15 @@ const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const settings = yield* ServerSettingsService;
   const http = yield* HttpClient.HttpClient;
+  // Built after the listener binds; absent where this service runs without one (CLI, tests).
+  const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
   /** NIP-11 pubkeys by relay URL; a relay's key doesn't change while it runs. */
   const relayPubkeys = new Map<string, string>();
+  /** Started TruSphere sign-ins by state: the key and relay they bind, and when they lapse. */
+  const truSphereSignIns = new Map<
+    string,
+    { readonly pubkey: string; readonly relayUrl: string; readonly expiresAt: number }
+  >();
 
   const failed = (detail: string) => (cause: unknown) =>
     new TeamRelayError({
@@ -482,6 +535,81 @@ const make = Effect.gen(function* () {
     const endpoint = googleSignInEndpoint(url);
     const { body, authorization } = signedBind(key, endpoint, idToken, now);
     yield* post(endpoint, authorization, body, "application/json");
+  });
+
+  const startTruSphereSignIn = Effect.gen(function* () {
+    const url = yield* requireUrl;
+    const setting = (yield* settings.getSettings.pipe(
+      Effect.mapError(failed("Settings could not be read")),
+    )).teamRelayTruSphereUrl.trim();
+    if (setting === "")
+      return yield* new TeamRelayError({
+        reason: "not-configured",
+        detail: "Set the TruSphere URL first.",
+      });
+    const base = truSphereBase(setting);
+    if (base === null)
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail: "The TruSphere URL must be an https:// address (http:// only for localhost).",
+      });
+    const returnUrl = Option.match(httpServer, {
+      onNone: () => null,
+      onSome: (server) => loopbackReturnUrl(server.address),
+    });
+    if (returnUrl === null)
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail:
+          "This server doesn't listen on 127.0.0.1, so TruSphere can't return to it. Use Google sign-in instead.",
+      });
+    const pubkey = bytesToHex(schnorr.getPublicKey(yield* secretKey));
+    const now = yield* Clock.currentTimeMillis;
+    for (const [state, entry] of truSphereSignIns)
+      if (entry.expiresAt <= now) truSphereSignIns.delete(state);
+    // Each start is a click; a flood of them must not grow without bound.
+    while (truSphereSignIns.size >= MAX_PENDING_TRUSPHERE_SIGN_INS)
+      truSphereSignIns.delete(truSphereSignIns.keys().next().value!);
+    const state = bytesToHex(randomBytes(32));
+    truSphereSignIns.set(state, {
+      pubkey,
+      relayUrl: url,
+      expiresAt: now + TRUSPHERE_SIGN_IN_MILLIS,
+    });
+    const start = new URL(`${base}${TRUSPHERE_START_PATH}`);
+    start.search = new URLSearchParams({
+      nonce: googleNonces(pubkey).bind,
+      state,
+      return: returnUrl,
+    }).toString();
+    return { url: start.toString() };
+  }).pipe(Effect.withSpan("TeamRelay.startTruSphereSignIn"));
+
+  const finishTruSphereSignIn = Effect.fn("TeamRelay.finishTruSphereSignIn")(function* (form: {
+    readonly state: string;
+    readonly idToken?: string | undefined;
+    readonly error?: string | undefined;
+  }) {
+    const entry = truSphereSignIns.get(form.state);
+    truSphereSignIns.delete(form.state);
+    if (!entry || entry.expiresAt <= (yield* Clock.currentTimeMillis))
+      return yield* new TeamRelayError({
+        reason: "refused",
+        detail: "This sign-in expired or was already used. Start it again in T3 Code.",
+      });
+    if (form.error !== undefined || !form.idToken)
+      return yield* new TeamRelayError({
+        reason: "refused",
+        detail: `TruSphere didn't sign you in (${form.error?.slice(0, 100) || "no token"}).`,
+      });
+    yield* relayUrl;
+    const pubkey = bytesToHex(schnorr.getPublicKey(yield* secretKey));
+    if (pubkey !== entry.pubkey)
+      return yield* new TeamRelayError({
+        reason: "refused",
+        detail: "This server's key changed after the sign-in started. Start it again in T3 Code.",
+      });
+    yield* bindGoogle(entry.relayUrl, form.idToken);
   });
 
   const admin = Effect.fn("TeamRelay.admin")(function* (action: TeamRelayAdminAction) {
@@ -699,6 +827,8 @@ const make = Effect.gen(function* () {
     bots,
     admin,
     rotateKey,
+    startTruSphereSignIn,
+    finishTruSphereSignIn,
     org,
     holds,
     compliance,

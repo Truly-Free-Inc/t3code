@@ -59,6 +59,16 @@ export const TeamRelayStatus = Schema.Struct({
 });
 export type TeamRelayStatus = typeof TeamRelayStatus.Type;
 
+/**
+ * A started TruSphere sign-in: the page to open in the system browser. TruSphere posts the
+ * Google ID token back to this server's loopback callback, which binds the key.
+ */
+export const TeamRelayTruSphereSignIn = Schema.Struct({ url: Schema.String });
+export type TeamRelayTruSphereSignIn = typeof TeamRelayTruSphereSignIn.Type;
+
+/** Where TruSphere posts a finished sign-in; only a browser on this server's machine reaches it. */
+export const TEAM_RELAY_TRUSPHERE_RETURN_PATH = "/api/team-relay/trusphere-return";
+
 export const TeamRelayPerson = Schema.Struct({
   id: Schema.String,
   email: Schema.String,

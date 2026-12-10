@@ -252,6 +252,7 @@ import {
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   TeamRelayAdminAction,
+  TeamRelayTruSphereSignIn,
   TeamRelayComplianceAction,
   TeamRelayComplianceResult,
   TeamRelayError,
@@ -848,6 +849,7 @@ export const WS_METHODS = {
   teamRelayBots: "teamRelay.bots",
   teamRelayAdmin: "teamRelay.admin",
   teamRelayRotateKey: "teamRelay.rotateKey",
+  teamRelayStartTruSphereSignIn: "teamRelay.startTruSphereSignIn",
   teamRelayOrg: "teamRelay.org",
   teamRelayHolds: "teamRelay.holds",
   teamRelayCompliance: "teamRelay.compliance",
@@ -1802,6 +1804,13 @@ const WsTeamRelayAdminRpc = Rpc.make(WS_METHODS.teamRelayAdmin, {
 const WsTeamRelayRotateKeyRpc = Rpc.make(WS_METHODS.teamRelayRotateKey, {
   payload: Schema.Struct({}),
   success: TeamRelayStatus,
+  error: TeamRelayRpcError,
+});
+
+/** Starts binding this server's key through TruSphere's Google login; returns the page to open. */
+const WsTeamRelayStartTruSphereSignInRpc = Rpc.make(WS_METHODS.teamRelayStartTruSphereSignIn, {
+  payload: Schema.Struct({}),
+  success: TeamRelayTruSphereSignIn,
   error: TeamRelayRpcError,
 });
 
@@ -3052,6 +3061,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayBotsRpc,
   WsTeamRelayAdminRpc,
   WsTeamRelayRotateKeyRpc,
+  WsTeamRelayStartTruSphereSignInRpc,
   WsTeamRelayOrgRpc,
   WsTeamRelayHoldsRpc,
   WsTeamRelayComplianceRpc,

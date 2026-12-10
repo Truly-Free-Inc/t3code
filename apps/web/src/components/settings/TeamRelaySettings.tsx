@@ -8,6 +8,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { teamRelayEnvironment } from "../../state/teamRelay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -133,6 +134,7 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
           )}
         </SettingsRow>
         <GoogleClientIdRow />
+        <TruSphereUrlRow />
         {current === null && status.isPending ? (
           <div className="grid gap-3 px-4 py-3">
             <Skeleton className="h-4 w-40" />
@@ -157,7 +159,10 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
               failure={failure}
             />
             {current.state === "unbound" ? (
-              <BindWithGoogleRow environmentId={environmentId} status={current} />
+              <>
+                <TruSphereSignInRow environmentId={environmentId} onReturn={status.refresh} />
+                <BindWithGoogleRow environmentId={environmentId} status={current} />
+              </>
             ) : null}
           </>
         )}
@@ -199,6 +204,126 @@ function GoogleClientIdRow() {
         </div>
       }
     />
+  );
+}
+
+/** TruSphere's https address; http only works for localhost. */
+const truSphereUrlValid = (value: string) =>
+  value === "" ||
+  /^https:\/\/[^\s]+$/.test(value) ||
+  /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(value);
+
+function TruSphereUrlRow() {
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const [url, setUrl] = useState(settings.teamRelayTruSphereUrl);
+  const trimmed = url.trim();
+  const valid = truSphereUrlValid(trimmed);
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["teamRelayTruSphereUrl"]}
+      title={gt`TruSphere URL`}
+      description={gt`Your org's TruSphere, for signing in with your work Google account there. Leave empty to hide TruSphere sign-in.`}
+      control={
+        <div className="flex items-center gap-2">
+          <Input
+            aria-label={gt`TruSphere URL`}
+            className="w-72"
+            placeholder="https://trusphere.example.com"
+            value={url}
+            onChange={(event) => setUrl(event.currentTarget.value)}
+          />
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!valid || trimmed === settings.teamRelayTruSphereUrl}
+            onClick={() => updateSettings({ teamRelayTruSphereUrl: trimmed })}
+          >
+            <T>Save</T>
+          </Button>
+        </div>
+      }
+    >
+      {valid ? null : (
+        <p className="px-4 pb-3 text-destructive text-xs">{gt`Use an https:// address.`}</p>
+      )}
+    </SettingsRow>
+  );
+}
+
+/**
+ * Binds this server's key through TruSphere's Google login in the system browser. TruSphere
+ * returns the token to this server on 127.0.0.1, so it works where T3 Code runs on this computer.
+ */
+function TruSphereSignInRow({
+  environmentId,
+  onReturn,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onReturn: () => void;
+}) {
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const canStart = useAtomValue(
+    teamRelayEnvironment.startTruSphereSignIn.permissionAtom(environmentId),
+  );
+  const start = useAtomCommand(teamRelayEnvironment.startTruSphereSignIn, {
+    label: "start TruSphere sign-in",
+  });
+  const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the bind finishes in the system browser; coming back to this window is when the status may have changed
+  useEffect(() => {
+    if (!waiting) return;
+    const check = () => {
+      if (document.visibilityState === "visible") onReturn();
+    };
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [waiting, onReturn]);
+
+  if (settings.teamRelayTruSphereUrl === "") return null;
+  const signIn = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await start({ environmentId, input: {} });
+    if (result._tag !== "Success") {
+      setFailure(teamRelayFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
+      setBusy(false);
+      return;
+    }
+    try {
+      await ensureLocalApi().shell.openExternal(result.value.url);
+      setWaiting(true);
+    } catch {
+      setFailure(gt`Couldn't open the browser. Try again.`);
+    }
+    setBusy(false);
+  };
+  return (
+    <SettingsRow
+      title={gt`Sign in with TruSphere`}
+      description={
+        waiting
+          ? gt`Finish signing in in your browser. This page updates when you come back.`
+          : gt`Binds this server's key to your relay account with your work Google account, in your browser. Works when this server runs on this computer.`
+      }
+      control={
+        <Button size="xs" variant="outline" disabled={!canStart || busy} onClick={signIn}>
+          <T>Sign in with TruSphere</T>
+        </Button>
+      }
+    >
+      <FailureNote failure={failure} />
+    </SettingsRow>
   );
 }
 

@@ -20,6 +20,8 @@ const KEY = "a".repeat(64);
 const state = vi.hoisted(() => ({
   enabled: true,
   googleClientId: "",
+  truSphereUrl: "",
+  openExternal: vi.fn(async (_url: string) => {}),
   url: "wss://r.test/",
   urlListeners: new Set<() => void>(),
   refreshStatus: vi.fn(),
@@ -45,6 +47,7 @@ vi.mock("../../state/teamRelay", () => ({
     holds: () => "holds",
     complianceDirectory: () => "directory",
     rotateKey: { permissionAtom: () => Atom.make(true) },
+    startTruSphereSignIn: { permissionAtom: () => Atom.make(true) },
     admin: { permissionAtom: () => Atom.make(true) },
     compliance: { permissionAtom: () => Atom.make(true) },
   },
@@ -65,6 +68,9 @@ vi.mock("./TeamRelayGoogleSignIn", () => ({
       Google
     </button>
   ),
+}));
+vi.mock("../../localApi", () => ({
+  ensureLocalApi: () => ({ shell: { openExternal: state.openExternal } }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
 vi.mock("./SettingsScopeContext", async (importOriginal) => {
@@ -88,6 +94,7 @@ vi.mock("./useScopedSettings", async (importOriginal) => {
       teamRelayEnabled: state.enabled,
       teamRelayUrl: useSyncExternalStore(subscribe, () => state.url),
       teamRelayGoogleClientId: state.googleClientId,
+      teamRelayTruSphereUrl: state.truSphereUrl,
     }),
     useUpdateScopedSettings: () => state.update,
   };
@@ -121,6 +128,7 @@ const setup = (status: TeamRelayStatus, extra: Partial<typeof state> = {}) => {
   Object.assign(state, {
     enabled: true,
     googleClientId: "client.apps.googleusercontent.com",
+    truSphereUrl: "",
     status,
     people: [],
     org: null,
@@ -171,6 +179,40 @@ describe("TeamRelaySettingsPanel", () => {
     await userEvent.click(page.getByRole("button", { name: "Check again" }));
     expect(state.refreshStatus).toHaveBeenCalledTimes(1);
     expect(page.getByText("Sign in with Google").elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Sign in with TruSphere" }).elements()).toHaveLength(0);
+  });
+
+  it("signs in through TruSphere in the system browser, then re-reads the status on return", async () => {
+    setup(
+      { ...connectedAs("member"), state: "unbound", identity: null, permissions: null },
+      { googleClientId: "", truSphereUrl: "https://trusphere.test" },
+    );
+    const start = "https://trusphere.test/api/v1/auth/relay/start?nonce=n&state=s&return=r";
+    state.run.mockImplementation(async () => ({ _tag: "Success", value: { url: start } }));
+    state.openExternal.mockClear();
+    await using _ = await render(<TeamRelaySettingsPanel />);
+    expect(page.getByRole("button", { name: "Google" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Sign in with TruSphere" }));
+    expect(state.run).toHaveBeenCalledWith({ environmentId, input: {} });
+    expect(state.openExternal).toHaveBeenCalledWith(start);
+    await expect
+      .element(page.getByText("Finish signing in in your browser.", { exact: false }))
+      .toBeVisible();
+    state.refreshStatus.mockClear();
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(state.refreshStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers TruSphere and Google side by side when both are set", async () => {
+    setup(
+      { ...connectedAs("member"), state: "unbound", identity: null, permissions: null },
+      { truSphereUrl: "https://trusphere.test" },
+    );
+    await using _ = await render(<TeamRelaySettingsPanel />);
+    await expect
+      .element(page.getByRole("button", { name: "Sign in with TruSphere" }))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Google" })).toBeVisible();
   });
 
   it("binds an unbound key with Google sign-in, using the key's bind nonce", async () => {
