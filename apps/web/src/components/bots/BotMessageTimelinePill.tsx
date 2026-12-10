@@ -13,7 +13,7 @@ import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { botsEnvironment } from "~/state/bots";
 import { useQuietThreadShell } from "~/state/entities";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQueryData } from "~/state/query";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
@@ -40,13 +40,13 @@ export function BotMessageTimelinePill({
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
   const environmentId = threadRef?.environmentId ?? null;
-  // The result names the bot; while the call runs only its id is known.
-  const bots = useEnvironmentQuery(
-    row.botName === null && row.botId !== null && environmentId !== null
+  const bots = useEnvironmentQueryData(
+    row.botId !== null && environmentId !== null
       ? botsEnvironment.list({ environmentId, input: {} })
       : null,
-  ).data?.bots;
-  const botName = row.botName ?? bots?.find((bot) => bot.id === row.botId)?.name ?? gt`a bot`;
+  )?.bots;
+  const targetBot = row.botId !== null ? bots?.find((bot) => bot.id === row.botId) : undefined;
+  const botName = row.botName ?? targetBot?.name ?? gt`a bot`;
   const targetRef =
     environmentId !== null && row.threadId !== null
       ? scopeThreadRef(environmentId, row.threadId)
@@ -55,6 +55,7 @@ export function BotMessageTimelinePill({
   const working =
     row.status === "running" || (targetShell !== null && isThreadWorking(targetShell));
   const avatarSeed = row.botId ?? botName;
+  const targetEnabled = targetBot?.enabled ?? true;
 
   if (row.status === "failed") {
     return (
@@ -66,7 +67,15 @@ export function BotMessageTimelinePill({
           label={row.error ?? gt`The message was not delivered`}
         >
           <T>
-            Could not message <BotAvatar seed={avatarSeed} size="xs" />
+            Could not message{" "}
+            <BotAvatar
+              seed={avatarSeed}
+              avatar={targetBot?.avatar}
+              enabled={targetEnabled}
+              state={targetEnabled ? "idle" : "off"}
+              animated={false}
+              size="xs"
+            />
             <span className="truncate font-medium">
               <Var>{botName}</Var>
             </span>
@@ -96,7 +105,15 @@ export function BotMessageTimelinePill({
   const clickable = "onClick" in triggerProps;
   const content = (
     <T>
-      Messaged <BotAvatar seed={avatarSeed} size="xs" />
+      Messaged{" "}
+      <BotAvatar
+        seed={avatarSeed}
+        avatar={targetBot?.avatar}
+        enabled={targetEnabled}
+        state={!targetEnabled ? "off" : working ? "working" : "idle"}
+        animated={working}
+        size="xs"
+      />
       <span className="truncate font-medium text-foreground/90">
         <Var>{botName}</Var>
       </span>

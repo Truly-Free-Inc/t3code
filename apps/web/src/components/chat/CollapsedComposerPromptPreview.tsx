@@ -87,7 +87,12 @@ export function CollapsedComposerPromptPreview(props: {
       case "bot":
         return (
           <ContextChip key={key} kind="thread">
-            <BotAvatar seed={segment.botId} size="xs" />
+            <BotAvatar
+              seed={segment.botId}
+              size="xs"
+              animated={false}
+              className="size-4 rounded-sm bg-transparent p-0 ring-0"
+            />
             <ContextChipLabel>{segment.botName}</ContextChipLabel>
           </ContextChip>
         );

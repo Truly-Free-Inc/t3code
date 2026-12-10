@@ -4,6 +4,7 @@ import { isBotsProject } from "@t3tools/client-runtime/state/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   Bot,
+  BotAvatarId,
   BotGatewayInput,
   BotId,
   BotKind,
@@ -33,11 +34,13 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "../settings/settingsLayout";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
+import { BOT_MASCOTS, BotAvatar, resolveBotAvatarId } from "./botPresentation";
 
 const CLAUDE_DRIVER = "claudeAgent";
 
@@ -148,6 +151,7 @@ export interface BotDraft {
   readonly id: BotId | null;
   readonly name: string;
   readonly kind: BotKind;
+  readonly avatar: BotAvatarId | null;
   readonly instructions: string;
   readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
@@ -221,6 +225,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   id: null,
   name: "",
   kind: "personal",
+  avatar: null,
   instructions: "",
   modelSelection: null,
   runtimeMode: "full-access",
@@ -242,6 +247,7 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   id: bot.id,
   name: bot.name,
   kind: bot.kind,
+  avatar: bot.avatar ?? null,
   instructions: bot.instructions,
   modelSelection: bot.modelSelection,
   runtimeMode: bot.runtimeMode,
@@ -342,6 +348,7 @@ export function BotEditorForm({
   const gt = useGT();
   const messages = useMessages();
   const [draft, setDraft] = useState(initial);
+  const [hoveredMascot, setHoveredMascot] = useState<BotAvatarId | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -421,6 +428,9 @@ export function BotEditorForm({
     }));
   };
 
+  const selectedAvatar: BotAvatarId =
+    draft.avatar ?? (draft.id !== null ? resolveBotAvatarId(null, draft.id) : "pip");
+
   const save = async () => {
     if (!canSave || selection === null) return;
     setFailure(null);
@@ -430,6 +440,7 @@ export function BotEditorForm({
       ...(draft.id ? { id: draft.id } : {}),
       name: draft.name.trim(),
       kind: draft.kind,
+      ...(draft.avatar !== null ? { avatar: draft.avatar } : {}),
       instructions: draft.instructions,
       modelSelection: selection,
       runtimeMode: draft.runtimeMode,
@@ -470,6 +481,62 @@ export function BotEditorForm({
   return (
     <div className={cn("@container/bot-editor space-y-8", className)}>
       <SettingsSection title={gt`Identity`}>
+        <FieldRow>
+          <div className="min-w-0 space-y-2">
+            <div className="space-y-0.5">
+              <p id="bot-mascot-label" className="text-sm font-medium text-foreground">
+                <T>Mascot</T>
+              </p>
+              <p className="text-xs text-muted-foreground">
+                <T>Choose the character that represents this bot.</T>
+              </p>
+            </div>
+            <div
+              role="group"
+              aria-labelledby="bot-mascot-label"
+              className="grid grid-cols-4 gap-2 @min-[36rem]/bot-editor:grid-cols-8"
+            >
+              {BOT_MASCOTS.map((mascot) => {
+                const selected = selectedAvatar === mascot.id;
+                return (
+                  <SharedTooltipTrigger
+                    key={mascot.id}
+                    label={messages(mascot.tagline)}
+                    side="top"
+                    render={
+                      <button
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={!canOperate}
+                        onClick={() => set({ avatar: mascot.id })}
+                        onPointerEnter={() => setHoveredMascot(mascot.id)}
+                        onPointerLeave={() =>
+                          setHoveredMascot((current) => (current === mascot.id ? null : current))
+                        }
+                        className={cn(
+                          "flex cursor-pointer flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 text-center outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                          selected
+                            ? "bg-accent/60 text-foreground ring-2 ring-inset ring-ring"
+                            : "bg-muted/35 text-muted-foreground ring-1 ring-inset ring-border/60 hover:bg-accent/40 hover:text-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    <BotAvatar
+                      seed={mascot.id}
+                      avatar={mascot.id}
+                      size="lg"
+                      state={selected || hoveredMascot === mascot.id ? "ready" : "idle"}
+                      animated={selected || hoveredMascot === mascot.id}
+                      interactive
+                    />
+                    <span className="text-xs leading-tight font-medium">{mascot.name}</span>
+                  </SharedTooltipTrigger>
+                );
+              })}
+            </div>
+          </div>
+        </FieldRow>
         <FieldRow>
           <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-[minmax(0,1fr)_11rem]">
             <Field label={gt`Name`} htmlFor="bot-name">

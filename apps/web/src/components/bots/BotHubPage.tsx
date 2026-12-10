@@ -6,6 +6,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   filterNonRolledBackSubagentShells,
   partitionProjectionSubagents,
@@ -112,6 +113,7 @@ import {
   buildBotRouteParams,
   parseBotDrawerSection,
   type BotDrawerSection,
+  type BotSpriteState,
 } from "./botPresentation";
 import { BotRoutinesTab } from "./BotRoutinesTab";
 
@@ -298,6 +300,18 @@ function BotHubBody({
           ? ("running" as const)
           : null;
 
+  const botWorking =
+    (activeThreadShell !== null && isThreadWorking(activeThreadShell)) || hasActiveSubagents;
+  const botState: BotSpriteState = !bot.enabled
+    ? "off"
+    : botWorking
+      ? "working"
+      : activeThreadShell?.hasPendingApprovals ||
+          activeThreadShell?.hasPendingUserInput ||
+          childSubagentPendingRequest !== null
+        ? "ready"
+        : "idle";
+
   const supportedSurfaces = rightPanelState.surfaces.filter(
     (surface) =>
       surface.kind === "preview" ||
@@ -459,6 +473,7 @@ function BotHubBody({
       id: bot.id,
       name: bot.name,
       kind: bot.kind,
+      ...(bot.avatar !== undefined ? { avatar: bot.avatar } : {}),
       instructions: bot.instructions,
       modelSelection: bot.modelSelection,
       runtimeMode: bot.runtimeMode,
@@ -504,11 +519,18 @@ function BotHubBody({
   return (
     <div {...workspaceAreaProps("chat", 1)} className="flex min-h-0 flex-1 flex-col bg-background">
       <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-        <div className="flex min-w-0 items-center gap-2">
-          <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
+        <div className="flex min-w-0 items-center gap-3">
+          <BotAvatar
+            seed={bot.id}
+            avatar={bot.avatar}
+            enabled={bot.enabled}
+            state={botState}
+            size="md"
+            interactive
+          />
           <WorkspaceBreadcrumb ariaLabel={gt`Bot breadcrumb`}>
             <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">{bot.name}</h1>
+              <h1 className="truncate text-lg font-semibold tracking-tight">{bot.name}</h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
           {!bot.enabled ? (
@@ -587,6 +609,7 @@ function BotHubBody({
           <BotChatCanvas
             environmentId={environmentId}
             bot={bot}
+            botState={botState}
             activeThreadId={activeThreadId}
             canOperate={canOperate}
             onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
@@ -748,7 +771,13 @@ function BotHubBody({
               <div className="border-b border-border/60">
                 <SheetHeader>
                   <div className="flex min-w-0 items-center gap-2 pe-8">
-                    <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
+                    <BotAvatar
+                      seed={bot.id}
+                      avatar={bot.avatar}
+                      enabled={bot.enabled}
+                      state={botState}
+                      size="sm"
+                    />
                     <SheetTitle>
                       <span className="block truncate">{bot.name}</span>
                     </SheetTitle>
@@ -835,6 +864,7 @@ function BotHubBody({
 function BotChatCanvas({
   environmentId,
   bot,
+  botState,
   activeThreadId,
   canOperate,
   onStartedThread,
@@ -842,6 +872,7 @@ function BotChatCanvas({
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
+  readonly botState: BotSpriteState;
   readonly activeThreadId: ThreadId | null;
   readonly canOperate: boolean;
   readonly onStartedThread: (threadId: ThreadId) => void;
@@ -885,7 +916,15 @@ function BotChatCanvas({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-        <BotAvatar seed={bot.id} enabled={bot.enabled} size="lg" className="mb-3" />
+        <BotAvatar
+          seed={bot.id}
+          avatar={bot.avatar}
+          enabled={bot.enabled}
+          state={botState}
+          size="xl"
+          interactive
+          className="mb-3"
+        />
         <h2 className="text-base font-medium text-foreground">{bot.name}</h2>
         <p className="mt-1 max-w-md whitespace-pre-line text-sm text-muted-foreground line-clamp-3">
           {bot.instructions.trim() !== ""

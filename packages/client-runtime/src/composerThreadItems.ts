@@ -1,6 +1,7 @@
 import {
   isListedThreadLineage,
   type Bot,
+  type BotAvatarId,
   type BotId,
   type BotKind,
   type EnvironmentId,
@@ -22,7 +23,7 @@ const COMPOSER_THREAD_RESULT_LIMIT = 5;
 
 export type ComposerBotCandidate = Pick<
   Bot,
-  "id" | "name" | "kind" | "instructions" | "enabled" | "latestThreadId"
+  "id" | "name" | "kind" | "instructions" | "enabled" | "latestThreadId" | "avatar"
 >;
 
 export interface ComposerBotItem {
@@ -31,6 +32,7 @@ export interface ComposerBotItem {
   readonly botId: BotId;
   readonly botName: string;
   readonly botKind: BotKind;
+  readonly botAvatar?: BotAvatarId | undefined;
   readonly label: string;
   readonly description: string;
 }
@@ -95,6 +97,7 @@ export function matchComposerBotItems(
       botId: bot.id,
       botName: bot.name,
       botKind: bot.kind,
+      ...(bot.avatar !== undefined ? { botAvatar: bot.avatar } : {}),
       label: bot.name,
       description: summary.length > 0 ? `${kindLabel} · ${summary}` : kindLabel,
     };

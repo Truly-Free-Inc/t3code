@@ -359,6 +359,7 @@ it.effect(
                 id: createdId,
                 name: input.name,
                 kind: input.kind,
+                ...(input.avatar === undefined ? {} : { avatar: input.avatar }),
                 instructions: input.instructions,
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,
@@ -377,6 +378,7 @@ it.effect(
       const result = yield* callTool(BOT_CREATE_TOOL, {
         name: "Scout",
         instructions: "Track competitor launches and summarize weekly.",
+        avatar: "ember",
         wake: { routines: true },
       }).pipe(Effect.provide(layer));
 
@@ -386,6 +388,7 @@ it.effect(
       expect(saved.workspaceStrategy).toBeUndefined();
       expect(saved.modelSelection).toEqual(CLAUDE_MODEL);
       expect(saved.kind).toBe("personal");
+      expect(saved.avatar).toBe("ember");
       expect(saved.runtimeMode).toBe("full-access");
       expect(saved.enabled).toBe(true);
       expect(saved.wake).toEqual({ mentions: true, directMessages: true, routines: true });
@@ -401,6 +404,7 @@ it.effect(
           id: createdId,
           name: "Scout",
           kind: "personal",
+          avatar: "ember",
           enabled: true,
           brainPath: "/tmp/bots/scout",
           browserProfileId: BrowserProfileId.make("bot-scout"),

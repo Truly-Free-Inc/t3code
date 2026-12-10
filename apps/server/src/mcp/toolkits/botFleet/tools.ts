@@ -1,4 +1,5 @@
 import {
+  BotAvatarId,
   BotId,
   BotKind,
   BrowserProfileId,
@@ -27,6 +28,7 @@ const BotListItem = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
   kind: BotKind,
+  avatar: Schema.optionalKey(BotAvatarId),
   enabled: Schema.Boolean,
   instructionsPreview: Schema.String,
   brainPath: Schema.optionalKey(TrimmedNonEmptyString),
@@ -38,6 +40,7 @@ const CreatedBotSummary = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
   kind: BotKind,
+  avatar: Schema.optionalKey(BotAvatarId),
   enabled: Schema.Boolean,
   brainPath: Schema.optionalKey(TrimmedNonEmptyString),
   browserProfileId: Schema.optionalKey(BrowserProfileId),
@@ -73,6 +76,7 @@ const BotCreateTool = Tool.make(BOT_CREATE_TOOL, {
     name: TrimmedNonEmptyString,
     instructions: TrimmedNonEmptyString.check(Schema.isMaxLength(20_000)),
     kind: Schema.optionalKey(BotKind),
+    avatar: Schema.optionalKey(BotAvatarId),
     modelSelection: Schema.optionalKey(ModelSelection),
     runtimeMode: Schema.optionalKey(BotFleetRuntimeMode),
     wake: Schema.optionalKey(

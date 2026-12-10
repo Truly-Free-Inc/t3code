@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { isBotThreadId } from "@t3tools/client-runtime/state/projects";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import {
   normalizeSubagentStatus,
@@ -165,12 +166,23 @@ function botForThread(
   return inProject.length === 1 ? inProject[0]! : null;
 }
 
-function BotConversationHeading(props: { readonly sender: Bot | null; readonly target: Bot }) {
+function BotConversationHeading(props: {
+  readonly sender: Bot | null;
+  readonly senderWorking: boolean;
+  readonly target: Bot;
+  readonly targetWorking: boolean;
+}) {
   return (
     <>
       {props.sender !== null ? (
         <>
-          <BotAvatar seed={props.sender.id} size="xs" />
+          <BotAvatar
+            seed={props.sender.id}
+            avatar={props.sender.avatar}
+            enabled={props.sender.enabled}
+            state={!props.sender.enabled ? "off" : props.senderWorking ? "working" : "idle"}
+            size="xs"
+          />
           <span className="min-w-0 truncate">{props.sender.name}</span>
           <ArrowLeftRightIcon
             aria-hidden="true"
@@ -178,7 +190,13 @@ function BotConversationHeading(props: { readonly sender: Bot | null; readonly t
           />
         </>
       ) : null}
-      <BotAvatar seed={props.target.id} size="xs" />
+      <BotAvatar
+        seed={props.target.id}
+        avatar={props.target.avatar}
+        enabled={props.target.enabled}
+        state={!props.target.enabled ? "off" : props.targetWorking ? "working" : "idle"}
+        size="xs"
+      />
       <span className="min-w-0 truncate">{props.target.name}</span>
     </>
   );
@@ -428,6 +446,8 @@ export default function SideThreadPane(props: {
             title: gt`${{ sender: senderBot.name }} ⇄ ${{ target: targetBot.name }}`,
           }
         : { sender: null, target: targetBot, title: targetBot.name };
+  const targetBotWorking = subagentRunning || (shell !== null && isThreadWorking(shell));
+  const senderBotWorking = parentShell !== null && isThreadWorking(parentShell);
 
   return (
     <div
@@ -479,7 +499,12 @@ export default function SideThreadPane(props: {
           title={botHeading?.title ?? title}
           titleContent={
             botHeading !== null ? (
-              <BotConversationHeading sender={botHeading.sender} target={botHeading.target} />
+              <BotConversationHeading
+                sender={botHeading.sender}
+                senderWorking={senderBotWorking}
+                target={botHeading.target}
+                targetWorking={targetBotWorking}
+              />
             ) : undefined
           }
           onBackToSubagents={props.onBackToSubagents}

@@ -20,6 +20,20 @@ export type BotId = typeof BotId.Type;
 export const BotKind = Schema.Literals(["personal", "team"]);
 export type BotKind = typeof BotKind.Type;
 
+export const BOT_AVATAR_IDS = [
+  "pip",
+  "ember",
+  "moss",
+  "nova",
+  "bolt",
+  "coral",
+  "frost",
+  "terry",
+] as const;
+
+export const BotAvatarId = Schema.Literals(BOT_AVATAR_IDS);
+export type BotAvatarId = typeof BotAvatarId.Type;
+
 /** Where a wake came from, and where replies and approvals go. `t3` is T3 Code's own UI. */
 export const BotChannelId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
 export type BotChannelId = typeof BotChannelId.Type;
@@ -110,6 +124,8 @@ export const Bot = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
   kind: BotKind,
+  /** Optional mascot sprite id; omitted falls back to a deterministic mascot from the bot id. */
+  avatar: Schema.optionalKey(BotAvatarId),
   owner: TrimmedNonEmptyString,
   instructions: Schema.String.check(Schema.isMaxLength(BOT_INSTRUCTIONS_MAX_LENGTH)),
   /** Bumped whenever the instructions or tool policy change. */
@@ -143,6 +159,7 @@ export const BotUpsertInput = Schema.Struct({
   id: Schema.optional(BotId),
   name: TrimmedNonEmptyString,
   kind: BotKind,
+  avatar: Schema.optionalKey(BotAvatarId),
   instructions: Bot.fields.instructions,
   modelSelection: ModelSelection,
   /** The mode bot turns run in, still capped by the managed policy and the provider's supported modes. */

@@ -294,6 +294,24 @@ describe("BotsSection", () => {
     });
   });
 
+  it("lets the user pick a mascot avatar when creating a bot", async () => {
+    setup();
+    await using _ = await render(<BotsSection />);
+    await userEvent.click(page.getByRole("button", { name: "New bot" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Fox");
+    const emberButton = page.getByRole("button", { name: "Ember" });
+    await userEvent.click(emberButton);
+    await expect.element(emberButton).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
+    expect(state.upsert).toHaveBeenCalledWith({
+      environmentId,
+      input: expect.objectContaining({
+        name: "Fox",
+        avatar: "ember",
+      }),
+    });
+  });
+
   it("toggles capability presets without losing custom allowed globs", async () => {
     setup();
     await using _ = await render(<BotsSection />);

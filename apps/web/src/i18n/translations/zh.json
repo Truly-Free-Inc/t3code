@@ -8813,6 +8813,8 @@
   "483de105dcdad951": "额外参数",
   "6b6fcfd8b45b11a9": "name=value，每行一个",
   "d5042c871aa6729a": "已启用",
+  "ecf1feeb2f223db6": "Mascot",
+  "0fceafea5d6cdb9a": "Choose the character that represents this bot.",
   "8257030da7a4ad4e": "模型",
   "41bec518fb0fc6b9": "Bots run on Claude models.",
   "b6c45742331e7b10": "Working folder",
@@ -8929,8 +8931,9 @@
   "e5a1820433016df7": "Open bot conversation",
   "e355cabfcbaaa94a": ["Open conversation with ", ["botName"], ", working"],
   "65226a726f9f8586": ["Open conversation with ", ["botName"]],
-  "4798f392b4b47c5b": [
-    "Could not message ",
+  "15c1775f81d93137": [
+    "Could not message",
+    " ",
     {
       "t": "BotAvatar",
       "i": 1
@@ -8944,8 +8947,9 @@
       }
     }
   ],
-  "542df7fd8bb6a7fa": [
-    "Messaged ",
+  "2453612d737cc8b1": [
+    "Messaged",
+    " ",
     {
       "t": "BotAvatar",
       "i": 1
@@ -9098,6 +9102,14 @@
   "63655c8495728f27": "Ready",
   "090b05beb36d772c": "Org team bots",
   "a962846abd7b0dbe": "Comms",
+  "48f0e5a7813341bb": "Cyber droid",
+  "37ed3d12f6cbd47b": "Flame kitsune",
+  "f987535c0ca53949": "Rune knight",
+  "88f1bd27ecda6760": "Star voyager",
+  "def23f221b64bede": "Arc raven",
+  "18c984eba4c16e7f": "Magma kaiju",
+  "991b939024c692c5": "Cryo wolf",
+  "93fa51b6e84ce6f5": "Ace corgi",
   "4ece402ab42212cd": [["seconds"], " 秒"],
   "8e4c1631604e90ae": [["minutes"], " 分 ", ["seconds"], " 秒"],
   "bd43ef78050fc7b2": [["hours"], " 小时 ", ["minutes"], " 分钟"],

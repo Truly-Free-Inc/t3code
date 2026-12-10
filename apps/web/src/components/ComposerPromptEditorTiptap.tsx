@@ -130,6 +130,8 @@ import { isRichTextFormattingShortcut } from "~/keybindings";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isThreadNavigationShortcut } from "~/keybindings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { botsEnvironment } from "~/state/bots";
+import { useEnvironmentQueryData } from "~/state/query";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { fileDisplayName } from "@t3tools/shared/path";
@@ -421,8 +423,15 @@ const ComposerModelExtension = Node.create({
 
 function ComposerBotNodeView({ node }: NodeViewProps) {
   const gt = useGT();
+  const actions = use(ComposerContextActionsContext);
   const botId = String(node.attrs.botId ?? "");
   const botName = String(node.attrs.botName ?? "");
+  const bots = useEnvironmentQueryData(
+    actions.environmentId !== null
+      ? botsEnvironment.list({ environmentId: actions.environmentId, input: {} })
+      : null,
+  )?.bots;
+  const botAvatar = bots?.find((bot) => bot.id === botId)?.avatar;
   return (
     <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
       <SharedTooltipTrigger
@@ -434,13 +443,15 @@ function ComposerBotNodeView({ node }: NodeViewProps) {
             aria-label={gt`Bot ${{ name: botName }}`}
             className={cn(
               "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-xs font-medium ring-1 ring-inset",
-              botAvatarToneClass(botId),
+              botAvatarToneClass(botId, botAvatar),
             )}
           >
             <BotAvatar
               seed={botId}
+              avatar={botAvatar}
               size="xs"
-              className="size-3.5 rounded-sm ring-0 bg-transparent [&_svg]:size-3"
+              animated={false}
+              className="size-4 rounded-sm bg-transparent p-0 ring-0"
             />
             <ContextChipLabel>{`@${botName}`}</ContextChipLabel>
           </span>

@@ -76,7 +76,12 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import { BotAvatar, botPreviewText, buildBotRouteParams } from "./botPresentation";
+import {
+  BotAvatar,
+  botPreviewText,
+  buildBotRouteParams,
+  type BotSpriteState,
+} from "./botPresentation";
 
 export function SidebarBotsHeader({
   searchQuery,
@@ -401,6 +406,14 @@ function SidebarBotRow({
                   ? gt({ context: "bot activity" })`Working…`
                   : botPreviewText(bot);
 
+  const avatarState: BotSpriteState = !bot.enabled
+    ? "off"
+    : working || runningRoutineTitle !== null
+      ? "working"
+      : unread || threadShell?.hasPendingApprovals || threadShell?.hasPendingUserInput
+        ? "ready"
+        : "idle";
+
   const status = !bot.enabled ? (
     <span>
       <T>Off</T>
@@ -470,7 +483,13 @@ function SidebarBotRow({
             style={{ "--sidebar-card-height": BOT_CARD_HEIGHT } as CSSProperties}
           >
             <div className="flex h-5 min-w-0 items-center gap-1.5">
-              <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
+              <BotAvatar
+                seed={bot.id}
+                avatar={bot.avatar}
+                enabled={bot.enabled}
+                state={avatarState}
+                size="xs"
+              />
               <span
                 className={cn(
                   "truncate text-xs",

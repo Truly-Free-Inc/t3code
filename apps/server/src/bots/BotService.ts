@@ -178,6 +178,7 @@ interface BotRow {
   readonly bot_id: string;
   readonly name: string;
   readonly kind: string;
+  readonly avatar: string | null;
   readonly owner: string;
   readonly instructions: string;
   readonly rules_rev: number;
@@ -311,6 +312,7 @@ const make = Effect.gen(function* () {
       id: row.bot_id,
       name: row.name,
       kind: row.kind,
+      ...(row.avatar === null ? {} : { avatar: row.avatar }),
       owner: row.owner,
       instructions: row.instructions,
       rulesRev: row.rules_rev,
@@ -512,10 +514,13 @@ const make = Effect.gen(function* () {
         (clientSecret !== undefined && clientSecret !== "") ||
         (yield* encodeJson(existing.toolPolicy).pipe(Effect.orDie)) !== toolPolicyJson);
     const rulesRev = existing === undefined ? 1 : existing.rulesRev + (rulesChanged ? 1 : 0);
+    // Left out keeps the stored mascot, so clients that predate avatars don't wipe it.
+    const avatar = input.avatar ?? existing?.avatar;
     const bot = yield* decodeBot({
       id,
       name: input.name,
       kind: input.kind,
+      ...(avatar === undefined ? {} : { avatar }),
       owner: existing?.owner ?? LOCAL_OWNER,
       instructions: input.instructions,
       rulesRev,
@@ -546,16 +551,17 @@ const make = Effect.gen(function* () {
     }
     if (rulesChanged || !bot.enabled) yield* gateways.forget(id);
     yield* sql`
-      INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
-        runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
-        created_at, updated_at, gateway_json)
-      VALUES (${bot.id}, ${bot.name}, ${bot.kind}, ${bot.owner}, ${bot.instructions},
+      INSERT INTO bot (bot_id, name, kind, avatar, owner, instructions, rules_rev,
+        model_selection_json, runtime_mode, project_id, workspace_strategy_json, tool_policy_json,
+        wake_json, enabled, created_at, updated_at, gateway_json)
+      VALUES (${bot.id}, ${bot.name}, ${bot.kind}, ${bot.avatar ?? null}, ${bot.owner},
+        ${bot.instructions},
         ${bot.rulesRev}, ${modelSelectionJson}, ${bot.runtimeMode},
         ${bot.projectId}, ${workspaceStrategyJson}, ${toolPolicyJson}, ${wakeJson},
         ${bot.enabled ? 1 : 0},
         ${bot.createdAt}, ${bot.updatedAt}, ${gatewayJson})
       ON CONFLICT (bot_id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
-        instructions = excluded.instructions, rules_rev = excluded.rules_rev,
+        avatar = excluded.avatar, instructions = excluded.instructions, rules_rev = excluded.rules_rev,
         model_selection_json = excluded.model_selection_json,
         runtime_mode = excluded.runtime_mode, project_id = excluded.project_id,
         workspace_strategy_json = excluded.workspace_strategy_json,

@@ -18,7 +18,8 @@ import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "../../state/query";
+import { botsEnvironment } from "../../state/bots";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
@@ -559,6 +560,58 @@ function parseCompactBotTriggerMessage(
   return null;
 }
 
+function BotMentionChip({
+  environmentId,
+  botId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: string;
+  readonly label: string;
+}) {
+  const bots = useEnvironmentQueryData(botsEnvironment.list({ environmentId, input: {} }))?.bots;
+  const avatar = bots?.find((bot) => bot.id === botId)?.avatar;
+  return (
+    <span
+      data-thread-find-ignore
+      data-bot-mention-chip="true"
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-xs font-medium ring-1 ring-inset",
+        botAvatarToneClass(botId, avatar),
+      )}
+    >
+      <BotAvatar
+        seed={botId}
+        avatar={avatar}
+        size="xs"
+        animated={false}
+        className="size-4 rounded-sm bg-transparent p-0 ring-0"
+      />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+function BotReplyAvatar({
+  environmentId,
+  botId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: string;
+}) {
+  const bots = useEnvironmentQueryData(botsEnvironment.list({ environmentId, input: {} }))?.bots;
+  const bot = bots?.find((entry) => entry.id === botId);
+  return (
+    <BotAvatar
+      seed={botId}
+      avatar={bot?.avatar}
+      enabled={bot?.enabled ?? true}
+      animated={false}
+      size="xs"
+    />
+  );
+}
+
 function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -823,17 +876,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       const botId = mention?.botId ?? reference.contextId;
       const label = mention ? `@${mention.botName}` : reference.label;
       return (
-        <span
-          data-thread-find-ignore
-          data-bot-mention-chip="true"
-          className={cn(
-            "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-xs font-medium ring-1 ring-inset",
-            botAvatarToneClass(botId),
-          )}
-        >
-          <BotIcon aria-hidden="true" className="size-3 shrink-0" />
-          <span>{label}</span>
-        </span>
+        <BotMentionChip environmentId={ctx.activeThreadEnvironmentId} botId={botId} label={label} />
       );
     }
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
@@ -1068,7 +1111,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <span>
             <T>Reply from</T>
           </span>
-          <BotAvatar seed={compactBotTrigger.botId} size="xs" />
+          <BotReplyAvatar
+            environmentId={ctx.activeThreadEnvironmentId}
+            botId={compactBotTrigger.botId}
+          />
           <span className="font-medium text-foreground/90">{compactBotTrigger.botName}</span>
         </>
       ) : (

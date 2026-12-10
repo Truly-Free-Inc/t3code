@@ -343,18 +343,20 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         world,
         Effect.gen(function* () {
           const bots = yield* BotService.BotService;
-          const { bot } = yield* bots.upsert(botInput());
+          const { bot } = yield* bots.upsert(botInput({ avatar: "ember" }));
           assert.strictEqual(bot.rulesRev, 1);
+          assert.strictEqual(bot.avatar, "ember");
           const edited = yield* bots.upsert(botInput({ id: bot.id, instructions: "Be kind." }));
           assert.strictEqual(edited.bot.rulesRev, 2);
+          assert.strictEqual(edited.bot.avatar, "ember");
           const renamed = yield* bots.upsert(
-            botInput({ id: bot.id, name: "Renamed", instructions: "Be kind." }),
+            botInput({ id: bot.id, name: "Renamed", avatar: "moss", instructions: "Be kind." }),
           );
           assert.strictEqual(renamed.bot.rulesRev, 2);
           const { bots: listed } = yield* bots.list();
           assert.deepStrictEqual(
-            listed.map((entry) => entry.name),
-            ["Renamed"],
+            listed.map((entry) => [entry.name, entry.avatar]),
+            [["Renamed", "moss"]],
           );
           const audit = yield* auditRows(bot.id);
           assert.isFalse(JSON.stringify(audit).includes("Be kind"));

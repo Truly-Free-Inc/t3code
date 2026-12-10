@@ -108,6 +108,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
             id: bot.id,
             name: bot.name,
             kind: bot.kind,
+            ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
             enabled: bot.enabled,
             instructionsPreview: previewInstructions(bot.instructions),
             ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
@@ -176,6 +177,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         .upsert({
           name: params.name,
           kind: params.kind ?? "personal",
+          ...(params.avatar === undefined ? {} : { avatar: params.avatar }),
           instructions: params.instructions,
           modelSelection,
           runtimeMode: params.runtimeMode ?? "full-access",
@@ -194,6 +196,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
           id: bot.id,
           name: bot.name,
           kind: bot.kind,
+          ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
           enabled: bot.enabled,
           ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
           ...(bot.browserProfileId === undefined ? {} : { browserProfileId: bot.browserProfileId }),

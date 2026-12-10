@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import {
@@ -27,7 +28,6 @@ import {
   GitForkIcon,
   GlobeIcon,
   MessagesSquareIcon,
-  PowerIcon,
   SlidersHorizontalIcon,
   SquarePenIcon,
   UsersIcon,
@@ -62,7 +62,7 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
-import type { BotDrawerSection } from "./botPresentation";
+import { BotAvatar, type BotDrawerSection, type BotSpriteState } from "./botPresentation";
 
 /**
  * Floating right-side widget matching T3 Code's native ThreadDetailsCard: houses a bot's live
@@ -180,6 +180,17 @@ export function BotDetailsCard({
       : null);
 
   const toolCount = bot.toolPolicy.mcpServers.length + (bot.gateway ? 1 : 0);
+  const botWorking =
+    (activeThreadShell !== null && isThreadWorking(activeThreadShell)) || runningSubagents > 0;
+  const botState: BotSpriteState = !bot.enabled
+    ? "off"
+    : botWorking
+      ? "working"
+      : activeThreadShell?.hasPendingApprovals ||
+          activeThreadShell?.hasPendingUserInput ||
+          subagentNeedsAttention
+        ? "ready"
+        : "idle";
 
   const handleToggleEnabled = async (checked: boolean) => {
     setToggleError(null);
@@ -200,6 +211,7 @@ export function BotDetailsCard({
       id: bot.id,
       name: bot.name,
       kind: bot.kind,
+      ...(bot.avatar !== undefined ? { avatar: bot.avatar } : {}),
       instructions: bot.instructions,
       modelSelection: bot.modelSelection,
       runtimeMode: bot.runtimeMode,
@@ -236,12 +248,13 @@ export function BotDetailsCard({
             >
               <div className="flex flex-col">
                 <div className={cn(THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS, "flex items-center")}>
-                  <PowerIcon
-                    aria-hidden
-                    className={cn(
-                      THREAD_DETAILS_PANEL_ICON_CLASS,
-                      bot.enabled ? "text-success" : "text-muted-foreground",
-                    )}
+                  <BotAvatar
+                    seed={bot.id}
+                    avatar={bot.avatar}
+                    enabled={bot.enabled}
+                    state={botState}
+                    size="xs"
+                    className="-ml-0.5"
                   />
                   <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
                     {bot.enabled ? <T>Active</T> : <T>Off</T>}

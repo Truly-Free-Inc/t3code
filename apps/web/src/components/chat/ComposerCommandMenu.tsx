@@ -5,6 +5,7 @@ import {
   type ProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
 import {
+  type BotAvatarId,
   type BotId,
   type BotKind,
   type EnvironmentId,
@@ -102,6 +103,7 @@ export type ComposerCommandItem =
       botId: BotId;
       botName: string;
       botKind: BotKind;
+      botAvatar?: BotAvatarId | undefined;
       label: string;
       description: string;
     }
@@ -343,7 +345,15 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         props.onSelect(props.item);
       }}
     >
-      {props.item.type === "bot" ? <BotAvatar seed={props.item.botId} size="xs" /> : null}
+      {props.item.type === "bot" ? (
+        <BotAvatar
+          seed={props.item.botId}
+          avatar={props.item.botAvatar}
+          state={props.isActive ? "ready" : "idle"}
+          animated={props.isActive}
+          size="xs"
+        />
+      ) : null}
       {props.item.type === "path" ? (
         <PierreEntryIcon
           pathValue={props.item.path}
