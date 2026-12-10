@@ -2667,6 +2667,71 @@ describe("linked timeline resources", () => {
     },
   );
 
+  it("shows bot message calls as compact rows naming the target bot and its thread", () => {
+    const botMessage = (
+      id: string,
+      status: "running" | "completed" | "failed",
+      output?: unknown,
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: "2026-09-08T10:00:02Z",
+      entry: {
+        id,
+        runId,
+        createdAt: "2026-09-08T10:00:02Z",
+        label: "Message bot",
+        tone: status === "failed" ? "error" : "tool",
+        itemType: "dynamic_tool",
+        toolLifecycleStatus:
+          status === "running" ? "inProgress" : status === "failed" ? "failed" : "completed",
+        projectedItem: {
+          item: {
+            id,
+            runId,
+            type: "dynamic_tool",
+            status,
+            toolName: "mcp__t3-code__t3_bot_message",
+            input: { botId: "bot-beta", text: "Can you review the launch notes?" },
+            ...(output === undefined ? {} : { output }),
+          },
+        } as OrchestrationV2ProjectedTurnItem,
+      },
+    });
+    const result = {
+      botId: "bot-beta",
+      botName: "TestBot",
+      threadId: "thread:bot:beta",
+      conversationKey: "bot-chat:bot-alpha",
+    };
+    const rows = deriveMessagesTimelineRows({
+      ...common,
+      isWorking: true,
+      runningRunId: runId,
+      timelineEntries: [
+        botMessage("sent", "completed", {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        }),
+        botMessage("failed", "failed", { isError: true, content: "Bot was not found." }),
+        botMessage("running", "running"),
+      ],
+      expandedRunIds: new Set([runId]),
+    });
+    expect(rows.filter((row) => row.kind === "bot-message")).toMatchObject([
+      {
+        id: "sent",
+        status: "completed",
+        botId: "bot-beta",
+        botName: "TestBot",
+        threadId: "thread:bot:beta",
+        text: "Can you review the launch notes?",
+      },
+      { id: "failed", status: "failed", botId: "bot-beta", botName: null, threadId: null },
+      { id: "running", status: "running", botId: "bot-beta", botName: null, threadId: null },
+    ]);
+    expect(rows.some((row) => row.kind === "work" || row.kind === "work-live")).toBe(false);
+  });
+
   it("keeps created-chat summaries after the final answer and folds only their timeline rows", () => {
     const timelineEntries = [
       {

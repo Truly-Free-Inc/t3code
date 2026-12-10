@@ -93,6 +93,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
+  BOT_MESSAGE_OWNER_TOOL,
   BOT_SKILL_PROPOSE_TOOL,
   botBuiltInTools,
   botSkillInvocationAllowed,
@@ -3115,6 +3116,7 @@ export function claudeMcpQueryOverrides(input: {
       ? [
           ...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS.filter((tool) => botToolAllowed(bot, tool)),
           BOT_SKILL_PROPOSE_TOOL,
+          ...(botToolAllowed(bot, BOT_MESSAGE_OWNER_TOOL) ? [BOT_MESSAGE_OWNER_TOOL] : []),
         ]
       : input.readOnlySandbox
         ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
@@ -4145,7 +4147,8 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   availability: ClaudeBypassAvailability = CLAUDE_BYPASS_FULLY_AVAILABLE,
 ): ClaudeRuntimeQueryPolicy {
-  // A bot asks before every write whatever mode reached here, and sees only its built-in tools.
+  // Bots keep `default` + `canUseTool` so the tool/skill/gateway fence runs on every call;
+  // `claudeBotToolAutoAllowed` approves allowed calls without asking in `full-access` / `auto-accept-edits`.
   if (runtimePolicy.bot !== undefined) {
     return {
       permissionMode: "default",
@@ -4419,6 +4422,17 @@ export function claudeAutoModeUnavailableNotice(
 }
 
 const CLAUDE_FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+/** Whether a bot's already-fenced tool call runs without prompting under its runtime mode. */
+export function claudeBotToolAutoAllowed(
+  runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+  toolName: string,
+): boolean {
+  if (toolName === "AskUserQuestion" || toolName === "ExitPlanMode") return false;
+  if (runtimeMode === "full-access") return true;
+  if (runtimeMode === "auto-accept-edits") return CLAUDE_FILE_WRITE_TOOLS.has(toolName);
+  return false;
+}
 
 /** A bot's file write that lands inside its own brain folder runs without asking; others still ask. */
 export const claudeBotBrainWriteAllowed = Effect.fnUntraced(function* (
@@ -14313,13 +14327,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
           }
 
-          // A bot keeps its own brain files up to date, unattended runs included, without asking.
+          // Honor the bot's runtimeMode (and always allow brain writes) after the fence checks above.
           if (
             botPolicy !== undefined &&
-            (yield* claudeBotBrainWriteAllowed(botPolicy.brainPath, toolName, toolInput).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            ))
+            (claudeBotToolAutoAllowed(context.input.runtimePolicy.runtimeMode, toolName) ||
+              (yield* claudeBotBrainWriteAllowed(botPolicy.brainPath, toolName, toolInput).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              )))
           ) {
             return {
               behavior: "allow",
@@ -15899,6 +15914,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               if (
                 !isClaudeProviderContinuationTurn(turnInput) &&
+                turnInput.runtimePolicy.bot === undefined &&
                 permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) ===
                   "bypassPermissions" &&
                 context.queryPolicy.permissionMode !== "bypassPermissions" &&

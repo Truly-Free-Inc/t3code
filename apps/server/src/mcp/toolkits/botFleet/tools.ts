@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as BotService from "../../../bots/BotService.ts";
@@ -18,6 +19,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 export const BOT_LIST_TOOL = "t3_bot_list";
 export const BOT_CREATE_TOOL = "t3_bot_create";
 export const BOT_MESSAGE_TOOL = "t3_bot_message";
+export const BOT_MESSAGE_OWNER_TOOL = "t3_bot_message_owner";
 
 const BotFleetRuntimeMode = Schema.Literals(["auto", "approval-required", "full-access"]);
 
@@ -104,7 +106,7 @@ const BotCreateTool = Tool.make(BOT_CREATE_TOOL, {
 
 const BotMessageTool = Tool.make(BOT_MESSAGE_TOOL, {
   description:
-    "Send a message to another bot by `botId` (from `t3_bot_list`), waking it in a dedicated conversation thread. Bot-to-bot chains are capped at 3 hops and a bot cannot message itself.",
+    "Message another bot by `botId` (from `t3_bot_list`), waking it in its conversation thread with you. Its reply arrives in your thread as a new message when it finishes, so end your turn rather than wait or poll. The UI links the conversation; don't paste its thread id into replies. Chains cap at 3 hops; a bot cannot message itself.",
   parameters: Schema.Struct({
     botId: BotId,
     text: TrimmedNonEmptyString,
@@ -115,6 +117,7 @@ const BotMessageTool = Tool.make(BOT_MESSAGE_TOOL, {
     botName: TrimmedNonEmptyString,
     threadId: ThreadId,
     conversationKey: TrimmedNonEmptyString,
+    replyDelivery: TrimmedNonEmptyString,
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -130,4 +133,34 @@ const BotMessageTool = Tool.make(BOT_MESSAGE_TOOL, {
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
 
-export const BotFleetToolkit = Toolkit.make(BotListTool, BotCreateTool, BotMessageTool);
+const BotMessageOwnerTool = Tool.make(BOT_MESSAGE_OWNER_TOOL, {
+  description:
+    "From a bot thread outside your main chat with your owner (a bot-to-bot message, routine, or proactive check), post a message or request into that main chat. It wakes you there with your full history and tools, and your owner sees it. Don't call it from the main chat itself; reply there directly.",
+  parameters: Schema.Struct({
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(10_000)),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    delivered: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BotService.BotService,
+    BotThreads.BotThreads,
+    SecureRandom.SecureRandom,
+  ],
+})
+  .annotate(Tool.Title, "Message owner")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
+
+export const BotFleetToolkit = Toolkit.make(
+  BotListTool,
+  BotCreateTool,
+  BotMessageTool,
+  BotMessageOwnerTool,
+);

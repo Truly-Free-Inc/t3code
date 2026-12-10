@@ -49,6 +49,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
@@ -72,6 +73,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  isListedThreadLineage,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
@@ -241,6 +243,7 @@ import {
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
+  resolveThreadLastVisitedAt,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
@@ -483,6 +486,54 @@ interface SidebarThreadPartitionInput {
 
 function scrollSidebarToTop(content: HTMLElement | null) {
   content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
+}
+
+const EMPTY_BOT_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
+
+function BotsSwitcherStatusDot({
+  botThreads,
+  activeThreadKey,
+}: {
+  readonly botThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly activeThreadKey: string | null;
+}) {
+  const gt = useGT();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  let hasAttention = false;
+  let hasUnread = false;
+
+  for (const shell of botThreads) {
+    if (
+      shell.hasPendingApprovals ||
+      shell.hasPendingUserInput ||
+      shell.pendingSubagentRequest === "approval" ||
+      shell.pendingSubagentRequest === "user_input"
+    ) {
+      hasAttention = true;
+      break;
+    }
+    if (!hasUnread) {
+      const key = threadShellKey(shell);
+      if (key !== activeThreadKey) {
+        const lastVisitedAt = resolveThreadLastVisitedAt(
+          shell.lastVisitedAt,
+          localLastVisitedAtById[key],
+        );
+        if (hasUnseenCompletion({ ...shell, lastVisitedAt })) {
+          hasUnread = true;
+        }
+      }
+    }
+  }
+
+  if (!hasAttention && !hasUnread) return null;
+
+  return (
+    <span
+      aria-label={hasAttention ? gt`Bots need attention` : gt`Bots have unread updates`}
+      className={cn("size-2 shrink-0 rounded-full", hasAttention ? "bg-warning" : "bg-info")}
+    />
+  );
 }
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
@@ -1284,9 +1335,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = useQuietThreadShells(isSearchingThreads).filter(
-    (thread) => !isBotThreadId(thread.id),
-  );
+  const allQuietThreads = useQuietThreadShells(isSearchingThreads);
+  const threads = allQuietThreads.filter((thread) => !isBotThreadId(thread.id));
+  const botsEnabledEnvironmentIdSet = hasBotsEnabled ? new Set(botsEnabledEnvironmentIds) : null;
+  const botThreads =
+    botsEnabledEnvironmentIdSet === null
+      ? EMPTY_BOT_THREADS
+      : allQuietThreads.filter(
+          (thread) =>
+            botsEnabledEnvironmentIdSet.has(thread.environmentId) &&
+            isBotThreadId(thread.id) &&
+            thread.deletedAt === null &&
+            thread.archivedAt === null &&
+            isListedThreadLineage(thread.lineage),
+        );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3928,6 +3990,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <Toggle value="bots">
                   <BotIcon className="size-3.5" />
                   <T>Bots</T>
+                  <BotsSwitcherStatusDot botThreads={botThreads} activeThreadKey={routeThreadKey} />
                 </Toggle>
               </ToggleGroup>
             ) : null}

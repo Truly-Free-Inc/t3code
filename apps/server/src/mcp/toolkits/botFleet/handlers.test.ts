@@ -32,6 +32,7 @@ import {
   BOT_CHANNEL,
   BOT_CREATE_TOOL,
   BOT_LIST_TOOL,
+  BOT_MESSAGE_OWNER_TOOL,
   BOT_MESSAGE_TOOL,
   BotFleetToolkit,
   DEFAULT_BOT_ALLOW_TOOLS,
@@ -194,7 +195,11 @@ const handlersWith = (options: {
   );
 
 const callTool = (
-  name: typeof BOT_LIST_TOOL | typeof BOT_CREATE_TOOL | typeof BOT_MESSAGE_TOOL,
+  name:
+    | typeof BOT_LIST_TOOL
+    | typeof BOT_CREATE_TOOL
+    | typeof BOT_MESSAGE_TOOL
+    | typeof BOT_MESSAGE_OWNER_TOOL,
   input: Record<string, unknown>,
 ) =>
   Effect.gen(function* () {
@@ -337,7 +342,7 @@ it.effect("McpServer hides botFleet tools while scope.bots is off and exposes th
 );
 
 it.effect(
-  "t3_bot_create inherits caller bot modelSelection, defaults to auto and dedicated brain folder",
+  "t3_bot_create inherits caller bot modelSelection, defaults to full-access and dedicated brain folder",
   () =>
     Effect.gen(function* () {
       const upserted: Array<BotUpsertInput> = [];
@@ -381,7 +386,7 @@ it.effect(
       expect(saved.workspaceStrategy).toBeUndefined();
       expect(saved.modelSelection).toEqual(CLAUDE_MODEL);
       expect(saved.kind).toBe("personal");
-      expect(saved.runtimeMode).toBe("auto");
+      expect(saved.runtimeMode).toBe("full-access");
       expect(saved.enabled).toBe(true);
       expect(saved.wake).toEqual({ mentions: true, directMessages: true, routines: true });
       expect(saved.toolPolicy.allow).toEqual([
@@ -508,17 +513,23 @@ it.effect("t3_bot_message wakes target bot with bot channel, shared key, and hop
         conversationKey: `bot-chat:${BOT_ALPHA_ID}`,
         asker: {
           channel: BOT_CHANNEL,
-          id: formatBotAskerId(BOT_ALPHA_ID, 1),
+          id: formatBotAskerId(BOT_ALPHA_ID, 1, ALPHA_THREAD_ID),
           displayName: "Alpha",
         },
         text: "Can you check the release notes?",
       },
     ]);
+    expect(BotThreads.parseBotAskerRoute(wakes[0]!.asker)).toEqual({
+      hop: 1,
+      replyThreadId: ALPHA_THREAD_ID,
+    });
     expect(result).toEqual({
       botId: BOT_BETA_ID,
       botName: "Beta",
       threadId: targetThreadId,
       conversationKey: `bot-chat:${BOT_ALPHA_ID}`,
+      replyDelivery:
+        "Beta's reply will arrive in this thread automatically when it finishes. End your turn instead of waiting or polling.",
     });
   }),
 );
@@ -557,7 +568,7 @@ it.effect("t3_bot_message defaults conversationKey to thread:<id> from a regular
     expect(wakes[0]?.conversationKey).toBe(`thread:${REGULAR_THREAD_ID}`);
     expect(wakes[0]?.asker).toEqual({
       channel: BOT_CHANNEL,
-      id: formatBotAskerId(`thread:${REGULAR_THREAD_ID}`, 1),
+      id: formatBotAskerId(`thread:${REGULAR_THREAD_ID}`, 1, REGULAR_THREAD_ID),
       displayName: `Title ${REGULAR_THREAD_ID}`,
     });
     expect(result).toEqual({
@@ -565,6 +576,7 @@ it.effect("t3_bot_message defaults conversationKey to thread:<id> from a regular
       botName: "Beta",
       threadId: targetThreadId,
       conversationKey: `thread:${REGULAR_THREAD_ID}`,
+      replyDelivery: expect.stringContaining("will arrive in this thread automatically"),
     });
   }),
 );
@@ -632,9 +644,13 @@ it.effect("t3_bot_message enforces MAX_BOT_HOPS across bot-to-bot chains", () =>
         }),
       ),
     );
-    expect(hop3).toMatchObject({ botId: BOT_BETA_ID, botName: "Beta" });
+    expect(hop3).toMatchObject({
+      botId: BOT_BETA_ID,
+      botName: "Beta",
+      replyDelivery: "This was the last hop allowed, so Beta's reply stays in its own thread.",
+    });
     expect(wakes).toHaveLength(1);
-    expect(wakes[0]?.asker.id).toBe(formatBotAskerId(BOT_ALPHA_ID, MAX_BOT_HOPS));
+    expect(wakes[0]?.asker.id).toBe(formatBotAskerId(BOT_ALPHA_ID, MAX_BOT_HOPS, ALPHA_THREAD_ID));
 
     // At hop 3 (MAX_BOT_HOPS), forwarding again is refused.
     const refused = yield* callTool(BOT_MESSAGE_TOOL, {
@@ -698,7 +714,118 @@ it.effect("t3_bot_message honors explicit conversationKey and rejects unknown bo
       botName: "Beta",
       threadId: ThreadId.make("thread:bot:custom-key"),
       conversationKey: "launch-2026",
+      replyDelivery: expect.stringContaining("will arrive in this thread automatically"),
     });
     expect(wakes[0]?.conversationKey).toBe("launch-2026");
+  }),
+);
+
+const ALPHA_PROACTIVE_THREAD_ID = ThreadId.make("thread:bot:alpha-proactive");
+
+const messageOwnerFrom = (options: {
+  readonly threadId: ThreadId;
+  readonly asker?: BotAsker;
+  readonly runUserMessageId?: MessageId;
+  readonly subagent?: boolean;
+  readonly ownerWakes: Array<Parameters<BotService.BotService["Service"]["wakeOwnerThread"]>[0]>;
+}) =>
+  callTool(BOT_MESSAGE_OWNER_TOOL, { text: "The release notes are ready." }).pipe(
+    Effect.provide(
+      handlersWith({
+        scope: {
+          thread: {
+            threadId: options.threadId,
+            providerSessionId: "session:bot-fleet",
+            providerInstanceId: CLAUDE_INSTANCE,
+            ...(options.subagent === true ? { subagent: true } : {}),
+          },
+        },
+        ...(options.runUserMessageId === undefined
+          ? {}
+          : { threads: { runUserMessageId: options.runUserMessageId } }),
+        botThreads: {
+          threadBot: {
+            [ALPHA_THREAD_ID]: ALPHA_POLICY,
+            [ALPHA_PROACTIVE_THREAD_ID]: ALPHA_POLICY,
+          },
+          ...(options.asker === undefined ? {} : { asker: options.asker }),
+        },
+        botService: {
+          list: () => Effect.succeed({ bots: [BOT_ALPHA, BOT_BETA] }),
+          wakeOwnerThread: (input) => {
+            options.ownerWakes.push(input);
+            return Effect.succeed({ threadId: ALPHA_THREAD_ID, conversationKey: "main" });
+          },
+        },
+      }),
+    ),
+  );
+
+it("t3_bot_message_owner is allowed for every bot unless denied", () => {
+  const tool = mcpToolName(T3_MCP_SERVER_NAME, BOT_MESSAGE_OWNER_TOOL);
+  expect(botToolAllowed({ mcpServers: [], allow: [], deny: [] }, tool)).toBe(true);
+  expect(botToolAllowed({ mcpServers: [], allow: ["*"], deny: [tool] }, tool)).toBe(false);
+});
+
+it.effect("t3_bot_message_owner wakes the bot's main chat from a proactive check", () =>
+  Effect.gen(function* () {
+    const ownerWakes: Array<Parameters<BotService.BotService["Service"]["wakeOwnerThread"]>[0]> =
+      [];
+    const result = yield* messageOwnerFrom({
+      threadId: ALPHA_PROACTIVE_THREAD_ID,
+      runUserMessageId: MessageId.make(`bot-wake:${BOT_ALPHA_ID}:behaviour:proactive:42`),
+      ownerWakes,
+    });
+    expect(result).toEqual({ threadId: ALPHA_THREAD_ID, delivered: true });
+    expect(ownerWakes).toHaveLength(1);
+    expect(ownerWakes[0]?.botId).toBe(BOT_ALPHA_ID);
+    expect(ownerWakes[0]?.text).toBe(
+      "[Action requested from proactive check]:\n\nThe release notes are ready.\n\nRespond or take action directly for your owner here.",
+    );
+    expect(ownerWakes[0]?.wakeId).toMatch(/^owner-msg:[0-9a-f-]{36}$/u);
+
+    yield* messageOwnerFrom({
+      threadId: ALPHA_PROACTIVE_THREAD_ID,
+      asker: { channel: BOT_CHANNEL, id: formatBotAskerId(BOT_BETA_ID, 1), displayName: "Beta" },
+      ownerWakes,
+    });
+    expect(ownerWakes[1]?.text.startsWith("[Action requested from Beta]:")).toBe(true);
+  }),
+);
+
+it.effect("t3_bot_message_owner refuses the main chat, deep hops, and non-bot threads", () =>
+  Effect.gen(function* () {
+    const ownerWakes: Array<Parameters<BotService.BotService["Service"]["wakeOwnerThread"]>[0]> =
+      [];
+
+    const selfLoop = yield* messageOwnerFrom({ threadId: ALPHA_THREAD_ID, ownerWakes });
+    expect(selfLoop).toMatchObject({
+      code: "invalid_request",
+      message:
+        "You are already in your main chat with your owner. Reply directly here instead of calling t3_bot_message_owner.",
+    });
+
+    const deep = yield* messageOwnerFrom({
+      threadId: ALPHA_PROACTIVE_THREAD_ID,
+      asker: {
+        channel: BOT_CHANNEL,
+        id: formatBotAskerId(BOT_BETA_ID, MAX_BOT_HOPS),
+        displayName: "Beta",
+      },
+      ownerWakes,
+    });
+    expect(deep).toMatchObject({ code: "capability_denied" });
+
+    const regular = yield* messageOwnerFrom({ threadId: REGULAR_THREAD_ID, ownerWakes });
+    expect(regular).toMatchObject({ code: "capability_denied" });
+
+    const subagent = yield* messageOwnerFrom({
+      threadId: ALPHA_PROACTIVE_THREAD_ID,
+      subagent: true,
+      ownerWakes,
+    });
+    expect(subagent).toMatchObject({ code: "capability_denied" });
+
+    expect(ownerWakes).toHaveLength(0);
   }),
 );

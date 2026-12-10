@@ -93,6 +93,7 @@ vi.mock("../../state/bots", () => ({
     discardSkill: { run: state.discardSkill, permissionAtom: () => allowed },
     removeSkill: { run: vi.fn(), permissionAtom: () => allowed },
     setBehaviours: { run: state.setBehaviours, permissionAtom: () => allowed },
+    runProactiveNow: { run: vi.fn(), permissionAtom: () => allowed },
   },
 }));
 vi.mock("../../state/query", () => ({
@@ -253,7 +254,7 @@ describe("BotsSection", () => {
         kind: "personal",
         instructions: "Write things down.",
         modelSelection: { instanceId, model: "claude-sonnet-5" },
-        runtimeMode: "auto",
+        runtimeMode: "full-access",
         toolPolicy: {
           mcpServers: ["trusphere", "github"],
           allow: ["Read", "mcp__trusphere__*"],
@@ -279,7 +280,7 @@ describe("BotsSection", () => {
         kind: "personal",
         instructions: "",
         modelSelection: { instanceId, model: "claude-sonnet-5" },
-        runtimeMode: "auto",
+        runtimeMode: "full-access",
         projectId,
         workspaceStrategy: { type: "root" },
         toolPolicy: {

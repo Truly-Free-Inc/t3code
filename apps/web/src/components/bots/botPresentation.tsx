@@ -25,7 +25,7 @@ function hashBotKey(key: string): number {
   return hash >>> 0;
 }
 
-function botAvatarToneClass(key: string): string {
+export function botAvatarToneClass(key: string): string {
   return BOT_AVATAR_TONES[hashBotKey(key) % BOT_AVATAR_TONES.length]!;
 }
 

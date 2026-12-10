@@ -540,6 +540,8 @@ import {
 } from "./routineImport.ts";
 import {
   BotBehavioursSetInput,
+  BotRunProactiveInput,
+  BotRunProactiveResult,
   BotSkillDecideInput,
   BotSkillGetInput,
   BotSkillGetResult,
@@ -774,6 +776,7 @@ export const WS_METHODS = {
   botSkillsDiscard: "botSkills.discard",
   botSkillsRemove: "botSkills.remove",
   botBehavioursSet: "botSkills.setBehaviours",
+  botsRunProactiveNow: "bots.runProactiveNow",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2930,6 +2933,12 @@ const WsBotBehavioursSetRpc = Rpc.make(WS_METHODS.botBehavioursSet, {
   error: botSkillsError,
 });
 
+const WsBotsRunProactiveNowRpc = Rpc.make(WS_METHODS.botsRunProactiveNow, {
+  payload: BotRunProactiveInput,
+  success: BotRunProactiveResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3159,6 +3168,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotSkillsDiscardRpc,
   WsBotSkillsRemoveRpc,
   WsBotBehavioursSetRpc,
+  WsBotsRunProactiveNowRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,

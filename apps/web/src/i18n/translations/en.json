@@ -1,4 +1,6 @@
 {
+  "b8121b7a84d31032": "Team bot",
+  "8446f1c8af494108": "Personal bot",
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
@@ -6767,6 +6769,8 @@
   "2f385da7651ca4b1": ["Permissions: ", ["label"]],
   "f0d4573b2e03e2a7": "Permissions",
   "6443f220f6574402": ["Preview ", ["path"]],
+  "abdd1ad855914fe4": ["Bot ", ["name"]],
+  "37303f3851f78a17": ["Bot · ", ["name"]],
   "32fc3d65c651252d": "Confirm action",
   "ba27d9c3929e12cb": "This action requires your confirmation.",
   "e74139c17fab1fa1": "Confirm",
@@ -7815,6 +7819,8 @@
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "ea56b378edc75132": "Bots need attention",
+  "06c20778d6844111": "Bots have unread updates",
   "b80b9f86f2172c46": "All projects",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
@@ -9575,6 +9581,41 @@
   "e7588632064e0364": "Copied",
   "6d2335b812e03dc1": "Copy CLI command",
   "2355f2efe1721d33": "Delete bot",
+  "21b98f01e2abbed5": "a bot",
+  "b00b65389d50d910": "The message was not delivered",
+  "e5a1820433016df7": "Open bot conversation",
+  "e355cabfcbaaa94a": ["Open conversation with ", ["botName"], ", working"],
+  "65226a726f9f8586": ["Open conversation with ", ["botName"]],
+  "4798f392b4b47c5b": [
+    "Could not message ",
+    {
+      "t": "BotAvatar",
+      "i": 1
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    }
+  ],
+  "542df7fd8bb6a7fa": [
+    "Messaged ",
+    {
+      "t": "BotAvatar",
+      "i": 1
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    }
+  ],
   "24b2ae212a759825": "Interval must be at least 1 minute.",
   "5f96fdd99c8cf3f9": "Enter time as HH:MM (24-hour).",
   "b50f971f593355a5": "Choose a valid date and time.",
@@ -9698,8 +9739,10 @@
   "bd16bf4f5b345f81": "Approval",
   "f22c93255f381476": "Input",
   "e6c953ad5a740c75": "Working",
-  "33db9717f03232b4": "Unread",
   "e6677c88b6b19a4b": "Team bot",
+  "39f8d92da7e0a0ef": ["Hide subagents for ", ["name"]],
+  "e9f44acc62730297": ["Show subagents for ", ["name"]],
+  "2037ef971c4b7232": "Hide subagents",
   "558811959ad2db3f": ["Delegated tasks for ", ["name"]],
   "079a92222918f973": "Waiting for approval",
   "487e8dcf1478e355": "Waiting for input",
@@ -9709,6 +9752,7 @@
   "a3c714fee8517b28": "Org team bots",
   "fead2da31d774527": "No bots yet",
   "9188f0608a8ebb58": "No matching bots",
+  "63655c8495728f27": "Ready",
   "090b05beb36d772c": "Org team bots",
   "a962846abd7b0dbe": "Comms",
   "4ece402ab42212cd": [["seconds"], "s"],
@@ -10722,6 +10766,7 @@
   "a35ead4a249eb413": "Could not delete the side chat",
   "82da957e7e4f0b27": "Could not stop workflow",
   "4366cec76d6e7174": "Could not stop subagent",
+  "1c0576636ebfd6f4": [["sender"], " ⇄ ", ["target"]],
   "1c6364f171ad0ff0": "Adds this side chat to the main thread's next message.",
   "45c215da3febd92d": "Delete side chat",
   "62f78eb2a68beddf": "Close side chat",
@@ -11304,6 +11349,16 @@
   "5b30ae788fdc4fd0": "Sending…",
   "835b802a3c6cb7ef": [
     "Download ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66f4c9ec54d73e82": "Proactive check",
+  "9eeb1c43ef6d97c1": "Bot onboarding",
+  "76706430154993fb": "Reply from",
+  "c07446ba3a19fb30": [
+    "Requested by ",
     {
       "i": 1,
       "v": "v"
@@ -16447,11 +16502,22 @@
   "3943d8479dc44551": "Poll host power state when no foreground client is active.",
   "d13f97c11d2f322b": "Reset all",
   "cc310b2ec0179edf": "Configure background activity",
+  "51793704e1252cce": "Every 15 minutes",
+  "8ef52dfb6285131a": "Every 30 minutes",
+  "ea11cc4b2e5853c4": "Every hour",
+  "d42125309694d44f": "Every 4 hours",
+  "4c761a11342ce119": "Every 12 hours",
+  "1aba15d288267a0f": "Daily",
+  "b3f11f03195b5d6b": "Weekly",
   "98c013580b5c1668": ["Runs v", ["version"]],
   "824ce6d82e91b64a": ["v", ["version"]],
   "a620f4e72fb07ac0": "proposed by the bot",
   "257b98ef9ec4960a": "written by you",
+  "7e4714b099f245b6": "Proactive check started",
+  "77de8ae222012671": "If anything needs your attention, this bot will post to its main chat.",
+  "40373ae98a848e74": ["Every ", ["minutes"], " min"],
   "31c90e9990bf138b": "Built-in behaviours",
+  "04707108cc32d263": "Proactive cadence",
   "2be631b39a328cc0": "What to do each time",
   "61f1c5e60bf68b45": "Look over open tickets and post anything that needs attention.",
   "48c9f7a8987e8cc2": "Loading skills…",
@@ -16470,17 +16536,31 @@
   "770091050c4d0f29": "Instructions (Markdown)",
   "f542b03573fb0a55": "Save skill",
   "b7a9c0f19b3cabc3": "Built-in behaviours",
+  "5977e1c3bd433444": "Run check now",
   "204da46f1a86acaf": "Proactive work",
-  "8f1a3dd56f4ff902": "Every (hours)",
-  "5f305be635c6ac94": [
-    "Runs in the bot's own thread. ",
+  "40fc073912ab957b": "Cadence",
+  "e22bebed4b342d94": [
+    "Runs quietly in the background. Calls ",
     {
+      "t": "code",
       "i": 1,
+      "c": "t3_bot_message_owner"
+    },
+    " when something is ready for you, or stays silent with ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "NO_ACTION"
+    },
+    ".",
+    " ",
+    {
+      "i": 3,
       "v": "v"
     },
     " and ",
     {
-      "i": 2,
+      "i": 4,
       "v": "v"
     },
     " are filled in each time."
@@ -21823,7 +21903,6 @@
   "982a5d73c4d3653c": "On GitHub event",
   "ee6389e801d2cf3e": "On email",
   "2b216db27a077978": ["Once, ", ["time"]],
-  "40373ae98a848e74": ["Every ", ["minutes"], " min"],
   "e072db7a156409f6": ["Every ", ["seconds"], " sec"],
   "6b3d4217064fa954": ["Daily at ", ["time"]],
   "362df710a2391084": ["Daily at ", ["time"], " ", ["zone"]],

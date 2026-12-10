@@ -3,6 +3,7 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  formatComposerBotMention,
   selectionTouchesMentionBoundary,
   splitPromptIntoComposerSegments,
 } from "./composer-editor-mentions";
@@ -93,6 +94,21 @@ describe("splitPromptIntoComposerSegments", () => {
       { type: "text", text: "Use " },
       { type: "skill", name: "review-follow-up", source: "$review-follow-up" },
       { type: "text", text: " please" },
+    ]);
+  });
+
+  it("formats and splits inline bot mention tokens into bot segments", () => {
+    const token = formatComposerBotMention("bot:0f9c2d1e", "TestBot (QA)");
+    expect(token).toBe("[@TestBot (QA) (botId: bot:0f9c2d1e)]");
+    expect(splitPromptIntoComposerSegments(`Ask ${token} to verify`)).toEqual([
+      { type: "text", text: "Ask " },
+      {
+        type: "bot",
+        botId: "bot:0f9c2d1e",
+        botName: "TestBot (QA)",
+        source: token,
+      },
+      { type: "text", text: " to verify" },
     ]);
   });
 });

@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   botBuiltInTools,
   botMcpServerAllowed,
+  BOT_MESSAGE_OWNER_TOOL,
   BOT_SKILL_PROPOSE_TOOL,
   botSkillInvocationAllowed,
   botToolAllowed,
@@ -59,6 +60,13 @@ describe("botToolAllowed", () => {
     const dotted = { mcpServers: [], allow: ["a.b"], deny: [] };
     assert.isTrue(botToolAllowed(dotted, "a.b"));
     assert.isFalse(botToolAllowed(dotted, "axb"));
+  });
+
+  it("lets every bot message its owner unless a deny glob matches", () => {
+    assert.isTrue(botToolAllowed(policy, BOT_MESSAGE_OWNER_TOOL));
+    assert.isFalse(
+      botToolAllowed({ ...policy, deny: ["mcp__t3-code__*"] }, BOT_MESSAGE_OWNER_TOOL),
+    );
   });
 });
 

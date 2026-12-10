@@ -1531,7 +1531,7 @@ const make = Effect.gen(function* () {
         `${input.targetInstanceId} cannot enforce this bot's tool policy, so only the bot's owner can delegate to it. Pick a Claude model instead.`,
       );
     }
-    return { botId: bot.botId, asker, native };
+    return { botId: bot.botId, asker, native, runtimeMode: bot.runtimeMode };
   });
 
   const recordBotFence = Effect.fn("OrchestratorMcpService.recordBotFence")(function* (input: {
@@ -3248,10 +3248,9 @@ const make = Effect.gen(function* () {
         userMessageId: parentRun.userMessageId,
         targetInstanceId: target.modelSelection.instanceId,
       });
-      // A bot runs approval-required whatever its thread says, so its helper can run no broader;
-      // a helper on a provider that cannot enforce the bot's tool policy relies on this alone.
+      // A bot's helper inherits the bot's own runtimeMode rather than the parent thread's stored mode.
       const runtimeMode = yield* resolveRuntimeMode(
-        bot === undefined ? parent.thread.runtimeMode : "approval-required",
+        bot === undefined ? parent.thread.runtimeMode : bot.runtimeMode,
         input.runtimeMode,
         target,
       );

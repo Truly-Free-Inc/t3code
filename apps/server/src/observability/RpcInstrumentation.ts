@@ -147,6 +147,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botSkillsDiscard]: "bots",
   [WS_METHODS.botSkillsRemove]: "bots",
   [WS_METHODS.botBehavioursSet]: "bots",
+  [WS_METHODS.botsRunProactiveNow]: "bots",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",

@@ -20,6 +20,7 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
+  botSubagentsExpandedByKey?: Record<string, boolean>;
   projectOrder?: string[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
@@ -33,6 +34,7 @@ export interface PersistedUiState {
 
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
+  botSubagentsExpandedByKey: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
 }
@@ -54,6 +56,7 @@ export interface UiState
 
 const initialState: UiState = {
   projectExpandedById: {},
+  botSubagentsExpandedByKey: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
@@ -138,6 +141,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
 
   return {
     projectExpandedById,
+    botSubagentsExpandedByKey: sanitizeBooleanRecord(parsed.botSubagentsExpandedByKey),
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
@@ -181,6 +185,7 @@ export function persistState(state: UiState): void {
       PERSISTED_STATE_KEY,
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
+        botSubagentsExpandedByKey: state.botSubagentsExpandedByKey,
         projectOrder: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
@@ -316,6 +321,19 @@ function setProjectExpanded(
   };
 }
 
+function setBotSubagentsExpanded(state: UiState, botKey: string, expanded: boolean): UiState {
+  if (state.botSubagentsExpandedByKey[botKey] === expanded) {
+    return state;
+  }
+  return {
+    ...state,
+    botSubagentsExpandedByKey: {
+      ...state.botSubagentsExpandedByKey,
+      [botKey]: expanded,
+    },
+  };
+}
+
 export function reorderProjects(
   state: UiState,
   currentProjectOrder: readonly string[],
@@ -367,6 +385,7 @@ interface UiStateStore extends UiState {
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
+  setBotSubagentsExpanded: (botKey: string, expanded: boolean) => void;
   reorderProjects: (
     currentProjectOrder: readonly string[],
     draggedProjectIds: readonly string[],
@@ -387,6 +406,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
+  setBotSubagentsExpanded: (botKey, expanded) =>
+    set((state) => setBotSubagentsExpanded(state, botKey, expanded)),
   reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
     set((state) =>
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),

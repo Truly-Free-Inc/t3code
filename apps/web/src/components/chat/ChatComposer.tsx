@@ -27,6 +27,7 @@ import {
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
 import type {
+  BotId,
   KeybindingCommand,
   AssistantCitation,
   ComposerContextId,
@@ -90,6 +91,7 @@ import {
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { flushSync } from "react-dom";
+import { formatComposerBotMention } from "../../composer-editor-mentions";
 import {
   clampCollapsedComposerCursor,
   type ComposerTrigger,
@@ -584,6 +586,8 @@ export interface ChatComposerProps {
   onFileOpen: (attachment: ChatFileAttachment) => void;
   /** Hides the model picker when the model is fixed externally (e.g. bot threads). */
   hideModelPicker?: boolean;
+  /** Active bot owning this composer so `@` mentions offer sibling bots and exclude self. */
+  activeBotId?: BotId;
 }
 
 const LazyComposerAddProviderDialog = lazy(() =>
@@ -1355,6 +1359,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     linkedEnvironments,
     gitCwd,
     activeThreadId,
+    activeBotId: props.activeBotId ?? null,
     pullRequestProjectId,
     pullRequestRepository,
     threadPullRequests,
@@ -2375,6 +2380,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         addComposerDraftThreadContexts(attachmentDraftTarget, [record], {
           appendReference: false,
         });
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
+    if (item.type === "bot") {
+      if (trigger.kind !== "path") return;
+      const replacement = `${formatComposerBotMention(item.botId, item.botName)} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
         setComposerHighlightedItemId(null);
       }
       return;

@@ -68,7 +68,7 @@ import {
   type RunAttemptId,
   type RuntimeRequestId,
   RunId,
-  type ThreadId,
+  ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
@@ -719,6 +719,13 @@ type MessagesTimelineRowContent =
       createdAt: string;
       text: string;
     }
+  | ({
+      /** A `t3_bot_message` call, shown as one line that opens the target bot's conversation. */
+      kind: "bot-message";
+      id: string;
+      createdAt: string;
+      status: "running" | "completed" | "failed";
+    } & BotMessageCall)
   | {
       kind: "mcp-app";
       id: string;
@@ -909,7 +916,8 @@ function deriveSupersededAttemptFolds(
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
-      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+      (entry.kind === "work" &&
+        (entry.entry.itemType === "system_notice" || botMessageCallOf(entry.entry) !== null))
     ) {
       continue;
     }
@@ -1374,6 +1382,7 @@ function deriveTurnFolds(input: {
       if (timelineEntryFailedItem(entry) !== null) continue;
       if (entry.kind === "work" && entry.entry.itemType === "notification") continue;
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
+      if (entry.kind === "work" && botMessageCallOf(entry.entry) !== null) continue;
       hiddenEntryIds.add(entry.id);
     }
     if (hiddenEntryIds.size === 0) {
@@ -1560,6 +1569,129 @@ function attachTrailingToolGroupsToAssistant(
   return result;
 }
 
+interface BotMessageCall {
+  readonly botId: string | null;
+  readonly botName: string | null;
+  readonly threadId: ThreadId | null;
+  readonly text: string | null;
+  readonly error: string | null;
+}
+
+type ParsedBotMessageCall = BotMessageCall & { readonly failed: boolean };
+
+const BOT_MESSAGE_TOOL_NAME = "t3_bot_message";
+const BOT_MESSAGE_MAX_PARSED_LENGTH = 16_384;
+const BOT_MESSAGE_MAX_DEPTH = 4;
+const BOT_MESSAGE_MAX_BLOCKS = 8;
+const parsedBotMessageCalls = new WeakMap<object, ParsedBotMessageCall>();
+
+function botMessageRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function botMessageString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 4_000
+    ? value.trim()
+    : null;
+}
+
+// Reads the call's result through the MCP envelopes providers wrap it in (text blocks, JSON strings).
+function readBotMessageResult(
+  value: unknown,
+  depth = 0,
+): { readonly data: Record<string, unknown> | null; readonly failed: boolean } {
+  if (depth > BOT_MESSAGE_MAX_DEPTH || value == null) return { data: null, failed: false };
+  if (typeof value === "string") {
+    if (value.length > BOT_MESSAGE_MAX_PARSED_LENGTH) return { data: null, failed: false };
+    try {
+      return readBotMessageResult(JSON.parse(value), depth + 1);
+    } catch {
+      return { data: null, failed: false };
+    }
+  }
+  if (Array.isArray(value)) {
+    let failed = false;
+    for (const block of value.slice(0, BOT_MESSAGE_MAX_BLOCKS)) {
+      const text = botMessageRecord(block)?.text;
+      const result = readBotMessageResult(text ?? block, depth + 1);
+      failed ||= result.failed;
+      if (result.data !== null) return { data: result.data, failed };
+    }
+    return { data: null, failed };
+  }
+  const record = botMessageRecord(value);
+  if (record === null) return { data: null, failed: false };
+  const failed =
+    record.isError === true ||
+    record.is_error === true ||
+    record._tag === "OrchestratorMcpFailure" ||
+    record.error != null;
+  const content = record.structuredContent ?? record.content;
+  if (content !== undefined) {
+    const nested = readBotMessageResult(content, depth + 1);
+    return { data: nested.data ?? (failed ? record : null), failed: failed || nested.failed };
+  }
+  return { data: record, failed };
+}
+
+function parseBotMessageCall(input: unknown, output: unknown): ParsedBotMessageCall {
+  const args = readBotMessageResult(input).data;
+  const result = readBotMessageResult(output);
+  const data = result.data;
+  const threadId = result.failed ? null : botMessageString(data?.threadId);
+  return {
+    botId: botMessageString(data?.botId) ?? botMessageString(args?.botId),
+    botName: botMessageString(data?.botName),
+    threadId: threadId === null ? null : ThreadId.make(threadId),
+    text: botMessageString(args?.text),
+    error: result.failed
+      ? (botMessageString(data?.message) ?? botMessageString(data?.error) ?? null)
+      : null,
+    failed: result.failed,
+  };
+}
+
+function botMessageCallOf(entry: WorkLogEntry): ParsedBotMessageCall | null {
+  const item = entry.projectedItem?.item ?? entry.structuredPayload;
+  if (item?.type !== "dynamic_tool" || !item.toolName?.endsWith(BOT_MESSAGE_TOOL_NAME)) return null;
+  let parsed = parsedBotMessageCalls.get(item);
+  if (parsed === undefined) {
+    parsed = parseBotMessageCall(item.input, item.output);
+    parsedBotMessageCalls.set(item, parsed);
+  }
+  return parsed;
+}
+
+function botMessageRow(
+  entry: Extract<TimelineEntry, { kind: "work" }>,
+  call: ParsedBotMessageCall,
+  running: boolean,
+): Extract<MessagesTimelineRow, { kind: "bot-message" }> {
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  // A call that returned a thread reached the target bot, whatever the item settled as.
+  const failed =
+    call.failed ||
+    (call.threadId === null &&
+      (workEntryDisplayIndicatesToolFailure(entry.entry) ||
+        item?.status === "failed" ||
+        item?.status === "cancelled" ||
+        item?.status === "interrupted"));
+  return {
+    kind: "bot-message",
+    id: entry.id,
+    historyEndOrdinal: timelineEntryHistoryOrdinal(entry),
+    createdAt: entry.createdAt,
+    status: failed ? "failed" : running ? "running" : "completed",
+    botId: call.botId,
+    botName: call.botName,
+    threadId: call.threadId,
+    text: call.text,
+    error: call.error,
+  };
+}
+
 // Hide delegation rows only when task ids identify durable child cards; prompts can repeat.
 function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
   const childrenByRun = new Map<RunId, Set<string>>();
@@ -1620,6 +1752,7 @@ function workShownAsFinalAnswerOnly(
   const work = entry.entry;
   const item = work.projectedItem?.item;
   return (
+    botMessageCallOf(work) !== null ||
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
@@ -1735,6 +1868,7 @@ function timelineRowEntries(
       (entry) =>
         entry.kind !== "work" ||
         !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
+        botMessageCallOf(entry.entry) !== null ||
         // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
         entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
     );
@@ -1927,6 +2061,7 @@ export function deriveMessagesTimelineRows(
       const entry = timelineEntries[index]!;
       if (
         entry.kind !== "work" ||
+        botMessageCallOf(entry.entry) !== null ||
         isHiddenDeferredTurnAnchor(entry.entry) ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
@@ -2259,6 +2394,13 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
+      const botMessage = botMessageCallOf(timelineEntry.entry);
+      if (botMessage !== null) {
+        nextRows.push(
+          botMessageRow(timelineEntry, botMessage, workEntryIsInActiveRun(timelineEntry.entry)),
+        );
+        continue;
+      }
       if (
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
@@ -2287,6 +2429,7 @@ export function deriveMessagesTimelineRows(
           if (
             !nextEntry ||
             nextEntry.kind !== "work" ||
+            botMessageCallOf(nextEntry.entry) !== null ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
@@ -3093,6 +3236,19 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "sent-message": {
       const bs = b as typeof a;
       return a.createdAt === bs.createdAt && a.text === bs.text;
+    }
+
+    case "bot-message": {
+      const bb = b as typeof a;
+      return (
+        a.createdAt === bb.createdAt &&
+        a.status === bb.status &&
+        a.botId === bb.botId &&
+        a.botName === bb.botName &&
+        a.threadId === bb.threadId &&
+        a.text === bb.text &&
+        a.error === bb.error
+      );
     }
 
     case "mcp-app": {

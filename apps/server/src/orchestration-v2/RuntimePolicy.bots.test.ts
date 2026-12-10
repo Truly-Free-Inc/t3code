@@ -113,6 +113,10 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
     const instructions = policy.bot?.instructions ?? "";
     assert.include(instructions, "You are Virginia, a personal bot running in T3 Code");
     assert.include(instructions, "t3_bot_skill_propose");
+    assert.include(
+      instructions,
+      "use t3_bot_message_owner whenever you need to message your owner",
+    );
     assert.notInclude(instructions, "bot_routines");
     assert.notInclude(instructions, "t3_bot_list");
     assert.isTrue(instructions.endsWith("## Your standing instructions\n\nAnswer briefly."));

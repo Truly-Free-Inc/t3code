@@ -7,7 +7,8 @@ import type {
   BotSkillVersionSummary,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { PlayIcon } from "lucide-react";
 import { useState } from "react";
 
 import { botsEnvironment } from "../../state/bots";
@@ -17,8 +18,20 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+
+const PROACTIVE_INTERVAL_PRESETS = [
+  { minutes: 15, label: msg("Every 15 minutes") },
+  { minutes: 30, label: msg("Every 30 minutes") },
+  { minutes: 60, label: msg("Every hour") },
+  { minutes: 240, label: msg("Every 4 hours") },
+  { minutes: 720, label: msg("Every 12 hours") },
+  { minutes: 1440, label: msg("Daily") },
+  { minutes: 10080, label: msg("Weekly") },
+] as const;
 
 const SKILL_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
@@ -386,17 +399,22 @@ function BehavioursEditor({
   readonly canOperate: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const setBehaviours = useAtomCommand(botsEnvironment.setBehaviours, {
     label: "save bot behaviours",
+    reportFailure: false,
+  });
+  const runProactiveNow = useAtomCommand(botsEnvironment.runProactiveNow, {
+    label: "run proactive check",
     reportFailure: false,
   });
   const [draft, setDraft] = useState(initial);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const hours = draft.proactive.intervalMinutes / 60;
+  const [runningProactive, setRunningProactive] = useState(false);
   const valid =
     Number.isInteger(draft.proactive.intervalMinutes) &&
-    draft.proactive.intervalMinutes >= 60 &&
+    draft.proactive.intervalMinutes >= 15 &&
     draft.proactive.intervalMinutes <= 7 * 24 * 60 &&
     Number.isInteger(draft.checkIn.afterDays) &&
     draft.checkIn.afterDays >= 1 &&
@@ -413,11 +431,66 @@ function BehavioursEditor({
       setFailure(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
     }
   };
+  const triggerProactiveNow = async () => {
+    if (!canOperate || runningProactive) return;
+    setRunningProactive(true);
+    setFailure(null);
+    if (changed && valid) {
+      const saved = await setBehaviours({ environmentId, input: { botId, behaviours: draft } });
+      if (saved._tag !== "Success") {
+        setRunningProactive(false);
+        setFailure(botFailure(squashAtomCommandFailure(saved)) ?? gt`The request failed.`);
+        return;
+      }
+    }
+    const result = await runProactiveNow({ environmentId, input: { botId } });
+    setRunningProactive(false);
+    if (result._tag !== "Success") {
+      setFailure(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Proactive check started`,
+      description: gt`If anything needs your attention, this bot will post to its main chat.`,
+    });
+  };
+  const intervalOptions = PROACTIVE_INTERVAL_PRESETS.some(
+    (preset) => preset.minutes === draft.proactive.intervalMinutes,
+  )
+    ? PROACTIVE_INTERVAL_PRESETS.map((preset) => ({
+        value: String(preset.minutes),
+        label: messages(preset.label),
+      }))
+    : [
+        ...PROACTIVE_INTERVAL_PRESETS.map((preset) => ({
+          value: String(preset.minutes),
+          label: messages(preset.label),
+        })),
+        {
+          value: String(draft.proactive.intervalMinutes),
+          label: gt`Every ${{ minutes: draft.proactive.intervalMinutes }} min`,
+        },
+      ];
+  const selectedIntervalLabel =
+    intervalOptions.find((option) => option.value === String(draft.proactive.intervalMinutes))
+      ?.label ?? gt`Every ${{ minutes: draft.proactive.intervalMinutes }} min`;
   return (
     <section className="space-y-3" aria-label={gt`Built-in behaviours`}>
-      <h4 className="text-sm font-medium">
-        <T>Built-in behaviours</T>
-      </h4>
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">
+          <T>Built-in behaviours</T>
+        </h4>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!canOperate || runningProactive}
+          onClick={() => void triggerProactiveNow()}
+        >
+          <PlayIcon aria-hidden className="size-3" />
+          {runningProactive ? <T>Checking…</T> : <T>Run check now</T>}
+        </Button>
+      </div>
       <div className="space-y-2">
         <label className="flex items-center gap-2 text-sm">
           <Switch
@@ -432,26 +505,38 @@ function BehavioursEditor({
         {draft.proactive.enabled ? (
           <div className="space-y-2 ps-8">
             <div className="flex items-center gap-2 text-xs">
-              <Label htmlFor={`proactive-hours-${botId}`}>
-                <T>Every (hours)</T>
+              <Label htmlFor={`proactive-interval-${botId}`}>
+                <T>Cadence</T>
               </Label>
-              <Input
-                id={`proactive-hours-${botId}`}
-                className="w-20"
-                type="number"
-                min={1}
-                max={168}
-                value={hours}
-                onChange={(event) =>
-                  setDraft({
-                    ...draft,
-                    proactive: {
-                      ...draft.proactive,
-                      intervalMinutes: Math.round(Number(event.currentTarget.value) * 60),
-                    },
-                  })
-                }
-              />
+              <Select
+                disabled={!canOperate}
+                value={String(draft.proactive.intervalMinutes)}
+                onValueChange={(value) => {
+                  const parsed = Number(value);
+                  if (Number.isInteger(parsed) && parsed >= 15) {
+                    setDraft({
+                      ...draft,
+                      proactive: { ...draft.proactive, intervalMinutes: parsed },
+                    });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  id={`proactive-interval-${botId}`}
+                  size="sm"
+                  className="w-40"
+                  aria-label={gt`Proactive cadence`}
+                >
+                  <SelectValue>{selectedIntervalLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {intervalOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
             </div>
             <Textarea
               aria-label={gt`What to do each time`}
@@ -467,8 +552,9 @@ function BehavioursEditor({
             />
             <p className="text-2xs text-muted-foreground">
               <T>
-                Runs in the bot's own thread. <Var>{"{{bot}}"}</Var> and <Var>{"{{date}}"}</Var> are
-                filled in each time.
+                Runs quietly in the background. Calls <code>t3_bot_message_owner</code> when
+                something is ready for you, or stays silent with <code>NO_ACTION</code>.{" "}
+                <Var>{"{{bot}}"}</Var> and <Var>{"{{date}}"}</Var> are filled in each time.
               </T>
             </p>
           </div>

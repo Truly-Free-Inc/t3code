@@ -37,9 +37,13 @@ describe("bot skills contract", () => {
     expect(decodeBehaviours({})).toEqual(DEFAULT_BOT_BEHAVIOURS);
   });
 
-  it("refuses a proactive interval under an hour", () => {
+  it("refuses a proactive interval under 15 minutes", () => {
     expect(() =>
       decodeBehaviours({ proactive: { enabled: true, intervalMinutes: 5, instruction: "Look." } }),
     ).toThrow();
+    expect(
+      decodeBehaviours({ proactive: { enabled: true, intervalMinutes: 15, instruction: "Look." } })
+        .proactive.intervalMinutes,
+    ).toBe(15);
   });
 });

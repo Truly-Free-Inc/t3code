@@ -3233,6 +3233,7 @@ export const layerWsRpc = (
         [WS_METHODS.botSkillsDiscard]: (input) => botSkills.discard(input),
         [WS_METHODS.botSkillsRemove]: (input) => botSkills.remove(input),
         [WS_METHODS.botBehavioursSet]: (input) => botSkills.setBehaviours(input),
+        [WS_METHODS.botsRunProactiveNow]: (input) => bots.runProactiveNow(input),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(

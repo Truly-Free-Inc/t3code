@@ -1,5 +1,8 @@
 import {
   isListedThreadLineage,
+  type Bot,
+  type BotId,
+  type BotKind,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
@@ -9,11 +12,94 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import { fileBasename } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
+import { isBotThreadId } from "./state/projects.ts";
 import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+const COMPOSER_BOT_RESULT_LIMIT = 8;
 const COMPOSER_THREAD_RESULT_LIMIT = 5;
+
+export type ComposerBotCandidate = Pick<
+  Bot,
+  "id" | "name" | "kind" | "instructions" | "enabled" | "latestThreadId"
+>;
+
+export interface ComposerBotItem {
+  readonly id: string;
+  readonly type: "bot";
+  readonly botId: BotId;
+  readonly botName: string;
+  readonly botKind: BotKind;
+  readonly label: string;
+  readonly description: string;
+}
+
+function firstInstructionLine(instructions: string): string {
+  return (
+    instructions
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? ""
+  );
+}
+
+function botMatchRank(bot: ComposerBotCandidate, query: string): number | null {
+  if (query.length === 0) return 0;
+  const name = foldSearchQuery(bot.name);
+  if (name === query) return 0;
+  if (name.startsWith(query)) return 1;
+  if (name.includes(` ${query}`)) return 2;
+  if (name.includes(query)) return 3;
+  if (foldSearchQuery(bot.instructions).includes(query)) return 4;
+  return null;
+}
+
+/**
+ * Enabled bots the user can tag from `@` inside a bot composer, ranked by name first
+ * and instructions second, excluding disabled bots and the active bot itself.
+ */
+export function matchComposerBotItems(
+  input: {
+    bots: ReadonlyArray<ComposerBotCandidate>;
+    excludeBotId: BotId | null;
+    excludeThreadId: ThreadId | null;
+    query: string;
+  },
+  resolve: M = mFallback,
+): ComposerBotItem[] {
+  const query = foldSearchQuery(input.query);
+  const ranked: Array<{ bot: ComposerBotCandidate; rank: number }> = [];
+  for (const bot of input.bots) {
+    if (!bot.enabled) continue;
+    if (input.excludeBotId !== null && bot.id === input.excludeBotId) continue;
+    if (input.excludeThreadId !== null && bot.latestThreadId === input.excludeThreadId) continue;
+    const rank = botMatchRank(bot, query);
+    if (rank === null) continue;
+    ranked.push({ bot, rank });
+  }
+  ranked.sort(
+    (left, right) =>
+      left.rank - right.rank ||
+      left.bot.name.localeCompare(right.bot.name, undefined, { sensitivity: "base" }),
+  );
+  return ranked.slice(0, COMPOSER_BOT_RESULT_LIMIT).map(({ bot }) => {
+    const kindLabel =
+      bot.kind === "team"
+        ? resolve(msg({ context: "noun, search result type" })`Team bot`)
+        : resolve(msg({ context: "noun, search result type" })`Personal bot`);
+    const summary = firstInstructionLine(bot.instructions);
+    return {
+      id: `bot:${bot.id}`,
+      type: "bot",
+      botId: bot.id,
+      botName: bot.name,
+      botKind: bot.kind,
+      label: bot.name,
+      description: summary.length > 0 ? `${kindLabel} · ${summary}` : kindLabel,
+    };
+  });
+}
 
 export type ComposerProjectCandidate = Pick<
   EnvironmentProject,
@@ -89,6 +175,7 @@ export function matchComposerThreadItems(
     shell.latestUserMessageAt !== null;
   const candidates = input.shells.filter(
     (shell) =>
+      !isBotThreadId(shell.id) &&
       (shell.environmentId === input.environmentId ||
         input.linkedEnvironments.has(shell.environmentId)) &&
       !(shell.environmentId === input.environmentId && shell.id === input.excludeThreadId) &&

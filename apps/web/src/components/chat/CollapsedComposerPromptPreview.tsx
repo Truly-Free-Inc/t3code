@@ -22,6 +22,7 @@ import type {
   ComposerDraftContextRecords,
 } from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
+import { BotAvatar } from "../bots/botPresentation";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { SkillChipIcon } from "./SkillInlineText";
@@ -81,6 +82,13 @@ export function CollapsedComposerPromptPreview(props: {
             <ContextChipLabel className="max-w-[16em]">
               {assistantCitationLabel(segment.citation)}
             </ContextChipLabel>
+          </ContextChip>
+        );
+      case "bot":
+        return (
+          <ContextChip key={key} kind="thread">
+            <BotAvatar seed={segment.botId} size="xs" />
+            <ContextChipLabel>{segment.botName}</ContextChipLabel>
           </ContextChip>
         );
       case "mention":

@@ -183,6 +183,11 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: refreshSkills,
     }),
+    /** Runs the bot's proactive check now in its own proactive thread, not the owner's chat. */
+    runProactiveNow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:run-proactive-now",
+      tag: WS_METHODS.botsRunProactiveNow,
+    }),
     /** Starts or continues a bot conversation as a thread and refreshes latestThreadId on the list. */
     message: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:message",

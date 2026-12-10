@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { isBotThreadId } from "@t3tools/client-runtime/state/projects";
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import {
   normalizeSubagentStatus,
@@ -15,12 +16,22 @@ import {
 import {
   AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
+  type Bot,
+  type ProjectId,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowLeftRightIcon,
+  ArrowUpRightIcon,
+  SquareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
@@ -39,6 +50,8 @@ import {
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { botsEnvironment } from "../../state/bots";
+import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
@@ -64,9 +77,12 @@ import {
   toSubagentElapsedInput,
 } from "./threadSubagentsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { BotAvatar } from "../bots/botPresentation";
 
 export function SubagentPaneHeader(props: {
   readonly title: string;
+  /** Rich heading content; `title` stays its accessible name. */
+  readonly titleContent?: ReactNode;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -93,7 +109,18 @@ export function SubagentPaneHeader(props: {
         />
       ) : null}
       {props.leading}
-      <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{props.title}</h2>
+      {props.titleContent ? (
+        <h2
+          aria-label={props.title}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-foreground"
+        >
+          {props.titleContent}
+        </h2>
+      ) : (
+        <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+          {props.title}
+        </h2>
+      )}
       {props.trailing}
       {props.onOpenInMainView ? (
         <SharedTooltipTrigger
@@ -117,6 +144,43 @@ export function SubagentPaneHeader(props: {
         </Button>
       ) : null}
     </div>
+  );
+}
+
+/** Bot threads carry no bot id: match by latest thread, brain folder, or sole project owner. */
+function botForThread(
+  bots: ReadonlyArray<Bot>,
+  threadId: ThreadId,
+  worktreePath: string | null,
+  projectId: ProjectId | null,
+): Bot | null {
+  const latest = bots.find((bot) => bot.latestThreadId === threadId);
+  if (latest !== undefined) return latest;
+  if (worktreePath !== null) {
+    const byBrain = bots.find((bot) => bot.brainPath === worktreePath);
+    if (byBrain !== undefined) return byBrain;
+  }
+  if (projectId === null) return null;
+  const inProject = bots.filter((bot) => bot.projectId === projectId);
+  return inProject.length === 1 ? inProject[0]! : null;
+}
+
+function BotConversationHeading(props: { readonly sender: Bot | null; readonly target: Bot }) {
+  return (
+    <>
+      {props.sender !== null ? (
+        <>
+          <BotAvatar seed={props.sender.id} size="xs" />
+          <span className="min-w-0 truncate">{props.sender.name}</span>
+          <ArrowLeftRightIcon
+            aria-hidden="true"
+            className="size-3 shrink-0 text-muted-foreground"
+          />
+        </>
+      ) : null}
+      <BotAvatar seed={props.target.id} size="xs" />
+      <span className="min-w-0 truncate">{props.target.name}</span>
+    </>
   );
 }
 
@@ -334,6 +398,37 @@ export default function SideThreadPane(props: {
         ? thread.title
         : formatSubagentDisplayTitle(thread.title);
 
+  const isBotThread = isBotThreadId(threadId);
+  const bots =
+    useEnvironmentQuery(
+      isBotThread
+        ? botsEnvironment.list({ environmentId: parentRef.environmentId, input: {} })
+        : null,
+    ).data?.bots ?? [];
+  const parentShell = useQuietThreadShell(isBotThread ? parentRef : null);
+  const targetBot = isBotThread
+    ? botForThread(bots, threadId, thread?.worktreePath ?? null, thread?.projectId ?? null)
+    : null;
+  const senderBot =
+    targetBot !== null && isBotThreadId(parentRef.threadId)
+      ? botForThread(
+          bots,
+          parentRef.threadId,
+          parentShell?.worktreePath ?? null,
+          parentShell?.projectId ?? null,
+        )
+      : null;
+  const botHeading =
+    targetBot === null
+      ? null
+      : senderBot !== null && senderBot.id !== targetBot.id
+        ? {
+            sender: senderBot,
+            target: targetBot,
+            title: gt`${{ sender: senderBot.name }} ⇄ ${{ target: targetBot.name }}`,
+          }
+        : { sender: null, target: targetBot, title: targetBot.name };
+
   return (
     <div
       data-side-chat-pane={threadId}
@@ -381,7 +476,12 @@ export default function SideThreadPane(props: {
         </div>
       ) : (
         <SubagentPaneHeader
-          title={title}
+          title={botHeading?.title ?? title}
+          titleContent={
+            botHeading !== null ? (
+              <BotConversationHeading sender={botHeading.sender} target={botHeading.target} />
+            ) : undefined
+          }
           onBackToSubagents={props.onBackToSubagents}
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}

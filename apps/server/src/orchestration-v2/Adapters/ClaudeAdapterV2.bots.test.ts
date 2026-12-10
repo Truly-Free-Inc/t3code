@@ -70,7 +70,14 @@ describe("Claude turns for a bot", () => {
     });
     assert.notInclude(overrides.allowedTools ?? [], "mcp__t3-code__*");
     for (const tool of overrides.allowedTools ?? []) {
-      assert.include(["mcp__t3-code__t3_thread_read", "mcp__t3-code__t3_bot_skill_propose"], tool);
+      assert.include(
+        [
+          "mcp__t3-code__t3_thread_read",
+          "mcp__t3-code__t3_bot_skill_propose",
+          "mcp__t3-code__t3_bot_message_owner",
+        ],
+        tool,
+      );
     }
     assert.include(overrides.disallowedTools ?? [], "mcp__tracker__delete_item");
     assert.include(overrides.disallowedTools ?? [], "mcp__t3-code__t3_thread_launch");
@@ -170,6 +177,22 @@ describe("Claude turns for a bot", () => {
     });
     assert.include(overrides.allowedTools ?? [], "mcp__t3-code__t3_bot_skill_propose");
   });
+
+  it("pre-approves messaging the owner unless the bot's policy denies it", () => {
+    const open = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+      bot: { mcpServers: [], allow: [], deny: [] },
+    });
+    assert.include(open.allowedTools ?? [], "mcp__t3-code__t3_bot_message_owner");
+    const denied = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+      bot: { mcpServers: [], allow: [], deny: ["mcp__t3-code__t3_bot_message_owner"] },
+    });
+    assert.notInclude(denied.allowedTools ?? [], "mcp__t3-code__t3_bot_message_owner");
+    assert.include(denied.disallowedTools ?? [], "mcp__t3-code__t3_bot_message_owner");
+  });
 });
 
 describe("a bot's own brain writes", () => {
@@ -205,4 +228,21 @@ describe("a bot's own brain writes", () => {
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("bot runtimeMode auto-approval after fencing", () => {
+  it("auto-allows policy-permitted tools in full-access and file writes in auto-accept-edits, never user questions", () => {
+    assert.isTrue(ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "Bash"));
+    assert.isTrue(
+      ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "mcp__t3-code__delegate_task"),
+    );
+    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "AskUserQuestion"));
+    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "ExitPlanMode"));
+
+    assert.isTrue(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto-accept-edits", "Edit"));
+    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto-accept-edits", "Bash"));
+
+    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("approval-required", "Edit"));
+    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto", "Bash"));
+  });
 });

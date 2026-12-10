@@ -419,7 +419,7 @@ export function BotRoutineEditor({
       projectId: bot.projectId,
       workspaceStrategy: bot.workspaceStrategy,
       modelSelection: bot.modelSelection,
-      runtimeMode: "approval-required",
+      runtimeMode: bot.runtimeMode,
       interactionMode: "default",
       botId: bot.id,
       ...(draft.timeZone.trim() === "" ? {} : { timeZone: draft.timeZone.trim() }),

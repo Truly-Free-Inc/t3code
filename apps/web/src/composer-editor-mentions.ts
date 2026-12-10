@@ -31,6 +31,12 @@ export type ComposerPromptSegment =
       source: string;
     }
   | {
+      type: "bot";
+      botId: string;
+      botName: string;
+      source: string;
+    }
+  | {
       type: "citation";
       citation: AssistantCitation;
       source: string;
@@ -98,6 +104,59 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
     .map((mention) => ({ ...mention, type: "model" as const }));
 }
 
+const BOT_MENTION_PATTERN = /\[@([^[\]\r\n]{1,200}?) \(botId: ([^\s)\]]{1,200})\)\]/gu;
+
+/** Inline prompt token naming a bot and its exact id so agents can call `t3_bot_message` directly. */
+export function formatComposerBotMention(botId: string, botName: string): string {
+  const cleanName =
+    botName
+      .replace(/[[\]\r\n]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() || "Bot";
+  const cleanId = botId.trim();
+  return `[@${cleanName} (botId: ${cleanId})]`;
+}
+
+/** Replaces inline `[@<name> (botId: <id>)]` prompt tokens with rendered text or synthetic markers. */
+export function replaceComposerBotMentions(
+  text: string,
+  replacer: (mention: { readonly botId: string; readonly botName: string }) => string,
+): string {
+  if (!text.includes("(botId:")) return text;
+  BOT_MENTION_PATTERN.lastIndex = 0;
+  return text.replace(BOT_MENTION_PATTERN, (_source, rawName: string, rawId: string) =>
+    replacer({ botId: rawId.trim(), botName: rawName.trim() }),
+  );
+}
+
+function collectBotMentions(text: string) {
+  if (!text.includes("(botId: ")) return [];
+  const occurrences: Array<{
+    readonly type: "bot";
+    readonly botId: string;
+    readonly botName: string;
+    readonly source: string;
+    readonly start: number;
+    readonly end: number;
+  }> = [];
+  for (const match of text.matchAll(BOT_MENTION_PATTERN)) {
+    const botName = match[1]!.trim();
+    const botId = match[2]!;
+    if (botName.length === 0 || botId.length === 0) continue;
+    const start = match.index;
+    const source = match[0];
+    occurrences.push({
+      type: "bot",
+      botId,
+      botName,
+      source,
+      start,
+      end: start + source.length,
+    });
+  }
+  return occurrences;
+}
+
 export function collectComposerPromptInlineTokens(text: string) {
   const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
   const models = collectModelTokens(text, inlineTokens);
@@ -107,12 +166,14 @@ export function collectComposerPromptInlineTokens(text: string) {
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
   const citations = collectAssistantCitations(text);
   const references = collectComposerContextReferences(text);
-  if (citations.length === 0 && references.length === 0) return tokens;
+  const bots = collectBotMentions(text);
+  if (citations.length === 0 && references.length === 0 && bots.length === 0) return tokens;
 
   // An unfinished @ mention can otherwise consume the start of a link label.
   const links = [
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
+    ...bots,
   ];
   return [
     ...tokens.filter(
@@ -160,6 +221,13 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
         type: "model",
         instanceId: match.instanceId,
         model: match.model,
+        source: match.source,
+      });
+    } else if (match.type === "bot") {
+      segments.push({
+        type: "bot",
+        botId: match.botId,
+        botName: match.botName,
         source: match.source,
       });
     } else {

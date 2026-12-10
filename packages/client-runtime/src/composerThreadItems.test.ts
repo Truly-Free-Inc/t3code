@@ -1,10 +1,12 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { BotId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  matchComposerBotItems,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
+  type ComposerBotCandidate,
   type ComposerProjectCandidate,
   type ComposerThreadCandidate,
 } from "./composerThreadItems.ts";
@@ -91,6 +93,8 @@ it("ranks thread mentions like the palette and leaves out subagent, remote-deleg
           threadId: ThreadId.make("dest"),
         },
       }),
+      shell("thread:bot:testbot", "Model bot activity"),
+      shell("thread:routine:nightly", "Model nightly routine"),
       shell("other-environment", "Model docs", { environmentId: EnvironmentId.make("env-other") }),
     ],
     environmentId,
@@ -196,5 +200,100 @@ describe("matchComposerEnvironmentItems", () => {
       }).map((item) => item.label);
     expect(labelsFor("Ada’s MacBook Pro", "ada's")).toEqual(["Ada’s MacBook Pro"]);
     expect(labelsFor("Café Mac", "cafe")).toEqual(["Café Mac"]);
+  });
+});
+
+describe("matchComposerBotItems", () => {
+  function bot(
+    id: string,
+    name: string,
+    overrides: Partial<ComposerBotCandidate> = {},
+  ): ComposerBotCandidate {
+    return {
+      id: BotId.make(id),
+      name,
+      kind: "personal",
+      instructions: "",
+      enabled: true,
+      ...overrides,
+    };
+  }
+
+  it("excludes self and disabled bots, ranks name matches before instructions, and lists bots on bare @", () => {
+    const bots = [
+      bot("bot:darrow", "Darrow", {
+        kind: "personal",
+        instructions: "Chief of staff",
+        latestThreadId: ThreadId.make("thread:bot:darrow"),
+      }),
+      bot("bot:test", "TestBot", {
+        kind: "team",
+        instructions: "\n  Runs staging smoke checks\nSecond line",
+        latestThreadId: ThreadId.make("thread:bot:test"),
+      }),
+      bot("bot:ops", "OpsHelper", {
+        kind: "team",
+        instructions: "Watches test deploys",
+      }),
+      bot("bot:off", "TestDisabled", {
+        enabled: false,
+      }),
+    ];
+
+    expect(
+      matchComposerBotItems({
+        bots,
+        excludeBotId: BotId.make("bot:darrow"),
+        excludeThreadId: null,
+        query: "",
+      }),
+    ).toEqual([
+      {
+        id: "bot:bot:ops",
+        type: "bot",
+        botId: BotId.make("bot:ops"),
+        botName: "OpsHelper",
+        botKind: "team",
+        label: "OpsHelper",
+        description: "Team bot · Watches test deploys",
+      },
+      {
+        id: "bot:bot:test",
+        type: "bot",
+        botId: BotId.make("bot:test"),
+        botName: "TestBot",
+        botKind: "team",
+        label: "TestBot",
+        description: "Team bot · Runs staging smoke checks",
+      },
+    ]);
+
+    expect(
+      matchComposerBotItems({
+        bots,
+        excludeBotId: null,
+        excludeThreadId: ThreadId.make("thread:bot:darrow"),
+        query: "test",
+      }).map((item) => item.botName),
+    ).toEqual(["TestBot", "OpsHelper"]);
+
+    expect(
+      matchComposerBotItems({
+        bots: [bot("bot:solo", "Solo", { kind: "personal", instructions: "   " })],
+        excludeBotId: null,
+        excludeThreadId: null,
+        query: "solo",
+      }),
+    ).toEqual([
+      {
+        id: "bot:bot:solo",
+        type: "bot",
+        botId: BotId.make("bot:solo"),
+        botName: "Solo",
+        botKind: "personal",
+        label: "Solo",
+        description: "Personal bot",
+      },
+    ]);
   });
 });

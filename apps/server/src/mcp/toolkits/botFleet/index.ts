@@ -5,4 +5,10 @@ export {
   formatBotAskerId,
   layer,
 } from "./handlers.ts";
-export { BOT_CREATE_TOOL, BOT_LIST_TOOL, BOT_MESSAGE_TOOL, BotFleetToolkit } from "./tools.ts";
+export {
+  BOT_CREATE_TOOL,
+  BOT_LIST_TOOL,
+  BOT_MESSAGE_OWNER_TOOL,
+  BOT_MESSAGE_TOOL,
+  BotFleetToolkit,
+} from "./tools.ts";

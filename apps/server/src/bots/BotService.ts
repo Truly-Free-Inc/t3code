@@ -2,6 +2,7 @@ import {
   BOT_T3_CHANNEL,
   Bot,
   BotAsker,
+  BotBehaviours,
   BotError,
   BotGatewaySettings,
   BotId,
@@ -22,6 +23,8 @@ import {
   type BotListResult,
   type BotMessageInput,
   type BotMutationResult,
+  type BotRunProactiveInput,
+  type BotRunProactiveResult,
   type BotSetEnabledInput,
   type BotUpsertInput,
   type BotWakeResult,
@@ -136,6 +139,19 @@ export class BotService extends Context.Service<
     readonly wake: (input: BotWakeInput) => Effect.Effect<BotWakeResult, BotError>;
     /** A wake from T3 Code's own UI, asked by the environment's owner. */
     readonly message: (input: BotMessageInput) => Effect.Effect<BotWakeResult, BotError>;
+    /**
+     * Wakes the bot in its main chat with its owner (its newest `t3` conversation), as the owner,
+     * so work done elsewhere can reach them there.
+     */
+    readonly wakeOwnerThread: (input: {
+      readonly botId: BotId;
+      readonly text: string;
+      readonly wakeId: string;
+    }) => Effect.Effect<BotWakeResult, BotError>;
+    /** Runs the bot's proactive check now, in its proactive thread, whatever its schedule. */
+    readonly runProactiveNow: (
+      input: BotRunProactiveInput,
+    ) => Effect.Effect<BotRunProactiveResult, BotError>;
     /** An asker's Yes/No from their channel; anyone else's answer is refused. */
     readonly answerApproval: (input: {
       readonly threadId: ThreadId;
@@ -184,6 +200,7 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 const encodeGateway = Schema.encodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
 const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
+const decodeBehaviours = Schema.decodeUnknownEffect(Schema.fromJsonString(BotBehaviours));
 
 const fail = (reason: BotErrorReason, message: string, botId?: BotId, cause?: unknown) =>
   new BotError({
@@ -324,7 +341,10 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<BotRow>`
       SELECT bot.*, (
         SELECT thread_id FROM bot_conversation
-        WHERE bot_conversation.bot_id = bot.bot_id AND bot_conversation.channel = ${BOT_T3_CHANNEL}
+        WHERE bot_conversation.bot_id = bot.bot_id
+          AND bot_conversation.channel = ${BOT_T3_CHANNEL}
+          AND bot_conversation.conversation_key NOT LIKE 'routine:%'
+          AND bot_conversation.conversation_key != 'behaviour:proactive'
         ORDER BY created_at DESC, rowid DESC LIMIT 1
       ) AS latest_thread_id
       FROM bot
@@ -392,7 +412,10 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<BotRow>`
       SELECT bot.*, (
         SELECT thread_id FROM bot_conversation
-        WHERE bot_conversation.bot_id = bot.bot_id AND bot_conversation.channel = ${BOT_T3_CHANNEL}
+        WHERE bot_conversation.bot_id = bot.bot_id
+          AND bot_conversation.channel = ${BOT_T3_CHANNEL}
+          AND bot_conversation.conversation_key NOT LIKE 'routine:%'
+          AND bot_conversation.conversation_key != 'behaviour:proactive'
         ORDER BY created_at DESC, rowid DESC LIMIT 1
       ) AS latest_thread_id
       FROM bot
@@ -830,6 +853,62 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const wakeOwnerThread: BotService["Service"]["wakeOwnerThread"] = Effect.fn(
+    "BotService.wakeOwnerThread",
+  )(function* (input) {
+    const rows = yield* sql<{ readonly conversation_key: string }>`
+      SELECT conversation_key FROM bot_conversation
+      WHERE bot_id = ${input.botId}
+        AND channel = ${BOT_T3_CHANNEL}
+        AND conversation_key NOT LIKE 'routine:%'
+        AND conversation_key != 'behaviour:proactive'
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(failed("Could not read the bot's conversations.", input.botId)),
+    );
+    return yield* wake({
+      botId: input.botId,
+      channel: BOT_T3_CHANNEL,
+      conversationKey: rows[0]?.conversation_key ?? "main",
+      asker: BotThreads.T3_OWNER_ASKER,
+      text: input.text,
+      wakeId: input.wakeId,
+    });
+  });
+
+  const runProactiveNow: BotService["Service"]["runProactiveNow"] = Effect.fn(
+    "BotService.runProactiveNow",
+  )(function* (input) {
+    yield* requireEnabledInSettings;
+    const bot = yield* getBot(input.botId);
+    if (!bot.enabled) return yield* fail("bot-disabled", "This bot is turned off.", bot.id);
+    const behaviours = yield* sql<{ readonly behaviours_json: string }>`
+      SELECT behaviours_json FROM bot_behaviour WHERE bot_id = ${bot.id}
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.flatMap((rows) => decodeBehaviours(rows[0]?.behaviours_json ?? "{}")),
+      Effect.mapError(failed("Could not read the bot's behaviours.", bot.id)),
+    );
+    const instruction =
+      behaviours.proactive.instruction.trim() || BotBehaviourRunner.DEFAULT_PROACTIVE_INSTRUCTION;
+    const now = yield* DateTime.now;
+    const { threadId } = yield* wake({
+      botId: bot.id,
+      channel: BotThreads.BOT_PROACTIVE_CHANNEL,
+      conversationKey: BotBehaviourRunner.PROACTIVE_CONVERSATION_KEY,
+      asker: BotThreads.T3_OWNER_ASKER,
+      text: BotBehaviourRunner.proactiveWakeText(instruction, bot.name, now),
+      wakeId: `behaviour:proactive:manual:${yield* uuid}`,
+      origin: "behaviour",
+    });
+    yield* sql`
+      UPDATE bot_behaviour SET last_proactive_at = ${DateTime.formatIso(now)}
+      WHERE bot_id = ${bot.id}
+    `.pipe(Effect.mapError(failed("Could not record the proactive run.", bot.id)));
+    return { threadId };
+  });
+
   const respond = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly requestId: RuntimeRequestId;
@@ -937,6 +1016,88 @@ const make = Effect.gen(function* () {
   const isHeldRequest = (request: OrchestrationV2RuntimeRequest) =>
     request.kind !== "user_input" && request.kind !== "auth_refresh";
 
+  /**
+   * Sends a bot's answer back to the thread whose `t3_bot_message` asked for it, once. The reply
+   * carries no route of its own, so it never bounces back by itself.
+   */
+  const replyToBotCaller = Effect.fnUntraced(function* (
+    turn: {
+      readonly botId: BotId;
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly userMessageId: MessageId;
+    },
+    answer: { readonly text: string },
+  ) {
+    const { botId, threadId, runId } = turn;
+    const asker = yield* botThreads.askerForMessage(threadId, turn.userMessageId);
+    const { hop, replyThreadId } = BotThreads.parseBotAskerRoute(asker);
+    if (replyThreadId === undefined || replyThreadId === threadId) return;
+    if (answer.text.trim() === "" || parseSilentRoutineReply(answer.text).silent) return;
+    const replier = yield* botThreads.forThread(threadId);
+    if (replier === undefined) return;
+    const replyBot = yield* botThreads.forThread(replyThreadId);
+    if (replyBot !== undefined && !replyBot.enabled) return;
+    if (replyBot !== undefined && hop >= BotThreads.MAX_BOT_HOPS) {
+      yield* Effect.logDebug("bot reply not delivered: hop limit reached", {
+        threadId,
+        replyThreadId,
+        hop,
+      });
+      return;
+    }
+    if ((yield* projections.findThread(replyThreadId)) === null) return;
+    const at = yield* nowIso;
+    const inserted = yield* sql<{ readonly audit_id: number }>`
+      INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+      VALUES (${at}, ${botId}, NULL, ${BotThreads.BOT_CHANNEL}, 'reply',
+        ${`thread:${replyThreadId}`}, 'posted', ${runId})
+      RETURNING audit_id
+    `;
+    if (inserted.length === 0) return;
+    const replierName = replier.name.trim() || botId;
+    const messageId = MessageId.make(`bot-reply:${botId}:${runId}`);
+    yield* Effect.gen(function* () {
+      if (replyBot !== undefined) {
+        const replyAsker: BotAsker = {
+          channel: BotThreads.BOT_CHANNEL,
+          id: BotThreads.formatBotAskerId(botId, hop + 1),
+          displayName: replierName,
+        };
+        yield* sql`
+          INSERT OR IGNORE INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+          VALUES (${messageId}, ${replyBot.botId}, ${replyThreadId}, ${encodeAsker(replyAsker)},
+            ${at})
+        `;
+      }
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`bot-reply:${botId}:${runId}`),
+        threadId: replyThreadId,
+        messageId,
+        text: `[Reply from ${replierName} (${botId})]:\n\n${answer.text}`,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        senderThreadId: threadId,
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("delivering a bot's reply to its caller failed", {
+          threadId,
+          replyThreadId,
+          cause,
+        }).pipe(
+          Effect.andThen(
+            sql`UPDATE bot_audit SET outcome = 'failed'
+              WHERE bot_id = ${botId} AND kind = 'reply' AND ref = ${runId}`,
+          ),
+        ),
+      ),
+    );
+  });
+
   /** Posts a completed run's last answer to its conversation's channel, once. */
   const postAnswer = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
     const rows = yield* sql<{
@@ -948,9 +1109,9 @@ const make = Effect.gen(function* () {
       WHERE thread_id = ${threadId}
     `.pipe(NodeSqliteClient.readOnly);
     const conversation = rows[0];
-    if (conversation === undefined) return;
+    if (conversation === undefined || conversation.channel === BOT_T3_CHANNEL) return;
     const channel = channels.get(conversation.channel);
-    if (channel === undefined || conversation.channel === BOT_T3_CHANNEL) return;
+    if (channel === undefined && conversation.channel !== BotThreads.BOT_CHANNEL) return;
     const { runs, messages } = yield* projections.getThreadRecords(threadId, ["runs", "messages"], {
       runIds: [runId],
       messageRunIds: [runId],
@@ -965,6 +1126,10 @@ const make = Effect.gen(function* () {
       .at(-1);
     if (answer === undefined) return;
     const botId = BotId.make(conversation.bot_id);
+    if (channel === undefined) {
+      yield* replyToBotCaller({ botId, threadId, runId, userMessageId: run.userMessageId }, answer);
+      return;
+    }
     // A built-in behaviour's turn that found nothing worth saying stays in the bot's thread.
     const suppressed =
       parseSilentRoutineReply(answer.text).silent &&
@@ -1195,6 +1360,8 @@ const make = Effect.gen(function* () {
     delete: remove,
     wake,
     message,
+    wakeOwnerThread,
+    runProactiveNow,
     answerApproval,
     brainFiles,
     brainFileRead,

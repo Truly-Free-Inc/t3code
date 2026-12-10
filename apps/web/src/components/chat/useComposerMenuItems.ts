@@ -4,13 +4,17 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  matchComposerBotItems,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { isBotThreadId } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
+  Bot,
+  BotId,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -35,6 +39,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
+import { botsEnvironment } from "~/state/bots";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
@@ -45,6 +50,7 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
+import { serverEnvironment } from "~/state/server";
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
@@ -60,6 +66,7 @@ import {
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
+const EMPTY_BOTS: ReadonlyArray<Bot> = [];
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
@@ -70,6 +77,7 @@ export function useComposerMenuItems({
   linkedEnvironments,
   gitCwd,
   activeThreadId,
+  activeBotId = null,
   pullRequestProjectId,
   pullRequestRepository,
   threadPullRequests,
@@ -90,6 +98,7 @@ export function useComposerMenuItems({
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
+  readonly activeBotId?: BotId | null;
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -126,6 +135,13 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
+  const isBotComposer =
+    activeBotId !== null || (activeThreadId !== null && isBotThreadId(activeThreadId));
+  const botsEnabled =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings.botsEnabled === true;
+  const botsQuery = useEnvironmentQuery(
+    isBotComposer && botsEnabled ? botsEnvironment.list({ environmentId, input: {} }) : null,
+  );
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -214,6 +230,17 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...(isBotComposer && botsEnabled
+          ? matchComposerBotItems(
+              {
+                bots: botsQuery.data?.bots ?? EMPTY_BOTS,
+                excludeBotId: activeBotId,
+                excludeThreadId: activeThreadId,
+                query: composerTrigger.query,
+              },
+              messages,
+            )
+          : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
@@ -427,7 +454,9 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "path" &&
+      (workspaceEntries.isPending ||
+        (isBotComposer && botsEnabled && botsQuery.data === null && botsQuery.isPending))) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

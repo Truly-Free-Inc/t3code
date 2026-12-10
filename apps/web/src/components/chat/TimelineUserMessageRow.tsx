@@ -36,8 +36,10 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import {
   ArrowRightIcon,
+  BotIcon,
   CalendarClockIcon,
   ChevronDownIcon,
+  Clock3Icon,
   DownloadIcon,
   EyeIcon,
   type LucideIcon,
@@ -75,7 +77,10 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { replaceComposerBotMentions } from "~/composer-editor-mentions";
+import { BotAvatar, botAvatarToneClass } from "../bots/botPresentation";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
@@ -506,6 +511,54 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
   );
 }
 
+const BOT_OWNER_ACTION_PATTERN =
+  /^\[Action requested ([^\]]+)\]:\s*\r?\n\r?\n([\s\S]*?)(?:\r?\n\r?\nRespond or take action directly for your owner here\.\s*)?$/;
+const BOT_REPLY_PATTERN = /^\[Reply from ([^(\r\n]+?)\s*\(([^)\r\n]+)\)\]:\s*\r?\n\r?\n([\s\S]*)$/;
+
+type CompactBotTriggerMessage =
+  | { readonly kind: "proactive"; readonly body: string }
+  | { readonly kind: "action"; readonly sourceLabel: string; readonly body: string }
+  | {
+      readonly kind: "reply";
+      readonly botId: string;
+      readonly botName: string;
+      readonly body: string;
+    }
+  | { readonly kind: "onboarding"; readonly body: string };
+
+function parseCompactBotTriggerMessage(
+  messageId: string,
+  text: string,
+): CompactBotTriggerMessage | null {
+  const trimmed = text.trim();
+  const replyMatch = BOT_REPLY_PATTERN.exec(trimmed);
+  if (replyMatch !== null) {
+    return {
+      kind: "reply",
+      botName: replyMatch[1]!.trim(),
+      botId: replyMatch[2]!.trim(),
+      body: replyMatch[3]!.trim(),
+    };
+  }
+  const actionMatch = BOT_OWNER_ACTION_PATTERN.exec(trimmed);
+  if (actionMatch !== null) {
+    const rawSource = actionMatch[1]!.trim();
+    const body = actionMatch[2]!.trim();
+    if (rawSource.toLowerCase() === "from proactive check") {
+      return { kind: "proactive", body };
+    }
+    return {
+      kind: "action",
+      sourceLabel: rawSource.replace(/^from\s+/i, "").trim(),
+      body,
+    };
+  }
+  if (messageId.startsWith("bot-wake:") && messageId.endsWith(":onboarding")) {
+    return { kind: "onboarding", body: trimmed };
+  }
+  return null;
+}
+
 function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -654,10 +707,27 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
-  const plainText = replaceComposerContextReferences(
-    resolvedContext.text,
-    (reference) => reference.label,
+  const plainText = replaceComposerBotMentions(
+    replaceComposerContextReferences(resolvedContext.text, (reference) => reference.label),
+    ({ botName }) => `@${botName}`,
   );
+  const botMentionsByContextId = new Map<
+    string,
+    { readonly botId: string; readonly botName: string }
+  >();
+  const renderedMessageText = replaceComposerBotMentions(
+    resolvedContext.text,
+    ({ botId, botName }) => {
+      const contextId = toComposerContextId(`bot-mention:${botId}:${botName}`);
+      botMentionsByContextId.set(contextId, { botId, botName });
+      return formatComposerContextReference({
+        kind: "bot-mention",
+        contextId,
+        label: `@${botName}`,
+      });
+    },
+  );
+  const compactBotTrigger = parseCompactBotTriggerMessage(row.message.id, resolvedContext.text);
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -748,6 +818,24 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
+    if (reference.kind === "bot-mention") {
+      const mention = botMentionsByContextId.get(reference.contextId);
+      const botId = mention?.botId ?? reference.contextId;
+      const label = mention ? `@${mention.botName}` : reference.label;
+      return (
+        <span
+          data-thread-find-ignore
+          data-bot-mention-chip="true"
+          className={cn(
+            "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-xs font-medium ring-1 ring-inset",
+            botAvatarToneClass(botId),
+          )}
+        >
+          <BotIcon aria-hidden="true" className="size-3 shrink-0" />
+          <span>{label}</span>
+        </span>
+      );
+    }
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
@@ -958,6 +1046,93 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       </div>
     </div>
   );
+  if (compactBotTrigger !== null) {
+    const triggerBody = compactBotTrigger.body;
+    const pillContent =
+      compactBotTrigger.kind === "proactive" ? (
+        <>
+          <Clock3Icon aria-hidden="true" className="size-3 shrink-0 text-info" />
+          <span className="font-medium text-foreground/90">
+            <T>Proactive check</T>
+          </span>
+        </>
+      ) : compactBotTrigger.kind === "onboarding" ? (
+        <>
+          <BotIcon aria-hidden="true" className="size-3 shrink-0 text-info" />
+          <span className="font-medium text-foreground/90">
+            <T>Bot onboarding</T>
+          </span>
+        </>
+      ) : compactBotTrigger.kind === "reply" ? (
+        <>
+          <span>
+            <T>Reply from</T>
+          </span>
+          <BotAvatar seed={compactBotTrigger.botId} size="xs" />
+          <span className="font-medium text-foreground/90">{compactBotTrigger.botName}</span>
+        </>
+      ) : (
+        <>
+          <BotIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+          <span>
+            <T>
+              Requested by <Var>{compactBotTrigger.sourceLabel}</Var>
+            </T>
+          </span>
+        </>
+      );
+    return (
+      <div className="flex flex-col items-center gap-1.5 py-1">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
+        >
+          {pillContent}
+          <ChevronDownIcon
+            aria-hidden="true"
+            className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+          />
+        </button>
+        {expanded || ctx.findActive ? (
+          <div
+            ref={revealFoldRef}
+            hidden={!expanded}
+            className="w-full max-w-2xl rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2.5 text-xs text-muted-foreground"
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-2xs text-muted-foreground/80">
+              <span>
+                {formatDayAwareTimestamp(
+                  row.message.createdAt,
+                  ctx.timestampFormat,
+                  undefined,
+                  undefined,
+                  m,
+                )}
+              </span>
+              {senderRef && canOpenSender ? (
+                <InlineButton
+                  onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
+                  tone="muted"
+                >
+                  <T>Open thread</T>
+                </InlineButton>
+              ) : null}
+            </div>
+            <div className="max-h-72 overflow-auto text-foreground/85">
+              <ChatMarkdown
+                text={triggerBody}
+                cwd={ctx.markdownCwd}
+                threadRef={ctx.threadRef ?? undefined}
+                lineBreaks
+              />
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div
       className="group @container flex flex-col items-end gap-1"
@@ -1156,7 +1331,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
                 <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
+                  text={renderedMessageText}
                   renderContextReference={renderContextReference}
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}

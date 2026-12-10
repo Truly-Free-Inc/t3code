@@ -32,6 +32,7 @@ import {
   AlertCircleIcon,
   ArrowUpRightIcon,
   CheckCircle2Icon,
+  ChevronDownIcon,
   CircleDashedIcon,
   CircleIcon,
   GitForkIcon,
@@ -70,6 +71,7 @@ import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { sidebarCardHeightRem, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
@@ -324,9 +326,18 @@ function SidebarBotRow({
     selectActiveRightPanelSurface(state.byThreadKey, threadRef),
   );
   const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
-  const lastVisitedAt = useUiStateStore((store) =>
+  const botKey = `${environmentId}:${bot.id}`;
+  const localLastVisitedAt = useUiStateStore((store) =>
     threadKey === null ? undefined : store.threadLastVisitedAtById[threadKey],
   );
+  const lastVisitedAt =
+    threadShell === null
+      ? undefined
+      : resolveThreadLastVisitedAt(threadShell.lastVisitedAt, localLastVisitedAt);
+  const subagentsExpanded = useUiStateStore(
+    (store) => store.botSubagentsExpandedByKey[botKey] ?? true,
+  );
+  const setBotSubagentsExpanded = useUiStateStore((store) => store.setBotSubagentsExpanded);
   const working = threadShell !== null && isThreadWorking(threadShell);
   const unread =
     threadShell !== null && !isActive && hasUnseenCompletion({ ...threadShell, lastVisitedAt });
@@ -349,6 +360,7 @@ function SidebarBotRow({
   const activeDelegatedCount = delegatedChildren.filter((child) =>
     isSubagentShellActive(child),
   ).length;
+  const subagentsNeedAttention = delegatedChildren.some((child) => subagentRequest(child) !== null);
   const visibleDelegatedChildren = delegatedChildren.slice(
     0,
     Math.max(activeDelegatedCount, MAX_VISIBLE_BOT_SUBAGENTS),
@@ -358,6 +370,7 @@ function SidebarBotRow({
     isActive && activeRightPanelSurface?.kind === "thread"
       ? activeRightPanelSurface.threadId
       : null;
+  const hasDelegatedChildren = threadRef !== null && delegatedChildren.length > 0;
 
   const startingLabel = threadShell?.latestRun?.providerStartingLabelMsg;
   const goalObjective = threadShell?.goal?.objective.trim() ?? "";
@@ -407,13 +420,16 @@ function SidebarBotRow({
       <CircleDashedIcon aria-hidden className="size-4 shrink-0" />
       {gt({ context: "bot status" })`Working`}
     </span>
-  ) : (
+  ) : unread ? (
     <>
-      {unread ? (
-        <span aria-label={gt`Unread`} className="size-2 shrink-0 rounded-full bg-info" />
-      ) : null}
+      <span className="inline-flex items-center gap-1 font-medium text-info-foreground">
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-info" />
+        <T context="bot status: unread message ready">Ready</T>
+      </span>
       <BotRelativeTime timestamp={activityTimestamp} />
     </>
+  ) : (
+    <BotRelativeTime timestamp={activityTimestamp} />
   );
 
   const providerEntry = providerEntryByInstanceId.get(bot.modelSelection.instanceId) ?? null;
@@ -433,70 +449,131 @@ function SidebarBotRow({
 
   return (
     <li className="list-none">
-      <Link
-        to="/bots/$environmentId/$botId"
-        params={buildBotRouteParams(environmentId, bot.id)}
-        onClick={onSelect}
+      <div
         className={cn(
-          "group/sidebar-row relative block w-full overflow-hidden rounded-md text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "group/sidebar-row relative w-full overflow-hidden rounded-md",
           isActive
             ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+            : unread
+              ? "bg-info/8 text-sidebar-foreground ring-1 ring-inset ring-info/25 hover:bg-info/12"
+              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
         )}
       >
-        <div
-          className="h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
-          style={{ "--sidebar-card-height": BOT_CARD_HEIGHT } as CSSProperties}
+        <Link
+          to="/bots/$environmentId/$botId"
+          params={buildBotRouteParams(environmentId, bot.id)}
+          onClick={onSelect}
+          className="block w-full text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
-            <span className="truncate text-xs font-medium text-secondary-label">{bot.name}</span>
-            {bot.kind === "team" ? (
-              <UsersIcon aria-label={gt`Team bot`} className="size-3 shrink-0 text-icon-muted" />
-            ) : null}
-            <span className="ml-auto flex h-5 shrink-0 items-center gap-1.5 text-xs tabular-nums text-secondary-label">
-              {status}
-            </span>
-          </div>
-          <div className="mt-1 flex h-5 min-w-0 items-center gap-1.5 overflow-hidden">
-            <span
-              className={cn(
-                "truncate text-sm font-medium",
-                bot.enabled ? "text-sidebar-foreground" : "text-sidebar-muted-foreground",
-              )}
-            >
-              {activity}
-            </span>
-          </div>
-          <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label">
-            <EnvironmentMachineIcon
-              aria-hidden
-              kind={environmentMachine}
-              className="size-3.5 shrink-0 text-icon-muted"
-            />
-            <span className="truncate">{environmentLabel}</span>
-            {providerEntry !== null ? (
-              <SharedTooltipTrigger
-                render={<span className="ms-auto inline-flex shrink-0 items-center" />}
-                label={modelTooltip}
-                side="top"
+          <div
+            className="h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
+            style={{ "--sidebar-card-height": BOT_CARD_HEIGHT } as CSSProperties}
+          >
+            <div className="flex h-5 min-w-0 items-center gap-1.5">
+              <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
+              <span
+                className={cn(
+                  "truncate text-xs",
+                  unread
+                    ? "font-semibold text-sidebar-foreground"
+                    : "font-medium text-secondary-label",
+                )}
               >
-                <ProviderInstanceIcon
-                  driverKind={providerEntry.driverKind}
-                  displayName={providerEntry.displayName}
-                  accentColor={providerEntry.accentColor}
-                  acpRegistryAgentId={providerEntry.acpRegistryAgentId}
-                  acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
-                  showBadge={showInstanceBadge}
-                  size="compact"
-                  iconClassName="opacity-60"
-                />
-              </SharedTooltipTrigger>
-            ) : null}
+                {bot.name}
+              </span>
+              {bot.kind === "team" ? (
+                <UsersIcon aria-label={gt`Team bot`} className="size-3 shrink-0 text-icon-muted" />
+              ) : null}
+              <span className="ml-auto flex h-5 shrink-0 items-center gap-1.5 text-xs tabular-nums text-secondary-label">
+                {status}
+              </span>
+            </div>
+            <div className="mt-1 flex h-5 min-w-0 items-center gap-1.5 overflow-hidden">
+              <span
+                className={cn(
+                  "truncate text-sm",
+                  !bot.enabled
+                    ? "font-medium text-sidebar-muted-foreground"
+                    : unread
+                      ? "font-semibold text-sidebar-foreground"
+                      : "font-medium text-sidebar-foreground",
+                )}
+              >
+                {activity}
+              </span>
+            </div>
+            <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label">
+              <EnvironmentMachineIcon
+                aria-hidden
+                kind={environmentMachine}
+                className="size-3.5 shrink-0 text-icon-muted"
+              />
+              <span className={cn("truncate", hasDelegatedChildren && "pr-12")}>
+                {environmentLabel}
+              </span>
+              {providerEntry !== null ? (
+                <SharedTooltipTrigger
+                  render={<span className="ms-auto inline-flex shrink-0 items-center" />}
+                  label={modelTooltip}
+                  side="top"
+                >
+                  <ProviderInstanceIcon
+                    driverKind={providerEntry.driverKind}
+                    displayName={providerEntry.displayName}
+                    accentColor={providerEntry.accentColor}
+                    acpRegistryAgentId={providerEntry.acpRegistryAgentId}
+                    acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
+                    showBadge={showInstanceBadge}
+                    size="compact"
+                    iconClassName="opacity-60"
+                  />
+                </SharedTooltipTrigger>
+              ) : null}
+            </div>
           </div>
-        </div>
-      </Link>
-      {threadRef !== null && visibleDelegatedChildren.length > 0 ? (
+        </Link>
+        {hasDelegatedChildren ? (
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-expanded={subagentsExpanded}
+                aria-label={
+                  subagentsExpanded
+                    ? gt`Hide subagents for ${{ name: bot.name }}`
+                    : gt`Show subagents for ${{ name: bot.name }}`
+                }
+                onClick={() => setBotSubagentsExpanded(botKey, !subagentsExpanded)}
+                className={cn(
+                  "absolute bottom-(--sidebar-content-inset) z-10 inline-flex h-4 cursor-pointer items-center gap-0.5 rounded px-1 text-2xs tabular-nums text-secondary-label transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  unread ? "hover:bg-info/16" : "hover:bg-sidebar-row-active",
+                  providerEntry !== null
+                    ? "right-[calc(var(--sidebar-row-content-inset)+1.35rem)]"
+                    : "right-(--sidebar-row-content-inset)",
+                )}
+              >
+                {subagentsNeedAttention ? (
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+                ) : activeDelegatedCount > 0 ? (
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />
+                ) : null}
+                <GitForkIcon aria-hidden className="size-3 shrink-0" />
+                <span>{delegatedChildren.length}</span>
+                <ChevronDownIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3 shrink-0 transition-transform",
+                    !subagentsExpanded && "-rotate-90",
+                  )}
+                />
+              </button>
+            }
+            label={subagentsExpanded ? gt`Hide subagents` : gt`Show subagents`}
+            side="top"
+          />
+        ) : null}
+      </div>
+      {hasDelegatedChildren && subagentsExpanded && visibleDelegatedChildren.length > 0 ? (
         <ul
           aria-label={gt`Delegated tasks for ${{ name: bot.name }}`}
           className="mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-sidebar-border/70 pl-2"

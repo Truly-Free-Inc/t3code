@@ -96,6 +96,7 @@ import {
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
+  type BotId,
   type ResponseContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
@@ -501,6 +502,8 @@ type ChatViewProps =
       embedded?: SideChatParentPanel;
       /** Hides the composer model picker when the model is owned externally (e.g. a bot). */
       hideModelPicker?: boolean;
+      /** Active bot owning this view so `@` mentions offer sibling bots and exclude self. */
+      activeBotId?: BotId;
       routeKind: "server";
       draftId?: never;
     }
@@ -4293,6 +4296,9 @@ export default function ChatView(props: ChatViewProps) {
                               <ChatComposer
                                 {...(props.routeKind === "server" && props.hideModelPicker
                                   ? { hideModelPicker: true }
+                                  : {})}
+                                {...(props.routeKind === "server" && props.activeBotId !== undefined
+                                  ? { activeBotId: props.activeBotId }
                                   : {})}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

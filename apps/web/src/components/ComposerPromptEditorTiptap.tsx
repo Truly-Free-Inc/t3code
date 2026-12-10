@@ -139,7 +139,8 @@ import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineTex
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
-import { ContextChip } from "./ContextChip";
+import { ContextChip, ContextChipLabel } from "./ContextChip";
+import { BotAvatar, botAvatarToneClass } from "./bots/botPresentation";
 import {
   ComposerContextActionsContext,
   ComposerContextReferenceChip,
@@ -415,6 +416,63 @@ const ComposerModelExtension = Node.create({
   },
   addNodeView() {
     return ReactNodeViewRenderer(ComposerModelNodeView);
+  },
+});
+
+function ComposerBotNodeView({ node }: NodeViewProps) {
+  const gt = useGT();
+  const botId = String(node.attrs.botId ?? "");
+  const botName = String(node.attrs.botName ?? "");
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <SharedTooltipTrigger
+        render={
+          <span
+            contentEditable={false}
+            spellCheck={false}
+            data-composer-bot-chip="true"
+            aria-label={gt`Bot ${{ name: botName }}`}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-xs font-medium ring-1 ring-inset",
+              botAvatarToneClass(botId),
+            )}
+          >
+            <BotAvatar
+              seed={botId}
+              size="xs"
+              className="size-3.5 rounded-sm ring-0 bg-transparent [&_svg]:size-3"
+            />
+            <ContextChipLabel>{`@${botName}`}</ContextChipLabel>
+          </span>
+        }
+        label={gt`Bot · ${{ name: botName }}`}
+      />
+    </NodeViewWrapper>
+  );
+}
+
+/** `[@<name> (botId: <id>)]` from the Bots `@` menu; `source` is the exact prompt text. */
+const ComposerBotExtension = Node.create({
+  name: "composer-bot",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      botId: { default: "" },
+      botName: { default: "" },
+      source: { default: "" },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-composer-bot]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-bot": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerBotNodeView);
   },
 });
 
@@ -1029,6 +1087,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerMentionExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
+    ComposerBotExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
@@ -1356,6 +1415,7 @@ function ComposerPromptEditorTiptapInner(
     const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "mention" ||
+      token?.type === "bot" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
     const lastToken = tokens.at(-1);

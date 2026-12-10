@@ -1,7 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { ForwardCompatibleArray, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleArray,
+  IsoDateTime,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { BotId } from "./bots.ts";
 
 /**
@@ -82,11 +87,11 @@ export type BotSkillVersion = typeof BotSkillVersion.Type;
 
 // ── Built-in behaviours ──────────────────────────────────────────────
 
-/** Proactive work runs at most hourly; the instruction is its prompt. */
+/** Proactive work runs at most every 15 minutes; the instruction is its prompt. */
 export const BotProactiveBehaviour = Schema.Struct({
   enabled: Schema.Boolean,
   intervalMinutes: Schema.Int.check(
-    Schema.isGreaterThanOrEqualTo(60),
+    Schema.isGreaterThanOrEqualTo(15),
     Schema.isLessThanOrEqualTo(7 * 24 * 60),
   ),
   /** `{{bot}}` and `{{date}}` are filled in for each run. */
@@ -165,6 +170,13 @@ export type BotSkillRemoveInput = typeof BotSkillRemoveInput.Type;
 
 export const BotBehavioursSetInput = Schema.Struct({ botId: BotId, behaviours: BotBehaviours });
 export type BotBehavioursSetInput = typeof BotBehavioursSetInput.Type;
+
+/** Runs the bot's proactive check now, in its proactive thread, whatever its schedule. */
+export const BotRunProactiveInput = Schema.Struct({ botId: BotId });
+export type BotRunProactiveInput = typeof BotRunProactiveInput.Type;
+
+export const BotRunProactiveResult = Schema.Struct({ threadId: ThreadId });
+export type BotRunProactiveResult = typeof BotRunProactiveResult.Type;
 
 /** A bot's proposal from one of its turns; the bot is the calling thread's, never an argument. */
 export const BotSkillProposeInput = Schema.Struct({

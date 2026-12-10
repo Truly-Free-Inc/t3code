@@ -66,6 +66,11 @@ const schema = getSchemaByResolvedExtensions(
       model: { default: "" },
       source: { default: "" },
     }),
+    stubAtom("composer-bot", {
+      botId: { default: "" },
+      botName: { default: "" },
+      source: { default: "" },
+    }),
     stubAtom("composer-citation", {
       citation: { default: null },
       source: { default: "" },
@@ -134,6 +139,11 @@ const plainSchema = getSchemaByResolvedExtensions(
     stubAtom("composer-model", {
       instanceId: { default: "" },
       model: { default: "" },
+      source: { default: "" },
+    }),
+    stubAtom("composer-bot", {
+      botId: { default: "" },
+      botName: { default: "" },
       source: { default: "" },
     }),
     stubAtom("composer-citation", {
@@ -735,4 +745,12 @@ describe("surroundSelectionWithMark", () => {
       selected,
     );
   });
+});
+
+it("round-trips inline bot mention chips in rich and plain docs", () => {
+  const prompt = "Ask [@TestBot (botId: bot:0f9c2d1e)] to check staging";
+  const rich = roundTrip(prompt);
+  expect(rich.value).toBe(prompt);
+  expect(rich.runs.some((run) => run.nodeName === "composer-bot")).toBe(true);
+  expect(roundTripPlain(prompt).value).toBe(prompt);
 });

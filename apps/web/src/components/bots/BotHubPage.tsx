@@ -874,6 +874,7 @@ function BotChatCanvas({
               routeKind="server"
               embedded={panel}
               hideModelPicker
+              activeBotId={bot.id}
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>

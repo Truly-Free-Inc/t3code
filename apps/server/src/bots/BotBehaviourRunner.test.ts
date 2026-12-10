@@ -137,6 +137,9 @@ it.layer(layer)("BotBehaviourRunner", (it) => {
       assert.isTrue(first?.text.startsWith("Helper: look over open tickets for 2026-12-01.\n\n"));
       assert.include(first?.text, "NO_ACTION: <short reason>");
       assert.include(first?.text, "journal/YYYY-MM-DD.md");
+      assert.include(first?.text, "t3_bot_message_owner");
+      // Its own channel, so the run never becomes the owner's main `t3` chat.
+      assert.strictEqual(first?.channel, "proactive");
       assert.strictEqual(first?.wakeId, `behaviour:proactive:${Math.floor(START / 3_600_000)}`);
       yield* TestClock.setTime(START + 61 * 60 * 1000);
       yield* runner.sweep(wake);

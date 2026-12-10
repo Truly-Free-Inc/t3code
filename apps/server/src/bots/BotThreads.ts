@@ -37,6 +37,37 @@ export const T3_OWNER_ASKER: BotAsker = {
   displayName: "T3 Code user",
 };
 
+/** The channel one bot (or an agent's thread) uses to wake another bot through `t3_bot_message`. */
+export const BOT_CHANNEL = "bot";
+export const MAX_BOT_HOPS = 3;
+
+/**
+ * Proactive checks run in their own conversation channel, so they never become the owner's main
+ * chat (the newest `t3` conversation); findings reach that chat through `t3_bot_message_owner`.
+ */
+export const BOT_PROACTIVE_CHANNEL = "proactive";
+
+/**
+ * A bot-channel asker's id: who sent it, the thread its reply goes back to, and how many bot hops
+ * deep the chain is. Kept in the id so routing needs no extra column.
+ */
+export const formatBotAskerId = (sender: string, hop: number, replyThreadId?: ThreadId): string =>
+  `${sender}${replyThreadId === undefined ? "" : `|reply=${replyThreadId}`}#hop=${hop}`;
+
+/** The hop count and reply route a turn's asker carries; hop 0 for anyone not on the bot channel. */
+export const parseBotAskerRoute = (
+  asker: Pick<BotAsker, "channel" | "id">,
+): { readonly hop: number; readonly replyThreadId?: ThreadId } => {
+  if (asker.channel !== BOT_CHANNEL) return { hop: 0 };
+  const match = /^(.*)#hop=(\d+)$/su.exec(asker.id);
+  if (match === null) return { hop: 1 };
+  const hop = Number.parseInt(match[2]!, 10);
+  const head = match[1]!;
+  const replyAt = head.lastIndexOf("|reply=");
+  const reply = replyAt === -1 ? "" : head.slice(replyAt + "|reply=".length);
+  return reply === "" ? { hop } : { hop, replyThreadId: ThreadId.make(reply) };
+};
+
 export interface BotThreadPolicy {
   readonly botId: BotId;
   readonly name: string;

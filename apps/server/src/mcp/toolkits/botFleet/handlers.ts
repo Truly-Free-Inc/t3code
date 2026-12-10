@@ -1,4 +1,11 @@
-import { type BotAsker, type BotError, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  BOT_T3_CHANNEL,
+  type BotError,
+  type OrchestrationV2ThreadShell,
+  OrchestratorMcpFailure,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
 import * as BotService from "../../../bots/BotService.ts";
@@ -7,10 +14,15 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
-import { BOT_CREATE_TOOL, BOT_LIST_TOOL, BOT_MESSAGE_TOOL, BotFleetToolkit } from "./tools.ts";
+import {
+  BOT_CREATE_TOOL,
+  BOT_LIST_TOOL,
+  BOT_MESSAGE_OWNER_TOOL,
+  BOT_MESSAGE_TOOL,
+  BotFleetToolkit,
+} from "./tools.ts";
 
-export const BOT_CHANNEL = "bot";
-export const MAX_BOT_HOPS = 3;
+export { BOT_CHANNEL, MAX_BOT_HOPS, formatBotAskerId } from "../../../bots/BotThreads.ts";
 
 const INSTRUCTIONS_PREVIEW_MAX_CHARS = 200;
 
@@ -31,14 +43,6 @@ export const DEFAULT_BOT_ALLOW_TOOLS: ReadonlyArray<string> = [
 ];
 
 const BOT_ROUTINES_MCP_TOOL = "mcp__t3-code__bot_routines";
-
-export const formatBotAskerId = (sender: string, hop: number): string => `${sender}#hop=${hop}`;
-
-const parseBotAskerHop = (asker: Pick<BotAsker, "channel" | "id">): number => {
-  if (asker.channel !== BOT_CHANNEL) return 0;
-  const match = /#hop=(\d+)$/u.exec(asker.id);
-  return match?.[1] === undefined ? 1 : Number.parseInt(match[1], 10);
-};
 
 const previewInstructions = (instructions: string): string => {
   const normalized = instructions.trim().replaceAll(/\s+/gu, " ");
@@ -70,6 +74,26 @@ const botThreadsFailure = (error: BotThreads.BotThreadsReadError) =>
     code: "orchestration_error",
     message: error.message,
   });
+
+/** Who asked for the calling thread's current turn, and that turn's message; none before a run. */
+const currentTurn = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  shell: Pick<OrchestrationV2ThreadShell, "activeRunId" | "latestRunId"> | null,
+) {
+  const runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
+  if (runId === null) return undefined;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const botThreads = yield* BotThreads.BotThreads;
+  const { runs } = yield* threads
+    .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+    .pipe(Effect.mapError(unavailable));
+  const run = runs.find((candidate) => candidate.id === runId);
+  if (run === undefined) return undefined;
+  const asker = yield* botThreads
+    .askerForMessage(threadId, run.userMessageId)
+    .pipe(Effect.mapError(botThreadsFailure));
+  return { asker, messageId: run.userMessageId };
+});
 
 export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
   [BOT_LIST_TOOL]: McpToolAccess.reads((params) =>
@@ -154,7 +178,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
           kind: params.kind ?? "personal",
           instructions: params.instructions,
           modelSelection,
-          runtimeMode: params.runtimeMode ?? "auto",
+          runtimeMode: params.runtimeMode ?? "full-access",
           toolPolicy: {
             mcpServers: params.mcpServers === undefined ? [] : [...params.mcpServers],
             allow,
@@ -203,25 +227,14 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
 
       let currentHop = 0;
       if (callerBot !== undefined && scope.thread !== undefined) {
-        const runId = callerShell?.activeRunId ?? callerShell?.latestRunId ?? null;
-        if (runId !== null) {
-          const { runs } = yield* threads
-            .getThreadRecords(scope.thread.threadId, ["runs"], { runIds: [runId] })
-            .pipe(Effect.mapError(unavailable));
-          const activeRun = runs.find((run) => run.id === runId);
-          if (activeRun !== undefined) {
-            const asker = yield* botThreads
-              .askerForMessage(scope.thread.threadId, activeRun.userMessageId)
-              .pipe(Effect.mapError(botThreadsFailure));
-            currentHop = parseBotAskerHop(asker);
-          }
-        }
+        const turn = yield* currentTurn(scope.thread.threadId, callerShell);
+        if (turn !== undefined) currentHop = BotThreads.parseBotAskerRoute(turn.asker).hop;
       }
 
       const nextHop = currentHop + 1;
-      if (nextHop > MAX_BOT_HOPS) {
+      if (nextHop > BotThreads.MAX_BOT_HOPS) {
         return yield* invalid(
-          `Bot-to-bot message hop limit (${MAX_BOT_HOPS}) reached. Reply to the caller or stop instead of forwarding further.`,
+          `Bot-to-bot message hop limit (${BotThreads.MAX_BOT_HOPS}) reached. Answer in your own reply instead of forwarding further.`,
         );
       }
 
@@ -258,23 +271,103 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
       const woken = yield* bots
         .wake({
           botId: target.id,
-          channel: BOT_CHANNEL,
+          channel: BotThreads.BOT_CHANNEL,
           conversationKey,
           asker: {
-            channel: BOT_CHANNEL,
-            id: formatBotAskerId(callerSenderId, nextHop),
+            channel: BotThreads.BOT_CHANNEL,
+            id: BotThreads.formatBotAskerId(callerSenderId, nextHop, scope.thread?.threadId),
             displayName: callerDisplayName,
           },
           text: params.text,
         })
         .pipe(Effect.mapError(toFailure));
 
+      // Mirrors BotService's delivery rule: a reply into a bot thread is one more hop.
+      const replyDelivery =
+        scope.thread === undefined
+          ? `${target.name}'s reply stays in its own thread.`
+          : callerBot !== undefined && nextHop >= BotThreads.MAX_BOT_HOPS
+            ? `This was the last hop allowed, so ${target.name}'s reply stays in its own thread.`
+            : `${target.name}'s reply will arrive in this thread automatically when it finishes. End your turn instead of waiting or polling.`;
+
       return {
         botId: target.id,
         botName: target.name,
         threadId: woken.threadId,
         conversationKey: woken.conversationKey,
+        replyDelivery,
       };
+    }),
+  ),
+
+  [BOT_MESSAGE_OWNER_TOOL]: McpToolAccess.writesWithCapability((params) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const bots = yield* BotService.BotService;
+      const botThreads = yield* BotThreads.BotThreads;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const random = yield* SecureRandom.SecureRandom;
+
+      if (scope.thread === undefined) {
+        return yield* denied(`Only a bot's own threads can call ${BOT_MESSAGE_OWNER_TOOL}.`);
+      }
+      const threadId = scope.thread.threadId;
+      if (scope.thread.subagent === true) {
+        return yield* denied(`Subagent threads cannot call ${BOT_MESSAGE_OWNER_TOOL}.`);
+      }
+      const callerShell = yield* threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(unavailable));
+      if (callerShell?.lineage.relationshipToParent === "subagent") {
+        return yield* denied(`Subagent threads cannot call ${BOT_MESSAGE_OWNER_TOOL}.`);
+      }
+      const callerBot = yield* botThreads
+        .forThread(threadId)
+        .pipe(Effect.mapError(botThreadsFailure));
+      if (callerBot === undefined) {
+        return yield* denied(`Only a bot's own threads can call ${BOT_MESSAGE_OWNER_TOOL}.`);
+      }
+
+      const listed = yield* bots.list().pipe(Effect.mapError(toFailure));
+      const bot = listed.bots.find((candidate) => candidate.id === callerBot.botId);
+      if (bot === undefined) {
+        return yield* invalid("This thread's bot no longer exists.");
+      }
+      if (bot.latestThreadId === threadId) {
+        return yield* invalid(
+          `You are already in your main chat with your owner. Reply directly here instead of calling ${BOT_MESSAGE_OWNER_TOOL}.`,
+        );
+      }
+
+      const turn = yield* currentTurn(threadId, callerShell);
+      if (
+        turn !== undefined &&
+        BotThreads.parseBotAskerRoute(turn.asker).hop >= BotThreads.MAX_BOT_HOPS
+      ) {
+        return yield* denied(
+          `Bot-to-bot message hop limit (${BotThreads.MAX_BOT_HOPS}) reached. Answer in your own reply instead.`,
+        );
+      }
+
+      const sourceLabel =
+        turn === undefined
+          ? "from background thread"
+          : turn.asker.channel === BotThreads.BOT_CHANNEL
+            ? `from ${turn.asker.displayName}`
+            : turn.messageId.startsWith(`bot-wake:${bot.id}:behaviour:proactive`)
+              ? "from proactive check"
+              : turn.asker.channel === BOT_T3_CHANNEL
+                ? "from background thread"
+                : `from ${turn.asker.displayName} on ${turn.asker.channel}`;
+
+      const woke = yield* bots
+        .wakeOwnerThread({
+          botId: bot.id,
+          text: `[Action requested ${sourceLabel}]:\n\n${params.text}\n\nRespond or take action directly for your owner here.`,
+          wakeId: `owner-msg:${yield* random.uuidV4()}`,
+        })
+        .pipe(Effect.mapError(toFailure));
+      return { threadId: woke.threadId, delivered: true };
     }),
   ),
 });

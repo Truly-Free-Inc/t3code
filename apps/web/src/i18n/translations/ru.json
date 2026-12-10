@@ -1,4 +1,6 @@
 {
+  "b8121b7a84d31032": "Team bot",
+  "8446f1c8af494108": "Personal bot",
   "58340a699c9ec941": "Боковой чат",
   "ee478f4526b4ca8f": "Тред",
   "e059497cb4d3306a": ["Тред на ", ["machine"]],
@@ -7569,6 +7571,8 @@
   "2f385da7651ca4b1": ["Разрешения: ", ["label"]],
   "f0d4573b2e03e2a7": "Разрешения",
   "6443f220f6574402": ["Предпросмотр ", ["path"]],
+  "abdd1ad855914fe4": ["Bot ", ["name"]],
+  "37303f3851f78a17": ["Bot · ", ["name"]],
   "32fc3d65c651252d": "Подтвердите действие",
   "ba27d9c3929e12cb": "Это действие требует вашего подтверждения.",
   "e74139c17fab1fa1": "Подтвердить",
@@ -8648,6 +8652,8 @@
   "feb74aaaa671c005": "Это время уже прошло. Выберите другое.",
   "9fc9c45ad6a9bd17": "Действие с тредом недоступно",
   "c09ae2eda0c0bdb5": "Это подключение не может изменить один или несколько выбранных тредов.",
+  "ea56b378edc75132": "Bots need attention",
+  "06c20778d6844111": "Bots have unread updates",
   "b80b9f86f2172c46": "Все проекты",
   "7f1ecb85ce32596b": "Не удалось скопировать ветку",
   "373e4ba119612e4e": "Не удалось скопировать ID треда",
@@ -10595,6 +10601,41 @@
   "e7588632064e0364": "Скопировано",
   "6d2335b812e03dc1": "Copy CLI command",
   "2355f2efe1721d33": "Delete bot",
+  "21b98f01e2abbed5": "a bot",
+  "b00b65389d50d910": "The message was not delivered",
+  "e5a1820433016df7": "Open bot conversation",
+  "e355cabfcbaaa94a": ["Open conversation with ", ["botName"], ", working"],
+  "65226a726f9f8586": ["Open conversation with ", ["botName"]],
+  "4798f392b4b47c5b": [
+    "Could not message ",
+    {
+      "t": "BotAvatar",
+      "i": 1
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    }
+  ],
+  "542df7fd8bb6a7fa": [
+    "Messaged ",
+    {
+      "t": "BotAvatar",
+      "i": 1
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    }
+  ],
   "24b2ae212a759825": "Interval must be at least 1 minute.",
   "5f96fdd99c8cf3f9": "Enter time as HH:MM (24-hour).",
   "b50f971f593355a5": "Choose a valid date and time.",
@@ -10718,8 +10759,10 @@
   "bd16bf4f5b345f81": "Approval",
   "f22c93255f381476": "Input",
   "e6c953ad5a740c75": "Working",
-  "33db9717f03232b4": "Unread",
   "e6677c88b6b19a4b": "Team bot",
+  "39f8d92da7e0a0ef": ["Hide subagents for ", ["name"]],
+  "e9f44acc62730297": ["Show subagents for ", ["name"]],
+  "2037ef971c4b7232": "Hide subagents",
   "558811959ad2db3f": ["Delegated tasks for ", ["name"]],
   "079a92222918f973": "Waiting for approval",
   "487e8dcf1478e355": "Waiting for input",
@@ -10729,6 +10772,7 @@
   "a3c714fee8517b28": "Org team bots",
   "fead2da31d774527": "No bots yet",
   "9188f0608a8ebb58": "No matching bots",
+  "63655c8495728f27": "Ready",
   "090b05beb36d772c": "Org team bots",
   "a962846abd7b0dbe": "Comms",
   "4ece402ab42212cd": [["seconds"], " с"],
@@ -11800,6 +11844,7 @@
   "a35ead4a249eb413": "Не удалось удалить боковой чат",
   "82da957e7e4f0b27": "Не удалось остановить воркфлоу",
   "4366cec76d6e7174": "Не удалось остановить субагента",
+  "1c0576636ebfd6f4": [["sender"], " ⇄ ", ["target"]],
   "1c6364f171ad0ff0": "Добавляет этот боковой чат к следующему сообщению основного треда.",
   "45c215da3febd92d": "Удалить боковой чат",
   "62f78eb2a68beddf": "Закрыть боковой чат",
@@ -12391,6 +12436,16 @@
   "5b30ae788fdc4fd0": "Отправка…",
   "835b802a3c6cb7ef": [
     "Скачать ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66f4c9ec54d73e82": "Proactive check",
+  "9eeb1c43ef6d97c1": "Bot onboarding",
+  "76706430154993fb": "Reply from",
+  "c07446ba3a19fb30": [
+    "Requested by ",
     {
       "i": 1,
       "v": "v"
@@ -17800,11 +17855,22 @@
   "3943d8479dc44551": "Опрашивать состояние питания хоста, когда нет активного клиента.",
   "d13f97c11d2f322b": "Сбросить всё",
   "cc310b2ec0179edf": "Настроить фоновую активность",
+  "51793704e1252cce": "Every 15 minutes",
+  "8ef52dfb6285131a": "Every 30 minutes",
+  "ea11cc4b2e5853c4": "Every hour",
+  "d42125309694d44f": "Every 4 hours",
+  "4c761a11342ce119": "Every 12 hours",
+  "1aba15d288267a0f": "Daily",
+  "b3f11f03195b5d6b": "Weekly",
   "98c013580b5c1668": ["Работает v", ["version"]],
   "824ce6d82e91b64a": ["v", ["version"]],
   "a620f4e72fb07ac0": "предложена ботом",
   "257b98ef9ec4960a": "написана вами",
+  "7e4714b099f245b6": "Proactive check started",
+  "77de8ae222012671": "If anything needs your attention, this bot will post to its main chat.",
+  "40373ae98a848e74": ["Каждые ", ["minutes"], " мин"],
   "31c90e9990bf138b": "Встроенные действия",
+  "04707108cc32d263": "Proactive cadence",
   "2be631b39a328cc0": "Что делать каждый раз",
   "61f1c5e60bf68b45": "Просмотреть открытые заявки и сообщить обо всём, что требует внимания.",
   "48c9f7a8987e8cc2": "Загрузка навыков…",
@@ -17823,20 +17889,34 @@
   "770091050c4d0f29": "Инструкции (Markdown)",
   "f542b03573fb0a55": "Сохранить навык",
   "b7a9c0f19b3cabc3": "Встроенные действия",
+  "5977e1c3bd433444": "Run check now",
   "204da46f1a86acaf": "Проактивная работа",
-  "8f1a3dd56f4ff902": "Каждые (часов)",
-  "5f305be635c6ac94": [
-    "Работает в собственной ветке бота. ",
+  "40fc073912ab957b": "Cadence",
+  "e22bebed4b342d94": [
+    "Runs quietly in the background. Calls ",
     {
+      "t": "code",
       "i": 1,
-      "v": "v"
+      "c": "t3_bot_message_owner"
     },
-    " и ",
+    " when something is ready for you, or stays silent with ",
     {
+      "t": "code",
       "i": 2,
+      "c": "NO_ACTION"
+    },
+    ".",
+    " ",
+    {
+      "i": 3,
       "v": "v"
     },
-    " подставляются каждый раз."
+    " and ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    " are filled in each time."
   ],
   "0a7482cd8e759216": "Представляться, когда кто-то пишет впервые",
   "bbf4a46fdcb28a02": "Напоминать о себе, когда человек долго молчит",
@@ -23426,7 +23506,6 @@
   "982a5d73c4d3653c": "При событии GitHub",
   "ee6389e801d2cf3e": "При получении письма",
   "2b216db27a077978": ["Один раз, ", ["time"]],
-  "40373ae98a848e74": ["Каждые ", ["minutes"], " мин"],
   "e072db7a156409f6": ["Каждые ", ["seconds"], " с"],
   "6b3d4217064fa954": ["Ежедневно в ", ["time"]],
   "362df710a2391084": ["Ежедневно в ", ["time"], " ", ["zone"]],

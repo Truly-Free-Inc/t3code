@@ -631,6 +631,72 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
+  it.effect("runs proactive checks in their own thread and reaches the owner's main chat", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const sql = yield* SqlClient.SqlClient;
+          const { bot } = yield* bots.upsert(botInput());
+          const latest = bots
+            .list()
+            .pipe(
+              Effect.map(
+                ({ bots: listed }) => listed.find((entry) => entry.id === bot.id)?.latestThreadId,
+              ),
+            );
+
+          // No instruction written yet: the built-in default runs, outside the owner's chat.
+          const proactive = yield* bots.runProactiveNow({ botId: bot.id });
+          assert.include(
+            (yield* Ref.get(world.launches))[0]?.initialMessage?.text ?? "",
+            "t3_bot_message_owner",
+          );
+          assert.isUndefined(yield* latest);
+
+          // A bot with no owner chat yet gets one.
+          const owner = yield* bots.wakeOwnerThread({
+            botId: bot.id,
+            text: "Ready for review.",
+            wakeId: "owner-msg:1",
+          });
+          assert.strictEqual(owner.conversationKey, "main");
+          assert.notStrictEqual(owner.threadId, proactive.threadId);
+          assert.strictEqual(yield* latest, owner.threadId);
+
+          yield* sql`
+            INSERT INTO bot_behaviour (bot_id, behaviours_json)
+            VALUES (${bot.id}, '{"proactive":{"enabled":true,"intervalMinutes":15,"instruction":"Check {{bot}}'' tickets."}}')
+          `;
+          const again = yield* bots.runProactiveNow({ botId: bot.id });
+          assert.strictEqual(again.threadId, proactive.threadId);
+          const sent = (yield* Ref.get(world.commands)).at(-1);
+          assert.isTrue(
+            sent?.type === "message.dispatch" && sent.text.startsWith("Check Helper' tickets."),
+          );
+          const [row] = yield* sql<{ readonly last_proactive_at: string | null }>`
+            SELECT last_proactive_at FROM bot_behaviour WHERE bot_id = ${bot.id}
+          `;
+          assert.isNotNull(row?.last_proactive_at ?? null);
+          assert.strictEqual(yield* latest, owner.threadId);
+
+          const second = yield* bots.wakeOwnerThread({
+            botId: bot.id,
+            text: "One more thing.",
+            wakeId: "owner-msg:2",
+          });
+          assert.strictEqual(second.threadId, owner.threadId);
+
+          yield* bots.setEnabled({ id: bot.id, enabled: false });
+          const refused = yield* bots.runProactiveNow({ botId: bot.id }).pipe(Effect.flip);
+          assert.strictEqual(refused.reason, "bot-disabled");
+        }),
+      );
+    }),
+  );
+
   it.effect("refuses to wake a bot on a provider that cannot enforce its tool policy", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -1113,6 +1179,140 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         }),
       );
     }),
+  );
+
+  it.effect(
+    "delivers a messaged bot's answer back to the asking thread once, within the hop cap",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const botThreads = yield* BotThreads.BotThreads;
+            const { bot: caller } = yield* bots.upsert(botInput({ name: "Darrow" }));
+            const { bot: target } = yield* bots.upsert(botInput({ name: "TestBot" }));
+            const { threadId: callerThreadId } = yield* bots.message({
+              botId: caller.id,
+              text: "Ask TestBot.",
+            });
+            const regularThreadId = ThreadId.make("thread:regular");
+            yield* Ref.update(world.threads, (all) => new Set(all).add(regularThreadId));
+
+            /** TestBot answers one message from `sender` asking for a reply in `replyThreadId`. */
+            const answerFrom = (input: {
+              readonly sender: string;
+              readonly hop: number;
+              readonly replyThreadId: ThreadId;
+              readonly key: string;
+              readonly runId: string;
+              readonly text: string;
+            }) =>
+              Effect.gen(function* () {
+                const { threadId } = yield* bots.wake({
+                  botId: target.id,
+                  channel: BotThreads.BOT_CHANNEL,
+                  conversationKey: input.key,
+                  asker: {
+                    channel: BotThreads.BOT_CHANNEL,
+                    id: BotThreads.formatBotAskerId(input.sender, input.hop, input.replyThreadId),
+                    displayName: "Asker",
+                  },
+                  text: "ping",
+                  wakeId: input.runId,
+                });
+                yield* Ref.set(world.runMessage, `bot-wake:${target.id}:${input.runId}`);
+                const payload = {
+                  id: `answer-${input.runId}`,
+                  threadId,
+                  runId: input.runId,
+                  role: "assistant",
+                  streaming: false,
+                  text: input.text,
+                  createdAt: DateTime.makeUnsafe("2026-12-09T00:00:01.000Z"),
+                };
+                yield* Ref.update(world.messages, (all) => [...all, payload]);
+                const completed = {
+                  type: "run.updated",
+                  threadId,
+                  payload: { id: input.runId, threadId, status: "completed" },
+                } as never;
+                yield* bots.handle(completed);
+                yield* bots.handle(completed);
+                return threadId;
+              });
+            const repliesTo = (threadId: ThreadId) =>
+              Ref.get(world.commands).pipe(
+                Effect.map((commands) =>
+                  commands.flatMap((command) =>
+                    command.type === "message.dispatch" &&
+                    command.threadId === threadId &&
+                    command.messageId.startsWith("bot-reply:")
+                      ? [command]
+                      : [],
+                  ),
+                ),
+              );
+
+            const targetThreadId = yield* answerFrom({
+              sender: caller.id,
+              hop: 1,
+              replyThreadId: callerThreadId,
+              key: `bot-chat:${caller.id}`,
+              runId: "run-1",
+              text: "pong",
+            });
+            const [reply, ...extra] = yield* repliesTo(callerThreadId);
+            assert.lengthOf(extra, 0);
+            assert.strictEqual(reply?.text, `[Reply from TestBot (${target.id})]:\n\npong`);
+            assert.strictEqual(reply?.senderThreadId, targetThreadId);
+            assert.deepStrictEqual(
+              yield* botThreads.askerForMessage(callerThreadId, reply!.messageId),
+              {
+                channel: BotThreads.BOT_CHANNEL,
+                id: BotThreads.formatBotAskerId(target.id, 2),
+                displayName: "TestBot",
+              },
+            );
+            const replies = (yield* auditRows(target.id)).filter((row) => row.kind === "reply");
+            assert.deepStrictEqual(
+              replies.map((row) => [row.subject, row.outcome]),
+              [[`thread:${callerThreadId}`, "posted"]],
+            );
+
+            // One more bot hop would pass the cap: the answer stays in TestBot's thread.
+            yield* answerFrom({
+              sender: caller.id,
+              hop: BotThreads.MAX_BOT_HOPS,
+              replyThreadId: callerThreadId,
+              key: `bot-chat:${caller.id}`,
+              runId: "run-2",
+              text: "too deep",
+            });
+            assert.lengthOf(yield* repliesTo(callerThreadId), 1);
+
+            // A regular thread gets the answer whatever the hop, with no bot turn recorded for it.
+            yield* answerFrom({
+              sender: `thread:${regularThreadId}`,
+              hop: BotThreads.MAX_BOT_HOPS,
+              replyThreadId: regularThreadId,
+              key: `thread:${regularThreadId}`,
+              runId: "run-3",
+              text: "for you",
+            });
+            const regularReplies = yield* repliesTo(regularThreadId);
+            assert.deepStrictEqual(
+              regularReplies.map((command) => command.text),
+              [`[Reply from TestBot (${target.id})]:\n\nfor you`],
+            );
+            assert.deepStrictEqual(
+              yield* botThreads.askerForMessage(regularThreadId, regularReplies[0]!.messageId),
+              BotThreads.T3_OWNER_ASKER,
+            );
+          }),
+        );
+      }),
   );
 
   it.effect("keeps the gateway's client secret in the secret store, never in the bot", () =>

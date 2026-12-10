@@ -33,14 +33,21 @@ const INTRO_NOTE =
 const checkInText = (days: number) =>
   `[Built-in check-in: this person hasn't written to you for ${days} days. Send them a short, friendly check-in: ask whether anything you were helping with needs a follow-up. Don't repeat earlier answers.]`;
 
-const proactiveText = (instruction: string, now: DateTime.Utc) =>
+/** The prompt a proactive run gets when its owner has not written one. */
+export const DEFAULT_PROACTIVE_INSTRUCTION =
+  "Review your brain files (AGENTS.md, MEMORY.md, notes/, journal/) and any recent context. Check if anything is ready or needs your owner's attention. If something is worth surfacing, use t3_bot_message_owner to brief your owner in your main chat; otherwise reply NO_ACTION.";
+
+/** The text a proactive run's turn gets, its `{{bot}}` and `{{date}}` filled in. */
+export const proactiveWakeText = (instruction: string, bot: string, now: DateTime.Utc) =>
   [
-    instruction,
-    `[Built-in proactive check (${DateTime.formatIso(now).slice(0, 10)}): inspect what needs attention. If you have a brain folder, log what you observed to \`journal/YYYY-MM-DD.md\` and update \`MEMORY.md\` if something durable changed. When nothing warrants interrupting your owner, reply only \`NO_ACTION: <short reason>\` and nothing will be posted.]`,
+    instruction
+      .replaceAll("{{bot}}", bot)
+      .replaceAll("{{date}}", DateTime.formatIso(now).slice(0, 10)),
+    `[Built-in proactive check (${DateTime.formatIso(now).slice(0, 10)}): inspect what needs attention. If you have a brain folder, log what you observed to \`journal/YYYY-MM-DD.md\` and update \`MEMORY.md\` if something durable changed. This run is not your main chat with your owner, so your reply here is not shown to them. When something is ready or worth interrupting your owner about, call \`t3_bot_message_owner\` with a clear, concise summary or the action to take in your main chat with them. When nothing warrants interrupting your owner, reply only \`NO_ACTION: <short reason>\` and stay silent.]`,
   ].join("\n\n");
 
 /** The behaviour's own conversation, so proactive work keeps one thread per bot. */
-const PROACTIVE_CONVERSATION_KEY = "behaviour:proactive";
+export const PROACTIVE_CONVERSATION_KEY = "behaviour:proactive";
 
 const decodeBehaviours = Schema.decodeUnknownEffect(Schema.fromJsonString(BotBehaviours));
 const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
@@ -48,9 +55,6 @@ const encodeAsker = Schema.encodeUnknownEffect(Schema.fromJsonString(BotAsker));
 
 const isOwnerInT3 = (input: Pick<BotWakeInput, "channel">) => input.channel === BOT_T3_CHANNEL;
 const askerRef = (asker: BotAsker) => `${asker.channel}:${asker.id}`;
-
-const fillInstruction = (template: string, bot: string, now: DateTime.Utc) =>
-  template.replaceAll("{{bot}}", bot).replaceAll("{{date}}", DateTime.formatIso(now).slice(0, 10));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -137,10 +141,10 @@ const make = Effect.gen(function* () {
             bot.bot_id,
             wake({
               botId: bot.bot_id,
-              channel: BOT_T3_CHANNEL,
+              channel: BotThreads.BOT_PROACTIVE_CHANNEL,
               conversationKey: PROACTIVE_CONVERSATION_KEY,
               asker: BotThreads.T3_OWNER_ASKER,
-              text: proactiveText(fillInstruction(proactive.instruction, bot.name, nowUtc), nowUtc),
+              text: proactiveWakeText(proactive.instruction, bot.name, nowUtc),
               // One run per interval slot, so a sweep repeated after a crash sends it once.
               wakeId: `behaviour:proactive:${Math.floor(
                 DateTime.toEpochMillis(nowUtc) / (proactive.intervalMinutes * 60_000),

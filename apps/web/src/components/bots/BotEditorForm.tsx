@@ -223,7 +223,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   kind: "personal",
   instructions: "",
   modelSelection: null,
-  runtimeMode: "auto",
+  runtimeMode: "full-access",
   workspaceMode: "brain",
   brainPath: null,
   projectId: "",

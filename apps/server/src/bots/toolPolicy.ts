@@ -41,6 +41,9 @@ export function mcpToolName(server: string, tool: string): string {
 /** Every bot may propose a skill: a proposal changes nothing until the bot's owner accepts it. */
 export const BOT_SKILL_PROPOSE_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_skill_propose");
 
+/** Every bot may write to its owner's main chat with it, unless its policy denies that. */
+export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_message_owner");
+
 /** The plugin name a bot's skills load under; Claude names them `bot-skills:<name>`. */
 export const BOT_SKILLS_PLUGIN = "bot-skills";
 
@@ -76,6 +79,7 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (NEVER_FOR_BOTS.has(toolName)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
+  if (toolName === BOT_MESSAGE_OWNER_TOOL) return true;
   return policy.allow.some((glob) => globMatches(glob, toolName));
 }
 
