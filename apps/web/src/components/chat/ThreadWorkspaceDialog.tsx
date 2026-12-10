@@ -111,6 +111,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
       project.environmentId === thread.environmentId &&
       !project.archivedAt &&
       !project.isScratch &&
+      !project.isBots &&
       (project.id !== shell?.projectId || shell.worktreePath !== null) &&
       (query === "" ||
         foldSearchText(project.title).includes(query) ||

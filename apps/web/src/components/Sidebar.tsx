@@ -77,6 +77,7 @@ import {
   type ThreadGroup,
   type ThreadId,
 } from "@t3tools/contracts";
+import { isBotsProject, isBotThreadId } from "@t3tools/client-runtime/state/projects";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
 import {
@@ -902,9 +903,12 @@ function isOptimisticDropReleased(input: {
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
 function useSidebarLookups() {
   const gt = useGT();
-  const projects = useProjects();
-  const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
+  const projects = useProjects().filter(
+    (project) =>
+      !isBotsProject(project, serverConfigs.get(project.environmentId)?.botsWorkspaceRoot),
+  );
+  const environments = useEnvironmentIdentities();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -1280,7 +1284,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = useQuietThreadShells(isSearchingThreads);
+  const threads = useQuietThreadShells(isSearchingThreads).filter(
+    (thread) => !isBotThreadId(thread.id),
+  );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3933,6 +3939,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarBotsList
               environmentIds={botsEnabledEnvironmentIds}
               environmentLabelById={environmentLabelById}
+              environmentMachineById={environmentMachineById}
+              providerEntriesByEnvironment={providerEntriesByEnvironment}
               searchQuery={botSearchQuery}
               onNewBot={handleNewBot}
             />

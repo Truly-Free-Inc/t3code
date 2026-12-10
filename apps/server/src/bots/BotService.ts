@@ -32,6 +32,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -44,6 +45,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { scrubSecretsText } from "../feedback/scrubFeedback.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
@@ -51,6 +53,7 @@ import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
 import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as BotWorkspace from "./BotWorkspace.ts";
 
 /** No answer from the asker in this long is No. */
 const BOT_APPROVAL_TIMEOUT = Duration.minutes(10);
@@ -187,6 +190,9 @@ const BEHAVIOUR_SWEEP_INTERVAL = Duration.minutes(5);
 
 const make = Effect.gen(function* () {
   const behaviourRunner = yield* Effect.serviceOption(BotBehaviourRunner.BotBehaviourRunner);
+  const workspace = yield* Effect.serviceOption(BotWorkspace.BotWorkspace);
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const pathService = yield* Effect.serviceOption(Path.Path);
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
   const botThreads = yield* BotThreads.BotThreads;
@@ -246,7 +252,23 @@ const make = Effect.gen(function* () {
       { discard: true },
     );
 
+  const isBrain = (worktreePath: string) =>
+    Option.isSome(serverConfig) &&
+    Option.isSome(pathService) &&
+    BotWorkspace.isBrainPath(worktreePath, serverConfig.value.baseDir, pathService.value);
+
   const decodeRow = Effect.fnUntraced(function* (row: BotRow) {
+    const workspaceStrategy = yield* decodeJson(row.workspace_strategy_json);
+    const brainPath =
+      typeof workspaceStrategy === "object" &&
+      workspaceStrategy !== null &&
+      "type" in workspaceStrategy &&
+      workspaceStrategy.type === "existing_worktree" &&
+      "worktreePath" in workspaceStrategy &&
+      typeof workspaceStrategy.worktreePath === "string" &&
+      isBrain(workspaceStrategy.worktreePath)
+        ? workspaceStrategy.worktreePath
+        : undefined;
     return yield* decodeBot({
       id: row.bot_id,
       name: row.name,
@@ -257,7 +279,8 @@ const make = Effect.gen(function* () {
       modelSelection: yield* decodeJson(row.model_selection_json),
       runtimeMode: row.runtime_mode,
       projectId: row.project_id,
-      workspaceStrategy: yield* decodeJson(row.workspace_strategy_json),
+      workspaceStrategy,
+      ...(brainPath === undefined ? {} : { brainPath }),
       toolPolicy: yield* decodeJson(row.tool_policy_json),
       ...(row.gateway_json === null
         ? {}
@@ -360,6 +383,31 @@ const make = Effect.gen(function* () {
     return { bots: rows };
   });
 
+  const provisionBrain = Effect.fnUntraced(function* (
+    botId: BotId,
+    name: string,
+    existingPath: string | undefined,
+  ) {
+    if (Option.isNone(workspace)) {
+      return yield* fail(
+        "invalid",
+        "Bots without a project are not available on this environment. Choose a project.",
+        botId,
+      );
+    }
+    const brain = yield* workspace.value
+      .ensureBrainFolder({
+        botId,
+        name,
+        ...(existingPath === undefined ? {} : { existingPath }),
+      })
+      .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", botId)));
+    return {
+      projectId: brain.projectId,
+      workspaceStrategy: { type: "existing_worktree" as const, worktreePath: brain.brainPath },
+    };
+  });
+
   const upsert: BotService["Service"]["upsert"] = Effect.fn("BotService.upsert")(function* (input) {
     yield* requireEnabledInSettings;
     const now = yield* nowIso;
@@ -371,6 +419,18 @@ const make = Effect.gen(function* () {
       return yield* fail("not-found", "Bot not found.", input.id);
     }
     const id = existing?.id ?? BotId.make(`bot:${yield* uuid}`);
+    const { projectId, workspaceStrategy } =
+      input.projectId === undefined
+        ? yield* provisionBrain(id, input.name, existing?.brainPath)
+        : {
+            projectId: input.projectId,
+            workspaceStrategy:
+              input.workspaceStrategy ??
+              // Saving a brain bot without touching its folder keeps the folder.
+              (existing?.brainPath !== undefined && existing.projectId === input.projectId
+                ? existing.workspaceStrategy
+                : { type: "root" as const }),
+          };
     const toolPolicyJson = yield* encodeJson(input.toolPolicy).pipe(
       Effect.mapError((cause) => fail("invalid", "The tool policy is not valid.", id, cause)),
     );
@@ -383,7 +443,7 @@ const make = Effect.gen(function* () {
         : input.gateway === null
           ? undefined
           : (gatewaySettings as BotGatewaySettings);
-    if (gateway !== undefined) yield* requireFreeGatewayName(id, gateway.name, input.projectId);
+    if (gateway !== undefined) yield* requireFreeGatewayName(id, gateway.name, projectId);
     const gatewayJson =
       gateway === undefined
         ? null
@@ -412,8 +472,8 @@ const make = Effect.gen(function* () {
       rulesRev,
       modelSelection: input.modelSelection,
       runtimeMode: input.runtimeMode,
-      projectId: input.projectId,
-      workspaceStrategy: input.workspaceStrategy,
+      projectId,
+      workspaceStrategy,
       toolPolicy: input.toolPolicy,
       wake: input.wake,
       enabled: input.enabled,
@@ -547,6 +607,12 @@ const make = Effect.gen(function* () {
     const bot = yield* getBot(input.botId);
     if (!bot.enabled) return yield* fail("bot-disabled", "This bot is turned off.", bot.id);
     yield* requireEnforcingProvider(bot);
+    // Puts back a brain folder or seed file someone removed, before the bot runs in it.
+    if (bot.brainPath !== undefined && Option.isSome(workspace)) {
+      yield* workspace.value
+        .ensureBrainFolder({ botId: bot.id, name: bot.name, existingPath: bot.brainPath })
+        .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", bot.id)));
+    }
     const wakeId = input.wakeId ?? (yield* uuid);
     const messageId = MessageId.make(`bot-wake:${bot.id}:${wakeId}`);
     const text = Option.isSome(behaviourRunner)

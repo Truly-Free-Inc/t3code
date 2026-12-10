@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type BotUpsertInput,
@@ -16,6 +17,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -27,6 +29,8 @@ import * as Option from "effect/Option";
 import { HttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -38,8 +42,10 @@ import * as BotGateway from "./BotGateway.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as BotService from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as BotWorkspace from "./BotWorkspace.ts";
 
 const projectId = ProjectId.make("project-1");
+const botsProjectId = ProjectId.make("project-bots");
 const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
 
@@ -160,12 +166,29 @@ const serviceLayer = (
   options: {
     readonly botsEnabled?: boolean;
     readonly settingsServers?: ReadonlyArray<string>;
+    /** T3's home: bots without a project get brain folders in it. */
+    readonly baseDir?: string;
   } = {},
 ) => {
   const projections = projectionLayer(world);
+  const brains =
+    options.baseDir === undefined
+      ? Layer.empty
+      : BotWorkspace.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(options.baseDir, options.baseDir)),
+          Layer.provide(
+            Layer.mock(ProjectService.ProjectService)({
+              bootstrap: () =>
+                Effect.succeed({ project: { id: botsProjectId }, created: false } as never),
+            }),
+          ),
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provide(NodeCrypto.layer),
+        );
   return BotService.layer.pipe(
     Layer.provideMerge(BotGateway.layer),
     Layer.provideMerge(BotThreads.layer),
+    Layer.provide(brains),
     Layer.provide(
       Layer.mergeAll(
         McpProviderSessions.layer,
@@ -294,7 +317,7 @@ const auditRows = (botId: string) =>
 const run = <A, E>(
   world: World,
   body: Effect.Effect<A, E, BotService.BotService | BotThreads.BotThreads | SqlClient.SqlClient>,
-  options?: { readonly botsEnabled?: boolean; readonly settingsServers?: ReadonlyArray<string> },
+  options?: Parameters<typeof serviceLayer>[1],
 ) => body.pipe(Effect.provide(serviceLayer(world, options)));
 
 it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
@@ -342,6 +365,53 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
+  it.effect("gives a bot saved without a project its own brain folder, kept across renames", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-bot-brain-",
+      });
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { projectId: _project, workspaceStrategy: _strategy, ...brainInput } = botInput();
+          const { bot } = yield* bots.upsert(brainInput);
+          assert.strictEqual(bot.projectId, botsProjectId);
+          assert.isDefined(bot.brainPath);
+          assert.isTrue(bot.brainPath!.startsWith(`${baseDir}/bots/helper-`));
+          assert.deepStrictEqual(bot.workspaceStrategy, {
+            type: "existing_worktree",
+            worktreePath: bot.brainPath!,
+          });
+          const renamed = yield* bots.upsert({ ...brainInput, id: bot.id, name: "Renamed" });
+          assert.strictEqual(renamed.bot.brainPath, bot.brainPath);
+          // Saving with the same project and no strategy keeps the brain.
+          const kept = yield* bots.upsert({ ...brainInput, id: bot.id, projectId: botsProjectId });
+          assert.strictEqual(kept.bot.brainPath, bot.brainPath);
+          const moved = yield* bots.upsert(botInput({ id: bot.id }));
+          assert.isUndefined(moved.bot.brainPath);
+          assert.deepStrictEqual(moved.bot.workspaceStrategy, { type: "root" });
+        }),
+        { baseDir },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses a bot without a project where brain folders are unavailable", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { projectId: _project, workspaceStrategy: _strategy, ...brainInput } = botInput();
+      const error = yield* run(
+        world,
+        Effect.gen(function* () {
+          return yield* (yield* BotService.BotService).upsert(brainInput);
+        }),
+      ).pipe(Effect.flip);
+      assert.strictEqual(error._tag === "BotError" ? error.reason : error._tag, "invalid");
+    }),
+  );
+
   it.effect("starts one thread per conversation and sends later wakes into it", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -378,6 +448,8 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           );
           const policy = yield* (yield* BotThreads.BotThreads).forThread(first.threadId);
           assert.strictEqual(policy?.botId, bot.id);
+          assert.strictEqual(policy?.name, bot.name);
+          assert.strictEqual(policy?.kind, bot.kind);
           const audit = yield* auditRows(bot.id);
           assert.deepStrictEqual(
             audit.filter((row) => row.kind === "wake").map((row) => row.asker),

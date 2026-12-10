@@ -1,10 +1,15 @@
+import { isBotsProject } from "@t3tools/client-runtime/state/projects";
 import { useClientSettings } from "../../hooks/useSettings";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 
 export function useSettingsProjectGroups() {
-  const projects = useProjects();
+  const serverConfigs = useServerConfigs();
+  const projects = useProjects().filter(
+    (project) =>
+      !isBotsProject(project, serverConfigs.get(project.environmentId)?.botsWorkspaceRoot),
+  );
   // Avoid object selector identities that rebuild groups and every settings row on each write.
   const sidebarProjectGroupingMode = useClientSettings(
     (settings) => settings.sidebarProjectGroupingMode,

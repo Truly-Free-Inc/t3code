@@ -3,11 +3,13 @@ import {
   BotAsker,
   BotGatewaySettings,
   BotId,
+  type BotKind,
   BotToolPolicy,
   CommandId,
   MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type RunId,
   RuntimeRequestId,
   ThreadId,
@@ -17,11 +19,15 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { isBrainPath } from "./BotWorkspace.ts";
 
 /** Whoever drives T3 Code's own UI: the environment's owner, on any of their paired devices. */
 export const T3_OWNER_ASKER: BotAsker = {
@@ -32,11 +38,15 @@ export const T3_OWNER_ASKER: BotAsker = {
 
 export interface BotThreadPolicy {
   readonly botId: BotId;
+  readonly name: string;
+  readonly kind: BotKind;
   readonly enabled: boolean;
   readonly toolPolicy: BotToolPolicy;
   readonly instructions: string;
   readonly rulesRev: number;
   readonly gateway?: BotGatewaySettings;
+  /** The bot's own brain folder, when its threads run there rather than in a project. */
+  readonly brainPath?: string;
 }
 
 export class BotThreadsReadError extends Schema.TaggedError<BotThreadsReadError>()(
@@ -146,11 +156,14 @@ export class BotThreads extends Context.Service<
 
 interface BotPolicyRow {
   readonly bot_id: string;
+  readonly name: string | null;
+  readonly kind: BotKind | null;
   readonly enabled: number | null;
   readonly tool_policy_json: string | null;
   readonly instructions: string | null;
   readonly rules_rev: number | null;
   readonly gateway_json: string | null;
+  readonly workspace_strategy_json: string | null;
 }
 
 const NOTHING_ALLOWED: BotToolPolicy = { mcpServers: [], allow: [], deny: [] };
@@ -159,10 +172,24 @@ const decodeToolPolicy = Schema.decodeUnknownEffect(Schema.fromJsonString(BotToo
 const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
 const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
+const decodeWorkspaceStrategy = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+);
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const pathService = yield* Effect.serviceOption(Path.Path);
+  const brainPathOf = (workspaceStrategyJson: string | null) => {
+    if (workspaceStrategyJson === null) return undefined;
+    if (Option.isNone(serverConfig) || Option.isNone(pathService)) return undefined;
+    const strategy = Option.getOrUndefined(decodeWorkspaceStrategy(workspaceStrategyJson));
+    return strategy?.type === "existing_worktree" &&
+      isBrainPath(strategy.worktreePath, serverConfig.value.baseDir, pathService.value)
+      ? strategy.worktreePath
+      : undefined;
+  };
   const grants = yield* Ref.make(new Set<string>());
   const grantKey = (threadId: ThreadId, requestId: RuntimeRequestId, commandId: CommandId) =>
     `${threadId}\n${requestId}\n${commandId}`;
@@ -170,16 +197,19 @@ const make = Effect.gen(function* () {
   const forThread: BotThreads["Service"]["forThread"] = Effect.fn("BotThreads.forThread")(
     function* (threadId) {
       const rows = yield* sql<BotPolicyRow>`
-        SELECT bot_conversation.bot_id, bot.enabled, bot.tool_policy_json, bot.instructions,
-          bot.rules_rev, bot.gateway_json
+        SELECT bot_conversation.bot_id, bot.name, bot.kind, bot.enabled, bot.tool_policy_json,
+          bot.instructions, bot.rules_rev, bot.gateway_json, bot.workspace_strategy_json
         FROM bot_conversation LEFT JOIN bot ON bot.bot_id = bot_conversation.bot_id
         WHERE bot_conversation.thread_id = ${threadId}
       `.pipe(NodeSqliteClient.readOnly);
       const row = rows[0];
       if (row === undefined) return undefined;
+      const brainPath = brainPathOf(row.workspace_strategy_json);
       // A deleted bot's threads stay bot threads that can no longer run.
       return {
         botId: BotId.make(row.bot_id),
+        name: row.name ?? "",
+        kind: row.kind ?? "personal",
         enabled: row.enabled === 1,
         toolPolicy:
           row.tool_policy_json === null
@@ -188,6 +218,7 @@ const make = Effect.gen(function* () {
         instructions: row.instructions ?? "",
         rulesRev: row.rules_rev ?? 0,
         ...(row.gateway_json === null ? {} : { gateway: yield* decodeGateway(row.gateway_json) }),
+        ...(brainPath === undefined ? {} : { brainPath }),
       };
     },
     (effect, threadId) =>

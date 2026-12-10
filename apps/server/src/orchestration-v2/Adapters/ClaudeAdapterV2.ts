@@ -2776,9 +2776,7 @@ export function makeClaudeQueryOptions(input: {
   const launchAppendSystemPrompt = [
     input.bot === undefined ? input.appendSystemPromptFileText?.replace(/\r?\n$/, "") : undefined,
     launchArgAppendSystemPrompt,
-    input.bot === undefined || input.bot.instructions.trim().length === 0
-      ? undefined
-      : `## Your standing instructions\n\n${input.bot.instructions.trim()}`,
+    input.bot?.instructions.trim(),
   ].filter((text): text is string => typeof text === "string" && text.length > 0);
   const requestThinkingSummaries =
     compiledSelection.settings.alwaysThinkingEnabled !== false &&

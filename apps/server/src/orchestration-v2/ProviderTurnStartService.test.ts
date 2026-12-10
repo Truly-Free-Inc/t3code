@@ -3045,6 +3045,8 @@ effectIt.effect("opens a routine's bot turn with only the skills that routine na
         forThread: () =>
           Effect.succeed({
             botId: "bot-1" as never,
+            name: "Helper",
+            kind: "personal",
             enabled: true,
             toolPolicy: { mcpServers: [], allow: [], deny: [] },
             instructions: "",

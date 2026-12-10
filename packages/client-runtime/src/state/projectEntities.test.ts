@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { isBotsProject, isBotThreadId } from "./projects.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -26,7 +27,10 @@ function makeHarness(withConfig = true) {
     }),
   );
   const configAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<(Pick<ServerConfig, "scratchWorkspaceRoot"> & { revision?: number }) | null>(null),
+    Atom.make<
+      | (Pick<ServerConfig, "scratchWorkspaceRoot" | "botsWorkspaceRoot"> & { revision?: number })
+      | null
+    >(null),
   );
   const catalogValueAtom = Atom.make({
     isReady: true,
@@ -88,6 +92,26 @@ describe("project scratch identity", () => {
 
       registry.set(configAtom(environmentId), null);
       expect(registry.get(projects.projectsAtom).every((project) => !project.isScratch)).toBe(true);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("marks the managed bots project from botsWorkspaceRoot and classifies bot thread ids", () => {
+    const { registry, projects, configAtom } = makeHarness();
+    try {
+      registry.set(configAtom(environmentId), {
+        botsWorkspaceRoot: `${v2Project.workspaceRoot}/`,
+      });
+      const next = registry.get(projects.projectsAtom);
+      expect(next[0]?.isBots).toBe(true);
+      expect(next[1]).not.toHaveProperty("isBots");
+      expect(isBotsProject(next[0]!, null)).toBe(true);
+      expect(isBotsProject({ workspaceRoot: "/bots" }, "/bots/")).toBe(true);
+      expect(isBotsProject({ workspaceRoot: "/repo" }, "/bots")).toBe(false);
+      expect(isBotThreadId("thread:bot:abc")).toBe(true);
+      expect(isBotThreadId("thread:routine:xyz")).toBe(true);
+      expect(isBotThreadId("thread:normal:123")).toBe(false);
     } finally {
       registry.dispose();
     }

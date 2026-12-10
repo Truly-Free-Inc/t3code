@@ -2,11 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { Bot, BotUpsertInput, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { fileBasename } from "@t3tools/shared/path";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
   BookOpenIcon,
+  BrainIcon,
+  CheckIcon,
   ChevronRightIcon,
   Clock3Icon,
   CpuIcon,
@@ -20,6 +23,8 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import { useState } from "react";
+
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -38,6 +43,7 @@ import {
 import { spendText } from "../comms/comms.logic";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { ScrollArea } from "../ui/scroll-area";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import type { BotDrawerSection } from "./botPresentation";
 
@@ -70,6 +76,10 @@ export function BotDetailsCard({
     label: "toggle bot enabled",
     reportFailure: false,
   });
+  const upsert = useAtomCommand(botsEnvironment.upsert, {
+    label: "use brain folder",
+    reportFailure: false,
+  });
   const routines = useEnvironmentQuery(
     botsEnvironment.routines({ environmentId, input: { botId: bot.id } }),
   );
@@ -78,6 +88,9 @@ export function BotDetailsCard({
   );
   const relayEnvId = useTeamRelayChatEnvironmentId();
   const [toggleError, setToggleError] = useState<string | null>(null);
+  const [migratingBrain, setMigratingBrain] = useState(false);
+  const { copyToClipboard: copyBrainPath, isCopied: isBrainPathCopied } = useCopyToClipboard();
+  const brainPath = bot.brainPath ?? null;
 
   const routineData = routines.data;
   const routineCount = routineData?.routines.length ?? 0;
@@ -99,6 +112,28 @@ export function BotDetailsCard({
       environmentId,
       input: { id: bot.id, enabled: checked },
     });
+    if (result._tag !== "Success") {
+      setToggleError(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
+    }
+  };
+
+  const handleUseBrainFolder = async () => {
+    if (!canOperate || migratingBrain) return;
+    setToggleError(null);
+    setMigratingBrain(true);
+    const input: BotUpsertInput = {
+      id: bot.id,
+      name: bot.name,
+      kind: bot.kind,
+      instructions: bot.instructions,
+      modelSelection: bot.modelSelection,
+      runtimeMode: bot.runtimeMode,
+      toolPolicy: bot.toolPolicy,
+      wake: bot.wake,
+      enabled: bot.enabled,
+    };
+    const result = await upsert({ environmentId, input });
+    setMigratingBrain(false);
     if (result._tag !== "Success") {
       setToggleError(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
     }
@@ -143,11 +178,6 @@ export function BotDetailsCard({
                     aria-label={gt`Enable ${{ name: bot.name }}`}
                   />
                 </div>
-                {toggleError ? (
-                  <p role="alert" className="px-2.5 pb-1 text-2xs text-destructive">
-                    {toggleError}
-                  </p>
-                ) : null}
 
                 <ThreadDetailsControl
                   variant="ghost"
@@ -165,26 +195,101 @@ export function BotDetailsCard({
                   </span>
                 </ThreadDetailsControl>
 
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onOpenSection("settings")}
-                >
-                  <FolderIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    {project?.title ?? bot.projectId}
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                    {bot.kind === "team" ? (
-                      <>
-                        <UsersIcon aria-hidden className="size-3" />
-                        <T>Team</T>
-                      </>
-                    ) : (
-                      <T>Personal</T>
-                    )}
-                  </span>
-                </ThreadDetailsControl>
+                {brainPath !== null ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <ThreadDetailsControl
+                        variant="ghost"
+                        size="sm"
+                        aria-label={gt`Copy brain folder path`}
+                        onClick={() => copyBrainPath(brainPath, undefined)}
+                      >
+                        {isBrainPathCopied ? (
+                          <CheckIcon
+                            aria-hidden
+                            className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-success")}
+                          />
+                        ) : (
+                          <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                        )}
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate font-mono text-xs",
+                            THREAD_DETAILS_PANEL_LABEL_CLASS,
+                          )}
+                        >
+                          {fileBasename(brainPath)}
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+                          {isBrainPathCopied ? (
+                            <T>Copied</T>
+                          ) : bot.kind === "team" ? (
+                            <>
+                              <UsersIcon aria-hidden className="size-3" />
+                              <T>Team</T>
+                            </>
+                          ) : (
+                            <T>Personal</T>
+                          )}
+                        </span>
+                      </ThreadDetailsControl>
+                    }
+                    label={brainPath}
+                    side="left"
+                  />
+                ) : (
+                  <>
+                    <ThreadDetailsControl
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onOpenSection("settings")}
+                    >
+                      <FolderIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                      <span
+                        className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                      >
+                        {project?.title ?? bot.projectId}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+                        {bot.kind === "team" ? (
+                          <>
+                            <UsersIcon aria-hidden className="size-3" />
+                            <T>Team</T>
+                          </>
+                        ) : (
+                          <T>Personal</T>
+                        )}
+                      </span>
+                    </ThreadDetailsControl>
+                    {canOperate ? (
+                      <ThreadDetailsControl
+                        variant="ghost"
+                        size="sm"
+                        disabled={migratingBrain}
+                        onClick={() => void handleUseBrainFolder()}
+                      >
+                        <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate",
+                            THREAD_DETAILS_PANEL_LABEL_CLASS,
+                          )}
+                        >
+                          {migratingBrain ? (
+                            <T>Switching to brain folder...</T>
+                          ) : (
+                            <T>Use brain folder</T>
+                          )}
+                        </span>
+                      </ThreadDetailsControl>
+                    ) : null}
+                  </>
+                )}
+                {toggleError ? (
+                  <p role="alert" className="px-2.5 pb-1 text-2xs text-destructive">
+                    {toggleError}
+                  </p>
+                ) : null}
               </div>
             </ThreadDetailsSection>
 

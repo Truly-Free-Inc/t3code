@@ -1,6 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { isBotThreadId } from "@t3tools/client-runtime/state/projects";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -47,8 +48,8 @@ function IndexDraftLanding() {
 
   const mostRecentProject =
     sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
+      projects.filter((project) => project.archivedAt == null && !project.isBots),
+      threads.filter((thread) => !isBotThreadId(thread.id)),
       "updated_at",
     )[0] ?? null;
   const attempt = startState.retryRequest;

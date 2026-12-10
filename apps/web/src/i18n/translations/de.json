@@ -9561,13 +9561,17 @@
   "dc9e9177c1c0f4c7": "Bot details",
   "fdb07d6509f37d90": "Bot",
   "1d487dc5b3bc2704": [["name"], " aktivieren"],
+  "7284acfff4b13b1a": "Copy brain folder path",
   "bd70b4e4ab279652": "Configuration",
   "1efebe4c806f44de": "Routine needs attention",
   "8056905bd1bbfbb2": "Pending skill proposals",
   "2543655df54b5176": "Active",
   "8e73b883d41d4102": "Aus",
+  "e7588632064e0364": "Kopiert",
   "aeb3e97bdc42aa73": "Team",
   "53aa9d1471a982c5": "Persönlich",
+  "49ccc10cb7a2ddcb": "Switching to brain folder...",
+  "c0bfe3e4ccb3882c": "Use brain folder",
   "06acd5c3fbc29b5a": "Routines",
   "4ebad3a0708124a9": "Skills",
   "aec77dd175c7d545": "Tools & channels",
@@ -9580,6 +9584,7 @@
   "bb3d45845cb2f870": "Persönlich",
   "0e41d5b23fff4d46": "Anweisungen",
   "c64ab020a8d1c210": "Modell",
+  "5f35ba1b9cea221a": "Bot workspace",
   "fcc3128b08de70fe": "Projekt auswählen",
   "c43d340df1fa6738": "Wake on mentions",
   "4f03efaa8a26d611": "Wake on direct messages",
@@ -9605,6 +9610,30 @@
   "483de105dcdad951": "Zusätzliche Parameter",
   "6b6fcfd8b45b11a9": "name=value, eine pro Zeile",
   "d5042c871aa6729a": "Aktiviert",
+  "fb2816780e8e3d68": "Dedicated brain folder",
+  "ed6cfa44f084ead8": "Attached project",
+  "e5455563a5aa7943": [
+    "Each bot gets its own folder with ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "MEMORY.md"
+    },
+    ", ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "notes/"
+    },
+    ", and",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "journal/"
+    },
+    " under T3's bots directory."
+  ],
   "bfcd8ce40dbe437c": "Wake triggers",
   "38a46867af3fe370": "Mentions",
   "4e5fd8d3e07bc078": "Direct messages",
@@ -9670,7 +9699,6 @@
   "7dae9b3ffbd88c09": "Edit in Settings",
   "2bc3819674e31891": "Configured",
   "d9385145c0540758": "Settings → Labs",
-  "e7588632064e0364": "Kopiert",
   "6d2335b812e03dc1": "Copy CLI command",
   "2355f2efe1721d33": "Delete bot",
   "24b2ae212a759825": "Interval must be at least 1 minute.",
@@ -9782,13 +9810,20 @@
   "dc32eba20f2911b5": "Give a bot instructions, attach MCP servers or a gateway, and add routines or skills. Bots run fenced on Claude models and ask before any write.",
   "15803be23a4fc975": "Neuer Bot",
   "3766e16fba431170": "Server",
+  "e91952ce5869d80c": "jetzt",
   "bba722410ed8cef3": "Search bots",
   "698df94cfb830a1c": "Search bots",
   "1f0cacd7c6585ac9": "Clear bot search",
   "5c86c5e0059b9518": "Bots konnten nicht geladen werden",
   "03027d58fe8e299a": "Bots",
-  "e6677c88b6b19a4b": "Team bot",
+  "4ca2baf7556ee2af": "Waiting for input",
+  "ee5d3ac08048f0b4": "Working…",
+  "5b43574dce682f85": "Fehler aufgetreten",
+  "bd16bf4f5b345f81": "Approval",
+  "f22c93255f381476": "Input",
+  "e6c953ad5a740c75": "Working",
   "33db9717f03232b4": "Unread",
+  "e6677c88b6b19a4b": "Team bot",
   "a3c714fee8517b28": "Org team bots",
   "fead2da31d774527": "No bots yet",
   "9188f0608a8ebb58": "No matching bots",
@@ -13902,7 +13937,6 @@
       }
     ]
   ],
-  "e91952ce5869d80c": "jetzt",
   "216ab7514aea1d61": "Ohne Agenten starten",
   "b089e0792d542bed": [
     "T3 Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
@@ -22479,7 +22513,6 @@
       }
     ]
   ],
-  "5b43574dce682f85": "Fehler aufgetreten",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
   "9440a93941cd8f94": "Wird eingerichtet",
   "9d97a7f9e1151ede": "Ziel",

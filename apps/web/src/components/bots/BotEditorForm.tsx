@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
+import { isBotsProject } from "@t3tools/client-runtime/state/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   Bot,
@@ -13,6 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
+import { BrainIcon, FolderIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -30,6 +32,7 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
 
@@ -61,12 +64,16 @@ export interface BotGatewayDraft {
   readonly ownerEmail: string;
 }
 
+export type BotWorkspaceMode = "brain" | "project";
+
 export interface BotDraft {
   readonly id: BotId | null;
   readonly name: string;
   readonly kind: BotKind;
   readonly instructions: string;
   readonly modelSelection: ModelSelection | null;
+  readonly workspaceMode: BotWorkspaceMode;
+  readonly brainPath: string | null;
   readonly projectId: string;
   readonly allow: string;
   readonly deny: string;
@@ -137,8 +144,10 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   kind: "personal",
   instructions: "",
   modelSelection: null,
+  workspaceMode: "brain",
+  brainPath: null,
   projectId: "",
-  allow: "",
+  allow: "Read\nWrite\nEdit\nGlob\nGrep",
   deny: "",
   mcpServers: "",
   wakeMentions: true,
@@ -155,7 +164,9 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   kind: bot.kind,
   instructions: bot.instructions,
   modelSelection: bot.modelSelection,
-  projectId: bot.projectId,
+  workspaceMode: bot.brainPath !== undefined ? "brain" : "project",
+  brainPath: bot.brainPath ?? null,
+  projectId: bot.brainPath !== undefined ? "" : bot.projectId,
   allow: bot.toolPolicy.allow.join("\n"),
   deny: bot.toolPolicy.deny.join("\n"),
   mcpServers: bot.toolPolicy.mcpServers.join(", "),
@@ -220,16 +231,22 @@ export function BotEditorForm({
     reportFailure: false,
   });
   const settings = useEnvironmentSettings(environmentId);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const allProjects = useProjects();
   const projects = allProjects.filter(
     (project) =>
       project.environmentId === environmentId &&
+      !isBotsProject(project, serverConfig?.botsWorkspaceRoot) &&
       (project.archivedAt == null || project.id === initial.projectId),
   );
-  const selectedProjectId = draft.projectId || projects[0]?.id || "";
-  const selectedProject = projects.find((project) => project.id === selectedProjectId);
+  const selectedProjectId =
+    draft.workspaceMode === "project" ? draft.projectId || projects[0]?.id || "" : "";
+  const selectedProject =
+    selectedProjectId !== ""
+      ? projects.find((project) => project.id === selectedProjectId)
+      : undefined;
   const configuredMcpNames = Array.from(
     new Set([
       ...Object.keys(settings.mcpServers ?? {}),
@@ -273,7 +290,7 @@ export function BotEditorForm({
     !saving &&
     draft.name.trim() !== "" &&
     selection !== null &&
-    selectedProjectId !== "" &&
+    (draft.workspaceMode === "brain" || selectedProjectId !== "") &&
     draft.instructions.length <= 20_000 &&
     (draft.gateway === null || gatewayComplete(draft.gateway));
   const setGateway = (patch: Partial<BotGatewayDraft>) => {
@@ -296,8 +313,12 @@ export function BotEditorForm({
       instructions: draft.instructions,
       modelSelection: selection,
       runtimeMode: "approval-required",
-      projectId: selectedProjectId as ProjectId,
-      workspaceStrategy: { type: "root" },
+      ...(draft.workspaceMode === "project"
+        ? {
+            projectId: selectedProjectId as ProjectId,
+            workspaceStrategy: { type: "root" as const },
+          }
+        : {}),
       toolPolicy: {
         mcpServers: splitList(draft.mcpServers),
         allow: splitLines(draft.allow),
@@ -368,41 +389,84 @@ export function BotEditorForm({
           onChange={(event) => set({ instructions: event.target.value })}
         />
       </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={gt`Model`} htmlFor="bot-model">
-          <ProviderModelPicker
-            environmentId={environmentId}
-            disabled={saving || !canOperate}
-            activeInstanceId={selection?.instanceId ?? ("" as never)}
-            model={selection?.model ?? ""}
-            lockedProvider={null}
-            instanceEntries={instanceEntries}
-            modelOptionsByInstance={modelOptionsByInstance}
-            isComposerOwned={false}
-            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-            onInstanceModelChange={(instanceId, model) =>
-              set({ modelSelection: createModelSelection(instanceId, model) })
-            }
-          />
-        </Field>
-        <Field label={gt`Project`} htmlFor="bot-project">
-          <Select
+      <Field label={gt`Model`} htmlFor="bot-model">
+        <ProviderModelPicker
+          environmentId={environmentId}
+          disabled={saving || !canOperate}
+          activeInstanceId={selection?.instanceId ?? ("" as never)}
+          model={selection?.model ?? ""}
+          lockedProvider={null}
+          instanceEntries={instanceEntries}
+          modelOptionsByInstance={modelOptionsByInstance}
+          isComposerOwned={false}
+          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+          onInstanceModelChange={(instanceId, model) =>
+            set({ modelSelection: createModelSelection(instanceId, model) })
+          }
+        />
+      </Field>
+      <div className="space-y-2.5 rounded-md border border-border/70 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-medium">
+            <T>Workspace</T>
+          </p>
+          <ToggleGroup
+            aria-label={gt`Bot workspace`}
             disabled={!canOperate}
-            value={selectedProjectId}
-            onValueChange={(id) => set({ projectId: id ?? "" })}
+            value={[draft.workspaceMode]}
+            onValueChange={(next) => {
+              const mode = next[0];
+              if (mode === "brain" || mode === "project") {
+                set({ workspaceMode: mode });
+              }
+            }}
           >
-            <SelectTrigger size="sm" id="bot-project">
-              <SelectValue placeholder={gt`Select a project`}>{selectedProject?.title}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {projects.map((project) => (
-                <SelectItem key={project.id} value={project.id} label={project.title}>
-                  <span className="block truncate">{project.title}</span>
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </Field>
+            <ToggleGroupItem value="brain">
+              <BrainIcon aria-hidden className="size-3.5" />
+              <T>Dedicated brain folder</T>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="project">
+              <FolderIcon aria-hidden className="size-3.5" />
+              <T>Attached project</T>
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+        {draft.workspaceMode === "brain" ? (
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">
+              <T>
+                Each bot gets its own folder with <code>MEMORY.md</code>, <code>notes/</code>, and{" "}
+                <code>journal/</code> under T3's bots directory.
+              </T>
+            </p>
+            {draft.brainPath ? (
+              <code className="block overflow-x-auto rounded bg-muted/50 px-2 py-1 font-mono text-xs text-muted-foreground">
+                {draft.brainPath}
+              </code>
+            ) : null}
+          </div>
+        ) : (
+          <Field label={gt`Project`} htmlFor="bot-project">
+            <Select
+              disabled={!canOperate}
+              value={selectedProjectId}
+              onValueChange={(id) => set({ projectId: id ?? "" })}
+            >
+              <SelectTrigger size="sm" id="bot-project">
+                <SelectValue placeholder={gt`Select a project`}>
+                  {selectedProject?.title}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {projects.map((project) => (
+                  <SelectItem key={project.id} value={project.id} label={project.title}>
+                    <span className="block truncate">{project.title}</span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </Field>
+        )}
       </div>
       <div className="space-y-2 rounded-md border border-border/70 p-3">
         <p className="text-sm font-medium">

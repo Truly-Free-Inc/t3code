@@ -164,6 +164,20 @@ export function isScratchProject(
   );
 }
 
+export function isBotsProject(
+  project: { readonly workspaceRoot: string; readonly isBots?: true },
+  botsWorkspaceRoot: string | null | undefined,
+): boolean {
+  return (
+    project.isBots === true ||
+    (botsWorkspaceRoot != null && findProjectByPath([project], botsWorkspaceRoot) !== undefined)
+  );
+}
+
+export function isBotThreadId(threadId: string): boolean {
+  return threadId.startsWith("thread:bot:") || threadId.startsWith("thread:routine:");
+}
+
 export function inferProjectTitleFromPath(value: string): string {
   const normalized = normalizeProjectPathForDispatch(value);
   const absolutePath = splitAbsolutePath(normalized);

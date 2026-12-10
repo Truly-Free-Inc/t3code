@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as BotThreads from "../bots/BotThreads.ts";
+import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -146,8 +147,37 @@ export const layerEnforcingCeiling: Layer.Layer<
   }),
 );
 
-const gatewayInstructions = (name: string) =>
-  `Tools from the ${name} MCP server act for the person who asked this turn, with their access. If one refuses with BOT_HARD_NO or BOT_TOOL_NOT_ALLOWED, the refusal is final: tell the person this bot may not do that, and don't retry it or reach the same result another way.`;
+/** Who the bot is and what its fence allows, ahead of its owner's standing instructions. */
+const botInstructions = (bot: BotThreads.BotThreadPolicy): string => {
+  const routines = botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "bot_routines"));
+  const identity = [
+    `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in T3 Code, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
+    `You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${routines ? " You can inspect and manage your own scheduled routines with bot_routines." : ""}`,
+    ...(bot.gateway === undefined
+      ? []
+      : [
+          `Tools from the ${bot.gateway.name} MCP server act for the person who asked this turn, with their access. If one refuses with BOT_HARD_NO or BOT_TOOL_NOT_ALLOWED, the refusal is final: tell the person this bot may not do that, and don't retry it or reach the same result another way.`,
+        ]),
+  ];
+  const standing = bot.instructions.trim();
+  const brain =
+    bot.brainPath === undefined
+      ? []
+      : [
+          "## Your brain workspace",
+          [
+            `Your working directory (${bot.brainPath}) is your own private brain folder, not a code repository.`,
+            "Layout: `BRAIN.md` (index), `MEMORY.md` (durable preferences, facts, and learnings), `notes/` (working notes, research, drafts), and `journal/` (dated `YYYY-MM-DD.md` logs and self-improvement reflections).",
+            "Check `MEMORY.md` when prior context or preferences matter, save durable learnings there, use `notes/` for working scratchpads, and record meaningful takeaways in `journal/`.",
+          ].join(" "),
+        ];
+  return [
+    "## You are a T3 Code bot",
+    ...identity,
+    ...brain,
+    ...(standing === "" ? [] : ["## Your standing instructions", standing]),
+  ].join("\n\n");
+};
 
 /**
  * Lays a bot's rules over another runtime policy. A bot's thread is an ordinary thread whose mode
@@ -201,7 +231,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           runtimeMode: "approval-required",
           bot:
             bot.gateway === undefined
-              ? { toolPolicy: bot.toolPolicy, instructions: bot.instructions }
+              ? { toolPolicy: bot.toolPolicy, instructions: botInstructions(bot) }
               : {
                   // The gateway's server is the bot's own; its tools still need an allow glob.
                   toolPolicy: {
@@ -211,9 +241,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
                       bot.gateway.name,
                     ],
                   },
-                  instructions: [bot.instructions.trim(), gatewayInstructions(bot.gateway.name)]
-                    .filter((part) => part !== "")
-                    .join("\n\n"),
+                  instructions: botInstructions(bot),
                   gateway: bot.gateway.name,
                 },
         });

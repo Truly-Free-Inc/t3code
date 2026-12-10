@@ -123,6 +123,8 @@ export const Bot = Schema.Struct({
   enabled: Schema.Boolean,
   /** Most recent T3 Code conversation thread with this bot, if one exists. */
   latestThreadId: Schema.optionalKey(ThreadId),
+  /** Dedicated brain workspace directory on the host for this bot's notes, memories, and journal. */
+  brainPath: Schema.optionalKey(TrimmedNonEmptyString),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -142,8 +144,9 @@ export const BotUpsertInput = Schema.Struct({
   modelSelection: ModelSelection,
   /** Bot turns always ask before writes; a higher mode is stored but clamped when a turn runs. */
   runtimeMode: RuntimeMode,
-  projectId: ProjectId,
-  workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  /** Omit to automatically provision this bot's dedicated brain folder under T3's managed bots root. */
+  projectId: Schema.optional(ProjectId),
+  workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   toolPolicy: BotToolPolicy,
   /** Null removes the gateway and its stored secret; left out keeps the stored one. */
   gateway: Schema.optionalKey(Schema.NullOr(BotGatewayInput)),

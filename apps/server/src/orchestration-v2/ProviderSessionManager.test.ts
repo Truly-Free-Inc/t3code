@@ -5263,6 +5263,8 @@ it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP
                 forThread: () =>
                   Effect.succeed({
                     botId: BotId.make("bot-gateway"),
+                    name: "Ops",
+                    kind: "team",
                     enabled: true,
                     toolPolicy: { mcpServers: ["linear", "ops"], allow: ["*"], deny: [] },
                     instructions: "",

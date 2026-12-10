@@ -2,35 +2,52 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import {
   teamRelayBotState,
   teamRelayConversationKey,
   type Bot,
   type BotId,
   type EnvironmentId,
+  type EnvironmentMachineKind,
   type TeamRelayBot,
 } from "@t3tools/contracts";
 import { Link, useMatches, useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { AsyncResult } from "effect/reactivity";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
+  CircleDashedIcon,
+  MessageCircleQuestionIcon,
   PlusIcon,
   SearchIcon,
+  ShieldQuestionIcon,
   SquarePenIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
+import type { CSSProperties } from "react";
 
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
+import { shouldShowInstanceBadge } from "~/providerInstances";
 import { botsEnvironment } from "~/state/bots";
 import { useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { teamRelayEnvironment } from "~/state/teamRelay";
+import { formatRelativeTime } from "~/timestampFormat";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
+import { sidebarCardHeightRem, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { BotAvatar, botPreviewText, buildBotRouteParams } from "./botPresentation";
@@ -85,11 +102,18 @@ export function SidebarBotsHeader({
 export function SidebarBotsList({
   environmentIds,
   environmentLabelById,
+  environmentMachineById,
+  providerEntriesByEnvironment,
   searchQuery,
   onNewBot,
 }: {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
+  readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
+  readonly providerEntriesByEnvironment: ReadonlyMap<
+    string,
+    ReadonlyMap<string, SidebarProviderEntry>
+  >;
   readonly searchQuery: string;
   readonly onNewBot: () => void;
 }) {
@@ -122,8 +146,11 @@ export function SidebarBotsList({
         <EnvironmentBotsList
           key={environmentId}
           environmentId={environmentId}
-          environmentLabel={
-            showEnvironmentLabels ? (environmentLabelById.get(environmentId) ?? null) : null
+          environmentLabel={environmentLabelById.get(environmentId) ?? null}
+          showEnvironmentHeader={showEnvironmentLabels}
+          environmentMachine={environmentMachineById.get(environmentId) ?? "server"}
+          providerEntryByInstanceId={
+            providerEntriesByEnvironment.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES
           }
           activeBotId={activeRoute?.environmentId === environmentId ? activeRoute.botId : null}
           searchQuery={searchQuery}
@@ -142,9 +169,14 @@ export function SidebarBotsList({
   );
 }
 
+const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
+
 function EnvironmentBotsList({
   environmentId,
   environmentLabel,
+  showEnvironmentHeader,
+  environmentMachine,
+  providerEntryByInstanceId,
   activeBotId,
   searchQuery,
   onSelect,
@@ -152,6 +184,9 @@ function EnvironmentBotsList({
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string | null;
+  readonly showEnvironmentHeader: boolean;
+  readonly environmentMachine: EnvironmentMachineKind;
+  readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   readonly activeBotId: BotId | null;
   readonly searchQuery: string;
   readonly onSelect: () => void;
@@ -161,6 +196,18 @@ function EnvironmentBotsList({
   const query = useEnvironmentQuery(botsEnvironment.list({ environmentId, input: {} }));
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const bots = query.data?.bots ?? [];
+  // One live subscription per environment, shared by every row, for routines running now.
+  const tasksResult = useAtomValue(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  );
+  const runningRoutineTitleByBotId = new Map<BotId, string>();
+  if (AsyncResult.isSuccess(tasksResult)) {
+    for (const task of tasksResult.value.tasks) {
+      if (task.botId !== undefined && task.lastRunStatus === "running") {
+        runningRoutineTitleByBotId.set(task.botId, task.title);
+      }
+    }
+  }
   const filtered =
     normalizedQuery === ""
       ? bots
@@ -173,7 +220,7 @@ function EnvironmentBotsList({
 
   return (
     <div className="flex flex-col gap-0.5">
-      {environmentLabel ? (
+      {showEnvironmentHeader && environmentLabel ? (
         <p className="px-2 pt-1 pb-0.5 text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
           {environmentLabel}
         </p>
@@ -208,6 +255,10 @@ function EnvironmentBotsList({
               key={bot.id}
               environmentId={environmentId}
               bot={bot}
+              runningRoutineTitle={runningRoutineTitleByBotId.get(bot.id) ?? null}
+              environmentLabel={environmentLabel ?? environmentId}
+              environmentMachine={environmentMachine}
+              providerEntryByInstanceId={providerEntryByInstanceId}
               isActive={activeBotId === bot.id}
               onSelect={onSelect}
             />
@@ -221,15 +272,24 @@ function EnvironmentBotsList({
 function SidebarBotRow({
   environmentId,
   bot,
+  runningRoutineTitle,
+  environmentLabel,
+  environmentMachine,
+  providerEntryByInstanceId,
   isActive,
   onSelect,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
+  readonly runningRoutineTitle: string | null;
+  readonly environmentLabel: string;
+  readonly environmentMachine: EnvironmentMachineKind;
+  readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   readonly isActive: boolean;
   readonly onSelect: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const threadRef =
     bot.latestThreadId === undefined ? null : scopeThreadRef(environmentId, bot.latestThreadId);
   const threadShell = useQuietThreadShell(threadRef);
@@ -240,7 +300,75 @@ function SidebarBotRow({
   const working = threadShell !== null && isThreadWorking(threadShell);
   const unread =
     threadShell !== null && !isActive && hasUnseenCompletion({ ...threadShell, lastVisitedAt });
-  const preview = botPreviewText(bot);
+  const activityTimestamp =
+    (threadShell === null ? null : resolveThreadActivityTimestamp(threadShell)) ?? bot.updatedAt;
+
+  const startingLabel = threadShell?.latestRun?.providerStartingLabelMsg;
+  const goalObjective = threadShell?.goal?.objective.trim() ?? "";
+  const lastError = threadShell?.runtime?.lastError ?? null;
+  const threadTitle = threadShell?.title.trim() ?? "";
+  const activity = threadShell?.hasPendingApprovals
+    ? gt`Waiting for approval`
+    : threadShell?.hasPendingUserInput
+      ? gt`Waiting for input`
+      : startingLabel !== undefined
+        ? messages(startingLabel)
+        : goalObjective !== ""
+          ? goalObjective
+          : runningRoutineTitle !== null
+            ? runningRoutineTitle
+            : working
+              ? gt({ context: "bot activity" })`Working…`
+              : lastError !== null
+                ? threadShell?.runtime?.lastErrorClass === "usage_limit"
+                  ? gt`Usage limit reached`
+                  : gt`Error occurred`
+                : threadTitle !== "" && threadTitle !== bot.name && threadTitle !== "New thread"
+                  ? threadTitle
+                  : botPreviewText(bot);
+
+  const status = !bot.enabled ? (
+    <span>
+      <T>Off</T>
+    </span>
+  ) : threadShell?.hasPendingApprovals ? (
+    <span className="inline-flex items-center gap-1 font-medium text-warning-foreground">
+      <ShieldQuestionIcon aria-hidden className="size-4 shrink-0" />
+      {gt({ context: "bot status: needs approval" })`Approval`}
+    </span>
+  ) : threadShell?.hasPendingUserInput ? (
+    <span className="inline-flex items-center gap-1 font-medium text-warning-foreground">
+      <MessageCircleQuestionIcon aria-hidden className="size-4 shrink-0" />
+      {gt({ context: "bot status: needs user input" })`Input`}
+    </span>
+  ) : working || runningRoutineTitle !== null ? (
+    <span className="inline-flex items-center gap-1 font-medium text-info-foreground">
+      <CircleDashedIcon aria-hidden className="size-4 shrink-0" />
+      {gt({ context: "bot status" })`Working`}
+    </span>
+  ) : (
+    <>
+      {unread ? (
+        <span aria-label={gt`Unread`} className="size-2 shrink-0 rounded-full bg-info" />
+      ) : null}
+      <BotRelativeTime timestamp={activityTimestamp} />
+    </>
+  );
+
+  const providerEntry = providerEntryByInstanceId.get(bot.modelSelection.instanceId) ?? null;
+  const showInstanceBadge =
+    providerEntry !== null &&
+    shouldShowInstanceBadge(providerEntry, providerEntryByInstanceId.values());
+  const selectedModel = providerEntry?.models.find(
+    (model) => model.slug === bot.modelSelection.model,
+  );
+  const modelLabel = selectedModel
+    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
+    : formatModelSlugName(bot.modelSelection.model);
+  const modelTooltip =
+    showInstanceBadge && providerEntry
+      ? `${modelLabel} · ${providerEntry.displayName}`
+      : modelLabel;
 
   return (
     <li className="list-none">
@@ -249,50 +377,82 @@ function SidebarBotRow({
         params={buildBotRouteParams(environmentId, bot.id)}
         onClick={onSelect}
         className={cn(
-          "group flex items-center gap-2.5 rounded-lg px-2 py-2 transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "group/sidebar-row relative block w-full overflow-hidden rounded-md text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           isActive
-            ? "bg-sidebar-row-active text-sidebar-foreground"
-            : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+            ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
         )}
       >
-        <BotAvatar seed={bot.id} enabled={bot.enabled} size="sm" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+        <div
+          className="h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
+          style={{ "--sidebar-card-height": BOT_CARD_HEIGHT } as CSSProperties}
+        >
+          <div className="flex h-5 min-w-0 items-center gap-1.5">
+            <BotAvatar seed={bot.id} enabled={bot.enabled} size="xs" />
+            <span className="truncate text-xs font-medium text-secondary-label">{bot.name}</span>
+            {bot.kind === "team" ? (
+              <UsersIcon aria-label={gt`Team bot`} className="size-3 shrink-0 text-icon-muted" />
+            ) : null}
+            <span className="ml-auto flex h-5 shrink-0 items-center gap-1.5 text-xs tabular-nums text-secondary-label">
+              {status}
+            </span>
+          </div>
+          <div className="mt-1 flex h-5 min-w-0 items-center gap-1.5 overflow-hidden">
             <span
               className={cn(
                 "truncate text-sm font-medium",
-                !bot.enabled && "text-sidebar-muted-foreground",
+                bot.enabled ? "text-sidebar-foreground" : "text-sidebar-muted-foreground",
               )}
             >
-              {bot.name}
+              {activity}
             </span>
-            {bot.kind === "team" ? (
-              <UsersIcon
-                aria-label={gt`Team bot`}
-                className="size-3 shrink-0 text-sidebar-muted-foreground"
-              />
-            ) : null}
-            {!bot.enabled ? (
-              <span className="ms-auto shrink-0 text-2xs text-sidebar-muted-foreground">
-                <T>Off</T>
-              </span>
-            ) : working ? (
-              <span
-                aria-label={gt`Working`}
-                className="ms-auto size-2 shrink-0 rounded-full bg-warning"
-              />
-            ) : unread ? (
-              <span
-                aria-label={gt`Unread`}
-                className="ms-auto size-2 shrink-0 rounded-full bg-info"
-              />
+          </div>
+          <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label">
+            <EnvironmentMachineIcon
+              aria-hidden
+              kind={environmentMachine}
+              className="size-3.5 shrink-0 text-icon-muted"
+            />
+            <span className="truncate">{environmentLabel}</span>
+            {providerEntry !== null ? (
+              <SharedTooltipTrigger
+                render={<span className="ms-auto inline-flex shrink-0 items-center" />}
+                label={modelTooltip}
+                side="top"
+              >
+                <ProviderInstanceIcon
+                  driverKind={providerEntry.driverKind}
+                  displayName={providerEntry.displayName}
+                  accentColor={providerEntry.accentColor}
+                  acpRegistryAgentId={providerEntry.acpRegistryAgentId}
+                  acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
+                  showBadge={showInstanceBadge}
+                  size="compact"
+                  iconClassName="opacity-60"
+                />
+              </SharedTooltipTrigger>
             ) : null}
           </div>
-          <p className="truncate text-xs text-sidebar-muted-foreground">{preview}</p>
         </div>
       </Link>
     </li>
   );
+}
+
+const BOT_CARD_HEIGHT = `${sidebarCardHeightRem({
+  middleFolds: false,
+  bottomFolds: false,
+  titleLine: "middle",
+  reservesWrappedTitle: false,
+})}rem`;
+
+// Subscribes to the minute tick itself, so only the label re-renders each minute.
+function BotRelativeTime({ timestamp }: { readonly timestamp: string }) {
+  const nowMinute = useNowMinute();
+  const messages = useMessages();
+  const parts = formatRelativeTime(timestamp, Date.parse(`${nowMinute}:00.000Z`), messages);
+  if (parts === null) return null;
+  return parts.suffix === null ? messages(msg({ context: "relative time" })`now`) : parts.value;
 }
 
 function OrgRelayBotsSection({

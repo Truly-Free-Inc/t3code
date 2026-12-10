@@ -15,6 +15,7 @@ import * as RoutineImportService from "./bots/routineImport/RoutineImportService
 import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
+import * as BotWorkspace from "./bots/BotWorkspace.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -787,7 +788,10 @@ const layerServerRestart = Layer.effect(
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerBotThreads,
   layerBotSkills,
-  BotRuntime.layerBots,
+  // Read where present: bots without a project get their own brain folder.
+  BotRuntime.layerBots.pipe(
+    Layer.provide(BotWorkspace.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
+  ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,

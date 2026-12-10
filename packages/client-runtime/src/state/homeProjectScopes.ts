@@ -229,7 +229,10 @@ export function resolveProjectFolderNewThreadProject(input: {
 }): EnvironmentProject | undefined {
   if (input.scope.archived) return undefined;
   const eligible = (project: EnvironmentProject) =>
-    !project.isScratch && project.archivedAt == null && input.canOperate(project.environmentId);
+    !project.isScratch &&
+    !project.isBots &&
+    project.archivedAt == null &&
+    input.canOperate(project.environmentId);
   const preferred = input.preferredProjectRef;
   return (
     (preferred

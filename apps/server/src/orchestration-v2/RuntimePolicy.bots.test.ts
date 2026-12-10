@@ -32,7 +32,11 @@ const gateway = {
   extraParams: [],
 };
 
-const layer = (enabled = true, withGateway = false) =>
+const layer = (
+  enabled = true,
+  withGateway = false,
+  bot: Partial<BotThreads.BotThreadPolicy> = {},
+) =>
   RuntimePolicy.layerEnforcingBotPolicy.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -55,11 +59,14 @@ const layer = (enabled = true, withGateway = false) =>
               threadId === botThreadId
                 ? {
                     botId: BotId.make("bot-1"),
+                    name: "Virginia",
+                    kind: "personal" as const,
                     enabled,
                     toolPolicy,
                     instructions: "Answer briefly.",
                     rulesRev: 1,
                     ...(withGateway ? { gateway } : {}),
+                    ...bot,
                   }
                 : undefined,
             ),
@@ -98,8 +105,42 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
   Effect.gen(function* () {
     const policy = yield* resolve(botThreadId);
     assert.strictEqual(policy.runtimeMode, "approval-required");
-    assert.deepStrictEqual(policy.bot, { toolPolicy, instructions: "Answer briefly." });
+    assert.deepStrictEqual(policy.bot?.toolPolicy, toolPolicy);
+    const instructions = policy.bot?.instructions ?? "";
+    assert.include(instructions, "You are Virginia, a personal bot running in T3 Code");
+    assert.include(instructions, "t3_bot_skill_propose");
+    assert.notInclude(instructions, "bot_routines");
+    assert.isTrue(instructions.endsWith("## Your standing instructions\n\nAnswer briefly."));
+    assert.notInclude(instructions, "## Your brain workspace");
   }).pipe(Effect.provide(layer())),
+);
+
+it.effect("tells a bot with blank instructions who it is, and about routines it may manage", () =>
+  Effect.gen(function* () {
+    const instructions = (yield* resolve(botThreadId)).bot?.instructions ?? "";
+    assert.include(instructions, "You are a team bot running in T3 Code");
+    assert.include(instructions, "bot_routines");
+    assert.notInclude(instructions, "## Your standing instructions");
+  }).pipe(
+    Effect.provide(
+      layer(true, false, {
+        name: " ",
+        kind: "team",
+        instructions: "",
+        toolPolicy: { mcpServers: ["t3-code"], allow: ["mcp__t3-code__*"], deny: [] },
+      }),
+    ),
+  ),
+);
+
+it.effect("tells a bot with a brain folder how to use it", () =>
+  Effect.gen(function* () {
+    const instructions = (yield* resolve(botThreadId)).bot?.instructions ?? "";
+    assert.include(instructions, "## Your brain workspace");
+    assert.include(instructions, "(/t3/bots/virginia-bot1) is your own private brain folder");
+    assert.include(instructions, "`MEMORY.md`");
+    assert.include(instructions, "`journal/`");
+  }).pipe(Effect.provide(layer(true, false, { brainPath: "/t3/bots/virginia-bot1" }))),
 );
 
 it.effect("refuses a bot's turn on a provider that cannot fence its tools", () =>

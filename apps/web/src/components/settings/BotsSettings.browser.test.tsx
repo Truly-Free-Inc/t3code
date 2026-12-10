@@ -199,12 +199,15 @@ describe("BotsSection", () => {
     });
   });
 
-  it("creates a bot with fixed defaults and one glob per line", async () => {
+  it("creates a bot with a dedicated brain folder by default and one glob per line", async () => {
     setup();
     await using _ = await render(<BotsSection />);
     await userEvent.click(page.getByRole("button", { name: "New bot" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Scribe");
     await userEvent.fill(page.getByRole("textbox", { name: "Instructions" }), "Write things down.");
+    await expect
+      .element(page.getByRole("textbox", { name: "Allowed tools" }))
+      .toHaveValue("Read\nWrite\nEdit\nGlob\nGrep");
     await userEvent.fill(
       page.getByRole("textbox", { name: "Allowed tools" }),
       "Read\nmcp__trusphere__*",
@@ -220,12 +223,38 @@ describe("BotsSection", () => {
         instructions: "Write things down.",
         modelSelection: { instanceId, model: "claude-sonnet-5" },
         runtimeMode: "approval-required",
-        projectId,
-        workspaceStrategy: { type: "root" },
         toolPolicy: {
           mcpServers: ["trusphere", "github"],
           allow: ["Read", "mcp__trusphere__*"],
           deny: ["Bash"],
+        },
+        wake: { mentions: true, directMessages: true, routines: false },
+        enabled: true,
+      },
+    });
+  });
+
+  it("can attach a project when creating a coding bot", async () => {
+    setup();
+    await using _ = await render(<BotsSection />);
+    await userEvent.click(page.getByRole("button", { name: "New bot" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Coder");
+    await userEvent.click(page.getByRole("button", { name: "Attached project" }));
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
+    expect(state.upsert).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        name: "Coder",
+        kind: "personal",
+        instructions: "",
+        modelSelection: { instanceId, model: "claude-sonnet-5" },
+        runtimeMode: "approval-required",
+        projectId,
+        workspaceStrategy: { type: "root" },
+        toolPolicy: {
+          mcpServers: [],
+          allow: ["Read", "Write", "Edit", "Glob", "Grep"],
+          deny: [],
         },
         wake: { mentions: true, directMessages: true, routines: false },
         enabled: true,

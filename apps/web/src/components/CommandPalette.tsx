@@ -178,6 +178,8 @@ import {
   getBrowseDirectoryPath,
   hasTrailingPathSeparator,
   inferProjectTitleFromPath,
+  isBotsProject,
+  isBotThreadId,
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
@@ -577,7 +579,8 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const activeThreadServerConfig = useServerConfigs().get(
+  const serverConfigs = useServerConfigs();
+  const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
   const canShareActiveThreadWithGuest = useAtomValue(
@@ -607,8 +610,10 @@ function OpenCommandPaletteDialog(props: {
     if (activeThreadReferenceCopyTarget === null) return;
     await copyThreadReference(activeThreadReferenceCopyTarget);
   };
-  // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
-  const threads = filterSearchableThreads(useVisibleThreadShells());
+  // Exclude subagents, delegated tasks, side chats, workflow steps, bot threads, and departed copies so opening a project lands on a top-level thread.
+  const threads = filterSearchableThreads(useVisibleThreadShells()).filter(
+    (thread) => !isBotThreadId(thread.id),
+  );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const activeThreadRefForSubagents = activeThread
@@ -1538,13 +1543,17 @@ function OpenCommandPaletteDialog(props: {
     if (defaultOption) startNewProject(defaultOption.environmentId, null);
   };
 
+  const isBots = (
+    project: Pick<(typeof projects)[number], "environmentId" | "workspaceRoot" | "isBots">,
+  ) => isBotsProject(project, serverConfigs.get(project.environmentId)?.botsWorkspaceRoot ?? null);
+  const codeProjects = projects.filter((project) => !isBots(project));
+
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
-  if (projects.length > 0) {
+  if (codeProjects.length > 0) {
     const activeProjectTitle =
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
-      currentProject?.title ??
-      null;
+      (currentProject && !isBots(currentProject) ? currentProject.title : null);
 
     if (activeProjectTitle) {
       actionItems.push({

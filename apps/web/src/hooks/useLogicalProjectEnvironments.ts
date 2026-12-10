@@ -1,5 +1,5 @@
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isBotsProject, isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
@@ -58,11 +58,21 @@ export function useLogicalProjectEnvironments(
             );
       pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
     }
+  } else if (
+    isBotsProject(
+      activeProject,
+      environmentById.get(activeProject.environmentId)?.serverConfig?.botsWorkspaceRoot,
+    )
+  ) {
+    pushEnvironment(activeProject.environmentId, activeProject.id);
   } else {
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
     const seen = new Set<string>();
     for (const p of allProjects) {
       if (seen.has(p.environmentId)) continue;
+      if (isBotsProject(p, environmentById.get(p.environmentId)?.serverConfig?.botsWorkspaceRoot)) {
+        continue;
+      }
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
       seen.add(p.environmentId);
       pushEnvironment(p.environmentId, p.id);

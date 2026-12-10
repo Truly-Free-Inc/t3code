@@ -67,7 +67,7 @@ import {
 } from "./chat/threadSubagentsPanel.logic";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isBotsProject, isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
@@ -1393,7 +1393,10 @@ export default function ChatView(props: ChatViewProps) {
     workspaceRecovery.data?.entries[0]?.kind !== "directory"
       ? {
           path: workspacePath,
-          changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
+          changeProject:
+            !activeThread?.worktreePath &&
+            activeProject?.isScratch !== true &&
+            activeProject?.isBots !== true,
           canMove:
             canMoveWorkspace &&
             canOperateThread &&
@@ -1482,18 +1485,23 @@ export default function ChatView(props: ChatViewProps) {
       connection: activeEnvironment.connection,
     };
   })() as EnvironmentUnavailableState | null;
+  const activeProjectServerConfig =
+    activeProject !== null
+      ? (environmentById.get(activeProject.environmentId)?.serverConfig ?? null)
+      : null;
   const activeProjectIsScratch =
     activeProject !== null &&
-    isScratchProject(
-      activeProject,
-      environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
-    );
+    isScratchProject(activeProject, activeProjectServerConfig?.scratchWorkspaceRoot ?? null);
+  const activeProjectIsBots =
+    activeProject !== null &&
+    isBotsProject(activeProject, activeProjectServerConfig?.botsWorkspaceRoot ?? null);
+  const activeProjectIsManagedNonRepo = activeProjectIsScratch || activeProjectIsBots;
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
-  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
+  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsManagedNonRepo;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
@@ -2663,7 +2671,7 @@ export default function ChatView(props: ChatViewProps) {
     revalidateOnReturn: isLocalDraftThread || canOverrideServerThreadEnvMode,
   });
   const workspaceModesOffered = offersWorkspaceModes({
-    isScratchProject: activeProjectIsScratch,
+    isScratchProject: activeProjectIsManagedNonRepo,
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
@@ -3450,7 +3458,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     activeThreadBranch,
     activeProject,
-    activeProjectIsScratch,
+    activeProjectIsScratch: activeProjectIsManagedNonRepo,
     activeProjectDefaultModelSelection,
     activeMessageCount,
     isServerThread,
