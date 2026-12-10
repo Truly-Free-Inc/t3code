@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
@@ -30,7 +31,9 @@ import {
   toSafeThreadAttachmentSegment,
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
+import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -189,111 +192,149 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
   return { ...recording, id: finalId, path: finalPath };
 });
 
-const handlers = {
-  preview_dialog: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("dialog", input),
-  ),
-  preview_status: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
-  ),
-  // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
-    Effect.gen(function* () {
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
+/** The calling bot's own profile, registered with the server browser; undefined off bot threads. */
+const makeBotProfileOf = Effect.fn("PreviewToolkit.makeBotProfileOf")(function* () {
+  const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
+  const serverBrowser = yield* Effect.serviceOption(ServerBrowser.ServerBrowser);
+  return Effect.fn("PreviewToolkit.botProfile")(function* () {
+    if (Option.isNone(botThreads)) return undefined;
+    const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+    const policy = yield* botThreads.value
+      .forThread(scope.thread.threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: cause.message }),
         ),
       );
-      if (target === undefined || opened.tabId === null) return opened;
-      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
-        target,
-        tabId: opened.tabId,
-      });
-    }),
-  ),
-  preview_navigate: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
-  ),
-  preview_resize: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
-  ),
-  preview_set_appearance: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationSetColorSchemeResult>("setColorScheme", input),
-  ),
-  preview_snapshot: McpToolAccess.readsAsCaller((input) => {
-    const { includeImage, save, ...operationInput } = input ?? {};
-    // The saved file is for people, so it keeps the resolution the agent's image is capped below.
-    return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
-      "snapshot",
-      {
-        ...operationInput,
-        ...(save === true ? { fullScreenshot: true } : {}),
-        ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
-      },
-    );
-  }),
-  preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
-    // The flat schema offers modifiers to every action; decoding would silently drop them.
-    (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `${action} does not take modifiers; only press does.`,
-          }),
-        )
-      : decodeActInput[action](input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
+    if (policy === undefined) return undefined;
+    const profile = ServerBrowser.botBrowserProfile(policy);
+    if (Option.isSome(serverBrowser)) {
+      yield* serverBrowser.value.registerManagedProfile(profile);
+    }
+    return profile;
+  });
+});
+
+const makeHandlers = Effect.fn("PreviewToolkit.makeHandlers")(function* () {
+  const botProfile = yield* makeBotProfileOf();
+  return {
+    preview_dialog: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationStatus>("dialog", input),
+    ),
+    preview_status: McpToolAccess.readsAsCaller((input) =>
+      botProfile().pipe(
+        Effect.andThen(invokeTargeted<PreviewAutomationStatus>("status", input ?? {})),
+      ),
+    ),
+    // Models often pass a dev server as both `url` and `target`; the target knows the environment.
+    preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
+      Effect.gen(function* () {
+        const profile = yield* botProfile();
+        const withProfile =
+          profile === undefined || input.profileId !== undefined
+            ? input
+            : { ...input, profileId: profile.id };
+        const opened = yield* invokeTargeted<PreviewAutomationStatus>(
+          "open",
+          normalizePreviewOpenInput(
+            target === undefined && url !== undefined ? { ...withProfile, url } : withProfile,
           ),
-        )
-    ).pipe(
-      Effect.flatMap((decoded) =>
-        invokeTargeted<object>(
-          action,
-          decoded,
-          "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+        );
+        if (target === undefined || opened.tabId === null) return opened;
+        return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
+          target,
+          tabId: opened.tabId,
+        });
+      }),
+    ),
+    preview_navigate: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
+    ),
+    preview_resize: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
+    ),
+    preview_set_appearance: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationSetColorSchemeResult>("setColorScheme", input),
+    ),
+    preview_snapshot: McpToolAccess.readsAsCaller((input) => {
+      const { includeImage, save, ...operationInput } = input ?? {};
+      // The saved file is for people, so it keeps the resolution the agent's image is capped below.
+      return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
+        "snapshot",
+        {
+          ...operationInput,
+          ...(save === true ? { fullScreenshot: true } : {}),
+          ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
+        },
+      );
+    }),
+    preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
+      // The flat schema offers modifiers to every action; decoding would silently drop them.
+      (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `${action} does not take modifiers; only press does.`,
+            }),
+          )
+        : decodeActInput[action](input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
+            ),
+          )
+      ).pipe(
+        Effect.flatMap((decoded) =>
+          invokeTargeted<object>(
+            action,
+            decoded,
+            "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+          ),
         ),
       ),
     ),
-  ),
-  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-      Effect.map(({ result, toolIcon }) => ({
-        value: result ?? null,
-        ...(toolIcon ? { toolIcon } : {}),
-      })),
+    preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
+      invoke<unknown>("evaluate", input, undefined, tabId).pipe(
+        Effect.map(({ result, toolIcon }) => ({
+          value: result ?? null,
+          ...(toolIcon ? { toolIcon } : {}),
+        })),
+      ),
     ),
-  ),
-  preview_wait_for: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<object>("waitFor", input, input.timeoutMs),
-  ),
-  preview_recording_start: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
-      Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
+    preview_wait_for: McpToolAccess.readsAsCaller((input) =>
+      invokeTargeted<object>("waitFor", input, input.timeoutMs),
     ),
-  ),
-  preview_recording_stop: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const { tabId, ...operationInput } = input;
-      const response = yield* invoke<unknown>(
-        "recordingStop",
-        { ...operationInput, transferToEnvironment: true },
-        PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-        tabId,
-      );
-      const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
-      return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
-    }),
-  ),
-} satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
-
-const { preview_snapshot, ...standardHandlers } = handlers;
-
-export const layerStandard = McpToolAccess.toLayer(PreviewStandardToolkit, standardHandlers);
-
-export const layerSnapshot = McpToolAccess.toLayer(PreviewSnapshotToolkit, {
-  preview_snapshot,
+    preview_recording_start: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
+        Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
+      ),
+    ),
+    preview_recording_stop: McpToolAccess.actsAsCaller((input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+        const { tabId, ...operationInput } = input;
+        const response = yield* invoke<unknown>(
+          "recordingStop",
+          { ...operationInput, transferToEnvironment: true },
+          PREVIEW_RECORDING_STOP_TIMEOUT_MS,
+          tabId,
+        );
+        const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
+        return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
+      }),
+    ),
+  } satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
 });
+
+export const layerStandard = McpToolAccess.toLayer(
+  PreviewStandardToolkit,
+  makeHandlers().pipe(
+    Effect.map(({ preview_snapshot: _preview_snapshot, ...standardHandlers }) => standardHandlers),
+  ),
+);
+
+export const layerSnapshot = McpToolAccess.toLayer(
+  PreviewSnapshotToolkit,
+  makeHandlers().pipe(Effect.map(({ preview_snapshot }) => ({ preview_snapshot }))),
+);

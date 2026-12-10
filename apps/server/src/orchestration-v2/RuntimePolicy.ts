@@ -10,11 +10,14 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as BotThreads from "../bots/BotThreads.ts";
+import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -147,35 +150,48 @@ export const layerEnforcingCeiling: Layer.Layer<
   }),
 );
 
-/** Who the bot is and what its fence allows, ahead of its owner's standing instructions. */
-const botInstructions = (bot: BotThreads.BotThreadPolicy): string => {
-  const routines = botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "bot_routines"));
+/**
+ * Who the bot is, its brain, its owner's standing instructions, then its core memory. The order is
+ * fixed and the memory comes last, so the stable prefix stays cached while `MEMORY.md` changes.
+ */
+const botInstructions = (bot: BotThreads.BotThreadPolicy, coreMemory: string | null): string => {
+  const allowed = (tool: string) =>
+    botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, tool));
   const identity = [
     `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in T3 Code, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
-    `You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${routines ? " You can inspect and manage your own scheduled routines with bot_routines." : ""}`,
+    `You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("bot_routines") ? " You can inspect and manage your own scheduled routines with bot_routines." : ""}${allowed("delegate_task") ? " You can hand self-contained work to another agent with delegate_task." : ""}`,
     ...(bot.gateway === undefined
       ? []
       : [
           `Tools from the ${bot.gateway.name} MCP server act for the person who asked this turn, with their access. If one refuses with BOT_HARD_NO or BOT_TOOL_NOT_ALLOWED, the refusal is final: tell the person this bot may not do that, and don't retry it or reach the same result another way.`,
         ]),
   ];
-  const standing = bot.instructions.trim();
   const brain =
     bot.brainPath === undefined
       ? []
       : [
           "## Your brain workspace",
           [
-            `Your working directory (${bot.brainPath}) is your own private brain folder, not a code repository.`,
-            "Layout: `BRAIN.md` (index), `MEMORY.md` (durable preferences, facts, and learnings), `notes/` (working notes, research, drafts), and `journal/` (dated `YYYY-MM-DD.md` logs and self-improvement reflections).",
-            "Check `MEMORY.md` when prior context or preferences matter, save durable learnings there, use `notes/` for working scratchpads, and record meaningful takeaways in `journal/`.",
+            `Your working directory (${bot.brainPath}) is your own private brain folder, not a code repository. You may read and write files inside it without asking.`,
+            "Layout: `BRAIN.md` (index), `MEMORY.md` (core memory: durable preferences, facts, and learnings; shown to you every turn, so keep it short), `notes/` (working notes, research, drafts), `journal/` (dated `YYYY-MM-DD.md` logs and reflections), and `scratch/` (throwaway files and oversized tool output, deleted after about an hour).",
+            "Save durable learnings to `MEMORY.md`, detail to `notes/`, and meaningful takeaways to `journal/`. Never write secrets, tokens, or credentials into brain files.",
           ].join(" "),
+          "To get something done, reach for the cheapest capability that works: your memory and brain files, then MCP tools and APIs, then web search, then the browser, then the shell. Ask your owner only when none of those can.",
+          "On a routine or proactive run, when nothing warrants interrupting anyone, reply only `NO_ACTION: <short reason>`; nothing is posted.",
         ];
+  const standing = bot.instructions.trim();
   return [
     "## You are a T3 Code bot",
     ...identity,
     ...brain,
     ...(standing === "" ? [] : ["## Your standing instructions", standing]),
+    ...(coreMemory === null
+      ? []
+      : [
+          "## Core memory (MEMORY.md)",
+          "Your own notes from earlier turns; your standing instructions win where they disagree.",
+          coreMemory,
+        ]),
   ].join("\n\n");
 };
 
@@ -194,7 +210,16 @@ export const layerEnforcingBotPolicy: Layer.Layer<
     const base = yield* RuntimePolicyV2;
     const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
     const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+    const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const pathService = yield* Effect.serviceOption(Path.Path);
     if (Option.isNone(bots)) return base;
+    const coreMemoryOf = (brainPath: string | undefined) =>
+      brainPath === undefined || Option.isNone(fileSystem) || Option.isNone(pathService)
+        ? Effect.succeed(null)
+        : BotWorkspace.readCoreMemorySnapshot(brainPath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+            Effect.provideService(Path.Path, pathService.value),
+          );
     const resolveError =
       (input: Parameters<RuntimePolicyV2Shape["resolve"]>[0]) => (cause: unknown) =>
         new RuntimePolicyResolveError({
@@ -226,12 +251,14 @@ export const layerEnforcingBotPolicy: Layer.Layer<
         }
         const thread = { ...input.thread, runtimeMode: "approval-required" as const };
         const policy = yield* base.resolve({ ...input, thread });
+        const instructions = botInstructions(bot, yield* coreMemoryOf(bot.brainPath));
+        const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...policy,
           runtimeMode: "approval-required",
           bot:
             bot.gateway === undefined
-              ? { toolPolicy: bot.toolPolicy, instructions: botInstructions(bot) }
+              ? { toolPolicy: bot.toolPolicy, instructions, ...brain }
               : {
                   // The gateway's server is the bot's own; its tools still need an allow glob.
                   toolPolicy: {
@@ -241,7 +268,8 @@ export const layerEnforcingBotPolicy: Layer.Layer<
                       bot.gateway.name,
                     ],
                   },
-                  instructions: botInstructions(bot),
+                  instructions,
+                  ...brain,
                   gateway: bot.gateway.name,
                 },
         });

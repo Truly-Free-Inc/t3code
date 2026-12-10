@@ -115,6 +115,18 @@ export function matchesScheduledTaskScope(
   return true;
 }
 
+/** Excludes bot-owned routines (managed under Bots) and tasks outside the active settings scope. */
+export function filterSettingsScheduledTasks(
+  tasks: ReadonlyArray<ScheduledTask>,
+  scope: ResolvedSettingsScope,
+  environmentId: EnvironmentId,
+): ReadonlyArray<ScheduledTask> {
+  return tasks.filter(
+    (task) =>
+      task.botId === undefined && matchesScheduledTaskScope(scope, environmentId, task.projectId),
+  );
+}
+
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeScheduledTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 

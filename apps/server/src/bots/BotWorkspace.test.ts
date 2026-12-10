@@ -5,8 +5,10 @@ import { BotId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -58,7 +60,13 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
       assert.strictEqual(brain.brainPath, path.join(baseDir, "bots", "cafe-helper-abcd5678"));
       assert.isTrue(BotWorkspace.isBrainPath(brain.brainPath, baseDir, path));
       assert.isFalse(BotWorkspace.isBrainPath(path.join(baseDir, "bots"), baseDir, path));
-      for (const file of ["BRAIN.md", "MEMORY.md", "notes/README.md", "journal/README.md"]) {
+      for (const file of [
+        "BRAIN.md",
+        "MEMORY.md",
+        "notes/README.md",
+        "journal/README.md",
+        "scratch/README.md",
+      ]) {
         assert.isTrue(yield* fileSystem.exists(path.join(brain.brainPath, file)), file);
       }
       assert.strictEqual(
@@ -96,6 +104,133 @@ it.effect("keeps a renamed bot's folder and never overwrites what it wrote", () 
         existingPath: "/somewhere/else",
       });
       assert.strictEqual(path.basename(moved.brainPath), "renamed-abcd5678");
+    }),
+  ),
+);
+
+it.effect("names each bot's own browser profile from its id", () =>
+  Effect.sync(() => {
+    assert.strictEqual(BotWorkspace.botBrowserProfileId(botId), "bot-abcd5678");
+  }),
+);
+
+it.effect("lists, reads and writes brain files, tiered, and never outside the brain", () =>
+  withWorkspace(({ workspace, baseDir }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { brainPath } = yield* workspace.ensureBrainFolder({ botId, name: "Helper" });
+
+      const written = yield* BotWorkspace.writeBrainFile(
+        brainPath,
+        "notes\\deep/plan.md",
+        "# Plan\n",
+      );
+      assert.strictEqual(written.path, "notes/deep/plan.md");
+      assert.strictEqual(written.sizeBytes, 7);
+      const read = yield* BotWorkspace.readBrainFile(brainPath, "./notes/deep/plan.md");
+      assert.deepInclude(read, { tier: "notes", alwaysInContext: false, content: "# Plan\n" });
+
+      const files = yield* BotWorkspace.listBrainFiles(brainPath);
+      assert.deepStrictEqual(
+        files.map((file) => [file.path, file.tier, file.alwaysInContext]),
+        [
+          ["MEMORY.md", "core", true],
+          ["BRAIN.md", "core", false],
+          ["notes/deep/plan.md", "notes", false],
+          ["notes/README.md", "notes", false],
+          ["journal/README.md", "journal", false],
+          ["scratch/README.md", "scratch", false],
+        ],
+      );
+
+      const outside = path.join(baseDir, "outside");
+      yield* fileSystem.makeDirectory(outside);
+      yield* fileSystem.writeFileString(path.join(outside, "secret.txt"), "nope");
+      yield* fileSystem.symlink(outside, path.join(brainPath, "notes", "escape"));
+      for (const bad of [
+        "",
+        "/etc/passwd",
+        "C:\\x",
+        "../outside/secret.txt",
+        "notes/../../x",
+        "a\0b",
+      ]) {
+        const error = yield* BotWorkspace.readBrainFile(brainPath, bad).pipe(Effect.flip);
+        assert.strictEqual(error._tag, "BotBrainPathError", bad);
+      }
+      const escaped = yield* BotWorkspace.readBrainFile(brainPath, "notes/escape/secret.txt").pipe(
+        Effect.flip,
+      );
+      assert.deepInclude(escaped, { _tag: "BotBrainPathError", reason: "outside" });
+      const escapedWrite = yield* BotWorkspace.writeBrainFile(
+        brainPath,
+        "notes/escape/new/file.md",
+        "x",
+      ).pipe(Effect.flip);
+      assert.deepInclude(escapedWrite, { _tag: "BotBrainPathError", reason: "outside" });
+      assert.isFalse(yield* fileSystem.exists(path.join(outside, "new")));
+      assert.notInclude(
+        (yield* BotWorkspace.listBrainFiles(brainPath)).map((file) => file.path),
+        "notes/escape/secret.txt",
+      );
+      assert.isTrue(
+        yield* BotWorkspace.resolveInsideBrain(brainPath, path.join(brainPath, "MEMORY.md")).pipe(
+          Effect.map((real) => real !== undefined),
+        ),
+      );
+      assert.isUndefined(yield* BotWorkspace.resolveInsideBrain(brainPath, brainPath));
+    }),
+  ),
+);
+
+it.effect("injects core memory only once it holds more than the seed's headings", () =>
+  withWorkspace(({ workspace }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { brainPath } = yield* workspace.ensureBrainFolder({ botId, name: "Helper" });
+      assert.isNull(yield* BotWorkspace.readCoreMemorySnapshot(brainPath));
+      const memory = path.join(brainPath, "MEMORY.md");
+      yield* fileSystem.writeFileString(memory, "# Memory\n\n- Likes tea.\n\n");
+      assert.strictEqual(
+        yield* BotWorkspace.readCoreMemorySnapshot(brainPath),
+        "# Memory\n\n- Likes tea.",
+      );
+      yield* fileSystem.writeFileString(memory, "é".repeat(BotWorkspace.CORE_MEMORY_MAX_BYTES));
+      const cut = (yield* BotWorkspace.readCoreMemorySnapshot(brainPath)) ?? "";
+      assert.isTrue(cut.endsWith("\n…(truncated)"));
+      assert.strictEqual(
+        cut.replace("\n…(truncated)", ""),
+        "é".repeat(BotWorkspace.CORE_MEMORY_MAX_BYTES / 2),
+      );
+      yield* fileSystem.remove(memory);
+      assert.isNull(yield* BotWorkspace.readCoreMemorySnapshot(brainPath));
+    }),
+  ),
+);
+
+it.effect("prunes expired scratch files but keeps its README and fresh files", () =>
+  withWorkspace(({ workspace }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { brainPath } = yield* workspace.ensureBrainFolder({ botId, name: "Helper" });
+      const scratch = path.join(brainPath, "scratch");
+      yield* fileSystem.writeFileString(path.join(scratch, "old.txt"), "old");
+      yield* fileSystem.makeDirectory(path.join(scratch, "dir"));
+      const written = Option.getOrThrow(
+        (yield* fileSystem.stat(path.join(scratch, "old.txt"))).mtime,
+      ).getTime();
+      yield* TestClock.setTime(written + 60_000);
+      yield* BotWorkspace.pruneScratch(brainPath);
+      assert.isTrue(yield* fileSystem.exists(path.join(scratch, "old.txt")), "still fresh");
+      yield* TestClock.setTime(written + BotWorkspace.SCRATCH_MAX_AGE_MS + 60_000);
+      yield* BotWorkspace.pruneScratch(brainPath);
+      assert.isFalse(yield* fileSystem.exists(path.join(scratch, "old.txt")));
+      assert.isTrue(yield* fileSystem.exists(path.join(scratch, "README.md")));
+      assert.isTrue(yield* fileSystem.exists(path.join(scratch, "dir")));
+      yield* BotWorkspace.pruneScratch(path.join(brainPath, "missing"));
     }),
   ),
 );

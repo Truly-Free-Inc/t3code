@@ -8,6 +8,12 @@ import {
   CommandId,
   MessageId,
   ThreadId,
+  type BotBrainFileReadInput,
+  type BotBrainFileReadResult,
+  type BotBrainFilesInput,
+  type BotBrainFilesResult,
+  type BotBrainFileWriteInput,
+  type BotBrainFileWriteResult,
   type BotChannelId,
   type BotDeleteInput,
   type BotDeleteResult,
@@ -43,6 +49,7 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { parseSilentRoutineReply } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerConfig from "../config.ts";
@@ -134,6 +141,16 @@ export class BotService extends Context.Service<
       readonly asker: BotAsker;
       readonly decision: ProviderApprovalDecision;
     }) => Effect.Effect<void, BotError>;
+    /** The bot's brain files, for its owner to audit; empty when it has no brain folder. */
+    readonly brainFiles: (
+      input: BotBrainFilesInput,
+    ) => Effect.Effect<BotBrainFilesResult, BotError>;
+    readonly brainFileRead: (
+      input: BotBrainFileReadInput,
+    ) => Effect.Effect<BotBrainFileReadResult, BotError>;
+    readonly brainFileWrite: (
+      input: BotBrainFileWriteInput,
+    ) => Effect.Effect<BotBrainFileWriteResult, BotError>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
@@ -281,6 +298,7 @@ const make = Effect.gen(function* () {
       projectId: row.project_id,
       workspaceStrategy,
       ...(brainPath === undefined ? {} : { brainPath }),
+      browserProfileId: BotWorkspace.botBrowserProfileId(BotId.make(row.bot_id)),
       toolPolicy: yield* decodeJson(row.tool_policy_json),
       ...(row.gateway_json === null
         ? {}
@@ -602,17 +620,87 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** The bot's brain folder, with any removed folder or seed file put back. */
+  const ensureBrain = Effect.fnUntraced(function* (bot: Bot) {
+    if (bot.brainPath === undefined || Option.isNone(workspace)) return undefined;
+    yield* workspace.value
+      .ensureBrainFolder({ botId: bot.id, name: bot.name, existingPath: bot.brainPath })
+      .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", bot.id)));
+    return { workspace: workspace.value, brainPath: bot.brainPath };
+  });
+
+  const brainFileError =
+    (botId: BotId) => (error: BotWorkspace.BotBrainPathError | BotWorkspace.BotWorkspaceError) =>
+      error._tag === "BotBrainPathError"
+        ? fail(error.reason === "not-found" ? "not-found" : "invalid", error.message, botId)
+        : fail("failed", "Could not reach the bot's brain folder.", botId, error);
+
+  const requireBrain = Effect.fnUntraced(function* (botId: BotId) {
+    yield* requireEnabledInSettings;
+    const brain = yield* ensureBrain(yield* getBot(botId));
+    if (brain === undefined) {
+      return yield* fail("invalid", "This bot does not have a dedicated brain folder yet.", botId);
+    }
+    return brain;
+  });
+
+  const brainFiles: BotService["Service"]["brainFiles"] = Effect.fn("BotService.brainFiles")(
+    function* (input) {
+      yield* requireEnabledInSettings;
+      const brain = yield* ensureBrain(yield* getBot(input.botId));
+      if (brain === undefined) {
+        return {
+          botId: input.botId,
+          brainPath: null,
+          coreMemoryMaxBytes: BotWorkspace.CORE_MEMORY_MAX_BYTES,
+          files: [],
+        };
+      }
+      const files = yield* brain.workspace
+        .listBrainFiles(brain.brainPath)
+        .pipe(Effect.mapError(brainFileError(input.botId)));
+      return {
+        botId: input.botId,
+        brainPath: brain.brainPath,
+        coreMemoryMaxBytes: BotWorkspace.CORE_MEMORY_MAX_BYTES,
+        files,
+      };
+    },
+  );
+
+  const brainFileRead: BotService["Service"]["brainFileRead"] = Effect.fn(
+    "BotService.brainFileRead",
+  )(function* (input) {
+    const brain = yield* requireBrain(input.botId);
+    const file = yield* brain.workspace
+      .readBrainFile(brain.brainPath, input.path)
+      .pipe(Effect.mapError(brainFileError(input.botId)));
+    return { botId: input.botId, ...file };
+  });
+
+  const brainFileWrite: BotService["Service"]["brainFileWrite"] = Effect.fn(
+    "BotService.brainFileWrite",
+  )(function* (input) {
+    const brain = yield* requireBrain(input.botId);
+    const written = yield* brain.workspace
+      .writeBrainFile(brain.brainPath, input.path, input.content)
+      .pipe(Effect.mapError(brainFileError(input.botId)));
+    yield* audit({
+      botId: input.botId,
+      kind: "admin",
+      subject: `brain-file:${written.path}`,
+      outcome: "written",
+    }).pipe(Effect.mapError(failed("Could not record the change.", input.botId)));
+    return { botId: input.botId, ...written };
+  });
+
   const wake: BotService["Service"]["wake"] = Effect.fn("BotService.wake")(function* (input) {
     yield* requireEnabledInSettings;
     const bot = yield* getBot(input.botId);
     if (!bot.enabled) return yield* fail("bot-disabled", "This bot is turned off.", bot.id);
     yield* requireEnforcingProvider(bot);
     // Puts back a brain folder or seed file someone removed, before the bot runs in it.
-    if (bot.brainPath !== undefined && Option.isSome(workspace)) {
-      yield* workspace.value
-        .ensureBrainFolder({ botId: bot.id, name: bot.name, existingPath: bot.brainPath })
-        .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", bot.id)));
-    }
+    yield* ensureBrain(bot);
     const wakeId = input.wakeId ?? (yield* uuid);
     const messageId = MessageId.make(`bot-wake:${bot.id}:${wakeId}`);
     const text = Option.isSome(behaviourRunner)
@@ -838,7 +926,8 @@ const make = Effect.gen(function* () {
       messageRunIds: [runId],
       messageRoles: ["assistant"],
     });
-    if (runs.find((run) => run.id === runId)?.status !== "completed") return;
+    const run = runs.find((candidate) => candidate.id === runId);
+    if (run?.status !== "completed") return;
     if (messages.some((message) => message.streaming)) return;
     const answer = messages
       .filter((message) => message.text.trim() !== "")
@@ -846,15 +935,19 @@ const make = Effect.gen(function* () {
       .at(-1);
     if (answer === undefined) return;
     const botId = BotId.make(conversation.bot_id);
+    // A built-in behaviour's turn that found nothing worth saying stays in the bot's thread.
+    const suppressed =
+      parseSilentRoutineReply(answer.text).silent &&
+      run.userMessageId.startsWith(`bot-wake:${botId}:behaviour:`);
     // The audit row is the once-only marker: a replayed or repeated update posts nothing.
     const at = yield* nowIso;
     const inserted = yield* sql<{ readonly audit_id: number }>`
       INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
       VALUES (${at}, ${botId}, NULL, ${conversation.channel}, 'reply',
-        ${`thread:${threadId}`}, 'posted', ${runId})
+        ${`thread:${threadId}`}, ${suppressed ? "suppressed" : "posted"}, ${runId})
       RETURNING audit_id
     `;
-    if (inserted.length === 0) return;
+    if (inserted.length === 0 || suppressed) return;
     yield* channel
       .reply({ botId, conversationKey: conversation.conversation_key, threadId, text: answer.text })
       .pipe(
@@ -1015,6 +1108,25 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** Best effort, alongside the behaviour sweep: scratch files expire after about an hour. */
+  const pruneScratchFolders = Effect.fnUntraced(
+    function* () {
+      if (Option.isNone(workspace)) return;
+      const rows = yield* sql<BotRow>`
+        SELECT bot.*, NULL AS latest_thread_id FROM bot
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const row of rows) {
+        const bot = yield* decodeRow(row).pipe(Effect.option);
+        if (Option.isSome(bot) && bot.value.brainPath !== undefined) {
+          yield* workspace.value.pruneScratch(bot.value.brainPath);
+        }
+      }
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("pruning bots' scratch folders failed", { cause }),
+    ),
+  );
+
   const start: BotService["Service"]["start"] = Effect.fn("BotService.start")(function* () {
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, handle).pipe(
@@ -1024,7 +1136,12 @@ const make = Effect.gen(function* () {
     if (Option.isSome(behaviourRunner)) {
       const runner = behaviourRunner.value;
       yield* forkParked(
-        runner.sweep(wake).pipe(Effect.repeat(Schedule.spaced(BEHAVIOUR_SWEEP_INTERVAL))),
+        runner
+          .sweep(wake)
+          .pipe(
+            Effect.andThen(pruneScratchFolders()),
+            Effect.repeat(Schedule.spaced(BEHAVIOUR_SWEEP_INTERVAL)),
+          ),
       );
     }
     // After the subscription, so a request opened during the sweep is still seen.
@@ -1045,6 +1162,9 @@ const make = Effect.gen(function* () {
     wake,
     message,
     answerApproval,
+    brainFiles,
+    brainFileRead,
+    brainFileWrite,
     start,
     handle,
   });

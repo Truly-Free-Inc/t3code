@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ClaudeSettings,
@@ -8,6 +9,9 @@ import {
 } from "@t3tools/contracts";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
@@ -166,4 +170,39 @@ describe("Claude turns for a bot", () => {
     });
     assert.include(overrides.allowedTools ?? [], "mcp__t3-code__t3_bot_skill_propose");
   });
+});
+
+describe("a bot's own brain writes", () => {
+  it.effect("run without asking only when they land inside the bot's brain folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-brain-" });
+      const brainPath = path.join(root, "brain");
+      const outside = path.join(root, "outside");
+      yield* fileSystem.makeDirectory(path.join(brainPath, "notes"), { recursive: true });
+      yield* fileSystem.makeDirectory(outside);
+      yield* fileSystem.symlink(outside, path.join(brainPath, "notes", "escape"));
+      const allowed = (toolName: string, input: Record<string, unknown>, brain = brainPath) =>
+        ClaudeAdapterV2.claudeBotBrainWriteAllowed(brain, toolName, input);
+
+      assert.isTrue(yield* allowed("Write", { file_path: path.join(brainPath, "MEMORY.md") }));
+      assert.isTrue(yield* allowed("Edit", { file_path: "notes/new/topic.md" }));
+      assert.isTrue(
+        yield* allowed("NotebookEdit", { notebook_path: path.join(brainPath, "notes", "a.ipynb") }),
+      );
+      assert.isFalse(yield* allowed("Write", { file_path: path.join(outside, "x.md") }));
+      assert.isFalse(yield* allowed("Write", { file_path: path.join(brainPath, "..", "x.md") }));
+      assert.isFalse(
+        yield* allowed("Write", { file_path: path.join(brainPath, "notes", "escape", "x.md") }),
+      );
+      assert.isFalse(yield* allowed("Bash", { file_path: path.join(brainPath, "MEMORY.md") }));
+      assert.isFalse(yield* allowed("Write", { content: "no path" }));
+      assert.isFalse(
+        yield* ClaudeAdapterV2.claudeBotBrainWriteAllowed(undefined, "Write", {
+          file_path: path.join(brainPath, "MEMORY.md"),
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

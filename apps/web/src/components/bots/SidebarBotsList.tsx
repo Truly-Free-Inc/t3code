@@ -1,8 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  resolveSideThreadOpenTarget,
+  type SideThreadOpenIntent,
+} from "@t3tools/client-runtime/side-thread";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  isSubagentShellActive,
+  normalizeSubagentStatus,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import {
   teamRelayBotState,
@@ -11,14 +20,21 @@ import {
   type BotId,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
   type TeamRelayBot,
 } from "@t3tools/contracts";
 import { Link, useMatches, useNavigate } from "@tanstack/react-router";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
+  AlertCircleIcon,
   ArrowUpRightIcon,
+  CheckCircle2Icon,
   CircleDashedIcon,
+  CircleIcon,
+  GitForkIcon,
   MessageCircleQuestionIcon,
   PlusIcon,
   SearchIcon,
@@ -30,13 +46,21 @@ import {
 import type { CSSProperties } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
+import { getClientSettings } from "~/hooks/useSettings";
+import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { cn } from "~/lib/utils";
 import { shouldShowInstanceBadge } from "~/providerInstances";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { botsEnvironment } from "~/state/bots";
-import { useQuietThreadShell } from "~/state/entities";
+import {
+  useDescendantSubagentShells,
+  useHiddenThreadKeys,
+  useQuietThreadShell,
+} from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { teamRelayEnvironment } from "~/state/teamRelay";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatRelativeTime } from "~/timestampFormat";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
@@ -290,9 +314,15 @@ function SidebarBotRow({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const navigate = useNavigate();
   const threadRef =
     bot.latestThreadId === undefined ? null : scopeThreadRef(environmentId, bot.latestThreadId);
   const threadShell = useQuietThreadShell(threadRef);
+  const descendantSubagents = useDescendantSubagentShells(threadRef);
+  const hiddenThreadKeys = useHiddenThreadKeys();
+  const activeRightPanelSurface = useRightPanelStore((state) =>
+    selectActiveRightPanelSurface(state.byThreadKey, threadRef),
+  );
   const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
   const lastVisitedAt = useUiStateStore((store) =>
     threadKey === null ? undefined : store.threadLastVisitedAtById[threadKey],
@@ -302,6 +332,32 @@ function SidebarBotRow({
     threadShell !== null && !isActive && hasUnseenCompletion({ ...threadShell, lastVisitedAt });
   const activityTimestamp =
     (threadShell === null ? null : resolveThreadActivityTimestamp(threadShell)) ?? bot.updatedAt;
+
+  const delegatedChildren = descendantSubagents
+    .filter(
+      (child) =>
+        child.deletedAt === null &&
+        child.archivedAt === null &&
+        !hiddenThreadKeys.has(scopedThreadKey(scopeThreadRef(environmentId, child.id))),
+    )
+    .toSorted((left, right) => {
+      const leftActive = isSubagentShellActive(left);
+      const rightActive = isSubagentShellActive(right);
+      if (leftActive !== rightActive) return leftActive ? -1 : 1;
+      return DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt);
+    });
+  const activeDelegatedCount = delegatedChildren.filter((child) =>
+    isSubagentShellActive(child),
+  ).length;
+  const visibleDelegatedChildren = delegatedChildren.slice(
+    0,
+    Math.max(activeDelegatedCount, MAX_VISIBLE_BOT_SUBAGENTS),
+  );
+  const hiddenDelegatedCount = delegatedChildren.length - visibleDelegatedChildren.length;
+  const activeSubagentThreadId =
+    isActive && activeRightPanelSurface?.kind === "thread"
+      ? activeRightPanelSurface.threadId
+      : null;
 
   const startingLabel = threadShell?.latestRun?.providerStartingLabelMsg;
   const goalObjective = threadShell?.goal?.objective.trim() ?? "";
@@ -435,6 +491,187 @@ function SidebarBotRow({
           </div>
         </div>
       </Link>
+      {threadRef !== null && visibleDelegatedChildren.length > 0 ? (
+        <ul
+          aria-label={gt`Delegated tasks for ${{ name: bot.name }}`}
+          className="mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-sidebar-border/70 pl-2"
+        >
+          {visibleDelegatedChildren.map((child) => (
+            <SidebarBotSubagentRow
+              key={child.id}
+              environmentId={environmentId}
+              botId={bot.id}
+              parentThreadRef={threadRef}
+              child={child}
+              providerEntryByInstanceId={providerEntryByInstanceId}
+              isBotActive={isActive}
+              isSelected={activeSubagentThreadId === child.id}
+              onSelect={onSelect}
+            />
+          ))}
+          {hiddenDelegatedCount > 0 ? (
+            <li className="list-none">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelect();
+                  useRightPanelStore.getState().open(threadRef, "subagents");
+                  if (!isActive) {
+                    void navigate({
+                      to: "/bots/$environmentId/$botId",
+                      params: buildBotRouteParams(environmentId, bot.id),
+                    });
+                  }
+                }}
+                className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-2xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <GitForkIcon aria-hidden className="size-3 shrink-0" />
+                <T>
+                  +<Var>{hiddenDelegatedCount}</Var> more
+                </T>
+              </button>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+const MAX_VISIBLE_BOT_SUBAGENTS = 4;
+
+function SidebarBotSubagentRow({
+  environmentId,
+  botId,
+  parentThreadRef,
+  child,
+  providerEntryByInstanceId,
+  isBotActive,
+  isSelected,
+  onSelect,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: BotId;
+  readonly parentThreadRef: ScopedThreadRef;
+  readonly child: OrchestrationV2ThreadShell;
+  readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  readonly isBotActive: boolean;
+  readonly isSelected: boolean;
+  readonly onSelect: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const sideThreadTrigger = useSideThreadTrigger();
+  const active = isSubagentShellActive(child);
+  const pendingRequest = subagentRequest(child);
+  const status = normalizeSubagentStatus(
+    child.activityRunStatus ?? (child.status === "queued" ? "pending" : child.status),
+  );
+  const title = child.title.trim() || gt`Subagent`;
+
+  const providerEntry = providerEntryByInstanceId.get(child.providerInstanceId) ?? null;
+  const showInstanceBadge =
+    providerEntry !== null &&
+    shouldShowInstanceBadge(providerEntry, providerEntryByInstanceId.values());
+  const selectedModel = providerEntry?.models.find(
+    (model) => model.slug === child.modelSelection.model,
+  );
+  const modelLabel = selectedModel
+    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
+    : formatModelSlugName(child.modelSelection.model);
+  const modelTooltip =
+    showInstanceBadge && providerEntry
+      ? `${modelLabel} · ${providerEntry.displayName}`
+      : modelLabel;
+
+  const openChild = (intent: SideThreadOpenIntent) => {
+    onSelect();
+    const target = resolveSideThreadOpenTarget({
+      preference: getClientSettings().sideThreadOpenTarget,
+      intent,
+      panelAvailable: true,
+    });
+    if (target === "main") {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(environmentId, child.id)),
+      });
+      return;
+    }
+    useRightPanelStore.getState().openThread(parentThreadRef, child.id);
+    if (!isBotActive) {
+      void navigate({
+        to: "/bots/$environmentId/$botId",
+        params: buildBotRouteParams(environmentId, botId),
+      });
+    }
+  };
+
+  const triggerProps = sideThreadTrigger(openChild);
+
+  const statusIcon =
+    pendingRequest === "approval" ? (
+      <ShieldQuestionIcon
+        aria-label={gt({ context: "subagent status" })`Waiting for approval`}
+        className="size-3 shrink-0 text-warning-foreground"
+      />
+    ) : pendingRequest === "user_input" ? (
+      <MessageCircleQuestionIcon
+        aria-label={gt({ context: "subagent status" })`Waiting for input`}
+        className="size-3 shrink-0 text-warning-foreground"
+      />
+    ) : active ? (
+      <CircleDashedIcon
+        aria-label={gt({ context: "subagent status" })`Running`}
+        className="size-3 shrink-0 text-info-foreground"
+      />
+    ) : status === "failed" ? (
+      <AlertCircleIcon
+        aria-label={gt({ context: "subagent status" })`Failed`}
+        className="size-3 shrink-0 text-destructive"
+      />
+    ) : status === "completed" ? (
+      <CheckCircle2Icon
+        aria-label={gt({ context: "subagent status" })`Done`}
+        className="size-3 shrink-0 text-success"
+      />
+    ) : (
+      <CircleIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
+    );
+
+  return (
+    <li className="list-none">
+      <button
+        type="button"
+        {...triggerProps}
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          isSelected
+            ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+            : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
+      >
+        {statusIcon}
+        <span className="min-w-0 flex-1 truncate text-xs">{title}</span>
+        {providerEntry !== null ? (
+          <SharedTooltipTrigger
+            render={<span className="ms-auto inline-flex shrink-0 items-center" />}
+            label={modelTooltip}
+            side="top"
+          >
+            <ProviderInstanceIcon
+              driverKind={providerEntry.driverKind}
+              displayName={providerEntry.displayName}
+              accentColor={providerEntry.accentColor}
+              acpRegistryAgentId={providerEntry.acpRegistryAgentId}
+              acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
+              showBadge={showInstanceBadge}
+              size="compact"
+              iconClassName="opacity-60"
+            />
+          </SharedTooltipTrigger>
+        ) : null}
+      </button>
     </li>
   );
 }

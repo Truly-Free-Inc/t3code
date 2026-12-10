@@ -9,6 +9,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { McpServerName } from "./agentTools.ts";
+import { BrowserProfileId } from "./browserProfile.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -125,6 +126,8 @@ export const Bot = Schema.Struct({
   latestThreadId: Schema.optionalKey(ThreadId),
   /** Dedicated brain workspace directory on the host for this bot's notes, memories, and journal. */
   brainPath: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Dedicated persistent Browser panel profile id owned by this bot. */
+  browserProfileId: Schema.optionalKey(BrowserProfileId),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -300,6 +303,64 @@ export const BotSetRoutineCapInput = Schema.Struct({
   routineCapOverride: BotRoutineLimits.fields.routineCapOverride,
 });
 export type BotSetRoutineCapInput = typeof BotSetRoutineCapInput.Type;
+
+export const BotBrainFileTier = Schema.Literals(["core", "notes", "journal", "scratch"]);
+export type BotBrainFileTier = typeof BotBrainFileTier.Type;
+
+export const BotBrainFileEntry = Schema.Struct({
+  /** Relative POSIX path inside the bot's brain folder (e.g. `MEMORY.md`, `notes/plan.md`). */
+  path: TrimmedNonEmptyString,
+  tier: BotBrainFileTier,
+  /** True when the server automatically injects this file into every turn's prompt context. */
+  alwaysInContext: Schema.Boolean,
+  sizeBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  updatedAt: IsoDateTime,
+});
+export type BotBrainFileEntry = typeof BotBrainFileEntry.Type;
+
+export const BotBrainFilesInput = Schema.Struct({ botId: BotId });
+export type BotBrainFilesInput = typeof BotBrainFilesInput.Type;
+
+export const BotBrainFilesResult = Schema.Struct({
+  botId: BotId,
+  brainPath: Schema.NullOr(TrimmedNonEmptyString),
+  /** Maximum UTF-8 bytes of core memory injected automatically into each turn's prompt. */
+  coreMemoryMaxBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  files: ForwardCompatibleArray(BotBrainFileEntry),
+});
+export type BotBrainFilesResult = typeof BotBrainFilesResult.Type;
+
+export const BotBrainFileReadInput = Schema.Struct({
+  botId: BotId,
+  path: TrimmedNonEmptyString,
+});
+export type BotBrainFileReadInput = typeof BotBrainFileReadInput.Type;
+
+export const BotBrainFileReadResult = Schema.Struct({
+  botId: BotId,
+  path: TrimmedNonEmptyString,
+  tier: BotBrainFileTier,
+  alwaysInContext: Schema.Boolean,
+  content: Schema.String,
+  sizeBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  updatedAt: IsoDateTime,
+});
+export type BotBrainFileReadResult = typeof BotBrainFileReadResult.Type;
+
+export const BotBrainFileWriteInput = Schema.Struct({
+  botId: BotId,
+  path: TrimmedNonEmptyString,
+  content: Schema.String.check(Schema.isMaxLength(200_000)),
+});
+export type BotBrainFileWriteInput = typeof BotBrainFileWriteInput.Type;
+
+export const BotBrainFileWriteResult = Schema.Struct({
+  botId: BotId,
+  path: TrimmedNonEmptyString,
+  sizeBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  updatedAt: IsoDateTime,
+});
+export type BotBrainFileWriteResult = typeof BotBrainFileWriteResult.Type;
 
 export const BotErrorReason = Schema.Literals([
   "disabled-in-settings",

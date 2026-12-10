@@ -69,7 +69,12 @@ import {
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
+  BOT_T3_CHANNEL,
+  BotAsker,
+  type OrchestrationV2AppThread,
+  type ProviderInstanceId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -92,7 +97,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1469,6 +1476,8 @@ function timelineItemsWithinBudget(
     : { items, start: 0 };
 }
 
+const encodeBotAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1480,6 +1489,80 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
+  const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
+
+  const botFenceFailure = (cause: { readonly message: string }) =>
+    failure("orchestration_error", `Unable to fence the bot's helper task: ${cause.message}`);
+
+  /**
+   * How a bot's helper task runs. A provider that enforces the bot's tool policy runs it as the
+   * bot's own thread; any other runs unfenced, so only the owner may start one.
+   */
+  const botDelegation = Effect.fn("OrchestratorMcpService.botDelegation")(function* (input: {
+    readonly parent: {
+      readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage">;
+    };
+    readonly userMessageId: MessageId;
+    readonly targetInstanceId: ProviderInstanceId;
+  }) {
+    if (Option.isNone(botThreads)) return undefined;
+    const bot = yield* botThreads.value
+      .forThread(input.parent.thread.id)
+      .pipe(Effect.mapError(botFenceFailure));
+    if (bot === undefined) return undefined;
+    if (input.parent.thread.lineage.relationshipToParent === "subagent") {
+      return yield* failure(
+        "capability_denied",
+        "A bot's helper sub-agent cannot delegate further sub-agents.",
+      );
+    }
+    const asker = yield* botThreads.value
+      .askerForMessage(input.parent.thread.id, input.userMessageId)
+      .pipe(Effect.mapError(botFenceFailure));
+    const capabilities = yield* providerAdapters.get(input.targetInstanceId).pipe(
+      Effect.flatMap((adapter) => adapter.getCapabilities()),
+      Effect.mapError(botFenceFailure),
+    );
+    const native = capabilities.toolPolicy.enforcement === "native";
+    if (!native && asker.channel !== BOT_T3_CHANNEL) {
+      return yield* failure(
+        "capability_denied",
+        `${input.targetInstanceId} cannot enforce this bot's tool policy, so only the bot's owner can delegate to it. Pick a Claude model instead.`,
+      );
+    }
+    return { botId: bot.botId, asker, native };
+  });
+
+  const recordBotFence = Effect.fn("OrchestratorMcpService.recordBotFence")(function* (input: {
+    readonly botId: string;
+    readonly asker: BotAsker;
+    readonly commandId: CommandId;
+  }) {
+    if (Option.isNone(sqlClient)) {
+      return yield* failure("orchestration_error", "Bot helper tasks need the server database.");
+    }
+    const sql = sqlClient.value;
+    const childThreadId = IdAllocator.derive.delegatedTaskThread({ commandId: input.commandId });
+    const childMessageId = IdAllocator.derive.delegatedTaskMessage({ commandId: input.commandId });
+    const asker = encodeBotAsker(input.asker);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql
+      .withTransaction(
+        Effect.all([
+          sql`
+            INSERT OR IGNORE INTO bot_conversation
+              (bot_id, channel, conversation_key, thread_id, asker_json, created_at)
+            VALUES (${input.botId}, 'delegate', ${childThreadId}, ${childThreadId}, ${asker}, ${now})
+          `,
+          sql`
+            INSERT OR IGNORE INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+            VALUES (${childMessageId}, ${input.botId}, ${childThreadId}, ${asker}, ${now})
+          `,
+        ]),
+      )
+      .pipe(Effect.mapError(botFenceFailure));
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -3160,8 +3243,15 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      const bot = yield* botDelegation({
+        parent,
+        userMessageId: parentRun.userMessageId,
+        targetInstanceId: target.modelSelection.instanceId,
+      });
+      // A bot runs approval-required whatever its thread says, so its helper can run no broader;
+      // a helper on a provider that cannot enforce the bot's tool policy relies on this alone.
       const runtimeMode = yield* resolveRuntimeMode(
-        parent.thread.runtimeMode,
+        bot === undefined ? parent.thread.runtimeMode : "approval-required",
         input.runtimeMode,
         target,
       );
@@ -3240,6 +3330,10 @@ const make = Effect.gen(function* () {
         };
       }
       const parentNodeId = parentRun.rootNodeId;
+      // Written before the child exists, so its first turn already runs under the bot's fence.
+      if (bot?.native === true) {
+        yield* recordBotFence({ botId: bot.botId, asker: bot.asker, commandId });
+      }
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>

@@ -1,33 +1,94 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  filterNonRolledBackSubagentShells,
+  partitionProjectionSubagents,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import {
+  AuthPreviewOperateScope,
+  BROWSER_PROFILE_MAX_COUNT,
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  isBuiltInBrowserProfileId,
+  resolveBrowserProfiles,
+  ThreadId,
+  type Bot,
+  type BotId,
+  type BotUpsertInput,
+  type EnvironmentId,
+  type PreviewSessionSnapshot,
+} from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, msg, useGT, useMessages } from "gt-react";
 import {
   BookOpenIcon,
+  BrainIcon,
   Clock3Icon,
   CopyIcon,
+  PanelRightIcon,
   SlidersHorizontalIcon,
   SquareMenuIcon,
   Trash2Icon,
   WrenchIcon,
+  XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 
+import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
+import { usePreviewAvailable } from "~/browser/previewRuntime";
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useRightPanelSurfaceClose } from "~/hooks/useRightPanelSurfaceClose";
+import {
+  ensureClientSettingsHydrated,
+  getClientSettings,
+  updateClientSettings,
+} from "~/hooks/useSettings";
+import { shortcutLabelForCommand } from "~/keybindings";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
+import { isTerminalFocused } from "~/lib/terminalFocus";
+import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { linkedThreadRouteParams } from "~/linkedThreadSurface";
+import { setActivePreviewTab, useThreadPreviewState } from "~/previewStateStore";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
+import {
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  type RightPanelSurface,
+} from "~/rightPanelStore";
 import { botsEnvironment } from "~/state/bots";
+import {
+  useDescendantSubagentShells,
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useReopenedRemoteTasks,
+} from "~/state/entities";
+import { previewEnvironment } from "~/state/preview";
 import { useEnvironmentQuery } from "~/state/query";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatView from "../ChatView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { ChatRightPanel } from "../chat/ChatRightPanel";
+import { LinkedThreadPane } from "../chat/LinkedThreadPane";
+import { RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
+import SideThreadPane from "../chat/SideThreadPane";
+import { ThreadSubagentsPanel } from "../chat/ThreadSubagentsPanel";
+import { hasActiveFamilySubagents } from "../chat/threadSubagentsPanel.logic";
+import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { BotSkillsPanel } from "../settings/BotSkillsPanel";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
@@ -39,8 +100,10 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { Skeleton } from "../ui/skeleton";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle } from "../ui/toggle";
 import { ToggleGroup, Toggle as ToggleGroupItem } from "../ui/toggle-group";
+import { BotBrainPanel } from "./BotBrainPanel";
 import { BotComposer } from "./BotComposer";
 import { BotDetailsCard } from "./BotDetailsCard";
 import { BotEditorForm, botToDraft } from "./BotEditorForm";
@@ -52,7 +115,28 @@ import {
 } from "./botPresentation";
 import { BotRoutinesTab } from "./BotRoutinesTab";
 
+const PreviewPanel = lazy(() =>
+  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+);
+
+const EMPTY_PENDING_SURFACES: ReadonlySet<string> = new Set();
+const EMPTY_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
+const noop = () => undefined;
+
+function getBotRightPanelShortcutContext() {
+  return {
+    terminalFocus: isTerminalFocused(),
+    terminalOpen: false,
+    previewFocus: false,
+    previewOpen: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
+
 const DRAWER_LABELS = {
+  brain: msg({ context: "bot drawer section" })`Brain`,
   routines: msg({ context: "bot drawer section" })`Routines`,
   skills: msg({ context: "bot drawer section" })`Skills`,
   tools: msg({ context: "bot drawer section" })`Tools`,
@@ -140,7 +224,18 @@ function BotHubBody({
   const messages = useMessages();
   const navigate = useNavigate();
   const canOperate = useAtomValue(botsEnvironment.upsert.permissionAtom(environmentId));
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const browserAvailable = usePreviewAvailable(environmentId);
+  const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  const prefersPlanSidebarSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const upsertBot = useAtomCommand(botsEnvironment.upsert, {
+    label: "use brain folder",
+    reportFailure: false,
+  });
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const [detailsPinnedWhilePanelOpen, setDetailsPinnedWhilePanelOpen] = useState(false);
+  const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const [chatOverride, setChatOverride] = useState<
     { readonly mode: "new" } | { readonly mode: "thread"; readonly threadId: ThreadId } | null
   >(null);
@@ -156,6 +251,255 @@ function BotHubBody({
 
   const activeThreadId =
     chatOverride?.mode === "new" ? null : (chatOverride?.threadId ?? bot.latestThreadId ?? null);
+  const activeThreadRef =
+    activeThreadId === null ? null : scopeThreadRef(environmentId, activeThreadId);
+  const panelRef = activeThreadRef ?? scopeThreadRef(environmentId, ThreadId.make(`bot:${bot.id}`));
+  const panelKey = scopedThreadKey(panelRef);
+
+  const rightPanelState = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, panelRef),
+  );
+  const previewState = useThreadPreviewState(panelRef);
+  const activeThreadShell = useQuietThreadShell(activeThreadRef);
+  const activeThreadProjection = useQuietThreadProjection(activeThreadRef)?.projection ?? null;
+  const rawChildSubagentShells = useDescendantSubagentShells(activeThreadRef);
+  const reopenedRemoteTasks = useReopenedRemoteTasks(activeThreadRef);
+
+  const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
+    partitionProjectionSubagents(activeThreadProjection);
+  const childSubagentShells = filterNonRolledBackSubagentShells(
+    rawChildSubagentShells,
+    rolledBackOnlyChildThreadIds,
+  );
+  const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
+    task.kind === "subagent" ? [task] : [],
+  );
+  const hasActiveSubagents = hasActiveFamilySubagents({
+    projectedSubagents,
+    pendingSubagentTasks,
+    runningSubagentCount: activeThreadShell?.runningSubagentCount ?? 0,
+    childSubagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
+  });
+  const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
+    (acc, shell) => {
+      if (acc === "approval") return acc;
+      const kind = subagentRequest(shell);
+      return kind === "approval" ? "approval" : (acc ?? kind);
+    },
+    null,
+  );
+  const subagentsTabStatus =
+    childSubagentPendingRequest === "approval"
+      ? ("approval" as const)
+      : childSubagentPendingRequest === "user_input"
+        ? ("user_input" as const)
+        : hasActiveSubagents
+          ? ("running" as const)
+          : null;
+
+  const supportedSurfaces = rightPanelState.surfaces.filter(
+    (surface) =>
+      surface.kind === "preview" ||
+      (activeThreadRef !== null &&
+        (surface.kind === "subagents" ||
+          surface.kind === "thread" ||
+          surface.kind === "linked-thread")),
+  );
+  const activeBotSurface =
+    supportedSurfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ?? null;
+  const botRightPanelOpen = rightPanelState.isOpen && activeBotSurface !== null;
+  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const rightPanelMaximized = botRightPanelOpen && rightPanelState.maximized === true;
+  const detailsVisible = botRightPanelOpen ? detailsPinnedWhilePanelOpen : detailsOpen;
+
+  const canOpenBrowser = browserAvailable && canOperatePreview;
+  const browserDisabledReason = !canOperatePreview
+    ? gt`Pair this client again with preview access to control browser previews.`
+    : !browserAvailable
+      ? gt`Browser previews are only available in the T3 Code desktop app.`
+      : null;
+
+  const {
+    closeSurface: closeRightPanelSurface,
+    closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
+    closeOtherSurfaces: closeOtherRightPanelSurfaces,
+    closeSurfacesToRight: closeRightPanelSurfacesToRight,
+    closeAllSurfaces: closeAllRightPanelSurfaces,
+  } = useRightPanelSurfaceClose({
+    threadRef: panelRef,
+    terminalLabelsById: EMPTY_TERMINAL_LABELS,
+  });
+
+  const defaultBotProfileName = gt`Bot: ${{ name: bot.name }}`
+    .trim()
+    .slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH);
+
+  const ensureBotBrowserProfile = async () => {
+    const profileId = bot.browserProfileId;
+    if (profileId === undefined || isBuiltInBrowserProfileId(profileId)) return;
+    await ensureClientSettingsHydrated().catch(() => undefined);
+    const currentProfiles = getClientSettings().browserProfiles;
+    const resolvedProfiles = resolveBrowserProfiles(currentProfiles);
+    if (
+      resolvedProfiles.some((profile) => profile.id === profileId) ||
+      currentProfiles.length >= BROWSER_PROFILE_MAX_COUNT
+    ) {
+      return;
+    }
+    const name =
+      defaultBotProfileName === ""
+        ? bot.name.slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH)
+        : defaultBotProfileName;
+    await updateClientSettings({
+      browserProfiles: [...currentProfiles, { id: profileId, name, kind: "persistent" }],
+    });
+  };
+
+  const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
+    if (!canOpenBrowser) return;
+    void addBrowserSurface({
+      threadRef: panelRef,
+      openPreview,
+      ...(profileId === undefined ? {} : { profileId }),
+      ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
+    }).then((result) => {
+      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      if (isBrowserSettingsReadError(error)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Unable to open browser`,
+            description: errorDisplayMessage(error, messages) ?? error.message,
+          }),
+        );
+      }
+    });
+  };
+
+  const openBotBrowser = async () => {
+    if (!canOpenBrowser) return;
+    setDetailsPinnedWhilePanelOpen(false);
+    await ensureBotBrowserProfile();
+    const targetProfileId = bot.browserProfileId;
+    const existingSession =
+      targetProfileId !== undefined
+        ? Object.values(previewState.sessions).find(
+            (session) => session.profileId === targetProfileId,
+          )
+        : previewState.activeTabId !== null
+          ? previewState.sessions[previewState.activeTabId]
+          : undefined;
+    if (existingSession !== undefined) {
+      useRightPanelStore.getState().openBrowser(panelRef, existingSession.tabId);
+      setActivePreviewTab(panelRef, existingSession.tabId);
+      return;
+    }
+    createBrowserSurface(targetProfileId);
+  };
+
+  const closeBotRightPanel = () => {
+    setDetailsPinnedWhilePanelOpen(false);
+    useRightPanelStore.getState().setMaximized(panelRef, false);
+    useRightPanelStore.getState().close(panelRef);
+  };
+
+  const openBotSubagents = () => {
+    if (activeThreadRef === null) return;
+    if (botRightPanelOpen && activeBotSurface?.kind === "subagents") {
+      closeBotRightPanel();
+      return;
+    }
+    setDetailsPinnedWhilePanelOpen(false);
+    useRightPanelStore.getState().open(activeThreadRef, "subagents");
+  };
+
+  const openSubagentsPanel = () => {
+    if (activeThreadRef === null) return;
+    useRightPanelStore.getState().open(activeThreadRef, "subagents");
+  };
+
+  const toggleRightPanelMaximized = () => {
+    useRightPanelStore.getState().setMaximized(panelRef, !rightPanelMaximized);
+  };
+
+  const activateRightPanelSurface = (surface: RightPanelSurface) => {
+    useRightPanelStore.getState().activateSurface(panelRef, surface.id);
+    if (surface.kind === "preview" && surface.resourceId) {
+      setActivePreviewTab(panelRef, surface.resourceId);
+    }
+  };
+
+  const duplicateBrowserSurface = (surface: RightPanelSurface) => {
+    if (surface.kind !== "preview" || !surface.resourceId) return;
+    const snapshot = previewState.sessions[surface.resourceId];
+    if (snapshot) createBrowserSurface(undefined, snapshot);
+  };
+
+  const openSurfaceInMainView = (
+    surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
+  ) => {
+    if (surface.kind === "linked-thread") {
+      void navigate({
+        to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+        params: linkedThreadRouteParams(surface),
+      });
+      return;
+    }
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, surface.threadId)),
+    });
+  };
+
+  const handleUseBrainFolder = async () => {
+    if (!canOperate) return;
+    const input: BotUpsertInput = {
+      id: bot.id,
+      name: bot.name,
+      kind: bot.kind,
+      instructions: bot.instructions,
+      modelSelection: bot.modelSelection,
+      runtimeMode: bot.runtimeMode,
+      toolPolicy: bot.toolPolicy,
+      wake: bot.wake,
+      enabled: bot.enabled,
+    };
+    const result = await upsertBot({ environmentId, input });
+    if (result._tag !== "Success") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not switch to brain folder`,
+        description: botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`,
+      });
+    }
+  };
+
+  const openFullThread = () => {
+    if (activeThreadRef === null) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(activeThreadRef),
+    });
+  };
+
+  const sideChatParentPanel: SideChatParentPanel | null =
+    activeThreadRef === null
+      ? null
+      : {
+          hostRef: activeThreadRef,
+          openToolDiff: openFullThread,
+          runShellCommand: openFullThread,
+        };
+
+  const rightPanelMaximizeShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "rightPanel.toggleMaximized",
+  );
+
+  const resolvePreviewRuntimeTabId = (tabId: string) =>
+    previewRuntimeTabId(panelRef, previewState.serverEpoch, tabId);
 
   return (
     <div {...workspaceAreaProps("chat", 1)} className="flex min-h-0 flex-1 flex-col bg-background">
@@ -175,12 +519,50 @@ function BotHubBody({
         </div>
 
         <div className="ms-auto flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+          {supportedSurfaces.length > 0 ? (
+            <SharedTooltipTrigger
+              render={
+                <Toggle
+                  className="relative shrink-0 [-webkit-app-region:no-drag]"
+                  pressed={botRightPanelOpen}
+                  onPressedChange={(pressed) => {
+                    if (pressed) {
+                      setDetailsPinnedWhilePanelOpen(false);
+                      if (activeBotSurface === null && supportedSurfaces[0] !== undefined) {
+                        useRightPanelStore
+                          .getState()
+                          .activateSurface(panelRef, supportedSurfaces[0].id);
+                      } else {
+                        useRightPanelStore.getState().show(panelRef);
+                      }
+                    } else {
+                      closeBotRightPanel();
+                    }
+                  }}
+                  aria-label={gt`Toggle side panel`}
+                  variant="ghost"
+                  size="sm"
+                >
+                  <PanelRightIcon className="size-4" />
+                </Toggle>
+              }
+              label={gt`Toggle side panel`}
+              side="bottom"
+            />
+          ) : null}
           <SharedTooltipTrigger
             render={
               <Toggle
                 className="relative shrink-0 [-webkit-app-region:no-drag]"
-                pressed={detailsOpen}
-                onPressedChange={(pressed) => setDetailsOpen(Boolean(pressed))}
+                pressed={detailsVisible}
+                onPressedChange={(pressed) => {
+                  const next = Boolean(pressed);
+                  if (botRightPanelOpen) {
+                    setDetailsPinnedWhilePanelOpen(next);
+                  } else {
+                    setDetailsOpen(next);
+                  }
+                }}
                 aria-label={gt`Toggle bot details panel`}
                 variant="ghost"
                 size="sm"
@@ -194,29 +576,163 @@ function BotHubBody({
         </div>
       </WorkspacePageHeader>
 
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <BotChatCanvas
-          environmentId={environmentId}
-          bot={bot}
-          activeThreadId={activeThreadId}
-          canOperate={canOperate}
-          onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
-          onResumeLatest={
-            chatOverride?.mode === "new" && bot.latestThreadId
-              ? () => setChatOverride(null)
-              : undefined
-          }
-        />
-
-        {detailsOpen ? (
-          <BotDetailsCard
+      <div ref={setWorkspaceLayoutElement} className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className={cn(
+            "relative flex min-h-0 min-w-0 flex-col overflow-hidden",
+            rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          )}
+          inert={rightPanelMaximized}
+        >
+          <BotChatCanvas
             environmentId={environmentId}
             bot={bot}
             activeThreadId={activeThreadId}
-            activeSection={drawerSection}
-            onOpenSection={(section) => setDrawerSection(section)}
-            onNewChat={() => setChatOverride({ mode: "new" })}
+            canOperate={canOperate}
+            onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
+            onResumeLatest={
+              chatOverride?.mode === "new" && bot.latestThreadId
+                ? () => setChatOverride(null)
+                : undefined
+            }
           />
+
+          {detailsVisible ? (
+            <BotDetailsCard
+              environmentId={environmentId}
+              bot={bot}
+              activeThreadId={activeThreadId}
+              activeSection={drawerSection}
+              browserOpen={botRightPanelOpen && activeBotSurface?.kind === "preview"}
+              subagentsOpen={
+                botRightPanelOpen &&
+                (activeBotSurface?.kind === "subagents" ||
+                  activeBotSurface?.kind === "thread" ||
+                  activeBotSurface?.kind === "linked-thread")
+              }
+              canOpenBrowser={canOpenBrowser}
+              browserDisabledReason={browserDisabledReason}
+              onOpenSection={(section) => setDrawerSection(section)}
+              onOpenBrowser={() => void openBotBrowser()}
+              onOpenSubagents={openBotSubagents}
+              onNewChat={() => setChatOverride({ mode: "new" })}
+            />
+          ) : null}
+        </div>
+
+        {botRightPanelOpen && activeBotSurface !== null ? (
+          <ChatRightPanel
+            sheet={shouldUsePlanSidebarSheet}
+            workspaceLayoutElement={workspaceLayoutElement}
+            widthStorageKey={`t3code:bot-panel-width:${environmentId}:${bot.id}`}
+            sheetAnimationDurationMs={0}
+            onCloseSheet={closeBotRightPanel}
+            open={botRightPanelOpen}
+            keybindings={keybindings}
+            getShortcutContext={getBotRightPanelShortcutContext}
+            maximized={rightPanelMaximized}
+            layoutControls={
+              <div className="mr-px flex items-center gap-1">
+                <RightPanelMaximizeControl
+                  maximized={rightPanelMaximized}
+                  onToggle={toggleRightPanelMaximized}
+                  shortcutLabel={rightPanelMaximizeShortcutLabel}
+                />
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      className="shrink-0 [-webkit-app-region:no-drag]"
+                      aria-label={gt`Close side panel`}
+                      onClick={closeBotRightPanel}
+                    >
+                      <XIcon className="size-4" />
+                    </Button>
+                  }
+                  label={gt`Close side panel`}
+                  side="bottom"
+                />
+              </div>
+            }
+            surfaces={supportedSurfaces}
+            selectionScope={panelKey}
+            environmentId={environmentId}
+            activeSurfaceId={activeBotSurface.id}
+            pendingSurfaceIds={EMPTY_PENDING_SURFACES}
+            previewSessions={previewState.sessions}
+            desktopByTabId={previewState.desktopByTabId}
+            previewRuntimeTabId={resolvePreviewRuntimeTabId}
+            terminalLabelsById={EMPTY_TERMINAL_LABELS}
+            onActivate={activateRightPanelSurface}
+            onCloseSurface={closeRightPanelSurface}
+            onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
+            onOpenInMainView={openSurfaceInMainView}
+            onCloseOtherSurfaces={closeOtherRightPanelSurfaces}
+            onCloseSurfacesToRight={closeRightPanelSurfacesToRight}
+            onCloseAllSurfaces={closeAllRightPanelSurfaces}
+            onMoveSurfaces={(surfaceIds, targetId) =>
+              useRightPanelStore.getState().moveSurfaces(panelRef, surfaceIds, targetId)
+            }
+            onCopyFilePath={noop}
+            onAddBrowser={() => void openBotBrowser()}
+            onAddBrowserInProfile={(profileId) => createBrowserSurface(profileId)}
+            onDuplicateBrowser={duplicateBrowserSurface}
+            onAddTerminal={noop}
+            onAddDiff={noop}
+            onAddFiles={noop}
+            onAddPullRequest={noop}
+            onAddPullRequests={noop}
+            onAddDevice={noop}
+            onAddSubagents={activeThreadRef !== null ? openSubagentsPanel : undefined}
+            browserAvailable={canOpenBrowser}
+            terminalAvailable={false}
+            diffAvailable={false}
+            filesAvailable={false}
+            pullRequestAvailable={false}
+            pullRequestsAvailable={false}
+            deviceAvailable={false}
+            subagentsAvailable={activeThreadRef !== null}
+            subagentsStatus={subagentsTabStatus}
+          >
+            {activeBotSurface.kind === "preview" ? (
+              <Suspense fallback={null}>
+                <PreviewPanel
+                  mode="embedded"
+                  threadRef={panelRef}
+                  tabId={activeBotSurface.resourceId}
+                  visible={botRightPanelOpen}
+                />
+              </Suspense>
+            ) : activeBotSurface.kind === "subagents" && activeThreadRef !== null ? (
+              <ThreadSubagentsPanel
+                key={scopedThreadKey(activeThreadRef)}
+                threadRef={activeThreadRef}
+              />
+            ) : activeBotSurface.kind === "thread" &&
+              activeThreadRef !== null &&
+              sideChatParentPanel !== null ? (
+              <SideThreadPane
+                key={activeBotSurface.id}
+                parentRef={activeThreadRef}
+                surface={activeBotSurface}
+                parentPanel={sideChatParentPanel}
+                onClose={() => closeRightPanelSurface(activeBotSurface)}
+                onBackToSubagents={openSubagentsPanel}
+                onOpenInMainView={() => openSurfaceInMainView(activeBotSurface)}
+              />
+            ) : activeBotSurface.kind === "linked-thread" && activeThreadRef !== null ? (
+              <LinkedThreadPane
+                key={activeBotSurface.id}
+                panelRef={activeThreadRef}
+                surface={activeBotSurface}
+                visible={botRightPanelOpen}
+                onBackToSubagents={openSubagentsPanel}
+                onOpenInMainView={() => openSurfaceInMainView(activeBotSurface)}
+                onClose={() => closeRightPanelSurface(activeBotSurface)}
+              />
+            ) : null}
+          </ChatRightPanel>
         ) : null}
       </div>
 
@@ -246,6 +762,10 @@ function BotHubBody({
                       if (picked !== null) setDrawerSection(picked);
                     }}
                   >
+                    <ToggleGroupItem value="brain">
+                      <BrainIcon className="size-3.5" />
+                      <span>{messages(DRAWER_LABELS.brain)}</span>
+                    </ToggleGroupItem>
                     <ToggleGroupItem value="routines">
                       <Clock3Icon className="size-3.5" />
                       <span>{messages(DRAWER_LABELS.routines)}</span>
@@ -266,7 +786,15 @@ function BotHubBody({
                 </SheetHeader>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-5">
-                {drawerSection === "routines" ? (
+                {drawerSection === "brain" ? (
+                  <BotBrainPanel
+                    environmentId={environmentId}
+                    bot={bot}
+                    {...(canOperate && bot.brainPath === undefined
+                      ? { onUseBrainFolder: () => void handleUseBrainFolder() }
+                      : {})}
+                  />
+                ) : drawerSection === "routines" ? (
                   <BotRoutinesTab environmentId={environmentId} bot={bot} />
                 ) : drawerSection === "skills" ? (
                   <SettingsSection

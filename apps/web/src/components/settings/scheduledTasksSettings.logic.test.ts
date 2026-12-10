@@ -1,4 +1,5 @@
 import {
+  BotId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -13,6 +14,7 @@ import type {
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
+  filterSettingsScheduledTasks,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   taskToDraft,
@@ -91,6 +93,24 @@ describe("scheduled task settings scope", () => {
         .filter((task) => matchesScheduledTaskScope(scope, task.environmentId, task.projectId))
         .map((task) => task.id),
     ).toEqual(expected);
+  });
+
+  it("excludes bot-owned routines from Settings Automations", () => {
+    const scope = resolveSettingsScope({}, groups, environments);
+    const botRoutine: ScheduledTask = {
+      ...legacyTask,
+      id: ScheduledTaskId.make("bot-routine"),
+      projectId: first.id,
+      botId: BotId.make("helper"),
+    };
+    const regularTask: ScheduledTask = {
+      ...legacyTask,
+      id: ScheduledTaskId.make("regular"),
+      projectId: first.id,
+    };
+    expect(
+      filterSettingsScheduledTasks([regularTask, botRoutine], scope, laptopId).map((t) => t.id),
+    ).toEqual([regularTask.id]);
   });
 });
 

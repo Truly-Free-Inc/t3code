@@ -5,7 +5,8 @@ export const T3_MCP_SERVER_NAME = "t3-code";
 
 /**
  * Tools that start work outside the bot's thread, or answer its approvals, never run for a bot:
- * that work would escape both the tool policy and the asker's Yes/No.
+ * that work would escape both the tool policy and the asker's Yes/No. `delegate_task` is not
+ * here: its helper inherits the bot's fence (see OrchestratorMcpService.delegateTask).
  */
 const NEVER_FOR_BOTS = new Set([
   "Agent",
@@ -27,7 +28,6 @@ const NEVER_FOR_BOTS = new Set([
     "t3_mcp_server_update",
     "t3_environment_link",
     "t3_pending_request",
-    "delegate_task",
     "create_threads",
     "schedule_task",
     "run_scheduled_task_now",

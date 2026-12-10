@@ -158,6 +158,25 @@ interface WebhookOrigin {
 
 const ENDPOINT_KEY = /^[0-9a-f]{16}$/;
 
+const SILENT_ROUTINE_MARKER = "NO_ACTION";
+
+/**
+ * A routine or proactive run that finds nothing worth interrupting anyone for answers
+ * `NO_ACTION` (optionally `NO_ACTION: <reason>`); the host then posts nothing.
+ */
+export function parseSilentRoutineReply(
+  text: string,
+): { readonly silent: true; readonly reason: string } | { readonly silent: false } {
+  const trimmed = text.trim();
+  if (trimmed === SILENT_ROUTINE_MARKER) return { silent: true, reason: "" };
+  for (const separator of [":", "\n"]) {
+    if (trimmed.startsWith(`${SILENT_ROUTINE_MARKER}${separator}`)) {
+      return { silent: true, reason: trimmed.slice(SILENT_ROUTINE_MARKER.length + 1).trim() };
+    }
+  }
+  return { silent: false };
+}
+
 export function relayHookBaseUrl(input: {
   readonly relayUrl: string;
   readonly tunnelName: string | undefined;
@@ -1165,6 +1184,22 @@ export const layer = Layer.effect(
         .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
         .at(-1);
       if (answer === undefined) return;
+      const silence = parseSilentRoutineReply(answer.text);
+      if (silence.silent) {
+        // Recorded like a delivery, so the run shows it chose to stay quiet and a replay posts nothing.
+        const at = DateTime.formatIso(yield* DateTime.now);
+        for (const [index, output] of outputs.entries()) {
+          if (output.type === "none") continue;
+          yield* sql`
+            INSERT INTO routine_output_delivery
+              (message_id, output_index, task_id, output_type, outcome, error, at)
+            VALUES (${messageId}, ${index}, ${taskId}, ${output.type}, 'suppressed',
+              ${silence.reason === "" ? null : silence.reason.slice(0, 300)}, ${at})
+            ON CONFLICT (message_id, output_index) DO NOTHING
+          `;
+        }
+        return;
+      }
       yield* performRoutineOutputs(outputTargets, {
         taskId,
         messageId,

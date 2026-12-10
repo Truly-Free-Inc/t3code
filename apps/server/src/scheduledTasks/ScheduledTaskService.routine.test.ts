@@ -8,8 +8,10 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as DateTime from "effect/DateTime";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -18,6 +20,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as RoutineOutputs from "../routineTriggers/RoutineOutputs.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RoutineHooks from "./RoutineHooks.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
@@ -44,6 +47,8 @@ interface Harness {
   readonly launches: Ref.Ref<ReadonlyArray<ThreadLaunchService.ThreadLaunchInput>>;
   readonly hookCalls: Ref.Ref<ReadonlyArray<string>>;
   readonly runDueWork: Ref.Ref<Effect.Effect<void>>;
+  readonly posts: Ref.Ref<ReadonlyArray<string>>;
+  readonly sql: SqlClient.SqlClient;
 }
 
 /** The scheduler with mocked threads; the hooks record what they were called with. */
@@ -54,8 +59,15 @@ const withService = <A, E>(
     harness: Harness,
   ) => Effect.Effect<A, E>,
   runStatus: OrchestrationV2Run["status"] = "completed",
+  answer?: string,
 ) =>
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const posts = yield* Ref.make<ReadonlyArray<string>>([]);
+    const targets = RoutineOutputs.makeOutputTargets();
+    yield* targets.register({
+      teamRelayPost: (input) => Ref.update(posts, (all) => [...all, input.text]),
+    });
     const launches = yield* Ref.make<ReadonlyArray<ThreadLaunchService.ThreadLaunchInput>>([]);
     const hookCalls = yield* Ref.make<ReadonlyArray<string>>([]);
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
@@ -109,16 +121,32 @@ const withService = <A, E>(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getThreadShell: () =>
           Effect.succeed({ projectId: "project:bots", deletedAt: null, archivedAt: null } as never),
-        getProjectThreadRecords: () =>
-          Effect.succeed({ runs: [run], turnItems: [], messages: [] } as never),
+        getProjectThreadRecords: (_thread, _fields, filter) =>
+          Effect.succeed(
+            (filter?.messageRoles?.includes("assistant") && answer !== undefined
+              ? {
+                  messages: [
+                    {
+                      id: "assistant:1",
+                      role: "assistant",
+                      text: answer,
+                      streaming: false,
+                      runId: run.id,
+                      createdAt: DateTime.makeUnsafe("2026-07-01T00:31:00.000Z"),
+                    },
+                  ],
+                }
+              : { runs: [run], turnItems: [], messages: [] }) as never,
+          ),
         waitForThread: () => Effect.succeed({ run } as never),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.succeed(RoutineHooks.RoutineHooks, recordingHooks),
+      Layer.succeed(RoutineOutputs.RoutineOutputTargets, targets),
     );
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      return yield* body(service, { launches, hookCalls, runDueWork });
+      return yield* body(service, { launches, hookCalls, runDueWork, posts, sql });
     }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory));
 
@@ -268,3 +296,45 @@ it.effect("records who paused a routine", () =>
     }),
   ),
 );
+
+it.effect("posts nothing for a routine run that answers NO_ACTION, and records why", () =>
+  withService(
+    {},
+    (service, { posts, sql }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-07-01T00:30:00.000Z"));
+        yield* service.upsert(
+          yield* routineInput({
+            outputs: [{ type: "team_relay_post", botId: "bot:digest", groupId: "g1" }],
+          }),
+        );
+        yield* service.runNow({ id: "scheduled-task:routine" as never });
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(posts)).toEqual([]);
+        const rows = yield* sql<{ outcome: string; error: string | null }>`
+          SELECT outcome, error FROM routine_output_delivery
+        `;
+        expect(rows).toEqual([{ outcome: "suppressed", error: "inbox is empty" }]);
+      }),
+    "completed",
+    "NO_ACTION: inbox is empty",
+  ),
+);
+
+it("reads a routine's silence only from a leading NO_ACTION", () => {
+  expect(ScheduledTaskService.parseSilentRoutineReply("  NO_ACTION  ")).toEqual({
+    silent: true,
+    reason: "",
+  });
+  expect(ScheduledTaskService.parseSilentRoutineReply("NO_ACTION: all clear")).toEqual({
+    silent: true,
+    reason: "all clear",
+  });
+  expect(ScheduledTaskService.parseSilentRoutineReply("NO_ACTION\nquiet day")).toEqual({
+    silent: true,
+    reason: "quiet day",
+  });
+  for (const text of ["no_action", "NO_ACTIONS", "Done. NO_ACTION", "NO_ACTION please"]) {
+    expect(ScheduledTaskService.parseSilentRoutineReply(text)).toEqual({ silent: false });
+  }
+});

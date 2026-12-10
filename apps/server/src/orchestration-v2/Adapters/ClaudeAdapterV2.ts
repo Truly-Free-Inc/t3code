@@ -99,6 +99,7 @@ import {
   botToolAllowed,
   claudeDisallowedToolsForBot,
 } from "../../bots/toolPolicy.ts";
+import { resolveInsideBrain } from "../../bots/BotWorkspace.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -4416,6 +4417,23 @@ export function claudeAutoModeUnavailableNotice(
       return `Asking about each action: Claude's auto mode is unavailable here, and Claude did not say why. Some models have none. ${switchMode}, or try another model.`;
   }
 }
+
+const CLAUDE_FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+/** A bot's file write that lands inside its own brain folder runs without asking; others still ask. */
+export const claudeBotBrainWriteAllowed = Effect.fnUntraced(function* (
+  brainPath: string | undefined,
+  toolName: string,
+  toolInput: Readonly<Record<string, unknown>>,
+) {
+  if (brainPath === undefined || !CLAUDE_FILE_WRITE_TOOLS.has(toolName)) return false;
+  const target =
+    toolName === "NotebookEdit" && typeof toolInput["notebook_path"] === "string"
+      ? toolInput["notebook_path"]
+      : toolInput["file_path"];
+  if (typeof target !== "string" || target.trim() === "") return false;
+  return (yield* resolveInsideBrain(brainPath, target)) !== undefined;
+});
 
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
@@ -14293,6 +14311,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               toolInput: nativeToolInput,
               parentToolUseId: null,
             });
+          }
+
+          // A bot keeps its own brain files up to date, unattended runs included, without asking.
+          if (
+            botPolicy !== undefined &&
+            (yield* claudeBotBrainWriteAllowed(botPolicy.brainPath, toolName, toolInput).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ))
+          ) {
+            return {
+              behavior: "allow",
+              updatedInput: toolInput,
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
           }
 
           if (

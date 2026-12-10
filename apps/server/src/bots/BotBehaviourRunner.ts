@@ -33,6 +33,12 @@ const INTRO_NOTE =
 const checkInText = (days: number) =>
   `[Built-in check-in: this person hasn't written to you for ${days} days. Send them a short, friendly check-in: ask whether anything you were helping with needs a follow-up. Don't repeat earlier answers.]`;
 
+const proactiveText = (instruction: string, now: DateTime.Utc) =>
+  [
+    instruction,
+    `[Built-in proactive check (${DateTime.formatIso(now).slice(0, 10)}): inspect what needs attention. If you have a brain folder, log what you observed to \`journal/YYYY-MM-DD.md\` and update \`MEMORY.md\` if something durable changed. When nothing warrants interrupting your owner, reply only \`NO_ACTION: <short reason>\` and nothing will be posted.]`,
+  ].join("\n\n");
+
 /** The behaviour's own conversation, so proactive work keeps one thread per bot. */
 const PROACTIVE_CONVERSATION_KEY = "behaviour:proactive";
 
@@ -134,9 +140,11 @@ const make = Effect.gen(function* () {
               channel: BOT_T3_CHANNEL,
               conversationKey: PROACTIVE_CONVERSATION_KEY,
               asker: BotThreads.T3_OWNER_ASKER,
-              text: fillInstruction(proactive.instruction, bot.name, nowUtc),
-              // One run per slot, so a sweep repeated after a crash sends it once.
-              wakeId: `behaviour:proactive:${now}`,
+              text: proactiveText(fillInstruction(proactive.instruction, bot.name, nowUtc), nowUtc),
+              // One run per interval slot, so a sweep repeated after a crash sends it once.
+              wakeId: `behaviour:proactive:${Math.floor(
+                DateTime.toEpochMillis(nowUtc) / (proactive.intervalMinutes * 60_000),
+              )}`,
               origin: "behaviour",
             }).pipe(
               Effect.andThen(

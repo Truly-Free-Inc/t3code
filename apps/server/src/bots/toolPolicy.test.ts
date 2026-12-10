@@ -39,9 +39,20 @@ describe("botToolAllowed", () => {
     assert.isFalse(botToolAllowed(everything, "Agent"));
     assert.isFalse(botToolAllowed(everything, "Task"));
     assert.isFalse(botToolAllowed(everything, "mcp__t3-code__t3_thread_launch"));
-    assert.isFalse(botToolAllowed(everything, "mcp__t3-code__delegate_task"));
     assert.isFalse(botToolAllowed(everything, "mcp__t3-code__schedule_task"));
     assert.isTrue(botToolAllowed(everything, "Write"));
+  });
+
+  it("runs delegate_task only when the owner allows it, since its helper inherits the fence", () => {
+    const delegate = "mcp__t3-code__delegate_task";
+    assert.isFalse(botToolAllowed(policy, delegate));
+    assert.isTrue(botToolAllowed({ mcpServers: [], allow: [delegate], deny: [] }, delegate));
+    assert.isTrue(
+      botToolAllowed({ mcpServers: [], allow: ["mcp__t3-code__*"], deny: [] }, delegate),
+    );
+    assert.isFalse(
+      botToolAllowed({ mcpServers: [], allow: ["mcp__t3-code__*"], deny: [delegate] }, delegate),
+    );
   });
 
   it("treats glob metacharacters other than * literally", () => {

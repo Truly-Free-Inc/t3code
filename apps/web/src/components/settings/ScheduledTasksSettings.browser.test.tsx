@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
+  BotId,
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProjectId,
@@ -358,5 +359,23 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(create).toBeEnabled();
     await create.click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
+  });
+
+  it("hides bot-owned routines from Automations settings", async () => {
+    setup();
+    const botRoutine: ScheduledTask = {
+      ...task,
+      id: ScheduledTaskId.make("bot-routine"),
+      title: "Morning bot digest",
+      botId: BotId.make("helper"),
+    };
+    state.tasks = [task, botRoutine];
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText("Review issues")).toBeVisible();
+    expect(screen.getByText("Morning bot digest").query()).toBeNull();
+
+    state.tasks = [botRoutine];
+    await screen.rerender(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText("No scheduled tasks")).toBeVisible();
   });
 });

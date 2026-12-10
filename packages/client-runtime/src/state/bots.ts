@@ -57,6 +57,30 @@ export function createBotsEnvironmentAtoms<R, E>(
     label: "environment-data:bots:skill-version",
     tag: WS_METHODS.botSkillsGet,
   });
+  const brainFiles = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:brain-files",
+    tag: WS_METHODS.botsBrainFiles,
+  });
+  const brainFile = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:brain-file",
+    tag: WS_METHODS.botsBrainFileRead,
+  });
+  const refreshBrain = (
+    {
+      environmentId,
+      input,
+    }: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly botId: BotId; readonly path: string };
+    },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      registry.refresh(brainFiles({ environmentId, input: { botId: input.botId } }));
+      registry.refresh(
+        brainFile({ environmentId, input: { botId: input.botId, path: input.path } }),
+      );
+    });
   const refreshSkills = (
     {
       environmentId,
@@ -113,6 +137,17 @@ export function createBotsEnvironmentAtoms<R, E>(
     skills,
     /** One skill version's body and files. */
     skillVersion,
+    /** Files in the bot's dedicated brain workspace, flagging those always injected into context. */
+    brainFiles,
+    /** Contents of a single file inside the bot's dedicated brain workspace. */
+    brainFile,
+    writeBrainFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:write-brain-file",
+      tag: WS_METHODS.botsBrainFileWrite,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: refreshBrain,
+    }),
     saveSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:save-skill",
       tag: WS_METHODS.botSkillsSave,

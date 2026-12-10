@@ -1,10 +1,19 @@
-import { type BotId, CommandId, ProjectId } from "@t3tools/contracts";
+import {
+  type BotBrainFileEntry,
+  type BotBrainFileTier,
+  type BotId,
+  BrowserProfileId,
+  CommandId,
+  ProjectId,
+} from "@t3tools/contracts";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -23,6 +32,48 @@ export class BotWorkspaceError extends Schema.TaggedError<BotWorkspaceError>()(
   }
 }
 
+/** A brain file path that is malformed, leaves the brain, or names no readable file. */
+export class BotBrainPathError extends Schema.TaggedError<BotBrainPathError>()(
+  "BotBrainPathError",
+  {
+    path: Schema.String,
+    reason: Schema.Literals(["invalid", "outside", "not-found", "not-a-file", "too-large"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not-found":
+        return `No brain file at ${this.path}.`;
+      case "not-a-file":
+        return `${this.path} is not a file.`;
+      case "too-large":
+        return `${this.path} is too large to open here.`;
+      default:
+        return `${this.path} is not a path inside the bot's brain folder.`;
+    }
+  }
+}
+
+/** The most of `MEMORY.md` injected into every turn; the rest stays a file read away. */
+export const CORE_MEMORY_MAX_BYTES = 4_096;
+
+/** Scratch files older than this are pruned. */
+export const SCRATCH_MAX_AGE_MS = 60 * 60_000;
+
+const BRAIN_FILE_READ_MAX_BYTES = 1_000_000;
+const BRAIN_LIST_MAX_DEPTH = 3;
+const BRAIN_LIST_MAX_FILES = 500;
+
+const botIdSuffix = (botId: BotId) =>
+  botId
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(-8);
+
+/** Each bot's own persistent Browser panel profile. */
+export const botBrowserProfileId = (botId: BotId): BrowserProfileId =>
+  BrowserProfileId.make(`bot-${botIdSuffix(botId)}`);
+
 /** Where every bot's brain folder lives, one directory per bot. */
 export const botsFolderRoot = (baseDir: string, path: Path.Path) => path.resolve(baseDir, "bots");
 
@@ -40,15 +91,7 @@ const slug = (name: string) =>
     .replace(/-+$/, "");
 
 const brainFolderName = (botId: BotId, name: string) =>
-  [
-    slug(name),
-    botId
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "")
-      .slice(-8),
-  ]
-    .filter(Boolean)
-    .join("-");
+  [slug(name), botIdSuffix(botId)].filter(Boolean).join("-");
 
 const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
   [
@@ -61,6 +104,7 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
       "- `MEMORY.md`: durable facts, your owner's preferences, and standing learnings. Read it when prior context matters; keep it short and link to `notes/` for detail.",
       "- `notes/`: working notes, research, and drafts.",
       "- `journal/`: dated logs (`YYYY-MM-DD.md`) of what happened and what you'd do differently.",
+      "- `scratch/`: throwaway working files and oversized tool output; pruned after about an hour.",
       "",
       "Never write secrets, tokens, or credentials into brain files.",
       "",
@@ -78,7 +122,221 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
     ["journal", "README.md"],
     "# Journal\n\nOne dated file per day: `YYYY-MM-DD.md`.\nLog what happened, what worked, and what to improve next time.\n",
   ],
+  [
+    ["scratch", "README.md"],
+    "# Scratch\n\nEphemeral working notes and oversized tool output you want off the conversation.\nFiles here are deleted after about 60 minutes; move anything worth keeping to `notes/` or `MEMORY.md`.\n",
+  ],
 ];
+
+const TIER_ORDER: Record<BotBrainFileTier, number> = { core: 0, notes: 1, journal: 2, scratch: 3 };
+
+/** Which tier a brain-relative POSIX path belongs to, and whether every turn sees it. */
+const brainFileTier = (
+  relPath: string,
+): { readonly tier: BotBrainFileTier; readonly alwaysInContext: boolean } => {
+  const [first, ...rest] = relPath.split("/");
+  if (rest.length > 0 && (first === "notes" || first === "journal" || first === "scratch")) {
+    return { tier: first, alwaysInContext: false };
+  }
+  return { tier: "core", alwaysInContext: relPath === "MEMORY.md" };
+};
+
+/** A brain-relative path in POSIX form, or undefined when it is empty, absolute, or climbs out. */
+const normalizeBrainRelPath = (relPath: string): string | undefined => {
+  if (relPath.includes("\0")) return undefined;
+  const posix = relPath.trim().replaceAll("\\", "/");
+  if (posix === "" || posix.startsWith("/") || /^[a-zA-Z]:/.test(posix)) return undefined;
+  const segments = posix.split("/").filter((segment) => segment !== "" && segment !== ".");
+  if (segments.length === 0 || segments.includes("..")) return undefined;
+  return segments.join("/");
+};
+
+/**
+ * The real path `target` names when it lies strictly inside `brainPath`, else undefined. The deepest
+ * existing ancestor is resolved through symlinks, so a link inside the brain cannot lead out of it.
+ */
+export const resolveInsideBrain = Effect.fnUntraced(function* (brainPath: string, target: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const realOrUndefined = (candidate: string) =>
+    fileSystem.realPath(candidate).pipe(Effect.orElseSucceed(() => undefined));
+  const brainReal = yield* realOrUndefined(brainPath);
+  if (brainReal === undefined) return undefined;
+  const lexicalRoot = path.resolve(brainPath);
+  const resolved = path.resolve(lexicalRoot, target);
+  const inside = (root: string, candidate: string) => {
+    const relative = path.relative(root, candidate);
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  };
+  if (!inside(lexicalRoot, resolved)) return undefined;
+  const missing: Array<string> = [];
+  let ancestor = resolved;
+  for (;;) {
+    const real = yield* realOrUndefined(ancestor);
+    if (real !== undefined) {
+      const candidate = path.join(real, ...missing.toReversed());
+      return inside(brainReal, candidate) ? candidate : undefined;
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return undefined;
+    missing.push(path.basename(ancestor));
+    ancestor = parent;
+  }
+});
+
+const resolveBrainFile = Effect.fnUntraced(function* (brainPath: string, relPath: string) {
+  const normalized = normalizeBrainRelPath(relPath);
+  if (normalized === undefined) {
+    return yield* new BotBrainPathError({ path: relPath, reason: "invalid" });
+  }
+  const real = yield* resolveInsideBrain(brainPath, normalized);
+  if (real === undefined) {
+    return yield* new BotBrainPathError({ path: normalized, reason: "outside" });
+  }
+  return { normalized, real };
+});
+
+const ioError = (folder: string) => (cause: unknown) => new BotWorkspaceError({ folder, cause });
+
+const updatedAtOf = (info: FileSystem.File.Info) =>
+  Option.match(info.mtime, {
+    onNone: () => DateTime.formatIso(DateTime.makeUnsafe(0)),
+    onSome: (mtime) => mtime.toISOString(),
+  });
+
+/** Lists the brain's own files, core first, skipping dotfiles, symlinks, and deep trees. */
+export const listBrainFiles = Effect.fnUntraced(function* (brainPath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const files: Array<BotBrainFileEntry> = [];
+  const walk: (
+    dir: string,
+    prefix: ReadonlyArray<string>,
+  ) => Effect.Effect<void, BotWorkspaceError> = Effect.fn("BotWorkspace.walkBrainFolder")(
+    function* (dir, prefix) {
+      const entries = yield* fileSystem
+        .readDirectoryEntries(dir)
+        .pipe(Effect.mapError(ioError(dir)));
+      for (const entry of entries.toSorted((left, right) => left.name.localeCompare(right.name))) {
+        if (files.length >= BRAIN_LIST_MAX_FILES) return;
+        if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+        const segments = [...prefix, entry.name];
+        const full = path.join(dir, entry.name);
+        if (entry.type === "Directory" && segments.length < BRAIN_LIST_MAX_DEPTH) {
+          yield* walk(full, segments);
+        } else if (entry.type === "File") {
+          const info = yield* fileSystem.stat(full).pipe(Effect.mapError(ioError(full)));
+          const relPath = segments.join("/");
+          files.push({
+            path: relPath,
+            ...brainFileTier(relPath),
+            sizeBytes: Number(info.size),
+            updatedAt: updatedAtOf(info),
+          });
+        }
+      }
+    },
+  );
+  yield* walk(path.resolve(brainPath), []);
+  return files.toSorted(
+    (left, right) =>
+      Number(right.alwaysInContext) - Number(left.alwaysInContext) ||
+      TIER_ORDER[left.tier] - TIER_ORDER[right.tier] ||
+      left.path.localeCompare(right.path),
+  );
+});
+
+export const readBrainFile = Effect.fnUntraced(function* (brainPath: string, relPath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const { normalized, real } = yield* resolveBrainFile(brainPath, relPath);
+  if (!(yield* fileSystem.exists(real).pipe(Effect.mapError(ioError(real))))) {
+    return yield* new BotBrainPathError({ path: normalized, reason: "not-found" });
+  }
+  const info = yield* fileSystem.stat(real).pipe(Effect.mapError(ioError(real)));
+  if (info.type !== "File") {
+    return yield* new BotBrainPathError({ path: normalized, reason: "not-a-file" });
+  }
+  if (Number(info.size) > BRAIN_FILE_READ_MAX_BYTES) {
+    return yield* new BotBrainPathError({ path: normalized, reason: "too-large" });
+  }
+  const content = yield* fileSystem.readFileString(real).pipe(Effect.mapError(ioError(real)));
+  return {
+    path: normalized,
+    ...brainFileTier(normalized),
+    content,
+    sizeBytes: Number(info.size),
+    updatedAt: updatedAtOf(info),
+  };
+});
+
+export const writeBrainFile = Effect.fnUntraced(function* (
+  brainPath: string,
+  relPath: string,
+  content: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { normalized, real } = yield* resolveBrainFile(brainPath, relPath);
+  if (yield* fileSystem.exists(real).pipe(Effect.mapError(ioError(real)))) {
+    const existing = yield* fileSystem.stat(real).pipe(Effect.mapError(ioError(real)));
+    if (existing.type !== "File") {
+      return yield* new BotBrainPathError({ path: normalized, reason: "not-a-file" });
+    }
+  }
+  const parent = path.dirname(real);
+  yield* fileSystem
+    .makeDirectory(parent, { recursive: true })
+    .pipe(Effect.mapError(ioError(parent)));
+  yield* fileSystem.writeFileString(real, content).pipe(Effect.mapError(ioError(real)));
+  const info = yield* fileSystem.stat(real).pipe(Effect.mapError(ioError(real)));
+  return { path: normalized, sizeBytes: Number(info.size), updatedAt: updatedAtOf(info) };
+});
+
+const TEMPLATE_LINE = /^\s*(#.*)?$/;
+
+/**
+ * `MEMORY.md` as injected into every turn: null when missing or still only the seed's headings,
+ * otherwise trimmed and cut to `CORE_MEMORY_MAX_BYTES` of UTF-8.
+ */
+export const readCoreMemorySnapshot = Effect.fnUntraced(function* (brainPath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const text = yield* fileSystem
+    .readFileString(path.join(brainPath, "MEMORY.md"))
+    .pipe(Effect.orElseSucceed(() => ""));
+  const trimmed = text.trim();
+  if (trimmed.split("\n").every((line) => TEMPLATE_LINE.test(line))) return null;
+  const bytes = new TextEncoder().encode(trimmed);
+  if (bytes.length <= CORE_MEMORY_MAX_BYTES) return trimmed;
+  const cut = new TextDecoder()
+    .decode(bytes.slice(0, CORE_MEMORY_MAX_BYTES))
+    .replace(/\uFFFD+$/u, "");
+  return `${cut}\n…(truncated)`;
+});
+
+/** Deletes top-level scratch files older than `maxAgeMs`; never fails. */
+export const pruneScratch = Effect.fnUntraced(
+  function* (brainPath: string, maxAgeMs: number = SCRATCH_MAX_AGE_MS) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const scratch = path.join(brainPath, "scratch");
+    if (!(yield* fileSystem.exists(scratch))) return;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const entry of yield* fileSystem.readDirectoryEntries(scratch)) {
+      if (entry.type !== "File" || entry.name === "README.md") continue;
+      const file = path.join(scratch, entry.name);
+      yield* fileSystem.stat(file).pipe(
+        Effect.flatMap((info) =>
+          Option.isSome(info.mtime) && now - info.mtime.value.getTime() > maxAgeMs
+            ? fileSystem.remove(file)
+            : Effect.void,
+        ),
+        Effect.ignore,
+      );
+    }
+  },
+  Effect.catchCause((cause) => Effect.logDebug("pruning a bot's scratch folder failed", { cause })),
+);
 
 export class BotWorkspace extends Context.Service<
   BotWorkspace,
@@ -94,6 +352,25 @@ export class BotWorkspace extends Context.Service<
       { readonly projectId: ProjectId; readonly brainPath: string },
       BotWorkspaceError
     >;
+    readonly listBrainFiles: (
+      brainPath: string,
+    ) => Effect.Effect<ReadonlyArray<BotBrainFileEntry>, BotWorkspaceError>;
+    readonly readBrainFile: (
+      brainPath: string,
+      relPath: string,
+    ) => Effect.Effect<
+      Effect.Success<ReturnType<typeof readBrainFile>>,
+      BotWorkspaceError | BotBrainPathError
+    >;
+    readonly writeBrainFile: (
+      brainPath: string,
+      relPath: string,
+      content: string,
+    ) => Effect.Effect<
+      Effect.Success<ReturnType<typeof writeBrainFile>>,
+      BotWorkspaceError | BotBrainPathError
+    >;
+    readonly pruneScratch: (brainPath: string) => Effect.Effect<void>;
   }
 >()("t3/bots/BotWorkspace") {}
 
@@ -165,6 +442,7 @@ const make = Effect.gen(function* () {
         : path.join(botsRoot, brainFolderName(input.botId, input.name));
     yield* makeFolder(path.join(brainPath, "notes"));
     yield* makeFolder(path.join(brainPath, "journal"));
+    yield* makeFolder(path.join(brainPath, "scratch"));
     yield* Effect.forEach(
       BRAIN_SEED,
       ([segments, contents]) => seedFile(path.join(brainPath, ...segments), contents),
@@ -173,7 +451,29 @@ const make = Effect.gen(function* () {
     return { projectId, brainPath };
   });
 
-  return BotWorkspace.of({ botsRoot, ensureBotsProject, ensureBrainFolder });
+  const withFiles = Effect.provideContext(
+    Context.make(FileSystem.FileSystem, fileSystem).pipe(Context.add(Path.Path, path)),
+  );
+
+  return BotWorkspace.of({
+    botsRoot,
+    ensureBotsProject,
+    ensureBrainFolder,
+    listBrainFiles: Effect.fn("BotWorkspace.listBrainFiles")(function* (brainPath) {
+      return yield* listBrainFiles(brainPath).pipe(withFiles);
+    }),
+    readBrainFile: Effect.fn("BotWorkspace.readBrainFile")(function* (brainPath, relPath) {
+      return yield* readBrainFile(brainPath, relPath).pipe(withFiles);
+    }),
+    writeBrainFile: Effect.fn("BotWorkspace.writeBrainFile")(
+      function* (brainPath, relPath, content) {
+        return yield* writeBrainFile(brainPath, relPath, content).pipe(withFiles);
+      },
+    ),
+    pruneScratch: Effect.fn("BotWorkspace.pruneScratch")(function* (brainPath) {
+      return yield* pruneScratch(brainPath).pipe(withFiles);
+    }),
+  });
 });
 
 export const layer = Layer.effect(BotWorkspace, make);

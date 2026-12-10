@@ -521,6 +521,12 @@ import {
   BotRoutinesOverview,
   BotRoutinesOverviewInput,
   BotSetEnabledInput,
+  BotBrainFileReadInput,
+  BotBrainFileReadResult,
+  BotBrainFilesInput,
+  BotBrainFilesResult,
+  BotBrainFileWriteInput,
+  BotBrainFileWriteResult,
   BotSetRoutineCapInput,
   BotSetRoutineLimitsInput,
   BotUpsertInput,
@@ -758,6 +764,9 @@ export const WS_METHODS = {
   botsRoutinesOverview: "bots.routinesOverview",
   botsSetRoutineLimits: "bots.setRoutineLimits",
   botsSetRoutineCap: "bots.setRoutineCap",
+  botsBrainFiles: "bots.brainFiles",
+  botsBrainFileRead: "bots.brainFileRead",
+  botsBrainFileWrite: "bots.brainFileWrite",
   botSkillsList: "botSkills.list",
   botSkillsGet: "botSkills.get",
   botSkillsSave: "botSkills.save",
@@ -2859,6 +2868,24 @@ const WsBotsSetRoutineCapRpc = Rpc.make(WS_METHODS.botsSetRoutineCap, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsBrainFilesRpc = Rpc.make(WS_METHODS.botsBrainFiles, {
+  payload: BotBrainFilesInput,
+  success: BotBrainFilesResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsBrainFileReadRpc = Rpc.make(WS_METHODS.botsBrainFileRead, {
+  payload: BotBrainFileReadInput,
+  success: BotBrainFileReadResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsBrainFileWriteRpc = Rpc.make(WS_METHODS.botsBrainFileWrite, {
+  payload: BotBrainFileWriteInput,
+  success: BotBrainFileWriteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const botSkillsError = Schema.Union([BotError, EnvironmentAuthorizationError]);
 
 const WsBotSkillsListRpc = Rpc.make(WS_METHODS.botSkillsList, {
@@ -3122,6 +3149,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsRoutinesOverviewRpc,
   WsBotsSetRoutineLimitsRpc,
   WsBotsSetRoutineCapRpc,
+  WsBotsBrainFilesRpc,
+  WsBotsBrainFileReadRpc,
+  WsBotsBrainFileWriteRpc,
   WsBotSkillsListRpc,
   WsBotSkillsGetRpc,
   WsBotSkillsSaveRpc,

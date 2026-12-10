@@ -186,6 +186,19 @@ function setup() {
   state.setBehaviours.mockReset().mockResolvedValue(success(skillsResult));
 }
 
+const DEFAULT_ALLOW_GLOBS = [
+  "Read",
+  "Write",
+  "Edit",
+  "Glob",
+  "Grep",
+  "mcp__t3-code__preview_*",
+  "mcp__t3-code__orchestrator_capabilities",
+  "mcp__t3-code__delegate_task",
+  "mcp__t3-code__task_status",
+  "mcp__t3-code__task_cancel",
+];
+
 describe("BotsSection", () => {
   it("lists bots and toggles one off", async () => {
     setup();
@@ -207,7 +220,19 @@ describe("BotsSection", () => {
     await userEvent.fill(page.getByRole("textbox", { name: "Instructions" }), "Write things down.");
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
-      .toHaveValue("Read\nWrite\nEdit\nGlob\nGrep");
+      .toHaveValue(DEFAULT_ALLOW_GLOBS.join("\n"));
+    await expect
+      .element(page.getByRole("switch", { name: "Brain files" }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect
+      .element(page.getByRole("switch", { name: "Dedicated browser" }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect
+      .element(page.getByRole("switch", { name: "Delegate sub-agents" }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect
+      .element(page.getByRole("switch", { name: "Manage own routines" }))
+      .toHaveAttribute("aria-checked", "false");
     await userEvent.fill(
       page.getByRole("textbox", { name: "Allowed tools" }),
       "Read\nmcp__trusphere__*",
@@ -253,13 +278,38 @@ describe("BotsSection", () => {
         workspaceStrategy: { type: "root" },
         toolPolicy: {
           mcpServers: [],
-          allow: ["Read", "Write", "Edit", "Glob", "Grep"],
+          allow: DEFAULT_ALLOW_GLOBS,
           deny: [],
         },
         wake: { mentions: true, directMessages: true, routines: false },
         enabled: true,
       },
     });
+  });
+
+  it("toggles capability presets without losing custom allowed globs", async () => {
+    setup();
+    await using _ = await render(<BotsSection />);
+    await userEvent.click(page.getByRole("button", { name: "New bot" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Researcher");
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Allowed tools" }),
+      "mcp__custom__search\nmcp__t3-code__preview_*",
+    );
+    await expect
+      .element(page.getByRole("switch", { name: "Dedicated browser" }))
+      .toHaveAttribute("aria-checked", "true");
+    await userEvent.click(page.getByRole("switch", { name: "Dedicated browser" }));
+    await expect
+      .element(page.getByRole("textbox", { name: "Allowed tools" }))
+      .toHaveValue("mcp__custom__search");
+    await userEvent.click(page.getByRole("switch", { name: "Wake on routines" }));
+    await expect
+      .element(page.getByRole("switch", { name: "Manage own routines" }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect
+      .element(page.getByRole("textbox", { name: "Allowed tools" }))
+      .toHaveValue("mcp__custom__search\nmcp__t3-code__bot_routines");
   });
 
   it("deletes only after confirmation", async () => {

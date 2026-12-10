@@ -2,6 +2,7 @@
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import {
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
   BrowserProfile,
   BrowserProfileId,
   BUILT_IN_BROWSER_PROFILES,
@@ -385,6 +386,24 @@ export interface ServerBrowserViewer {
 
 export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effect<void>;
 
+/** A bot's own persistent profile, so its sign-ins never mix with its owner's or another bot's. */
+export const botBrowserProfile = (bot: {
+  readonly botId: string;
+  readonly name: string;
+}): BrowserProfile => {
+  const suffix =
+    bot.botId
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "")
+      .slice(-8) || "unnamed";
+  const label = `Bot: ${bot.name.trim() || "Bot"}`;
+  return {
+    id: BrowserProfileId.make(`bot-${suffix}`),
+    name: label.slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH).trim(),
+    kind: "persistent",
+  };
+};
+
 export class ServerBrowser extends Context.Service<
   ServerBrowser,
   {
@@ -421,6 +440,11 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+    /**
+     * Adds a server-owned profile, such as a bot's, to the catalog agents open from. Client
+     * reports replace only their own profiles, so it survives them.
+     */
+    readonly registerManagedProfile: (profile: BrowserProfile) => Effect.Effect<void>;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -2345,8 +2369,19 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const profileStatus = () => {
+  const managedProfiles = new Map<string, BrowserProfile>();
+  const registerManagedProfile: ServerBrowser["Service"]["registerManagedProfile"] = (profile) =>
+    Effect.sync(() => {
+      managedProfiles.set(profile.id, profile);
+    });
+  const knownProfiles = () => {
     const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    if (managedProfiles.size === 0) return profiles;
+    return resolveBrowserProfiles([...profiles, ...managedProfiles.values()]);
+  };
+
+  const profileStatus = () => {
+    const profiles = knownProfiles();
     return {
       profiles: profiles.map((profile) => ({
         id: profile.id,
@@ -2359,7 +2394,7 @@ const make = Effect.gen(function* () {
 
   const resolveOpenProfile = (requested: string | undefined): string | undefined => {
     if (requested === undefined) return reportedProfiles?.defaultProfileId;
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    const profiles = knownProfiles();
     const wanted = requested.toLowerCase();
     const match =
       findBrowserProfile(profiles, requested) ??
@@ -4229,6 +4264,7 @@ const make = Effect.gen(function* () {
     attachViewer,
     clearProfile,
     profileReporter,
+    registerManagedProfile,
     openDownload,
     answerFileChooser,
   });

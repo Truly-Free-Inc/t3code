@@ -103,6 +103,7 @@ import {
   toDateTimeLocalValue,
   webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
+  filterSettingsScheduledTasks,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   scheduleLabel,
@@ -402,12 +403,12 @@ export function ScheduledTasksSettings(target: {
       ? serverEnvironment.scheduledTasksLive({ environmentId: linkedEnvironmentId, input: {} })
       : null,
   );
-  const linkedTask = linkedTasksQuery.data?.tasks.find(
-    (task) =>
-      task.id === target.taskId &&
-      linkedEnvironmentId !== undefined &&
-      matchesScheduledTaskScope(scope, linkedEnvironmentId, task.projectId),
-  );
+  const linkedTask =
+    linkedTasksQuery.data && linkedEnvironmentId !== undefined
+      ? filterSettingsScheduledTasks(linkedTasksQuery.data.tasks, scope, linkedEnvironmentId).find(
+          (task) => task.id === target.taskId,
+        )
+      : undefined;
   // A `taskId` link opens its editor once, the first time the task loads. The editor then owns
   // the session until close, so a disconnect that disables the query cannot drop unsaved edits.
   // An editor the user already opened wins: a late-loading link must not replace its draft.
@@ -545,9 +546,9 @@ function ScheduledTaskEnvironmentList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
-      tasks: data?.tasks.filter((task) =>
-        matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
-      ),
+      tasks: data
+        ? filterSettingsScheduledTasks(data.tasks, scope, environment.environmentId)
+        : undefined,
       error: query?._tag === "Failure" ? formatEnvironmentQueryError(query.cause, messages) : null,
     };
   });
@@ -691,9 +692,9 @@ function ScheduledTaskEnvironmentSection({
       : null,
     useMessages(),
   );
-  const tasks = tasksQuery.data?.tasks.filter((task) =>
-    matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
-  );
+  const tasks = tasksQuery.data
+    ? filterSettingsScheduledTasks(tasksQuery.data.tasks, scope, environment.environmentId)
+    : undefined;
   const linkedTask = tasks?.find((task) => task.id === taskId);
   return (
     <SettingsSection
@@ -1531,10 +1532,14 @@ function ScheduledTaskEditorForm({
   const editingTaskMissing =
     draft.editingId !== null &&
     tasksQuery.data !== null &&
-    !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
+    !tasksQuery.data.tasks.some(
+      (entry) => entry.botId === undefined && entry.id === draft.editingId,
+    );
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
   const liveTask = tasksQuery.data
-    ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
+    ? (tasksQuery.data.tasks.find(
+        (entry) => entry.botId === undefined && entry.id === draft.editingId,
+      ) ?? null)
     : task;
   const selectedProjectId = draft.projectId || projects[0]?.id || "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);

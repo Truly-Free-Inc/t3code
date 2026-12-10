@@ -13,7 +13,7 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { T, useGT } from "gt-react";
+import { T, msg, useGT, useMessages } from "gt-react";
 import { BrainIcon, FolderIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -38,11 +38,74 @@ import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.lo
 
 const CLAUDE_DRIVER = "claudeAgent";
 
+const BRAIN_FILES_GLOBS = ["Read", "Write", "Edit", "Glob", "Grep"] as const;
+const DEDICATED_BROWSER_GLOBS = ["mcp__t3-code__preview_*"] as const;
+const DELEGATE_SUBAGENTS_GLOBS = [
+  "mcp__t3-code__orchestrator_capabilities",
+  "mcp__t3-code__delegate_task",
+  "mcp__t3-code__task_status",
+  "mcp__t3-code__task_cancel",
+] as const;
+const MANAGE_ROUTINES_GLOBS = ["mcp__t3-code__bot_routines"] as const;
+
+const CAPABILITY_PRESETS = [
+  {
+    id: "brainFiles",
+    label: msg("Brain files"),
+    description: msg("Read and edit notes, memory, and workspace files"),
+    globs: BRAIN_FILES_GLOBS,
+  },
+  {
+    id: "dedicatedBrowser",
+    label: msg("Dedicated browser"),
+    description: msg("Use this bot's persistent browser profile"),
+    globs: DEDICATED_BROWSER_GLOBS,
+  },
+  {
+    id: "delegateSubagents",
+    label: msg("Delegate sub-agents"),
+    description: msg("Spawn and coordinate helper sub-agents"),
+    globs: DELEGATE_SUBAGENTS_GLOBS,
+  },
+  {
+    id: "manageRoutines",
+    label: msg("Manage own routines"),
+    description: msg("Create, update, and pause its own routines"),
+    globs: MANAGE_ROUTINES_GLOBS,
+  },
+] as const;
+
+const DEFAULT_BOT_ALLOW_GLOBS: ReadonlyArray<string> = [
+  ...BRAIN_FILES_GLOBS,
+  ...DEDICATED_BROWSER_GLOBS,
+  ...DELEGATE_SUBAGENTS_GLOBS,
+];
+
 const splitLines = (value: string) =>
   value
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
+
+const hasAllGlobs = (allowText: string, globs: ReadonlyArray<string>): boolean => {
+  const existing = new Set(splitLines(allowText));
+  return globs.every((glob) => existing.has(glob));
+};
+
+const applyCapabilityGlobs = (
+  allowText: string,
+  globs: ReadonlyArray<string>,
+  enabled: boolean,
+): string => {
+  const lines = splitLines(allowText);
+  if (enabled) {
+    const existing = new Set(lines);
+    const additions = globs.filter((glob) => !existing.has(glob));
+    return [...lines, ...additions].join("\n");
+  }
+  const toRemove = new Set(globs);
+  return lines.filter((line) => !toRemove.has(line)).join("\n");
+};
 
 const splitList = (value: string) =>
   value
@@ -147,7 +210,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   workspaceMode: "brain",
   brainPath: null,
   projectId: "",
-  allow: "Read\nWrite\nEdit\nGlob\nGrep",
+  allow: DEFAULT_BOT_ALLOW_GLOBS.join("\n"),
   deny: "",
   mcpServers: "",
   wakeMentions: true,
@@ -221,6 +284,7 @@ export function BotEditorForm({
   readonly className?: string;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
@@ -495,11 +559,56 @@ export function BotEditorForm({
             <Switch
               checked={draft.wakeRoutines}
               disabled={!canOperate}
-              onCheckedChange={(checked) => set({ wakeRoutines: Boolean(checked) })}
+              onCheckedChange={(checked) => {
+                const enabled = Boolean(checked);
+                set({
+                  wakeRoutines: enabled,
+                  ...(enabled
+                    ? { allow: applyCapabilityGlobs(draft.allow, MANAGE_ROUTINES_GLOBS, true) }
+                    : {}),
+                });
+              }}
               aria-label={gt`Wake on routines`}
             />
             <T>Routines</T>
           </label>
+        </div>
+      </div>
+      <div className="space-y-2.5 rounded-md border border-border/70 p-3">
+        <div className="space-y-0.5">
+          <p className="text-sm font-medium">
+            <T>Capabilities</T>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            <T>Toggle built-in capabilities to add or remove their allowed tool patterns below.</T>
+          </p>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {CAPABILITY_PRESETS.map((preset) => {
+            const label = messages(preset.label);
+            const checked = hasAllGlobs(draft.allow, preset.globs);
+            return (
+              <label
+                key={preset.id}
+                className="flex items-start justify-between gap-3 rounded-md border border-border/50 px-2.5 py-2"
+              >
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block text-sm font-medium text-foreground">{label}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {messages(preset.description)}
+                  </span>
+                </span>
+                <Switch
+                  checked={checked}
+                  disabled={!canOperate}
+                  onCheckedChange={(next) =>
+                    set({ allow: applyCapabilityGlobs(draft.allow, preset.globs, Boolean(next)) })
+                  }
+                  aria-label={label}
+                />
+              </label>
+            );
+          })}
         </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">

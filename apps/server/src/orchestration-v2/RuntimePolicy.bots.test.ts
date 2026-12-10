@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   BotId,
@@ -7,7 +8,9 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 
 import * as BotThreads from "../bots/BotThreads.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -140,7 +143,50 @@ it.effect("tells a bot with a brain folder how to use it", () =>
     assert.include(instructions, "(/t3/bots/virginia-bot1) is your own private brain folder");
     assert.include(instructions, "`MEMORY.md`");
     assert.include(instructions, "`journal/`");
+    assert.include(instructions, "`scratch/`");
+    assert.include(instructions, "NO_ACTION: <short reason>");
+    assert.notInclude(instructions, "## Core memory");
   }).pipe(Effect.provide(layer(true, false, { brainPath: "/t3/bots/virginia-bot1" }))),
+);
+
+it.effect(
+  "hands the adapter a bot's brain and puts its core memory last, after the fixed prefix",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const brainPath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-brain-policy-" });
+      const memory = path.join(brainPath, "MEMORY.md");
+      yield* fileSystem.writeFileString(memory, "# Memory\n\n## Owner & preferences\n");
+      const blank = yield* resolve(botThreadId).pipe(
+        Effect.provide(layer(true, false, { brainPath })),
+      );
+      assert.strictEqual(blank.bot?.brainPath, brainPath);
+      assert.notInclude(blank.bot?.instructions ?? "", "## Core memory");
+
+      yield* fileSystem.writeFileString(memory, "# Memory\n\n- Owner prefers tea.\n");
+      const instructions =
+        (yield* resolve(botThreadId).pipe(Effect.provide(layer(true, false, { brainPath })))).bot
+          ?.instructions ?? "";
+      const order = [
+        "## You are a T3 Code bot",
+        "## Your brain workspace",
+        "## Your standing instructions",
+        "## Core memory (MEMORY.md)",
+      ].map((heading) => instructions.indexOf(heading));
+      assert.deepStrictEqual(
+        order,
+        order.toSorted((left, right) => left - right),
+      );
+      assert.isFalse(order.includes(-1));
+      assert.isTrue(instructions.endsWith("- Owner prefers tea."));
+      // Everything before the memory section is the same, so it stays cached across memory edits.
+      assert.isTrue(
+        instructions.startsWith(
+          (blank.bot?.instructions ?? "").replace(/\n\n## Core memory[\s\S]*$/, ""),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("refuses a bot's turn on a provider that cannot fence its tools", () =>

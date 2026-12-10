@@ -85,6 +85,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
     Schema.Struct({
       toolPolicy: BotToolPolicy,
       instructions: Schema.String,
+      /** Dedicated brain directory on the host where the bot may read and write its own notes/memory freely. */
+      brainPath: Schema.optional(Schema.String),
       gateway: Schema.optional(Schema.String),
       /**
        * The bot's accepted skills this turn loads, written by T3 as a Claude plugin folder.

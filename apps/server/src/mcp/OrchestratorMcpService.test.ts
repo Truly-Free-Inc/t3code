@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  BotId,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -73,6 +74,9 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as SqlClient from "effect/sql/SqlClient";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -2464,6 +2468,174 @@ describe("OrchestratorMcpService provider resolution", () => {
         ),
         Effect.scoped,
       ),
+  );
+
+  it.effect.each([
+    { name: "a Claude-like helper runs as the bot's own thread", native: true, asker: "owner" },
+    { name: "the owner may use an unfenced provider", native: false, asker: "owner" },
+    { name: "another asker may not use an unfenced provider", native: false, asker: "slack" },
+    { name: "a bot's helper may not delegate again", native: true, asker: "owner", nested: true },
+  ] as const)("bot delegate_task: $name", ({ native, asker, ...rest }) =>
+    Effect.gen(function* () {
+      const nested = "nested" in rest && rest.nested;
+      const dispatched = yield* Ref.make<
+        ReadonlyArray<{ readonly runtimeMode?: string; readonly commandId?: CommandId }>
+      >([]);
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexInstanceId,
+        providerThreadId: null,
+        childThreadId,
+        nativeTaskRef: null,
+        prompt: "Summarize the diff.",
+        title: null,
+        model: "gpt-5.4",
+        status: "running",
+        result: null,
+        startedAt: null,
+        completedAt: null,
+      };
+      let delegated = false;
+      const botParent = () => {
+        const projection = parentProjection(delegated ? [task] : []);
+        return {
+          ...projection,
+          thread: {
+            ...projection.thread,
+            lineage: {
+              parentThreadId: nested ? ThreadId.make("thread:bot-root") : null,
+              relationshipToParent: nested ? "subagent" : null,
+              rootThreadId: parentThreadId,
+            },
+          },
+        } as unknown as OrchestrationV2ThreadProjection;
+      };
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        SqlitePersistence.layerMemory,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(threadId === parentThreadId ? botParent() : childProjection),
+          isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+          assertProviderInstanceEnabled: () => Effect.void,
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [
+              ...commands,
+              {
+                ...("runtimeMode" in command && typeof command.runtimeMode === "string"
+                  ? { runtimeMode: command.runtimeMode }
+                  : {}),
+                ...("commandId" in command ? { commandId: command.commandId } : {}),
+              },
+            ]).pipe(
+              Effect.andThen(Effect.sync(() => void (delegated = true))),
+              Effect.as({
+                sequence: 1,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: task },
+                  },
+                ],
+              } as never),
+            ),
+        }),
+        Layer.mock(BotThreads.BotThreads)({
+          forThread: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? {
+                    botId: BotId.make("bot-helper"),
+                    name: "Helper",
+                    kind: "personal" as const,
+                    enabled: true,
+                    toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                    instructions: "",
+                    rulesRev: 0,
+                  }
+                : undefined,
+            ),
+          askerForMessage: () =>
+            Effect.succeed(
+              asker === "owner"
+                ? BotThreads.T3_OWNER_ASKER
+                : { channel: "slack", id: "U1", displayName: "Someone" },
+            ),
+        }),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        Layer.succeed(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+            list: () => Effect.succeed([codexInstanceId]),
+            get: (instanceId) =>
+              Effect.succeed({
+                instanceId,
+                getCapabilities: () =>
+                  Effect.succeed({ toolPolicy: { enforcement: native ? "native" : "none" } }),
+              } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+          }),
+        ),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ServerSettings.layerTest(),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const sql = yield* SqlClient.SqlClient;
+        const result = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            mode: "async",
+            clientRequestId: "bot-delegate-1",
+          })
+          .pipe(Effect.result);
+        const commands = yield* Ref.get(dispatched);
+        const fenced = yield* sql<{ readonly thread_id: string; readonly channel: string }>`
+          SELECT thread_id, channel FROM bot_conversation
+        `;
+        const turns = yield* sql<{ readonly message_id: string }>`SELECT message_id FROM bot_turn`;
+        if (nested || (!native && asker !== "owner")) {
+          assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result)) assert.equal(result.failure.code, "capability_denied");
+          assert.lengthOf(commands, 0);
+          assert.lengthOf(fenced, 0);
+          return;
+        }
+        assert.isTrue(Result.isSuccess(result));
+        assert.lengthOf(commands, 1);
+        // The parent here is full-access; a bot's helper never runs above approval-required.
+        assert.equal(commands[0]?.runtimeMode, "approval-required");
+        if (!native) {
+          assert.lengthOf(fenced, 0);
+          return;
+        }
+        const commandId = commands[0]?.commandId;
+        assert.isDefined(commandId);
+        const child = IdAllocator.derive.delegatedTaskThread({ commandId: commandId! });
+        assert.deepEqual(fenced, [{ thread_id: child, channel: "delegate" }]);
+        assert.deepEqual(turns, [
+          { message_id: IdAllocator.derive.delegatedTaskMessage({ commandId: commandId! }) },
+        ]);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(layerDependencies))));
+    }),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>

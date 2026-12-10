@@ -2,6 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  type BrowserProfile,
+  BotId,
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
@@ -20,7 +22,9 @@ import {
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
 } from "../../../attachmentStore.ts";
+import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
@@ -102,6 +106,88 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
     ]);
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);
+  }).pipe(withPreviewScope),
+);
+
+it.effect("preview_open opens a bot thread in the bot's own profile unless it names one", () =>
+  Effect.gen(function* () {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const connected = yield* Deferred.make<void>();
+    const requests: PreviewAutomationRequest[] = [];
+    const events = yield* broker.connect({
+      clientId: "client-1",
+      environmentId: scope.environmentId,
+    });
+    yield* Stream.runForEach(events, (event) => {
+      if (event.type === "connected") return Deferred.succeed(connected, undefined);
+      requests.push(event.request);
+      return broker.respond({
+        clientId: "client-1",
+        connectionId: event.connectionId,
+        requestId: event.request.requestId,
+        ok: true,
+        result: {
+          available: true,
+          visible: false,
+          tabId: null,
+          url: null,
+          title: null,
+          loading: false,
+        },
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(connected);
+    let botThread = true;
+    const registered: BrowserProfile[] = [];
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(layerStandard).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(BotThreads.BotThreads)({
+                forThread: () =>
+                  Effect.succeed(
+                    botThread
+                      ? {
+                          botId: BotId.make("BOT_01JABCDEF12345678"),
+                          name: "Researcher",
+                          kind: "personal" as const,
+                          enabled: true,
+                          toolPolicy: { mcpServers: [], allow: [], deny: [] },
+                          instructions: "",
+                          rulesRev: 0,
+                        }
+                      : undefined,
+                  ),
+              }),
+              Layer.mock(ServerBrowser.ServerBrowser)({
+                registerManagedProfile: (profile) =>
+                  Effect.sync(() => void registered.push(profile)),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const open = (input: { readonly profileId?: string }) =>
+      toolkit
+        .handle("preview_open", { open: false, ...input })
+        .pipe(Stream.unwrap, Stream.runCollect);
+    yield* open({});
+    yield* open({ profileId: "default" });
+    botThread = false;
+    yield* open({});
+    expect(requests.map(({ input }) => (input as { profileId?: string }).profileId)).toEqual([
+      "bot-12345678",
+      "default",
+      undefined,
+    ]);
+    expect(registered[0]).toEqual({
+      id: "bot-12345678",
+      name: "Bot: Researcher",
+      kind: "persistent",
+    });
   }).pipe(withPreviewScope),
 );
 

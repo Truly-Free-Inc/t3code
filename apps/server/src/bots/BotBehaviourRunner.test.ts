@@ -133,13 +133,31 @@ it.layer(layer)("BotBehaviourRunner", (it) => {
       yield* TestClock.setTime(START + 30 * 60 * 1000);
       yield* runner.sweep(wake);
       assert.lengthOf(yield* Ref.get(wakes), 1);
-      assert.strictEqual(
-        (yield* Ref.get(wakes))[0]?.text,
-        "Helper: look over open tickets for 2026-12-01.",
-      );
+      const [first] = yield* Ref.get(wakes);
+      assert.isTrue(first?.text.startsWith("Helper: look over open tickets for 2026-12-01.\n\n"));
+      assert.include(first?.text, "NO_ACTION: <short reason>");
+      assert.include(first?.text, "journal/YYYY-MM-DD.md");
+      assert.strictEqual(first?.wakeId, `behaviour:proactive:${Math.floor(START / 3_600_000)}`);
       yield* TestClock.setTime(START + 61 * 60 * 1000);
       yield* runner.sweep(wake);
       assert.lengthOf(yield* Ref.get(wakes), 2);
+    }),
+  );
+
+  it.effect("retries a failed proactive wake under the same slot's wake id", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START + 5 * 60 * 1000);
+      const runner = yield* BotBehaviourRunner.BotBehaviourRunner;
+      yield* seed({ proactive: { enabled: true, intervalMinutes: 60, instruction: "Look." } });
+      const ids = yield* Ref.make<Array<string | undefined>>([]);
+      const failingWake = (input: BotWakeInput) =>
+        Ref.update(ids, (all) => [...all, input.wakeId]).pipe(Effect.andThen(Effect.fail("down")));
+      yield* runner.sweep(failingWake);
+      yield* TestClock.setTime(START + 10 * 60 * 1000);
+      yield* runner.sweep(failingWake);
+      const [firstId, retryId] = yield* Ref.get(ids);
+      assert.isDefined(firstId);
+      assert.strictEqual(retryId, firstId);
     }),
   );
 

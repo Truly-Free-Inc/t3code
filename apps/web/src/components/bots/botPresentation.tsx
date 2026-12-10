@@ -87,10 +87,16 @@ export function buildBotRouteParams(environmentId: EnvironmentId, botId: BotId) 
   return { environmentId, botId };
 }
 
-export type BotDrawerSection = "routines" | "skills" | "tools" | "settings";
+export type BotDrawerSection = "brain" | "routines" | "skills" | "tools" | "settings";
 
 export function parseBotDrawerSection(value: unknown): BotDrawerSection | null {
-  if (value === "routines" || value === "skills" || value === "tools" || value === "settings") {
+  if (
+    value === "brain" ||
+    value === "routines" ||
+    value === "skills" ||
+    value === "tools" ||
+    value === "settings"
+  ) {
     return value;
   }
   return null;

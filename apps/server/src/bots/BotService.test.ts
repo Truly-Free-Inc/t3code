@@ -398,6 +398,112 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("lets the owner audit and edit a brain bot's files, and nothing outside them", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-bot-brain-files-",
+      });
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { projectId: _project, workspaceStrategy: _strategy, ...brainInput } = botInput();
+          const { bot } = yield* bots.upsert(brainInput);
+          assert.strictEqual(bot.browserProfileId, BotWorkspace.botBrowserProfileId(bot.id));
+
+          const listed = yield* bots.brainFiles({ botId: bot.id });
+          assert.strictEqual(listed.brainPath, bot.brainPath);
+          assert.strictEqual(listed.coreMemoryMaxBytes, BotWorkspace.CORE_MEMORY_MAX_BYTES);
+          assert.deepInclude(listed.files[0], { path: "MEMORY.md", alwaysInContext: true });
+
+          const written = yield* bots.brainFileWrite({
+            botId: bot.id,
+            path: "notes/plan.md" as never,
+            content: "# Plan",
+          });
+          assert.strictEqual(written.path, "notes/plan.md");
+          const read = yield* bots.brainFileRead({ botId: bot.id, path: "notes/plan.md" as never });
+          assert.deepInclude(read, { botId: bot.id, tier: "notes", content: "# Plan" });
+          assert.isTrue(
+            (yield* auditRows(bot.id)).some(
+              (row) => row.subject === "brain-file:notes/plan.md" && row.outcome === "written",
+            ),
+          );
+
+          const escape = yield* bots
+            .brainFileWrite({ botId: bot.id, path: "../escape.md" as never, content: "x" })
+            .pipe(Effect.flip);
+          assert.strictEqual(escape.reason, "invalid");
+          const missing = yield* bots
+            .brainFileRead({ botId: bot.id, path: "notes/missing.md" as never })
+            .pipe(Effect.flip);
+          assert.strictEqual(missing.reason, "not-found");
+
+          const { bot: plain } = yield* bots.upsert(botInput({ name: "Plain" }));
+          const none = yield* bots.brainFiles({ botId: plain.id });
+          assert.deepStrictEqual([none.brainPath, none.files], [null, []]);
+          const refused = yield* bots
+            .brainFileRead({ botId: plain.id, path: "MEMORY.md" as never })
+            .pipe(Effect.flip);
+          assert.strictEqual(
+            refused.message,
+            "This bot does not have a dedicated brain folder yet.",
+          );
+        }),
+        { baseDir },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a built-in check-in that answers NO_ACTION out of the channel", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          const { threadId } = yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "root-1",
+            asker: relayAsker,
+            text: "check in",
+            wakeId: "behaviour:check-in:x",
+            origin: "behaviour",
+          });
+          yield* Ref.set(world.told, []);
+          const answer = (runId: string, userMessageId: string, text: string) =>
+            Effect.gen(function* () {
+              yield* Ref.set(world.runMessage, userMessageId);
+              const payload = {
+                id: `m-${runId}`,
+                threadId,
+                runId,
+                role: "assistant",
+                streaming: false,
+                text,
+                createdAt: DateTime.makeUnsafe("2026-12-09T00:00:01.000Z"),
+              };
+              yield* Ref.update(world.messages, (all) => [...all, payload]);
+              yield* bots.handle({ type: "message.updated", threadId, payload } as never);
+            });
+          yield* answer("run-1", `bot-wake:${bot.id}:behaviour:check-in:x`, "NO_ACTION: all quiet");
+          assert.deepStrictEqual(yield* Ref.get(world.told), []);
+          assert.isTrue(
+            (yield* auditRows(bot.id)).some(
+              (row) => row.kind === "reply" && row.outcome === "suppressed",
+            ),
+          );
+          // A person's own turn is always answered, whatever it says.
+          yield* answer("run-2", `bot-wake:${bot.id}:event-2`, "NO_ACTION");
+          assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:NO_ACTION"]);
+        }),
+      );
+    }),
+  );
+
   it.effect("refuses a bot without a project where brain folders are unavailable", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

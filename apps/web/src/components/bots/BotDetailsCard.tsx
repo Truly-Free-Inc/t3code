@@ -1,20 +1,31 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, BotUpsertInput, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import {
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  findBrowserProfile,
+  resolveBrowserProfiles,
+  type Bot,
+  type BotUpsertInput,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
   BookOpenIcon,
   BrainIcon,
-  CheckIcon,
   ChevronRightIcon,
   Clock3Icon,
   CpuIcon,
   ExternalLinkIcon,
   FolderIcon,
+  GitForkIcon,
+  GlobeIcon,
   MessagesSquareIcon,
   PowerIcon,
   SlidersHorizontalIcon,
@@ -24,12 +35,18 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-
+import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { botsEnvironment } from "~/state/bots";
-import { useProject } from "~/state/entities";
+import {
+  useDescendantSubagentShells,
+  useHiddenThreadKeys,
+  useProject,
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useReopenedRemoteTasks,
+} from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -57,14 +74,26 @@ export function BotDetailsCard({
   bot,
   activeThreadId,
   activeSection,
+  browserOpen,
+  subagentsOpen,
+  canOpenBrowser,
+  browserDisabledReason,
   onOpenSection,
+  onOpenBrowser,
+  onOpenSubagents,
   onNewChat,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly activeThreadId: ThreadId | null;
   readonly activeSection: BotDrawerSection | null;
+  readonly browserOpen: boolean;
+  readonly subagentsOpen: boolean;
+  readonly canOpenBrowser: boolean;
+  readonly browserDisabledReason: string | null;
   readonly onOpenSection: (section: BotDrawerSection) => void;
+  readonly onOpenBrowser: () => void;
+  readonly onOpenSubagents: () => void;
   readonly onNewChat: () => void;
 }) {
   const gt = useGT();
@@ -86,11 +115,23 @@ export function BotDetailsCard({
   const skills = useEnvironmentQuery(
     botsEnvironment.skills({ environmentId, input: { botId: bot.id } }),
   );
+  const brainPath = bot.brainPath ?? null;
+  const brainFiles = useEnvironmentQuery(
+    brainPath !== null
+      ? botsEnvironment.brainFiles({ environmentId, input: { botId: bot.id } })
+      : null,
+  );
+  const userBrowserProfiles = useClientSettings((settings) => settings.browserProfiles);
+  const activeThreadRef =
+    activeThreadId === null ? null : scopeThreadRef(environmentId, activeThreadId);
+  const activeThreadShell = useQuietThreadShell(activeThreadRef);
+  const activeThreadProjection = useQuietThreadProjection(activeThreadRef)?.projection ?? null;
+  const descendantSubagentShells = useDescendantSubagentShells(activeThreadRef);
+  const hiddenThreadKeys = useHiddenThreadKeys();
+  const reopenedRemoteTasks = useReopenedRemoteTasks(activeThreadRef);
   const relayEnvId = useTeamRelayChatEnvironmentId();
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [migratingBrain, setMigratingBrain] = useState(false);
-  const { copyToClipboard: copyBrainPath, isCopied: isBrainPathCopied } = useCopyToClipboard();
-  const brainPath = bot.brainPath ?? null;
 
   const routineData = routines.data;
   const routineCount = routineData?.routines.length ?? 0;
@@ -103,6 +144,39 @@ export function BotDetailsCard({
     (sum, skill) => sum + skill.versions.filter((version) => version.status === "pending").length,
     0,
   );
+
+  const brainFileEntries = brainFiles.data?.files ?? [];
+  const coreBrainFile = brainFileEntries.find((file) => file.alwaysInContext) ?? null;
+  const brainFileCount = brainFileEntries.length;
+
+  const subagentsOverview =
+    activeThreadId === null
+      ? null
+      : deriveThreadSubagentsOverview({
+          currentThreadId: activeThreadId,
+          projection: activeThreadProjection,
+          shells: descendantSubagentShells,
+          reopenedRemoteTaskIds: reopenedRemoteTasks,
+          isThreadHidden: (targetId) =>
+            hiddenThreadKeys.has(scopedThreadKey(scopeThreadRef(environmentId, targetId))),
+          resolve: messages,
+        });
+  const runningSubagents = Math.max(
+    subagentsOverview?.liveCount ?? 0,
+    activeThreadShell?.runningSubagentCount ?? 0,
+  );
+  const totalSubagents = Math.max(subagentsOverview?.totalCount ?? 0, runningSubagents);
+  const subagentNeedsAttention = descendantSubagentShells.some(
+    (shell) => subagentRequest(shell) !== null,
+  );
+
+  const resolvedBrowserProfiles = resolveBrowserProfiles(userBrowserProfiles);
+  const existingBrowserProfile = findBrowserProfile(resolvedBrowserProfiles, bot.browserProfileId);
+  const browserProfileLabel =
+    existingBrowserProfile?.name ??
+    (bot.browserProfileId !== undefined
+      ? gt`Bot: ${{ name: bot.name }}`.trim().slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH)
+      : null);
 
   const toolCount = bot.toolPolicy.mcpServers.length + (bot.gateway ? 1 : 0);
 
@@ -201,17 +275,10 @@ export function BotDetailsCard({
                       <ThreadDetailsControl
                         variant="ghost"
                         size="sm"
-                        aria-label={gt`Copy brain folder path`}
-                        onClick={() => copyBrainPath(brainPath, undefined)}
+                        data-pressed={activeSection === "brain" || undefined}
+                        onClick={() => onOpenSection("brain")}
                       >
-                        {isBrainPathCopied ? (
-                          <CheckIcon
-                            aria-hidden
-                            className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-success")}
-                          />
-                        ) : (
-                          <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                        )}
+                        <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
                         <span
                           className={cn(
                             "min-w-0 flex-1 truncate font-mono text-xs",
@@ -221,9 +288,7 @@ export function BotDetailsCard({
                           {fileBasename(brainPath)}
                         </span>
                         <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                          {isBrainPathCopied ? (
-                            <T>Copied</T>
-                          ) : bot.kind === "team" ? (
+                          {bot.kind === "team" ? (
                             <>
                               <UsersIcon aria-hidden className="size-3" />
                               <T>Team</T>
@@ -294,11 +359,136 @@ export function BotDetailsCard({
             </ThreadDetailsSection>
 
             <ThreadDetailsSection
+              headingId={`bot-details-workspace-${bot.id}`}
+              title={gt`Workspace`}
+              showHeading={false}
+            >
+              <div className="flex flex-col">
+                {canOpenBrowser ? (
+                  <ThreadDetailsControl
+                    variant="ghost"
+                    size="sm"
+                    data-pressed={browserOpen || undefined}
+                    onClick={onOpenBrowser}
+                  >
+                    <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                    <span
+                      className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                    >
+                      <T>Browser</T>
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                      {browserProfileLabel !== null ? (
+                        <span className="max-w-28 truncate">{browserProfileLabel}</span>
+                      ) : null}
+                      <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
+                    </span>
+                  </ThreadDetailsControl>
+                ) : (
+                  <SharedTooltipTrigger
+                    render={
+                      <ThreadDetailsControl variant="ghost" size="sm" disabled>
+                        <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate",
+                            THREAD_DETAILS_PANEL_LABEL_CLASS,
+                          )}
+                        >
+                          <T>Browser</T>
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                          {browserProfileLabel !== null ? (
+                            <span className="max-w-28 truncate">{browserProfileLabel}</span>
+                          ) : null}
+                          <ChevronRightIcon
+                            aria-hidden
+                            className="size-3.5 text-muted-foreground/70"
+                          />
+                        </span>
+                      </ThreadDetailsControl>
+                    }
+                    label={
+                      browserDisabledReason ??
+                      gt`Browser previews are only available in the T3 Code desktop app.`
+                    }
+                    side="left"
+                  />
+                )}
+
+                {activeThreadId !== null ? (
+                  <ThreadDetailsControl
+                    variant="ghost"
+                    size="sm"
+                    data-pressed={subagentsOpen || undefined}
+                    onClick={onOpenSubagents}
+                  >
+                    <GitForkIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                    <span
+                      className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                    >
+                      <T>Subagents</T>
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs tabular-nums text-muted-foreground">
+                      {subagentNeedsAttention ? (
+                        <span
+                          aria-label={gt`Subagent needs attention`}
+                          className="size-1.5 rounded-full bg-warning"
+                        />
+                      ) : runningSubagents > 0 ? (
+                        <span
+                          aria-label={gt`Subagents running`}
+                          className="size-1.5 rounded-full bg-info"
+                        />
+                      ) : null}
+                      {runningSubagents > 0 && totalSubagents > runningSubagents ? (
+                        <span>
+                          {gt`${{ running: runningSubagents }} running · ${{ total: totalSubagents }}`}
+                        </span>
+                      ) : runningSubagents > 0 ? (
+                        <span>{gt`${{ running: runningSubagents }} running`}</span>
+                      ) : totalSubagents > 0 ? (
+                        <span>{totalSubagents}</span>
+                      ) : null}
+                      <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
+                    </span>
+                  </ThreadDetailsControl>
+                ) : null}
+              </div>
+            </ThreadDetailsSection>
+
+            <ThreadDetailsSection
               headingId={`bot-details-manage-${bot.id}`}
               title={gt`Configuration`}
               showHeading={false}
             >
               <div className="flex flex-col">
+                <ThreadDetailsControl
+                  variant="ghost"
+                  size="sm"
+                  data-pressed={activeSection === "brain" || undefined}
+                  onClick={() => onOpenSection("brain")}
+                >
+                  <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                    <T>Brain</T>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                    {brainPath === null ? (
+                      <T>Off</T>
+                    ) : coreBrainFile !== null ? (
+                      <span className="max-w-28 truncate font-mono">
+                        {brainFileCount > 1
+                          ? `${coreBrainFile.path} · ${brainFileCount}`
+                          : coreBrainFile.path}
+                      </span>
+                    ) : brainFileCount > 0 ? (
+                      <span className="tabular-nums">{brainFileCount}</span>
+                    ) : null}
+                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
+                  </span>
+                </ThreadDetailsControl>
+
                 <ThreadDetailsControl
                   variant="ghost"
                   size="sm"
