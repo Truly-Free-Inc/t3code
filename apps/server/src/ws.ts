@@ -2710,6 +2710,7 @@ export const layerWsRpc = (
         [WS_METHODS.teamRelayBots]: () => teamRelay.bots,
         [WS_METHODS.teamRelayAdmin]: (action) => teamRelay.admin(action),
         [WS_METHODS.teamRelayRotateKey]: () => teamRelay.rotateKey,
+        [WS_METHODS.teamRelayStartTruSphereSignIn]: () => teamRelay.startTruSphereSignIn,
         [WS_METHODS.teamRelayOrg]: () => teamRelay.org,
         [WS_METHODS.teamRelayHolds]: () => teamRelay.holds,
         [WS_METHODS.teamRelayCompliance]: (action) => teamRelay.compliance(action),

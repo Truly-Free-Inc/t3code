@@ -102,6 +102,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
+import { TEAM_RELAY_TRUSPHERE_RETURN_PATH } from "./teamRelay.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -1240,6 +1241,12 @@ class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
   }),
 ) {}
 
+// TruSphere's page posts the ID token here from the browser, carrying no credential of ours; the
+// one-use state of a sign-in this server started is the proof. Read raw to cap the form.
+class EnvironmentTeamRelayHttpApi extends HttpApiGroup.make("teamRelay").add(
+  HttpApiEndpoint.post("truSphereReturn", TEAM_RELAY_TRUSPHERE_RETURN_PATH),
+) {}
+
 // Path tokens and optional body signatures authenticate webhooks; read raw bytes to verify signatures.
 const WebhookParams = Schema.Struct({
   hookId: TrimmedNonEmptyString,
@@ -1271,4 +1278,5 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
   .add(EnvironmentWebhooksHttpApi)
+  .add(EnvironmentTeamRelayHttpApi)
   .add(EnvironmentPeerLinkHttpApi) {}

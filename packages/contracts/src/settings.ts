@@ -1592,6 +1592,8 @@ export const ServerSettings = Schema.Struct({
   teamRelayUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The Google OAuth web client id the relay accepts; empty hides Google sign-in. */
   teamRelayGoogleClientId: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** TruSphere's https URL, whose Google login binds this server's key; empty hides that sign-in. */
+  teamRelayTruSphereUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2309,6 +2311,7 @@ export const ServerSettingsPatch = Schema.Struct({
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
+  teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),

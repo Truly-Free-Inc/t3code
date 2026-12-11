@@ -4,6 +4,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServer from "effect/http/HttpServer";
+import * as NetAddress from "effect/net/NetAddress";
+import * as TestClock from "effect/testing/TestClock";
 import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -95,7 +98,15 @@ const fakeRelay = (
   );
 };
 
-const layerFor = (settings: Partial<ServerSettings>, relay: Layer.Layer<HttpClient.HttpClient>) => {
+/** The address this server listens on, as the HTTP server reports it once bound. */
+const listeningOn = (address: NetAddress.SocketAddress) =>
+  Layer.succeed(HttpServer.HttpServer, HttpServer.make({ serve: () => Effect.void, address }));
+
+const layerFor = (
+  settings: Partial<ServerSettings>,
+  relay: Layer.Layer<HttpClient.HttpClient>,
+  server: Layer.Layer<never> | Layer.Layer<HttpServer.HttpServer> = Layer.empty,
+) => {
   const secrets = new Map<string, Uint8Array>();
   let counter = 0;
   return {
@@ -104,6 +115,7 @@ const layerFor = (settings: Partial<ServerSettings>, relay: Layer.Layer<HttpClie
       Layer.provide(
         Layer.mergeAll(
           relay,
+          server,
           Layer.mock(ServerSettingsService)({
             getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, ...settings }),
           }),
@@ -740,4 +752,169 @@ describe("TeamRelay", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+  describe("TruSphere sign-in", () => {
+    const TRUSPHERE = "https://trusphere.example.test";
+    const RETURN = "http://127.0.0.1:4321/api/team-relay/trusphere-return";
+    const loopback = listeningOn(NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 4321));
+    const relayAnswering = (seen: Seen[]) =>
+      fakeRelay(seen, (method) =>
+        method === "auth/google"
+          ? { status: 200, body: { result: { personId: "p-bob" } } }
+          : { status: 200, body: { result: BOB } },
+      );
+    const startedState = (url: string) => new URL(url).searchParams.get("state") ?? "";
+
+    it.effect(
+      "opens TruSphere's start page with the key's bind nonce, a state and this server's loopback callback",
+      () => {
+        const { layer } = layerFor(
+          { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: `${TRUSPHERE}/` },
+          relayAnswering([]),
+          loopback,
+        );
+        return Effect.gen(function* () {
+          const relay = yield* TeamRelay.TeamRelay;
+          const { url } = yield* relay.startTruSphereSignIn;
+          const status = yield* relay.status;
+          const start = new URL(url);
+          expect(`${start.origin}${start.pathname}`).toBe(`${TRUSPHERE}/api/v1/auth/relay/start`);
+          expect(start.searchParams.get("nonce")).toBe(
+            bytesToHex(sha256(new TextEncoder().encode(`team-relay-bind:${status.pubkey}`))),
+          );
+          expect(start.searchParams.get("nonce")).toBe(status.googleNonces?.bind);
+          expect(start.searchParams.get("state")).toMatch(/^[0-9a-f]{64}$/);
+          expect(start.searchParams.get("return")).toBe(RETURN);
+          const again = yield* relay.startTruSphereSignIn;
+          expect(startedState(again.url)).not.toBe(startedState(url));
+        }).pipe(Effect.provide(layer));
+      },
+    );
+
+    it.effect(
+      "needs an https TruSphere URL (http only on this machine) and a loopback listener",
+      () =>
+        Effect.gen(function* () {
+          const reasonFor = (
+            truSphereUrl: string,
+            server: Layer.Layer<never> | Layer.Layer<HttpServer.HttpServer> = loopback,
+          ) => {
+            const { layer } = layerFor(
+              { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: truSphereUrl },
+              relayAnswering([]),
+              server,
+            );
+            return Effect.gen(function* () {
+              const relay = yield* TeamRelay.TeamRelay;
+              const result = yield* Effect.result(relay.startTruSphereSignIn);
+              return result._tag === "Success" ? "ok" : result.failure.reason;
+            }).pipe(Effect.provide(layer));
+          };
+          expect(yield* reasonFor("")).toBe("not-configured");
+          expect(yield* reasonFor("http://trusphere.example.test")).toBe("failed");
+          expect(yield* reasonFor("ftp://trusphere.example.test")).toBe("failed");
+          expect(yield* reasonFor("not a url")).toBe("failed");
+          expect(yield* reasonFor("https://user:pw@trusphere.example.test")).toBe("failed");
+          expect(yield* reasonFor("https://trusphere.example.test?x=1")).toBe("failed");
+          expect(yield* reasonFor("http://localhost:3000")).toBe("ok");
+          expect(yield* reasonFor("http://127.0.0.1:3000")).toBe("ok");
+          expect(yield* reasonFor(TRUSPHERE)).toBe("ok");
+          // A browser on this machine can only return to a listener it reaches on loopback.
+          expect(yield* reasonFor(TRUSPHERE, Layer.empty)).toBe("failed");
+          expect(
+            yield* reasonFor(
+              TRUSPHERE,
+              listeningOn(NetAddress.inetAddressFromIpStringUnsafe("192.168.1.5", 4321)),
+            ),
+          ).toBe("failed");
+          expect(
+            yield* reasonFor(
+              TRUSPHERE,
+              listeningOn(NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 4321)),
+            ),
+          ).toBe("ok");
+        }),
+    );
+
+    it.effect("binds with the token TruSphere returns, once per state", () => {
+      const seen: Seen[] = [];
+      const { layer } = layerFor(
+        { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+        relayAnswering(seen),
+        loopback,
+      );
+      return Effect.gen(function* () {
+        const relay = yield* TeamRelay.TeamRelay;
+        const { url } = yield* relay.startTruSphereSignIn;
+        const state = startedState(url);
+        yield* relay.finishTruSphereSignIn({ state, idToken: "id-token-1" });
+        expect(seen.map((s) => [s.url, s.method, s.params])).toEqual([
+          [GOOGLE, "auth/google", ["id-token-1"]],
+        ]);
+        const replay = yield* Effect.flip(
+          relay.finishTruSphereSignIn({ state, idToken: "id-token-1" }),
+        );
+        expect(replay).toMatchObject({ reason: "refused" });
+        expect(seen).toHaveLength(1);
+      }).pipe(Effect.provide(layer));
+    });
+
+    it.effect(
+      "refuses an unknown or expired state, and shows TruSphere's error without binding",
+      () => {
+        const seen: Seen[] = [];
+        const { layer } = layerFor(
+          { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+          relayAnswering(seen),
+          loopback,
+        );
+        return Effect.gen(function* () {
+          const relay = yield* TeamRelay.TeamRelay;
+          expect(
+            yield* Effect.flip(
+              relay.finishTruSphereSignIn({ state: "f".repeat(64), idToken: "id-token" }),
+            ),
+          ).toMatchObject({ reason: "refused" });
+
+          const expired = startedState((yield* relay.startTruSphereSignIn).url);
+          yield* TestClock.adjust("10 minutes");
+          expect(
+            yield* Effect.flip(
+              relay.finishTruSphereSignIn({ state: expired, idToken: "id-token" }),
+            ),
+          ).toMatchObject({ reason: "refused" });
+
+          const denied = startedState((yield* relay.startTruSphereSignIn).url);
+          const error = yield* Effect.flip(
+            relay.finishTruSphereSignIn({ state: denied, error: "access_denied" }),
+          );
+          expect(error).toMatchObject({ reason: "refused" });
+          expect(error.detail).toContain("access_denied");
+          // The error used the state up; a token for it afterwards is refused too.
+          expect(
+            yield* Effect.flip(relay.finishTruSphereSignIn({ state: denied, idToken: "id-token" })),
+          ).toMatchObject({ reason: "refused" });
+          expect(seen).toEqual([]);
+        }).pipe(Effect.provide(layer));
+      },
+    );
+
+    it.effect("refuses a sign-in started before the key was replaced", () => {
+      const seen: Seen[] = [];
+      const { layer } = layerFor(
+        { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+        relayAnswering(seen),
+        loopback,
+      );
+      return Effect.gen(function* () {
+        const relay = yield* TeamRelay.TeamRelay;
+        const state = startedState((yield* relay.startTruSphereSignIn).url);
+        yield* relay.rotateKey;
+        seen.length = 0;
+        expect(
+          yield* Effect.flip(relay.finishTruSphereSignIn({ state, idToken: "id-token" })),
+        ).toMatchObject({ reason: "refused" });
+        expect(seen).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    });
+  });
 });

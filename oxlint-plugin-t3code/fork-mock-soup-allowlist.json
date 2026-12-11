@@ -17,6 +17,7 @@
   "apps/server/src/slack/SlackBots.test.ts",
   "apps/server/src/teamRelay/TeamRelay.test.ts",
   "apps/server/src/teamRelay/TeamRelayChat.test.ts",
+  "apps/server/src/teamRelay/http.test.ts",
   "apps/web/src/components/comms/CommsBotRoutines.browser.test.tsx",
   "apps/web/src/components/comms/CommsBots.browser.test.tsx",
   "apps/web/src/components/comms/CommsRoutineImport.browser.test.tsx",

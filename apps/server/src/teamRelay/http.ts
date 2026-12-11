@@ -1,0 +1,79 @@
+import { EnvironmentHttpApi } from "@t3tools/contracts";
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+
+import * as TeamRelay from "./TeamRelay.ts";
+
+/** An ID token and a state fit many times over; anything larger isn't TruSphere's form. */
+export const MAX_FORM_BYTES = 16 * 1024;
+
+const PAGE_HEADERS = {
+  "cache-control": "no-store",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "content-security-policy":
+    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+};
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+
+const page = (status: number, title: string, detail: string) =>
+  HttpServerResponse.text(
+    `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>T3 Code</title><style>body{font-family:system-ui;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:360px;padding:32px}h1{font-size:24px}p{line-height:1.6;opacity:.7}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`,
+    { status, contentType: "text/html; charset=utf-8", headers: PAGE_HEADERS },
+  );
+
+const NOT_FINISHED = "Team Relay sign-in didn’t finish";
+
+/**
+ * Where TruSphere's page posts the Google ID token (team-relay docs/auth.md). It carries no T3
+ * credential; the service accepts only the one-use state of a sign-in this server started.
+ */
+export const layer = HttpApiBuilder.group(
+  EnvironmentHttpApi,
+  "teamRelay",
+  Effect.fnUntraced(function* (handlers) {
+    const teamRelay = yield* TeamRelay.TeamRelay;
+    return handlers.handleRaw(
+      "truSphereReturn",
+      Effect.fn("environment.teamRelay.truSphereReturn")(function* ({ request }) {
+        const contentType = (request.headers["content-type"] ?? "").split(";")[0]?.trim();
+        if (contentType !== "application/x-www-form-urlencoded")
+          return page(415, NOT_FINISHED, "TruSphere’s answer wasn’t a form.");
+        const contentLength = Number(request.headers["content-length"] ?? "0");
+        const tooLarge = page(413, NOT_FINISHED, "TruSphere’s answer was too large.");
+        if (!Number.isFinite(contentLength) || contentLength > MAX_FORM_BYTES) return tooLarge;
+        // Chunked requests carry no content-length, so the reader itself is capped.
+        const body = yield* request.text.pipe(
+          Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_FORM_BYTES)),
+          Effect.option,
+        );
+        if (body._tag === "None" || body.value.length > MAX_FORM_BYTES) return tooLarge;
+        const form = new URLSearchParams(body.value);
+        const state = form.get("state");
+        if (!state) return page(400, NOT_FINISHED, "TruSphere didn’t say which sign-in this was.");
+        const idToken = form.get("idToken");
+        const error = form.get("error");
+        const outcome = yield* teamRelay
+          .finishTruSphereSignIn({
+            state,
+            ...(idToken !== null ? { idToken } : {}),
+            ...(error !== null ? { error } : {}),
+          })
+          .pipe(Effect.result);
+        if (outcome._tag === "Success")
+          return page(
+            200,
+            "Signed in to Team Relay",
+            "You can close this tab and return to T3 Code.",
+          );
+        const refused = ["refused", "disabled", "not-configured"].includes(outcome.failure.reason);
+        return page(refused ? 400 : 503, NOT_FINISHED, outcome.failure.detail);
+      }),
+    );
+  }),
+);

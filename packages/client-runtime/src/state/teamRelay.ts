@@ -89,6 +89,12 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshAll(environmentId, registry),
     }),
+    /** The TruSphere page to open; the bind lands later, from the browser, on the server. */
+    startTruSphereSignIn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:start-trusphere-sign-in",
+      tag: WS_METHODS.teamRelayStartTruSphereSignIn,
+      scheduler: commandScheduler,
+    }),
     rotateKey: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:rotate-key",
       tag: WS_METHODS.teamRelayRotateKey,
