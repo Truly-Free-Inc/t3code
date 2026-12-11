@@ -38,6 +38,11 @@ const state = vi.hoisted(() => ({
   update: vi.fn(),
 }));
 
+// Test as a release build, which bakes the org's relay into the client.
+vi.mock("@t3tools/contracts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  TEAM_RELAY_BUILT_IN: true,
+}));
 vi.mock("../../state/teamRelay", () => ({
   teamRelayEnvironment: {
     status: () => "status",
@@ -156,6 +161,27 @@ describe("MessagingSettingsPanel", () => {
     expect(state.refreshStatus).toHaveBeenCalledTimes(1);
     await screen.rerender(<MessagingSettingsPanel />);
     expect(state.refreshStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("still asks for the relay URL in a built-in build when the server has none", async () => {
+    const notConfigured: TeamRelayStatus = {
+      ...connectedAs("member"),
+      url: null,
+      pubkey: null,
+      state: "not-configured",
+      identity: null,
+      permissions: null,
+      googleNonces: null,
+    };
+    setup(notConfigured, { url: "" });
+    {
+      await using _ = await render(<MessagingSettingsPanel />);
+      await expect.element(page.getByRole("textbox", { name: "Relay URL" })).toBeVisible();
+    }
+    setup(connectedAs("member"), { url: "wss://r.test/" });
+    await using _ = await render(<MessagingSettingsPanel />);
+    await expect.element(page.getByText("Connected")).toBeVisible();
+    expect(page.getByRole("textbox", { name: "Relay URL" }).elements()).toHaveLength(0);
   });
 
   it("shows an unbound key with nothing for a non-admin to manage", async () => {

@@ -85,10 +85,14 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
   };
 
   const current = status.data;
+  // A release build hides the address fields because its server starts with the org's relay.
+  // A server without it (a dev server run from source, or an older or separate install) still
+  // needs them, or "Not connected" would have no way out.
+  const showAddressFields = !TEAM_RELAY_BUILT_IN || settings.teamRelayUrl.trim() === "";
   return (
     <>
       <SettingsSection id={searchableSetting("messaging").id} title={gt`Messaging`}>
-        {TEAM_RELAY_BUILT_IN ? null : (
+        {showAddressFields ? (
           <>
             <SettingsRow
               serverScoped
@@ -125,7 +129,7 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
             <GoogleClientIdRow />
             <TruSphereUrlRow />
           </>
-        )}
+        ) : null}
         {current === null && status.isPending ? (
           <div className="grid gap-3 px-4 py-3">
             <Skeleton className="h-4 w-40" />
