@@ -60,6 +60,14 @@ describe("extractAgentNotificationDeepLink", () => {
     ).toBe("/threads/env/thread");
   });
 
+  it("opens the conversation a Messaging push points at", () => {
+    expect(
+      extractAgentNotificationDeepLink(
+        responseWithData({ environmentId: "env", conversationKey: "g:general" }),
+      ),
+    ).toBe("/messaging/env/g%3Ageneral");
+  });
+
   it("falls back to the thread route from environment and thread ids", () => {
     expect(
       extractAgentNotificationDeepLink(

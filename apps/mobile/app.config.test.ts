@@ -43,3 +43,13 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it.each([
+  ["development", ["t3code-dev", "trucode-dev"]],
+  ["preview", ["t3code-preview", "trucode-preview"]],
+  ["production", ["t3code", "trucode"]],
+])("registers the TruCode scheme beside upstream's for APP_VARIANT=%j", async (value, schemes) => {
+  const config = await loadConfig(value);
+  expect(config.scheme).toEqual(schemes);
+  expect(config.extra?.truCode?.scheme).toBe(schemes[1]);
+});

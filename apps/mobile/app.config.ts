@@ -1,5 +1,7 @@
 import type { ExpoConfig } from "expo/config";
 
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
@@ -112,6 +114,13 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
+// TruCode's own scheme per variant, for TruSphere's code-only sign-in return
+// (`<scheme>://auth/trusphere-return?code=&state=`). Upstream's stays first: native code reads it.
+const TRUCODE_SCHEME = {
+  development: INSTALL_IDENTITY.devUrlScheme,
+  preview: `${INSTALL_IDENTITY.urlScheme}-preview`,
+  production: INSTALL_IDENTITY.urlScheme,
+}[APP_VARIANT];
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";
 const iosBundleIdentifier = isIosPersonalTeamBuild
@@ -237,7 +246,7 @@ const config: ExpoConfig = {
   name: variant.appName,
   slug: "t3-code",
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
+  scheme: [variant.scheme, TRUCODE_SCHEME],
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.5.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
@@ -479,6 +488,11 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: APP_VARIANT,
+    truCode: {
+      scheme: TRUCODE_SCHEME,
+      // Release builds bake in the org's TruSphere; dev builds leave it unset.
+      trusphereUrl: repoEnv.TRUCODE_TEAM_RELAY_TRUSPHERE_URL ?? null,
+    },
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,

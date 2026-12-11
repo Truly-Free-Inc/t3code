@@ -1,3 +1,4 @@
+import { messagingPushPath } from "@t3tools/client-runtime/state/team-relay-messaging";
 function dataFromNotificationResponse(response: unknown): Record<string, unknown> | null {
   if (typeof response !== "object" || response === null) {
     return null;
@@ -96,7 +97,8 @@ export function extractAgentNotificationDeepLink(response: unknown): string | nu
   if (typeof environmentId === "string" && typeof threadId === "string") {
     return encodeThreadDeepLink({ environmentId, threadId });
   }
-  return null;
+  // A Messaging push from the TruSphere relay: opaque keys only, never message text.
+  return messagingPushPath(data);
 }
 
 export function routeAgentNotificationResponseOnce(input: {
