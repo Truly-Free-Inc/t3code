@@ -20,6 +20,14 @@ Upstream's copy says "T3 Code". Don't edit it: every edited string conflicts wit
 - The desktop's own menus and dialogs go through `m` in `apps/desktop/src/i18n/messages.ts`, which renames what it returns. Plain strings in the desktop main process that skip `m`, mostly error text, still say T3 Code.
 - Server messages, the CLI and the mobile app are not renamed.
 
+## App icon
+
+The production icons in `assets/prod/` (and the web copies in `apps/web/public/`) are the Truly Free mark on a blue tile, rendered from `apps/web/public/truly-free-mark.svg` and committed as files. The file names still say `t3-black` so the build scripts need no change. Don't run `vp run icons:export`: it rebuilds those files from upstream's Icon Composer project (`assets/prod/app-icon.icon`) and brings the T3 icon back. If the daily sync changes an icon file, keep ours.
+
+## Bots by default
+
+TruCode turns bots on (`botsEnabled` defaults to true) and gives new bots every trigger and capability, routines included. On boot, once a Claude instance exists, `apps/server/src/bots/ForkDefaultBots.ts` creates a Chief of Staff bot with a `create-bot` skill. It is created once: a row in `fork_seeded_default` keeps it deleted if the user deletes it.
+
 ## Database migrations
 
 Upstream numbers its migrations one after another, and the migrator skips every id up to the highest one it has recorded. A fork migration that takes an upstream number silently drops upstream's migration with that number.

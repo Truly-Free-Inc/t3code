@@ -41,7 +41,7 @@ describe("bots contract", () => {
     expect(bot.rulesRev).toBe(1);
   });
 
-  it("keeps bots off until the Labs flag is on", () => {
-    expect(DEFAULT_SERVER_SETTINGS.botsEnabled).toBe(false);
+  it("turns bots on by default", () => {
+    expect(DEFAULT_SERVER_SETTINGS.botsEnabled).toBe(true);
   });
 });

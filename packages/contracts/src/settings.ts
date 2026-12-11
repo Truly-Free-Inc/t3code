@@ -1587,7 +1587,7 @@ export const ServerSettings = Schema.Struct({
   /** Beta: the org's Team Relay. Off refuses every Team Relay call; the stored key is kept. */
   teamRelayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
-  botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The Team Relay's wss:// URL; empty when not set. */
   teamRelayUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The Google OAuth web client id the relay accepts; empty hides Google sign-in. */

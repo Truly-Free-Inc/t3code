@@ -40,9 +40,8 @@ export const DEFAULT_BOT_ALLOW_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_bot_list",
   "mcp__t3-code__t3_bot_create",
   "mcp__t3-code__t3_bot_message",
+  "mcp__t3-code__bot_routines",
 ];
-
-const BOT_ROUTINES_MCP_TOOL = "mcp__t3-code__bot_routines";
 
 const previewInstructions = (instructions: string): string => {
   const normalized = instructions.trim().replaceAll(/\s+/gu, " ");
@@ -166,12 +165,10 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
       const wake = {
         mentions: params.wake?.mentions ?? true,
         directMessages: params.wake?.directMessages ?? true,
-        routines: params.wake?.routines ?? false,
+        routines: params.wake?.routines ?? true,
       };
       const allow =
-        params.allowTools !== undefined
-          ? [...params.allowTools]
-          : [...DEFAULT_BOT_ALLOW_TOOLS, ...(wake.routines ? [BOT_ROUTINES_MCP_TOOL] : [])];
+        params.allowTools !== undefined ? [...params.allowTools] : [...DEFAULT_BOT_ALLOW_TOOLS];
 
       const { bot } = yield* bots
         .upsert({

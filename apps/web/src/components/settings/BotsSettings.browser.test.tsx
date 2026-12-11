@@ -201,6 +201,7 @@ const DEFAULT_ALLOW_GLOBS = [
   "mcp__t3-code__t3_bot_list",
   "mcp__t3-code__t3_bot_create",
   "mcp__t3-code__t3_bot_message",
+  "mcp__t3-code__bot_routines",
 ];
 
 describe("BotsSection", () => {
@@ -239,7 +240,7 @@ describe("BotsSection", () => {
       .toHaveAttribute("aria-checked", "true");
     await expect
       .element(page.getByRole("switch", { name: "Manage own routines" }))
-      .toHaveAttribute("aria-checked", "false");
+      .toHaveAttribute("aria-checked", "true");
     await userEvent.fill(
       page.getByRole("textbox", { name: "Allowed tools" }),
       "Read\nmcp__trusphere__*",
@@ -260,7 +261,7 @@ describe("BotsSection", () => {
           allow: ["Read", "mcp__trusphere__*"],
           deny: ["Bash"],
         },
-        wake: { mentions: true, directMessages: true, routines: false },
+        wake: { mentions: true, directMessages: true, routines: true },
         enabled: true,
       },
     });
@@ -288,7 +289,7 @@ describe("BotsSection", () => {
           allow: DEFAULT_ALLOW_GLOBS,
           deny: [],
         },
-        wake: { mentions: true, directMessages: true, routines: false },
+        wake: { mentions: true, directMessages: true, routines: true },
         enabled: true,
       },
     });
@@ -328,6 +329,8 @@ describe("BotsSection", () => {
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue("mcp__custom__search");
+    // Routines start on; turning them back on restores the routines tool.
+    await userEvent.click(page.getByRole("switch", { name: "Wake on routines" }));
     await userEvent.click(page.getByRole("switch", { name: "Wake on routines" }));
     await expect
       .element(page.getByRole("switch", { name: "Manage own routines" }))

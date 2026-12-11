@@ -698,6 +698,10 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
 const layerBotThreads = BotThreads.layerWithProjections;
 const layerBotSkills = BotSkills.layer.pipe(Layer.provide(layerBotThreads));
+// Read where present: bots without a project get their own brain folder.
+const layerBotsRuntime = BotRuntime.layerBots.pipe(
+  Layer.provide(BotWorkspace.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
+);
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerBotThreads),
@@ -793,10 +797,8 @@ const layerServerRestart = Layer.effect(
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerBotThreads,
   layerBotSkills,
-  // Read where present: bots without a project get their own brain folder.
-  BotRuntime.layerBots.pipe(
-    Layer.provide(BotWorkspace.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
-  ),
+  layerBotsRuntime,
+  BotRuntime.layerDefaultBots.pipe(Layer.provide(Layer.merge(layerBotsRuntime, layerBotSkills))),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
