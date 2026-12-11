@@ -2762,8 +2762,6 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
     repo,
     releaseType: updateChannel === "nightly" ? "prerelease" : "release",
     ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
-    // Otherwise named after the staged package, which upstream's build shares; the updater empties a cache that isn't its own.
-    updaterCacheDirName: `${INSTALL_IDENTITY.serviceName}-updater`,
   };
 });
 
@@ -4104,7 +4102,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "t3code",
+    // electron-builder names the updater cache and Windows app data after this, so it must not be upstream's.
+    name: INSTALL_IDENTITY.serviceName,
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
