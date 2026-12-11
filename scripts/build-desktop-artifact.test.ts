@@ -49,6 +49,7 @@ import {
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 // Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
@@ -352,6 +353,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           owner: "pingdotgg",
           repo: "t3code",
           releaseType: "release",
+          updaterCacheDirName: `${INSTALL_IDENTITY.serviceName}-updater`,
         },
       ]);
     }).pipe(

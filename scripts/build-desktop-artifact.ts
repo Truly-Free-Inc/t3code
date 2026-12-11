@@ -2762,6 +2762,8 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
     repo,
     releaseType: updateChannel === "nightly" ? "prerelease" : "release",
     ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
+    // Otherwise named after the staged package, which upstream's build shares; the updater empties a cache that isn't its own.
+    updaterCacheDirName: `${INSTALL_IDENTITY.serviceName}-updater`,
   };
 });
 
