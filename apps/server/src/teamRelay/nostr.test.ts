@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { hexToBytes } from "@noble/hashes/utils";
 import * as Schema from "effect/Schema";
+import { wakeFreshness, WAKE_MAX_AGE_SECONDS, WAKE_MAX_FUTURE_SECONDS } from "./wakeProof.ts";
 
 import {
   authorizeThreadAction,
@@ -291,5 +292,17 @@ describe("botPost", () => {
     const { content } = botPost("x".repeat(BOT_POST_TEXT_LIMIT * 2), "Ada");
     expect(content.length).toBeLessThanOrEqual(BOT_POST_TEXT_LIMIT);
     expect(content.endsWith("…\n\n(posted by AI bot · on behalf of Ada)")).toBe(true);
+  });
+});
+
+describe("wakeFreshness", () => {
+  it("wakes on messages from the last ten minutes, allowing two minutes of clock skew", () => {
+    const now = 1_765_000_000;
+    const at = (created_at: number) => wakeFreshness({ created_at }, now);
+    expect(at(now)).toBe("fresh");
+    expect(at(now - WAKE_MAX_AGE_SECONDS)).toBe("fresh");
+    expect(at(now - WAKE_MAX_AGE_SECONDS - 1)).toBe("stale");
+    expect(at(now + WAKE_MAX_FUTURE_SECONDS)).toBe("fresh");
+    expect(at(now + WAKE_MAX_FUTURE_SECONDS + 1)).toBe("future");
   });
 });

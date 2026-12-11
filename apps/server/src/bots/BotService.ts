@@ -125,6 +125,8 @@ export interface BotWakeInput {
   readonly text: string;
   /** The channel's id for this message; a repeat wake with it is a no-op. */
   readonly wakeId?: string;
+  /** The asker's signed message, for channels that sign (Team Relay); the gateway checks it. */
+  readonly wakeProof?: string;
   /** A built-in behaviour woke the bot: no person wrote in, so it is not a contact. */
   readonly origin?: "behaviour";
 }
@@ -784,9 +786,10 @@ const make = Effect.gen(function* () {
             AND conversation_key = ${input.conversationKey}
         `;
           yield* sql`
-          INSERT OR IGNORE INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+          INSERT OR IGNORE INTO bot_turn
+            (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
           VALUES (${messageId}, ${bot.id}, ${rows[0]!.thread_id}, ${encodeAsker(input.asker)},
-            ${now})
+            ${input.wakeProof ?? null}, ${now})
         `;
           return ThreadId.make(rows[0]!.thread_id);
         }),

@@ -24,7 +24,6 @@ import {
   teamRelayConversationKey,
   type Bot,
   type BotAsker,
-  type BotChannelId,
   type BotId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -50,8 +49,12 @@ import { openRelayConnection, type RelayConnection } from "./relayConnection.ts"
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
-
-const TEAM_RELAY_BOT_CHANNEL: BotChannelId = "team-relay";
+import {
+  encodeWakeProof,
+  isBroadcast,
+  TEAM_RELAY_BOT_CHANNEL,
+  wakeFreshness,
+} from "./wakeProof.ts";
 
 /** What the adapter needs from BotService, handed over at start so the layers don't cycle. */
 export type BotWaker = Pick<BotService["Service"], "wake" | "answerApproval" | "list">;
@@ -309,7 +312,7 @@ const make = Effect.gen(function* () {
     } else if (bot.kind === "personal") {
       return;
     } else if (tagValues(event, "p").includes(session.pubkey)) {
-      if (!bot.wake.mentions) return;
+      if (!bot.wake.mentions || isBroadcast(event)) return;
       rootId = root ?? event.id;
     } else if (root !== undefined) {
       const known = yield* sql<{ readonly thread_id: string }>`
@@ -324,6 +327,17 @@ const make = Effect.gen(function* () {
     // Bots, hosts and keys nobody holds resolve to no one: a bot never wakes another bot.
     const person = yield* resolveKey(event.pubkey);
     if (person === undefined) return;
+    const freshness = wakeFreshness(event, yield* nowSeconds);
+    if (freshness !== "fresh") {
+      return yield* audit({
+        botId: bot.id,
+        kind: "wake",
+        subject: `group:${groupId}`,
+        outcome: `refused-${freshness}-wake`,
+        askerId: person.personId,
+        ref: event.id,
+      });
+    }
     if (bot.kind === "personal" && person.personId !== (yield* owner)) {
       return yield* audit({
         botId: bot.id,
@@ -352,6 +366,7 @@ const make = Effect.gen(function* () {
       asker,
       text: event.content,
       wakeId: event.id,
+      wakeProof: encodeWakeProof(event),
     });
     const at = yield* nowIso;
     yield* sql`

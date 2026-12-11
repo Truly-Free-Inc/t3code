@@ -145,6 +145,11 @@ export class BotThreads extends Context.Service<
       threadId: ThreadId,
       messageId: MessageId,
     ) => Effect.Effect<BotAsker, BotThreadsReadError>;
+    /** The asker's signed message that woke this turn, when its channel signs. */
+    readonly wakeProofForMessage: (
+      threadId: ThreadId,
+      messageId: MessageId,
+    ) => Effect.Effect<string | undefined, BotThreadsReadError>;
     /**
      * Records who a turn nobody typed acts for: the asker of the message it continues, or the
      * thread's latest asker when that is unknown. Its token and its approvals both read this.
@@ -280,6 +285,16 @@ const make = Effect.gen(function* () {
       effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
   );
 
+  const wakeProofForMessage: BotThreads["Service"]["wakeProofForMessage"] = (threadId, messageId) =>
+    sql<{ readonly wake_proof: string | null }>`
+      SELECT wake_proof FROM bot_turn WHERE message_id = ${messageId} AND thread_id = ${threadId}
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows[0]?.wake_proof ?? undefined),
+      Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause })),
+      Effect.withSpan("BotThreads.wakeProofForMessage"),
+    );
+
   const askerForRequest: BotThreads["Service"]["askerForRequest"] = Effect.fn(
     "BotThreads.askerForRequest",
   )(
@@ -309,6 +324,16 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause })),
     );
 
+  const latestWakeProof = (threadId: ThreadId) =>
+    sql<{ readonly wake_proof: string | null }>`
+      SELECT wake_proof FROM bot_turn WHERE thread_id = ${threadId}
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows[0]?.wake_proof ?? undefined),
+      Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause })),
+    );
+
   const recordContinuation: BotThreads["Service"]["recordContinuation"] = Effect.fn(
     "BotThreads.recordContinuation",
   )(function* ({ threadId, messageId, continuesMessageId }) {
@@ -318,11 +343,18 @@ const make = Effect.gen(function* () {
       continuesMessageId === undefined
         ? yield* latestAsker(threadId)
         : yield* askerForMessage(threadId, continuesMessageId);
+    // The continued turn's proof goes with its asker, so the gateway still sees who asked.
+    const proof =
+      continuesMessageId === undefined
+        ? yield* latestWakeProof(threadId)
+        : yield* wakeProofForMessage(threadId, continuesMessageId);
     const now = DateTime.formatIso(yield* DateTime.now);
     // A retried start keeps the asker it was first given.
     yield* sql`
-      INSERT OR IGNORE INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
-      VALUES (${messageId}, ${policy.botId}, ${threadId}, ${encodeAsker(asker)}, ${now})
+      INSERT OR IGNORE INTO bot_turn
+        (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
+      VALUES (${messageId}, ${policy.botId}, ${threadId}, ${encodeAsker(asker)}, ${proof ?? null},
+        ${now})
     `.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause })));
   });
 
@@ -368,6 +400,7 @@ const make = Effect.gen(function* () {
     forThread,
     askerForRequest,
     askerForMessage,
+    wakeProofForMessage,
     recordContinuation,
     grantAnswer,
     grantT3Answer,

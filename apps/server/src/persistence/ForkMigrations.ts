@@ -13,6 +13,7 @@ import Fork008 from "./Migrations/fork/008_RoutineTriggers.ts";
 import Fork009 from "./Migrations/fork/009_RoutineMailboxCursor.ts";
 import Fork010 from "./Migrations/fork/010_BotAvatar.ts";
 import Fork011 from "./Migrations/fork/011_SeededDefaults.ts";
+import Fork012 from "./Migrations/fork/012_BotWakeProofSecretRequests.ts";
 
 // Fork-only schema keeps its own ledger: upstream numbers its migrations sequentially and the
 // migrator skips every id up to the highest recorded, so sharing ids would drop upstream schema.
@@ -30,6 +31,7 @@ const forkMigrationEntries = [
   [9, "RoutineMailboxCursor", Fork009],
   [10, "BotAvatar", Fork010],
   [11, "SeededDefaults", Fork011],
+  [12, "BotWakeProofSecretRequests", Fork012],
 ] as const;
 
 const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));
