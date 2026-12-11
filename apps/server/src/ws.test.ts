@@ -185,6 +185,7 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Bots from "./bots/BotService.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
+import * as BotSafety from "./bots/BotSafety.ts";
 import { noRoutineHooks } from "./scheduledTasks/RoutineHooks.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -1688,6 +1689,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(Bots.BotService)({}),
   Layer.mock(BotRoutines.BotRoutines)({ hooks: noRoutineHooks }),
+  Layer.mock(BotSafety.BotSafety)({}),
   Layer.mock(BotSkills.BotSkills)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),

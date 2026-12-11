@@ -79,6 +79,8 @@ describe("botToolAllowed", () => {
     assert.isFalse(botToolAllowed(everything, "Task"));
     assert.isFalse(botToolAllowed(everything, "mcp__t3-code__t3_thread_launch"));
     assert.isFalse(botToolAllowed(everything, "mcp__t3-code__schedule_task"));
+    assert.isFalse(botToolAllowed(everything, "mcp__t3-code__t3_bot_kill_switch"));
+    assert.isFalse(botToolAllowed(everything, "mcp__t3-code__t3_bot_audit"));
     assert.isTrue(botToolAllowed(everything, "Write"));
   });
 

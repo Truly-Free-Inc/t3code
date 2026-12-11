@@ -166,6 +166,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Bots from "./bots/BotService.ts";
 import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
+import * as BotSafety from "./bots/BotSafety.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2079,6 +2080,7 @@ export const layerWsRpc = (
       const bots = yield* Bots.BotService;
       const routineImport = yield* RoutineImportService.RoutineImportService;
       const botRoutines = yield* BotRoutines.BotRoutines;
+      const botSafety = yield* BotSafety.BotSafety;
       const botSkills = yield* BotSkills.BotSkills;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3233,6 +3235,8 @@ export const layerWsRpc = (
         [WS_METHODS.botsList]: () => bots.list(),
         [WS_METHODS.botsUpsert]: (input) => bots.upsert(input),
         [WS_METHODS.botsSetEnabled]: (input) => bots.setEnabled(input),
+        [WS_METHODS.botsAuditList]: (input) => botSafety.auditList(input),
+        [WS_METHODS.botsKillSwitch]: (input) => botSafety.killSwitch(input),
         [WS_METHODS.botsDelete]: (input) => bots.delete(input),
         [WS_METHODS.botsMessage]: (input) => bots.message(input),
         [WS_METHODS.botsBrainFiles]: (input) => bots.brainFiles(input),
@@ -4800,6 +4804,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const routineImport = yield* RoutineImportService.RoutineImportService;
+    const botSafety = yield* BotSafety.BotSafety;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4913,6 +4918,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),
+                  Layer.succeed(BotSafety.BotSafety, botSafety),
                 ),
               ),
               Layer.provide(OtlpEndpointCheck.layer),

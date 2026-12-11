@@ -87,6 +87,14 @@ export class SlackBots extends Context.Service<
       config: SlackBotConfig,
     ) => Effect.Effect<void, SlackConfigError>;
     readonly unconfigure: (botId: BotId) => Effect.Effect<void, SlackConfigError>;
+    /**
+     * The kill switch's Slack step: revokes the bot's token at Slack, then forgets the app so
+     * nothing reconnects it. A drill checks the token still works and leaves it in place.
+     */
+    readonly revoke: (
+      botId: BotId,
+      options: { readonly drill: boolean },
+    ) => Effect.Effect<"revoked" | "checked" | "not-connected", SlackConfigError>;
     /** Connects every configured team bot and keeps them in line with BotService. */
     readonly start: (input: StartInput) => Effect.Effect<void>;
   }
@@ -545,6 +553,36 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const revoke = Effect.fn("SlackBots.revoke")(
+    function* (botId: BotId, options: { readonly drill: boolean }) {
+      const config = yield* readConfig(botId);
+      if (config === undefined) return "not-connected" as const;
+      // Built from the stored app, not the session: turning the bot off has already closed that.
+      const client = api.client({ botToken: config.botToken, appToken: config.appToken });
+      if (options.drill) {
+        yield* client.authTest;
+        return "checked" as const;
+      }
+      yield* client.revoke.pipe(
+        // A token Slack already refuses is as revoked as this makes it.
+        Effect.catchIf(
+          (error) => error.code === "invalid_auth" || error.code === "token_revoked",
+          () => Effect.void,
+        ),
+      );
+      yield* disconnect(botId);
+      yield* secrets.remove(slackSecretName(botId));
+      return "revoked" as const;
+    },
+    (effect, botId) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new SlackConfigError({ botId, detail: "Slack did not revoke the bot's token.", cause }),
+        ),
+      ),
+  );
+
   const start = Effect.fn("SlackBots.start")(function* (input: StartInput) {
     waker = input.bots;
     router = input.router;
@@ -561,6 +599,7 @@ const make = Effect.gen(function* () {
     channel: { id: SLACK_BOT_CHANNEL, reply, askApproval, linkToThread, botChanged },
     configure,
     unconfigure,
+    revoke,
     start,
   });
 });

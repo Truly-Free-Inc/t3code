@@ -1,6 +1,8 @@
 import {
+  BotAuditListResult,
   BotAvatarId,
   BotId,
+  BotKillSwitchResult,
   BotKind,
   BrowserProfileId,
   ModelSelection,
@@ -12,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -21,6 +24,8 @@ export const BOT_LIST_TOOL = "t3_bot_list";
 export const BOT_CREATE_TOOL = "t3_bot_create";
 export const BOT_MESSAGE_TOOL = "t3_bot_message";
 export const BOT_MESSAGE_OWNER_TOOL = "t3_bot_message_owner";
+export const BOT_AUDIT_TOOL = "t3_bot_audit";
+export const BOT_KILL_SWITCH_TOOL = "t3_bot_kill_switch";
 
 const BotFleetRuntimeMode = Schema.Literals(["auto", "approval-required", "full-access"]);
 
@@ -162,9 +167,51 @@ const BotMessageOwnerTool = Tool.make(BOT_MESSAGE_OWNER_TOOL, {
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
 
+const BotAuditTool = Tool.make(BOT_AUDIT_TOOL, {
+  description:
+    "A bot's audit log, newest first: wakes, tool calls and refusals, approvals, replies, changes and kill switches. No message text. Page with `before` (an entry id).",
+  parameters: Schema.Struct({
+    botId: BotId,
+    before: Schema.optionalKey(Schema.Int),
+    limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+  }),
+  success: BotAuditListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [BotSafety.BotSafety],
+})
+  .annotate(Tool.Title, "Read bot audit log")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
+
+const BotKillSwitchTool = Tool.make(BOT_KILL_SWITCH_TOOL, {
+  description:
+    "When the user asks to stop or kill a bot: turns it off (stopping running turns), pauses its routines, revokes its Slack token and audits it. `drill: true` leaves the Slack token in place. It stays off until the user turns it on; Slack needs a reinstall.",
+  parameters: Schema.Struct({
+    botId: BotId,
+    reason: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+    drill: Schema.optionalKey(Schema.Boolean),
+  }),
+  success: BotKillSwitchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BotSafety.BotSafety,
+  ],
+})
+  .annotate(Tool.Title, "Kill switch for a bot")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
+
 export const BotFleetToolkit = Toolkit.make(
   BotListTool,
   BotCreateTool,
   BotMessageTool,
   BotMessageOwnerTool,
+  BotAuditTool,
+  BotKillSwitchTool,
 );
