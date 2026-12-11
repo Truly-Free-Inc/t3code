@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as NodePath from "node:path";
 
 import { assert, expect, it } from "@effect/vitest";
@@ -496,13 +497,13 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         50_123,
       );
       expect(selected).toEqual([
-        [3773, undefined],
-        [3773, "100.64.0.7"],
+        [INSTALL_IDENTITY.defaultPort, undefined],
+        [INSTALL_IDENTITY.defaultPort, "100.64.0.7"],
       ]);
       expect(yield* resolvePort({ port: Option.some(8788) })).toBe(8788);
       expect(
         yield* resolvePort({ mode: Option.some("desktop" as const), port: Option.none() }),
-      ).toBe(3773);
+      ).toBe(INSTALL_IDENTITY.defaultPort);
       expect(selected).toHaveLength(2);
     }),
   );
