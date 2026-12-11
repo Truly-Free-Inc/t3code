@@ -324,8 +324,12 @@ describe("TeamRelay", () => {
         target: "dm",
         keepDays: null,
       });
-      yield* relay.admin({ _tag: "createHold", hold: { caseId: "C-1", custodians: ["p1"] } });
-      yield* relay.admin({ _tag: "releaseHold", holdId: "h1" });
+      yield* relay.admin({ _tag: "startComplianceSession", idToken: "step-up" }, "client-a");
+      yield* relay.admin(
+        { _tag: "createHold", hold: { caseId: "C-1", custodians: ["p1"] } },
+        "client-a",
+      );
+      yield* relay.admin({ _tag: "releaseHold", holdId: "h1" }, "client-a");
       yield* relay.admin({ _tag: "approveBot", pubkey: "b".repeat(64) });
       yield* relay.admin({ _tag: "disableBot", pubkey: "b".repeat(64) });
       yield* relay.admin({ _tag: "enableBot", pubkey: "b".repeat(64) });
@@ -359,6 +363,7 @@ describe("TeamRelay", () => {
         ["teamrelay.grantcompliance", ["p1"]],
         ["teamrelay.revokecompliance", ["p1"]],
         ["teamrelay.setretention", ["channel_kind", "dm", null]],
+        ["teamrelay.compliance.startsession", ["step-up"]],
         ["teamrelay.compliance.createhold", [{ caseId: "C-1", custodians: ["p1"] }]],
         ["teamrelay.compliance.releasehold", ["h1"]],
         ["teamrelay.approvebot", ["b".repeat(64)]],
@@ -559,7 +564,7 @@ describe("TeamRelay", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("shows the compliance session the relay reports, and only to an officer", () => {
+  it.effect("a compliance session belongs to the client that stepped up", () => {
     const seen: Seen[] = [];
     let session: { expiresAt: string } | null = null;
     let complianceOfficer = true;
@@ -577,6 +582,8 @@ describe("TeamRelay", () => {
           case "teamrelay.compliance.endsession":
             session = null;
             return { status: 200, body: { result: { ended: 1 } } };
+          case "teamrelay.compliance.listholds":
+            return { status: 200, body: { result: [] } };
           default:
             return { status: 400, body: { error: "?" } };
         }
@@ -585,16 +592,40 @@ describe("TeamRelay", () => {
     return Effect.gen(function* () {
       const relay = yield* TeamRelay.TeamRelay;
       expect((yield* relay.status).complianceSession).toBeNull();
-      yield* relay.admin({ _tag: "startComplianceSession", idToken: "step-up" });
+      expect(yield* Effect.flip(relay.holds("client-a"))).toMatchObject({
+        reason: "refused",
+        detail: "Step up to open a compliance session on this device.",
+      });
+      yield* relay.admin({ _tag: "startComplianceSession", idToken: "step-up" }, "client-a");
+      const { pubkey } = yield* relay.status;
       expect((yield* relay.status).complianceSession).toEqual({
         expiresAt: "2026-12-05T01:00:00.000Z",
+        sessionId: "s1",
+        officerPersonId: "p-bob",
+        pubkey,
+        clientSessionId: "client-a",
       });
-      // Another server's session, or one this server lost on restart, still shows.
-      session = { expiresAt: "2026-12-05T02:00:00.000Z" };
-      expect((yield* relay.status).complianceSession).toEqual(session);
-      yield* relay.admin({ _tag: "endComplianceSession" });
+      expect(yield* relay.holds("client-a")).toEqual([]);
+      // Another client of this server shares the key, but not the session.
+      expect(yield* Effect.flip(relay.holds("client-b"))).toMatchObject({
+        reason: "refused",
+        detail:
+          "This compliance session is open on another device. End it, then step up on this one.",
+      });
+      expect(
+        yield* Effect.flip(relay.compliance({ _tag: "holdHistory", holdId: "h1" }, "client-b")),
+      ).toMatchObject({ reason: "refused" });
+      expect(
+        yield* Effect.flip(relay.admin({ _tag: "releaseHold", holdId: "h1" }, "client-b")),
+      ).toMatchObject({ reason: "refused" });
+      // Any client can end it, which is how one left open elsewhere is closed.
+      yield* relay.admin({ _tag: "endComplianceSession" }, "client-b");
       expect((yield* relay.status).complianceSession).toBeNull();
+      expect(yield* Effect.flip(relay.holds("client-a"))).toMatchObject({ reason: "refused" });
+      // A session this server didn't open, or lost on restart, shows as closed.
       session = { expiresAt: "2026-12-05T03:00:00.000Z" };
+      expect((yield* relay.status).complianceSession).toBeNull();
+      yield* relay.admin({ _tag: "startComplianceSession", idToken: "again" }, "client-b");
       complianceOfficer = false;
       expect((yield* relay.status).complianceSession).toBeNull();
       expect(
@@ -603,7 +634,9 @@ describe("TeamRelay", () => {
           .map((s) => [s.method, s.params]),
       ).toEqual([
         ["teamrelay.compliance.startsession", ["step-up"]],
+        ["teamrelay.compliance.listholds", []],
         ["teamrelay.compliance.endsession", []],
+        ["teamrelay.compliance.startsession", ["again"]],
       ]);
     }).pipe(Effect.provide(layer));
   });
@@ -629,19 +662,23 @@ describe("TeamRelay", () => {
       fakeRelay(seen, (method) =>
         method === "teamrelay.compliance.directory"
           ? { status: 200, body: { result: directory } }
-          : { status: 400, body: { error: "?" } },
+          : { status: 200, body: { result: true } },
       ),
     );
     return Effect.gen(function* () {
       const relay = yield* TeamRelay.TeamRelay;
-      const read = yield* relay.complianceDirectory;
+      yield* relay.admin({ _tag: "startComplianceSession", idToken: "step-up" }, "client-a");
+      const read = yield* relay.complianceDirectory("client-a");
       expect(read.people.map((p) => p.displayName)).toEqual(["Ann"]);
       expect(read.channels.map((c) => c.groupId)).toEqual(["general"]);
       expect(seen.map((s) => [s.method, s.params])).toEqual([
+        ["teamrelay.compliance.startsession", ["step-up"]],
         ["teamrelay.compliance.directory", []],
       ]);
       directory = { people: [{ id: "p-ann" }], channels: [] };
-      expect(yield* Effect.flip(relay.complianceDirectory)).toMatchObject({ reason: "failed" });
+      expect(yield* Effect.flip(relay.complianceDirectory("client-a"))).toMatchObject({
+        reason: "failed",
+      });
     }).pipe(Effect.provide(layer));
   });
 
@@ -705,6 +742,8 @@ describe("TeamRelay", () => {
                     },
                   }
                 : { status: 403, body: { error: "exports are off (EDISCOVERY_EXPORT)" } };
+            case "teamrelay.compliance.startsession":
+              return { status: 200, body: { result: { sessionId: "s1" } } };
             default:
               return { status: 400, body: { error: "?" } };
           }
@@ -712,26 +751,33 @@ describe("TeamRelay", () => {
       );
       return Effect.gen(function* () {
         const relay = yield* TeamRelay.TeamRelay;
-        expect((yield* relay.holds).map((h) => h.caseId)).toEqual(["C-1"]);
-        const history = yield* relay.compliance({ _tag: "holdHistory", holdId: "h1" });
+        yield* relay.admin({ _tag: "startComplianceSession", idToken: "step-up" }, "client-a");
+        expect((yield* relay.holds("client-a")).map((h) => h.caseId)).toEqual(["C-1"]);
+        const history = yield* relay.compliance({ _tag: "holdHistory", holdId: "h1" }, "client-a");
         expect(history._tag === "holdHistory" && history.versions.map((v) => v.status)).toEqual([
           "active",
           "released",
         ]);
         const filters = { custodians: ["p1"], kinds: [9], text: "hi" };
-        const search = yield* relay.compliance({ _tag: "search", filters });
+        const search = yield* relay.compliance({ _tag: "search", filters }, "client-a");
         expect(search._tag === "search" && search.events[0]?.event.content).toBe("hi");
-        const bundle = yield* relay.compliance({ _tag: "export", caseId: "C-1", filters });
+        const bundle = yield* relay.compliance(
+          { _tag: "export", caseId: "C-1", filters },
+          "client-a",
+        );
         expect(bundle._tag === "export" && bundle.export.manifestSha256).toBe("f".repeat(64));
         exportsOn = false;
         expect(
-          yield* Effect.flip(relay.compliance({ _tag: "export", caseId: "C-1", filters })),
+          yield* Effect.flip(
+            relay.compliance({ _tag: "export", caseId: "C-1", filters }, "client-a"),
+          ),
         ).toMatchObject({
           reason: "refused",
           status: 403,
           detail: "exports are off (EDISCOVERY_EXPORT)",
         });
         expect(seen.map((s) => [s.method, s.params])).toEqual([
+          ["teamrelay.compliance.startsession", ["step-up"]],
           ["teamrelay.compliance.listholds", []],
           ["teamrelay.compliance.holdhistory", ["h1"]],
           ["teamrelay.compliance.search", [filters]],
@@ -741,6 +787,152 @@ describe("TeamRelay", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+  it.effect("updates a hold only from the version the officer saw, and shows a newer one", () => {
+    const seen: Seen[] = [];
+    const v1 = {
+      id: "h1",
+      version: 1,
+      caseId: "C-1",
+      name: "",
+      custodians: ["p1"],
+      channels: [],
+      query: null,
+      from: null,
+      to: null,
+      status: "active",
+      createdBy: "p-bob",
+      createdAt: "2026-12-04T00:00:00Z",
+    };
+    let versions = [v1];
+    const { layer } = layerFor(
+      { teamRelayUrl: RELAY },
+      fakeRelay(seen, (method) => {
+        switch (method) {
+          case "teamrelay.compliance.holdhistory":
+            return { status: 200, body: { result: versions } };
+          case "teamrelay.compliance.updatehold": {
+            const next = { ...v1, version: versions.length + 1, custodians: ["p1", "p2"] };
+            versions = [...versions, next];
+            return { status: 200, body: { result: next } };
+          }
+          default:
+            return { status: 200, body: { result: true } };
+        }
+      }),
+    );
+    return Effect.gen(function* () {
+      const relay = yield* TeamRelay.TeamRelay;
+      yield* relay.admin({ _tag: "startComplianceSession", idToken: "step-up" }, "client-a");
+      const hold = { caseId: "C-1", custodians: ["p1", "p2"] };
+      const updated = yield* relay.compliance(
+        { _tag: "updateHold", holdId: "h1", expectedVersion: 1, hold },
+        "client-a",
+      );
+      expect(updated._tag === "holdUpdated" && updated.hold.version).toBe(2);
+      // Saved from version 1 again: version 2 is shown, and nothing is written.
+      const stale = yield* relay.compliance(
+        { _tag: "updateHold", holdId: "h1", expectedVersion: 1, hold },
+        "client-a",
+      );
+      expect(stale._tag === "holdConflict" && stale.latestHold.version).toBe(2);
+      expect(
+        seen.filter((s) => s.method === "teamrelay.compliance.updatehold").map((s) => s.params),
+      ).toEqual([["h1", hold]]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("narrows a search by conversation type and versions, and estimates it", () => {
+    const seen: Seen[] = [];
+    const found = (
+      id: string,
+      kind: number,
+      channelKind: string | null,
+      extra: { hiddenAt?: string; tags?: string[][] } = {},
+    ) => ({
+      event: {
+        id,
+        pubkey: "b".repeat(64),
+        created_at: 1,
+        kind,
+        tags: extra.tags ?? [],
+        content: "hello",
+        sig: "s",
+      },
+      receivedAt: "2026-12-04T00:00:00Z",
+      hiddenAt: extra.hiddenAt ?? null,
+      supersededBy: null,
+      channel: channelKind ? { id: `c-${id}`, groupId: `g-${id}`, kind: channelKind } : null,
+    });
+    const events = [
+      found("pub", 9, "public", { tags: [["imeta", "url https://x", "size 2048"]] }),
+      found("dm", 9, "dm"),
+      found("gone", 9, "public", { hiddenAt: "2026-12-04T01:00:00Z" }),
+      found("wrap", 1059, null),
+    ];
+    const { layer } = layerFor(
+      { teamRelayUrl: RELAY },
+      fakeRelay(seen, (method) =>
+        method === "teamrelay.compliance.search"
+          ? { status: 200, body: { result: events } }
+          : { status: 200, body: { result: true } },
+      ),
+    );
+    return Effect.gen(function* () {
+      const relay = yield* TeamRelay.TeamRelay;
+      yield* relay.admin({ _tag: "startComplianceSession", idToken: "step-up" }, "client-a");
+      const filters = { text: "hello" };
+      const ids = (result: { _tag: string; events?: ReadonlyArray<{ event: { id: string } }> }) =>
+        result.events?.map((item) => item.event.id);
+      expect(
+        ids(
+          yield* relay.compliance(
+            {
+              _tag: "searchScope",
+              scope: { filters, conversationTypes: ["public"], includeVersions: false },
+            },
+            "client-a",
+          ),
+        ),
+      ).toEqual(["pub"]);
+      // Leaving `includeVersions` out keeps deleted originals: it never drops evidence.
+      expect(
+        ids(
+          yield* relay.compliance(
+            { _tag: "searchScope", scope: { filters, conversationTypes: ["public"] } },
+            "client-a",
+          ),
+        ),
+      ).toEqual(["pub", "gone"]);
+      const estimate = yield* relay.compliance(
+        { _tag: "estimateScope", scope: { filters } },
+        "client-a",
+      );
+      expect(estimate._tag === "estimateScope" && estimate.estimate).toEqual({
+        summary:
+          "4 messages, 1 file, about 2.0 KB. 1 confidential message is metadata only; the relay can't read them.",
+        messages: 4,
+        files: 1,
+        bytes: 20 + 2048,
+        confidentialMetadataOnly: 1,
+      });
+      expect(
+        yield* Effect.flip(
+          relay.compliance(
+            { _tag: "searchScope", scope: { filters, actorTypes: ["bot"] } },
+            "client-a",
+          ),
+        ),
+      ).toMatchObject({ reason: "refused" });
+      expect(
+        seen.filter((s) => s.method === "teamrelay.compliance.search").map((s) => s.params),
+      ).toEqual([
+        [filters, 500],
+        [filters, 500],
+        [filters, 500],
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
   describe("TruSphere sign-in", () => {
     const TRUSPHERE = "https://trusphere.example.test";
     const RETURN = "http://127.0.0.1:4321/api/team-relay/trusphere-return";

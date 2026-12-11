@@ -2712,7 +2712,7 @@ export const layerWsRpc = (
         [WS_METHODS.teamRelayStatus]: () => teamRelay.status,
         [WS_METHODS.teamRelayPeople]: () => teamRelay.people,
         [WS_METHODS.teamRelayBots]: () => teamRelay.bots,
-        [WS_METHODS.teamRelayAdmin]: (action) => teamRelay.admin(action),
+        [WS_METHODS.teamRelayAdmin]: (action) => teamRelay.admin(action, currentSessionId),
         [WS_METHODS.teamRelayRotateKey]: () => teamRelay.rotateKey,
         [WS_METHODS.teamRelayStartTruSphereSignIn]: (input) =>
           teamRelay.startTruSphereSignIn(input),
@@ -2721,9 +2721,11 @@ export const layerWsRpc = (
         [WS_METHODS.teamRelayCancelTruSphereSignIn]: (input) =>
           teamRelay.cancelTruSphereSignIn(input),
         [WS_METHODS.teamRelayOrg]: () => teamRelay.org,
-        [WS_METHODS.teamRelayHolds]: () => teamRelay.holds,
-        [WS_METHODS.teamRelayCompliance]: (action) => teamRelay.compliance(action),
-        [WS_METHODS.teamRelayComplianceDirectory]: () => teamRelay.complianceDirectory,
+        [WS_METHODS.teamRelayHolds]: () => teamRelay.holds(currentSessionId),
+        [WS_METHODS.teamRelayCompliance]: (action) =>
+          teamRelay.compliance(action, currentSessionId),
+        [WS_METHODS.teamRelayComplianceDirectory]: () =>
+          teamRelay.complianceDirectory(currentSessionId),
         [WS_METHODS.teamRelayChatOverview]: () => teamRelayChat.overview,
         [WS_METHODS.teamRelayChatHistory]: (input) => teamRelayChat.history(input),
         [WS_METHODS.teamRelayChatSubscribe]: (input) => teamRelayChat.subscribe(input),
