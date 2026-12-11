@@ -88,6 +88,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  Code2Icon,
   MessagesSquareIcon,
   WorkflowIcon,
   UsersIcon,
@@ -299,6 +300,7 @@ import {
 import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
 import { useCommsTabs } from "./comms/useCommsTabs";
+import { useNavigateToSection } from "./sidebar/mainAppLocation";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -484,6 +486,7 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const router = useRouter();
   const navigate = useNavigate();
+  const navigateToSection = useNavigateToSection();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -2070,45 +2073,58 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (commsTabs.includes("chat")) {
-    actionItems.push({
-      kind: "action",
-      value: "action:team-relay",
-      searchTerms: [
-        "comms",
-        "team",
-        "relay",
-        "chat",
-        "channels",
-        "messages",
-        "dm",
-        "shared threads",
-      ],
-      title: gt`Open Comms`,
-      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
-      shortcutCommand: "teamRelay.open",
-      run: async () => {
-        await navigate({ to: "/comms/chat" });
-      },
-    });
-  }
+  actionItems.push({
+    kind: "action",
+    value: "action:open-code",
+    searchTerms: ["code", "threads", "projects", "workspace"],
+    title: gt`Open Code`,
+    icon: <Code2Icon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "code.open",
+    run: async () => {
+      await navigateToSection("code");
+    },
+  });
+  // Messaging is always on: without a relay its page says how to connect.
+  actionItems.push({
+    kind: "action",
+    value: "action:team-relay",
+    searchTerms: [
+      "messaging",
+      "comms",
+      "team",
+      "relay",
+      "chat",
+      "channels",
+      "messages",
+      "dm",
+      "shared threads",
+    ],
+    title: gt`Open Messaging`,
+    icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "teamRelay.open",
+    run: async () => {
+      await navigateToSection("messaging");
+    },
+  });
+  actionItems.push({
+    kind: "action",
+    value: "action:open-bots",
+    searchTerms: ["bots", "bot", "routines", "skills", "agents"],
+    title: gt`Open Bots`,
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "bots.open",
+    run: async () => {
+      await navigateToSection("bots");
+    },
+  });
   if (botsEnabledEnvironmentIds.length > 0) {
-    actionItems.push({
-      kind: "action",
-      value: "action:open-bots",
-      searchTerms: ["bots", "bot", "routines", "skills", "agents"],
-      title: gt`Open Bots`,
-      icon: <BotIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({ to: "/bots" });
-      },
-    });
     actionItems.push({
       kind: "action",
       value: "action:new-bot",
       searchTerms: ["new bot", "create bot", "bot"],
       title: gt`New bot`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "bots.new",
       run: async () => {
         await navigate({ to: "/bots/new" });
       },
@@ -2118,11 +2134,11 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:comms-bots",
-      searchTerms: ["comms", "bots", "bot", "directory", "approve", "approvals", "tool access"],
-      title: gt`Open Comms bots`,
+      searchTerms: ["org", "team", "bots", "bot", "directory", "approve", "approvals", "comms"],
+      title: gt`Open org team bots`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/comms/bots" });
+        await navigate({ to: "/bots/org" });
       },
     });
   }
@@ -2130,11 +2146,20 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:comms-people",
-      searchTerms: ["comms", "people", "roles", "invite", "groups", "members", "relay"],
-      title: gt`Open Comms people`,
+      searchTerms: [
+        "messaging",
+        "comms",
+        "people",
+        "roles",
+        "invite",
+        "groups",
+        "members",
+        "relay",
+      ],
+      title: gt`Open Messaging people`,
       icon: <UsersIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/comms/people" });
+        await navigate({ to: "/messaging/people" });
       },
     });
   }
@@ -2143,6 +2168,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:comms-org",
       searchTerms: [
+        "messaging",
         "comms",
         "org",
         "admin",
@@ -2151,10 +2177,10 @@ function OpenCommandPaletteDialog(props: {
         "full access",
         "retention",
       ],
-      title: gt`Open Comms org admin`,
+      title: gt`Open Messaging org admin`,
       icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/comms/org" });
+        await navigate({ to: "/messaging/org" });
       },
     });
   }
@@ -2162,11 +2188,19 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:comms-compliance",
-      searchTerms: ["comms", "compliance", "legal hold", "ediscovery", "search", "export"],
-      title: gt`Open Comms compliance`,
+      searchTerms: [
+        "messaging",
+        "comms",
+        "compliance",
+        "legal hold",
+        "ediscovery",
+        "search",
+        "export",
+      ],
+      title: gt`Open Messaging compliance`,
       icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/comms/compliance" });
+        await navigate({ to: "/messaging/compliance" });
       },
     });
   }

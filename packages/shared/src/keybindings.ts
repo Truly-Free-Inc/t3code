@@ -98,6 +98,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+a", command: "theme.select", when: "!terminalFocus" },
   { key: "mod+alt+shift+a", command: "appearance.cycle", when: "!terminalFocus" },
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
+  // TruCode sections, in the switcher's order. Mod+1..9 and Mod+Shift+B stay with threads.
+  { key: "mod+alt+1", command: "code.open", when: "!terminalFocus" },
+  { key: "mod+alt+2", command: "teamRelay.open", when: "!terminalFocus" },
+  { key: "mod+alt+3", command: "bots.open", when: "!terminalFocus" },
+  { key: "mod+alt+shift+b", command: "bots.new", when: "!terminalFocus" },
   { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },
   { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
   { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },

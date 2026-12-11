@@ -110,7 +110,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   const select = (next: TeamRelayConversation | null) => {
     setJump(null);
     void navigate({
-      to: "/comms/chat",
+      to: "/messaging/chat",
       search: next ? { c: teamRelayConversationKey(next) } : {},
     });
   };
@@ -120,7 +120,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
       _tag: "fetchAround",
       around: { conversation: target, eventId: messageId, before: 25, after: 25 },
     });
-    void navigate({ to: "/comms/chat", search: { c: teamRelayConversationKey(target) } });
+    void navigate({ to: "/messaging/chat", search: { c: teamRelayConversationKey(target) } });
     setJump({ key: Date.now(), messageId, page: around?.around ?? null });
   };
 

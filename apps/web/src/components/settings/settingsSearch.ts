@@ -1704,7 +1704,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "messaging-comms",
-    title: msg("Comms: people, bots and org admin"),
+    title: msg("Messaging: people, bots and org admin"),
     to: "/settings/messaging",
     searchTerms: [
       msg(

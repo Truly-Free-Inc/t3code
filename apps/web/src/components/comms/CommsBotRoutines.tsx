@@ -37,7 +37,7 @@ function HealthBadge({ health }: { readonly health: RoutineHealth }) {
   return <Badge variant={HEALTH_VARIANTS[health]}>{m(HEALTH_LABELS[health])}</Badge>;
 }
 
-/** Comms → Bots → Routines: each bot's routines, today's spend, health, pauses and limits. */
+/** Bots → Org team bots → Routines: each bot's routines, today's spend, health, pauses and limits. */
 export function BotRoutinesSection() {
   const { environment } = useSettingsScope();
   const environmentId =

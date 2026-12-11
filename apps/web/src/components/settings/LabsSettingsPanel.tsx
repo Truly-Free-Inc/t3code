@@ -37,7 +37,7 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 /** Features still settling in. */
-/** Comms serves one relay server; bots on any other server stay managed here. */
+/** Messaging serves one relay server; bots on any other server stay managed here. */
 function useCommsManagesBots() {
   const { environment } = useSettingsScope();
   const commsEnvironmentId = useTeamRelayChatEnvironmentId();
@@ -271,7 +271,7 @@ function BotsRow() {
           <T>
             Named bots that answer messages as threads on this server and ask before any write. They
             run only on Claude models. Open <Link to="/bots">Bots</Link> or manage team approvals in{" "}
-            <Link to="/comms/bots">Comms → Bots</Link>.
+            <Link to="/bots/org">Bots → Org team bots</Link>.
           </T>
         ) : settings.botsEnabled ? (
           <T>

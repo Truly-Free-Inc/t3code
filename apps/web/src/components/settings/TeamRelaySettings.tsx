@@ -31,7 +31,7 @@ import { GoogleSignInButton, googleSignInSupported } from "./TeamRelayGoogleSign
 
 /**
  * Messaging (the org's Team Relay) for the selected environment: the relay URL, this server's key
- * and who it belongs to. People, bots, org admin and compliance are in Comms.
+ * and who it belongs to. People, bots, org admin and compliance are in Messaging.
  */
 export function MessagingSettingsPanel() {
   const gt = useGT();
@@ -465,18 +465,18 @@ function CopyKeyButton({ pubkey }: { readonly pubkey: string }) {
   );
 }
 
-/** People, bots, org admin and compliance live in Comms; Settings keeps the connection. */
+/** People, bots, org admin and compliance live in Messaging; Settings keeps the connection. */
 function CommsLinkSection() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   return (
-    <SettingsSection id={searchableSetting("messaging-comms").id} title={gt`Comms`}>
+    <SettingsSection id={searchableSetting("messaging-comms").id} title={gt`Messaging workspace`}>
       <SettingsRow
         title={gt`People, bots and org admin`}
-        description={gt`Manage people, roles, groups, bots, org settings and compliance in Comms.`}
+        description={gt`Manage people, roles, groups, bots, org settings and compliance in Messaging.`}
         control={
-          <Button size="xs" variant="outline" render={<Link to="/comms/chat" />}>
-            <T>Open Comms</T>
+          <Button size="xs" variant="outline" render={<Link to="/messaging/chat" />}>
+            <T>Open Messaging</T>
           </Button>
         }
       />

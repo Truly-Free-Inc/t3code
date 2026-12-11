@@ -151,8 +151,8 @@ function BotsIndexBody({
                 <T>New bot</T>
               </Button>
               {hasComms ? (
-                <Button size="sm" variant="outline" render={<Link to="/comms/bots" />}>
-                  <T>Comms → Bots</T>
+                <Button size="sm" variant="outline" render={<Link to="/bots/org" />}>
+                  <T>Org team bots</T>
                   <ArrowUpRightIcon className="size-3.5" />
                 </Button>
               ) : null}

@@ -1070,14 +1070,14 @@ function BotToolsSection({
           description={
             relayEnvId !== null
               ? bot.kind === "team"
-                ? gt`Team bots wait for a relay Admin to approve them before teammates can message them in Comms.`
+                ? gt`Team bots wait for a relay Admin to approve them before teammates can message them in Messaging.`
                 : gt`Personal bots stay private to you on this server.`
               : gt`Turn on Team Relay in Settings → Labs to share team bots with your organization.`
           }
           control={
             relayEnvId !== null ? (
-              <Button size="xs" variant="outline" render={<Link to="/comms/bots" />}>
-                <T>Comms → Bots</T>
+              <Button size="xs" variant="outline" render={<Link to="/bots/org" />}>
+                <T>Org team bots</T>
               </Button>
             ) : (
               <Button size="xs" variant="outline" render={<Link to="/settings/labs" />}>

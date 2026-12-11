@@ -45,7 +45,7 @@ const BEHAVIOURS = {
 const readFiles = (files: FileList | null) =>
   Promise.all([...(files ?? [])].map((file) => file.text()));
 
-/** Comms → Bots → Import routines: preview another platform's routines, map bots, import them off. */
+/** Bots → Org team bots → Import routines: preview another platform's routines, map bots, import them off. */
 export function RoutineImportSection() {
   const { environment } = useSettingsScope();
   const environmentId =

@@ -37,7 +37,7 @@ const KIND_LABELS = {
 } as const;
 
 /**
- * Comms → Bots: the org's bots as the relay lists them, this server's own bots, approvals for
+ * Bots → Org team bots: the org's bots as the relay lists them, this server's own bots, approvals for
  * relay Admins, and where tool access is managed.
  */
 export function CommsBots({
@@ -117,7 +117,7 @@ function DirectorySection({
     const groupId = result.value.groupId;
     if (groupId)
       void navigate({
-        to: "/comms/chat",
+        to: "/messaging/chat",
         search: { c: teamRelayConversationKey({ _tag: "group", groupId }) },
       });
   };
