@@ -58,6 +58,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayAdmin]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayRotateKey]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayStartTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompliance]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayChatAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,
