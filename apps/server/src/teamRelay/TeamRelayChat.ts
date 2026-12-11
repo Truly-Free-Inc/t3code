@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -35,20 +36,30 @@ import {
   type TeamRelayThreadShareLevel,
 } from "@t3tools/contracts";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { makeChatMessages } from "./chatMessages.ts";
 import {
+  editMetadataTags,
   giftWrapDm,
   KIND,
+  mentionTags,
   ProfileContent,
   profileIsBot,
   profileName,
+  putUserTags,
+  reactionTags,
+  removeUserTags,
+  searchFilter,
   signEvent,
   tagValue,
   tagValues,
   ThreadActionPayload,
+  threadReplyTags,
   unwrapGiftWrap,
   type NostrEvent,
   type Rumor,
 } from "./nostr.ts";
+import { openReadCursors } from "./readCursors.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
@@ -70,11 +81,15 @@ export class TeamRelayChat extends Context.Service<
 >()("t3/teamRelay/TeamRelayChat") {}
 
 const PAGE = 50;
+const RECENT_LIMIT = 300;
+const UNREAD_LIMIT = 500;
+const FILTERS_PER_REQUEST = 10;
 /** NIP-59 backdates wraps up to two days, so a live wrap filter has to reach that far back. */
 const WRAP_LOOKBACK_SECONDS = 2 * 24 * 60 * 60 + 60;
 const CONFIDENTIAL_LOAD_LIMIT = 500;
 const LIVE_KINDS = [
   KIND.chat,
+  KIND.reaction,
   KIND.messageEdit,
   KIND.deletion,
   KIND.threadActivity,
@@ -98,53 +113,6 @@ const attachmentTag = (a: TeamRelayAttachment) => [
   `size ${a.size}`,
   `name ${a.name}`,
 ];
-
-const attachmentsOf = (event: Pick<NostrEvent, "tags">): Array<TeamRelayAttachment> =>
-  event.tags.flatMap((tag) => {
-    if (tag[0] !== "imeta") return [];
-    const fields = new Map(
-      tag.slice(1).map((part) => {
-        const space = part.indexOf(" ");
-        return [part.slice(0, space), part.slice(space + 1)] as const;
-      }),
-    );
-    const sha256 = fields.get("x");
-    if (!sha256 || !/^[0-9a-f]{64}$/.test(sha256)) return [];
-    return [
-      {
-        sha256,
-        name: fields.get("name") ?? sha256.slice(0, 12),
-        mime: fields.get("m") ?? "application/octet-stream",
-        size: Number(fields.get("size") ?? 0) || 0,
-      },
-    ];
-  });
-
-const GROUP_ID = /^[a-z0-9_-]{1,64}$/;
-const PUBKEY = /^[0-9a-f]{64}$/;
-
-const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
-  const botThread = tagValue(event, "t3_thread");
-  const approval = event.tags.find((tag) => tag[0] === "approval");
-  return {
-    id: event.id,
-    author: event.pubkey,
-    createdAt: event.created_at,
-    content: event.content,
-    edited: false,
-    attachments: attachmentsOf(event),
-    ...(botThread !== undefined && GROUP_ID.test(botThread) ? { botThread } : {}),
-    ...(approval?.[1] !== undefined && approval[2] !== undefined && GROUP_ID.test(approval[1])
-      ? {
-          approval: {
-            groupId: approval[1],
-            requestId: approval[2],
-            askers: tagValues(event, "p").filter((p) => PUBKEY.test(p)),
-          },
-        }
-      : {}),
-  };
-};
 
 const activityOf = (event: NostrEvent): TeamRelayThreadActivityEntry | null => {
   const activity = decodeActivity(event.content);
@@ -185,12 +153,22 @@ interface ConfidentialEntry {
   readonly message: TeamRelayChatMessage;
 }
 
+interface Counts {
+  readonly after: number;
+  unreadCount: number;
+  mentionCount: number;
+}
+
 interface Session {
+  counts: Map<string, Counts>;
+  revision: number;
   readonly key: string;
   readonly me: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
   readonly scope: Scope.Closeable;
+  readonly messages: ReturnType<typeof makeChatMessages>;
+  readonly cursors: Effect.Success<ReturnType<typeof openReadCursors>>;
   open: boolean;
   /** Decrypted confidential DMs by rumor id; loaded once per session, then kept live. */
   readonly confidential: Map<string, ConfidentialEntry>;
@@ -226,13 +204,19 @@ const confidentialView = (s: Session, entry: ConfidentialEntry) => {
   };
 };
 
+interface LiveUpdate {
+  readonly connection: RelayConnection;
+  readonly event?: NostrEvent;
+  readonly messages?: ReadonlyArray<TeamRelayChatMessage>;
+  readonly ping?: boolean;
+}
+
 const make = Effect.gen(function* () {
   const relay = yield* TeamRelay.TeamRelay;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
   const sockets = yield* TeamRelaySocket.TeamRelaySocket;
   const layerScope = yield* Effect.scope;
-  const live = yield* PubSub.sliding<{ readonly session: Session; readonly event: NostrEvent }>(
-    1024,
-  );
+  const live = yield* PubSub.sliding<LiveUpdate>(1024);
   const lock = yield* Semaphore.make(1);
   let current: Session | null = null;
 
@@ -300,7 +284,24 @@ const make = Effect.gen(function* () {
       const opened = yield* Effect.gen(function* () {
         const wire = yield* sockets.open(credentials.url);
         const connection = yield* openRelayConnection(wire, credentials.url, credentials.secretKey);
+        const messages = makeChatMessages(connection);
+        const cursorChanges = yield* Queue.sliding<void>(1);
+        yield* Stream.fromQueue(cursorChanges).pipe(
+          Stream.debounce("500 millis"),
+          Stream.runForEach(() => PubSub.publish(live, { connection })),
+          Effect.forkScoped,
+        );
+        const cursors = yield* openReadCursors(
+          connection,
+          credentials.secretKey,
+          key,
+          Queue.offer(cursorChanges, undefined).pipe(Effect.asVoid),
+        ).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
         const created: Session = {
+          counts: new Map(),
+          revision: 0,
+          messages,
+          cursors,
           key,
           me: connection.pubkey,
           secretKey: credentials.secretKey,
@@ -316,17 +317,41 @@ const make = Effect.gen(function* () {
           Effect.forkScoped,
         );
         const now = yield* nowSeconds;
+        const lastPing = new Map<string, number>();
         yield* connection.subscribe(
           "live",
           [
-            { kinds: LIVE_KINDS, since: now },
+            // Live only. Filtering by the sender's clock would miss late or backdated messages.
+            { kinds: LIVE_KINDS, limit: 0 },
             {
               kinds: [KIND.giftWrap],
               "#p": [connection.pubkey],
               since: now - WRAP_LOOKBACK_SECONDS,
+              limit: CONFIDENTIAL_LOAD_LIMIT,
             },
           ],
-          (event) => PubSub.publish(live, { session: created, event }).pipe(Effect.asVoid),
+          (event) => {
+            const groupId = tagValue(event, "h");
+            if (groupId && (event.kind === KIND.chat || event.kind === KIND.deletion)) {
+              created.counts.delete(groupId);
+              created.revision++;
+            }
+            if (event.kind === KIND.groupMembers) {
+              created.counts.clear();
+              created.revision++;
+            }
+            const ping =
+              groupId !== undefined &&
+              (event.kind === KIND.chat || event.kind === KIND.threadActivity) &&
+              event.created_at > (lastPing.get(groupId) ?? -1);
+            if (ping) lastPing.set(groupId, event.created_at);
+            return PubSub.publish(live, {
+              connection,
+              event,
+              ping,
+              messages: messages.update(event),
+            }).pipe(Effect.asVoid);
+          },
         );
         // Best effort: chat works without a profile, others just see a short key.
         yield* publishProfile(connection, credentials.secretKey).pipe(Effect.ignore);
@@ -354,15 +379,69 @@ const make = Effect.gen(function* () {
     s.sameAs = sameAsFrom(newestByD(members).values(), s.me);
   });
 
+  const countUnread = Effect.fn("TeamRelayChat.countUnread")(function* (
+    s: Session,
+    groups: Iterable<string>,
+    recent: ReadonlyArray<NostrEvent>,
+  ) {
+    const counts = new Map<string, Counts>();
+    const oldest =
+      recent.length < RECENT_LIMIT ? -1 : Math.min(...recent.map((event) => event.created_at));
+    const missing = [];
+    for (const groupId of groups) {
+      const after = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }))?.at ?? -1;
+      const cached = s.counts.get(groupId);
+      if (after < oldest && cached?.after === after) {
+        counts.set(groupId, cached);
+        continue;
+      }
+      counts.set(groupId, { after, unreadCount: 0, mentionCount: 0 });
+      if (after < oldest) missing.push(groupId);
+    }
+    const tally = (events: ReadonlyArray<NostrEvent>, fromOverview: boolean) => {
+      for (const event of events) {
+        const groupId = tagValue(event, "h");
+        const count = groupId && counts.get(groupId);
+        if (
+          !count ||
+          (fromOverview && count.after < oldest) ||
+          event.kind !== KIND.chat ||
+          event.created_at <= count.after ||
+          mainKey(s, event.pubkey) === s.me
+        )
+          continue;
+        count.unreadCount++;
+        if (tagValues(event, "p").some((p) => mainKey(s, p) === s.me)) count.mentionCount++;
+      }
+    };
+    tally(recent, true);
+    // A busy room can fill the entire overview window. Recount only incomplete rooms,
+    // respecting the relay's per-REQ filter cap and reusing counts until the room changes.
+    for (let i = 0; i < missing.length; i += FILTERS_PER_REQUEST) {
+      const filters = missing.slice(i, i + FILTERS_PER_REQUEST).map((groupId) => {
+        const count = counts.get(groupId)!;
+        return {
+          kinds: [KIND.chat],
+          "#h": [groupId],
+          since: Math.max(0, Math.floor(count.after) + 1),
+          limit: UNREAD_LIMIT,
+        };
+      });
+      tally(yield* s.connection.query(filters), false);
+    }
+    return counts;
+  });
+
   const overview = Effect.gen(function* () {
     const s = yield* session;
+    const revision = s.revision;
     const [metadata, members, grants, profiles, recent, permissions] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.groupMetadata] }]),
         s.connection.query([{ kinds: [KIND.groupMembers] }]),
         s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
         s.connection.query([{ kinds: [KIND.profile] }]),
-        s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: 300 }]),
+        s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
         relay.myPermissions,
         loadConfidential(s),
       ],
@@ -383,7 +462,14 @@ const make = Effect.gen(function* () {
       if (h && (!best || grant.created_at > best.created_at)) grantsByGroup.set(h, grant);
     }
     const channels: Array<TeamRelayChatChannel> = [];
-    for (const [groupId, meta] of newestByD(metadata)) {
+    const byGroup = newestByD(metadata);
+    const totals = yield* countUnread(s, byGroup.keys(), recent);
+    // A live message or deletion during the queries invalidates the snapshot for later reads.
+    if (revision === s.revision) s.counts = totals;
+    for (const [groupId, meta] of byGroup) {
+      const about = tagValue(meta, "about");
+      const readCursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
+      const counts = totals.get(groupId)!;
       const memberKeys = membersByGroup.get(groupId)
         ? tagValues(membersByGroup.get(groupId)!, "p")
         : [];
@@ -402,6 +488,10 @@ const make = Effect.gen(function* () {
       channels.push({
         groupId,
         name: tagValue(meta, "name") ?? groupId,
+        ...(about === undefined ? {} : { about }),
+        ...(readCursor ? { readCursor } : {}),
+        unreadCount: counts.unreadCount,
+        mentionCount: counts.mentionCount,
         kind,
         member: memberKeys.includes(s.me),
         members: [...new Set(memberKeys.map((key) => sameAs.get(key) ?? key))],
@@ -441,29 +531,6 @@ const make = Effect.gen(function* () {
     } satisfies TeamRelayChatOverview;
   }).pipe(Effect.withSpan("TeamRelayChat.overview"));
 
-  /** Applies the newest edit by each message's own author. */
-  const withEdits = Effect.fn("TeamRelayChat.withEdits")(function* (
-    s: Session,
-    messages: ReadonlyArray<TeamRelayChatMessage>,
-  ) {
-    if (messages.length === 0) return messages;
-    const edits = yield* s.connection.query([
-      { kinds: [KIND.messageEdit], "#d": messages.map((m) => m.id) },
-    ]);
-    const newest = new Map<string, NostrEvent>();
-    for (const edit of edits) {
-      const d = tagValue(edit, "d");
-      const best = d ? newest.get(d) : undefined;
-      if (d && (!best || edit.created_at > best.created_at)) newest.set(d, edit);
-    }
-    return messages.map((message) => {
-      const edit = newest.get(message.id);
-      return edit && edit.pubkey === message.author
-        ? { ...message, content: edit.content, edited: true }
-        : message;
-    });
-  });
-
   const history = Effect.fn("TeamRelayChat.history")(function* (input: TeamRelayChatHistoryInput) {
     const s = yield* session;
     const until = input.before === undefined ? {} : { until: input.before - 1 };
@@ -494,9 +561,9 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    const messages = yield* withEdits(
-      s,
-      [...chat].sort((a, b) => a.created_at - b.created_at).map(messageOf),
+    const messages = yield* s.messages.project(
+      [...chat].sort((a, b) => a.created_at - b.created_at),
+      true,
     );
     return {
       messages,
@@ -509,8 +576,10 @@ const make = Effect.gen(function* () {
 
   const toEvents = (
     input: TeamRelayChatSubscribeInput,
-    { session: s, event }: { readonly session: Session; readonly event: NostrEvent },
+    s: Session,
+    { event, ping, messages }: LiveUpdate,
   ): ReadonlyArray<TeamRelayChatEvent> => {
+    if (!event) return [{ _tag: "overviewChanged" }];
     const onScreen =
       input.conversation === null ? null : teamRelayConversationKey(input.conversation);
     if (event.kind === KIND.giftWrap) {
@@ -532,28 +601,20 @@ const make = Effect.gen(function* () {
     if (!groupId) return [];
     const key = teamRelayConversationKey({ _tag: "group", groupId });
     if (key !== onScreen) {
-      return event.kind === KIND.chat || event.kind === KIND.threadActivity
-        ? [{ _tag: "ping", key, at: event.created_at }]
-        : [];
+      return ping ? [{ _tag: "ping", key, at: event.created_at }] : [];
     }
-    switch (event.kind) {
-      case KIND.chat:
-        return [{ _tag: "message", key, message: messageOf(event) }];
-      case KIND.messageEdit: {
-        const original = tagValue(event, "d");
-        return original
-          ? [{ _tag: "message", key, message: { ...messageOf(event), id: original, edited: true } }]
-          : [];
-      }
-      case KIND.deletion:
-        return [{ _tag: "deleted", key, ids: tagValues(event, "e") }];
-      case KIND.threadActivity: {
-        const entry = activityOf(event);
-        return entry ? [{ _tag: "activity", key, entry }] : [];
-      }
-      default:
-        return [];
+    if (event.kind === KIND.threadActivity) {
+      const entry = activityOf(event);
+      return entry ? [{ _tag: "activity", key, entry }] : [];
     }
+    const updates: TeamRelayChatEvent[] = (messages ?? []).map((message) => ({
+      _tag: "message",
+      key,
+      message,
+    }));
+    if (event.kind === KIND.deletion)
+      updates.push({ _tag: "deleted", key, ids: tagValues(event, "e") });
+    return updates;
   };
 
   const subscribe = (input: TeamRelayChatSubscribeInput) =>
@@ -561,8 +622,8 @@ const make = Effect.gen(function* () {
       session.pipe(
         Effect.map((s) =>
           Stream.fromPubSub(live).pipe(
-            Stream.filter((item) => item.session === s),
-            Stream.map((item) => toEvents(input, item)),
+            Stream.filter((item) => item.connection === s.connection),
+            Stream.map((item) => toEvents(input, s, item)),
             Stream.flattenIterable,
             // The relay connection closing ends the stream; the client resubscribes.
             Stream.interruptWhen(s.connection.closed),
@@ -598,9 +659,16 @@ const make = Effect.gen(function* () {
       case "post": {
         if (action.content.trim() === "" && (action.attachments ?? []).length === 0)
           return yield* refused("Write a message or attach a file.");
+        if (!action.rootId && (action.replyTo || action.alsoToChannel))
+          return yield* refused("Choose a thread before replying.");
         const event = yield* publishAs(s, {
           kind: KIND.chat,
-          tags: [["h", action.groupId], ...(action.attachments ?? []).map(attachmentTag)],
+          tags: [
+            ["h", action.groupId],
+            ...(action.rootId ? threadReplyTags({ ...action, rootId: action.rootId }) : []),
+            ...mentionTags(action.mentions ?? []),
+            ...(action.attachments ?? []).map(attachmentTag),
+          ],
           content: action.content,
         });
         return { eventId: event.id };
@@ -738,12 +806,58 @@ const make = Effect.gen(function* () {
         });
         return { eventId: event.id };
       }
-      case "react":
+      case "react": {
+        const event = yield* publishAs(s, {
+          kind: KIND.reaction,
+          tags: reactionTags(action),
+          content: action.emoji,
+        });
+        return { eventId: event.id };
+      }
       case "putUser":
       case "removeUser":
-      case "editMetadata":
+      case "editMetadata": {
+        const draft =
+          action._tag === "putUser"
+            ? { kind: KIND.groupPutUser, tags: putUserTags(action) }
+            : action._tag === "removeUser"
+              ? { kind: KIND.groupRemoveUser, tags: removeUserTags(action) }
+              : { kind: KIND.groupEditMetadata, tags: editMetadataTags(action) };
+        yield* publishAs(s, { ...draft, content: "" });
+        return { groupId: action.groupId };
+      }
       case "setReadCursor":
-      case "search":
+        yield* s.cursors.update(teamRelayConversationKey(action.conversation), action.cursor);
+        return {};
+      case "search": {
+        if (action.search.query.length > 256)
+          return yield* refused("Search for up to 256 characters.");
+        const filter = searchFilter(action.search);
+        const hits = (yield* s.connection.query([filter])).filter(
+          (event) =>
+            event.kind === KIND.chat &&
+            tagValues(event, "h").length === 1 &&
+            (!action.search.groupIds || action.search.groupIds.includes(tagValue(event, "h")!)),
+        );
+        if (!hits.length) return { found: [] };
+        // Recheck visibility through the authenticated metadata path, even for an unscoped search.
+        const groups = [...new Set(hits.map((event) => tagValue(event, "h")!))];
+        const metadata = yield* s.connection.query([
+          { kinds: [KIND.groupMetadata], "#d": groups, limit: groups.length },
+        ]);
+        const readable = newestByD(metadata);
+        const visible = hits
+          .filter((event) => readable.has(tagValue(event, "h")!))
+          .sort((a, b) => b.created_at - a.created_at)
+          .slice(0, filter.limit);
+        const messages = yield* s.messages.project(visible, false);
+        return {
+          found: messages.map((message, index) => ({
+            groupId: tagValue(visible[index]!, "h")!,
+            message,
+          })),
+        };
+      }
       case "archiveChannel":
       case "restoreChannel":
       case "pin":

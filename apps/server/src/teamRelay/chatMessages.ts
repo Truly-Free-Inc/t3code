@@ -1,0 +1,191 @@
+import type {
+  TeamRelayAttachment,
+  TeamRelayChatMessage,
+  TeamRelayReaction,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nostr.ts";
+import type { RelayConnection } from "./relayConnection.ts";
+
+const WINDOW = 500;
+const HEX = /^[0-9a-f]{64}$/;
+const attachmentsOf = (event: Pick<NostrEvent, "tags">): Array<TeamRelayAttachment> =>
+  event.tags.flatMap((tag) => {
+    if (tag[0] !== "imeta") return [];
+    const fields = new Map(
+      tag.slice(1).map((part) => {
+        const space = part.indexOf(" ");
+        return [part.slice(0, space), part.slice(space + 1)] as const;
+      }),
+    );
+    const sha256 = fields.get("x");
+    if (!sha256 || !/^[0-9a-f]{64}$/.test(sha256)) return [];
+    return [
+      {
+        sha256,
+        name: fields.get("name") ?? sha256.slice(0, 12),
+        mime: fields.get("m") ?? "application/octet-stream",
+        size: Number(fields.get("size") ?? 0) || 0,
+      },
+    ];
+  });
+
+const GROUP_ID = /^[a-z0-9_-]{1,64}$/;
+
+const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
+  const botThread = tagValue(event, "t3_thread");
+  const approval = event.tags.find((tag) => tag[0] === "approval");
+  const refs = threadRefsOf(event);
+  const mentions = [...new Set(tagValues(event, "p").filter((p) => HEX.test(p)))];
+  return {
+    ...(refs.rootId && HEX.test(refs.rootId)
+      ? {
+          rootId: refs.rootId,
+          ...(refs.replyTo && HEX.test(refs.replyTo) ? { replyTo: refs.replyTo } : {}),
+          alsoToChannel: refs.alsoToChannel,
+        }
+      : {}),
+    ...(mentions.length ? { mentions } : {}),
+    id: event.id,
+    author: event.pubkey,
+    createdAt: event.created_at,
+    content: event.content,
+    edited: false,
+    attachments: attachmentsOf(event),
+    ...(botThread !== undefined && GROUP_ID.test(botThread) ? { botThread } : {}),
+    ...(approval?.[1] !== undefined && approval[2] !== undefined && GROUP_ID.test(approval[1])
+      ? {
+          approval: {
+            groupId: approval[1],
+            requestId: approval[2],
+            askers: mentions,
+          },
+        }
+      : {}),
+  };
+};
+
+interface Entry {
+  readonly groupId: string;
+  message: TeamRelayChatMessage;
+  readonly reactions: Map<string, { emoji: string; author: string }>;
+  readonly replies: Map<string, string>;
+}
+
+const entryOf = (event: NostrEvent): Entry => ({
+  groupId: tagValue(event, "h")!,
+  message: messageOf(event),
+  reactions: new Map(),
+  replies: new Map(),
+});
+
+const render = (entry: Entry, me: string): TeamRelayChatMessage => {
+  const reactions = new Map<string, TeamRelayReaction>();
+  for (const [id, { emoji, author }] of entry.reactions) {
+    const previous = reactions.get(emoji);
+    reactions.set(emoji, {
+      ...previous,
+      emoji,
+      count: (previous?.count ?? 0) + 1,
+      ...(author === me ? { myEventId: id } : {}),
+    });
+  }
+  return {
+    ...entry.message,
+    ...(entry.message.rootId ? {} : { replyCount: entry.replies.size }),
+    ...(reactions.size ? { reactions: [...reactions.values()] } : {}),
+  };
+};
+
+const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
+  const target =
+    event.kind === KIND.chat
+      ? threadRefsOf(event).rootId
+      : event.kind === KIND.messageEdit
+        ? tagValue(event, "d")
+        : tagValues(event, "e").at(-1);
+  const entry = target && entries.get(target);
+  if (!entry || entry.groupId !== tagValue(event, "h")) return;
+  switch (event.kind) {
+    case KIND.chat:
+      if (entry.message.rootId || entry.replies.size >= WINDOW) return;
+      entry.replies.set(event.id, event.pubkey);
+      break;
+    case KIND.messageEdit:
+      if (event.pubkey !== entry.message.author) return;
+      entry.message = { ...entry.message, edited: true, content: event.content };
+      break;
+    case KIND.reaction:
+      if (entry.reactions.size >= WINDOW || event.content.length > 64) return;
+      entry.reactions.set(event.id, { emoji: event.content || "+", author: event.pubkey });
+      break;
+    default:
+      return;
+  }
+  return entry;
+};
+
+/** Only recent messages can need live replacements. A new page always reads through the relay. */
+export const makeChatMessages = (connection: RelayConnection) => {
+  const recent = new Map<string, Entry>();
+  const remember = (entry: Entry) => {
+    recent.delete(entry.message.id);
+    recent.set(entry.message.id, entry);
+    if (recent.size > WINDOW) recent.delete(recent.keys().next().value!);
+  };
+
+  const project = Effect.fn("TeamRelayChat.project")(function* (
+    events: ReadonlyArray<NostrEvent>,
+    cache: boolean,
+  ) {
+    const entries = new Map(events.map((e) => [e.id, entryOf(e)]));
+    if (!entries.size) return [];
+    const ids = [...entries.keys()];
+    const groups = [...new Set([...entries.values()].map((e) => e.groupId))];
+    const related = yield* connection.query([
+      { kinds: [KIND.messageEdit], "#h": groups, "#d": ids, limit: ids.length },
+      { kinds: [KIND.reaction], "#h": groups, "#e": ids, limit: WINDOW },
+      { kinds: [KIND.chat], "#h": groups, "#e": ids, limit: WINDOW },
+    ]);
+    for (const event of [...related].reverse()) applyRelated(entries, event);
+    return [...entries.values()].map((entry) => {
+      if (cache) remember(entry);
+      return render(entry, connection.pubkey);
+    });
+  });
+
+  const update = (event: NostrEvent): TeamRelayChatMessage[] => {
+    const changed = new Set<Entry>();
+    if (event.kind === KIND.chat) {
+      const entry = entryOf(event);
+      remember(entry);
+      changed.add(entry);
+    }
+    if (event.kind === KIND.deletion) {
+      const ids = new Set(tagValues(event, "e"));
+      for (const [id, entry] of recent) {
+        if (entry.groupId !== tagValue(event, "h")) continue;
+        if (ids.has(id) && entry.message.author === event.pubkey) {
+          recent.delete(id);
+          continue;
+        }
+        for (const deleted of ids) {
+          if (entry.replies.get(deleted) === event.pubkey) {
+            entry.replies.delete(deleted);
+            changed.add(entry);
+          }
+          if (entry.reactions.get(deleted)?.author === event.pubkey) {
+            entry.reactions.delete(deleted);
+            changed.add(entry);
+          }
+        }
+      }
+    } else {
+      const target = applyRelated(recent, event);
+      if (target) changed.add(target);
+    }
+    return [...changed].map((entry) => render(entry, connection.pubkey));
+  };
+
+  return { project, update };
+};

@@ -31,6 +31,9 @@ import {
   giftWrapDm,
   hasValidSignature,
   KIND,
+  nip44ConversationKey,
+  nip44Decrypt,
+  READ_CURSORS_D_TAG,
   publicKeyOf,
   signEvent,
   tagValue,
@@ -70,6 +73,8 @@ interface Person {
 }
 
 interface Channel {
+  name?: string;
+  about?: string;
   readonly kind: "public" | "private" | "dm" | "t3_thread";
   /** Person ids, and bot pubkeys for bots in it. */
   readonly members: Set<string>;
@@ -103,6 +108,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly checkLevels: boolean;
   /** Alice and Bob each have a second key, a laptop. */
   readonly laptops?: boolean;
+  readonly appData?: boolean;
+  readonly unscopedSearch?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -139,6 +146,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
 
   const canRead = (pubkey: string, event: NostrEvent) => {
     if (event.kind === KIND.profile) return true;
+    if (event.kind === KIND.appData) return event.pubkey === pubkey;
     if (bots.has(pubkey)) {
       const channel = channels.get(tagValue(event, "h") ?? "");
       return (
@@ -161,6 +169,14 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   };
 
   const matches = (filter: Record<string, unknown>, event: NostrEvent) => {
+    if (
+      typeof filter.search === "string" &&
+      !filter.search
+        .toLowerCase()
+        .split(/\s+/)
+        .every((word) => event.content.toLowerCase().includes(word))
+    )
+      return false;
     if (Array.isArray(filter.kinds) && !filter.kinds.includes(event.kind)) return false;
     if (Array.isArray(filter.authors) && !filter.authors.includes(event.pubkey)) return false;
     if (typeof filter.since === "number" && event.created_at < filter.since) return false;
@@ -185,8 +201,9 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       }
     });
 
+  let stateClock = NOW;
   const relaySigned = (draft: { kind: number; tags: string[][] }) =>
-    signEvent(RELAY_KEY, { ...draft, created_at: NOW, content: "" });
+    signEvent(RELAY_KEY, { ...draft, created_at: stateClock++, content: "" });
 
   const publishState = (groupId: string) =>
     Effect.gen(function* () {
@@ -196,7 +213,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
           kind: KIND.groupMetadata,
           tags: [
             ["d", groupId],
-            ["name", groupId],
+            ["name", channel.name ?? groupId],
+            ["about", channel.about ?? ""],
             [channel.kind === "public" ? "public" : "private"],
             ...(channel.kind === "dm" ? [["dm"]] : []),
             ["h", groupId],
@@ -251,6 +269,12 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       if (event.pubkey !== conn.pubkey)
         return "restricted: publish only as the key you authenticated with";
       const groupId = tagValue(event, "h");
+      if (event.kind === KIND.appData) {
+        if (!options.appData || host || groupId || tagValue(event, "d") !== READ_CURSORS_D_TAG)
+          return "invalid: events need an h tag naming the channel";
+        yield* store(event);
+        return null;
+      }
       if (host) {
         if (event.kind === KIND.groupCreate && event.tags.some((t) => t[0] === "t3_thread")) {
           const bot = tagValues(event, "bot");
@@ -335,7 +359,30 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
         tagValues(event, "p").some((p) => !channel.members.has(memberIdOf(p) ?? ""))
       )
         return "invalid: a mention must name a member of the channel";
-      if (event.kind === KIND.deletion) for (const id of tagValues(event, "e")) hidden.add(id);
+      if (
+        event.kind === KIND.groupPutUser ||
+        event.kind === KIND.groupRemoveUser ||
+        event.kind === KIND.groupEditMetadata
+      ) {
+        for (const key of tagValues(event, "p")) {
+          const id = memberIdOf(key);
+          if (!id) return "invalid: unknown key";
+          if (event.kind === KIND.groupPutUser) channel.members.add(id);
+          if (event.kind === KIND.groupRemoveUser) channel.members.delete(id);
+        }
+        channel.name = tagValue(event, "name") ?? channel.name ?? groupId!;
+        channel.about = tagValue(event, "about") ?? channel.about ?? "";
+        yield* publishState(groupId!);
+      }
+      if (event.kind === KIND.deletion)
+        for (const id of tagValues(event, "e")) {
+          if (
+            events.some(
+              (e) => e.id === id && e.pubkey === event.pubkey && tagValue(e, "h") === groupId,
+            )
+          )
+            hidden.add(id);
+        }
       yield* store(event);
       return null;
     });
@@ -366,15 +413,23 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       if (type === "REQ") {
         const filters = rest as ReadonlyArray<Record<string, unknown>>;
         conn.subs.set(a as string, filters);
-        const found = events
-          .filter(
-            (e) =>
-              !hidden.has(e.id) && canRead(conn.pubkey!, e) && filters.some((f) => matches(f, e)),
-          )
-          .sort((x, y) => y.created_at - x.created_at);
-        const limit = filters.find((f) => typeof f.limit === "number")?.limit as number | undefined;
-        for (const e of limit === undefined ? found : found.slice(0, limit))
-          yield* send(conn, ["EVENT", a, e]);
+        const seen = new Set<string>();
+        for (const filter of filters) {
+          const found = events
+            .filter(
+              (e) =>
+                !hidden.has(e.id) &&
+                matches(filter, e) &&
+                (canRead(conn.pubkey!, e) ||
+                  (options.unscopedSearch && filter.search !== undefined)),
+            )
+            .sort((x, y) => y.created_at - x.created_at)
+            .slice(0, typeof filter.limit === "number" ? filter.limit : 500);
+          for (const event of found) {
+            if (!seen.has(event.id)) yield* send(conn, ["EVENT", a, event]);
+            seen.add(event.id);
+          }
+        }
         return yield* send(conn, ["EOSE", a]);
       }
       if (type === "CLOSE") {
@@ -646,6 +701,7 @@ const makeLayer = (
     }),
     Layer.mock(ServerSecretStore.ServerSecretStore)({
       get: (name) => Effect.succeed(Option.fromNullishOr(secrets.get(name))),
+      set: (name, value) => Effect.sync(() => void secrets.set(name, value)),
       getOrCreateRandom: (name) =>
         Effect.sync(() => {
           if (!secrets.has(name)) secrets.set(name, new Uint8Array(32).fill(20 + secrets.size));
@@ -673,7 +729,7 @@ const bobConnection = (fake: FakeRelay, secretKey: Uint8Array = BOB_KEY) =>
   }).pipe(Effect.provide(fake.socket));
 
 const withRelay = <A, E>(
-  options: { readonly checkLevels: boolean; readonly laptops?: boolean },
+  options: Parameters<typeof makeFakeRelay>[0],
   body: (
     fake: FakeRelay,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof makeLayer>> | Scope.Scope>,
@@ -772,6 +828,259 @@ describe("TeamRelayChat", () => {
       }),
     );
   });
+
+  it.effect(
+    "keeps thread context and reaction totals across history, live updates and deletes",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const conversation = { _tag: "group" as const, groupId };
+          const rootId = (yield* chat.act({ _tag: "post", groupId, content: "launch" })).eventId!;
+          yield* TestClock.adjust("1 second");
+          const replyTo = (yield* chat.act({ _tag: "post", groupId, content: "when?", rootId }))
+            .eventId!;
+          yield* TestClock.adjust("1 second");
+          const posted = yield* chat.act({
+            _tag: "post",
+            groupId,
+            content: "today",
+            rootId,
+            replyTo,
+            alsoToChannel: true,
+            mentions: [BOB, BOB],
+          });
+          const bob = yield* bobConnection(fake);
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.reaction,
+              created_at: NOW + 2,
+              tags: [
+                ["h", groupId],
+                ["e", rootId],
+              ],
+              content: "🚀",
+            }),
+          );
+          const mine = yield* chat.act({
+            _tag: "react",
+            groupId,
+            eventId: rootId,
+            emoji: "🚀",
+            author: ALICE,
+          });
+          const page = yield* chat.history({ conversation });
+          expect(page.messages).toMatchObject([
+            {
+              id: rootId,
+              replyCount: 2,
+              reactions: [{ emoji: "🚀", count: 2, myEventId: mine.eventId }],
+            },
+            { id: replyTo, rootId, alsoToChannel: false },
+            { id: posted.eventId, rootId, replyTo, alsoToChannel: true, mentions: [BOB] },
+          ]);
+          expect((yield* chat.history({ conversation, before: NOW + 1 })).messages).toEqual([
+            page.messages[0],
+          ]);
+          const live = yield* Queue.unbounded<unknown>();
+          yield* chat.subscribe({ conversation }).pipe(
+            Stream.runForEach((event) => Queue.offer(live, event)),
+            Effect.forkScoped,
+          );
+          yield* chat.overview;
+          yield* Effect.all(
+            [
+              chat.history({ conversation }),
+              chat.act({ _tag: "react", groupId, eventId: replyTo, emoji: "👍" }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(yield* Queue.take(live)).toMatchObject({
+            _tag: "message",
+            message: { id: replyTo, rootId, reactions: [{ emoji: "👍", count: 1 }] },
+          });
+          yield* chat.act({ _tag: "delete", groupId, eventId: mine.eventId! });
+          expect(yield* Queue.take(live)).toMatchObject({
+            _tag: "message",
+            message: { id: rootId, reactions: [{ emoji: "🚀", count: 1 }] },
+          });
+          yield* chat.act({ _tag: "delete", groupId, eventId: posted.eventId! });
+          const after = yield* chat.history({ conversation });
+          expect(after.messages[0]?.reactions).toEqual([{ emoji: "🚀", count: 1 }]);
+          expect(after.messages[0]?.replyCount).toBe(1);
+        }),
+      ),
+  );
+
+  it.effect(
+    "checks search hits against current access even if the search index ignores revocation",
+    () =>
+      withRelay({ checkLevels: true, unscopedSearch: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const groupId = (yield* chat.act({
+            _tag: "createChannel",
+            name: "launch",
+            private: true,
+          })).groupId!;
+          yield* chat.act({ _tag: "putUser", groupId, people: [BOB], role: "admin" });
+          expect(
+            fake.events.find((event) => event.kind === KIND.groupPutUser)?.tags,
+          ).toContainEqual(["p", BOB, "admin"]);
+          yield* chat.act({ _tag: "editMetadata", groupId, name: "Release", about: "Ship dates" });
+          expect((yield* chat.overview).channels[0]).toMatchObject({
+            name: "Release",
+            about: "Ship dates",
+            members: [ALICE, BOB],
+          });
+          const bob = yield* bobConnection(fake);
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: NOW,
+              tags: [["h", groupId]],
+              content: "deploy tonight",
+            }),
+          );
+          yield* chat.act({ _tag: "post", groupId, content: "deploy now" });
+          const search = {
+            query: "deploy",
+            groupIds: [groupId],
+            authors: [BOB],
+            since: NOW,
+            until: NOW,
+            limit: 2,
+          };
+          expect((yield* chat.act({ _tag: "search", search })).found).toMatchObject([
+            { groupId, message: { content: "deploy tonight" } },
+          ]);
+          yield* chat.act({ _tag: "removeUser", groupId, pubkey: ALICE });
+          expect((yield* chat.act({ _tag: "search", search })).found).toEqual([]);
+          expect((yield* chat.act({ _tag: "search", search: { query: "deploy" } })).found).toEqual(
+            [],
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps read progress locally across restarts when app data is refused, including rewinds and clears",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW * 1000);
+        const fake = yield* makeFakeRelay({ checkLevels: true, laptops: true });
+        const layer = makeLayer(fake);
+        const { conversation, first, second } = yield* Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const conversation = { _tag: "group" as const, groupId };
+          const bob = yield* bobConnection(fake);
+          const first = signEvent(BOB_KEY, {
+            kind: KIND.chat,
+            created_at: NOW,
+            tags: [["h", groupId]],
+            content: "one",
+          });
+          const second = signEvent(BOB_KEY, {
+            kind: KIND.chat,
+            created_at: NOW + 1,
+            tags: [
+              ["h", groupId],
+              ["p", ALICE_LAPTOP],
+            ],
+            content: "two",
+          });
+          yield* bob.publish(first);
+          yield* bob.publish(second);
+          const laptop = yield* bobConnection(fake, ALICE_LAPTOP_KEY);
+          yield* laptop.publish(
+            signEvent(ALICE_LAPTOP_KEY, {
+              kind: KIND.chat,
+              created_at: NOW + 2,
+              tags: [["h", groupId]],
+              content: "own",
+            }),
+          );
+          yield* chat.act({
+            _tag: "setReadCursor",
+            conversation,
+            cursor: { eventId: second.id, at: NOW + 1 },
+          });
+          expect(fake.events.some((event) => event.kind === KIND.appData)).toBe(false);
+          // A busy public channel fills the global window before either DM.
+          const busy = (yield* chat.act({ _tag: "createChannel", name: "Busy", private: false }))
+            .groupId!;
+          for (let i = 0; i < 301; i++) {
+            fake.events.push({
+              ...first,
+              tags: [["h", busy]],
+              id: i.toString(16).padStart(64, "0"),
+              created_at: NOW + 3,
+            });
+          }
+          return { conversation, first, second };
+        }).pipe(Effect.provide(layer), Effect.scoped);
+        yield* Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const dm = chat.overview.pipe(
+            Effect.map((view) =>
+              view.channels.find((room) => room.groupId === conversation.groupId),
+            ),
+          );
+          expect(yield* dm).toMatchObject({
+            readCursor: { eventId: second.id },
+            unreadCount: 0,
+            mentionCount: 0,
+          });
+          yield* chat.act({
+            _tag: "setReadCursor",
+            conversation,
+            cursor: { eventId: first.id, at: NOW },
+          });
+          expect(yield* dm).toMatchObject({
+            unreadCount: 1,
+            mentionCount: 1,
+          });
+          yield* chat.act({ _tag: "setReadCursor", conversation, cursor: null });
+          const channel = yield* dm;
+          expect(channel?.readCursor).toBeUndefined();
+          expect(channel).toMatchObject({ unreadCount: 2, mentionCount: 1 });
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "restores the newest self-encrypted NIP-78 record on a fresh server with the same key",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW * 1000);
+        const fake = yield* makeFakeRelay({ checkLevels: true, appData: true });
+        const cursor = { eventId: "a".repeat(64), at: NOW };
+        const key = yield* Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const conversation = { _tag: "group" as const, groupId };
+          yield* chat.act({
+            _tag: "setReadCursor",
+            conversation,
+            cursor: { ...cursor, at: NOW + 1 },
+          });
+          yield* chat.act({ _tag: "setReadCursor", conversation, cursor });
+          return teamRelayConversationKey(conversation);
+        }).pipe(Effect.provide(makeLayer(fake)));
+        const latest = fake.events.filter((event) => event.kind === KIND.appData).at(-1)!;
+        expect(latest.tags).toEqual([["d", READ_CURSORS_D_TAG]]);
+        expect(nip44Decrypt(latest.content, nip44ConversationKey(BOB_KEY, ALICE))).toBeNull();
+        expect(
+          JSON.parse(nip44Decrypt(latest.content, nip44ConversationKey(ALICE_KEY, ALICE))!),
+        ).toEqual({ v: 1, cursors: { [key]: cursor } });
+        const overview = yield* Effect.gen(function* () {
+          return yield* (yield* TeamRelayChat.TeamRelayChat).overview;
+        }).pipe(Effect.provide(makeLayer(fake)));
+        expect(overview.channels[0]?.readCursor).toEqual(cursor);
+      }),
+  );
 
   it.effect("treats a person's several keys as one person in DMs and the people list", () => {
     return withRelay({ checkLevels: true, laptops: true }, (fake) =>
@@ -1395,6 +1704,44 @@ describe("TeamRelayBots", () => {
         });
         expect(yield* Queue.size(waker.wakes)).toBe(0);
         expect((yield* auditOutcomes).map((row) => row.outcome)).toContain("refused-not-owner");
+      }),
+    ),
+  );
+
+  it.effect("wakes a team bot through chat only after adding it to the channel", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        yield* save(bots, waker, bot("team"));
+        const helper = botKeyOf(fake, "team");
+        fake.approveBot(helper);
+        yield* save(bots, waker, bot("team"));
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const groupId = (yield* chat.act({ _tag: "createChannel", name: "Release", private: true }))
+          .groupId!;
+        const rootId = (yield* chat.act({ _tag: "post", groupId, content: "ship?" })).eventId!;
+        const mention = chat.act({
+          _tag: "post",
+          groupId,
+          content: "@Helper review",
+          rootId,
+          mentions: [helper, helper],
+        });
+        expect(yield* Effect.flip(mention)).toMatchObject({ reason: "refused" });
+        yield* chat.act({ _tag: "putUser", groupId, people: [helper] });
+        const asked = yield* mention;
+        expect(
+          tagValues(
+            fake.events.find((event) => event.id === asked.eventId)!,
+            "p",
+          ),
+        ).toEqual([helper]);
+        expect(yield* Queue.take(waker.wakes)).toMatchObject({
+          conversationKey: `${groupId}/${rootId}`,
+          wakeId: asked.eventId,
+          asker: { id: "p-alice" },
+        });
+        yield* chat.act({ _tag: "removeUser", groupId, pubkey: helper });
+        expect(yield* Effect.flip(mention)).toMatchObject({ reason: "refused" });
       }),
     ),
   );
