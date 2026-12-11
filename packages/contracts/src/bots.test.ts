@@ -78,6 +78,7 @@ describe("bots contract", () => {
   it("turns bots on by default, in full access", () => {
     expect(DEFAULT_SERVER_SETTINGS.botsEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.botsDefaultRuntimeMode).toBe("full-access");
+    expect(DEFAULT_SERVER_SETTINGS.botsProactiveGate).toBe("kev");
   });
 
   it("round-trips audit entries, keeping kinds it doesn't know", () => {

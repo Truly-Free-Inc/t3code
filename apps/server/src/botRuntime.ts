@@ -11,6 +11,7 @@ import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as ForkDefaultBots from "./bots/ForkDefaultBots.ts";
+import * as ProactiveGate from "./bots/ProactiveGate.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
@@ -27,8 +28,10 @@ const layerBotService = BotService.layer.pipe(
   Layer.provideMerge(BotChannel.layer),
   Layer.provide(
     Layer.mergeAll(
-      // Intros, check-ins and proactive work, run once for every bot.
-      BotBehaviourRunner.layer,
+      // Intros, check-ins and proactive work, run once for every bot; Kev may gate the last.
+      BotBehaviourRunner.layer.pipe(
+        Layer.provide(ProactiveGate.layerLive.pipe(Layer.provide(ProjectionStoreV2.layer))),
+      ),
       // What each bot is doing, as its thread title, from the text generation model.
       BotActivity.layer.pipe(
         Layer.provide(Layer.merge(BotThreads.layerWithProjections, ProjectionStoreV2.layer)),

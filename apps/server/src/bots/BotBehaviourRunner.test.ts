@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { BotId, DEFAULT_BOT_BEHAVIOURS, type BotBehaviours } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -5,11 +6,16 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient } from "effect/http";
 
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import type { BotWakeInput } from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as Kev from "./Kev.ts";
+import * as ProactiveGate from "./ProactiveGate.ts";
 
 const botId = BotId.make("bot:behaviours");
 const alice = { channel: "team-relay", id: "alice", displayName: "Alice" } as const;
@@ -44,7 +50,25 @@ const recorder = Effect.gen(function* () {
   return { wakes, wake };
 });
 
-const layer = BotBehaviourRunner.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+// The gate is on by default with no Kev to ask, so it lets every bot through.
+const layer = BotBehaviourRunner.layer.pipe(
+  Layer.provide(
+    ProactiveGate.layer.pipe(
+      Layer.provide(Kev.layer),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no requests")),
+          ),
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ServerSettings.layerTest(),
+        ),
+      ),
+    ),
+  ),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
 
 const message = (text: string) => ({
   botId,

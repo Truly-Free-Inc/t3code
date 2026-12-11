@@ -241,8 +241,10 @@ function mapSecretFieldGroups(
       ) as SimlockDeviceHostConfig,
   );
 
+  const kev = mapFields({ kevApiKey: settings.kevApiKey }, ["kevApiKey"], () => "kev-api-key");
   return {
     ...settings,
+    kevApiKey: kev.kevApiKey as ServerSettings["kevApiKey"],
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,
@@ -330,7 +332,7 @@ export function withoutRedirectedSecrets(
   };
   const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
   return {
-    ...next,
+    ...rebound(next, current, "kevApiKey", "kevUrl"),
     providerInstances: Object.fromEntries(
       Object.entries(next.providerInstances).map(([instanceId, instance]) => {
         const fields = providerSecretDestinations.get(instance.driver);

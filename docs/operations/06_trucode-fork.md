@@ -28,6 +28,25 @@ The production icons in `assets/prod/` (and the web copies in `apps/web/public/`
 
 TruCode turns bots on (`botsEnabled` defaults to true) and gives new bots every trigger and capability, routines included. On boot, once a Claude instance exists, `apps/server/src/bots/ForkDefaultBots.ts` creates a Chief of Staff bot with a `create-bot` skill. It is created once: a row in `fork_seeded_default` keeps it deleted if the user deletes it.
 
+## Kev in front of proactive bots
+
+A bot's proactive check used to start a full model turn on every interval, and most of those turns replied `NO_ACTION`. With `botsProactiveGate` set to `kev`, the default, the sweep first sends [Kev](https://github.com/jaredpalmer/kev) a short summary of what changed for the bot since its last check. Kev is a small decision model served over HTTP. The summary covers new messages, finished routines, when the owner last wrote, and excerpts of the bot's `MEMORY.md` and `AGENTS.md`. The bot wakes only when Kev's engage probability reaches `kevEngageThreshold` (0.5 by default), and that turn starts with a one-line note of what Kev flagged. Every decision, wake or skip, is written to the bot's audit log as a `gate` row with the probabilities and a reason code. A skip still counts as that interval's check. "Run now" and check-ins are never gated.
+
+The gate fails open. If no Kev is configured, or Kev is unreachable, slower than 10 seconds or returns something unreadable, the bot wakes exactly as it would without the gate, and the reason goes to the audit log.
+
+Settings → Labs, under Bots, holds the switch and the endpoint:
+
+- **Kev URL empty:** the org's Kev is meant to be reached through TruSphere at `<teamRelayTruSphereUrl>/api/v1/kev/systemone`. That route needs a TruSphere credential this server doesn't hold yet, so until it does, every check fails open with `reason=trusphere-auth-unavailable`.
+- **Kev URL set:** the server calls `<kevUrl>/v1/systemone` directly. The optional Kev API key is kept in the secret store, sent as a bearer token, and cleared if the URL changes. To run one locally:
+
+  ```sh
+  git clone https://github.com/jaredpalmer/kev.git && cd kev
+  uv sync --extra serve
+  uv run --extra serve python -m kev.serve --run jaredpalmer/kev-4b --port 8009
+  ```
+
+  Then set the Kev URL to `http://127.0.0.1:8009`. The model name defaults to `kev-latest`.
+
 ## Database migrations
 
 Upstream numbers its migrations one after another, and the migrator skips every id up to the highest one it has recorded. A fork migration that takes an upstream number silently drops upstream's migration with that number.
