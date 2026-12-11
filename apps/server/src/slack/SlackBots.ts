@@ -58,6 +58,7 @@ const encodeConfig = Schema.encodeEffect(ConfigJson);
 export class SlackConfigError extends Schema.TaggedError<SlackConfigError>()("SlackConfigError", {
   botId: Schema.String,
   detail: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 /** Slack askers become relay people by email (teamrelay.resolveperson, or a test fake). */
@@ -435,6 +436,7 @@ const make = Effect.gen(function* () {
           section(input.text),
           watermark(asked?.askerName, link(session.config, input.threadId)),
         ],
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Slack Web API call, not window.postMessage.
       });
     },
     (effect) => effect.pipe(Effect.mapError(channelError("reply"))),
@@ -480,6 +482,7 @@ const make = Effect.gen(function* () {
             : [{ type: "actions", elements: [button("Yes", yes), button("No", no)] }]),
           watermark(input.asker.displayName, url),
         ],
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Slack Web API call, not window.postMessage.
       });
     },
     (effect) => effect.pipe(Effect.mapError(channelError("askApproval"))),
@@ -505,6 +508,7 @@ const make = Effect.gen(function* () {
           text: input.text,
           blocks: [section(input.text), watermark(undefined, link(session.config, input.threadId))],
           metadata: { event_type: HOPS_EVENT, event_payload: { hops: input.hops } },
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Slack Web API call, not window.postMessage.
         });
       },
       (effect) =>
@@ -521,7 +525,8 @@ const make = Effect.gen(function* () {
     (effect, botId) =>
       effect.pipe(
         Effect.mapError(
-          () => new SlackConfigError({ botId, detail: "Could not store the bot's Slack app." }),
+          (cause) =>
+            new SlackConfigError({ botId, detail: "Could not store the bot's Slack app.", cause }),
         ),
       ),
   );
@@ -534,7 +539,8 @@ const make = Effect.gen(function* () {
     (effect, botId) =>
       effect.pipe(
         Effect.mapError(
-          () => new SlackConfigError({ botId, detail: "Could not remove the bot's Slack app." }),
+          (cause) =>
+            new SlackConfigError({ botId, detail: "Could not remove the bot's Slack app.", cause }),
         ),
       ),
   );

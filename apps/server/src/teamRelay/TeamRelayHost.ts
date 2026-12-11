@@ -615,6 +615,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.fail("closed" as const);
     });
     yield* attempt.pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the host reconnects for the life of the server while the Labs flag is on; the capped backoff ends only when layerScope closes
       Effect.retry(
         Schedule.min([Schedule.exponential("30 seconds"), Schedule.spaced("5 minutes")]),
       ),
@@ -635,9 +636,11 @@ const make = Effect.gen(function* () {
     ensureBotThread: Effect.fn("TeamRelayHost.ensureBotThread")(function* (threadId, botPubkey) {
       return yield* ensureThread(threadId, botPubkey);
     }),
-    setBotThreads: Effect.fn("TeamRelayHost.setBotThreads")(function* (handler) {
-      botThreads = handler;
-    }),
+    setBotThreads: Effect.fn("TeamRelayHost.setBotThreads")((handler) =>
+      Effect.sync(() => {
+        botThreads = handler;
+      }),
+    ),
   });
 });
 

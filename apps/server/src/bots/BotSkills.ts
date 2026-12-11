@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest names the plugin folder.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest names the plugin folder.
 import * as NodeCrypto from "node:crypto";
 
 import {

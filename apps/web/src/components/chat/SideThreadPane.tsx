@@ -63,6 +63,7 @@ import {
 import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPopout } from "../../threadPopoutStore";
+import { textDirection } from "../../textDirection";
 import ChatView from "../ChatView";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
@@ -114,11 +115,15 @@ export function SubagentPaneHeader(props: {
         <h2
           aria-label={props.title}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-foreground"
+          dir={textDirection(props.title)}
         >
           {props.titleContent}
         </h2>
       ) : (
-        <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+        <h2
+          className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+          dir={textDirection(props.title)}
+        >
           {props.title}
         </h2>
       )}
@@ -457,7 +462,9 @@ export default function SideThreadPane(props: {
     >
       {isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <h2 className="min-w-0 flex-1 truncate text-xs font-medium">{title}</h2>
+          <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
+            {title}
+          </h2>
           <SharedTooltipTrigger
             render={
               <Button

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a throwaway RSA key and JWT check.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a throwaway RSA key and JWT check.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";

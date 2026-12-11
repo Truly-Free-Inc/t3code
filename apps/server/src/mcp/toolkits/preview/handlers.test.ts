@@ -145,6 +145,7 @@ it.effect("preview_open opens a bot thread in the bot's own profile unless it na
         McpToolAccess.HandlersLayer.layer(layerStandard).pipe(
           Layer.provide(
             Layer.mergeAll(
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(BotThreads.BotThreads)({
                 forThread: () =>
                   Effect.succeed(
@@ -162,6 +163,7 @@ it.effect("preview_open opens a bot thread in the bot's own profile unless it na
                       : undefined,
                   ),
               }),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(ServerBrowser.ServerBrowser)({
                 registerManagedProfile: (profile) =>
                   Effect.sync(() => void registered.push(profile)),

@@ -15,10 +15,9 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as SqlClient from "effect/sql/SqlClient";
 
-import * as BotThreads from "../bots/BotThreads.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -42,18 +41,6 @@ const plainThreadId = ThreadId.make("thread:plain-answer");
 const sessionId = ProviderSessionId.make("session:bot-answer");
 const requestIdFor = (threadId: ThreadId) => RuntimeRequestId.make(`request:${threadId}`);
 
-const authorizeCalls = Ref.makeUnsafe<Array<ThreadId>>([]);
-const layerBotThreads = Layer.mock(BotThreads.BotThreads)({
-  authorizeAnswer: (threadId, requestId) =>
-    Ref.update(authorizeCalls, (all) => [...all, threadId]).pipe(
-      Effect.andThen(
-        threadId === botThreadId
-          ? Effect.fail(new BotThreads.BotAnswerRefusedError({ threadId, requestId }))
-          : Effect.succeed(false),
-      ),
-    ),
-});
-
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
@@ -63,7 +50,7 @@ const layerTest = Layer.mergeAll(
     { name: "bot-answers" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
-  ).pipe(Layer.provide(layerBotThreads)),
+  ),
 );
 
 const threadWithPendingRequest = Effect.fn("test.threadWithPendingRequest")(function* (
@@ -128,8 +115,14 @@ it.effect("refuses an answer to a bot's request that the bot did not grant", () 
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
     yield* threadWithPendingRequest(botThreadId);
     yield* threadWithPendingRequest(plainThreadId);
+    yield* sql`
+      INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json, created_at)
+      VALUES ('bot-1', 'team-relay', 'root-1', ${botThreadId},
+        '{"channel":"team-relay","id":"p1","displayName":"Pat"}', '2026-12-09T00:00:00.000Z')
+    `;
 
     const commandId = CommandId.make("respond:bot-answer");
     const refused = yield* orchestrator
@@ -155,6 +148,5 @@ it.effect("refuses an answer to a bot's request that the bot did not grant", () 
     });
     const plain = yield* projections.getThreadProjection(plainThreadId);
     assert.equal(plain.runtimeRequests[0]?.status, "resolved");
-    assert.deepEqual(yield* Ref.get(authorizeCalls), [botThreadId, plainThreadId]);
   }).pipe(Effect.provide(layerTest)),
 );

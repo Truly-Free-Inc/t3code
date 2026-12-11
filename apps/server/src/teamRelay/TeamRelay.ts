@@ -339,6 +339,7 @@ const make = Effect.gen(function* () {
     );
     const reply = yield* response.json.pipe(
       Effect.flatMap(decodeRelayReply),
+      Effect.tapError((cause) => Effect.logDebug("Relay reply was not NIP-86", cause)),
       Effect.mapError(
         () =>
           new TeamRelayError({
@@ -597,6 +598,7 @@ const make = Effect.gen(function* () {
       )
       .pipe(
         Effect.timeout("15 seconds"),
+        Effect.tapError((cause) => Effect.logDebug("Relay info request failed", cause)),
         Effect.mapError(
           () =>
             new TeamRelayError({ reason: "unreachable", detail: "The relay couldn't be reached." }),
