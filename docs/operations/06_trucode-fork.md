@@ -32,9 +32,18 @@ Upstream bans `Layer.mock`, `vi.mock` and `vi.doMock` in tests. The fork's bot s
 
 ## Releases
 
-Upstream's `release.yml` only runs in pingdotgg/t3code and publishes to T3's npm, Vercel, relay and Discord. TruCode publishes with `fork-release.yml` instead: run **TruCode Release** from the Actions tab on `main` with a version higher than the last release. It builds the Apple silicon Mac app with upstream's `release-desktop.yml` and publishes a GitHub release whose `latest-mac.yml` installed apps update from.
+TruCode releases are built, signed and published from the private TruSphere repo, never from this fork, so the Apple signing keys never sit in a public repository. Upstream's `release.yml` only runs in pingdotgg/t3code, and this fork holds no signing secrets.
 
-It refuses to publish without Apple signing, because an unsigned Mac app warns on first launch and cannot update itself. Add `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` (plus the `APPLE_TEAM_ID` variable and `MACOS_PROVISIONING_PROFILE` that signing then requires), or tick `allow_unsigned` for a test build.
+Run **T3 Code desktop release** (`.github/workflows/t3code-desktop-release.yml` in Truly-Free-Inc/trusphere) from its `main`:
+
+```sh
+gh workflow run t3code-desktop-release.yml -R Truly-Free-Inc/trusphere -f ref=<full SHA on this fork's main> -f version=<X.Y.Z>
+```
+
+- It builds only a commit already on this fork's `main`, for Apple silicon and Intel. Then it signs and notarizes with Truly Free's Developer ID, and merges the two `latest-mac.yml` manifests.
+- It creates a **draft** release here through the Truly Free Releases GitHub App. Installed apps update only from published releases, so a person ships it by installing the draft's DMG and clicking **Publish**.
+- The version must be higher than the last published release, or installed apps will not update.
+- Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which TruCode doesn't use.
 
 ## Daily upstream sync
 
