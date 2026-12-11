@@ -25,7 +25,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { channelLabel } from "./teamRelay.logic";
-import { FailureNote, useTeamRelayAdmin } from "./teamRelayCommon";
+import { FailureNote, LoadFailedRow, useTeamRelayAdmin } from "./teamRelayCommon";
 
 const SCOPE_LABELS = {
   org: msg("Whole org"),
@@ -76,20 +76,22 @@ export function TeamRelayRetentionSection({
   const channels = directory.data?.channels ?? null;
   const keepDays = keep === "forever" ? null : Number(days);
   const daysValid = keepDays === null || (Number.isInteger(keepDays) && keepDays >= 1);
-  const targetValid = scope === "org" || target !== "";
+  const targetValid = scope === "org" || target.trim() !== "";
+  // Without a compliance session, or if the directory can't be read, a channel is given by ID.
+  const typedChannel = scope === "channel" && channels === null && !directory.isPending;
   const policyTarget = (policy: TeamRelayRetentionPolicy) =>
     policy.scope === "org"
       ? messages(SCOPE_LABELS.org)
       : policy.scope === "channel_kind" && policy.target in CHANNEL_KIND_LABELS
         ? messages(CHANNEL_KIND_LABELS[policy.target as TeamRelayChannelKind])
-        : channelLabel(channels, policy.target, gt`One channel`);
+        : channelLabel(channels, policy.target, gt`Channel ${{ id: policy.target }}`);
   const orgPolicy = retention.find((policy) => policy.scope === "org");
   const save = async () => {
     if (!daysValid || !targetValid) return;
     const saved = await admin.act({
       _tag: "setRetention",
       scope,
-      target: scope === "org" ? "" : target,
+      target: scope === "org" ? "" : target.trim(),
       keepDays,
     });
     if (saved) {
@@ -167,6 +169,15 @@ export function TeamRelayRetentionSection({
                     ))}
                   </SelectPopup>
                 </Select>
+              ) : typedChannel ? (
+                <div className="w-full sm:w-72">
+                  <Input
+                    aria-label={gt`Channel ID`}
+                    placeholder={gt`Channel ID`}
+                    value={target}
+                    onChange={(e) => setTarget(e.currentTarget.value)}
+                  />
+                </div>
               ) : scope === "channel" ? (
                 <Select
                   value={target}
@@ -223,11 +234,15 @@ export function TeamRelayRetentionSection({
             </div>
           }
         >
-          {scope === "channel" && channels === null ? (
+          {typedChannel && directory.error !== null ? (
+            <LoadFailedRow
+              title={gt`Could not load channels`}
+              error={directory.error}
+              onRetry={directory.refresh}
+            />
+          ) : typedChannel ? (
             <p className="px-4 pb-3 text-muted-foreground text-xs">
-              {status.data?.complianceSession
-                ? gt`Loading channels…`
-                : gt`Picking one channel needs an open compliance session, on the Compliance tab.`}
+              {gt`Compliance Officers with an open compliance session pick the channel by name. Otherwise, enter the channel's ID.`}
             </p>
           ) : null}
         </SettingsRow>
