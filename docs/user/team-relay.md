@@ -78,6 +78,15 @@ With **Settings → Labs → Bots** on as well, Comms has a **Bots** tab:
 - **Approvals**, for Admins: a team bot waits for an Admin to **Approve** it. **Reject** disables a pending bot; **Enable** returns it to pending. Admins can also **Disable** and **Enable** any bot.
 - **Tool access** for each bot is set in TruSphere, under Admin Center → Integrations → MCP → Bots.
 
+### Bot safety
+
+Bots act on their own, within a few limits that no setting lifts:
+
+- **No HR, payroll or payment tools.** A bot can't call tools from HR or payroll systems, or tools that pay, sign contracts, submit expenses or place orders. The refusal is recorded in the bot's audit log.
+- **Labeled messages.** Every message a bot posts in Team Relay ends with "posted by AI bot · on behalf of <the person who asked>".
+- **Memory per person.** When anyone but the bot's owner asks it something, the bot can read its shared notes but can only write notes about that person, which only their conversations see. Those turns can't use the shell or change the bot's routines.
+- **Kill switch.** To stop a bot everywhere at once, ask an agent in T3 Code to use the bot's kill switch. It turns the bot off, pauses its routines and revokes its Slack app. A drill does the same but keeps the Slack app. Turn the bot back on yourself afterwards. After a real switch, reinstall its Slack app.
+
 ### Slack and Gmail for team bots
 
 A team bot can also answer in Slack and run routines on mail to its own Google mailbox. Run the command on the bot's host, replacing `BOT_ID` with its ID. Redirect the JSON file into the command to keep tokens out of shell history and settings.
