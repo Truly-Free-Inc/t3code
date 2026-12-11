@@ -31,10 +31,8 @@ const NEVER_FOR_BOTS = new Set([
     "create_threads",
     "schedule_task",
     "run_scheduled_task_now",
-    // An owner's levers: a stranger must not prompt a team bot into stopping a bot or reading
-    // who asked what of it.
+    // An owner's lever: a stranger must not prompt a team bot into stopping a bot.
     "t3_bot_kill_switch",
-    "t3_bot_audit",
   ].map((tool) => mcpToolName(T3_MCP_SERVER_NAME, tool)),
 ]);
 

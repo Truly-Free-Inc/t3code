@@ -16,7 +16,6 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import {
-  BOT_AUDIT_TOOL,
   BOT_CREATE_TOOL,
   BOT_KILL_SWITCH_TOOL,
   BOT_LIST_TOOL,
@@ -372,12 +371,6 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         .pipe(Effect.mapError(toFailure));
       return { threadId: woke.threadId, delivered: true };
     }),
-  ),
-  [BOT_AUDIT_TOOL]: McpToolAccess.reads((params) =>
-    BotSafety.BotSafety.pipe(
-      Effect.flatMap((safety) => safety.auditList(params)),
-      Effect.mapError(toFailure),
-    ),
   ),
   [BOT_KILL_SWITCH_TOOL]: McpToolAccess.writes((params) =>
     BotSafety.BotSafety.pipe(
