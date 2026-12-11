@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
 import * as Kev from "./Kev.ts";
+import * as KevBinding from "./KevBinding.ts";
 
 export class ProactiveStateError extends Schema.TaggedError<ProactiveStateError>()(
   "ProactiveStateError",
@@ -127,7 +129,21 @@ const isOwnWake = (ref: string, botId: BotId) =>
 const OWNER_REF = `${BOT_T3_CHANNEL}:owner`;
 
 /** Fail-open reasons that mean no Kev is set up to ask, rather than a Kev that failed. */
-const UNCONFIGURED = new Set(["kev-unset", "trusphere-auth-unavailable"]);
+const UNCONFIGURED = new Set(["kev-unset", "kev-not-bound", "kev-backoff"]);
+
+const DEFAULT_BACKOFF_SECONDS = 60;
+const MAX_BACKOFF_SECONDS = 60 * 60;
+
+/**
+ * The audited reason for a failed call: TruSphere's code as `kev-<code>` (`KEV_RATE_LIMITED` is
+ * `kev-rate-limited`) with its reason, else the stage, such as `kev-timeout` or `kev-status`.
+ */
+const failureReason = (failure: Kev.KevError) =>
+  failure.code === undefined
+    ? `kev-${failure.stage}`
+    : `kev-${failure.code.slice(4).toLowerCase().replaceAll("_", "-")}${
+        failure.reason === undefined ? "" : `:${failure.reason}`
+      }`;
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -136,6 +152,9 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const kev = yield* Kev.Kev;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const binding = yield* KevBinding.KevBinding;
+  /** Per bot, until when Kev asked to be left alone (`Retry-After`). */
+  const backoff = new Map<string, number>();
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
   const pathService = yield* Effect.serviceOption(Path.Path);
@@ -382,28 +401,52 @@ const make = Effect.gen(function* () {
           ),
           Effect.as({ wake: true }),
         );
-      if (kevUrl.trim() === "") {
-        // The org's Kev sits behind TruSphere, which takes a TruSphere session this server does
-        // not hold yet. Until it does, asking would only be refused.
-        return yield* failOpen(truSphereUrl === "" ? "kev-unset" : "trusphere-auth-unavailable");
+      const backoffUntil = backoff.get(candidate.botId);
+      const nowMillis = yield* Clock.currentTimeMillis;
+      if (backoffUntil !== undefined && backoffUntil > nowMillis) {
+        return yield* failOpen("kev-backoff");
       }
-      const apiKey = yield* requireSettingsSecretLiteral(kevApiKey, secretProviders).pipe(
-        Effect.option,
-      );
+      backoff.delete(candidate.botId);
+      // An explicit Kev URL is a direct server, with an optional bearer key. Empty means the
+      // org's Kev through TruSphere, signed with this server's relay key and its binding.
+      const direct = kevUrl.trim() !== "";
+      const truSphereEndpoint = direct ? null : KevBinding.truSphereKevEndpoint(truSphereUrl);
+      if (!direct && truSphereEndpoint === null) return yield* failOpen("kev-unset");
+      const apiKey = direct
+        ? yield* requireSettingsSecretLiteral(kevApiKey, secretProviders).pipe(Effect.option)
+        : Option.some("");
       if (Option.isNone(apiKey)) return yield* failOpen("kev-key-unresolved");
       const state = yield* candidate.state.pipe(Effect.result);
       if (state._tag === "Failure") return yield* failOpen("state-failed");
-      const response = yield* kev
-        .systemOne({
-          endpoint: Kev.kevServerEndpoint(kevUrl),
-          apiKey: apiKey.value,
-          model: kevModel,
-          state: state.success,
-          questions: QUESTIONS,
-        })
-        .pipe(Effect.result);
+      const body = Kev.encodeSystemOne({
+        model: kevModel,
+        state: state.success,
+        questions: QUESTIONS,
+      });
+      const endpoint = truSphereEndpoint ?? Kev.kevServerEndpoint(kevUrl);
+      let headers: Readonly<Record<string, string>> =
+        apiKey.value === "" ? {} : { authorization: `Bearer ${apiKey.value}` };
+      if (!direct) {
+        const signed = yield* binding.authorize({ endpoint, body, bot: candidate.botId });
+        if (Option.isNone(signed)) return yield* failOpen("kev-not-bound");
+        headers = signed.value;
+      }
+      const response = yield* kev.systemOne({ endpoint, headers, body }).pipe(Effect.result);
       if (response._tag === "Failure") {
-        return yield* failOpen(`kev-${response.failure.stage}`, response.failure.status);
+        const failure = response.failure;
+        if (failure.code !== undefined && KevBinding.DEAD_BINDING_CODES.has(failure.code)) {
+          yield* binding.forget;
+        }
+        if (failure.code === "KEV_RATE_LIMITED" || failure.status === 429) {
+          // Only this bot stops asking for a while; its wakes go on as usual meanwhile.
+          backoff.set(
+            candidate.botId,
+            nowMillis +
+              Math.min(MAX_BACKOFF_SECONDS, failure.retryAfterSeconds ?? DEFAULT_BACKOFF_SECONDS) *
+                1000,
+          );
+        }
+        return yield* failOpen(failureReason(failure), failure.status);
       }
       const { engage, urgency, driver } = response.success.answers;
       if (engage?.type !== "noul") return yield* failOpen("kev-no-engage");
@@ -452,4 +495,7 @@ const make = Effect.gen(function* () {
 export const layer = Layer.effect(ProactiveGate, make);
 
 /** The gate with its Kev client over fetch. */
-export const layerLive = layer.pipe(Layer.provide(Kev.layer), Layer.provide(FetchHttpClient.layer));
+export const layerLive = layer.pipe(
+  Layer.provide(Layer.merge(Kev.layer, KevBinding.layer)),
+  Layer.provide(FetchHttpClient.layer),
+);

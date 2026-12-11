@@ -1,9 +1,11 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 /** Long enough for a warm Kev-4B on a laptop; a cold or stuck server costs one sweep this much. */
 const KEV_TIMEOUT = Duration.seconds(10);
@@ -40,6 +42,11 @@ export class KevError extends Schema.TaggedError<KevError>()("KevError", {
   /** Where the call failed: the gate audits it as the reason it let the bot through. */
   stage: Schema.Literals(["url", "unreachable", "status", "timeout", "decode"]),
   status: Schema.optional(Schema.Int),
+  /** TruSphere's error code and reason, fixed tokens such as `KEV_RATE_LIMITED`. */
+  code: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  /** Seconds from `Retry-After`, when the answer had one. */
+  retryAfterSeconds: Schema.optional(Schema.Finite),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -53,17 +60,28 @@ export class KevError extends Schema.TaggedError<KevError>()("KevError", {
 export class Kev extends Context.Service<
   Kev,
   {
-    /** Asks every question about `state` at once; never retries. */
+    /**
+     * Sends one System One request, as encoded by `encodeSystemOne`, and decodes the answer;
+     * never retries. `body` goes out byte for byte, so a signature over it holds.
+     */
     readonly systemOne: (input: {
       /** The full System One URL. */
       readonly endpoint: string;
-      readonly apiKey: string;
-      readonly model: string;
-      readonly state: string;
-      readonly questions: Readonly<Record<string, KevQuestion>>;
+      readonly headers: Readonly<Record<string, string>>;
+      readonly body: Uint8Array;
     }) => Effect.Effect<KevResponse, KevError>;
   }
 >()("t3/bots/Kev") {}
+
+/** The exact bytes of a System One request. */
+export const encodeSystemOne = (input: {
+  readonly model: string;
+  readonly state: string;
+  readonly questions: Readonly<Record<string, KevQuestion>>;
+}) =>
+  new TextEncoder().encode(
+    JSON.stringify({ state: input.state, model: input.model, questions: input.questions }),
+  );
 
 /** The System One endpoint of a Kev server at `base`, as `kev.serve` serves it. */
 export const kevServerEndpoint = (base: string) =>
@@ -79,6 +97,22 @@ const checkedUrl = (endpoint: string) =>
     catch: (cause) => new KevError({ stage: "url", cause }),
   });
 
+/** TruSphere's error envelope; `code` and `reason` are fixed tokens, safe to log and audit. */
+const ErrorEnvelope = Schema.Struct({
+  success: Schema.Literal(false),
+  code: Schema.String.check(Schema.isPattern(/^KEV_[A-Z_]{1,40}$/u)),
+  reason: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z_]{1,32}$/u))),
+});
+const decodeErrorEnvelope = Schema.decodeUnknownOption(ErrorEnvelope);
+
+/** `Retry-After` as seconds: delta seconds or an HTTP date. */
+const retryAfterSeconds = (header: string | undefined, nowMillis: number) => {
+  if (header === undefined) return undefined;
+  if (/^\d{1,7}$/u.test(header.trim())) return Number(header.trim());
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? undefined : Math.max(0, (at - nowMillis) / 1000);
+};
+
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
 
@@ -86,28 +120,38 @@ const make = Effect.gen(function* () {
     const endpoint = yield* checkedUrl(input.endpoint);
     const request = HttpClientRequest.post(endpoint).pipe(
       HttpClientRequest.acceptJson,
-      input.apiKey === ""
-        ? (request) => request
-        : HttpClientRequest.setHeader("Authorization", `Bearer ${input.apiKey}`),
-      HttpClientRequest.bodyJsonUnsafe({
-        state: input.state,
-        model: input.model,
-        questions: input.questions,
-      }),
+      HttpClientRequest.setHeaders(input.headers),
+      HttpClientRequest.bodyUint8Array(input.body, "application/json"),
     );
     const body = yield* http.execute(request).pipe(
       Effect.mapError((cause) => new KevError({ stage: "unreachable", cause })),
       Effect.flatMap((response) =>
-        HttpClientResponse.filterStatusOk(response).pipe(
-          Effect.mapError(
-            (cause) => new KevError({ stage: "status", status: response.status, cause }),
-          ),
-        ),
+        response.status >= 200 && response.status < 300
+          ? response.json.pipe(Effect.mapError((cause) => new KevError({ stage: "decode", cause })))
+          : Effect.gen(function* () {
+              const envelope = decodeErrorEnvelope(
+                yield* response.json.pipe(Effect.orElseSucceed(() => null)),
+              );
+              const retryAfter = retryAfterSeconds(
+                response.headers["retry-after"],
+                yield* Clock.currentTimeMillis,
+              );
+              return yield* new KevError({
+                stage: "status",
+                status: response.status,
+                ...(Option.isSome(envelope)
+                  ? {
+                      code: envelope.value.code,
+                      ...(envelope.value.reason === undefined
+                        ? {}
+                        : { reason: envelope.value.reason }),
+                    }
+                  : {}),
+                ...(retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter }),
+              });
+            }),
       ),
-      Effect.flatMap((response) =>
-        response.json.pipe(Effect.mapError((cause) => new KevError({ stage: "decode", cause }))),
-      ),
-      // A redirect could carry the key to another host.
+      // A redirect could carry the credentials to another host.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.timeoutOrElse({
         duration: KEV_TIMEOUT,

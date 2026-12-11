@@ -36,7 +36,13 @@ The gate fails open. If no Kev is configured, or Kev is unreachable, slower than
 
 Settings → Labs, under Bots, holds the switch and the endpoint:
 
-- **Kev URL empty:** the org's Kev is meant to be reached through TruSphere at `<teamRelayTruSphereUrl>/api/v1/kev/systemone`. That route needs a TruSphere credential this server doesn't hold yet, so until it does, every check fails open with `reason=trusphere-auth-unavailable`.
+- **Kev URL empty:** the server reaches the org's Kev through TruSphere at `<teamRelayTruSphereUrl>/api/v1/kev/systemone`. TruSphere has no record of this server's Nostr key, so the server first binds it.
+  - When someone signs in to Messaging, the server sends the same Google ID token to `/api/v1/kev/bind`, signed with its relay key, along with the machine's hostname as a device label. People signed in before this change must sign in once more.
+  - The binding token TruSphere returns lasts 30 days. It is kept in the secret store and renewed in its last three days.
+  - Every Kev call carries a fresh NIP-98 signature over the exact body, the binding token, and the bot as `X-Kev-Bot`.
+  - Refusals fail open with the code in the audit, such as `kev-disabled` or `kev-auth-invalid:stale`.
+  - `KEV_NOT_BOUND` and `KEV_BINDING_REVOKED` delete the binding, and calls stop until the next sign-in.
+  - `KEV_RATE_LIMITED` stops that one bot asking Kev until `Retry-After` has passed (at most an hour). Its wakes go on as usual meanwhile.
 - **Kev URL set:** the server calls `<kevUrl>/v1/systemone` directly. The optional Kev API key is kept in the secret store, sent as a bearer token, and cleared if the URL changes. To run one locally:
 
   ```sh

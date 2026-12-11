@@ -16823,14 +16823,14 @@
   "f3b72fd416be192b": "Modellnamnet som skickas med varje begäran. Kev-servrar svarar på kev-latest.",
   "d5bd1e40cf629ec5": "Väckningströskel",
   "7f97d6ba0e9abdaa": "Hur säker Kev måste vara, från 0 till 1, på att något motiverar en tur innan boten väcks. Ett lägre värde väcker botar oftare.",
-  "f3c424e5c1773fff": [
+  "b34a163a591f8fa5": [
     "Adressen till en Kev-server, till exempel ",
     {
       "t": "code",
       "i": 1,
       "c": "http://127.0.0.1:8009"
     },
-    ". Lämnas tomt använder botar Kev via TruSphere; tills det finns vaknar de som vanligt."
+    ". Lämnas tomt använder botar Kev via TruSphere när du nästa gång loggar in i Meddelanden."
   ],
   "f4a33626172feb09": "Så fungerar botar",
   "dd20bdf2821a27f1": "En bot är en namngiven agent som svarar på meddelanden i sin egen tråd. Före varje skrivning frågar den personen som bad om det. Botar körs bara på Claude-modeller.",

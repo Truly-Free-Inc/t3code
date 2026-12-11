@@ -16714,14 +16714,14 @@
   "f3b72fd416be192b": "The model name sent with each request. Kev servers answer to kev-latest.",
   "d5bd1e40cf629ec5": "Wake threshold",
   "7f97d6ba0e9abdaa": "How sure Kev must be, from 0 to 1, that something warrants a turn before the bot wakes. Lower wakes bots more often.",
-  "f3c424e5c1773fff": [
+  "b34a163a591f8fa5": [
     "A Kev server's address, such as ",
     {
       "t": "code",
       "i": 1,
       "c": "http://127.0.0.1:8009"
     },
-    ". Left empty, bots will use Kev through TruSphere; until that is available, they wake as usual."
+    ". Left empty, bots use Kev through TruSphere once you next sign in to Messaging."
   ],
   "f4a33626172feb09": "How bots work",
   "dd20bdf2821a27f1": "A bot is a named agent that answers messages as its own thread. It asks the person who asked before any write. Bots run only on Claude models.",

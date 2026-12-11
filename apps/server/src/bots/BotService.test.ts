@@ -41,6 +41,7 @@ import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as Kev from "./Kev.ts";
+import * as KevBinding from "./KevBinding.ts";
 import * as ProactiveGate from "./ProactiveGate.ts";
 import * as BotService from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
@@ -223,7 +224,7 @@ const serviceLayer = (
         BotBehaviourRunner.layer.pipe(
           Layer.provide(
             ProactiveGate.layer.pipe(
-              Layer.provide(Kev.layer),
+              Layer.provide(Layer.merge(Kev.layer, KevBinding.layer)),
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(
@@ -232,6 +233,9 @@ const serviceLayer = (
                   ),
                   projections,
                   ServerSettings.layerTest(),
+                  Layer.mock(ServerSecretStore.ServerSecretStore)({
+                    get: () => Effect.succeedNone,
+                  }),
                 ),
               ),
             ),

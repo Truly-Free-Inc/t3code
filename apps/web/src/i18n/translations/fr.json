@@ -16981,14 +16981,14 @@
   "f3b72fd416be192b": "Le nom de modèle envoyé avec chaque requête. Les serveurs Kev répondent à kev-latest.",
   "d5bd1e40cf629ec5": "Seuil de réveil",
   "7f97d6ba0e9abdaa": "Le degré de certitude, de 0 à 1, dont Kev doit faire preuve pour estimer que quelque chose justifie un tour avant que le bot ne se réveille. Plus il est bas, plus les bots se réveillent souvent.",
-  "f3c424e5c1773fff": [
+  "b34a163a591f8fa5": [
     "L'adresse d'un serveur Kev, par exemple ",
     {
       "t": "code",
       "i": 1,
       "c": "http://127.0.0.1:8009"
     },
-    ". Si vous la laissez vide, les bots utiliseront Kev via TruSphere ; en attendant, ils se réveillent comme d'habitude."
+    ". Si vous la laissez vide, les bots utilisent Kev via TruSphere dès votre prochaine connexion à Messagerie."
   ],
   "f4a33626172feb09": "Fonctionnement des bots",
   "dd20bdf2821a27f1": "Un bot est un agent nommé qui répond aux messages dans son propre fil. Avant toute écriture, il demande à la personne qui l'a sollicité. Les bots ne fonctionnent qu'avec les modèles Claude.",

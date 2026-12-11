@@ -16906,14 +16906,14 @@
   "f3b72fd416be192b": "El nombre del modelo que se envía con cada solicitud. Los servidores de Kev responden a kev-latest.",
   "d5bd1e40cf629ec5": "Umbral de activación",
   "7f97d6ba0e9abdaa": "Qué tan seguro debe estar Kev, de 0 a 1, de que algo justifica un turno antes de que el bot se active. Un valor más bajo activa los bots con más frecuencia.",
-  "f3c424e5c1773fff": [
+  "b34a163a591f8fa5": [
     "La dirección de un servidor de Kev, como ",
     {
       "t": "code",
       "i": 1,
       "c": "http://127.0.0.1:8009"
     },
-    ". Si lo dejas vacío, los bots usarán Kev a través de TruSphere; hasta que esté disponible, se activan como siempre."
+    ". Si lo dejas vacío, los bots usan Kev a través de TruSphere en cuanto vuelvas a iniciar sesión en Mensajería."
   ],
   "f4a33626172feb09": "Cómo funcionan los bots",
   "dd20bdf2821a27f1": "Un bot es un agente con nombre que responde a los mensajes en su propio hilo. Antes de cualquier escritura, pregunta a la persona que se lo pidió. Los bots solo se ejecutan con modelos de Claude.",

@@ -49,7 +49,7 @@ export function BotsProactiveGateRows() {
             description={
               <T>
                 A Kev server's address, such as <code>http://127.0.0.1:8009</code>. Left empty, bots
-                will use Kev through TruSphere; until that is available, they wake as usual.
+                use Kev through TruSphere once you next sign in to Messaging.
               </T>
             }
             control={

@@ -18263,14 +18263,14 @@
   "f3b72fd416be192b": "Nazwa modelu wysyłana z każdym żądaniem. Serwery Kev odpowiadają na kev-latest.",
   "d5bd1e40cf629ec5": "Próg wybudzenia",
   "7f97d6ba0e9abdaa": "Jak pewny musi być Kev, w skali od 0 do 1, że coś uzasadnia turę, zanim bot zostanie wybudzony. Niższa wartość budzi boty częściej.",
-  "f3c424e5c1773fff": [
+  "b34a163a591f8fa5": [
     "Adres serwera Kev, na przykład ",
     {
       "t": "code",
       "i": 1,
       "c": "http://127.0.0.1:8009"
     },
-    ". Jeśli zostanie puste, boty będą używać Kev przez TruSphere; dopóki to nie będzie dostępne, budzą się jak zwykle."
+    ". Jeśli zostanie puste, boty będą używać Kev przez TruSphere po Twoim następnym zalogowaniu do Wiadomości."
   ],
   "f4a33626172feb09": "Jak działają boty",
   "dd20bdf2821a27f1": "Bot to nazwany agent, który odpowiada na wiadomości we własnym wątku. Przed każdym zapisem pyta osobę, która o to poprosiła. Boty działają tylko na modelach Claude.",

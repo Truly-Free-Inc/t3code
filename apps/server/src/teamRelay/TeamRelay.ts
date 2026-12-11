@@ -42,10 +42,10 @@ import {
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as KevBinding from "../bots/KevBinding.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { nostrAuthorization, signHttpAuth, TEAM_RELAY_KEY_SECRET } from "./nip98.ts";
 
-const TEAM_RELAY_KEY_SECRET = "team-relay-nostr-key";
-const NIP98_KIND = 27235;
 const ADMIN_CONTENT_TYPE = "application/nostr+json+rpc";
 const GOOGLE_SIGN_IN_PATH = "/auth/google";
 const TRUSPHERE_START_PATH = "/api/v1/auth/relay/start";
@@ -154,29 +154,6 @@ const googleNonces = (pubkey: string) => ({
   bind: hexSha256(`team-relay-bind:${pubkey}`),
   stepUp: hexSha256(`team-relay-stepup:${pubkey}`),
 });
-
-const nostrAuthorization = (event: object) =>
-  `Nostr ${Buffer.from(JSON.stringify(event)).toString("base64")}`;
-
-/**
- * A signed NIP-98 event for one POST of `body` to `u`. The relay takes each event id once, and
- * two identical calls in the same second would otherwise sign the same event, so a random
- * `nonce` tag makes every call its own.
- */
-const signHttpAuth = (secretKey: Uint8Array, u: string, body: Uint8Array, createdAt: number) => {
-  const pubkey = bytesToHex(schnorr.getPublicKey(secretKey));
-  const tags = [
-    ["u", u],
-    ["method", "POST"],
-    ["payload", bytesToHex(sha256(body))],
-    ["nonce", bytesToHex(randomBytes(16))],
-  ];
-  const id = bytesToHex(
-    sha256(encoder.encode(JSON.stringify([0, pubkey, createdAt, NIP98_KIND, tags, ""]))),
-  );
-  const sig = bytesToHex(schnorr.sign(id, secretKey));
-  return { id, pubkey, created_at: createdAt, kind: NIP98_KIND, tags, content: "", sig };
-};
 
 /** The `Authorization` header and exact body bytes for one admin call. */
 const signedCall = (
@@ -343,6 +320,8 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   // Built after the listener binds; absent where this service runs without one (CLI, tests).
   const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
+  // Absent where Kev isn't wired (CLI, tests); sign-in then binds at the relay only.
+  const kevBinding = yield* Effect.serviceOption(KevBinding.KevBinding);
   /** NIP-11 pubkeys by relay URL; a relay's key doesn't change while it runs. */
   const relayPubkeys = new Map<string, string>();
   /** Started TruSphere sign-ins by state: the key and relay they bind, and when they lapse. */
@@ -537,6 +516,8 @@ const make = Effect.gen(function* () {
     const endpoint = googleSignInEndpoint(url);
     const { body, authorization } = signedBind(key, endpoint, idToken, now);
     yield* post(endpoint, authorization, body, "application/json");
+    // The same token binds this key for Kev through TruSphere; that never fails the sign-in.
+    if (Option.isSome(kevBinding)) yield* kevBinding.value.bind(idToken);
   });
 
   const startTruSphereSignIn = Effect.gen(function* () {

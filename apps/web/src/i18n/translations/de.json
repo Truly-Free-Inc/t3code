@@ -16971,14 +16971,14 @@
   "f3b72fd416be192b": "Der Modellname, der mit jeder Anfrage gesendet wird. Kev-Server antworten auf kev-latest.",
   "d5bd1e40cf629ec5": "Weckschwelle",
   "7f97d6ba0e9abdaa": "Wie sicher sich Kev sein muss, auf einer Skala von 0 bis 1, dass etwas einen Durchlauf rechtfertigt, bevor der Bot aufwacht. Ein niedrigerer Wert weckt Bots häufiger.",
-  "f3c424e5c1773fff": [
+  "b34a163a591f8fa5": [
     "Die Adresse eines Kev-Servers, zum Beispiel ",
     {
       "t": "code",
       "i": 1,
       "c": "http://127.0.0.1:8009"
     },
-    ". Bleibt sie leer, nutzen Bots Kev über TruSphere; bis das verfügbar ist, wachen sie wie gewohnt auf."
+    ". Bleibt sie leer, nutzen Bots Kev über TruSphere, sobald du dich das nächste Mal bei Nachrichten anmeldest."
   ],
   "f4a33626172feb09": "So funktionieren Bots",
   "dd20bdf2821a27f1": "Ein Bot ist ein benannter Agent, der Nachrichten als eigenen Thread beantwortet. Vor jedem Schreibzugriff fragt er die Person, die ihn angesprochen hat. Bots laufen nur mit Claude-Modellen.",
