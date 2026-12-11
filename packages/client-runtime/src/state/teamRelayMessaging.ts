@@ -136,11 +136,6 @@ export function messagingSections(
   return sections.filter((section) => section.rows.length > 0);
 }
 
-/** Unread messages across every conversation, for the tab badge. */
-export function messagingUnreadTotal(overview: TeamRelayChatOverview): number {
-  return overview.channels.reduce((sum, channel) => sum + (channel.unreadCount ?? 0), 0);
-}
-
 /**
  * History pages (any order) plus what arrived live, as one timeline. The live copy of a message
  * wins because it carries edits. A deleted message is hidden here, as for everyone else; the
@@ -332,7 +327,7 @@ export function newClientOperationId(random: () => number = Math.random): string
 export const MESSAGING_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 
 /** The in-app path for a conversation, optionally opened on one thread. */
-export function messagingConversationPath(input: {
+function messagingConversationPath(input: {
   readonly environmentId: EnvironmentId | string;
   readonly conversationKey: string;
   readonly rootId?: string | undefined;
@@ -366,7 +361,7 @@ export function messagingPushPath(data: unknown): string | null {
  * What a new device registers with: previews show a generic line until the person chooses
  * otherwise, and confidential DMs are always generic on the relay's side.
  */
-export function defaultPushPreferences(timeZone: string): TruSpherePushPreferences {
+function defaultPushPreferences(timeZone: string): TruSpherePushPreferences {
   return {
     previewMode: "generic",
     dnd: { enabled: false, start: "22:00", end: "07:00", tz: timeZone },

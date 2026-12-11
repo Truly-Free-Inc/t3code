@@ -1,4 +1,6 @@
 import { msg } from "gt-i18n";
+import { BotDetailScreen } from "../features/bots/BotDetailScreen.tsx";
+import { MessagingConversationScreen } from "../features/messaging/MessagingConversationScreen.tsx";
 import { createStackNavigator } from "nitro-ui-navigation";
 
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
@@ -265,6 +267,20 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadBackgroundWork"
         component={ThreadBackgroundWorkScreen}
         options={{ title: m(msg("Background work")) }}
+      />
+      <DetailStack.Screen
+        name="MessagingConversation"
+        component={MessagingConversationScreen}
+        getId={({ params }) => `${params.conversationKey}:${params.thread ?? ""}`}
+        options={{
+          title: m(msg({ context: "screen title, a Messaging conversation" })`Conversation`),
+        }}
+      />
+      <DetailStack.Screen
+        name="BotDetail"
+        component={BotDetailScreen}
+        getId={({ params }) => `${params.environmentId}:${params.botId}`}
+        options={{ title: m(msg({ context: "screen title, one bot" })`Bot`) }}
       />
       <DetailStack.Screen
         name="Workflows"

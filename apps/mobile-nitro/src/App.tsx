@@ -1,4 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { BotsScreen } from "./features/bots/BotsScreen.tsx";
+import { MessagingScreen } from "./features/messaging/MessagingScreen.tsx";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
@@ -140,8 +142,48 @@ function UsageTab() {
   );
 }
 
+function MessagingTabStack() {
+  const m = useMessages();
+  return (
+    <TabStack.Navigator
+      tabName="MessagingTab"
+      initialRouteName="MessagingList"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="chats" />}
+    >
+      <TabStack.Screen
+        name="MessagingList"
+        component={MessagingScreen}
+        options={{ title: m(NAVIGATION_TAB_LABELS.messaging) }}
+      />
+      {detailScreens(m)}
+    </TabStack.Navigator>
+  );
+}
+
+function BotsTabStack() {
+  const m = useMessages();
+  return (
+    <TabStack.Navigator
+      tabName="BotsTab"
+      initialRouteName="BotList"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="chats" />}
+    >
+      <TabStack.Screen
+        name="BotList"
+        component={BotsScreen}
+        options={{ title: m(NAVIGATION_TAB_LABELS.bots) }}
+      />
+      {detailScreens(m)}
+    </TabStack.Navigator>
+  );
+}
+
 const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   threads: "Chats",
+  messaging: "MessagingTab",
+  bots: "BotsTab",
   pullRequests: "PullRequests",
   issues: "IssuesTab",
   usage: "UsageTab",
@@ -268,6 +310,36 @@ function TabsScreen() {
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "text.bubble" },
                       android: androidSymbolIcons["text.bubble"],
+                    }),
+                  }}
+                />
+              );
+            case "messaging":
+              return (
+                <Tabs.Screen
+                  key="MessagingTab"
+                  name="MessagingTab"
+                  component={MessagingTabStack}
+                  options={{
+                    title: m(NAVIGATION_TAB_LABELS.messaging),
+                    tabBarIcon: Platform.select({
+                      ios: { sfSymbol: "bubble.left.and.bubble.right" },
+                      android: androidSymbolIcons["bubble.left.and.bubble.right"],
+                    }),
+                  }}
+                />
+              );
+            case "bots":
+              return (
+                <Tabs.Screen
+                  key="BotsTab"
+                  name="BotsTab"
+                  component={BotsTabStack}
+                  options={{
+                    title: m(NAVIGATION_TAB_LABELS.bots),
+                    tabBarIcon: Platform.select({
+                      ios: { sfSymbol: "bolt.circle" },
+                      android: androidSymbolIcons["bolt.circle"],
                     }),
                   }}
                 />
