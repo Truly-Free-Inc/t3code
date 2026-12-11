@@ -95,6 +95,18 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
       tag: WS_METHODS.teamRelayStartTruSphereSignIn,
       scheduler: commandScheduler,
     }),
+    /** Redeems the code TruSphere's page showed; the key is bound when it succeeds. */
+    completeTruSphereSignIn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:complete-trusphere-sign-in",
+      tag: WS_METHODS.teamRelayCompleteTruSphereSignIn,
+      scheduler: commandScheduler,
+      onSettled: ({ environmentId }, registry) => refreshAll(environmentId, registry),
+    }),
+    cancelTruSphereSignIn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:cancel-trusphere-sign-in",
+      tag: WS_METHODS.teamRelayCancelTruSphereSignIn,
+      scheduler: commandScheduler,
+    }),
     rotateKey: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:rotate-key",
       tag: WS_METHODS.teamRelayRotateKey,

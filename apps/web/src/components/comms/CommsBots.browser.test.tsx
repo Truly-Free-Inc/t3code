@@ -130,7 +130,7 @@ describe("CommsBots", () => {
       input: { _tag: "startDm", people: ["c".repeat(64)] },
     });
     expect(state.navigate).toHaveBeenCalledWith({
-      to: "/comms/chat",
+      to: "/messaging/chat",
       search: { c: "g:dm-abc" },
     });
   });

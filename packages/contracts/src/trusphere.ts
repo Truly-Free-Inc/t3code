@@ -8,7 +8,11 @@ import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
  * `return`. The sign-in types here are the remote-safe code exchange that replaces it.
  */
 const Pubkey = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
-const ClientSessionId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{16,128}$/));
+/** A random id one client tab or app session makes; a sign-in or step-up is bound to it. */
+export const TruSphereClientSessionId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9_-]{16,128}$/),
+);
+const ClientSessionId = TruSphereClientSessionId;
 
 export const TruSphereSignInPurpose = Schema.Literals(["bind", "stepUp"]);
 export type TruSphereSignInPurpose = typeof TruSphereSignInPurpose.Type;

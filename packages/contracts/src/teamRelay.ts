@@ -3,6 +3,7 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { TruSphereClientSessionId, TruSphereProfileClaims } from "./trusphere.ts";
 
 /**
  * Team Relay (Labs): the org's self-hosted Nostr relay. This server holds the device key and
@@ -71,11 +72,48 @@ export const TeamRelayStatus = Schema.Struct({
 export type TeamRelayStatus = typeof TeamRelayStatus.Type;
 
 /**
- * A started TruSphere sign-in: the page to open in the system browser. TruSphere posts the
- * Google ID token back to this server's loopback callback, which binds the key.
+ * How a client starts a TruSphere sign-in. `loopback` (the default, and all older clients send)
+ * has TruSphere post back to this server, so the browser must run on this server's machine.
+ * `https_code` works from anywhere: TruSphere's page hands the person a one-use code, which the
+ * client brings back over its own connection with `completeTruSphereSignIn`.
  */
-export const TeamRelayTruSphereSignIn = Schema.Struct({ url: Schema.String });
+export const TeamRelayTruSphereSignInStart = Schema.Struct({
+  transport: Schema.optionalKey(Schema.Literals(["loopback", "https_code"])),
+  /** Required for `https_code`: only this client can complete or cancel the sign-in. */
+  clientSessionId: Schema.optionalKey(TruSphereClientSessionId),
+});
+export type TeamRelayTruSphereSignInStart = typeof TeamRelayTruSphereSignInStart.Type;
+
+/**
+ * A started TruSphere sign-in: the page to open in the system browser, and the state that names
+ * it for completing or cancelling. Older servers send only `url`.
+ */
+export const TeamRelayTruSphereSignIn = Schema.Struct({
+  url: Schema.String,
+  state: Schema.optionalKey(Schema.String),
+});
 export type TeamRelayTruSphereSignIn = typeof TeamRelayTruSphereSignIn.Type;
+
+/** The one-use code TruSphere's page showed, brought back by the client that started it. */
+export const TeamRelayTruSphereSignInComplete = Schema.Struct({
+  state: TrimmedNonEmptyString,
+  code: TrimmedNonEmptyString,
+  clientSessionId: TruSphereClientSessionId,
+});
+export type TeamRelayTruSphereSignInComplete = typeof TeamRelayTruSphereSignInComplete.Type;
+
+/** The key is bound. The claims only hint at a first-run focus; they grant nothing. */
+export const TeamRelayTruSphereSignInCompleted = Schema.Struct({
+  claims: Schema.NullOr(TruSphereProfileClaims),
+});
+export type TeamRelayTruSphereSignInCompleted = typeof TeamRelayTruSphereSignInCompleted.Type;
+
+/** Stops a started sign-in; a late callback or code for it is refused. */
+export const TeamRelayTruSphereSignInCancel = Schema.Struct({
+  state: TrimmedNonEmptyString,
+  clientSessionId: TruSphereClientSessionId,
+});
+export type TeamRelayTruSphereSignInCancel = typeof TeamRelayTruSphereSignInCancel.Type;
 
 /** Where TruSphere posts a finished sign-in; only a browser on this server's machine reaches it. */
 export const TEAM_RELAY_TRUSPHERE_RETURN_PATH = "/api/team-relay/trusphere-return";

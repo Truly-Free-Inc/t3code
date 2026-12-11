@@ -8,7 +8,6 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { teamRelayEnvironment } from "../../state/teamRelay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -28,6 +27,7 @@ import {
   useTeamRelayAdmin,
 } from "./teamRelayCommon";
 import { GoogleSignInButton, googleSignInSupported } from "./TeamRelayGoogleSignIn";
+import { TruSphereSignIn } from "../onboarding/TruSphereSignIn";
 
 /**
  * Messaging (the org's Team Relay) for the selected environment: the relay URL, this server's key
@@ -266,63 +266,15 @@ function TruSphereSignInRow({
 }) {
   const gt = useGT();
   const settings = useScopedSettings();
-  const canStart = useAtomValue(
-    teamRelayEnvironment.startTruSphereSignIn.permissionAtom(environmentId),
-  );
-  const start = useAtomCommand(teamRelayEnvironment.startTruSphereSignIn, {
-    label: "start TruSphere sign-in",
-  });
-  const [busy, setBusy] = useState(false);
-  const [waiting, setWaiting] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the bind finishes in the system browser; coming back to this window is when the status may have changed
-  useEffect(() => {
-    if (!waiting) return;
-    const check = () => {
-      if (document.visibilityState === "visible") onReturn();
-    };
-    window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", check);
-    };
-  }, [waiting, onReturn]);
-
   if (settings.teamRelayTruSphereUrl === "") return null;
-  const signIn = async () => {
-    setBusy(true);
-    setFailure(null);
-    const result = await start({ environmentId, input: {} });
-    if (result._tag !== "Success") {
-      setFailure(teamRelayFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
-      setBusy(false);
-      return;
-    }
-    try {
-      await ensureLocalApi().shell.openExternal(result.value.url);
-      setWaiting(true);
-    } catch {
-      setFailure(gt`Couldn't open the browser. Try again.`);
-    }
-    setBusy(false);
-  };
   return (
     <SettingsRow
       title={gt`Sign in with TruSphere`}
-      description={
-        waiting
-          ? gt`Finish signing in in your browser. This page updates when you come back.`
-          : gt`Binds this server's key to your relay account with your work Google account, in your browser. Works when this server runs on this computer.`
-      }
-      control={
-        <Button size="xs" variant="outline" disabled={!canStart || busy} onClick={signIn}>
-          <T>Sign in with TruSphere</T>
-        </Button>
-      }
+      description={gt`Binds this server's key to your relay account with your work Google account, in your browser. From another computer, TruSphere shows a code to paste here.`}
     >
-      <FailureNote failure={failure} />
+      <div className="px-4 pb-3">
+        <TruSphereSignIn environmentId={environmentId} onReturn={onReturn} onSignedIn={onReturn} />
+      </div>
     </SettingsRow>
   );
 }
