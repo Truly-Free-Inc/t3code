@@ -4,7 +4,7 @@
  * hands new mail to the routine router. The Gmail source signs in as a Google service account
  * with domain-wide delegation to the bot's mailbox (read-only scope), configured as a secret.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- RS256 signing; Effect's Crypto has no RSA signer.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- RS256 signing; Effect's Crypto has no RSA signer.
 import * as NodeCrypto from "node:crypto";
 
 import { sha256 } from "@noble/hashes/sha2";

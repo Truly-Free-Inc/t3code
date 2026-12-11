@@ -30,7 +30,7 @@ const people: Record<string, { email?: string; displayName: string }> = {
   UNOMAIL: { displayName: "Guest" },
 };
 
-const harness = Effect.gen(function* () {
+const harness = Effect.sync(() => {
   const posts: Array<SlackMessage> = [];
   const ephemeral: Array<{ user: string; text: string }> = [];
   const listeners = new Map<string, (envelope: SlackEnvelope) => Effect.Effect<void>>();
@@ -166,7 +166,7 @@ const run = <A>(
 
 it.effect("keeps tokens in the secret store and connects only team bots", () =>
   run(({ secretFiles, listeners }) =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       assert.deepEqual([...listeners.keys()], ["xoxb-1"]);
       const stored = [...secretFiles.values()].map((value) => new TextDecoder().decode(value));
       assert.isTrue(stored.some((value) => value.includes("xoxb-1")));

@@ -376,6 +376,6 @@ describe("ScheduledTasksSettings", () => {
 
     state.tasks = [botRoutine];
     await screen.rerender(<ScheduledTasksSettings />);
-    await expect.element(screen.getByText("No scheduled tasks")).toBeVisible();
+    await expect.element(screen.getByText("No scheduled tasks yet")).toBeVisible();
   });
 });
