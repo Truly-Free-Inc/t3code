@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   history: null as TeamRelayChatHistory | null,
   live: null as unknown,
   sharing: null as TeamRelayThreadSharing | null,
+  status: null as unknown,
   run: vi.fn(
     async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
       _tag: "Success",
@@ -37,6 +38,7 @@ const state = vi.hoisted(() => ({
 vi.mock("~/state/teamRelay", () => ({
   teamRelayEnvironment: {
     chatOverview: () => "overview",
+    status: () => "status",
     chatHistory: () => "history",
     chatLive: () => "live",
     threadSharing: () => "sharing",
@@ -46,7 +48,7 @@ vi.mock("~/state/teamRelay", () => ({
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (atom: "overview" | "history" | "live" | "sharing") => ({
+  useEnvironmentQuery: (atom: "overview" | "history" | "live" | "sharing" | "status") => ({
     data: state[atom],
     isPending: false,
     error: null,
@@ -119,13 +121,32 @@ const setup = (extra: Partial<typeof state> = {}) => {
   state.run.mockImplementation(async () => ({ _tag: "Success", value: {} }));
 };
 
-const renderAt = (conversation: string) =>
-  render(
+const renderAt = async (conversation: string, width = 1280) => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(width, 800);
+  const screen = await render(
     <SidebarProvider>
       <TeamRelayChatPage />
     </SidebarProvider>,
-    { router: `/?c=${conversation}` },
+    { router: conversation ? `/?c=${conversation}` : "/" },
   );
+  return {
+    [Symbol.asyncDispose]: async () => {
+      await screen[Symbol.asyncDispose]();
+      await page.viewport(viewport.width, viewport.height);
+    },
+  };
+};
+const post = (content: string, extra: Record<string, unknown> = {}) => ({
+  environmentId,
+  input: {
+    _tag: "post",
+    groupId: "general",
+    content,
+    clientOperationId: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/),
+    ...extra,
+  },
+});
 
 describe("TeamRelayChatPage", () => {
   it("lists conversations and sends a message only when submitted", async () => {
@@ -133,23 +154,23 @@ describe("TeamRelayChatPage", () => {
     await using _ = await renderAt("g:general");
     await expect.element(page.getByRole("button", { name: "general" })).toBeVisible();
     await expect.element(page.getByText("hello")).toBeVisible();
-    await userEvent.fill(page.getByRole("textbox", { name: "Message" }), "hi Bob");
-    expect(state.run).not.toHaveBeenCalled();
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "hi Bob");
+    expect(state.run).not.toHaveBeenCalledWith(post("hi Bob"));
     await userEvent.keyboard("{Enter}");
-    expect(state.run).toHaveBeenCalledTimes(1);
-    expect(state.run).toHaveBeenCalledWith({
-      environmentId,
-      input: { _tag: "post", groupId: "general", content: "hi Bob" },
-    });
+    expect(state.run).toHaveBeenCalledWith(post("hi Bob"));
   });
 
   it("says the org can read a standard DM and hides confidential DMs without confidential mode", async () => {
     setup();
     await using _ = await renderAt("g:dm-1");
     await expect
-      .element(page.getByText("Your org can read standard DMs. Retention and legal holds apply."))
+      .element(
+        page.getByText(
+          "Your org can read standard DMs. Messages are kept forever and legal holds apply.",
+        ),
+      )
       .toBeVisible();
-    expect(page.getByRole("combobox", { name: "Confidential message" }).elements()).toHaveLength(0);
+    expect(page.getByText("Confidential", { exact: true }).elements()).toHaveLength(0);
   });
 
   it("marks a confidential DM end-to-end encrypted and sends it as one", async () => {
@@ -159,15 +180,18 @@ describe("TeamRelayChatPage", () => {
     });
     await using _ = await renderAt(`c:${BOB}`);
     await expect.element(page.getByText("End-to-end encrypted")).toBeVisible();
-    await expect
-      .element(page.getByRole("combobox", { name: "Confidential message" }))
-      .toBeVisible();
-    expect(page.getByRole("button", { name: "Attach a file" }).elements()).toHaveLength(0);
-    await userEvent.fill(page.getByRole("textbox", { name: "Message" }), "secret");
+    await expect.element(page.getByText("Confidential", { exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: /Attach files/ }).elements()).toHaveLength(0);
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Bob" }), "secret");
     await userEvent.click(page.getByRole("button", { name: "Send" }));
     expect(state.run).toHaveBeenCalledWith({
       environmentId,
-      input: { _tag: "sendConfidential", peer: BOB, content: "secret" },
+      input: {
+        _tag: "sendConfidential",
+        peer: BOB,
+        content: "secret",
+        clientOperationId: expect.any(String),
+      },
     });
   });
 
@@ -183,7 +207,7 @@ describe("TeamRelayChatPage", () => {
       ),
     }));
     await using _ = await renderAt("g:general");
-    await userEvent.fill(page.getByRole("textbox", { name: "Message" }), "hi");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "hi");
     await userEvent.keyboard("{Enter}");
     await expect
       .element(page.getByRole("alert"))
@@ -205,7 +229,7 @@ describe("TeamRelayChatPage", () => {
       await expect
         .element(page.getByText("Your level lets you read this thread only."))
         .toBeVisible();
-      expect(page.getByRole("textbox", { name: "Message" }).elements()).toHaveLength(0);
+      expect(page.getByRole("textbox", { name: /^Message/ }).elements()).toHaveLength(0);
     }
     setup({ overview: overview({ channels: [{ ...thread, level: "prompt" }] }) });
     await using _ = await renderAt("g:t3-abc");
@@ -258,6 +282,175 @@ describe("TeamRelayChatPage", () => {
         action: "answer_approval",
         requestId: "request-1",
         decision: "accept",
+      },
+    });
+  });
+});
+
+describe("Messaging collaboration", () => {
+  const mine = (id: string, content: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    author: ME,
+    createdAt: 1_765_000_100,
+    content,
+    edited: false,
+    attachments: [],
+    ...extra,
+  });
+
+  it("shows one pane at a time below 768px, with a way back to the list", async () => {
+    setup();
+    await using _ = await renderAt("g:general", 375);
+    await expect.element(page.getByText("hello")).toBeVisible();
+    expect(page.getByRole("navigation", { name: "Conversations" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Back to conversations" }));
+    await expect.element(page.getByRole("navigation", { name: "Conversations" })).toBeVisible();
+  });
+
+  it("greets with a way to start when no conversation is open", async () => {
+    setup();
+    await using _ = await renderAt("");
+    await expect.element(page.getByText("Pick a channel or conversation")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Browse channels" }));
+    await expect.element(page.getByRole("switch", { name: "Show archived" })).toBeVisible();
+  });
+
+  it("autocompletes an @mention and tags the person on send", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "hi @Bo");
+    await expect.element(page.getByRole("option", { name: "Bob" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("hi @Bob ");
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith(post("hi @Bob", { mentions: [BOB] }));
+  });
+
+  it("opens a thread, replies in it and also sends to the channel", async () => {
+    setup({
+      history: {
+        messages: [
+          {
+            id: "root",
+            author: BOB,
+            createdAt: 1_765_000_000,
+            content: "deploy?",
+            edited: true,
+            attachments: [],
+          },
+          { ...mine("r1", "thread only reply"), rootId: "root" },
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("(edited)")).toBeVisible();
+    expect(page.getByText("thread only reply").elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "1 reply" }));
+    const thread = page.getByRole("complementary", { name: "Thread" });
+    await expect.element(thread.getByText("thread only reply")).toBeVisible();
+    await userEvent.fill(thread.getByRole("textbox", { name: "Reply in thread" }), "yes");
+    await userEvent.click(thread.getByRole("checkbox"));
+    await userEvent.click(thread.getByRole("button", { name: "Reply", exact: true }));
+    expect(state.run).toHaveBeenCalledWith(post("yes", { rootId: "root", alsoToChannel: true }));
+    await userEvent.click(thread.getByRole("textbox", { name: "Reply in thread" }));
+    await userEvent.keyboard("{Escape}");
+    expect(page.getByRole("complementary", { name: "Thread" }).elements()).toHaveLength(0);
+  });
+
+  it("removes a message only after confirming, and marks removed ones", async () => {
+    setup({
+      history: { messages: [mine("m9", "oops")], activity: [], hasMore: false },
+      live: { messages: [], deleted: new Set(["gone"]), activity: [], pings: {} },
+    });
+    await using _ = await renderAt("g:general");
+    await userEvent.click(page.getByRole("button", { name: "Message actions" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Remove" }));
+    expect(state.run).not.toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ _tag: "delete" }) }),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Remove", exact: true }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "delete", groupId: "general", eventId: "m9" },
+    });
+  });
+
+  it("locks an archived channel and offers an org admin Restore", async () => {
+    setup({
+      overview: overview({
+        channels: [
+          {
+            groupId: "general",
+            name: "general",
+            kind: "public",
+            member: true,
+            members: [ME, BOB],
+            lastActivityAt: 1,
+            archived: true,
+          },
+        ],
+      }),
+      status: { identity: { orgRole: "admin" } },
+    });
+    await using _ = await renderAt("g:general");
+    await expect
+      .element(page.getByText("This channel is archived.", { exact: false }))
+      .toBeVisible();
+    expect(page.getByRole("textbox", { name: /^Message/ }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Restore channel" }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "restoreChannel", groupId: "general" },
+    });
+  });
+
+  it("searches Messaging from Mod+F and jumps to a hit", async () => {
+    setup();
+    state.run.mockImplementation(async (value) => {
+      const input = (value as { input: { _tag: string } }).input;
+      return input._tag === "search"
+        ? {
+            _tag: "Success",
+            value: {
+              found: [
+                {
+                  groupId: "general",
+                  message: {
+                    id: "m1",
+                    author: BOB,
+                    createdAt: 1_765_000_000,
+                    content: "hello",
+                    edited: false,
+                    attachments: [],
+                  },
+                },
+              ],
+            },
+          }
+        : { _tag: "Success", value: {} };
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("hello")).toBeVisible();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    const box = page.getByRole("textbox", { name: "Search messages" });
+    await expect.element(box).toBeVisible();
+    await userEvent.fill(box, "hello");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("option")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        _tag: "fetchAround",
+        around: {
+          conversation: { _tag: "group", groupId: "general" },
+          eventId: "m1",
+          before: 25,
+          after: 25,
+        },
       },
     });
   });

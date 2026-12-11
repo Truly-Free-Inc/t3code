@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyMention,
+  channelTimeline,
+  cursorBefore,
   dmTitle,
+  mentionAt,
+  mentionCandidates,
+  mentionedPubkeys,
   mergeConversation,
+  nextReadCursor,
+  operationIdFor,
   otherPeople,
   parseConversationKey,
   pendingRequests,
+  replyCountOf,
+  splitMentions,
+  threadOf,
+  unreadOf,
 } from "./teamRelayChat.logic";
 
 const ALICE = "a".repeat(64);
@@ -29,7 +41,7 @@ describe("parseConversationKey", () => {
 });
 
 describe("mergeConversation", () => {
-  it("orders pages and live messages by time, takes live edits and drops deletions", () => {
+  it("orders pages and live messages by time, takes live edits and marks deletions removed", () => {
     const older = { messages: [message("m1", 1)], activity: [], hasMore: false };
     const newest = { messages: [message("m2", 2), message("m3", 3)], activity: [], hasMore: true };
     const live = {
@@ -39,8 +51,12 @@ describe("mergeConversation", () => {
       pings: {},
     };
     const items = mergeConversation([newest, older], live);
-    expect(items.map((item) => item.id)).toEqual(["m1", "m2", "m4"]);
-    expect(items[1]).toMatchObject({ message: { content: "edited", edited: true } });
+    expect(items.map((item) => item.id)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(items[1]).toMatchObject({
+      message: { content: "edited", edited: true },
+      removed: false,
+    });
+    expect(items[2]).toMatchObject({ removed: true });
   });
 
   it("keeps only requests whose newest state is pending", () => {
@@ -87,5 +103,124 @@ describe("people with several keys", () => {
 
   it("titles a DM by the other people", () => {
     expect(dmTitle({ members: [ALICE, BOB] }, overview)).toBe("Bob");
+  });
+});
+
+describe("threads", () => {
+  const items = mergeConversation(
+    [
+      {
+        messages: [
+          message("root", 1),
+          { ...message("r1", 2), rootId: "root" },
+          { ...message("r2", 3), rootId: "root", alsoToChannel: true },
+          message("other", 4),
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    ],
+    null,
+  );
+
+  it("keeps thread-only replies out of the channel", () => {
+    expect(channelTimeline(items).map((item) => item.id)).toEqual(["root", "r2", "other"]);
+  });
+
+  it("collects a thread's root and replies in order", () => {
+    const thread = threadOf(items, "root");
+    expect(thread.root?.id).toBe("root");
+    expect(thread.replies.map((item) => item.id)).toEqual(["r1", "r2"]);
+  });
+
+  it("counts replies from the server or from what loaded, whichever is more", () => {
+    expect(replyCountOf(items, { id: "root" })).toBe(2);
+    expect(replyCountOf(items, { id: "root", replyCount: 7 })).toBe(7);
+  });
+});
+
+describe("mentions", () => {
+  const BOB = "b".repeat(64);
+  const BOT = "e".repeat(64);
+  const overview = {
+    me: ALICE,
+    people: [
+      { pubkey: ALICE, displayName: "Alice" },
+      { pubkey: BOB, displayName: "Bob" },
+      { pubkey: BOT, displayName: "Bobby Bot", bot: true as const },
+    ],
+  };
+
+  it("finds the @word before the caret but not inside an email address", () => {
+    expect(mentionAt("hi @bo", 6)).toEqual({ start: 3, query: "bo" });
+    expect(mentionAt("@", 1)).toEqual({ start: 0, query: "" });
+    expect(mentionAt("mail a@bo", 9)).toBeNull();
+    expect(mentionAt("hi @bo there", 12)).toBeNull();
+  });
+
+  it("ranks channel members and prefix matches first and never offers me", () => {
+    expect(mentionCandidates("bo", overview, [BOT]).map((p) => p.displayName)).toEqual([
+      "Bobby Bot",
+      "Bob",
+    ]);
+    expect(mentionCandidates("ali", overview, [])).toEqual([]);
+  });
+
+  it("inserts the name and keeps only mentions still in the text", () => {
+    expect(applyMention("hi @bo!", 3, 6, "Bob")).toEqual({ text: "hi @Bob !", caret: 8 });
+    const picked = [
+      { pubkey: BOB, displayName: "Bob" },
+      { pubkey: BOT, displayName: "Bobby Bot" },
+    ];
+    expect(mentionedPubkeys("ping @Bobby Bot", picked)).toEqual([BOB, BOT]);
+    expect(mentionedPubkeys("ping @Bob", picked)).toEqual([BOB]);
+    expect(mentionedPubkeys("ping", picked)).toEqual([]);
+  });
+
+  it("splits text around mentioned names, longest name first", () => {
+    expect(splitMentions("hey @Bobby Bot and @Bob", [BOB, BOT], overview.people)).toEqual([
+      { text: "hey ", mention: false, start: 0 },
+      { text: "@Bobby Bot", mention: true, start: 4 },
+      { text: " and ", mention: false, start: 14 },
+      { text: "@Bob", mention: true, start: 19 },
+    ]);
+    expect(splitMentions("plain", undefined, overview.people)).toEqual([
+      { text: "plain", mention: false, start: 0 },
+    ]);
+  });
+});
+
+describe("unread and read cursors", () => {
+  const items = mergeConversation(
+    [{ messages: [message("m1", 1), message("m2", 2)], activity: [], hasMore: false }],
+    null,
+  );
+
+  it("prefers the server's counts and falls back to a ping dot", () => {
+    const channel = { lastActivityAt: 5, unreadCount: 3, mentionCount: 1 };
+    expect(unreadOf(channel, 9, false)).toEqual({ count: 3, mentions: 1, dot: false });
+    expect(unreadOf({ lastActivityAt: 5 }, 9, false)).toEqual({ count: 0, mentions: 0, dot: true });
+    expect(unreadOf({ lastActivityAt: 5 }, 4, false).dot).toBe(false);
+    expect(unreadOf(channel, 9, true)).toEqual({ count: 0, mentions: 0, dot: false });
+  });
+
+  it("moves the cursor only forward to the newest message", () => {
+    expect(nextReadCursor(items, undefined)).toEqual({ eventId: "m2", at: 2 });
+    expect(nextReadCursor(items, { eventId: "m1", at: 1 })).toEqual({ eventId: "m2", at: 2 });
+    expect(nextReadCursor(items, { eventId: "m2", at: 2 })).toBeNull();
+    expect(nextReadCursor(items, { eventId: "later", at: 9 })).toBeNull();
+  });
+
+  it("marks unread from a message by pointing the cursor just before it", () => {
+    expect(cursorBefore(items, "m2")).toEqual({ eventId: "m1", at: 1 });
+    expect(cursorBefore(items, "m1")).toBeNull();
+  });
+});
+
+describe("operationIdFor", () => {
+  it("reuses the id while the same send is retried", () => {
+    const first = operationIdFor(null, "hello", () => "id-1-aaaa");
+    expect(operationIdFor(first, "hello", () => "id-2-bbbb")).toBe(first);
+    expect(operationIdFor(first, "changed", () => "id-2-bbbb").id).toBe("id-2-bbbb");
   });
 });
