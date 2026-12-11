@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off - verifies generated remote scripts using real shell and Node processes.
+// oxlint-disable effecttsgo/node-builtin-import -- verifies generated remote scripts using real shell and Node processes.
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import { expect, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
@@ -132,10 +133,10 @@ it.effect("starts the hub requiring a session token and reports the one it print
           encoding: "utf8",
         });
       try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
+        const state = NodePath.join(home, INSTALL_IDENTITY.homeDirName, "device/hosts/owner");
         const install = NodePath.join(
           home,
-          ".t3/device/tools",
+          `${INSTALL_IDENTITY.homeDirName}/device/tools`,
           `expo-device-hub@${DEVICE_HUB_VERSION}`,
         );
         const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
@@ -152,6 +153,14 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
   console.log("  Local:   http://localhost/" + (token ? "?token=" + token : ""));
   console.log("state-dir=" + process.env.EXPO_DEVICE_HUB_STATE_DIR);
 });`,
+        );
+
+        // Earlier hub runs log multibyte text, such as Apple's curly-quoted CoreDevice errors.
+        await NodeFSP.mkdir(state, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(state, "hub.log"),
+          "“Get Display Info” is not supported\n".repeat(20),
+          { mode: 0o600 },
         );
 
         const started = run("start");

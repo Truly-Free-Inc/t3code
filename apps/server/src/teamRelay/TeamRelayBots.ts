@@ -150,14 +150,12 @@ const make = Effect.gen(function* () {
   );
 
   const botKey = (botId: BotId) =>
-    secrets
-      .getOrCreateRandom(keySecretName(botId), 32)
-      .pipe(
-        Effect.mapError(
-          () =>
-            new TeamRelayError({ reason: "failed", detail: "The bot's key could not be read." }),
-        ),
-      );
+    secrets.getOrCreateRandom(keySecretName(botId), 32).pipe(
+      Effect.tapError((cause) => Effect.logWarning("Could not read a bot's relay key", cause)),
+      Effect.mapError(
+        () => new TeamRelayError({ reason: "failed", detail: "The bot's key could not be read." }),
+      ),
+    );
 
   /** Adapter-side refusals; BotService records wakes, questions and answers itself. */
   const audit = Effect.fn("TeamRelayBots.audit")(

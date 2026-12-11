@@ -366,10 +366,9 @@ it.effect("alerts the owner when a run costs twice the bot's median", () =>
 it.effect("three failures in a row pause the routine as repeated_failures", () =>
   withRoutines((routines, world) =>
     Effect.gen(function* () {
-      const results = [];
-      for (const n of [1, 2, 3]) {
-        results.push(yield* runOnce(routines, world, n, { input: 0, output: 0 }, "failed", "boom"));
-      }
+      const results = yield* Effect.forEach([1, 2, 3], (n) =>
+        runOnce(routines, world, n, { input: 0, output: 0 }, "failed", "boom"),
+      );
       expect(results[1]!.pause).toBeUndefined();
       expect(results[2]!.pause).toEqual({ by: "system", reason: "repeated_failures" });
       expect((yield* routines.overview(botId)).routines[0]?.health).toBe("failing");

@@ -21,7 +21,7 @@ import {
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
 import { ComposerPrimaryActions } from "../chat/ComposerPrimaryActions";
-import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "../chat/ComposerSpeechButton";
+import { ComposerSpeechControls, ComposerSpeechNotice } from "../chat/ComposerSpeechButton";
 import { ComposerSurface, composerMainSurfaceClassName } from "../chat/ComposerSurface";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 
@@ -240,30 +240,32 @@ export function BotComposer({
                     onPreviousPendingQuestion={() => {}}
                     onInterrupt={() => {}}
                     hideCompactToggle={dictationTakesFooter}
-                  >
-                    {speechInput.available ? (
-                      <>
-                        <ComposerSpeechRecordingPill
+                    speechNotice={
+                      <ComposerSpeechNotice
+                        state={speechInput.state}
+                        download={null}
+                        disabled={disabled || sending}
+                        onStart={() => void speechInput.start()}
+                        onCancel={() => speechInput.cancel()}
+                        onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                      />
+                    }
+                    speechAction={
+                      speechInput.available ? (
+                        <ComposerSpeechControls
+                          floatingStatus
                           state={speechInput.state}
-                          progress={null}
-                          finishShortcutLabel={dictationShortcutLabel}
-                          cancelShortcutLabel="Esc"
-                          level={speechInput.level}
-                          recordingStartedAt={speechInput.recordingStartedAt}
+                          shortcutLabel={dictationShortcutLabel}
                           disabled={disabled || sending}
                           onStart={() => void speechInput.start()}
                           onStop={() => void speechInput.stop()}
                           onCancel={() => speechInput.cancel()}
                           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
                         />
-                        <ComposerSpeechButton
-                          state={speechInput.state}
-                          shortcutLabel={dictationShortcutLabel}
-                          disabled={disabled || sending}
-                          onStart={() => void speechInput.start()}
-                        />
-                      </>
-                    ) : null}
+                      ) : null
+                    }
+                  >
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}

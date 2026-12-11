@@ -1,0 +1,107 @@
+import * as Effect from "effect/Effect";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import Fork001 from "./Migrations/fork/001_Bots.ts";
+import Fork002 from "./Migrations/fork/002_TeamRelayBots.ts";
+import Fork003 from "./Migrations/fork/003_BotGateway.ts";
+import Fork004 from "./Migrations/fork/004_BotRoutines.ts";
+import Fork005 from "./Migrations/fork/005_BotRoutineLedger.ts";
+import Fork006 from "./Migrations/fork/006_BotSkills.ts";
+import Fork007 from "./Migrations/fork/007_ScheduledTaskSkills.ts";
+import Fork008 from "./Migrations/fork/008_RoutineTriggers.ts";
+import Fork009 from "./Migrations/fork/009_RoutineMailboxCursor.ts";
+import Fork010 from "./Migrations/fork/010_BotAvatar.ts";
+
+// Fork-only schema keeps its own ledger: upstream numbers its migrations sequentially and the
+// migrator skips every id up to the highest recorded, so sharing ids would drop upstream schema.
+const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
+
+const forkMigrationEntries = [
+  [1, "Bots", Fork001],
+  [2, "TeamRelayBots", Fork002],
+  [3, "BotGateway", Fork003],
+  [4, "BotRoutines", Fork004],
+  [5, "BotRoutineLedger", Fork005],
+  [6, "BotSkills", Fork006],
+  [7, "ScheduledTaskSkills", Fork007],
+  [8, "RoutineTriggers", Fork008],
+  [9, "RoutineMailboxCursor", Fork009],
+  [10, "BotAvatar", Fork010],
+] as const;
+
+const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));
+
+// Fork builds before the split recorded fork migration N as upstream id 133 + N.
+const LEGACY_UPSTREAM_OFFSET = 133;
+const legacyUpstreamIds = new Map<number, string>(
+  forkMigrationEntries.map(([id, name]) => [id + LEGACY_UPSTREAM_OFFSET, name]),
+);
+
+const tableExists = Effect.fn("ForkMigrations.tableExists")(function* (table: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${table}`;
+  return rows.length > 0;
+});
+
+const legacyForkRows = Effect.fn("ForkMigrations.legacyForkRows")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  if (!(yield* tableExists("effect_sql_migrations"))) return [];
+  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id > ${LEGACY_UPSTREAM_OFFSET}
+  `;
+  return rows.filter((row) => legacyUpstreamIds.get(row.migration_id) === row.name);
+});
+
+export const hasPendingForkMigrations = Effect.fn("ForkMigrations.hasPending")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  if ((yield* legacyForkRows()).length > 0) return true;
+  if (!(yield* tableExists(FORK_MIGRATIONS_TABLE))) return true;
+  const [row] = yield* sql<{ readonly latestId: number | null }>`
+    SELECT MAX(migration_id) AS latestId FROM ${sql(FORK_MIGRATIONS_TABLE)}
+  `;
+  return (row?.latestId ?? 0) < latestForkMigrationId;
+});
+
+// Moves fork rows out of upstream's ledger so upstream's own ids 134+ can run.
+export const adoptLegacyForkMigrations = Effect.fn("ForkMigrations.adoptLegacy")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const legacy = yield* legacyForkRows();
+  if (legacy.length === 0) return;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS ${sql(FORK_MIGRATIONS_TABLE)} (
+          migration_id integer PRIMARY KEY NOT NULL,
+          created_at datetime NOT NULL DEFAULT current_timestamp,
+          name VARCHAR(255) NOT NULL
+        )
+      `;
+      for (const row of legacy) {
+        yield* sql`
+          INSERT OR IGNORE INTO ${sql(FORK_MIGRATIONS_TABLE)} (migration_id, name)
+          VALUES (${row.migration_id - LEGACY_UPSTREAM_OFFSET}, ${row.name})
+        `;
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${row.migration_id}`;
+      }
+    }),
+  );
+  yield* Effect.log("Moved fork migrations into their own ledger").pipe(
+    Effect.annotateLogs({ migrations: legacy.map((row) => `${row.migration_id}_${row.name}`) }),
+  );
+});
+
+const run = Migrator.make({});
+
+// The migrator always takes a write lock, which a read-only CLI startup must not do for a no-op.
+export const runForkMigrations = Effect.fn("ForkMigrations.run")(function* () {
+  if (!(yield* hasPendingForkMigrations())) return [];
+  return yield* run({
+    loader: Migrator.fromRecord(
+      Object.fromEntries(
+        forkMigrationEntries.map(([id, name, migration]) => [`${id}_${name}`, migration]),
+      ),
+    ),
+    table: FORK_MIGRATIONS_TABLE,
+  });
+});
