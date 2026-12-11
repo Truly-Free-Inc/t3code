@@ -1599,6 +1599,10 @@ export const ServerSettings = Schema.Struct({
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
+  botsDefaultRuntimeMode: RuntimeMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("full-access")),
+  ),
   /** The Team Relay's wss:// URL; Messaging is on whenever it is set. */
   teamRelayUrl: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(BUILT_IN_TEAM_RELAY_URL)),
@@ -2324,6 +2328,7 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
+  botsDefaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),

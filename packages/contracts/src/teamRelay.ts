@@ -88,6 +88,18 @@ export type TeamRelayPerson = typeof TeamRelayPerson.Type;
 
 export const TeamRelayPeople = Schema.Array(TeamRelayPerson);
 
+/**
+ * `teamrelay.resolvekey`, as a bot's host asks it: the active person holding a key. `email`
+ * names the asker at a bot's OAuth gateway; a relay that leaves it out fails gateway turns.
+ */
+export const TeamRelayResolvedKey = Schema.Struct({
+  personId: Schema.String,
+  displayName: Schema.String,
+  pubkeys: Schema.Array(Pubkey),
+  email: Schema.optionalKey(Schema.String),
+});
+export type TeamRelayResolvedKey = typeof TeamRelayResolvedKey.Type;
+
 /** A bot on the relay, as `teamrelay.listbots` reports it (team-relay docs/bots.md). */
 export const TeamRelayBot = Schema.Struct({
   pubkey: Pubkey,

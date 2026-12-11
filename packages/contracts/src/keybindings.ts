@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { ForwardCompatibleArray, TrimmedString } from "./baseSchemas.ts";
+import { TRUCODE_KEYBINDING_COMMANDS } from "./truCodeKeybindings.ts";
 
 const MAX_KEYBINDING_VALUE_LENGTH = 64;
 const MAX_KEYBINDING_WHEN_LENGTH = 256;
@@ -88,6 +89,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "projectSearch.toggle",
   "usage.open",
   "teamRelay.open",
+  ...TRUCODE_KEYBINDING_COMMANDS,
   "theme.select",
   "appearance.cycle",
   "themeEditor.toggle",

@@ -1,19 +1,33 @@
 import { describe, expect, it } from "@effect/vitest";
 import { hexToBytes } from "@noble/hashes/utils";
+import * as Schema from "effect/Schema";
 
 import {
   authorizeThreadAction,
   computeEventId,
+  editMetadataTags,
   giftWrapDm,
   KIND,
+  mentionTags,
   nip44ConversationKey,
   nip44Decrypt,
   nip44Encrypt,
   publicKeyOf,
+  putUserTags,
+  reactionTags,
+  READ_CURSORS_D_TAG,
+  ReadCursorsContent,
+  removeUserTags,
+  searchFilter,
   signEvent,
+  threadRefsOf,
+  threadReplyTags,
   unwrapGiftWrap,
   type NostrEvent,
 } from "./nostr.ts";
+
+const decodeReadCursors = Schema.decodeSync(ReadCursorsContent);
+const encodeReadCursors = Schema.encodeSync(ReadCursorsContent);
 
 const key = (n: number) => new Uint8Array(32).fill(n);
 const ALICE = key(1);
@@ -149,5 +163,71 @@ describe("authorizeThreadAction", () => {
 
   it("ignores grants not signed by the pinned relay key", () => {
     expect(check("send_prompt", [grant(publicKeyOf(BOB), "full", MALLORY)])).toBe("deny");
+  });
+});
+
+describe("chat tags", () => {
+  const ROOT = "1".repeat(64);
+  const PARENT = "2".repeat(64);
+  const AUTHOR = "a".repeat(64);
+
+  it("writes NIP-10 thread markers that read back the same", () => {
+    expect(threadRefsOf({ tags: threadReplyTags({ rootId: ROOT }) })).toEqual({
+      rootId: ROOT,
+      alsoToChannel: false,
+    });
+    const nested = threadReplyTags({ rootId: ROOT, replyTo: PARENT, alsoToChannel: true });
+    expect(nested).toEqual([
+      ["e", ROOT, "", "root"],
+      ["e", PARENT, "", "reply"],
+      ["also", "channel"],
+    ]);
+    expect(threadRefsOf({ tags: nested })).toEqual({
+      rootId: ROOT,
+      replyTo: PARENT,
+      alsoToChannel: true,
+    });
+    expect(threadRefsOf({ tags: [["h", "general"]] })).toEqual({ alsoToChannel: false });
+  });
+
+  it("matches the relay's kinds and tags for reactions, mentions and moderation", () => {
+    expect([KIND.reaction, KIND.groupRemoveUser, KIND.groupEditMetadata, KIND.appData]).toEqual([
+      7, 9001, 9002, 30078,
+    ]);
+    expect(reactionTags({ groupId: "general", eventId: ROOT, author: AUTHOR })).toEqual([
+      ["h", "general"],
+      ["e", ROOT],
+      ["p", AUTHOR],
+    ]);
+    expect(mentionTags([AUTHOR, AUTHOR])).toEqual([["p", AUTHOR]]);
+    expect(putUserTags({ groupId: "general", people: [AUTHOR], role: "admin" })).toEqual([
+      ["h", "general"],
+      ["p", AUTHOR, "admin"],
+    ]);
+    expect(removeUserTags({ groupId: "general", pubkey: AUTHOR })).toEqual([
+      ["h", "general"],
+      ["p", AUTHOR],
+    ]);
+    expect(editMetadataTags({ groupId: "general", about: "" })).toEqual([
+      ["h", "general"],
+      ["about", ""],
+    ]);
+  });
+
+  it("scopes a NIP-50 search with filter keys, not query operators", () => {
+    expect(searchFilter({ query: "deploy", groupIds: ["general"], authors: [AUTHOR] })).toEqual({
+      kinds: [KIND.chat],
+      search: "deploy",
+      "#h": ["general"],
+      authors: [AUTHOR],
+      limit: 50,
+    });
+  });
+
+  it("round-trips read cursors", () => {
+    expect(READ_CURSORS_D_TAG).toBe("trucode:read-cursors");
+    const json = JSON.stringify({ v: 1, cursors: { "g:general": { eventId: ROOT, at: 5 } } });
+    const decoded = decodeReadCursors(json);
+    expect(encodeReadCursors(decoded)).toBe(json);
   });
 });

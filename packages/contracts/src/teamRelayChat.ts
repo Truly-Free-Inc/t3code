@@ -36,6 +36,23 @@ export const TeamRelayAttachment = Schema.Struct({
 });
 export type TeamRelayAttachment = typeof TeamRelayAttachment.Type;
 
+/** One emoji's reactions (NIP-25, kind 7) on a message. */
+export const TeamRelayReaction = Schema.Struct({
+  emoji: Schema.String,
+  count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  /** This person's own reaction with this emoji; a `delete` of it takes the reaction back. */
+  myEventId: Schema.optionalKey(EventId),
+});
+export type TeamRelayReaction = typeof TeamRelayReaction.Type;
+
+/** How far this person has read a conversation, kept in their NIP-78 read-cursor event. */
+export const TeamRelayReadCursor = Schema.Struct({
+  eventId: EventId,
+  /** The read message's `createdAt`: everything at or before it counts as read. */
+  at: Schema.Number,
+});
+export type TeamRelayReadCursor = typeof TeamRelayReadCursor.Type;
+
 export const TeamRelayChatMessage = Schema.Struct({
   id: Schema.String,
   author: Pubkey,
@@ -53,6 +70,16 @@ export const TeamRelayChatMessage = Schema.Struct({
   approval: Schema.optionalKey(
     Schema.Struct({ groupId: GroupId, requestId: Schema.String, askers: Schema.Array(Pubkey) }),
   ),
+  /** A thread reply (NIP-10): the thread's first message, and the message it answers if not that. */
+  rootId: Schema.optionalKey(EventId),
+  replyTo: Schema.optionalKey(EventId),
+  /** A thread reply also shown in the channel. */
+  alsoToChannel: Schema.optionalKey(Schema.Boolean),
+  /** On a thread's first message: how many replies it has. */
+  replyCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** People and bots the message mentions (NIP-27 `p` tags). */
+  mentions: Schema.optionalKey(Schema.Array(Pubkey)),
+  reactions: Schema.optionalKey(Schema.Array(TeamRelayReaction)),
 });
 export type TeamRelayChatMessage = typeof TeamRelayChatMessage.Type;
 
@@ -109,6 +136,12 @@ export const TeamRelayChatChannel = Schema.Struct({
   level: Schema.optionalKey(TeamRelayThreadShareLevel),
   owner: Schema.optionalKey(Schema.Boolean),
   lastActivityAt: Schema.Number,
+  /** The channel's topic (NIP-29 `about`). */
+  about: Schema.optionalKey(Schema.String),
+  readCursor: Schema.optionalKey(TeamRelayReadCursor),
+  /** Messages after `readCursor` from other people, and those of them that mention this person. */
+  unreadCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  mentionCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TeamRelayChatChannel = typeof TeamRelayChatChannel.Type;
 
@@ -196,11 +229,43 @@ export const teamRelayThreadActionAllowed = (
 /** Largest file this server uploads for a client in one call. */
 export const TEAM_RELAY_MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
+/**
+ * A NIP-50 search of the channels and DMs this person may read; the relay enforces that. The
+ * relay matches plain words, so scoping goes in the fields, never as `from:` or `in:` text.
+ */
+export const TeamRelayChatSearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  groupIds: Schema.optionalKey(Schema.Array(GroupId)),
+  authors: Schema.optionalKey(Schema.Array(Pubkey)),
+  /** Seconds since the epoch, inclusive. */
+  since: Schema.optionalKey(Schema.Number),
+  until: Schema.optionalKey(Schema.Number),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+});
+export type TeamRelayChatSearchInput = typeof TeamRelayChatSearchInput.Type;
+
+export const TeamRelayChatSearchHit = Schema.Struct({
+  groupId: GroupId,
+  message: TeamRelayChatMessage,
+});
+export type TeamRelayChatSearchHit = typeof TeamRelayChatSearchHit.Type;
+
+/** A channel role a NIP-29 put-user can set; without one, existing members keep theirs. */
+export const TeamRelayChannelRole = Schema.Literals(["member", "admin"]);
+export type TeamRelayChannelRole = typeof TeamRelayChannelRole.Type;
+
 export const TeamRelayChatAction = Schema.Union([
   Schema.TaggedStruct("post", {
     groupId: GroupId,
     content: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(TeamRelayAttachment)),
+    /** Reply in the thread under this message (NIP-10 `root`). */
+    rootId: Schema.optionalKey(EventId),
+    /** The reply's direct parent, when it isn't `rootId` (NIP-10 `reply`). */
+    replyTo: Schema.optionalKey(EventId),
+    alsoToChannel: Schema.optionalKey(Schema.Boolean),
+    /** Mentioned people and bots, one NIP-27 `p` tag each; a mention wakes a bot. */
+    mentions: Schema.optionalKey(Schema.Array(Pubkey)),
   }),
   Schema.TaggedStruct("edit", {
     groupId: GroupId,
@@ -233,6 +298,37 @@ export const TeamRelayChatAction = Schema.Union([
     requestId: Schema.optionalKey(Schema.String),
     decision: Schema.optionalKey(Schema.Literals(["accept", "decline"])),
   }),
+  /** NIP-25 reaction. To take it back, `delete` the reaction's event (`myEventId`). */
+  Schema.TaggedStruct("react", {
+    groupId: GroupId,
+    eventId: EventId,
+    /** The reacted-to message's author, for the reaction's `p` tag. */
+    author: Schema.optionalKey(Pubkey),
+    emoji: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  }),
+  /** NIP-29 put-user (kind 9000): add people or bots to a channel, or change their role. */
+  Schema.TaggedStruct("putUser", {
+    groupId: GroupId,
+    people: Schema.Array(Pubkey).check(Schema.isMinLength(1)),
+    role: Schema.optionalKey(TeamRelayChannelRole),
+  }),
+  /** NIP-29 remove-user (kind 9001). Anyone may remove themselves; others need a channel admin. */
+  Schema.TaggedStruct("removeUser", { groupId: GroupId, pubkey: Pubkey }),
+  /** NIP-29 edit-metadata (kind 9002): a channel admin renames it or sets its topic. */
+  Schema.TaggedStruct("editMetadata", {
+    groupId: GroupId,
+    name: Schema.optionalKey(TrimmedNonEmptyString),
+    about: Schema.optionalKey(Schema.String),
+  }),
+  /**
+   * Moves this person's read cursor: forward marks read, back marks unread, and null marks the
+   * whole conversation unread.
+   */
+  Schema.TaggedStruct("setReadCursor", {
+    conversation: TeamRelayConversation,
+    cursor: Schema.NullOr(TeamRelayReadCursor),
+  }),
+  Schema.TaggedStruct("search", { search: TeamRelayChatSearchInput }),
 ]);
 export type TeamRelayChatAction = typeof TeamRelayChatAction.Type;
 
@@ -241,6 +337,8 @@ export const TeamRelayChatActionResult = Schema.Struct({
   eventId: Schema.optionalKey(Schema.String),
   attachment: Schema.optionalKey(TeamRelayAttachment),
   file: Schema.optionalKey(Schema.Struct({ mime: Schema.String, dataBase64: Schema.String })),
+  /** A `search` action's hits, newest first. */
+  found: Schema.optionalKey(Schema.Array(TeamRelayChatSearchHit)),
 });
 export type TeamRelayChatActionResult = typeof TeamRelayChatActionResult.Type;
 
