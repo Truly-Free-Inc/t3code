@@ -1008,6 +1008,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               maxLeaseMinutes: 60,
             },
           ],
+          kevApiKey: usageReference,
           providerInstances: {
             [antigravity]: {
               driver: ProviderDriverKind.make("antigravity"),
@@ -1045,6 +1046,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           "http",
         );
         assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
+        assert.equal(legacy.kevApiKey, SECRET_REDACTED);
         assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);
         const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
@@ -1056,6 +1058,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           sourceControlHosts: legacy.sourceControlHosts,
           usageLimitSources: legacy.usageLimitSources,
           textGenerators: legacy.textGenerators,
+          kevApiKey: legacy.kevApiKey,
           easDeviceHosts: legacy.easDeviceHosts,
           simlockDeviceHosts: legacy.simlockDeviceHosts,
           providerInstances: legacy.providerInstances,
@@ -1068,6 +1071,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
         assert.equal(echoed.usageLimitSources[quota]?.kind, "http");
         assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
+        assert.deepEqual(echoed.kevApiKey, usageReference);
         assert.deepEqual(echoed.cloudSpeechCredentials, {
           openai: usageReference,
           xai: "literal-fixture",
@@ -1138,6 +1142,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             enabled: true,
           },
         },
+        kevUrl: input.baseUrl,
+        kevApiKey: input.secret,
       });
       const saved = {
         serverUrl: "http://127.0.0.1:4096",
@@ -1154,8 +1160,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ?.serverPassword,
         settings.usageLimitSources[hub]?.managementKey,
         settings.textGenerators[router]?.apiKey,
+        settings.kevApiKey,
       ];
-      const kept = (secret: SettingsSecretValue) => [secret, secret, secret];
+      const kept = (secret: SettingsSecretValue) => [secret, secret, secret, secret];
       yield* decodeServerSettingsPatch({
         secretProviders: {
           personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
@@ -1229,6 +1236,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           );
         }
       }
+      // Saved literals live in the secret store, never in the settings file or a client's view.
+      yield* service.updateSettings(patch({ ...saved, secret: "saved-fixture" }));
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      assert.notInclude(yield* fs.readFileString(config.settingsPath), "saved-fixture");
+      const view = ServerSettingsModule.redactServerSettingsForClient(yield* service.getSettings, {
+        secretReferences: true,
+      });
+      assert.strictEqual(view.kevApiKey, SECRET_REDACTED);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
@@ -1329,6 +1345,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "cloudSpeechCredentials.elevenlabs",
         "easDeviceHosts.[].accessToken",
         "simlockDeviceHosts.[].agentToken",
+        "kevApiKey",
         "usageLimitSources.*.managementKey",
         "textGenerators.*.apiKey",
       ]);

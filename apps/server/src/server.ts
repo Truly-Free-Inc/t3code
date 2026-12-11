@@ -16,6 +16,7 @@ import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
+import * as KevBinding from "./bots/KevBinding.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -1061,7 +1062,8 @@ const layerMakeRoutes = Layer.mergeAll(
         TeamRelayBots.layer.pipe(
           Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
           Layer.provide(TeamRelaySocket.layer),
-          Layer.provideMerge(TeamRelay.layer),
+          // Sign-in also binds this server for Kev through TruSphere.
+          Layer.provideMerge(TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive))),
         ),
       ),
     ),

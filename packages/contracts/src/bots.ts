@@ -381,7 +381,7 @@ export type BotBrainFileWriteResult = typeof BotBrainFileWriteResult.Type;
 
 /** What a `bot_audit` row records. Older and newer servers may write kinds not listed here. */
 export const BotAuditKind = Schema.Union([
-  Schema.Literals(["wake", "tool", "approval", "admin", "reply", "gateway", "kill_switch"]),
+  Schema.Literals(["wake", "tool", "approval", "admin", "reply", "gateway", "kill_switch", "gate"]),
   Schema.String,
 ]);
 export type BotAuditKind = typeof BotAuditKind.Type;

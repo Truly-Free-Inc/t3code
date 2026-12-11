@@ -654,6 +654,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta bot agent assistant mention direct message tools allow deny mcp")],
   },
   {
+    id: "bots-proactive-gate",
+    title: msg("Ask Kev before proactive checks"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("bot proactive kev gate decision model wake threshold engage trusphere")],
+  },
+  {
     id: "mcp-gateway-beta",
     title: msg("MCP gateway"),
     to: "/settings/labs",

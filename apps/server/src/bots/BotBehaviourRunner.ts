@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { BotWakeInput } from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as ProactiveGate from "./ProactiveGate.ts";
 
 /**
  * A bot's three built-in behaviours, run here once for every bot rather than copied into each
@@ -58,6 +59,7 @@ const askerRef = (asker: BotAsker) => `${asker.channel}:${asker.id}`;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const gate = yield* ProactiveGate.ProactiveGate;
 
   const behavioursOf = (botId: BotId) =>
     sql<{ readonly behaviours_json: string }>`
@@ -136,26 +138,44 @@ const make = Effect.gen(function* () {
             Date.parse(now) - Date.parse(bot.last_proactive_at) >=
               proactive.intervalMinutes * 60_000)
         ) {
+          const wakeId = `behaviour:proactive:${Math.floor(
+            DateTime.toEpochMillis(nowUtc) / (proactive.intervalMinutes * 60_000),
+          )}`;
+          const markChecked = sql`UPDATE bot_behaviour SET last_proactive_at = ${now}
+            WHERE bot_id = ${bot.bot_id}`;
           yield* runOne(
             "proactive",
             bot.bot_id,
-            wake({
-              botId: bot.bot_id,
-              channel: BotThreads.BOT_PROACTIVE_CHANNEL,
-              conversationKey: PROACTIVE_CONVERSATION_KEY,
-              asker: BotThreads.T3_OWNER_ASKER,
-              text: proactiveWakeText(proactive.instruction, bot.name, nowUtc),
-              // One run per interval slot, so a sweep repeated after a crash sends it once.
-              wakeId: `behaviour:proactive:${Math.floor(
-                DateTime.toEpochMillis(nowUtc) / (proactive.intervalMinutes * 60_000),
-              )}`,
-              origin: "behaviour",
-            }).pipe(
-              Effect.andThen(
-                sql`UPDATE bot_behaviour SET last_proactive_at = ${now}
-                    WHERE bot_id = ${bot.bot_id}`,
+            gate
+              .decide({
+                botId: bot.bot_id,
+                source: "proactive",
+                ref: wakeId,
+                state: gate.proactiveState({
+                  botId: bot.bot_id,
+                  botName: bot.name,
+                  instruction: proactive.instruction,
+                  since: bot.last_proactive_at,
+                  now: nowUtc,
+                }),
+              })
+              .pipe(
+                Effect.flatMap((decision) => {
+                  // A skip still counts as this interval's check, so Kev is asked once per slot.
+                  if (!decision.wake) return markChecked;
+                  const text = proactiveWakeText(proactive.instruction, bot.name, nowUtc);
+                  return wake({
+                    botId: bot.bot_id,
+                    channel: BotThreads.BOT_PROACTIVE_CHANNEL,
+                    conversationKey: PROACTIVE_CONVERSATION_KEY,
+                    asker: BotThreads.T3_OWNER_ASKER,
+                    text: decision.note === undefined ? text : `${decision.note}\n\n${text}`,
+                    // One run per interval slot, so a sweep repeated after a crash sends it once.
+                    wakeId,
+                    origin: "behaviour",
+                  }).pipe(Effect.andThen(markChecked));
+                }),
               ),
-            ),
           );
         }
         if (!checkIn.enabled) continue;

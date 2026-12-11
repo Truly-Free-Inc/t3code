@@ -47,6 +47,7 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
+import { BotsProactiveGate, KevEngageThreshold } from "./kev.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
 import {
   BrowserRecordingFrameRate,
@@ -1607,6 +1608,17 @@ export const ServerSettings = Schema.Struct({
   botsDefaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("full-access")),
   ),
+  /** Whether a bot's proactive check first asks Kev if anything warrants a turn; fails open. */
+  botsProactiveGate: BotsProactiveGate.pipe(Schema.withDecodingDefault(Effect.succeed("kev"))),
+  /** A Kev server's base URL, such as `http://127.0.0.1:8009`; empty means Kev through TruSphere. */
+  kevUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  kevModel: TrimmedNonEmptyString.pipe(Schema.withDecodingDefault(Effect.succeed("kev-latest"))),
+  /** The engage probability at or above which a gated bot wakes. */
+  kevEngageThreshold: KevEngageThreshold.pipe(Schema.withDecodingDefault(Effect.succeed(0.5))),
+  kevApiKey: SettingsSecretValue.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+    secretSetting,
+  ),
   /** The Team Relay's wss:// URL; Messaging is on whenever it is set. */
   teamRelayUrl: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(BUILT_IN_TEAM_RELAY_URL)),
@@ -2333,6 +2345,11 @@ export const ServerSettingsPatch = Schema.Struct({
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   botsDefaultRuntimeMode: Schema.optionalKey(RuntimeMode),
+  botsProactiveGate: Schema.optionalKey(BotsProactiveGate),
+  kevUrl: Schema.optionalKey(Schema.String),
+  kevModel: Schema.optionalKey(TrimmedNonEmptyString),
+  kevEngageThreshold: Schema.optionalKey(KevEngageThreshold),
+  kevApiKey: Schema.optionalKey(SettingsSecretValue),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),

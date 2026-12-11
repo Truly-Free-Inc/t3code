@@ -28,6 +28,31 @@ The production icons in `assets/prod/` (and the web copies in `apps/web/public/`
 
 TruCode turns bots on (`botsEnabled` defaults to true) and gives new bots every trigger and capability, routines included. On boot, once a Claude instance exists, `apps/server/src/bots/ForkDefaultBots.ts` creates a Chief of Staff bot with a `create-bot` skill. It is created once: a row in `fork_seeded_default` keeps it deleted if the user deletes it.
 
+## Kev in front of proactive bots
+
+A bot's proactive check used to start a full model turn on every interval, and most of those turns replied `NO_ACTION`. With `botsProactiveGate` set to `kev`, the default, the sweep first sends [Kev](https://github.com/jaredpalmer/kev) a short summary of what changed for the bot since its last check. Kev is a small decision model served over HTTP. The summary covers new messages, finished routines, when the owner last wrote, and excerpts of the bot's `MEMORY.md` and `AGENTS.md`. The bot wakes only when Kev's engage probability reaches `kevEngageThreshold` (0.5 by default), and that turn starts with a one-line note of what Kev flagged. Every decision, wake or skip, is written to the bot's audit log as a `gate` row with the probabilities and a reason code. A skip still counts as that interval's check. "Run now" and check-ins are never gated.
+
+The gate fails open. If no Kev is configured, or Kev is unreachable, slower than 10 seconds or returns something unreadable, the bot wakes exactly as it would without the gate, and the reason goes to the audit log.
+
+Settings → Labs, under Bots, holds the switch and the endpoint:
+
+- **Kev URL empty:** the server reaches the org's Kev through TruSphere at `<teamRelayTruSphereUrl>/api/v1/kev/systemone`. TruSphere has no record of this server's Nostr key, so the server first binds it.
+  - When someone signs in to Messaging, the server sends the same Google ID token to `/api/v1/kev/bind`, signed with its relay key, along with the machine's hostname as a device label. People signed in before this change must sign in once more.
+  - The binding token TruSphere returns lasts 30 days. It is kept in the secret store and renewed in its last three days.
+  - Every Kev call carries a fresh NIP-98 signature over the exact body, the binding token, and the bot as `X-Kev-Bot`.
+  - Refusals fail open with the code in the audit, such as `kev-disabled` or `kev-auth-invalid:stale`.
+  - `KEV_NOT_BOUND` and `KEV_BINDING_REVOKED` delete the binding, and calls stop until the next sign-in.
+  - `KEV_RATE_LIMITED` stops that one bot asking Kev until `Retry-After` has passed (at most an hour). Its wakes go on as usual meanwhile.
+- **Kev URL set:** the server calls `<kevUrl>/v1/systemone` directly. The optional Kev API key is kept in the secret store, sent as a bearer token, and cleared if the URL changes. To run one locally:
+
+  ```sh
+  git clone https://github.com/jaredpalmer/kev.git && cd kev
+  uv sync --extra serve
+  uv run --extra serve python -m kev.serve --run jaredpalmer/kev-4b --port 8009
+  ```
+
+  Then set the Kev URL to `http://127.0.0.1:8009`. The model name defaults to `kev-latest`.
+
 ## Database migrations
 
 Upstream numbers its migrations one after another, and the migrator skips every id up to the highest one it has recorded. A fork migration that takes an upstream number silently drops upstream's migration with that number.
