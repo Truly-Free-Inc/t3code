@@ -11,7 +11,7 @@ import { CORE_MEMORY_MAX_BYTES, resolveInsideBrain } from "./BotWorkspace.ts";
 import { mcpToolName, T3_MCP_SERVER_NAME } from "./toolPolicy.ts";
 
 /** The code a refused memory write carries, so the audit and the bot can name it. */
-export const BOT_MEMORY_FENCE_CODE = "BOT_MEMORY_FENCE";
+const BOT_MEMORY_FENCE_CODE = "BOT_MEMORY_FENCE";
 
 const ASKERS_FOLDER = "askers";
 const FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -21,7 +21,7 @@ const READ_ROUTINE_ACTIONS = new Set(["list", "read_memory"]);
 const encoder = new TextEncoder();
 
 /** Only T3 Code's own UI speaks as the owner; every channel asker, bots included, is scoped. */
-export const isOwnerTurn = (asker: Pick<BotAsker, "channel">) => asker.channel === BOT_T3_CHANNEL;
+const isOwnerTurn = (asker: Pick<BotAsker, "channel">) => asker.channel === BOT_T3_CHANNEL;
 
 /** The asker's own folder in the brain: a hash, so neither their id nor their name shows. */
 export const askerMemoryFolder = (asker: Pick<BotAsker, "channel" | "id">) =>
