@@ -287,7 +287,13 @@ const adminParams = (
   }
 };
 
-const complianceParams = (action: TeamRelayComplianceAction): RelayCall => {
+/** Compliance actions the relay answers as-is; the rest aren't built yet. */
+type RelayComplianceAction = Extract<
+  TeamRelayComplianceAction,
+  { readonly _tag: "holdHistory" | "search" | "export" }
+>;
+
+const complianceParams = (action: RelayComplianceAction): RelayCall => {
   switch (action._tag) {
     case "holdHistory":
       return { method: "teamrelay.compliance.holdhistory", params: [action.holdId] };
@@ -657,6 +663,17 @@ const make = Effect.gen(function* () {
     action: TeamRelayComplianceAction,
   ) {
     const url = yield* requireUrl;
+    switch (action._tag) {
+      case "updateHold":
+      case "searchScope":
+      case "estimateScope":
+      case "startLargeExport":
+      case "largeExportStatus":
+        return yield* new TeamRelayError({
+          reason: "refused",
+          detail: "This server can't do that yet. Update TruCode and try again.",
+        });
+    }
     const { method, params } = complianceParams(action);
     const result = yield* call(url, method, params);
     switch (action._tag) {

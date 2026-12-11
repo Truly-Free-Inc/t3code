@@ -9,7 +9,6 @@ import type {
   TeamRelayExport,
   TeamRelayFoundEvent,
   TeamRelayHold,
-  TeamRelayOrgRole,
   TeamRelayComplianceDirectory,
   TeamRelayPerson,
   TeamRelayRetentionPolicy,
@@ -28,7 +27,6 @@ import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import {
@@ -678,44 +676,23 @@ const CHANNEL_KIND_LABELS = {
   t3_thread: msg("Shared threads"),
 } as const satisfies Record<TeamRelayChannelKind, unknown>;
 
-const CHANNEL_KINDS: ReadonlyArray<TeamRelayChannelKind> = ["public", "private", "dm", "t3_thread"];
-const SCOPES: ReadonlyArray<TeamRelayRetentionScope> = ["org", "channel_kind", "channel"];
-
-/** Retention for relay Admins to read and Super Admins to set. The default keeps everything. */
+/**
+ * Retention, read-only: the org keeps everything forever. A finite rule here is a legacy one
+ * the relay still lists until the audited migration supersedes it.
+ */
 export function TeamRelayRetentionSection({
-  environmentId,
   retention,
-  myRole,
 }: {
-  readonly environmentId: EnvironmentId;
   readonly retention: ReadonlyArray<TeamRelayRetentionPolicy>;
-  readonly myRole: TeamRelayOrgRole;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const admin = useTeamRelayAdmin(environmentId);
-  const [scope, setScope] = useState<TeamRelayRetentionScope>("org");
-  const [target, setTarget] = useState("");
-  const [days, setDays] = useState("");
-  const keepDays = days.trim() === "" ? null : Number(days);
-  const daysValid = keepDays === null || (Number.isInteger(keepDays) && keepDays >= 1);
-  const targetValid = scope === "org" || target.trim() !== "";
   const policyTarget = (policy: TeamRelayRetentionPolicy) =>
     policy.scope === "org"
       ? messages(SCOPE_LABELS.org)
       : policy.scope === "channel_kind" && policy.target in CHANNEL_KIND_LABELS
         ? messages(CHANNEL_KIND_LABELS[policy.target as TeamRelayChannelKind])
         : `#${policy.target}`;
-  const save = async () => {
-    if (!daysValid || !targetValid) return;
-    const saved = await admin.act({
-      _tag: "setRetention",
-      scope,
-      target: scope === "org" ? "" : target.trim(),
-      keepDays,
-    });
-    if (saved) setDays("");
-  };
   return (
     <SettingsSection id="team-relay-retention" title={gt`Retention`}>
       {retention.length === 0 ? (
@@ -733,80 +710,6 @@ export function TeamRelayRetentionSection({
           />
         ))
       )}
-      {myRole === "super_admin" ? (
-        <SettingsRow
-          title={gt`Set a policy`}
-          description={gt`The most specific policy wins. Leave days empty to keep forever.`}
-          control={
-            <div className="flex flex-wrap items-center gap-2">
-              <Select
-                value={scope}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  setScope(value as TeamRelayRetentionScope);
-                  setTarget(value === "channel_kind" ? "public" : "");
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={gt`Applies to`}>
-                  <SelectValue>{messages(SCOPE_LABELS[scope])}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {SCOPES.map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {messages(SCOPE_LABELS[option])}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              {scope === "channel_kind" ? (
-                <Select
-                  value={target}
-                  onValueChange={(value) => value && setTarget(value as string)}
-                >
-                  <SelectTrigger size="sm" aria-label={gt`Channel kind`}>
-                    <SelectValue>
-                      {target in CHANNEL_KIND_LABELS
-                        ? messages(CHANNEL_KIND_LABELS[target as TeamRelayChannelKind])
-                        : null}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {CHANNEL_KINDS.map((kind) => (
-                      <SelectItem key={kind} value={kind}>
-                        {messages(CHANNEL_KIND_LABELS[kind])}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              ) : scope === "channel" ? (
-                <Input
-                  aria-label={gt`Channel ID`}
-                  placeholder={gt`Channel ID`}
-                  className="w-40"
-                  value={target}
-                  onChange={(e) => setTarget(e.currentTarget.value)}
-                />
-              ) : null}
-              <Input
-                aria-label={gt`Days to keep`}
-                placeholder={gt`Days`}
-                inputMode="numeric"
-                className="w-20"
-                value={days}
-                onChange={(e) => setDays(e.currentTarget.value)}
-              />
-              <Button
-                size="xs"
-                disabled={admin.disabled || !daysValid || !targetValid}
-                onClick={() => void save()}
-              >
-                <T context="verb, saves a retention policy">Set</T>
-              </Button>
-            </div>
-          }
-        />
-      ) : null}
-      <FailureNote failure={admin.failure} />
     </SettingsSection>
   );
 }

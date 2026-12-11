@@ -54,8 +54,19 @@ export const TeamRelayStatus = Schema.Struct({
    * compliance session. Null until there is a key.
    */
   googleNonces: Schema.NullOr(Schema.Struct({ bind: Schema.String, stepUp: Schema.String })),
-  /** The compliance session this key opened, while it lasts. */
-  complianceSession: Schema.NullOr(Schema.Struct({ expiresAt: Schema.String })),
+  /**
+   * The compliance session this key opened, while it lasts. The optional fields bind it to
+   * the officer and the client that stepped up; older servers send only `expiresAt`.
+   */
+  complianceSession: Schema.NullOr(
+    Schema.Struct({
+      expiresAt: Schema.String,
+      sessionId: Schema.optionalKey(Schema.String),
+      officerPersonId: Schema.optionalKey(Schema.String),
+      pubkey: Schema.optionalKey(Pubkey),
+      clientSessionId: Schema.optionalKey(Schema.String),
+    }),
+  ),
 });
 export type TeamRelayStatus = typeof TeamRelayStatus.Type;
 
@@ -208,7 +219,11 @@ export type TeamRelayRetentionScope = typeof TeamRelayRetentionScope.Type;
 export const TeamRelayChannelKind = Schema.Literals(["public", "private", "dm", "t3_thread"]);
 export type TeamRelayChannelKind = typeof TeamRelayChannelKind.Type;
 
-/** A current retention policy; `keepDays` null keeps forever. `target` is empty for the org. */
+/**
+ * A retention rule as the relay lists it, for display only. The org keeps everything forever,
+ * so TruCode never writes a finite `keepDays`; a finite one is a legacy rule to supersede.
+ * `target` is empty for the org.
+ */
 export const TeamRelayRetentionPolicy = Schema.Struct({
   scope: TeamRelayRetentionScope,
   target: Schema.String,
@@ -217,6 +232,14 @@ export const TeamRelayRetentionPolicy = Schema.Struct({
   setAt: Schema.String,
 });
 export type TeamRelayRetentionPolicy = typeof TeamRelayRetentionPolicy.Type;
+
+/** The org's retention, read-only: keep forever is the only mode. */
+export const TeamRelayRetentionStatus = Schema.Struct({
+  mode: Schema.Literal("keep_forever"),
+  /** When the audited migration superseded finite legacy rules; null if there were none. */
+  legacyRulesSupersededAt: Schema.NullOr(Schema.String),
+});
+export type TeamRelayRetentionStatus = typeof TeamRelayRetentionStatus.Type;
 
 export const TeamRelayShareSubjectType = Schema.Literals(["person", "group", "channel"]);
 export type TeamRelayShareSubjectType = typeof TeamRelayShareSubjectType.Type;
@@ -240,6 +263,7 @@ export const TeamRelayOrg = Schema.Struct({
   inviteRequests: Schema.Array(TeamRelayInviteRequest),
   retention: Schema.Array(TeamRelayRetentionPolicy),
   fullAccessShares: Schema.Array(TeamRelayFullAccessShare),
+  retentionPolicy: Schema.optionalKey(TeamRelayRetentionStatus),
 });
 export type TeamRelayOrg = typeof TeamRelayOrg.Type;
 
@@ -312,11 +336,78 @@ export const TeamRelayExport = Schema.Struct({
 });
 export type TeamRelayExport = typeof TeamRelayExport.Type;
 
+/**
+ * A compliance scope with server-side predicates the relay's plain filters lack. Kept apart
+ * from `TeamRelaySearchFilters`, which goes to the relay as-is and refuses unknown keys.
+ */
+export const TeamRelayComplianceScope = Schema.Struct({
+  filters: TeamRelaySearchFilters,
+  conversationTypes: Schema.optionalKey(
+    Schema.Array(Schema.Literals(["public", "private", "dm", "t3_thread", "confidential_dm"])),
+  ),
+  actorTypes: Schema.optionalKey(Schema.Array(Schema.Literals(["person", "bot", "guest"]))),
+  /** Include every edit and the hidden originals, not just each message's latest version. */
+  includeVersions: Schema.optionalKey(Schema.Boolean),
+  caseId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type TeamRelayComplianceScope = typeof TeamRelayComplianceScope.Type;
+
+/** What a scope would cover, in plain words and numbers, before anything is searched or exported. */
+export const TeamRelayComplianceScopeEstimate = Schema.Struct({
+  summary: Schema.String,
+  messages: Schema.Int,
+  files: Schema.Int,
+  bytes: Schema.Number,
+  /** Confidential DMs count as metadata only: the relay can't read their content. */
+  confidentialMetadataOnly: Schema.Int,
+});
+export type TeamRelayComplianceScopeEstimate = typeof TeamRelayComplianceScopeEstimate.Type;
+
+/** An export too big for one answer, built in signed parts. */
+export const TeamRelayComplianceLargeExportJob = Schema.Struct({
+  id: Schema.String,
+  caseId: Schema.String,
+  state: Schema.Literals([
+    "queued",
+    "building",
+    "ready",
+    "disabled",
+    "interrupted",
+    "expired",
+    "verification_failed",
+  ]),
+  parts: Schema.Array(
+    Schema.Struct({ index: Schema.Int, sha256: Schema.String, bytes: Schema.Number }),
+  ),
+  /** The relay's signature over the part manifest; null until `ready`. */
+  manifestSig: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  expiresAt: Schema.NullOr(Schema.String),
+  detail: Schema.optionalKey(Schema.String),
+});
+export type TeamRelayComplianceLargeExportJob = typeof TeamRelayComplianceLargeExportJob.Type;
+
 /** Compliance calls that answer with data. Each needs an open compliance session. */
 export const TeamRelayComplianceAction = Schema.Union([
   Schema.TaggedStruct("holdHistory", { holdId: Schema.String }),
   Schema.TaggedStruct("search", { filters: TeamRelaySearchFilters }),
   Schema.TaggedStruct("export", { caseId: TrimmedNonEmptyString, filters: TeamRelaySearchFilters }),
+  /** A new hold version, only if `expectedVersion` is still the latest. */
+  Schema.TaggedStruct("updateHold", {
+    holdId: Schema.String,
+    expectedVersion: Schema.Int,
+    hold: TeamRelayHoldSpec,
+  }),
+  Schema.TaggedStruct("searchScope", {
+    scope: TeamRelayComplianceScope,
+    limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))),
+  }),
+  Schema.TaggedStruct("estimateScope", { scope: TeamRelayComplianceScope }),
+  Schema.TaggedStruct("startLargeExport", {
+    caseId: TrimmedNonEmptyString,
+    scope: TeamRelayComplianceScope,
+  }),
+  Schema.TaggedStruct("largeExportStatus", { jobId: Schema.String }),
 ]);
 export type TeamRelayComplianceAction = typeof TeamRelayComplianceAction.Type;
 
@@ -324,6 +415,11 @@ export const TeamRelayComplianceResult = Schema.Union([
   Schema.TaggedStruct("holdHistory", { versions: TeamRelayHolds }),
   Schema.TaggedStruct("search", { events: Schema.Array(TeamRelayFoundEvent) }),
   Schema.TaggedStruct("export", { export: TeamRelayExport }),
+  Schema.TaggedStruct("holdUpdated", { hold: TeamRelayHold }),
+  /** Someone changed the hold first: compare with `latestHold`, then retry or cancel. */
+  Schema.TaggedStruct("holdConflict", { latestHold: TeamRelayHold }),
+  Schema.TaggedStruct("estimateScope", { estimate: TeamRelayComplianceScopeEstimate }),
+  Schema.TaggedStruct("largeExport", { job: TeamRelayComplianceLargeExportJob }),
 ]);
 export type TeamRelayComplianceResult = typeof TeamRelayComplianceResult.Type;
 
@@ -363,16 +459,21 @@ export const TeamRelayAdminAction = Schema.Union([
   }),
   Schema.TaggedStruct("grantCompliance", { personId: Schema.String }),
   Schema.TaggedStruct("revokeCompliance", { personId: Schema.String }),
+  /** Resets a rule to keep forever. Finite days are never sent: the org keeps everything. */
   Schema.TaggedStruct("setRetention", {
     scope: TeamRelayRetentionScope,
     target: Schema.String,
-    keepDays: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+    keepDays: Schema.Null,
   }),
   /** Opens a compliance session with a Google ID token whose nonce is `googleNonces.stepUp`. */
   Schema.TaggedStruct("startComplianceSession", { idToken: TrimmedNonEmptyString }),
   Schema.TaggedStruct("endComplianceSession", {}),
   Schema.TaggedStruct("createHold", { hold: TeamRelayHoldSpec }),
-  Schema.TaggedStruct("releaseHold", { holdId: Schema.String }),
+  /** Final for this hold id. `reason` is required once the relay stores it. */
+  Schema.TaggedStruct("releaseHold", {
+    holdId: Schema.String,
+    reason: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2000))),
+  }),
   /** Team bots only. The relay has no reject: disabling a pending bot rejects it. */
   Schema.TaggedStruct("approveBot", { pubkey: Pubkey }),
   Schema.TaggedStruct("disableBot", { pubkey: Pubkey }),

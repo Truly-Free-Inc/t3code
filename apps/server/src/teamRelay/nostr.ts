@@ -44,6 +44,8 @@ export const KIND = {
   groupRemoveUser: 9001,
   groupEditMetadata: 9002,
   groupCreate: 9007,
+  /** NIP-29 delete-group; the relay archives instead of deleting. */
+  groupArchive: 9008,
   groupJoin: 9021,
   groupLeave: 9022,
   clientAuth: 22242,
@@ -55,6 +57,11 @@ export const KIND = {
   groupMembers: 39002,
   /** NIP-78 app data: a person's own replaceable state, such as read cursors. */
   appData: 30078,
+  /**
+   * A channel's pinned messages, replaceable per channel. Not 39003, which the relay signs for
+   * group roles. The relay doesn't accept it yet.
+   */
+  groupPins: 39010,
 } as const;
 
 const encoder = new TextEncoder();
@@ -534,5 +541,62 @@ export const ReadCursorsContent = Schema.fromJsonString(
   Schema.Struct({
     v: Schema.Literal(1),
     cursors: Schema.Record(Schema.String, TeamRelayReadCursor),
+  }),
+);
+
+/** The client operation id of a mutation; a retry resends the same signed event. */
+export const operationTag = (clientOperationId: string): Array<string> => ["op", clientOperationId];
+
+/** NIP-29 delete-group (kind 9008), which the relay turns into an archive for org admins. */
+export const archiveChannelTags = (groupId: string): Array<Array<string>> => [["h", groupId]];
+
+/** A channel's whole pin list (kind 39010), newest first; publishing replaces the last one. */
+export const channelPinsTags = (input: {
+  readonly groupId: string;
+  readonly pins: ReadonlyArray<string>;
+}): Array<Array<string>> => [
+  ["h", input.groupId],
+  ["d", input.groupId],
+  ...input.pins.map((eventId) => ["e", eventId]),
+];
+
+/** The `d` tags of a person's private kind 30078 state. None carries a group tag. */
+export const PRIVATE_STATE_D_TAGS = [
+  READ_CURSORS_D_TAG,
+  "trucode:notify-prefs",
+  "trucode:saved",
+  "trucode:drafts",
+] as const;
+
+/**
+ * Version 2 private state: the inner JSON NIP-44-encrypted once per active device key of the
+ * person, so each of their TruCode servers can read it. Revoked keys are dropped on the next
+ * write.
+ */
+export const PrivateStateEnvelope = Schema.fromJsonString(
+  Schema.Struct({
+    v: Schema.Literal(2),
+    keys: Schema.Record(Schema.String.check(Schema.isPattern(HEX64)), Schema.String),
+  }),
+);
+
+const RevisionedCursor = Schema.Struct({
+  ...TeamRelayReadCursor.fields,
+  /** Bumped on every change; a write with a lower `rev` loses. */
+  rev: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
+/** Read cursors inside a v2 envelope: per conversation, and per thread root within it. */
+export const ReadCursorsContentV2 = Schema.fromJsonString(
+  Schema.Struct({
+    v: Schema.Literal(2),
+    cursors: Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        ...RevisionedCursor.fields,
+        manualUnreadAfterEventId: Schema.optionalKey(Schema.String.check(Schema.isPattern(HEX64))),
+        roots: Schema.optionalKey(Schema.Record(Schema.String, RevisionedCursor)),
+      }),
+    ),
   }),
 );
