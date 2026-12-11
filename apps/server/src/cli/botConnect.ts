@@ -1,8 +1,9 @@
 /**
- * `t3 bot-connect slack|gmail <bot-id>`: stores a team bot's Slack app or Google mailbox in this
- * environment's secret store from JSON on stdin, so tokens never pass through settings or argv.
+ * Stores a team bot's Slack app or Google mailbox in this environment's secret store.
+ * JSON comes from stdin so tokens never pass through settings or argv.
  * A running server picks the change up on its next sync.
  */
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -60,24 +61,45 @@ export const storeBotConnection = Effect.fn("botConnect.store")(function* (
     .pipe(Effect.mapError(() => failed("Could not store it.")));
 });
 
+const example = (kind: keyof typeof kinds, botId: string) =>
+  `${INSTALL_IDENTITY.cliBinName} bot-connect ${kind} ${botId} < ${kind}-credentials.json`;
+
 export const botConnectCommand = Command.make("bot-connect", {
   ...authLocationFlags,
   kind: Argument.Literals("kind", ["slack", "gmail"] as const),
   botId: Argument.String("bot-id"),
-  clear: Flag.Boolean("clear").pipe(Flag.withDescription("Remove the stored connection.")),
+  clear: Flag.Boolean("clear").pipe(
+    Flag.withDescription("Remove the stored connection."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription(
     "Connect a team bot's Slack app or Google mailbox. Reads its JSON config on stdin.",
   ),
+  Command.withExamples([
+    { command: example("slack", "BOT_ID"), description: "JSON with botToken and appToken." },
+    {
+      command: example("gmail", "BOT_ID"),
+      description: "JSON with mailbox, clientEmail and privateKey.",
+    },
+  ]),
   Command.withHandler(
     Effect.fn("botConnect.command")(function* (flags) {
-      const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
+      const stdio = yield* Stdio.Stdio;
       const json = flags.clear
         ? null
-        : yield* Stdio.Stdio.pipe(
-            Effect.flatMap((stdio) => stdio.stdin.pipe(Stream.decodeText(), Stream.mkString)),
-          );
+        : (yield* stdio.stdinIsTerminal)
+          ? ""
+          : yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString);
+      if (json?.trim() === "") {
+        const usage = `Redirect a credentials file into the command.\n${example(flags.kind, flags.botId)}`;
+        return yield* new CliError.UserError({
+          cause: new BotConnectError({ message: usage }),
+          userMessage: usage,
+        });
+      }
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
       yield* storeBotConnection(flags.kind, flags.botId, json).pipe(
         Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
         Effect.mapError(
