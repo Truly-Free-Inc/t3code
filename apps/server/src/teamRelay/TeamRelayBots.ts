@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const relayOn = settings.getSettings.pipe(
-    Effect.map((s) => s.teamRelayEnabled && s.teamRelayUrl.trim() !== ""),
+    Effect.map((s) => s.teamRelayUrl.trim() !== ""),
     Effect.orElseSucceed(() => false),
   );
 

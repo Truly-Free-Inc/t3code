@@ -161,25 +161,10 @@ const permissions = (
 });
 
 describe("TeamRelay", () => {
-  it.effect("refuses every call while the Labs flag is off", () => {
-    const { layer } = layerFor(
-      { teamRelayEnabled: false, teamRelayUrl: RELAY },
-      fakeRelay([], () => ({ status: 200, body: {} })),
-    );
-    return Effect.gen(function* () {
-      const relay = yield* TeamRelay.TeamRelay;
-      const error = yield* Effect.flip(relay.status);
-      expect(error).toMatchObject({ _tag: "TeamRelayError", reason: "disabled" });
-      expect(yield* Effect.flip(relay.admin({ _tag: "deactivate", personId: "p" }))).toMatchObject({
-        reason: "disabled",
-      });
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("is not configured without a URL, and makes no key or call", () => {
     const seen: Seen[] = [];
     const { layer, secrets } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: "" },
+      { teamRelayUrl: "" },
       fakeRelay(seen, () => ({ status: 200, body: {} })),
     );
     return Effect.gen(function* () {
@@ -203,7 +188,7 @@ describe("TeamRelay", () => {
   it.effect("signs calls with its stored key; the relay names who it belongs to", () => {
     const seen: Seen[] = [];
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay(seen, (method) =>
         method === "teamrelay.whoami"
           ? { status: 200, body: { result: BOB } }
@@ -244,7 +229,7 @@ describe("TeamRelay", () => {
   it.effect("identical calls made in the same second are each accepted, not replays", () => {
     const seen: Seen[] = [];
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay(seen, (method) =>
         method === "teamrelay.mypermissions"
           ? permissions()
@@ -268,7 +253,7 @@ describe("TeamRelay", () => {
   it.effect("an unknown key is unbound; a broken relay is unreachable", () => {
     let mode: "unbound" | "down" = "unbound";
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay([], () =>
         mode === "unbound"
           ? { status: 403, body: { error: "this key doesn't belong to an active person" } }
@@ -290,7 +275,7 @@ describe("TeamRelay", () => {
   it.effect("maps admin actions to NIP-86 calls and passes the relay's refusals through", () => {
     const seen: Seen[] = [];
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay(seen, (method) =>
         method === "teamrelay.setrole"
           ? { status: 403, body: { error: "can't change admin to super_admin" } }
@@ -393,7 +378,7 @@ describe("TeamRelay", () => {
       },
     ];
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay([], () => ({ status: 200, body: { result: body } })),
     );
     return Effect.gen(function* () {
@@ -421,7 +406,7 @@ describe("TeamRelay", () => {
     };
     let body: unknown = [teamBot];
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay(seen, () => ({ status: 200, body: { result: body } })),
     );
     return Effect.gen(function* () {
@@ -435,7 +420,7 @@ describe("TeamRelay", () => {
 
   it.effect("rotating replaces the key", () => {
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay([], () => ({ status: 403, body: { error: "unknown key" } })),
     );
     return Effect.gen(function* () {
@@ -451,7 +436,7 @@ describe("TeamRelay", () => {
     let member: InviteDecision = "request";
     const seen: Seen[] = [];
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay(seen, (method) => {
         if (method === "teamrelay.whoami")
           return { status: 200, body: { result: { ...BOB, orgRole: "member" } } };
@@ -476,7 +461,7 @@ describe("TeamRelay", () => {
       const seen: Seen[] = [];
       let reply = { status: 200, body: { personId: "p-bob", orgRole: "admin" } as unknown };
       const { layer } = layerFor(
-        { teamRelayEnabled: true, teamRelayUrl: RELAY },
+        { teamRelayUrl: RELAY },
         fakeRelay(seen, () => reply),
       );
       return Effect.gen(function* () {
@@ -546,7 +531,7 @@ describe("TeamRelay", () => {
       ],
     };
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay([], (method) =>
         method === "teamrelay.listgroups"
           ? { status: 200, body: { result: groups } }
@@ -575,7 +560,7 @@ describe("TeamRelay", () => {
     let session: { expiresAt: string } | null = null;
     let complianceOfficer = true;
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay(seen, (method) => {
         switch (method) {
           case "teamrelay.whoami":
@@ -636,7 +621,7 @@ describe("TeamRelay", () => {
     };
     const seen: Seen[] = [];
     const { layer } = layerFor(
-      { teamRelayEnabled: true, teamRelayUrl: RELAY },
+      { teamRelayUrl: RELAY },
       fakeRelay(seen, (method) =>
         method === "teamrelay.compliance.directory"
           ? { status: 200, body: { result: directory } }
@@ -691,7 +676,7 @@ describe("TeamRelay", () => {
       };
       let exportsOn = true;
       const { layer } = layerFor(
-        { teamRelayEnabled: true, teamRelayUrl: RELAY },
+        { teamRelayUrl: RELAY },
         fakeRelay(seen, (method) => {
           switch (method) {
             case "teamrelay.compliance.listholds":
@@ -768,7 +753,7 @@ describe("TeamRelay", () => {
       "opens TruSphere's start page with the key's bind nonce, a state and this server's loopback callback",
       () => {
         const { layer } = layerFor(
-          { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: `${TRUSPHERE}/` },
+          { teamRelayUrl: RELAY, teamRelayTruSphereUrl: `${TRUSPHERE}/` },
           relayAnswering([]),
           loopback,
         );
@@ -799,7 +784,7 @@ describe("TeamRelay", () => {
             server: Layer.Layer<never> | Layer.Layer<HttpServer.HttpServer> = loopback,
           ) => {
             const { layer } = layerFor(
-              { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: truSphereUrl },
+              { teamRelayUrl: RELAY, teamRelayTruSphereUrl: truSphereUrl },
               relayAnswering([]),
               server,
             );
@@ -838,7 +823,7 @@ describe("TeamRelay", () => {
     it.effect("binds with the token TruSphere returns, once per state", () => {
       const seen: Seen[] = [];
       const { layer } = layerFor(
-        { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+        { teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
         relayAnswering(seen),
         loopback,
       );
@@ -863,7 +848,7 @@ describe("TeamRelay", () => {
       () => {
         const seen: Seen[] = [];
         const { layer } = layerFor(
-          { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+          { teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
           relayAnswering(seen),
           loopback,
         );
@@ -901,7 +886,7 @@ describe("TeamRelay", () => {
     it.effect("refuses a sign-in started before the key was replaced", () => {
       const seen: Seen[] = [];
       const { layer } = layerFor(
-        { teamRelayEnabled: true, teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+        { teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
         relayAnswering(seen),
         loopback,
       );

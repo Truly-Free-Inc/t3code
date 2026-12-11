@@ -639,7 +639,6 @@ const makeLayer = (
     Layer.mock(ServerSettingsService)({
       getSettings: Effect.succeed({
         ...DEFAULT_SERVER_SETTINGS,
-        teamRelayEnabled: true,
         teamRelayUrl: RELAY_URL,
       }),
     }),

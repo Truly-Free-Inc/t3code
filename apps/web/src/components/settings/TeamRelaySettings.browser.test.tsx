@@ -12,13 +12,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import { TeamRelaySettingsPanel } from "./TeamRelaySettings";
+import { MessagingSettingsPanel } from "./TeamRelaySettings";
 
 const environmentId = EnvironmentId.make("laptop");
 const KEY = "a".repeat(64);
 
 const state = vi.hoisted(() => ({
-  enabled: true,
   googleClientId: "",
   truSphereUrl: "",
   openExternal: vi.fn(async (_url: string) => {}),
@@ -91,7 +90,6 @@ vi.mock("./useScopedSettings", async (importOriginal) => {
   return {
     ...(await importOriginal<object>()),
     useScopedSettings: () => ({
-      teamRelayEnabled: state.enabled,
       teamRelayUrl: useSyncExternalStore(subscribe, () => state.url),
       teamRelayGoogleClientId: state.googleClientId,
       teamRelayTruSphereUrl: state.truSphereUrl,
@@ -126,7 +124,6 @@ const connectedAs = (
 
 const setup = (status: TeamRelayStatus, extra: Partial<typeof state> = {}) => {
   Object.assign(state, {
-    enabled: true,
     googleClientId: "client.apps.googleusercontent.com",
     truSphereUrl: "",
     status,
@@ -140,7 +137,7 @@ const setup = (status: TeamRelayStatus, extra: Partial<typeof state> = {}) => {
   state.run.mockImplementation(async () => ({ _tag: "Success", value: undefined }));
 };
 
-describe("TeamRelaySettingsPanel", () => {
+describe("MessagingSettingsPanel", () => {
   it("re-reads the status once the server has the new relay URL", async () => {
     state.status = {
       ...connectedAs("member"),
@@ -152,26 +149,19 @@ describe("TeamRelaySettingsPanel", () => {
       googleNonces: null,
     };
     state.url = "";
-    await using screen = await render(<TeamRelaySettingsPanel />);
+    await using screen = await render(<MessagingSettingsPanel />);
     state.refreshStatus.mockClear();
     // The setting lands on the server after the save; only then does the status change.
     await act(async () => serverSetsUrl("wss://r.test/"));
     expect(state.refreshStatus).toHaveBeenCalledTimes(1);
-    await screen.rerender(<TeamRelaySettingsPanel />);
+    await screen.rerender(<MessagingSettingsPanel />);
     expect(state.refreshStatus).toHaveBeenCalledTimes(1);
-  });
-
-  it("says what to do while off in Labs", async () => {
-    state.enabled = false;
-    await using _ = await render(<TeamRelaySettingsPanel />);
-    await expect.element(page.getByText("Turn it on in Settings → Labs.")).toBeVisible();
-    state.enabled = true;
   });
 
   it("shows an unbound key with nothing for a non-admin to manage", async () => {
     setup({ ...connectedAs("member"), state: "unbound", identity: null, permissions: null });
     state.googleClientId = "";
-    await using _ = await render(<TeamRelaySettingsPanel />);
+    await using _ = await render(<MessagingSettingsPanel />);
     await expect.element(page.getByText("Waiting for an admin")).toBeVisible();
     await expect.element(page.getByText(KEY)).toBeVisible();
     expect(page.getByText("People").elements()).toHaveLength(0);
@@ -190,7 +180,7 @@ describe("TeamRelaySettingsPanel", () => {
     const start = "https://trusphere.test/api/v1/auth/relay/start?nonce=n&state=s&return=r";
     state.run.mockImplementation(async () => ({ _tag: "Success", value: { url: start } }));
     state.openExternal.mockClear();
-    await using _ = await render(<TeamRelaySettingsPanel />);
+    await using _ = await render(<MessagingSettingsPanel />);
     expect(page.getByRole("button", { name: "Google" }).elements()).toHaveLength(0);
     await userEvent.click(page.getByRole("button", { name: "Sign in with TruSphere" }));
     expect(state.run).toHaveBeenCalledWith({ environmentId, input: {} });
@@ -208,7 +198,7 @@ describe("TeamRelaySettingsPanel", () => {
       { ...connectedAs("member"), state: "unbound", identity: null, permissions: null },
       { truSphereUrl: "https://trusphere.test" },
     );
-    await using _ = await render(<TeamRelaySettingsPanel />);
+    await using _ = await render(<MessagingSettingsPanel />);
     await expect
       .element(page.getByRole("button", { name: "Sign in with TruSphere" }))
       .toBeVisible();
@@ -217,7 +207,7 @@ describe("TeamRelaySettingsPanel", () => {
 
   it("binds an unbound key with Google sign-in, using the key's bind nonce", async () => {
     setup({ ...connectedAs("member"), state: "unbound", identity: null, permissions: null });
-    await using _ = await render(<TeamRelaySettingsPanel />);
+    await using _ = await render(<MessagingSettingsPanel />);
     await userEvent.click(page.getByRole("button", { name: "Google" }));
     expect(state.run).toHaveBeenCalledWith({
       environmentId,
@@ -227,7 +217,7 @@ describe("TeamRelaySettingsPanel", () => {
 
   it("links a connected person to Comms for people and org admin", async () => {
     setup(connectedAs("admin"));
-    await using _ = await render(<TeamRelaySettingsPanel />);
+    await using _ = await render(<MessagingSettingsPanel />);
     await expect.element(page.getByRole("link", { name: "Open Comms" })).toBeVisible();
     expect(page.getByText("Org settings").elements()).toHaveLength(0);
   });

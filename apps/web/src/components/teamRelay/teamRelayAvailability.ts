@@ -7,7 +7,7 @@ import { teamRelayEnvironment } from "~/state/teamRelay";
 
 /**
  * The environment whose server talks to the Team Relay for this client: the first connected one
- * with the Labs flag on and a relay URL. Chat and sharing go through that server's own key.
+ * with a relay URL. Chat and sharing go through that server's own key.
  */
 export function useTeamRelayChatEnvironmentId(): EnvironmentId | null {
   const { environments } = useEnvironments();
@@ -15,8 +15,7 @@ export function useTeamRelayChatEnvironmentId(): EnvironmentId | null {
     environments.find(
       (environment) =>
         environment.connection.phase === "connected" &&
-        environment.serverConfig?.settings.teamRelayEnabled === true &&
-        environment.serverConfig.settings.teamRelayUrl.trim() !== "",
+        (environment.serverConfig?.settings.teamRelayUrl.trim() ?? "") !== "",
     )?.environmentId ?? null
   );
 }
@@ -26,8 +25,7 @@ export const canShareOnTeamRelayAtom = Atom.family((environmentId: EnvironmentId
   Atom.make((get) => {
     const settings = get(environmentPresentations.serverConfigsAtom).get(environmentId)?.settings;
     return (
-      settings?.teamRelayEnabled === true &&
-      settings.teamRelayUrl.trim() !== "" &&
+      (settings?.teamRelayUrl.trim() ?? "") !== "" &&
       get(teamRelayEnvironment.threadShareAction.permissionAtom(environmentId))
     );
   }).pipe(Atom.withLabel(`team-relay:can-share:${environmentId}`)),

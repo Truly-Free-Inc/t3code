@@ -599,13 +599,13 @@ const make = Effect.gen(function* () {
   const connect = session.pipe(Effect.asVoid, Effect.withSpan("TeamRelayHost.connect"));
 
   /**
-   * Keeps the host connected while the Labs flag is on: reconnects after a drop, backing off up
+   * Keeps the host connected while a relay URL is set: reconnects after a drop, backing off up
    * to five minutes. A server that never shared a thread has an unregistered key, which the
    * relay refuses at sign-in, so it retries only at the slowest pace.
    */
   const start = Effect.gen(function* () {
     const enabled = settings.getSettings.pipe(
-      Effect.map((s) => s.teamRelayEnabled && s.teamRelayUrl.trim() !== ""),
+      Effect.map((s) => s.teamRelayUrl.trim() !== ""),
       Effect.orElseSucceed(() => false),
     );
     const attempt = Effect.gen(function* () {
@@ -615,7 +615,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.fail("closed" as const);
     });
     yield* attempt.pipe(
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- the host reconnects for the life of the server while the Labs flag is on; the capped backoff ends only when layerScope closes
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the host reconnects for the life of the server while a relay URL is set; the capped backoff ends only when layerScope closes
       Effect.retry(
         Schedule.min([Schedule.exponential("30 seconds"), Schedule.spaced("5 minutes")]),
       ),
