@@ -19,6 +19,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
+import { installIdentityBrandingPlugin } from "./vite/installIdentityBranding";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -432,6 +433,7 @@ export default defineConfig(({ command, mode }) => {
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),
       bundledDev ? bundledDevStableNamesPlugin() : undefined,
+      installIdentityBrandingPlugin(),
     ],
     optimizeDeps: {
       include: [
@@ -544,7 +546,10 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: {
+      format: "es",
+      plugins: () => [wholeCjkFontsOnlyPlugin(), installIdentityBrandingPlugin()],
+    },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

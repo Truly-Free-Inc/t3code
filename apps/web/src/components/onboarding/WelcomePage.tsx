@@ -9,6 +9,7 @@ import type {
   ServerConfig,
   ServerProvider,
 } from "@t3tools/contracts";
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -370,7 +371,9 @@ export function WelcomePage({
                 </Button>
               </div>
             </div>
-            <TelemetryNotice environmentId={environmentId} />
+            {INSTALL_IDENTITY.collectsUsageData ? (
+              <TelemetryNotice environmentId={environmentId} />
+            ) : null}
           </div>
         </div>
       </div>

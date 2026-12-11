@@ -13,4 +13,13 @@ export const INSTALL_IDENTITY = {
   launchdLabel: "com.trulyfree.trucode.service",
   defaultPort: 4773,
   releaseRepository: "Truly-Free-Inc/t3code",
+  /** Telemetry needs T3CODE_TELEMETRY_KEY, which TruCode builds don't ship, so its notices stay hidden. */
+  collectsUsageData: false,
 } as const;
+
+const UPSTREAM_PRODUCT_NAME = "T3 Code";
+
+/** Upstream's copy names T3 Code; builds and the desktop's message resolver swap in this fork's name. */
+export function brandText(text: string): string {
+  return text.replaceAll(UPSTREAM_PRODUCT_NAME, INSTALL_IDENTITY.productName);
+}
