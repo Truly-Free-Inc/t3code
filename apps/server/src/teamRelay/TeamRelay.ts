@@ -367,7 +367,7 @@ const formatBytes = (bytes: number) =>
       ? `${(bytes / 1024).toFixed(1)} KB`
       : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
-export const estimateOf = (
+const estimateOf = (
   found: ReadonlyArray<FoundEvent>,
   truncated: boolean,
 ): TeamRelayComplianceScopeEstimate => {

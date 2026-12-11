@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   EMPTY_FILTER_FORM,
   EMPTY_HOLD_FORM,
+  editedHoldSpec,
+  holdForm,
   holdSpec,
   keyOwnerName,
   searchFilters,
@@ -13,6 +15,7 @@ describe("searchFilters", () => {
     expect(searchFilters(EMPTY_FILTER_FORM)).toEqual({});
     expect(
       searchFilters({
+        ...EMPTY_FILTER_FORM,
         custodians: ["p1"],
         channels: ["c1", "c2"],
         from: "2026-12-01",
@@ -54,6 +57,32 @@ describe("holdSpec", () => {
       caseId: "C-1",
       custodians: ["p1"],
       to: "2027-01-31T23:59:59.999Z",
+    });
+  });
+});
+
+describe("editedHoldSpec", () => {
+  it("keeps a bound's exact time unless its day was changed", () => {
+    const hold = {
+      id: "h1",
+      version: 3,
+      caseId: "C-1",
+      name: "",
+      custodians: ["p1"],
+      channels: [],
+      query: null,
+      from: "2026-03-01T09:30:00.000Z",
+      to: "2026-04-01T17:00:00.000Z",
+      status: "active" as const,
+      createdBy: "p-bob",
+      createdAt: "2026-03-01T09:30:00.000Z",
+    };
+    const form = { ...holdForm(hold), custodians: ["p1", "p2"], to: "2026-05-01" };
+    expect(editedHoldSpec(form, hold)).toEqual({
+      caseId: "C-1",
+      custodians: ["p1", "p2"],
+      from: "2026-03-01T09:30:00.000Z",
+      to: "2026-05-01T23:59:59.999Z",
     });
   });
 });
