@@ -10,6 +10,7 @@ import * as BotChannel from "./bots/BotChannel.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as ForkDefaultBots from "./bots/ForkDefaultBots.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
@@ -55,6 +56,11 @@ export const layerBots = Layer.mergeAll(
   Layer.effectDiscard(
     BotRoutines.BotRoutines.pipe(Effect.flatMap((routines) => routines.start())),
   ).pipe(Layer.provide(Layer.merge(layerBotRoutines, RoutineHooks.layerSlot))),
+);
+
+/** The Chief of Staff bot, seeded beside boot; needs BotService and BotSkills from the server. */
+export const layerDefaultBots = Layer.effectDiscard(
+  Effect.forkScoped(ForkDefaultBots.seedChiefOfStaff),
 );
 
 /** Team Relay as a bot channel, registered with the BotChannels that BotService reads. */

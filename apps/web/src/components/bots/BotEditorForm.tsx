@@ -97,6 +97,7 @@ const DEFAULT_BOT_ALLOW_GLOBS: ReadonlyArray<string> = [
   ...DEDICATED_BROWSER_GLOBS,
   ...DELEGATE_SUBAGENTS_GLOBS,
   ...MANAGE_BOTS_GLOBS,
+  ...MANAGE_ROUTINES_GLOBS,
 ];
 
 const splitLines = (value: string) =>
@@ -237,7 +238,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   mcpServers: "",
   wakeMentions: true,
   wakeDirectMessages: true,
-  wakeRoutines: false,
+  wakeRoutines: true,
   enabled: true,
   gateway: null,
   hadGateway: false,

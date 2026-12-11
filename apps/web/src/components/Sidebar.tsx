@@ -3633,7 +3633,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {hasBotsEnabled ? (
               <ToggleGroup
                 aria-label={gt`Workspace mode`}
-                className="mt-1.5 w-full *:flex-1"
+                className="mt-1.5 w-full *:flex-1 pointer-coarse:mt-4"
                 value={[sidebarMode]}
                 onValueChange={handleSidebarModeChange}
               >

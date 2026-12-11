@@ -379,7 +379,6 @@ it.effect(
         name: "Scout",
         instructions: "Track competitor launches and summarize weekly.",
         avatar: "ember",
-        wake: { routines: true },
       }).pipe(Effect.provide(layer));
 
       expect(upserted).toHaveLength(1);
@@ -392,10 +391,7 @@ it.effect(
       expect(saved.runtimeMode).toBe("full-access");
       expect(saved.enabled).toBe(true);
       expect(saved.wake).toEqual({ mentions: true, directMessages: true, routines: true });
-      expect(saved.toolPolicy.allow).toEqual([
-        ...DEFAULT_BOT_ALLOW_TOOLS,
-        "mcp__t3-code__bot_routines",
-      ]);
+      expect(saved.toolPolicy.allow).toEqual([...DEFAULT_BOT_ALLOW_TOOLS]);
       expect(saved.toolPolicy.deny).toEqual([]);
       expect(saved.toolPolicy.mcpServers).toEqual([]);
 
