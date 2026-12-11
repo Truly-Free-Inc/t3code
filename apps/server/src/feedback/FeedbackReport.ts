@@ -1,4 +1,5 @@
 import { AgentFeedbackKind, AgentFeedbackTrace } from "@t3tools/contracts";
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -216,7 +217,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 connect request cancel",
   "t3 connect status",
   "t3 connect unlink",
-];
+].flatMap((path) => [path, path.replace(/^t3/, INSTALL_IDENTITY.cliBinName)]);
 
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;

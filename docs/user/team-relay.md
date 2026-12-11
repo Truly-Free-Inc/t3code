@@ -80,12 +80,12 @@ With **Settings → Labs → Bots** on as well, Comms has a **Bots** tab:
 
 ### Slack and Gmail for team bots
 
-A team bot can also answer in Slack and run routines on mail to its own Google mailbox. Each needs setup outside T3 Code, then one command on the bot's host (the JSON goes on stdin, so tokens stay out of shell history and settings):
+A team bot can also answer in Slack and run routines on mail to its own Google mailbox. Run the command on the bot's host, replacing `BOT_ID` with its ID. Redirect the JSON file into the command to keep tokens out of shell history and settings.
 
-- **Slack.** Create one Slack app per team bot. Turn on Socket Mode and make an app-level token with `connections:write`. Give the bot token `app_mentions:read`, `chat:write`, `im:history`, `channels:history`, `groups:history`, `users:read` and `users:read.email`. Subscribe to the `app_mention` and `message.im` events, plus `message.channels` for routines on channel messages, and turn on Interactivity. Install it, then run `t3 bot-connect slack <bot-id>` with `{"botToken":"xoxb-…","appToken":"xapp-…","linkBaseUrl":"https://<where people open T3 Code>"}`. Add `"people":{"U123":"name@company.com"}` for anyone whose Slack profile has no email.
-- **Gmail.** In Google Cloud, make a service account and a JSON key. In the Google Admin console, give its client ID domain-wide delegation for `https://www.googleapis.com/auth/gmail.readonly`. Then run `t3 bot-connect gmail <bot-id>` with `{"mailbox":"bot@company.com","clientEmail":"…@….iam.gserviceaccount.com","privateKey":"-----BEGIN PRIVATE KEY-----…"}`.
+- **Slack.** Create one Slack app per team bot. Turn on Socket Mode and make an app-level token with `connections:write`. Give the bot token `app_mentions:read`, `chat:write`, `im:history`, `channels:history`, `groups:history`, `users:read` and `users:read.email`. Subscribe to the `app_mention` and `message.im` events, plus `message.channels` for routines on channel messages, and turn on Interactivity. Install it and save `slack-credentials.json` with `{"botToken":"xoxb-…","appToken":"xapp-…","linkBaseUrl":"https://<where people open T3 Code>"}`. Add `"people":{"U123":"name@company.com"}` for anyone whose Slack profile has no email. Run `trucode bot-connect slack BOT_ID < slack-credentials.json`.
+- **Gmail.** In Google Cloud, make a service account and a JSON key. In the Google Admin console, give its client ID domain-wide delegation for `https://www.googleapis.com/auth/gmail.readonly`. Create `gmail-credentials.json` with `{"mailbox":"bot@company.com","clientEmail":"…@….iam.gserviceaccount.com","privateKey":"-----BEGIN PRIVATE KEY-----…"}`. Run `trucode bot-connect gmail BOT_ID < gmail-credentials.json`.
 
-`t3 bot-connect slack|gmail <bot-id> --clear` removes one. A running server picks changes up within two minutes.
+Run `trucode bot-connect slack BOT_ID --clear` or `trucode bot-connect gmail BOT_ID --clear` to remove a connection. A running server picks changes up within two minutes.
 
 ## Where it works
 

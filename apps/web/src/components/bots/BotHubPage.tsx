@@ -25,6 +25,7 @@ import {
   type EnvironmentId,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, msg, useGT, useMessages } from "gt-react";
 import {
@@ -967,8 +968,8 @@ function BotToolsSection({
   const { copyToClipboard } = useCopyToClipboard();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const slackCommand = `t3 bot-connect slack ${bot.id}`;
-  const gmailCommand = `t3 bot-connect gmail ${bot.id}`;
+  const slackCommand = `${INSTALL_IDENTITY.cliBinName} bot-connect slack ${bot.id} < slack-credentials.json`;
+  const gmailCommand = `${INSTALL_IDENTITY.cliBinName} bot-connect gmail ${bot.id} < gmail-credentials.json`;
 
   const copyCmd = (key: string, command: string) => {
     copyToClipboard(command, undefined);

@@ -66,6 +66,7 @@ interface Person {
   readonly id: string;
   readonly name: string;
   confidential: boolean;
+  email?: string;
 }
 
 interface Channel {
@@ -446,6 +447,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
             result: {
               personId: person.id,
               displayName: person.name,
+              email: person.email,
               pubkeys: keysOf(person.id),
             },
           });
@@ -1226,6 +1228,7 @@ describe("TeamRelayBots", () => {
       kind,
       enabled,
       wake: { mentions: true, directMessages: true, routines: false },
+      gateway: { name: "ops" },
     }) as Bot;
 
   /** BotService's side, as the adapter sees it: wakes, and answers only from `turnAsker`. */
@@ -1387,7 +1390,7 @@ describe("TeamRelayBots", () => {
           botId: "bot:pal",
           channel: "team-relay",
           conversationKey: groupId,
-          asker: { channel: "team-relay", id: "p-alice", displayName: "Alice" },
+          asker: { channel: "team-relay", id: "p-alice", displayName: "Alice", email: "x@x.test" },
           text: "what's on today?",
         });
         expect(yield* Queue.size(waker.wakes)).toBe(0);
@@ -1420,7 +1423,7 @@ describe("TeamRelayBots", () => {
         expect(woke).toMatchObject({
           botId: "bot:helper",
           conversationKey: `launch/${asked.id}`,
-          asker: { id: "p-bob" },
+          asker: { id: "p-bob", email: "bob@x.test" },
           wakeId: asked.id,
         });
         const threadId = ThreadId.make(`thread:bot:launch/${asked.id}`);
@@ -1449,11 +1452,25 @@ describe("TeamRelayBots", () => {
         expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
 
+        // A relay that includes the email on resolvekey needs no directory lookup.
+        fake.people.get(BOB)!.email = "current@x.test";
         // A reply in the conversation wakes it without a mention.
         yield* post(fake, BOB_KEY, "launch", "and the docs?", [["e", asked.id, "", "root"]]);
         expect(yield* Queue.take(waker.wakes)).toMatchObject({
           conversationKey: `launch/${asked.id}`,
           text: "and the docs?",
+          asker: { id: "p-bob", email: "current@x.test" },
+        });
+        expect(fake.shareTargetCalls).toEqual([[]]);
+
+        // An unlisted guest with the same display name cannot act as Bob.
+        fake.people.set(BOB_LAPTOP, { id: "p-guest", name: "Bob", confidential: false });
+        yield* fake.addMember("launch", "p-guest");
+        yield* post(fake, BOB_LAPTOP_KEY, "launch", "@Helper hello", [["p", helper]]);
+        expect((yield* Queue.take(waker.wakes)).asker).toEqual({
+          channel: "team-relay",
+          id: "p-guest",
+          displayName: "Bob",
         });
       }),
     ),

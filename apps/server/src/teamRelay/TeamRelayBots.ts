@@ -84,10 +84,16 @@ const decodeRegistered = Schema.decodeUnknownEffect(Schema.Struct({ pending: Sch
 const ResolvedKey = Schema.Struct({
   personId: Schema.String,
   displayName: Schema.String,
+  email: Schema.optionalKey(Schema.String),
   pubkeys: Schema.Array(Schema.String),
 });
 type ResolvedKey = typeof ResolvedKey.Type;
 const decodeResolved = Schema.decodeUnknownEffect(ResolvedKey);
+const decodeShareTargets = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    people: Schema.Array(Schema.Struct({ id: Schema.String, email: Schema.String })),
+  }),
+);
 const PubkeysJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodePubkeys = Schema.decodeUnknownOption(PubkeysJson);
 const encodePubkeys = Schema.encodeSync(PubkeysJson);
@@ -207,6 +213,23 @@ const make = Effect.gen(function* () {
     return resolved;
   });
 
+  // Some relays omit email from resolvekey. Share targets exclude the owner and, unlike
+  // listpeople, are available to members. Only the relay-verified person id identifies the asker.
+  const askerEmail = Effect.fn("TeamRelayBots.askerEmail")(function* (person: ResolvedKey) {
+    const email = person.email?.trim();
+    if (email) return email;
+    if (person.personId === (yield* owner)) {
+      const identity = yield* relay
+        .call("teamrelay.whoami", [])
+        .pipe(Effect.flatMap(decodeIdentity));
+      return identity.personId === person.personId ? identity.email.trim() : undefined;
+    }
+    const targets = yield* relay
+      .call("teamrelay.sharetargets", [])
+      .pipe(Effect.flatMap(decodeShareTargets));
+    return targets.people.find((target) => target.id === person.personId)?.email.trim();
+  });
+
   const relayRow = (botId: BotId) =>
     sql<RelayBotRow>`SELECT * FROM team_relay_bot WHERE bot_id = ${botId}`.pipe(
       Effect.map((rows) => rows[0]),
@@ -312,9 +335,14 @@ const make = Effect.gen(function* () {
         ref: event.id,
       });
     }
+    const email =
+      bot.gateway === undefined
+        ? undefined
+        : yield* askerEmail(person).pipe(Effect.orElseSucceed(() => undefined));
     const asker: BotAsker = {
       channel: TEAM_RELAY_BOT_CHANNEL,
       id: person.personId,
+      ...(email ? { email } : {}),
       displayName: person.displayName.trim() || "Team Relay user",
     };
     const conversationKey = rootId === null ? groupId : `${groupId}/${rootId}`;

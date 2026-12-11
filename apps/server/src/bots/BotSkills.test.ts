@@ -105,6 +105,23 @@ it.layer(SqlitePersistence.layerMemory)("BotSkills", (it) => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.effect("re-enables a stopped skill without creating a new version", () =>
+    Effect.gen(function* () {
+      yield* seedBot;
+      const skills = yield* BotSkills.BotSkills;
+      yield* skills.save(skill());
+      const version = { botId, name: "weekly-report", version: 1 };
+      yield* skills.remove({ botId, name: version.name });
+      assert.isUndefined(yield* skills.forTurn({ botId }));
+      const restored = yield* skills.accept(version);
+      assert.strictEqual(restored.skills[0]?.versions.length, 1);
+      assert.deepStrictEqual((yield* skills.forTurn({ botId }))?.skills, [
+        { name: version.name, version: 1 },
+      ]);
+      yield* skills.discard(version).pipe(Effect.flip);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.effect("keeps the accepted version when the owner discards a proposal", () =>
     Effect.gen(function* () {
       yield* seedBot;
