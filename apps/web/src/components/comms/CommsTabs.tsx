@@ -6,10 +6,8 @@ import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
-import {
-  TeamRelayComplianceSections,
-  TeamRelayRetentionSection,
-} from "../settings/TeamRelayCompliance";
+import { TeamRelayComplianceSections } from "../settings/TeamRelayCompliance";
+import { TeamRelayRetentionSection } from "../settings/TeamRelayRetention";
 import {
   TeamRelayOrgAdminSections,
   TeamRelayPeopleAdminSections,
@@ -124,7 +122,11 @@ function AdminOrg({
             people={people.data}
             myRole={identity.orgRole}
           />
-          <TeamRelayRetentionSection retention={data.retention} />
+          <TeamRelayRetentionSection
+            environmentId={environmentId}
+            retention={data.retention}
+            myRole={identity.orgRole}
+          />
         </>
       )}
     </OrgLoaded>

@@ -3,16 +3,12 @@ import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
-  TeamRelayChannelKind,
   TeamRelayComplianceAction,
   TeamRelayComplianceResult,
   TeamRelayExport,
   TeamRelayFoundEvent,
   TeamRelayHold,
-  TeamRelayComplianceDirectory,
   TeamRelayPerson,
-  TeamRelayRetentionPolicy,
-  TeamRelayRetentionScope,
   TeamRelayStatus,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, msg, plural, part } from "gt-react";
@@ -26,20 +22,34 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   EMPTY_FILTER_FORM,
   EMPTY_HOLD_FORM,
+  EVENT_TYPES,
   downloadBase64File,
+  eventTypeOf,
   holdSpec,
+  keyOwnerName,
   personName,
   searchFilters,
+  channelLabel,
+  type DirectoryChannels,
+  type EventType,
   type FilterForm,
   type NamedPerson,
 } from "./teamRelay.logic";
-import { FailureNote, PeopleChips, PersonPicker, useTeamRelayAdmin } from "./teamRelayCommon";
+import {
+  ConfirmActionButton,
+  FailureNote,
+  LoadFailedRow,
+  PeopleChips,
+  PersonPicker,
+  useTeamRelayAdmin,
+} from "./teamRelayCommon";
 import { GoogleSignInButton, googleSignInSupported } from "./TeamRelayGoogleSignIn";
 
 /**
@@ -227,6 +237,7 @@ function HoldsSection({
             onChange={(from, to) => setForm({ ...form, from, to })}
           />
         </div>
+        <DirectoryFailure directory={directory} />
         <div className="flex justify-end px-4 pb-3">
           <Button size="xs" disabled={admin.disabled || !spec} onClick={() => void create()}>
             <T>Place hold</T>
@@ -239,7 +250,11 @@ function HoldsSection({
           <Skeleton className="h-8 w-full" />
         </div>
       ) : holds.data === null ? (
-        <SettingsRow title={gt`Could not load holds`} description={holds.error} />
+        <LoadFailedRow
+          title={gt`Could not load holds`}
+          error={holds.error}
+          onRetry={holds.refresh}
+        />
       ) : holds.data.length === 0 ? (
         <SettingsRow title={gt`No holds yet`} />
       ) : (
@@ -248,7 +263,8 @@ function HoldsSection({
             key={hold.id}
             environmentId={environmentId}
             hold={hold}
-            people={people}
+            people={directory.data?.people ?? people}
+            channels={directory.data?.channels ?? null}
             disabled={admin.disabled}
             onRelease={() => void admin.act({ _tag: "releaseHold", holdId: hold.id })}
           />
@@ -260,12 +276,14 @@ function HoldsSection({
 
 function holdScope(
   hold: TeamRelayHold,
-  people: ReadonlyArray<TeamRelayPerson> | null,
+  people: ReadonlyArray<NamedPerson> | null,
+  channels: DirectoryChannels,
   everything: string,
+  unknownChannel: string,
 ) {
   const parts = [
     ...hold.custodians.map((id) => personName(people, id)),
-    ...hold.channels.map((id) => `#${id}`),
+    ...hold.channels.map((id) => channelLabel(channels, id, unknownChannel)),
   ];
   return parts.length === 0 ? everything : parts.join(", ");
 }
@@ -274,12 +292,14 @@ function HoldRow({
   environmentId,
   hold,
   people,
+  channels,
   disabled,
   onRelease,
 }: {
   readonly environmentId: EnvironmentId;
   readonly hold: TeamRelayHold;
-  readonly people: ReadonlyArray<TeamRelayPerson> | null;
+  readonly people: ReadonlyArray<NamedPerson> | null;
+  readonly channels: DirectoryChannels;
   readonly disabled: boolean;
   readonly onRelease: () => void;
 }) {
@@ -293,6 +313,9 @@ function HoldRow({
     if (result?._tag === "holdHistory") setVersions(result.versions);
   };
   const everything = gt`Everything in its dates`;
+  const unknownChannel = gt`a channel`;
+  const scope = (version: TeamRelayHold) =>
+    holdScope(version, people, channels, everything, unknownChannel);
   return (
     <SettingsRow
       title={
@@ -309,7 +332,7 @@ function HoldRow({
           )}
         </span>
       }
-      description={gt`Version ${{ version: hold.version }} · ${{ scope: holdScope(hold, people, everything) }}`}
+      description={gt`Version ${{ version: hold.version }} · ${{ scope: scope(hold) }}`}
       control={
         <div className="flex items-center gap-2">
           <Button
@@ -325,9 +348,13 @@ function HoldRow({
             )}
           </Button>
           {hold.status === "active" ? (
-            <Button size="xs" variant="outline" disabled={disabled} onClick={onRelease}>
-              <T context="verb, ends a legal hold">Release</T>
-            </Button>
+            <ConfirmActionButton
+              label={<T context="verb, ends a legal hold">Release</T>}
+              title={gt`Release hold ${{ caseId: hold.caseId }}?`}
+              description={gt`Messages it held can be deleted again, by people or by retention. The release is recorded as a new version in History. To protect them again, place a new hold.`}
+              disabled={disabled}
+              onConfirm={onRelease}
+            />
           ) : null}
         </div>
       }
@@ -337,7 +364,7 @@ function HoldRow({
         <ol className="grid gap-1 px-4 pb-3 text-muted-foreground text-xs">
           {versions.map((version) => (
             <li key={version.version}>
-              {gt`Version ${{ version: version.version }} · ${{ status: version.status === "active" ? gt`active` : gt`released` }} · ${{ time: formatDateTimeTimestamp(version.createdAt, timestampFormat) }} · ${{ name: personName(people, version.createdBy) }} · ${{ scope: holdScope(version, people, everything) }}`}
+              {gt`Version ${{ version: version.version }} · ${{ status: version.status === "active" ? gt`active` : gt`released` }} · ${{ time: formatDateTimeTimestamp(version.createdAt, timestampFormat) }} · ${{ name: personName(people, version.createdBy) }} · ${{ scope: scope(version) }}`}
             </li>
           ))}
         </ol>
@@ -356,47 +383,49 @@ function useComplianceDirectory(environmentId: EnvironmentId) {
   );
 }
 
-/** Channels picked from the directory, or typed ids while it's unavailable. */
+/** The pickers wait on the directory; when it can't be read, say so and offer to read it again. */
+function DirectoryFailure({
+  directory,
+}: {
+  readonly directory: ReturnType<typeof useComplianceDirectory>;
+}) {
+  const gt = useGT();
+  if (directory.data !== null || directory.isPending) return null;
+  return (
+    <LoadFailedRow
+      title={gt`Could not load people and channels`}
+      error={directory.error}
+      onRetry={directory.refresh}
+    />
+  );
+}
+
+/** Channels picked by name from the directory; the picker waits until it's read. */
 function ChannelsField({
   ids,
   channels,
   onChange,
 }: {
   readonly ids: ReadonlyArray<string>;
-  readonly channels: TeamRelayComplianceDirectory["channels"] | null;
+  readonly channels: DirectoryChannels;
   readonly onChange: (ids: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
-  const [typed, setTyped] = useState("");
   const add = (id: string) => onChange(ids.includes(id) ? ids : [...ids, id]);
   const nameOf = (id: string) => {
     const channel = channels?.find((candidate) => candidate.id === id);
-    return channel ? `#${channel.name}${channel.archivedAt ? ` ${gt`(archived)`}` : ""}` : id;
+    if (!channel) return gt`a channel`;
+    return channel.archivedAt ? `#${channel.name} ${gt`(archived)`}` : `#${channel.name}`;
   };
   return (
     <div className="grid gap-1.5">
-      {channels ? (
-        <PersonPicker
-          label={gt`Add channel`}
-          people={channels
-            .filter((channel) => !ids.includes(channel.id))
-            .map((channel) => ({ id: channel.id, displayName: nameOf(channel.id) }))}
-          onPick={add}
-        />
-      ) : (
-        <Input
-          aria-label={gt`Channel ID`}
-          placeholder={gt`Channel ID, then Enter`}
-          value={typed}
-          onChange={(e) => setTyped(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && typed.trim() !== "") {
-              add(typed.trim());
-              setTyped("");
-            }
-          }}
-        />
-      )}
+      <PersonPicker
+        label={gt`Add channel`}
+        people={(channels ?? [])
+          .filter((channel) => !ids.includes(channel.id))
+          .map((channel) => ({ id: channel.id, displayName: nameOf(channel.id) }))}
+        onPick={add}
+      />
       <PeopleChips
         ids={ids}
         people={ids.map((id) => ({ id, displayName: nameOf(id) }))}
@@ -406,7 +435,7 @@ function ChannelsField({
   );
 }
 
-/** Custodians: picked from people when the caller can list them, else typed or pasted ids. */
+/** Custodians picked by name, from the directory or the Admin people list. */
 function CustodiansField({
   ids,
   people,
@@ -417,30 +446,14 @@ function CustodiansField({
   readonly onChange: (ids: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
-  const [typed, setTyped] = useState("");
   const add = (id: string) => onChange(ids.includes(id) ? ids : [...ids, id]);
   return (
     <div className="grid gap-1.5">
-      {people ? (
-        <PersonPicker
-          label={gt`Add custodian`}
-          people={people.filter((person) => !ids.includes(person.id))}
-          onPick={add}
-        />
-      ) : (
-        <Input
-          aria-label={gt`Custodian person ID`}
-          placeholder={gt`Custodian person ID, then Enter`}
-          value={typed}
-          onChange={(e) => setTyped(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && typed.trim() !== "") {
-              add(typed.trim());
-              setTyped("");
-            }
-          }}
-        />
-      )}
+      <PersonPicker
+        label={gt`Add custodian`}
+        people={(people ?? []).filter((person) => !ids.includes(person.id))}
+        onPick={add}
+      />
       <PeopleChips
         ids={ids}
         people={people}
@@ -493,15 +506,17 @@ function SearchSection({
   const [events, setEvents] = useState<ReadonlyArray<TeamRelayFoundEvent> | null>(null);
   const [bundle, setBundle] = useState<TeamRelayExport | null>(null);
   const [lastCall, setLastCall] = useState<"search" | "export">("search");
+  const overview = useEnvironmentQuery(
+    events ? teamRelayEnvironment.chatOverview({ environmentId, input: {} }) : null,
+  );
   const filters = searchFilters(form);
   const search = async () => {
-    if (!filters) return;
     setLastCall("search");
     const result = await compliance.call({ _tag: "search", filters });
     if (result?._tag === "search") setEvents(result.events);
   };
   const exportCase = async () => {
-    if (!filters || caseId.trim() === "") return;
+    if (caseId.trim() === "") return;
     setBundle(null);
     setLastCall("export");
     const result = await compliance.call({ _tag: "export", caseId: caseId.trim(), filters });
@@ -525,12 +540,6 @@ function SearchSection({
             onChange={(channels) => setForm({ ...form, channels })}
           />
           <Input
-            aria-label={gt`Event kinds`}
-            placeholder={gt`Event kinds, e.g. 9 1`}
-            value={form.kinds}
-            onChange={(e) => setForm({ ...form, kinds: e.currentTarget.value })}
-          />
-          <Input
             aria-label={gt`Text`}
             placeholder={gt`Text (optional)`}
             value={form.text}
@@ -542,30 +551,24 @@ function SearchSection({
             onChange={(from, to) => setForm({ ...form, from, to })}
           />
         </div>
-        {filters === null ? (
-          <p className="px-4 pb-3 text-destructive text-xs">
-            <T>Event kinds are whole numbers from 0 to 65535.</T>
-          </p>
-        ) : null}
+        <EventTypesField types={form.types} onChange={(types) => setForm({ ...form, types })} />
+        <DirectoryFailure directory={directory} />
         <div className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">
-          <Button
-            size="xs"
-            disabled={compliance.disabled || !filters}
-            onClick={() => void search()}
-          >
+          <Button size="xs" disabled={compliance.disabled} onClick={() => void search()}>
             <T context="verb, runs a search">Search</T>
           </Button>
-          <Input
-            aria-label={gt`Export case ID`}
-            placeholder={gt`Case ID for export`}
-            className="w-40"
-            value={caseId}
-            onChange={(e) => setCaseId(e.currentTarget.value)}
-          />
+          <div className="w-full sm:w-40">
+            <Input
+              aria-label={gt`Export case ID`}
+              placeholder={gt`Case ID for export`}
+              value={caseId}
+              onChange={(e) => setCaseId(e.currentTarget.value)}
+            />
+          </div>
           <Button
             size="xs"
             variant="outline"
-            disabled={compliance.disabled || !filters || caseId.trim() === ""}
+            disabled={compliance.disabled || caseId.trim() === ""}
             onClick={() => void exportCase()}
           >
             <T context="verb, exports a case">Export</T>
@@ -581,7 +584,13 @@ function SearchSection({
         <FailureNote failure={compliance.failure.detail} />
       ) : null}
       {bundle ? <ExportResult bundle={bundle} caseId={caseId.trim()} /> : null}
-      {events ? <SearchResults events={events} /> : null}
+      {events ? (
+        <SearchResults
+          events={events}
+          name={(pubkey) => keyOwnerName(pubkey, people, overview.data?.people ?? null)}
+          channels={directory.data?.channels ?? null}
+        />
+      ) : null}
     </SettingsSection>
   );
 }
@@ -626,9 +635,63 @@ function ExportResult({
   );
 }
 
-function SearchResults({ events }: { readonly events: ReadonlyArray<TeamRelayFoundEvent> }) {
+const EVENT_TYPE_LABELS = {
+  messages: msg("Messages and replies"),
+  edits: msg("Edits"),
+  deletions: msg("Deletions"),
+  reactions: msg("Reactions"),
+  threads: msg("Shared thread activity"),
+  membership: msg("Joins and leaves"),
+} as const satisfies Record<EventType, unknown>;
+
+/** What to search for, by what people did; none picked searches everything. */
+function EventTypesField({
+  types,
+  onChange,
+}: {
+  readonly types: ReadonlyArray<EventType>;
+  readonly onChange: (types: ReadonlyArray<EventType>) => void;
+}) {
   const gt = useGT();
+  const messages = useMessages();
+  return (
+    <fieldset className="grid gap-2 px-4 pb-3">
+      <legend className="pb-1 text-muted-foreground text-xs">
+        {gt`Include (all when none are picked)`}
+      </legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+        {EVENT_TYPES.map((type) => (
+          <label key={type} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={types.includes(type)}
+              onCheckedChange={(checked) =>
+                onChange(checked ? [...types, type] : types.filter((t) => t !== type))
+              }
+            />
+            {messages(EVENT_TYPE_LABELS[type])}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function SearchResults({
+  events,
+  name,
+  channels,
+}: {
+  readonly events: ReadonlyArray<TeamRelayFoundEvent>;
+  readonly name: (pubkey: string) => string | null;
+  readonly channels: DirectoryChannels;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const typeLabel = (kind: number) => {
+    const type = eventTypeOf(kind);
+    return type ? messages(EVENT_TYPE_LABELS[type]) : gt`Other event`;
+  };
   return (
     <SettingsRow
       title={gt`${plural({ count: events.length }, { one: part`${{ count: events.length }} result`, other: part`${{ count: events.length }} results` })}`}
@@ -641,9 +704,13 @@ function SearchResults({ events }: { readonly events: ReadonlyArray<TeamRelayFou
           <li key={found.event.id} className="grid gap-0.5 rounded-md border px-3 py-2 text-sm">
             <span className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
               {formatDateTimeTimestamp(found.receivedAt, timestampFormat)}
-              <span>{gt`kind ${{ kind: found.event.kind }}`}</span>
-              <code>{found.event.pubkey.slice(0, 12)}</code>
-              {found.channel ? <code>#{found.channel.id}</code> : null}
+              <span className="font-medium text-foreground">
+                {name(found.event.pubkey) ?? gt`Unknown sender`}
+              </span>
+              {found.channel ? (
+                <span>{channelLabel(channels, found.channel.id, gt`a channel`)}</span>
+              ) : null}
+              <Badge variant="outline">{typeLabel(found.event.kind)}</Badge>
               {found.hiddenAt ? (
                 <Badge variant="outline">
                   <T>Deleted</T>
@@ -660,56 +727,5 @@ function SearchResults({ events }: { readonly events: ReadonlyArray<TeamRelayFou
         ))}
       </ul>
     </SettingsRow>
-  );
-}
-
-const SCOPE_LABELS = {
-  org: msg("Whole org"),
-  channel_kind: msg("Channel kind"),
-  channel: msg("One channel"),
-} as const satisfies Record<TeamRelayRetentionScope, unknown>;
-
-const CHANNEL_KIND_LABELS = {
-  public: msg("Public channels"),
-  private: msg("Private channels"),
-  dm: msg("Direct messages"),
-  t3_thread: msg("Shared threads"),
-} as const satisfies Record<TeamRelayChannelKind, unknown>;
-
-/**
- * Retention, read-only: the org keeps everything forever. A finite rule here is a legacy one
- * the relay still lists until the audited migration supersedes it.
- */
-export function TeamRelayRetentionSection({
-  retention,
-}: {
-  readonly retention: ReadonlyArray<TeamRelayRetentionPolicy>;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const policyTarget = (policy: TeamRelayRetentionPolicy) =>
-    policy.scope === "org"
-      ? messages(SCOPE_LABELS.org)
-      : policy.scope === "channel_kind" && policy.target in CHANNEL_KIND_LABELS
-        ? messages(CHANNEL_KIND_LABELS[policy.target as TeamRelayChannelKind])
-        : `#${policy.target}`;
-  return (
-    <SettingsSection id="team-relay-retention" title={gt`Retention`}>
-      {retention.length === 0 ? (
-        <SettingsRow title={gt`Everything is kept`} description={gt`No retention policy is set.`} />
-      ) : (
-        retention.map((policy) => (
-          <SettingsRow
-            key={`${policy.scope}:${policy.target}`}
-            title={policyTarget(policy)}
-            description={
-              policy.keepDays === null
-                ? gt`Kept forever`
-                : gt`Deleted after ${plural({ count: policy.keepDays }, { one: part`${{ count: policy.keepDays }} day`, other: part`${{ count: policy.keepDays }} days` })}, unless a legal hold covers it`
-            }
-          />
-        ))
-      )}
-    </SettingsSection>
   );
 }

@@ -19,6 +19,7 @@ import { Switch } from "../ui/switch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { isRelayGuest, personName } from "./teamRelay.logic";
 import {
+  ConfirmActionButton,
   FailureNote,
   PeopleChips,
   PersonPicker,
@@ -253,18 +254,19 @@ function GroupsSection({
         title={gt`Create a group`}
         description={gt`Groups can hold a confidential-mode grant for all their members.`}
         control={
-          <div className="flex items-center gap-2">
-            <Input
-              aria-label={gt`Group name`}
-              placeholder={gt`Group name`}
-              className="w-44"
-              maxLength={80}
-              value={name}
-              onChange={(event) => setName(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void create();
-              }}
-            />
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="min-w-0 flex-1 sm:w-44 sm:flex-none">
+              <Input
+                aria-label={gt`Group name`}
+                placeholder={gt`Group name`}
+                maxLength={80}
+                value={name}
+                onChange={(event) => setName(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void create();
+                }}
+              />
+            </div>
             <Button
               size="xs"
               disabled={admin.disabled || name.trim() === ""}
@@ -290,14 +292,13 @@ function GroupsSection({
                   void admin.act({ _tag: "addGroupMember", groupId: group.id, personId })
                 }
               />
-              <Button
-                size="xs"
-                variant="outline"
+              <ConfirmActionButton
+                label={<T context="verb, archives a group">Archive</T>}
+                title={gt`Archive ${{ group: group.name }}?`}
+                description={gt`Its members leave the group and any confidential-mode grant it holds ends. The relay can't restore an archived group: to undo this, create a new group and add the members again.`}
                 disabled={admin.disabled}
-                onClick={() => void admin.act({ _tag: "archiveGroup", groupId: group.id })}
-              >
-                <T context="verb, archives a group">Archive</T>
-              </Button>
+                onConfirm={() => void admin.act({ _tag: "archiveGroup", groupId: group.id })}
+              />
             </div>
           }
         >

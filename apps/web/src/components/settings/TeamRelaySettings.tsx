@@ -20,7 +20,13 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-import { FailureNote, ROLE_LABELS, useTeamRelayAdmin } from "./teamRelayCommon";
+import {
+  ConfirmActionButton,
+  FailureNote,
+  LoadFailedRow,
+  ROLE_LABELS,
+  useTeamRelayAdmin,
+} from "./teamRelayCommon";
 import { GoogleSignInButton, googleSignInSupported } from "./TeamRelayGoogleSignIn";
 
 /**
@@ -100,17 +106,18 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
               title={gt`Relay URL`}
               description={gt`The wss:// address of your org's Team Relay.`}
               control={
-                <div className="flex items-center gap-2">
-                  <Input
-                    aria-label={gt`Relay URL`}
-                    className="w-72"
-                    placeholder="wss://relay.example.com"
-                    value={url}
-                    onChange={(event) => setUrl(event.currentTarget.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") saveUrl();
-                    }}
-                  />
+                <div className="flex w-full items-center gap-2 sm:w-auto">
+                  <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
+                    <Input
+                      aria-label={gt`Relay URL`}
+                      placeholder="wss://relay.example.com"
+                      value={url}
+                      onChange={(event) => setUrl(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") saveUrl();
+                      }}
+                    />
+                  </div>
                   <Button
                     size="xs"
                     variant="outline"
@@ -135,14 +142,10 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
             <Skeleton className="h-4 w-40" />
           </div>
         ) : current === null ? (
-          <SettingsRow
+          <LoadFailedRow
             title={gt`Could not read the Messaging status`}
-            description={status.error}
-            control={
-              <Button size="xs" variant="outline" onClick={status.refresh}>
-                <T>Retry</T>
-              </Button>
-            }
+            error={status.error}
+            onRetry={status.refresh}
           />
         ) : (
           <>
@@ -180,14 +183,15 @@ function GoogleClientIdRow() {
       title={gt`Google client ID`}
       description={gt`The OAuth web client your relay accepts. Leave empty to hide Google sign-in.`}
       control={
-        <div className="flex items-center gap-2">
-          <Input
-            aria-label={gt`Google client ID`}
-            className="w-72"
-            placeholder="1234-abc.apps.googleusercontent.com"
-            value={clientId}
-            onChange={(event) => setClientId(event.currentTarget.value)}
-          />
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
+            <Input
+              aria-label={gt`Google client ID`}
+              placeholder="1234-abc.apps.googleusercontent.com"
+              value={clientId}
+              onChange={(event) => setClientId(event.currentTarget.value)}
+            />
+          </div>
           <Button
             size="xs"
             variant="outline"
@@ -222,14 +226,15 @@ function TruSphereUrlRow() {
       title={gt`TruSphere URL`}
       description={gt`Your org's TruSphere, for signing in with your work Google account there. Leave empty to hide TruSphere sign-in.`}
       control={
-        <div className="flex items-center gap-2">
-          <Input
-            aria-label={gt`TruSphere URL`}
-            className="w-72"
-            placeholder="https://trusphere.example.com"
-            value={url}
-            onChange={(event) => setUrl(event.currentTarget.value)}
-          />
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
+            <Input
+              aria-label={gt`TruSphere URL`}
+              placeholder="https://trusphere.example.com"
+              value={url}
+              onChange={(event) => setUrl(event.currentTarget.value)}
+            />
+          </div>
           <Button
             size="xs"
             variant="outline"
@@ -421,9 +426,13 @@ function StatusRows({
           control={
             <div className="flex items-center gap-2">
               <CopyKeyButton pubkey={status.pubkey} />
-              <Button size="xs" variant="outline" disabled={!canEdit} onClick={onRotate}>
-                <T>Replace key</T>
-              </Button>
+              <ConfirmActionButton
+                label={<T>Replace key</T>}
+                title={gt`Replace this server's key?`}
+                description={gt`This server gets a new key that the relay doesn't know yet, so Messaging stops working here until you sign in again or an Admin adds the new key to your account. The old key is deleted and can't be brought back.`}
+                disabled={!canEdit}
+                onConfirm={onRotate}
+              />
             </div>
           }
         >

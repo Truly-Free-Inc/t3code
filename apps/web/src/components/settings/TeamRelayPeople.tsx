@@ -14,7 +14,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Skeleton } from "../ui/skeleton";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { isRelayAdmin } from "./teamRelay.logic";
-import { FailureNote, ROLE_LABELS, ROLES, useTeamRelayAdmin } from "./teamRelayCommon";
+import {
+  ConfirmActionButton,
+  FailureNote,
+  LoadFailedRow,
+  ROLE_LABELS,
+  ROLES,
+  useTeamRelayAdmin,
+} from "./teamRelayCommon";
 
 /** Roles this caller may give, per the relay's rules; the relay checks again. */
 const assignableRoles = (myRole: TeamRelayOrgRole) =>
@@ -31,6 +38,7 @@ export function PeopleSection({
     readonly data: ReadonlyArray<TeamRelayPerson> | null;
     readonly isPending: boolean;
     readonly error: string | null;
+    readonly refresh: () => void;
   };
   readonly myRole: TeamRelayOrgRole;
   readonly myPersonId: string;
@@ -47,7 +55,11 @@ export function PeopleSection({
           <Skeleton className="h-8 w-full" />
         </div>
       ) : people.data === null ? (
-        <SettingsRow title={gt`Could not load people`} description={people.error} />
+        <LoadFailedRow
+          title={gt`Could not load people`}
+          error={people.error}
+          onRetry={people.refresh}
+        />
       ) : (
         people.data.map((person) => (
           <PersonRow
@@ -122,14 +134,13 @@ function PersonRow({
             </SelectPopup>
           </Select>
           {person.status === "active" ? (
-            <Button
-              size="xs"
-              variant="outline"
+            <ConfirmActionButton
+              label={<T>Deactivate</T>}
+              title={gt`Deactivate ${{ name: person.displayName }}?`}
+              description={gt`They're signed out everywhere: their keys are revoked and their T3 servers lose relay access. Their messages stay. Reactivate brings the account back, and they sign in again for a new key.`}
               disabled={disabled || !manageable || isMe}
-              onClick={() => void onAct({ _tag: "deactivate", personId: person.id })}
-            >
-              <T>Deactivate</T>
-            </Button>
+              onConfirm={() => void onAct({ _tag: "deactivate", personId: person.id })}
+            />
           ) : (
             <Button
               size="xs"
@@ -216,21 +227,23 @@ function AddPersonRow({
           : gt`Your org's invites are by request. An Admin approves it before they can sign in.`
       }
       control={
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            aria-label={gt`Email`}
-            placeholder={gt`Email`}
-            className="w-48"
-            value={email}
-            onChange={(e) => setEmail(e.currentTarget.value)}
-          />
-          <Input
-            aria-label={gt`Name`}
-            placeholder={gt`Name`}
-            className="w-36"
-            value={name}
-            onChange={(e) => setName(e.currentTarget.value)}
-          />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="w-full sm:w-48">
+            <Input
+              aria-label={gt`Email`}
+              placeholder={gt`Email`}
+              value={email}
+              onChange={(e) => setEmail(e.currentTarget.value)}
+            />
+          </div>
+          <div className="w-full sm:w-36">
+            <Input
+              aria-label={gt`Name`}
+              placeholder={gt`Name`}
+              value={name}
+              onChange={(e) => setName(e.currentTarget.value)}
+            />
+          </div>
           <Select
             value={role}
             onValueChange={(value) => value && setRole(value as TeamRelayOrgRole)}

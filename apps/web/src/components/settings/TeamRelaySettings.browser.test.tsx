@@ -241,6 +241,22 @@ describe("MessagingSettingsPanel", () => {
     });
   });
 
+  it("replaces the server's key only once confirmed", async () => {
+    setup(connectedAs("member"));
+    await using _ = await render(<MessagingSettingsPanel />);
+    await userEvent.click(page.getByRole("button", { name: "Replace key" }));
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("Replace this server's key?")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(state.run).not.toHaveBeenCalled();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Replace key" }));
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "Replace key" }),
+    );
+    expect(state.run).toHaveBeenCalledWith({ environmentId, input: {} });
+  });
+
   it("links a connected person to Comms for people and org admin", async () => {
     setup(connectedAs("admin"));
     await using _ = await render(<MessagingSettingsPanel />);

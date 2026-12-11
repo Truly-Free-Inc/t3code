@@ -1,4 +1,5 @@
 import type {
+  TeamRelayComplianceDirectory,
   TeamRelayHoldSpec,
   TeamRelayOrgRole,
   TeamRelayPerson,
@@ -10,16 +11,29 @@ export const isRelayAdmin = (role: TeamRelayOrgRole) => role === "super_admin" |
 export const isRelayGuest = (role: TeamRelayOrgRole) =>
   role === "multi_channel_guest" || role === "single_channel_guest";
 
-/** Ids typed or pasted as a list: commas, spaces or new lines between them. */
-function parseIdList(text: string): ReadonlyArray<string> {
-  return [...new Set(text.split(/[\s,]+/).filter((id) => id !== ""))];
-}
+/**
+ * What compliance search can ask for, as the relay's Nostr event kinds (team-relay
+ * packages/contracts/src/kinds.ts). Direct messages are kind 9 in a DM channel, so they're messages.
+ */
+const EVENT_TYPE_KINDS = {
+  messages: [9, 11, 1111],
+  edits: [31010],
+  deletions: [5, 9005],
+  reactions: [7],
+  threads: [4010, 4011, 31012],
+  membership: [9000, 9001, 9021, 9022],
+} as const satisfies Record<string, ReadonlyArray<number>>;
 
-/** Event kinds as typed; null when one isn't a whole number in Nostr's range. */
-function parseKinds(text: string): ReadonlyArray<number> | null {
-  const parts = parseIdList(text);
-  const kinds = parts.map(Number);
-  return kinds.every((kind) => Number.isInteger(kind) && kind >= 0 && kind <= 65535) ? kinds : null;
+export type EventType = keyof typeof EVENT_TYPE_KINDS;
+
+export const EVENT_TYPES = Object.keys(EVENT_TYPE_KINDS) as ReadonlyArray<EventType>;
+
+/** The type a stored event's kind belongs to; null for kinds search results rarely hold. */
+export function eventTypeOf(kind: number): EventType | null {
+  return (
+    EVENT_TYPES.find((type) => (EVENT_TYPE_KINDS[type] as ReadonlyArray<number>).includes(kind)) ??
+    null
+  );
 }
 
 /** A date input's day as the start or end of that UTC day; the relay filters on `received_at`. */
@@ -33,7 +47,8 @@ export interface FilterForm {
   readonly channels: ReadonlyArray<string>;
   readonly from: string;
   readonly to: string;
-  readonly kinds: string;
+  /** None picked searches every kind. */
+  readonly types: ReadonlyArray<EventType>;
   readonly text: string;
 }
 
@@ -42,14 +57,13 @@ export const EMPTY_FILTER_FORM: FilterForm = {
   channels: [],
   from: "",
   to: "",
-  kinds: "",
+  types: [],
   text: "",
 };
 
-/** The relay's search filters for a form, leaving out what's blank; null if kinds don't parse. */
-export function searchFilters(form: FilterForm): TeamRelaySearchFilters | null {
-  const kinds = parseKinds(form.kinds);
-  if (kinds === null) return null;
+/** The relay's search filters for a form, leaving out what's blank. */
+export function searchFilters(form: FilterForm): TeamRelaySearchFilters {
+  const kinds = form.types.flatMap((type) => EVENT_TYPE_KINDS[type]);
   const channels = form.channels;
   const from = dayBound(form.from, "start");
   const to = dayBound(form.to, "end");
@@ -112,6 +126,20 @@ export function personName(people: ReadonlyArray<NamedPerson> | null, id: string
   return people?.find((person) => person.id === id)?.displayName ?? id;
 }
 
+/**
+ * Who signed an event: a relay person holding the key, else a name from chat profiles. Null when
+ * neither knows the key.
+ */
+export function keyOwnerName(
+  pubkey: string,
+  people: ReadonlyArray<Pick<TeamRelayPerson, "displayName" | "keys">> | null,
+  profiles: ReadonlyArray<{ readonly pubkey: string; readonly displayName: string }> | null,
+): string | null {
+  const person = people?.find((candidate) => candidate.keys.some((key) => key.pubkey === pubkey));
+  if (person) return person.displayName;
+  return profiles?.find((profile) => profile.pubkey === pubkey)?.displayName ?? null;
+}
+
 /** Saves one export file. The relay sends file bytes as base64. */
 export function downloadBase64File(filename: string, base64: string): void {
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -121,4 +149,12 @@ export function downloadBase64File(filename: string, base64: string): void {
   anchor.download = filename;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export type DirectoryChannels = TeamRelayComplianceDirectory["channels"] | null;
+
+/** A channel's name from the directory; until it's read, a neutral stand-in, never the id. */
+export function channelLabel(channels: DirectoryChannels, id: string, unknown: string): string {
+  const channel = channels?.find((candidate) => candidate.id === id);
+  return channel ? `#${channel.name}` : unknown;
 }
