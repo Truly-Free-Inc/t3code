@@ -95,6 +95,12 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
       skills: Schema.optional(
         Schema.Struct({ pluginDir: Schema.String, names: Schema.Array(Schema.String) }),
       ),
+      /**
+       * Set when this turn acts for someone other than the bot's owner: the brain-relative folder
+       * that is the only part of the brain its file writes may change. Adapters also keep the shell
+       * from running, since it could write anywhere.
+       */
+      askerFolder: Schema.optional(Schema.String),
     }),
   ),
 });

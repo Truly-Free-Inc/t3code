@@ -83,6 +83,7 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
 import * as BotSkills from "../bots/BotSkills.ts";
+import * as BotMemoryScope from "../bots/BotMemoryScope.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -1245,7 +1246,7 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy =
+      let resolvedRuntimePolicy =
         turnSkills?.success === undefined || resolvedPolicy.success.bot === undefined
           ? resolvedPolicy.success
           : {
@@ -1307,6 +1308,41 @@ export const layer: Layer.Layer<
             message: recorded.failure.message,
           });
           return;
+        }
+      }
+      // A turn for anyone but the owner writes only its asker's own memory, read from the same
+      // recorded asker its gateway token acts for.
+      if (resolvedRuntimePolicy.bot?.brainPath !== undefined && Option.isSome(botThreads)) {
+        const scoped = yield* Effect.result(
+          botThreads.value
+            .askerForMessage(projection.thread.id, run.userMessageId)
+            .pipe(
+              Effect.flatMap((asker) =>
+                BotMemoryScope.scopeTurn(resolvedRuntimePolicy.bot!, asker).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                ),
+              ),
+            ),
+        );
+        if (scoped._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "bot-gateway-failure",
+            title: "The bot couldn't tell who asked",
+            error: scoped.failure,
+            message: scoped.failure.message,
+          });
+          return;
+        }
+        if (scoped.success !== undefined) {
+          resolvedRuntimePolicy = {
+            ...resolvedRuntimePolicy,
+            bot: {
+              ...resolvedRuntimePolicy.bot,
+              instructions: `${resolvedRuntimePolicy.bot.instructions}\n\n${scoped.success.instructions}`,
+              askerFolder: scoped.success.folder,
+            },
+          };
         }
       }
       if (turnGateway !== undefined) {
