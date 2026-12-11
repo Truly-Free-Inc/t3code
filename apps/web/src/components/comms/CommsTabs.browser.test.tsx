@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   org: null as TeamRelayOrg | null,
   holds: [] as TeamRelayHold[],
   directory: null as TeamRelayComplianceDirectory | null,
+  overview: { people: [{ pubkey: "a".repeat(64), displayName: "Sam Writer" }] },
   run: vi.fn(
     async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
       _tag: "Success",
@@ -41,12 +42,15 @@ vi.mock("~/state/teamRelay", () => ({
     org: () => "org",
     holds: () => "holds",
     complianceDirectory: () => "directory",
+    chatOverview: () => "overview",
     admin: { permissionAtom: () => Atom.make(true) },
     compliance: { permissionAtom: () => Atom.make(true) },
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (atom: "status" | "people" | "org" | "holds" | "directory" | null) => ({
+  useEnvironmentQuery: (
+    atom: "status" | "people" | "org" | "holds" | "directory" | "overview" | null,
+  ) => ({
     data: atom === null ? null : state[atom],
     isPending: false,
     error: null,
@@ -251,6 +255,8 @@ describe("Comms tabs", () => {
     );
     await expect.element(page.getByText("Version 1 · bo")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Release" }));
+    expect(state.run).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Release" }));
     expect(state.run).toHaveBeenCalledWith({
       environmentId,
       input: { _tag: "releaseHold", holdId: "h1" },
@@ -287,6 +293,11 @@ describe("Comms tabs", () => {
     });
     await expect.element(page.getByText("the memo")).toBeVisible();
     await expect.element(page.getByText("Deleted")).toBeVisible();
+    // Senders and kinds read as names, never hex keys or kind numbers.
+    const result = page.getByRole("listitem").filter({ hasText: "the memo" });
+    await expect.element(result.getByText("Sam Writer")).toBeVisible();
+    await expect.element(result.getByText("Messages and replies")).toBeVisible();
+    expect(page.getByText(KEY.slice(0, 12)).elements()).toHaveLength(0);
 
     state.run.mockImplementation(async () => ({
       _tag: "Failure",
@@ -381,6 +392,10 @@ describe("Comms tabs", () => {
     await expect.element(deactivate.nth(2)).toBeEnabled();
     await expect.element(page.getByText("bo@x.test · 1 active key")).toBeVisible();
     await userEvent.click(deactivate.nth(2));
+    expect(state.run).not.toHaveBeenCalled();
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "Deactivate" }),
+    );
     expect(state.run).toHaveBeenCalledWith({
       environmentId,
       input: { _tag: "deactivate", personId: "bo" },

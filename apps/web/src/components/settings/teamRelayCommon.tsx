@@ -7,14 +7,25 @@ import type {
   TeamRelayOrgRole,
   TeamRelayThreadShareLevel,
 } from "@t3tools/contracts";
-import { useGT, msg } from "gt-react";
+import { T, useGT, msg } from "gt-react";
 import { XIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { teamRelayEnvironment } from "../../state/teamRelay";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SettingsRow } from "./settingsLayout";
 import { personName, type NamedPerson } from "./teamRelay.logic";
 
 export const ROLES: ReadonlyArray<TeamRelayOrgRole> = [
@@ -80,6 +91,79 @@ export function FailureNote({ failure }: { readonly failure: string | null }) {
   );
 }
 
+/** A read that failed, with a way to try it again. */
+export function LoadFailedRow({
+  title,
+  error,
+  onRetry,
+}: {
+  readonly title: string;
+  readonly error: string | null;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <SettingsRow
+      title={title}
+      description={error}
+      control={
+        <Button size="xs" variant="outline" onClick={onRetry}>
+          <T>Retry</T>
+        </Button>
+      }
+    />
+  );
+}
+
+/**
+ * A button for an action that's hard to take back: it asks first, saying what will happen and
+ * what the way back is, and runs `onConfirm` only once confirmed.
+ */
+export function ConfirmActionButton({
+  label,
+  title,
+  description,
+  disabled,
+  onConfirm,
+}: {
+  readonly label: ReactNode;
+  readonly title: ReactNode;
+  readonly description: ReactNode;
+  readonly disabled?: boolean;
+  readonly onConfirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="xs" variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
+        {label}
+      </Button>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{title}</AlertDialogTitle>
+            <AlertDialogDescription>{description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={disabled}
+              onClick={() => {
+                setOpen(false);
+                onConfirm();
+              }}
+            >
+              {label}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
+}
+
 /** Picks one person to add somewhere; resets after each pick. */
 export function PersonPicker({
   people,
@@ -139,15 +223,15 @@ export function PeopleChips({
           <Badge key={id} variant="outline">
             <span className="flex items-center gap-1">
               {name}
-              <button
-                type="button"
-                className="rounded-sm opacity-70 hover:opacity-100 disabled:opacity-40"
+              <Button
+                size="icon-tiny"
+                variant="ghost"
                 aria-label={gt`Remove ${{ name }}`}
                 disabled={disabled}
                 onClick={() => onRemove(id)}
               >
-                <XIcon className="size-3" />
-              </button>
+                <XIcon />
+              </Button>
             </span>
           </Badge>
         );
