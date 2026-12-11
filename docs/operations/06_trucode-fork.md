@@ -8,9 +8,17 @@ Every name both builds would otherwise share comes from [`packages/shared/src/in
 
 The `T3CODE_*` environment variables keep their upstream names and still override those defaults. For example, `T3CODE_HOME` picks the home folder. Do not export `T3CODE_HOME` in a shell profile: both installs read it.
 
-Telemetry stays off unless `T3CODE_TELEMETRY_KEY` is set. Upstream's key would send the fork's events to T3's analytics.
+Telemetry stays off unless `T3CODE_TELEMETRY_KEY` is set. Upstream's key would send the fork's events to T3's analytics. `collectsUsageData` in the identity hides the usage-data notice on the welcome screen; set it to true if the fork ever ships a key.
 
 These are shared on purpose: provider CLI logins and settings (`~/.claude`, `~/.codex` and so on, which T3 reads but never writes), and repo-local files such as `t3.json` and `.t3/`.
+
+## The product name
+
+Upstream's copy says "T3 Code". Don't edit it: every edited string conflicts with the daily sync and needs new translations. The name is swapped when the app is built or shown instead, by `brandText` in the identity module:
+
+- The web app (and the desktop window, which runs it) is rewritten at build time by `apps/web/vite/installIdentityBranding.ts`. It runs after GT has hashed each message, so every language keeps its translations.
+- The desktop's own menus and dialogs go through `m` in `apps/desktop/src/i18n/messages.ts`, which renames what it returns. Plain strings in the desktop main process that skip `m`, mostly error text, still say T3 Code.
+- Server messages, the CLI and the mobile app are not renamed.
 
 ## Database migrations
 
@@ -21,6 +29,12 @@ Fork migrations go in `apps/server/src/persistence/Migrations/fork/`, numbered f
 ## Mock-based tests
 
 Upstream bans `Layer.mock`, `vi.mock` and `vi.doMock` in tests. The fork's bot suites were written before that rule and are listed in `oxlint-plugin-t3code/fork-mock-soup-allowlist.json`. New fork tests follow upstream's rule. When a listed suite moves to real layers, take it off the list; never add one.
+
+## Releases
+
+Upstream's `release.yml` only runs in pingdotgg/t3code and publishes to T3's npm, Vercel, relay and Discord. TruCode publishes with `fork-release.yml` instead: run **TruCode Release** from the Actions tab on `main` with a version higher than the last release. It builds the Apple silicon Mac app with upstream's `release-desktop.yml` and publishes a GitHub release whose `latest-mac.yml` installed apps update from.
+
+It refuses to publish without Apple signing, because an unsigned Mac app warns on first launch and cannot update itself. Add `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` (plus the `APPLE_TEAM_ID` variable and `MACOS_PROVISIONING_PROFILE` that signing then requires), or tick `allow_unsigned` for a test build.
 
 ## Daily upstream sync
 
