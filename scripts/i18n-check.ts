@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot CI check; synchronous Node APIs keep it small.
-// Fails when a committed GT catalog drifts from the source: `gt generate --check` would write a
-// different en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
+// Check GT source and key parity in each app and English seeds in web, offline.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+
+import { untranslatedWebMessages } from "./i18n-untranslated.ts";
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -20,6 +21,13 @@ for (const app of APPS) {
     failed = true;
     console.error(`${app}: catalogs are out of date\n${gt.stdout}${gt.stderr}`);
   }
+}
+
+const untranslated = await untranslatedWebMessages();
+if (untranslated.length > 0) {
+  failed = true;
+  console.error("apps/web: untranslated messages (key, locales, English seed)");
+  for (const message of untranslated) console.error(message);
 }
 
 if (failed) {
