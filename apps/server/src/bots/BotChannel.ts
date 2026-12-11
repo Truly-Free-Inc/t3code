@@ -37,6 +37,8 @@ export interface BotChannel {
     readonly conversationKey: string;
     readonly threadId: ThreadId;
     readonly text: string;
+    /** Who the turn acted for, which the reply's AI watermark names. */
+    readonly asker?: BotAsker;
   }) => Effect.Effect<void, BotChannelError>;
   readonly askApproval: (input: {
     readonly botId: BotId;

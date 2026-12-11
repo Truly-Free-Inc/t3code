@@ -1150,8 +1150,18 @@ const make = Effect.gen(function* () {
       RETURNING audit_id
     `;
     if (inserted.length === 0 || suppressed) return;
+    // Unreadable, the reply still says a bot posted it, just not for whom.
+    const asker = yield* botThreads
+      .askerForMessage(threadId, run.userMessageId)
+      .pipe(Effect.orElseSucceed(() => undefined));
     yield* channel
-      .reply({ botId, conversationKey: conversation.conversation_key, threadId, text: answer.text })
+      .reply({
+        botId,
+        conversationKey: conversation.conversation_key,
+        threadId,
+        text: answer.text,
+        ...(asker === undefined ? {} : { asker }),
+      })
       .pipe(
         Effect.catch((cause) =>
           Effect.logWarning("posting a bot's reply to its channel failed", { cause }).pipe(

@@ -34,6 +34,7 @@ import { BotChannelError, type BotChannel } from "../bots/BotChannel.ts";
 import type { BotService } from "../bots/BotService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
+  botPost,
   hasValidSignature,
   KIND,
   ProfileContent,
@@ -73,8 +74,6 @@ export class TeamRelayBots extends Context.Service<
   }
 >()("t3/teamRelay/TeamRelayBots") {}
 
-/** Replies longer than this are cut; the bot thread in T3 has the whole answer. */
-const REPLY_TEXT_LIMIT = 16 * 1024;
 const RECONCILE_EVERY = "2 minutes";
 
 const encoder = new TextEncoder();
@@ -567,25 +566,41 @@ const make = Effect.gen(function* () {
   const channelError = (operation: "reply" | "askApproval") => (cause: unknown) =>
     new BotChannelError({ channel: TEAM_RELAY_BOT_CHANNEL, operation, cause });
 
+  /**
+   * Every chat message a bot posts goes through here, so none goes out without the AI watermark.
+   * Long text is cut; the bot thread in T3 has the whole answer.
+   */
+  const publishChat = Effect.fnUntraced(function* (
+    session: BotSession,
+    input: {
+      readonly tags: ReadonlyArray<ReadonlyArray<string>>;
+      readonly text: string;
+      readonly onBehalfOf: string | undefined;
+    },
+  ) {
+    const post = botPost(input.text, input.onBehalfOf);
+    yield* session.connection.publish(
+      signEvent(session.secretKey, {
+        kind: KIND.chat,
+        created_at: yield* nowSeconds,
+        tags: [...input.tags.map((tag) => [...tag]), ...post.tags],
+        content: post.content,
+      }),
+    );
+  });
+
   const reply: BotChannel["reply"] = Effect.fn("TeamRelayBots.reply")(
     function* (input) {
       const row = yield* conversationOf(input.threadId);
       const session = yield* sessionFor(input.botId);
-      const text =
-        input.text.length > REPLY_TEXT_LIMIT
-          ? `${input.text.slice(0, REPLY_TEXT_LIMIT)}…`
-          : input.text;
-      yield* session.connection.publish(
-        signEvent(session.secretKey, {
-          kind: KIND.chat,
-          created_at: yield* nowSeconds,
-          tags: [
-            ...conversationTags(row),
-            ...(row.bot_thread_group_id === null ? [] : [["t3_thread", row.bot_thread_group_id]]),
-          ],
-          content: text,
-        }),
-      );
+      yield* publishChat(session, {
+        tags: [
+          ...conversationTags(row),
+          ...(row.bot_thread_group_id === null ? [] : [["t3_thread", row.bot_thread_group_id]]),
+        ],
+        text: input.text,
+        onBehalfOf: input.asker?.displayName,
+      });
     },
     (effect) => effect.pipe(Effect.mapError(channelError("reply"))),
   );
@@ -604,20 +619,17 @@ const make = Effect.gen(function* () {
       `;
       const decoded = askers[0] === undefined ? undefined : decodePubkeys(askers[0].pubkeys_json);
       const pubkeys = decoded?._tag === "Some" ? decoded.value : [];
-      yield* session.connection.publish(
-        signEvent(session.secretKey, {
-          kind: KIND.chat,
-          created_at: yield* nowSeconds,
-          tags: [
-            ...conversationTags(row),
-            ["approval", row.bot_thread_group_id, input.request.id],
-            ...pubkeys.map((pubkey) => ["p", pubkey]),
-          ],
-          content: `${input.asker.displayName}, may I go ahead ${
-            input.summary === undefined ? `(${input.request.kind})` : `with ${input.summary}`
-          }? Answer Yes or No; no answer in 10 minutes is No.`,
-        }),
-      );
+      yield* publishChat(session, {
+        tags: [
+          ...conversationTags(row),
+          ["approval", row.bot_thread_group_id, input.request.id],
+          ...pubkeys.map((pubkey) => ["p", pubkey]),
+        ],
+        text: `${input.asker.displayName}, may I go ahead ${
+          input.summary === undefined ? `(${input.request.kind})` : `with ${input.summary}`
+        }? Answer Yes or No; no answer in 10 minutes is No.`,
+        onBehalfOf: input.asker.displayName,
+      });
     },
     (effect) => effect.pipe(Effect.mapError(channelError("askApproval"))),
   );
@@ -630,20 +642,15 @@ const make = Effect.gen(function* () {
       readonly hops: number;
     }) {
       const session = yield* sessionFor(input.botId as BotId);
-      yield* session.connection.publish(
-        signEvent(session.secretKey, {
-          kind: KIND.chat,
-          created_at: yield* nowSeconds,
-          tags: [
-            ["h", input.groupId],
-            ["t3_hops", String(input.hops)],
-          ],
-          content:
-            input.text.length > REPLY_TEXT_LIMIT
-              ? `${input.text.slice(0, REPLY_TEXT_LIMIT)}…`
-              : input.text,
-        }),
-      );
+      // A routine speaks for the bot itself: no one asked.
+      yield* publishChat(session, {
+        tags: [
+          ["h", input.groupId],
+          ["t3_hops", String(input.hops)],
+        ],
+        text: input.text,
+        onBehalfOf: undefined,
+      });
     },
     Effect.mapError((cause) =>
       isTeamRelayError(cause)

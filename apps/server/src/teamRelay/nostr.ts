@@ -470,6 +470,25 @@ export const threadRefsOf = (event: Pick<NostrEvent, "tags">) => {
   };
 };
 
+/** The most of a bot's message text the relay is sent, footer included. */
+export const BOT_POST_TEXT_LIMIT = 16 * 1024;
+
+/**
+ * Every message a bot posts says so (Agent Access and Permissions Standard, section 4): an
+ * `["ai", "bot", <on behalf of>?]` tag for clients to badge, and a footer every client shows. The
+ * footer survives the length cut; `onBehalfOf` is a display name, never an email.
+ */
+export const botPost = (text: string, onBehalfOf: string | undefined) => {
+  const name = onBehalfOf?.replaceAll(/\s+/gu, " ").trim().slice(0, 80) ?? "";
+  const footer = `\n\n(posted by AI bot${name === "" ? "" : ` · on behalf of ${name}`})`;
+  const room = BOT_POST_TEXT_LIMIT - footer.length - 1;
+  const body = text.length > room ? `${text.slice(0, room)}…` : text;
+  return {
+    content: `${body}${footer}`,
+    tags: [["ai", "bot", ...(name === "" ? [] : [name])]],
+  };
+};
+
 /** NIP-27 mentions: one `p` tag per person or bot. The relay refuses one naming a non-member. */
 export const mentionTags = (pubkeys: ReadonlyArray<string>): Array<Array<string>> =>
   [...new Set(pubkeys)].map((pubkey) => ["p", pubkey]);
