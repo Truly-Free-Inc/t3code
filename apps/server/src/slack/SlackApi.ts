@@ -53,6 +53,8 @@ export interface SlackClient {
     { readonly userId: string; readonly botId: string; readonly teamId: string },
     SlackApiError
   >;
+  /** auth.revoke: the bot token stops working everywhere; the app needs a fresh install. */
+  readonly revoke: Effect.Effect<void, SlackApiError>;
   readonly postMessage: (
     message: SlackMessage,
   ) => Effect.Effect<{ readonly ts: string }, SlackApiError>;
@@ -161,6 +163,7 @@ const make = Effect.gen(function* () {
           teamId: text(json.team_id) ?? "",
         })),
       ),
+      revoke: call("auth.revoke", tokens.botToken, {}).pipe(Effect.asVoid),
       postMessage: (message) =>
         call("chat.postMessage", tokens.botToken, {
           channel: message.channel,

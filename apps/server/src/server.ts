@@ -81,6 +81,7 @@ import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayHttp from "./teamRelay/http.ts";
 import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as SlackBots from "./slack/SlackBots.ts";
+import * as BotSafety from "./bots/BotSafety.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
@@ -1049,9 +1050,13 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
-  // Slack bots resolve askers through the relay host that the Team Relay layers provide.
+  // Slack bots resolve askers through the relay host that the Team Relay layers provide. The
+  // kill switch revokes Slack apps, so it sits on the Slack layer.
   Layer.provide(
-    Layer.mergeAll(SlackBots.layerLive, RoutineEventRouter.layer, RoutineImportService.layer).pipe(
+    BotSafety.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(SlackBots.layerLive, RoutineEventRouter.layer, RoutineImportService.layer),
+      ),
       Layer.provideMerge(
         TeamRelayBots.layer.pipe(
           Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),

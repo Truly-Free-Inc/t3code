@@ -39,9 +39,11 @@ const harness = Effect.sync(() => {
   const answers: Array<{ requestId: string; asker: BotAsker; decision: string }> = [];
   const routed: Array<SlackMessageEvent> = [];
   const secretFiles = new Map<string, Uint8Array>();
+  const revoked: Array<string> = [];
   const api = SlackApi.of({
     client: (tokens) => ({
       authTest: Effect.succeed({ userId: "UBOT", botId: "BBOT", teamId: "T1" }),
+      revoke: Effect.sync(() => void revoked.push(tokens.botToken)),
       postMessage: (message) =>
         Effect.sync(() => {
           posts.push(message);
@@ -115,6 +117,7 @@ const harness = Effect.sync(() => {
     answers,
     routed,
     secretFiles,
+    revoked,
     registry,
     targets,
     layer,
@@ -170,6 +173,24 @@ it.effect("keeps tokens in the secret store and connects only team bots", () =>
       assert.deepEqual([...listeners.keys()], ["xoxb-1"]);
       const stored = [...secretFiles.values()].map((value) => new TextDecoder().decode(value));
       assert.isTrue(stored.some((value) => value.includes("xoxb-1")));
+    }),
+  ),
+);
+
+it.effect("the kill switch revokes the token and forgets the app; a drill only checks it", () =>
+  run(({ slack, secretFiles, revoked }) =>
+    Effect.gen(function* () {
+      const stored = () =>
+        [...secretFiles.values()].some((value) =>
+          new TextDecoder().decode(value).includes("xoxb-1"),
+        );
+      assert.strictEqual(yield* slack.revoke("bot-1" as never, { drill: true }), "checked");
+      assert.deepEqual(revoked, []);
+      assert.isTrue(stored());
+      assert.strictEqual(yield* slack.revoke("bot-1" as never, { drill: false }), "revoked");
+      assert.deepEqual(revoked, ["xoxb-1"]);
+      assert.isFalse(stored());
+      assert.strictEqual(yield* slack.revoke("bot-1" as never, { drill: false }), "not-connected");
     }),
   ),
 );

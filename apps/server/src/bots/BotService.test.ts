@@ -226,7 +226,7 @@ const serviceLayer = (
               reply: (input) =>
                 Ref.update(world.told, (all) => [
                   ...all,
-                  `reply:${input.conversationKey}:${input.text}`,
+                  `reply:${input.conversationKey}:${input.text}:for ${input.asker?.displayName ?? "?"}`,
                 ]),
               askApproval: (input) =>
                 Ref.update(world.told, (all) => [...all, `ask:${input.summary ?? ""}`]),
@@ -534,7 +534,9 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           );
           // A person's own turn is always answered, whatever it says.
           yield* answer("run-2", `bot-wake:${bot.id}:event-2`, "NO_ACTION");
-          assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:NO_ACTION"]);
+          assert.deepStrictEqual(yield* Ref.get(world.told), [
+            "reply:root-1:NO_ACTION:for T3 Code user",
+          ]);
         }),
       );
     }),
@@ -1110,6 +1112,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             wakeId: "event-1",
           });
           yield* Ref.set(world.told, []);
+          yield* Ref.set(world.runMessage, `bot-wake:${bot.id}:event-1`);
           const message = (id: string, role: string, streaming: boolean, text: string) =>
             Effect.gen(function* () {
               const payload = {
@@ -1144,7 +1147,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           yield* Ref.set(world.activeRuns, new Set());
           yield* runUpdated("completed");
           yield* runUpdated("completed");
-          assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:The answer"]);
+          assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:The answer:for Pat"]);
           const audit = yield* auditRows(bot.id);
           const replies = audit.filter((row) => row.kind === "reply");
           assert.lengthOf(replies, 1);
@@ -1177,7 +1180,9 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           assert.deepStrictEqual(yield* Ref.get(world.told), []);
           yield* second("m-3", false, "Still writing, done.");
           yield* second("m-3", false, "Still writing, done.");
-          assert.deepStrictEqual(yield* Ref.get(world.told), ["reply:root-1:Still writing, done."]);
+          assert.deepStrictEqual(yield* Ref.get(world.told), [
+            "reply:root-1:Still writing, done.:for Pat",
+          ]);
         }),
       );
     }),

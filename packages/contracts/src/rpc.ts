@@ -512,8 +512,12 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  BotAuditListInput,
+  BotAuditListResult,
   BotDeleteInput,
   BotDeleteResult,
+  BotKillSwitchInput,
+  BotKillSwitchResult,
   BotError,
   BotListInput,
   BotListResult,
@@ -778,6 +782,8 @@ export const WS_METHODS = {
   botSkillsRemove: "botSkills.remove",
   botBehavioursSet: "botSkills.setBehaviours",
   botsRunProactiveNow: "bots.runProactiveNow",
+  botsAuditList: "bots.auditList",
+  botsKillSwitch: "bots.killSwitch",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2837,6 +2843,18 @@ const WsBotsSetEnabledRpc = Rpc.make(WS_METHODS.botsSetEnabled, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsAuditListRpc = Rpc.make(WS_METHODS.botsAuditList, {
+  payload: BotAuditListInput,
+  success: BotAuditListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsKillSwitchRpc = Rpc.make(WS_METHODS.botsKillSwitch, {
+  payload: BotKillSwitchInput,
+  success: BotKillSwitchResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
   payload: BotDeleteInput,
   success: BotDeleteResult,
@@ -3161,6 +3179,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsListRpc,
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
+  WsBotsAuditListRpc,
+  WsBotsKillSwitchRpc,
   WsBotsDeleteRpc,
   WsBotsMessageRpc,
   WsBotsPlanRoutineImportRpc,

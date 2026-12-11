@@ -97,9 +97,12 @@ import {
   BOT_SKILL_PROPOSE_TOOL,
   botBuiltInTools,
   botSkillInvocationAllowed,
+  BOT_HARD_NO_CODE,
   botToolAllowed,
+  botToolHardNo,
   claudeDisallowedToolsForBot,
 } from "../../bots/toolPolicy.ts";
+import * as BotMemoryScope from "../../bots/BotMemoryScope.ts";
 import { resolveInsideBrain } from "../../bots/BotWorkspace.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -14415,6 +14418,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   toolUseID: callbackOptions.toolUseID,
                 } satisfies PermissionResult);
           }
+          if (botPolicy !== undefined && botToolHardNo(toolName)) {
+            return {
+              behavior: "deny",
+              message: `${BOT_HARD_NO_CODE}: no bot may use ${toolName}, in any mode or on anyone's behalf. HR, payroll and payment tools are off-limits to bots.`,
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
           if (botPolicy !== undefined && !botToolAllowed(botPolicy.toolPolicy, toolName)) {
             return {
               behavior: "deny",
@@ -14465,6 +14475,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               toolInput: nativeToolInput,
               parentToolUseId: null,
             });
+          }
+
+          // A turn for someone other than the owner changes only its asker's own memory.
+          const memoryRefusal =
+            botPolicy === undefined
+              ? undefined
+              : yield* BotMemoryScope.memoryFenceRefusal(botPolicy, toolName, toolInput).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                );
+          if (memoryRefusal !== undefined) {
+            return {
+              behavior: "deny",
+              message: memoryRefusal,
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
           }
 
           // Honor the bot's runtimeMode (and always allow brain writes) after the fence checks above.

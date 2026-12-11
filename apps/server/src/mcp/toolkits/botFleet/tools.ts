@@ -1,6 +1,7 @@
 import {
   BotAvatarId,
   BotId,
+  BotKillSwitchResult,
   BotKind,
   BrowserProfileId,
   ModelSelection,
@@ -12,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -21,6 +23,7 @@ export const BOT_LIST_TOOL = "t3_bot_list";
 export const BOT_CREATE_TOOL = "t3_bot_create";
 export const BOT_MESSAGE_TOOL = "t3_bot_message";
 export const BOT_MESSAGE_OWNER_TOOL = "t3_bot_message_owner";
+export const BOT_KILL_SWITCH_TOOL = "t3_bot_kill_switch";
 
 const BotFleetRuntimeMode = Schema.Literals(["auto", "approval-required", "full-access"]);
 
@@ -162,9 +165,32 @@ const BotMessageOwnerTool = Tool.make(BOT_MESSAGE_OWNER_TOOL, {
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
 
+const BotKillSwitchTool = Tool.make(BOT_KILL_SWITCH_TOOL, {
+  description:
+    "Stop a bot everywhere when the user asks: turn it off, pause its routines, revoke its Slack token, audit it. `drill` keeps the Slack token.",
+  parameters: Schema.Struct({
+    botId: BotId,
+    reason: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+    drill: Schema.optionalKey(Schema.Boolean),
+  }),
+  success: BotKillSwitchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BotSafety.BotSafety,
+  ],
+})
+  .annotate(Tool.Title, "Kill switch for a bot")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
+
 export const BotFleetToolkit = Toolkit.make(
   BotListTool,
   BotCreateTool,
   BotMessageTool,
   BotMessageOwnerTool,
+  BotKillSwitchTool,
 );

@@ -8,6 +8,7 @@ import {
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
+import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -16,6 +17,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import {
   BOT_CREATE_TOOL,
+  BOT_KILL_SWITCH_TOOL,
   BOT_LIST_TOOL,
   BOT_MESSAGE_OWNER_TOOL,
   BOT_MESSAGE_TOOL,
@@ -369,5 +371,11 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         .pipe(Effect.mapError(toFailure));
       return { threadId: woke.threadId, delivered: true };
     }),
+  ),
+  [BOT_KILL_SWITCH_TOOL]: McpToolAccess.writes((params) =>
+    BotSafety.BotSafety.pipe(
+      Effect.flatMap((safety) => safety.killSwitch(params)),
+      Effect.mapError(toFailure),
+    ),
   ),
 });

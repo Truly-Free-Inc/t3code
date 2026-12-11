@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 
 import {
   authorizeThreadAction,
+  BOT_POST_TEXT_LIMIT,
+  botPost,
   computeEventId,
   editMetadataTags,
   giftWrapDm,
@@ -270,5 +272,24 @@ describe("chat tags", () => {
     const v2 = ReadCursorsContentV2;
     expect(Schema.encodeSync(v2)(Schema.decodeSync(v2)(cursors))).toBe(cursors);
     expect(() => decodeReadCursors(cursors)).toThrow();
+  });
+});
+
+describe("botPost", () => {
+  it("tags and signs off every bot message, for the asker or for the bot itself", () => {
+    expect(botPost("Done.", "Ada\nLovelace")).toEqual({
+      content: "Done.\n\n(posted by AI bot · on behalf of Ada Lovelace)",
+      tags: [["ai", "bot", "Ada Lovelace"]],
+    });
+    expect(botPost("Daily digest", undefined)).toEqual({
+      content: "Daily digest\n\n(posted by AI bot)",
+      tags: [["ai", "bot"]],
+    });
+  });
+
+  it("keeps the footer when a long answer is cut", () => {
+    const { content } = botPost("x".repeat(BOT_POST_TEXT_LIMIT * 2), "Ada");
+    expect(content.length).toBeLessThanOrEqual(BOT_POST_TEXT_LIMIT);
+    expect(content.endsWith("…\n\n(posted by AI bot · on behalf of Ada)")).toBe(true);
   });
 });
