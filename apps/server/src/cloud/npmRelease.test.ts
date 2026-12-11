@@ -34,6 +34,7 @@ const makeService = Effect.fnUntraced(function* (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   publicRegistry: HttpClient.HttpClient = noPublicRegistry,
   npmInstalled = true,
+  npmPackage: string | null = "t3",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -41,7 +42,7 @@ const makeService = Effect.fnUntraced(function* (
   for (const name of ["npm", "npm.cmd"]) {
     yield* fs.writeFileString(path.join(npmBin, name), "", { mode: 0o755 });
   }
-  return yield* NpmRelease.make().pipe(
+  return yield* NpmRelease.make(npmPackage).pipe(
     Effect.provideService(ProcessRunner.ProcessRunner, { run }),
     Effect.provideService(HttpClient.HttpClient, publicRegistry),
     Effect.provideService(HostProcess.Environment, {
@@ -85,6 +86,18 @@ it.effect.each([
     yield* TestClock.adjust("1 minute");
     expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
     expect(calls).toHaveLength(2);
+  }),
+);
+
+it.effect("finds nothing without asking npm when this build has no npm package", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService(
+      () => Effect.die("must not run npm"),
+      noPublicRegistry,
+      true,
+      null,
+    );
+    expect(yield* service.get({ spec: "latest" })).toBeNull();
   }),
 );
 

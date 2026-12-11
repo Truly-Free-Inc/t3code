@@ -13,6 +13,8 @@ export const INSTALL_IDENTITY = {
   launchdLabel: "com.trulyfree.trucode.service",
   defaultPort: 4773,
   releaseRepository: "Truly-Free-Inc/t3code",
+  /** TruCode isn't on npm, so servers update with the app from releaseRepository, never npm's `t3`. */
+  npmPackage: null as string | null,
   /** Telemetry needs T3CODE_TELEMETRY_KEY, which TruCode builds don't ship, so its notices stay hidden. */
   collectsUsageData: false,
 } as const;
