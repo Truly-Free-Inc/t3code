@@ -1,4 +1,5 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
+import { WorkspaceProfile } from "./workspaceProfile.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -651,6 +652,9 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  workspaceProfile: Schema.NullOr(WorkspaceProfile).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -2597,5 +2601,6 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
+  workspaceProfile: Schema.optionalKey(Schema.NullOr(WorkspaceProfile)),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

@@ -17,6 +17,12 @@ import {
   reactionTags,
   READ_CURSORS_D_TAG,
   ReadCursorsContent,
+  ReadCursorsContentV2,
+  PrivateStateEnvelope,
+  PRIVATE_STATE_D_TAGS,
+  archiveChannelTags,
+  channelPinsTags,
+  operationTag,
   removeUserTags,
   searchFilter,
   signEvent,
@@ -229,5 +235,40 @@ describe("chat tags", () => {
     const json = JSON.stringify({ v: 1, cursors: { "g:general": { eventId: ROOT, at: 5 } } });
     const decoded = decodeReadCursors(json);
     expect(encodeReadCursors(decoded)).toBe(json);
+  });
+
+  it("keeps pins off the relay's group-roles kind and archives with delete-group", () => {
+    expect([KIND.groupArchive, KIND.groupPins]).toEqual([9008, 39010]);
+    expect(Object.values(KIND)).not.toContain(39003);
+    expect(archiveChannelTags("general")).toEqual([["h", "general"]]);
+    expect(channelPinsTags({ groupId: "general", pins: [ROOT, PARENT] })).toEqual([
+      ["h", "general"],
+      ["d", "general"],
+      ["e", ROOT],
+      ["e", PARENT],
+    ]);
+    expect(operationTag("op_0123456789")).toEqual(["op", "op_0123456789"]);
+  });
+
+  it("round-trips multi-key private state with per-root read cursors", () => {
+    expect(PRIVATE_STATE_D_TAGS).toContain(READ_CURSORS_D_TAG);
+    const envelope = JSON.stringify({ v: 2, keys: { [AUTHOR]: "ciphertext" } });
+    const codec = PrivateStateEnvelope;
+    expect(Schema.encodeSync(codec)(Schema.decodeSync(codec)(envelope))).toBe(envelope);
+    const cursors = JSON.stringify({
+      v: 2,
+      cursors: {
+        "g:general": {
+          eventId: ROOT,
+          at: 5,
+          rev: 2,
+          manualUnreadAfterEventId: PARENT,
+          roots: { [ROOT]: { eventId: PARENT, at: 6, rev: 1 } },
+        },
+      },
+    });
+    const v2 = ReadCursorsContentV2;
+    expect(Schema.encodeSync(v2)(Schema.decodeSync(v2)(cursors))).toBe(cursors);
+    expect(() => decodeReadCursors(cursors)).toThrow();
   });
 });

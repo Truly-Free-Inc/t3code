@@ -124,11 +124,7 @@ function AdminOrg({
             people={people.data}
             myRole={identity.orgRole}
           />
-          <TeamRelayRetentionSection
-            environmentId={environmentId}
-            retention={data.retention}
-            myRole={identity.orgRole}
-          />
+          <TeamRelayRetentionSection retention={data.retention} />
         </>
       )}
     </OrgLoaded>

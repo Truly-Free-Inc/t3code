@@ -439,6 +439,24 @@ export const BotKillSwitchStep = Schema.Struct({
 });
 export type BotKillSwitchStep = typeof BotKillSwitchStep.Type;
 
+export const BOT_KILL_SWITCH_SYSTEMS = [
+  "worker",
+  "slack",
+  "trusphereClient",
+  "lendingAndGrants",
+  "externalKeys",
+  "gcpComputer",
+  "activeCodingRuns",
+] as const;
+
+/** One system's cleanup after a kill switch; a `failed` one shows a retry. */
+export const BotKillSwitchSystem = Schema.Struct({
+  status: Schema.Literals(["pending", "confirmed", "failed", "not_applicable"]),
+  detail: Schema.optionalKey(Schema.String),
+  retryable: Schema.optionalKey(Schema.Boolean),
+});
+export type BotKillSwitchSystem = typeof BotKillSwitchSystem.Type;
+
 export const BotKillSwitchResult = Schema.Struct({
   botId: BotId,
   /** The `bot_audit` row recording the whole switch. */
@@ -449,6 +467,11 @@ export const BotKillSwitchResult = Schema.Struct({
   routinesPaused: BotKillSwitchStep,
   slackRevoked: BotKillSwitchStep,
   trusphereDisabled: BotKillSwitchStep,
+  /** When new work was refused, before any cleanup ran. */
+  newWorkDeniedAt: Schema.optionalKey(IsoDateTime),
+  /** Cleanup per system, retried until each is confirmed; older servers send only the steps above. */
+  /** Keyed by `BOT_KILL_SWITCH_SYSTEMS`; a key a client doesn't know is a system to show as-is. */
+  systems: Schema.optionalKey(Schema.Record(Schema.String, BotKillSwitchSystem)),
 });
 export type BotKillSwitchResult = typeof BotKillSwitchResult.Type;
 

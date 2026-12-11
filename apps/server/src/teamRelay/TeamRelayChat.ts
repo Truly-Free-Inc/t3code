@@ -744,6 +744,10 @@ const make = Effect.gen(function* () {
       case "editMetadata":
       case "setReadCursor":
       case "search":
+      case "archiveChannel":
+      case "restoreChannel":
+      case "pin":
+      case "fetchAround":
         return yield* refused("This server can't do that yet. Update TruCode and try again.");
     }
   });

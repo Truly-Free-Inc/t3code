@@ -53,6 +53,31 @@ export const TeamRelayReadCursor = Schema.Struct({
 });
 export type TeamRelayReadCursor = typeof TeamRelayReadCursor.Type;
 
+/**
+ * A history page boundary. Clients treat it as opaque and only echo it back: `(createdAt,
+ * eventId)` orders messages that share a second, which the old `before` number can't.
+ */
+export const TeamRelayChatCursor = Schema.Struct({ createdAt: Schema.Number, eventId: EventId });
+export type TeamRelayChatCursor = typeof TeamRelayChatCursor.Type;
+
+/**
+ * A client's id for one mutation. A retry with the same id resends the same signed event,
+ * so a send whose outcome was unknown is never posted twice. Event tag `["op", id]`.
+ */
+export const TeamRelayClientOperationId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/),
+);
+export type TeamRelayClientOperationId = typeof TeamRelayClientOperationId.Type;
+
+/** A message this client sent: `outcome_unknown` means retry with the same `clientOperationId`. */
+export const TeamRelayChatSendState = Schema.Literals([
+  "pending",
+  "outcome_unknown",
+  "rejected",
+  "delivered",
+]);
+export type TeamRelayChatSendState = typeof TeamRelayChatSendState.Type;
+
 export const TeamRelayChatMessage = Schema.Struct({
   id: Schema.String,
   author: Pubkey,
@@ -80,6 +105,10 @@ export const TeamRelayChatMessage = Schema.Struct({
   /** People and bots the message mentions (NIP-27 `p` tags). */
   mentions: Schema.optionalKey(Schema.Array(Pubkey)),
   reactions: Schema.optionalKey(Schema.Array(TeamRelayReaction)),
+  /** Pinned in its channel (kind 39010). */
+  pinned: Schema.optionalKey(Schema.Boolean),
+  /** The `op` tag of the event, so a client matches its own pending send. */
+  clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
 });
 export type TeamRelayChatMessage = typeof TeamRelayChatMessage.Type;
 
@@ -142,6 +171,12 @@ export const TeamRelayChatChannel = Schema.Struct({
   /** Messages after `readCursor` from other people, and those of them that mention this person. */
   unreadCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   mentionCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** Marked unread from this message on; cleared only by the person reading on. */
+  manualUnreadAfterEventId: Schema.optionalKey(EventId),
+  /** Archived channels are read-only until restored; their content is kept forever. */
+  archived: Schema.optionalKey(Schema.Boolean),
+  /** Pinned messages, newest pin first (kind 39010). */
+  pins: Schema.optionalKey(Schema.Array(EventId)),
 });
 export type TeamRelayChatChannel = typeof TeamRelayChatChannel.Type;
 
@@ -161,6 +196,8 @@ export const TeamRelayChatHistoryInput = Schema.Struct({
   conversation: TeamRelayConversation,
   /** Messages strictly older than this `createdAt`; absent for the newest page. */
   before: Schema.optionalKey(Schema.Number),
+  /** Messages strictly older than this cursor; wins over `before` on servers that send `nextCursor`. */
+  cursor: Schema.optionalKey(TeamRelayChatCursor),
 });
 export type TeamRelayChatHistoryInput = typeof TeamRelayChatHistoryInput.Type;
 
@@ -168,8 +205,24 @@ export const TeamRelayChatHistory = Schema.Struct({
   messages: Schema.Array(TeamRelayChatMessage),
   activity: Schema.Array(TeamRelayThreadActivityEntry),
   hasMore: Schema.Boolean,
+  /**
+   * The next older page's cursor. Older servers leave it out and ignore `cursor`, so its
+   * presence is how a client knows cursors work.
+   */
+  nextCursor: Schema.optionalKey(TeamRelayChatCursor),
+  /** A `fetchAround` page: the cursor for newer messages, when there are any. */
+  newerCursor: Schema.optionalKey(TeamRelayChatCursor),
 });
 export type TeamRelayChatHistory = typeof TeamRelayChatHistory.Type;
+
+/** A page centred on one message, for jumping to a search hit or a pin. */
+export const TeamRelayChatFetchAroundInput = Schema.Struct({
+  conversation: TeamRelayConversation,
+  eventId: EventId,
+  before: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 200 }))),
+  after: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 200 }))),
+});
+export type TeamRelayChatFetchAroundInput = typeof TeamRelayChatFetchAroundInput.Type;
 
 export const TeamRelayChatSubscribeInput = Schema.Struct({
   /** The conversation on screen gets whole messages; every other one only an activity ping. */
@@ -266,13 +319,19 @@ export const TeamRelayChatAction = Schema.Union([
     alsoToChannel: Schema.optionalKey(Schema.Boolean),
     /** Mentioned people and bots, one NIP-27 `p` tag each; a mention wakes a bot. */
     mentions: Schema.optionalKey(Schema.Array(Pubkey)),
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   Schema.TaggedStruct("edit", {
     groupId: GroupId,
     eventId: EventId,
     content: TrimmedNonEmptyString,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
-  Schema.TaggedStruct("delete", { groupId: GroupId, eventId: EventId }),
+  Schema.TaggedStruct("delete", {
+    groupId: GroupId,
+    eventId: EventId,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
   Schema.TaggedStruct("join", { groupId: GroupId }),
   Schema.TaggedStruct("leave", { groupId: GroupId }),
   Schema.TaggedStruct("createChannel", {
@@ -282,7 +341,11 @@ export const TeamRelayChatAction = Schema.Union([
   /** A standard DM: the relay can read it, so the org's retention and holds cover it. */
   Schema.TaggedStruct("startDm", { people: Schema.Array(Pubkey) }),
   /** End-to-end encrypted (NIP-17); refused unless this person has confidential mode. */
-  Schema.TaggedStruct("sendConfidential", { peer: Pubkey, content: TrimmedNonEmptyString }),
+  Schema.TaggedStruct("sendConfidential", {
+    peer: Pubkey,
+    content: TrimmedNonEmptyString,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
   Schema.TaggedStruct("upload", {
     groupId: GroupId,
     name: TrimmedNonEmptyString,
@@ -305,20 +368,27 @@ export const TeamRelayChatAction = Schema.Union([
     /** The reacted-to message's author, for the reaction's `p` tag. */
     author: Schema.optionalKey(Pubkey),
     emoji: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   /** NIP-29 put-user (kind 9000): add people or bots to a channel, or change their role. */
   Schema.TaggedStruct("putUser", {
     groupId: GroupId,
     people: Schema.Array(Pubkey).check(Schema.isMinLength(1)),
     role: Schema.optionalKey(TeamRelayChannelRole),
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   /** NIP-29 remove-user (kind 9001). Anyone may remove themselves; others need a channel admin. */
-  Schema.TaggedStruct("removeUser", { groupId: GroupId, pubkey: Pubkey }),
+  Schema.TaggedStruct("removeUser", {
+    groupId: GroupId,
+    pubkey: Pubkey,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
   /** NIP-29 edit-metadata (kind 9002): a channel admin renames it or sets its topic. */
   Schema.TaggedStruct("editMetadata", {
     groupId: GroupId,
     name: Schema.optionalKey(TrimmedNonEmptyString),
     about: Schema.optionalKey(Schema.String),
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   /**
    * Moves this person's read cursor: forward marks read, back marks unread, and null marks the
@@ -329,6 +399,24 @@ export const TeamRelayChatAction = Schema.Union([
     cursor: Schema.NullOr(TeamRelayReadCursor),
   }),
   Schema.TaggedStruct("search", { search: TeamRelayChatSearchInput }),
+  /** Org admins only (kind 9008); DMs can't be archived. Content is kept forever. */
+  Schema.TaggedStruct("archiveChannel", {
+    groupId: GroupId,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
+  /** Org admins only. The relay has no restore kind yet; it becomes a NIP-86 call. */
+  Schema.TaggedStruct("restoreChannel", {
+    groupId: GroupId,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
+  /** Pins or unpins a message for everyone in the channel (kind 39010). */
+  Schema.TaggedStruct("pin", {
+    groupId: GroupId,
+    eventId: EventId,
+    pinned: Schema.Boolean,
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
+  Schema.TaggedStruct("fetchAround", { around: TeamRelayChatFetchAroundInput }),
 ]);
 export type TeamRelayChatAction = typeof TeamRelayChatAction.Type;
 
@@ -339,6 +427,8 @@ export const TeamRelayChatActionResult = Schema.Struct({
   file: Schema.optionalKey(Schema.Struct({ mime: Schema.String, dataBase64: Schema.String })),
   /** A `search` action's hits, newest first. */
   found: Schema.optionalKey(Schema.Array(TeamRelayChatSearchHit)),
+  /** A `fetchAround` action's page. */
+  around: Schema.optionalKey(TeamRelayChatHistory),
 });
 export type TeamRelayChatActionResult = typeof TeamRelayChatActionResult.Type;
 
