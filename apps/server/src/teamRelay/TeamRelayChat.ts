@@ -738,6 +738,13 @@ const make = Effect.gen(function* () {
         });
         return { eventId: event.id };
       }
+      case "react":
+      case "putUser":
+      case "removeUser":
+      case "editMetadata":
+      case "setReadCursor":
+      case "search":
+        return yield* refused("This server can't do that yet. Update TruCode and try again.");
     }
   });
 

@@ -10,7 +10,13 @@ import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, concatBytes, randomBytes } from "@noble/hashes/utils";
 import * as Schema from "effect/Schema";
-import type { TeamRelayThreadAction, TeamRelayThreadShareLevel } from "@t3tools/contracts";
+import {
+  TeamRelayReadCursor,
+  type TeamRelayChannelRole,
+  type TeamRelayChatSearchInput,
+  type TeamRelayThreadAction,
+  type TeamRelayThreadShareLevel,
+} from "@t3tools/contracts";
 
 export interface NostrEvent {
   readonly id: string;
@@ -27,6 +33,7 @@ export type NostrDraft = Pick<NostrEvent, "kind" | "tags" | "content" | "created
 export const KIND = {
   profile: 0,
   deletion: 5,
+  reaction: 7,
   chat: 9,
   seal: 13,
   privateDm: 14,
@@ -34,6 +41,8 @@ export const KIND = {
   threadAction: 4010,
   threadActivity: 4011,
   groupPutUser: 9000,
+  groupRemoveUser: 9001,
+  groupEditMetadata: 9002,
   groupCreate: 9007,
   groupJoin: 9021,
   groupLeave: 9022,
@@ -44,6 +53,8 @@ export const KIND = {
   threadGrant: 31012,
   groupMetadata: 39000,
   groupMembers: 39002,
+  /** NIP-78 app data: a person's own replaceable state, such as read cursors. */
+  appData: 30078,
 } as const;
 
 const encoder = new TextEncoder();
@@ -422,3 +433,106 @@ export const profileIsBot = (content: string) => {
   const decoded = decodeProfile(content);
   return decoded._tag === "Some" && decoded.value.bot === true;
 };
+
+/**
+ * NIP-10 marked `e` tags for a kind 9 reply in the thread under `rootId`. `replyTo` names the
+ * direct parent when it isn't the root; `["also", "channel"]` shows the reply in the channel too.
+ */
+export const threadReplyTags = (input: {
+  readonly rootId: string;
+  readonly replyTo?: string | undefined;
+  readonly alsoToChannel?: boolean | undefined;
+}): Array<Array<string>> => [
+  ["e", input.rootId, "", "root"],
+  ...(input.replyTo !== undefined && input.replyTo !== input.rootId
+    ? [["e", input.replyTo, "", "reply"]]
+    : []),
+  ...(input.alsoToChannel === true ? [["also", "channel"]] : []),
+];
+
+/** What `threadReplyTags` wrote, read back; a message outside any thread has no `rootId`. */
+export const threadRefsOf = (event: Pick<NostrEvent, "tags">) => {
+  const marked = (marker: string) =>
+    event.tags.find((tag) => tag[0] === "e" && tag[3] === marker)?.[1];
+  const rootId = marked("root");
+  const replyTo = marked("reply");
+  return {
+    ...(rootId === undefined ? {} : { rootId }),
+    ...(rootId === undefined || replyTo === undefined ? {} : { replyTo }),
+    alsoToChannel: event.tags.some((tag) => tag[0] === "also" && tag[1] === "channel"),
+  };
+};
+
+/** NIP-27 mentions: one `p` tag per person or bot. The relay refuses one naming a non-member. */
+export const mentionTags = (pubkeys: ReadonlyArray<string>): Array<Array<string>> =>
+  [...new Set(pubkeys)].map((pubkey) => ["p", pubkey]);
+
+/** A NIP-25 reaction (kind 7); its content is the emoji. */
+export const reactionTags = (input: {
+  readonly groupId: string;
+  readonly eventId: string;
+  readonly author?: string | undefined;
+}): Array<Array<string>> => [
+  ["h", input.groupId],
+  ["e", input.eventId],
+  ...(input.author === undefined ? [] : [["p", input.author]]),
+];
+
+/** NIP-29 put-user (kind 9000). A third `p` value sets the channel role. */
+export const putUserTags = (input: {
+  readonly groupId: string;
+  readonly people: ReadonlyArray<string>;
+  readonly role?: TeamRelayChannelRole | undefined;
+}): Array<Array<string>> => [
+  ["h", input.groupId],
+  ...input.people.map((pubkey) =>
+    input.role === undefined ? ["p", pubkey] : ["p", pubkey, input.role],
+  ),
+];
+
+/** NIP-29 remove-user (kind 9001). */
+export const removeUserTags = (input: {
+  readonly groupId: string;
+  readonly pubkey: string;
+}): Array<Array<string>> => [
+  ["h", input.groupId],
+  ["p", input.pubkey],
+];
+
+/** NIP-29 edit-metadata (kind 9002). The relay takes `name` and `about`; archiving is kind 9008. */
+export const editMetadataTags = (input: {
+  readonly groupId: string;
+  readonly name?: string | undefined;
+  readonly about?: string | undefined;
+}): Array<Array<string>> => [
+  ["h", input.groupId],
+  ...(input.name === undefined ? [] : [["name", input.name]]),
+  ...(input.about === undefined ? [] : [["about", input.about]]),
+];
+
+const DEFAULT_SEARCH_LIMIT = 50;
+
+/** A NIP-50 `REQ` filter for chat messages. The relay limits it to what this key may read. */
+export const searchFilter = (input: TeamRelayChatSearchInput) => ({
+  kinds: [KIND.chat],
+  search: input.query,
+  ...(input.groupIds === undefined ? {} : { "#h": [...input.groupIds] }),
+  ...(input.authors === undefined ? {} : { authors: [...input.authors] }),
+  ...(input.since === undefined ? {} : { since: input.since }),
+  ...(input.until === undefined ? {} : { until: input.until }),
+  limit: input.limit ?? DEFAULT_SEARCH_LIMIT,
+});
+
+/**
+ * NIP-78 read cursors: one kind 30078 event per person, tagged `["d", READ_CURSORS_D_TAG]`,
+ * its content NIP-44-encrypted to the author's own key. Cursors are keyed by
+ * `teamRelayConversationKey`. The relay must accept kind 30078 before this is published.
+ */
+export const READ_CURSORS_D_TAG = "trucode:read-cursors";
+
+export const ReadCursorsContent = Schema.fromJsonString(
+  Schema.Struct({
+    v: Schema.Literal(1),
+    cursors: Schema.Record(Schema.String, TeamRelayReadCursor),
+  }),
+);

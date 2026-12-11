@@ -379,6 +379,79 @@ export const BotBrainFileWriteResult = Schema.Struct({
 });
 export type BotBrainFileWriteResult = typeof BotBrainFileWriteResult.Type;
 
+/** What a `bot_audit` row records. Older and newer servers may write kinds not listed here. */
+export const BotAuditKind = Schema.Union([
+  Schema.Literals(["wake", "tool", "approval", "admin", "reply", "gateway", "kill_switch"]),
+  Schema.String,
+]);
+export type BotAuditKind = typeof BotAuditKind.Type;
+
+/** One `bot_audit` row. Holds no message text and no email. */
+export const BotAuditEntry = Schema.Struct({
+  id: Schema.Int,
+  at: IsoDateTime,
+  botId: BotId,
+  /** `<channel>:<id>` of the person the turn acted for; null for the owner's own changes. */
+  asker: Schema.NullOr(Schema.String),
+  channel: Schema.NullOr(Schema.String),
+  kind: BotAuditKind,
+  /** What was acted on, such as `thread:<id>` or `gateway:<name>`. */
+  subject: Schema.String,
+  outcome: Schema.String,
+  /** The event or message that caused it, when there is one. */
+  ref: Schema.NullOr(Schema.String),
+});
+export type BotAuditEntry = typeof BotAuditEntry.Type;
+
+export const BotAuditListInput = Schema.Struct({
+  botId: BotId,
+  /** Entries with a smaller `id`; omitted gives the newest page. */
+  before: Schema.optionalKey(Schema.Int),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+});
+export type BotAuditListInput = typeof BotAuditListInput.Type;
+
+export const BotAuditListResult = Schema.Struct({
+  entries: ForwardCompatibleArray(BotAuditEntry),
+  hasMore: Schema.Boolean,
+});
+export type BotAuditListResult = typeof BotAuditListResult.Type;
+
+/**
+ * Stops a bot everywhere at once: disables it, pauses its routines, revokes its Slack token and
+ * disables its TruSphere client. Turning the bot back on is `BotSetEnabledInput`; Slack needs a
+ * fresh install. A drill is recorded as one in the audit log.
+ */
+export const BotKillSwitchInput = Schema.Struct({
+  botId: BotId,
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  drill: Schema.optionalKey(Schema.Boolean),
+});
+export type BotKillSwitchInput = typeof BotKillSwitchInput.Type;
+
+/** `not-applicable` when the bot has nothing there, such as no Slack app. */
+export const BotKillSwitchStepOutcome = Schema.Literals(["done", "not-applicable", "failed"]);
+export type BotKillSwitchStepOutcome = typeof BotKillSwitchStepOutcome.Type;
+
+export const BotKillSwitchStep = Schema.Struct({
+  outcome: BotKillSwitchStepOutcome,
+  detail: Schema.optionalKey(Schema.String),
+});
+export type BotKillSwitchStep = typeof BotKillSwitchStep.Type;
+
+export const BotKillSwitchResult = Schema.Struct({
+  botId: BotId,
+  /** The `bot_audit` row recording the whole switch. */
+  auditId: Schema.Int,
+  at: IsoDateTime,
+  drill: Schema.Boolean,
+  botDisabled: BotKillSwitchStep,
+  routinesPaused: BotKillSwitchStep,
+  slackRevoked: BotKillSwitchStep,
+  trusphereDisabled: BotKillSwitchStep,
+});
+export type BotKillSwitchResult = typeof BotKillSwitchResult.Type;
+
 export const BotErrorReason = Schema.Literals([
   "disabled-in-settings",
   "not-found",
