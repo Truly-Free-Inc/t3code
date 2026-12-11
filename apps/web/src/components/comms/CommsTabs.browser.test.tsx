@@ -228,6 +228,38 @@ describe("Comms tabs", () => {
     });
   });
 
+  it("keeps messages forever and only offers a way back from a policy that deletes", async () => {
+    setup(connectedAs("super_admin"), {
+      people: [person("me", "super_admin", "Me")],
+      org: {
+        ...ORG,
+        retention: [
+          {
+            scope: "channel_kind",
+            target: "dm",
+            keepDays: 30,
+            setBy: "me",
+            setAt: "2026-12-01T00:00:00Z",
+          },
+        ],
+      },
+    });
+    await using _ = await render(<CommsOrg environmentId={environmentId} status={state.status} />);
+    await expect
+      .element(page.getByText("Deletes messages after 30 days", { exact: false }))
+      .toBeVisible();
+    expect(page.getByRole("textbox", { name: "Days to keep" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Keep forever" }));
+    expect(state.run).not.toHaveBeenCalled();
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "Keep forever" }),
+    );
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "setRetention", scope: "channel_kind", target: "dm", keepDays: null },
+    });
+  });
+
   it("starts a compliance session with the step-up nonce", async () => {
     setup(connectedAs("member", { complianceOfficer: true, invites: "none" }));
     await using _ = await render(

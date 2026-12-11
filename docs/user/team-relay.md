@@ -66,7 +66,7 @@ Compliance Officers see a **Compliance** tab in Comms, whether or not they're Ad
 2. **Legal holds**: place a hold for a case, with custodians, channels, a text query and dates. Pick custodians and channels from the relay's directory, which includes deactivated people and archived channels. A hold is never edited. Each change, including **Release**, adds a version you can see under **History**. Held messages can't be deleted, even by retention.
 3. **Search and export**: filter by custodians, channels, dates, the kinds of activity to include (messages, edits, deletions and more; all when none are picked) and text. Results include deleted and edited versions, up to 500. **Export** builds a signed bundle for a case. Keep its manifest hash, so the files can be checked offline later with the relay's `verify-export` command. Exports are off on a relay until your organization turns them on. Large cases are exported with the relay's own command instead.
 
-**Retention**, on the **Org admin** tab, shows how long messages are kept. The default is **Keep forever**. Super Admins can set a policy for the org, a kind of channel or one channel, and the most specific one wins. Choosing one channel needs an open compliance session, which lists channels by name. Setting a policy that deletes old messages asks you to confirm first; setting it back to **Keep forever** stops the deletions.
+**Retention**, on the **Org admin** tab: your organization keeps every message forever, and retention never deletes them. If the relay still holds an older policy that deletes messages, it's listed there, and a Super Admin can set it back to **Keep forever**. Messages it already deleted can't be brought back.
 
 ## Bots
 

@@ -115,20 +115,23 @@ export function LoadFailedRow({
 }
 
 /**
- * A button for an action that's hard to take back: it asks first, saying what will happen and
- * what the way back is, and runs `onConfirm` only once confirmed.
+ * A button that asks first, saying what will happen and what the way back is, and runs
+ * `onConfirm` only once confirmed.
  */
 export function ConfirmActionButton({
   label,
   title,
   description,
   disabled,
+  confirmVariant = "destructive",
   onConfirm,
 }: {
   readonly label: ReactNode;
   readonly title: ReactNode;
   readonly description: ReactNode;
   readonly disabled?: boolean;
+  /** `default` for a confirmed step back to a safer state. */
+  readonly confirmVariant?: "destructive" | "default";
   readonly onConfirm: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -148,7 +151,7 @@ export function ConfirmActionButton({
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
-              variant="destructive"
+              variant={confirmVariant}
               disabled={disabled}
               onClick={() => {
                 setOpen(false);
