@@ -74,8 +74,75 @@ function globMatches(glob: string, name: string): boolean {
   return pattern.test(name);
 }
 
-/** A tool runs only when an allow glob matches it and no deny glob does. */
+/** The code a refused hard-no call carries, so the bot's audit can name it. */
+export const BOT_HARD_NO_CODE = "BOT_HARD_NO";
+
+// Truly Free's Agent Access and Permissions Standard, section 5 (Sentinel's mcp_hub HARD_NO): no
+// bot reaches HR or payroll systems, or commits the company to a payment, contract or purchase.
+const HARD_NO_SYSTEMS = new Set([
+  "payroll",
+  "paychex",
+  "gusto",
+  "rippling",
+  "justworks",
+  "trinet",
+  "adp",
+  "workday",
+  "hris",
+  "hiring",
+  "salary",
+  "salaries",
+  "compensation",
+  "payslip",
+  "paystub",
+]);
+const HARD_NO_ACTIONS: ReadonlyArray<readonly [ReadonlyArray<string>, ReadonlyArray<string>]> = [
+  [
+    ["sign", "create", "execute"],
+    ["contract", "contracts"],
+  ],
+  [
+    ["create", "send", "make", "initiate", "execute", "submit", "approve"],
+    ["payment", "payments", "payout", "payouts"],
+  ],
+  [["pay"], ["invoice", "invoices", "bill", "bills"]],
+  [
+    ["approve", "submit"],
+    ["expense", "expenses"],
+  ],
+  [
+    ["create", "submit", "approve"],
+    ["purchase", "purchases"],
+  ],
+  [["place"], ["order", "orders"]],
+];
+
+const nameWords = (name: string) =>
+  name
+    .replaceAll(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== "");
+
+/**
+ * Whether an MCP tool is one no bot may call, whatever its policy allows or its mode: any tool of
+ * an HR or payroll system, and any that pays, signs or buys. Built-in tools are never hard nos.
+ */
+export function botToolHardNo(toolName: string): boolean {
+  const match = /^mcp__(.+?)__(.+)$/su.exec(toolName);
+  if (match === null) return false;
+  const words = [...nameWords(match[1]!), ...nameWords(match[2]!)];
+  if (words.some((word) => HARD_NO_SYSTEMS.has(word) || word.startsWith("bamboo"))) return true;
+  const toolWords = new Set(nameWords(match[2]!));
+  return HARD_NO_ACTIONS.some(
+    ([verbs, nouns]) =>
+      verbs.some((verb) => toolWords.has(verb)) && nouns.some((noun) => toolWords.has(noun)),
+  );
+}
+
+/** A tool runs only when no hard no forbids it, an allow glob matches it and no deny glob does. */
 export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean {
+  if (botToolHardNo(toolName)) return false;
   if (NEVER_FOR_BOTS.has(toolName)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;

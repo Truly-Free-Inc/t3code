@@ -7,6 +7,7 @@ import {
   BOT_SKILL_PROPOSE_TOOL,
   botSkillInvocationAllowed,
   botToolAllowed,
+  botToolHardNo,
   claudeDisallowedToolsForBot,
 } from "./toolPolicy.ts";
 
@@ -15,6 +16,43 @@ const policy = {
   allow: ["Read", "Grep", "mcp__trusphere__tickets_*", "mcp__t3-code__t3_thread_read"],
   deny: ["mcp__trusphere__tickets_delete"],
 };
+
+describe("botToolHardNo", () => {
+  const everything = { mcpServers: ["bamboohr", "trusphere", "stripe"], allow: ["*"], deny: [] };
+
+  it.each([
+    "mcp__bamboohr__get_employee",
+    "mcp__BambooHR__listTimeOff",
+    "mcp__trusphere__hiring_list_jobs",
+    "mcp__ops__run_payroll",
+    "mcp__ops__getSalaryBands",
+    "mcp__stripe__create_payment_intent",
+    "mcp__stripe__payments_create",
+    "mcp__billing__pay-invoice",
+    "mcp__expensify__approveExpense",
+    "mcp__docusign__sign_contract",
+  ])("refuses %s even when every tool is allowed", (tool) => {
+    assert.isTrue(botToolHardNo(tool));
+    assert.isFalse(botToolAllowed(everything, tool));
+  });
+
+  it.each([
+    "mcp__trusphere__tickets_get",
+    "mcp__trusphere__assets_transfer",
+    "mcp__trusphere__erp_get_customer_order",
+    "mcp__stripe__list_payments",
+    "mcp__t3-code__t3_bot_list",
+    "Bash",
+  ])("leaves %s to the bot's policy", (tool) => {
+    assert.isFalse(botToolHardNo(tool));
+    assert.isTrue(botToolAllowed(everything, tool));
+  });
+
+  it("is not lifted by naming the tool in allow", () => {
+    const tool = "mcp__bamboohr__get_employee";
+    assert.isFalse(botToolAllowed({ mcpServers: ["bamboohr"], allow: [tool], deny: [] }, tool));
+  });
+});
 
 describe("botToolAllowed", () => {
   it("denies a tool no allow glob matches, so new tools start denied", () => {

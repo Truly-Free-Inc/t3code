@@ -66,6 +66,7 @@ import * as BotGateway from "./BotGateway.ts";
 import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
+import { BOT_HARD_NO_CODE } from "./toolPolicy.ts";
 
 /** No answer from the asker in this long is No. */
 const BOT_APPROVAL_TIMEOUT = Duration.minutes(10);
@@ -107,8 +108,8 @@ function approvalSummary(
   return scrubbed.cut ? `${scrubbed.text}…` : scrubbed.text;
 }
 
-/** Codes an MCP gateway gives a tool it refuses a bot; the audit names the code. */
-const GATEWAY_REFUSAL_CODES = ["BOT_HARD_NO", "BOT_TOOL_NOT_ALLOWED"] as const;
+/** Codes a gateway, or T3's own hard-no fence, gives a tool it refuses a bot; the audit names it. */
+const GATEWAY_REFUSAL_CODES = [BOT_HARD_NO_CODE, "BOT_TOOL_NOT_ALLOWED"] as const;
 
 const gatewayRefusal = (output: unknown) => {
   if (output === undefined || output === null) return undefined;

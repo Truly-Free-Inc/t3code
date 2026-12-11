@@ -97,7 +97,9 @@ import {
   BOT_SKILL_PROPOSE_TOOL,
   botBuiltInTools,
   botSkillInvocationAllowed,
+  BOT_HARD_NO_CODE,
   botToolAllowed,
+  botToolHardNo,
   claudeDisallowedToolsForBot,
 } from "../../bots/toolPolicy.ts";
 import { resolveInsideBrain } from "../../bots/BotWorkspace.ts";
@@ -14414,6 +14416,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   message: "This bot runs only its own skills.",
                   toolUseID: callbackOptions.toolUseID,
                 } satisfies PermissionResult);
+          }
+          if (botPolicy !== undefined && botToolHardNo(toolName)) {
+            return {
+              behavior: "deny",
+              message: `${BOT_HARD_NO_CODE}: no bot may use ${toolName}, in any mode or on anyone's behalf. HR, payroll and payment tools are off-limits to bots.`,
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
           }
           if (botPolicy !== undefined && !botToolAllowed(botPolicy.toolPolicy, toolName)) {
             return {
