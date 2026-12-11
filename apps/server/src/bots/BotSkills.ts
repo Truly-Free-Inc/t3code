@@ -314,9 +314,9 @@ const make = Effect.gen(function* () {
       .withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<{ readonly version: number }>`
-            UPDATE bot_skill_version SET status = ${status}, decided_at = ${now}
+            UPDATE bot_skill_version SET status = ${status}, decided_at = COALESCE(decided_at, ${now})
             WHERE bot_id = ${input.botId} AND name = ${input.name} AND version = ${input.version}
-              AND status = 'pending'
+              AND (status = 'pending' OR (status = 'accepted' AND ${status} = 'accepted'))
             RETURNING version
           `;
           if (rows.length === 0 || status === "discarded") return rows.length > 0;
