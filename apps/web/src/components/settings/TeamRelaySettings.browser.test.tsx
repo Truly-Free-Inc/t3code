@@ -203,7 +203,7 @@ describe("TeamRelaySettingsPanel", () => {
     expect(state.refreshStatus).toHaveBeenCalledTimes(1);
   });
 
-  it("offers TruSphere and Google side by side when both are set", async () => {
+  it("offers only TruSphere sign-in once a TruSphere URL is set", async () => {
     setup(
       { ...connectedAs("member"), state: "unbound", identity: null, permissions: null },
       { truSphereUrl: "https://trusphere.test" },
@@ -212,7 +212,7 @@ describe("TeamRelaySettingsPanel", () => {
     await expect
       .element(page.getByRole("button", { name: "Sign in with TruSphere" }))
       .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Google" })).toBeVisible();
+    expect(page.getByRole("button", { name: "Google" }).elements()).toHaveLength(0);
   });
 
   it("binds an unbound key with Google sign-in, using the key's bind nonce", async () => {

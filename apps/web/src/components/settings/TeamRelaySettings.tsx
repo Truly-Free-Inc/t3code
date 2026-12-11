@@ -340,7 +340,8 @@ function BindWithGoogleRow({
   const admin = useTeamRelayAdmin(environmentId);
   const clientId = settings.teamRelayGoogleClientId;
   const nonce = status.googleNonces?.bind;
-  if (clientId === "" || !nonce) return null;
+  // Google only accepts registered page origins, which T3 servers don't have; TruSphere's login does.
+  if (clientId === "" || !nonce || settings.teamRelayTruSphereUrl !== "") return null;
   const bind = (idToken: string) => void admin.act({ _tag: "bindGoogle", idToken });
   return (
     <SettingsRow
