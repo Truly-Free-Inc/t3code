@@ -15,7 +15,7 @@ export function useTeamRelayChatEnvironmentId(): EnvironmentId | null {
     environments.find(
       (environment) =>
         environment.connection.phase === "connected" &&
-        (environment.serverConfig?.settings.teamRelayUrl.trim() ?? "") !== "",
+        (environment.serverConfig?.settings.teamRelayUrl?.trim() ?? "") !== "",
     )?.environmentId ?? null
   );
 }
@@ -25,7 +25,7 @@ export const canShareOnTeamRelayAtom = Atom.family((environmentId: EnvironmentId
   Atom.make((get) => {
     const settings = get(environmentPresentations.serverConfigsAtom).get(environmentId)?.settings;
     return (
-      (settings?.teamRelayUrl.trim() ?? "") !== "" &&
+      (settings?.teamRelayUrl?.trim() ?? "") !== "" &&
       get(teamRelayEnvironment.threadShareAction.permissionAtom(environmentId))
     );
   }).pipe(Atom.withLabel(`team-relay:can-share:${environmentId}`)),
