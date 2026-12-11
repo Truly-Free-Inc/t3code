@@ -78,6 +78,7 @@ export * from "./scheduledTask.ts";
 export * from "./bots.ts";
 export * from "./botLifecycle.ts";
 export * from "./botComputers.ts";
+export * from "./mcpGateway.ts";
 export * from "./kev.ts";
 export * from "./routineImport.ts";
 export * from "./botSkills.ts";
