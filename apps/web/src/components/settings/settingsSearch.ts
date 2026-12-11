@@ -38,7 +38,7 @@ export type SettingsPath =
   | "/settings/connections"
   | "/settings/access"
   | "/settings/secrets"
-  | "/settings/team-relay"
+  | "/settings/messaging"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -66,7 +66,6 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   /** Shown only where the Labs MCP gateway is on. */
   readonly mcpGatewayOnly?: boolean;
-  readonly teamRelayOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -100,7 +99,6 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
-  readonly hasTeamRelayEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -123,7 +121,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
-  "/settings/team-relay": msg("Team Relay"),
+  "/settings/messaging": msg("Messaging"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -151,6 +149,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     headingHidden: true,
     paths: [
       "/settings/general",
+      "/settings/messaging",
       "/settings/appearance",
       "/settings/chat",
       "/settings/diffs",
@@ -176,12 +175,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: [
-      "/settings/connections",
-      "/settings/access",
-      "/settings/secrets",
-      "/settings/team-relay",
-    ],
+    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
   },
   {
     heading: msg("More"),
@@ -192,16 +186,14 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers,
- * Tools only when some environment has the Labs MCP gateway on, and Team Relay only when some
- * environment has it on in Labs.
+ * and Tools only when some environment has the Labs MCP gateway on.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
-  hasTeamRelayEnvironment = false,
 ) {
   return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}${hasTeamRelayEnvironment ? 1 : 0}`
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
   ]!;
 }
 
@@ -214,14 +206,13 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 /** Built once per combination, so the sidebar gets a stable list. */
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> =
   Object.fromEntries(
-    ["000", "001", "010", "011", "100", "101", "110", "111"].map((key) => [
+    ["00", "01", "10", "11"].map((key) => [
       key,
       navGroupsWithout(
         new Set(
           [
             key[0] === "0" ? "/settings/secrets" : null,
             key[1] === "0" ? "/settings/tools" : null,
-            key[2] === "0" ? "/settings/team-relay" : null,
           ].filter((path) => path !== null),
         ),
       ),
@@ -654,13 +645,6 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "workflows-beta",
     scope: "environment-defaults",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
-  },
-  {
-    id: "team-relay-beta",
-    title: msg("Team Relay"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta nostr org chat relay team people roles admin")],
   },
   {
     id: "bots-beta",
@@ -1706,22 +1690,20 @@ const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
-    id: "team-relay",
-    title: msg("Team Relay connection"),
-    to: "/settings/team-relay",
-    searchTerms: [msg("nostr relay url key org sign in status google client id")],
-    teamRelayOnly: true,
+    id: "messaging",
+    title: msg("Messaging connection"),
+    to: "/settings/messaging",
+    searchTerms: [msg("team relay nostr url key org sign in trusphere status google client id")],
   },
   {
-    id: "team-relay-comms",
+    id: "messaging-comms",
     title: msg("Comms: people, bots and org admin"),
-    to: "/settings/team-relay",
+    to: "/settings/messaging",
     searchTerms: [
       msg(
         "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention",
       ),
     ],
-    teamRelayOnly: true,
   },
   {
     id: "archive",
@@ -1754,7 +1736,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/connections": "connections",
   "/settings/access": "connections",
   "/settings/secrets": null,
-  "/settings/team-relay": null,
+  "/settings/messaging": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
@@ -1900,8 +1882,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
-      (!item.teamRelayOnly || availability.hasTeamRelayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
 }
 

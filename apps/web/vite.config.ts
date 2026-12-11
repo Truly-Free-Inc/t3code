@@ -17,6 +17,7 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
+import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { installIdentityBrandingPlugin } from "./vite/installIdentityBranding";
@@ -450,6 +451,7 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     define: {
+      ...teamRelayBuildDefines(repoEnv),
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),

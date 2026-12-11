@@ -102,7 +102,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Team Relay page only when an environment turns it on, and its Labs switch always", () => {
+  it("always lists Messaging, and finds it and Comms admin by search", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -111,24 +111,13 @@ describe("searchSettings", () => {
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
     };
-    for (const enabled of [false, true]) {
-      for (const secrets of [false, true]) {
-        const navPaths = settingsNavGroups(secrets, false, enabled).flatMap((group) => group.paths);
-        expect(navPaths.includes("/settings/team-relay")).toBe(enabled);
-        expect(navPaths.includes("/settings/secrets")).toBe(secrets);
-      }
-      const results = searchSettings(
-        "nostr",
-        filterAvailableSettingsSearchItems({ ...availability, hasTeamRelayEnvironment: enabled }),
-      ).map((item) => item.to);
-      expect(results.includes("/settings/team-relay")).toBe(enabled);
-      expect(results.includes("/settings/labs")).toBe(true);
-      const legalHold = searchSettings(
-        "legal hold",
-        filterAvailableSettingsSearchItems({ ...availability, hasTeamRelayEnvironment: enabled }),
-      ).map((item) => item.id);
-      expect(legalHold.includes("team-relay-comms")).toBe(enabled);
+    for (const secrets of [false, true]) {
+      const navPaths = settingsNavGroups(secrets, false).flatMap((group) => group.paths);
+      expect(navPaths.includes("/settings/messaging")).toBe(true);
     }
+    const items = filterAvailableSettingsSearchItems(availability);
+    expect(searchSettings("nostr", items).map((item) => item.to)).toContain("/settings/messaging");
+    expect(searchSettings("legal hold", items).map((item) => item.id)).toContain("messaging-comms");
   });
 
   it("finds settings by the section heading they sit under", () => {

@@ -1,18 +1,14 @@
-# Team Relay
+# Messaging
 
-Connect a T3 Code server to your organization's self-hosted Team Relay to chat with your team, share threads with them, and manage who belongs to it. Team Relay is a Labs feature.
+Messaging connects a TruCode server to your organization's Team Relay so you can chat with your team, share threads with them, and manage who belongs to it. It is always on.
 
-## Connect a server
+## Sign in
 
-1. Turn on **Settings → Labs → Team Relay** for the server.
-2. Open **Settings → Team Relay**, enter your relay's `wss://` address and choose **Save**.
-3. The server creates its own key the first time it talks to the relay. Until the key is bound to your account, the status reads **Waiting for an admin**. Bind it one of two ways:
-   - **Sign in with Google**, if your relay accepts Google sign-in. Enter the relay's OAuth web client ID under **Google client ID** first. The page's address (for example `https://app.t3.codes`) must be an authorized JavaScript origin on that client.
-   - Copy the key from the same page and send it to a relay Admin, who adds it to your account.
+TruCode releases come set up for your organization's relay. Open **Settings → Messaging** and choose **Sign in with TruSphere**. The server creates its own key the first time it talks to the relay, and signing in binds that key to your account.
 
-Once the key is bound, the status shows who you are signed in as and your role. The key stays on the server; clients never see the private half. **Replace key** makes a new one, which an Admin has to bind again.
+Builds that are not set up for an organization ask for the relay's `wss://` address on the same page first. There you can also bind the key with **Sign in with Google**, if your relay accepts it, or copy the key and send it to a relay Admin, who adds it to your account.
 
-Turning the Labs switch off stops all Team Relay calls from that server. The key is kept, so turning it back on reconnects without another bind.
+Once the key is bound, the page shows who you are signed in as and your role. The key stays on the server; clients never see the private half. **Replace key** makes a new one, which has to be bound again.
 
 ## Chat
 

@@ -12789,7 +12789,7 @@
   "f1e5c1be1ac92361": "Approuver",
   "ab5a2a5731282a75": "Désactiver",
   "df0b13d74a5eae90": "Activer",
-  "e8a874e2b7c237ca": "Team Relay est désactivé. Active-le dans Réglages → Labs, puis définis l’URL du relais dans Réglages → Team Relay.",
+  "4adbee752c986739": "Messaging isn't set up for this server yet. Open Settings → Messaging to connect.",
   "8b9848bccc678371": "Fil d’Ariane de Comms",
   "d700cb474ad870f3": "Sections de Comms",
   "cace16dec1afac2f": "Chat",
@@ -18522,7 +18522,6 @@
   "8d64869059ad6f90": "Liens invités",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
   "b43641ed4dc3539a": "Workflows",
-  "988dc94a97da353e": "Connectez ce serveur au Team Relay auto-hébergé de votre organisation et gérez ses personnes. Tant qu'il est désactivé, ce serveur n'appelle pas Team Relay ; sa clé est conservée.",
   "15e3999f6b7ee0f1": "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur et demandent confirmation avant toute écriture. Ils ne fonctionnent qu'avec les modèles Claude. Tant que l'option est désactivée, tout appel et tout réveil de bot est refusé ; les bots sont conservés.",
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
@@ -18543,22 +18542,6 @@
       "c": "Partage et accès"
     },
     ". La désactivation arrête tous les liens invités."
-  ],
-  "f02dd199e0381e22": [
-    "Connectez ce serveur au Team Relay auto-hébergé de votre organisation. Configurez-le dans",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Paramètres → Team Relay"
-    },
-    ", et gérez les personnes, les bots et l’organisation dans ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Comms"
-    },
-    "."
   ],
   "e3dc326d5143b4f2": [
     "Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. Open ",
@@ -21653,13 +21636,12 @@
   "01a1b8b904c1ca2d": "Réactiver",
   "6597fd438d69e1e5": "Demande envoyée. Un administrateur l'approuvera ou la refusera.",
   "0592e8b3e0c11e0e": "Demander une invitation",
+  "1af568cb8c198870": "Messaging",
   "616ccce91273be16": "Connectez-vous d'abord à un environnement",
-  "9c3885fd1c66b439": "Team Relay est désactivé pour cet environnement",
-  "cdc06c97a777ef32": "Activez-le dans Réglages → Labs.",
   "5e3c05169fc3d1b3": "URL du relais",
   "ef2ba397e3989592": "L'adresse wss:// du Team Relay de votre organisation.",
   "1163115342c084ee": "Utilisez une adresse wss:// ou ws://.",
-  "fe06b8ec99d177e7": "Impossible de lire l'état de Team Relay",
+  "dc7c1d76580ba420": "Could not read the Messaging status",
   "1e59dfadf23231a6": "ID client Google",
   "7f620b45de03dbae": "Le client web OAuth accepté par votre relais. Laissez vide pour masquer la connexion Google.",
   "7b1ec13aeec11baf": "URL de TruSphere",
@@ -22590,7 +22572,6 @@
   "88a0f175a2ee5030": "bêta partager invité invitation lien coéquipier regarder t3 connect tunnel",
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
-  "3e2ab8c360e6a551": "beta nostr org chat relay team people roles admin organisation personnes rôles",
   "5ca89e6eb7e950d8": "bêta bot agent assistant mention message direct outils autoriser refuser mcp",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
@@ -22744,8 +22725,8 @@
   "59dec694d3e79544": "1password coffre identifiants clé d’api",
   "1530004d22f67c92": "Ajouter un fournisseur de secrets",
   "f1d6eafab620f7a8": "nouveau coffre 1password op cli compte",
-  "c56033ada73c4024": "Connexion Team Relay",
-  "96402a2df1a1cc12": "nostr relay url clé organisation connexion statut google client id",
+  "868393efee1be61b": "Messaging connection",
+  "7814052c9b01eaab": "team relay nostr url key org sign in trusphere status google client id",
   "33a55d98c5462724": "Comms : personnes, bots et administration de l’organisation",
   "5a93a2584e728181": "personnes rôles inviter demandes utilisateurs groupes bots approuver annuaire organisation paramètres confidentiel mode accès complet fil partages conformité responsable conservation légale ediscovery recherche export rétention",
   "3ef2f40a87c9dfca": "Fils archivés",

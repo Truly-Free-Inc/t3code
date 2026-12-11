@@ -1,5 +1,5 @@
 /**
- * Team Relay chat (Labs) as this server's person: channels and standard DMs (NIP-29), confidential
+ * Team Relay chat (Messaging) as this server's person: channels and standard DMs (NIP-29), confidential
  * DMs (NIP-17 gift wraps, only with confidential mode), files (Blossom) and actions in threads
  * shared with this person. One relay session per key, opened on first use; clients get decoded
  * messages and never the key. The relay decides every read and write.

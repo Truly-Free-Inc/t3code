@@ -12521,7 +12521,7 @@
   "f1e5c1be1ac92361": "Approve",
   "ab5a2a5731282a75": "Disable",
   "df0b13d74a5eae90": "Enable",
-  "e8a874e2b7c237ca": "Team Relay is off. Turn it on in Settings → Labs, then set the relay URL in Settings → Team Relay.",
+  "4adbee752c986739": "Messaging isn't set up for this server yet. Open Settings → Messaging to connect.",
   "8b9848bccc678371": "Comms breadcrumb",
   "d700cb474ad870f3": "Comms sections",
   "cace16dec1afac2f": "Chat",
@@ -18233,7 +18233,6 @@
   "8d64869059ad6f90": "Guest links",
   "612cd1682e2c6ea7": "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Workflows",
-  "988dc94a97da353e": "Connect this server to your org's self-hosted Team Relay and manage its people. While off, this server makes no Team Relay calls; its key is kept.",
   "15e3999f6b7ee0f1": "Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.",
   "1740c3938dd7faa9": "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
   "a8db80235fa5f820": "Reset skipped runs kept to default",
@@ -18254,22 +18253,6 @@
       "c": "Sharing & access"
     },
     ". Turning it off stops every guest link."
-  ],
-  "f02dd199e0381e22": [
-    "Connect this server to your org's self-hosted Team Relay. Set it up in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Settings → Team Relay"
-    },
-    ", and manage people, bots and the org in ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Comms"
-    },
-    "."
   ],
   "e3dc326d5143b4f2": [
     "Named bots that answer messages as threads on this server and ask before any write. They run only on Claude models. Open ",
@@ -21324,13 +21307,12 @@
   "01a1b8b904c1ca2d": "Reactivate",
   "6597fd438d69e1e5": "Request sent. An Admin will approve or decline it.",
   "0592e8b3e0c11e0e": "Request invite",
+  "1af568cb8c198870": "Messaging",
   "616ccce91273be16": "Connect to an environment first",
-  "9c3885fd1c66b439": "Team Relay is off for this environment",
-  "cdc06c97a777ef32": "Turn it on in Settings → Labs.",
   "5e3c05169fc3d1b3": "Relay URL",
   "ef2ba397e3989592": "The wss:// address of your org's Team Relay.",
   "1163115342c084ee": "Use a wss:// or ws:// address.",
-  "fe06b8ec99d177e7": "Could not read the Team Relay status",
+  "dc7c1d76580ba420": "Could not read the Messaging status",
   "1e59dfadf23231a6": "Google client ID",
   "7f620b45de03dbae": "The OAuth web client your relay accepts. Leave empty to hide Google sign-in.",
   "7b1ec13aeec11baf": "TruSphere URL",
@@ -22216,7 +22198,6 @@
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
-  "3e2ab8c360e6a551": "beta nostr org chat relay team people roles admin",
   "5ca89e6eb7e950d8": "beta bot agent assistant mention direct message tools allow deny mcp",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
@@ -22370,8 +22351,8 @@
   "59dec694d3e79544": "1password vault credentials api key",
   "1530004d22f67c92": "Add secret provider",
   "f1d6eafab620f7a8": "new 1password vault op cli account",
-  "c56033ada73c4024": "Team Relay connection",
-  "96402a2df1a1cc12": "nostr relay url key org sign in status google client id",
+  "868393efee1be61b": "Messaging connection",
+  "7814052c9b01eaab": "team relay nostr url key org sign in trusphere status google client id",
   "33a55d98c5462724": "Comms: people, bots and org admin",
   "5a93a2584e728181": "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention",
   "3ef2f40a87c9dfca": "Archived threads",

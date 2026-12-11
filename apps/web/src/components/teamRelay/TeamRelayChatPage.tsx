@@ -72,7 +72,7 @@ export function TeamRelayChatPage() {
         </WorkspacePageHeader>
         {environmentId === null ? (
           <p className="p-6 text-muted-foreground text-sm">
-            {gt`Team Relay is off. Turn it on in Settings → Labs, then set the relay URL in Settings → Team Relay.`}
+            {gt`Messaging isn't set up for this server yet. Open Settings → Messaging to connect.`}
           </p>
         ) : (
           <TeamRelayChat key={environmentId} environmentId={environmentId} />

@@ -1451,6 +1451,19 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+// Release builds bake in the org's relay; the server and web bundles both define these so their
+// defaults, and so the sparse-settings digest, stay equal.
+declare const __TRUCODE_TEAM_RELAY_URL__: string | undefined;
+declare const __TRUCODE_TEAM_RELAY_TRUSPHERE_URL__: string | undefined;
+const BUILT_IN_TEAM_RELAY_URL =
+  typeof __TRUCODE_TEAM_RELAY_URL__ === "undefined" ? "" : __TRUCODE_TEAM_RELAY_URL__;
+const BUILT_IN_TEAM_RELAY_TRUSPHERE_URL =
+  typeof __TRUCODE_TEAM_RELAY_TRUSPHERE_URL__ === "undefined"
+    ? ""
+    : __TRUCODE_TEAM_RELAY_TRUSPHERE_URL__;
+/** Whether this build ships with the org's relay, so Messaging settings hide its URLs. */
+export const TEAM_RELAY_BUILT_IN = BUILT_IN_TEAM_RELAY_URL !== "";
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1584,16 +1597,18 @@ export const ServerSettings = Schema.Struct({
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Beta: the org's Team Relay. Off refuses every Team Relay call; the stored key is kept. */
-  teamRelayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** The Team Relay's wss:// URL; empty when not set. */
-  teamRelayUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The Team Relay's wss:// URL; Messaging is on whenever it is set. */
+  teamRelayUrl: Schema.String.pipe(
+    Schema.withDecodingDefault(Effect.succeed(BUILT_IN_TEAM_RELAY_URL)),
+  ),
   /** The Google OAuth web client id the relay accepts; empty hides Google sign-in. */
   teamRelayGoogleClientId: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** TruSphere's https URL, whose Google login binds this server's key; empty hides that sign-in. */
-  teamRelayTruSphereUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  teamRelayTruSphereUrl: Schema.String.pipe(
+    Schema.withDecodingDefault(Effect.succeed(BUILT_IN_TEAM_RELAY_TRUSPHERE_URL)),
+  ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2307,7 +2322,6 @@ export const ServerSettingsPatch = Schema.Struct({
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
-  teamRelayEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),

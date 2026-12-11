@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, TeamRelayStatus } from "@t3tools/contracts";
+import { TEAM_RELAY_BUILT_IN, type EnvironmentId, type TeamRelayStatus } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, msg } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -24,32 +24,19 @@ import { FailureNote, ROLE_LABELS, useTeamRelayAdmin } from "./teamRelayCommon";
 import { GoogleSignInButton, googleSignInSupported } from "./TeamRelayGoogleSignIn";
 
 /**
- * Team Relay (Labs) for the selected environment: the relay URL, this server's key and who it
- * belongs to. People, bots, org admin and compliance are in Comms.
+ * Messaging (the org's Team Relay) for the selected environment: the relay URL, this server's key
+ * and who it belongs to. People, bots, org admin and compliance are in Comms.
  */
-export function TeamRelaySettingsPanel() {
+export function MessagingSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
-  const settings = useScopedSettings();
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
   if (environmentId === null) {
     return (
       <SettingsPageContainer>
-        <SettingsSection id="team-relay" title={gt`Team Relay`}>
+        <SettingsSection id="messaging" title={gt`Messaging`}>
           <SettingsRow title={gt`Connect to an environment first`} />
-        </SettingsSection>
-      </SettingsPageContainer>
-    );
-  }
-  if (!settings.teamRelayEnabled) {
-    return (
-      <SettingsPageContainer>
-        <SettingsSection id="team-relay" title={gt`Team Relay`}>
-          <SettingsRow
-            title={gt`Team Relay is off for this environment`}
-            description={gt`Turn it on in Settings → Labs.`}
-          />
         </SettingsSection>
       </SettingsPageContainer>
     );
@@ -100,48 +87,52 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
   const current = status.data;
   return (
     <>
-      <SettingsSection id={searchableSetting("team-relay").id} title={gt`Team Relay`}>
-        <SettingsRow
-          serverScoped
-          settingKeys={["teamRelayUrl"]}
-          title={gt`Relay URL`}
-          description={gt`The wss:// address of your org's Team Relay.`}
-          control={
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label={gt`Relay URL`}
-                className="w-72"
-                placeholder="wss://relay.example.com"
-                value={url}
-                onChange={(event) => setUrl(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") saveUrl();
-                }}
-              />
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!urlValid || trimmed === settings.teamRelayUrl}
-                onClick={saveUrl}
-              >
-                <T>Save</T>
-              </Button>
-            </div>
-          }
-        >
-          {urlValid ? null : (
-            <p className="px-4 pb-3 text-destructive text-xs">{gt`Use a wss:// or ws:// address.`}</p>
-          )}
-        </SettingsRow>
-        <GoogleClientIdRow />
-        <TruSphereUrlRow />
+      <SettingsSection id={searchableSetting("messaging").id} title={gt`Messaging`}>
+        {TEAM_RELAY_BUILT_IN ? null : (
+          <>
+            <SettingsRow
+              serverScoped
+              settingKeys={["teamRelayUrl"]}
+              title={gt`Relay URL`}
+              description={gt`The wss:// address of your org's Team Relay.`}
+              control={
+                <div className="flex items-center gap-2">
+                  <Input
+                    aria-label={gt`Relay URL`}
+                    className="w-72"
+                    placeholder="wss://relay.example.com"
+                    value={url}
+                    onChange={(event) => setUrl(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") saveUrl();
+                    }}
+                  />
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!urlValid || trimmed === settings.teamRelayUrl}
+                    onClick={saveUrl}
+                  >
+                    <T>Save</T>
+                  </Button>
+                </div>
+              }
+            >
+              {urlValid ? null : (
+                <p className="px-4 pb-3 text-destructive text-xs">{gt`Use a wss:// or ws:// address.`}</p>
+              )}
+            </SettingsRow>
+            <GoogleClientIdRow />
+            <TruSphereUrlRow />
+          </>
+        )}
         {current === null && status.isPending ? (
           <div className="grid gap-3 px-4 py-3">
             <Skeleton className="h-4 w-40" />
           </div>
         ) : current === null ? (
           <SettingsRow
-            title={gt`Could not read the Team Relay status`}
+            title={gt`Could not read the Messaging status`}
             description={status.error}
             control={
               <Button size="xs" variant="outline" onClick={status.refresh}>
@@ -466,7 +457,7 @@ function CommsLinkSection() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   return (
-    <SettingsSection id={searchableSetting("team-relay-comms").id} title={gt`Comms`}>
+    <SettingsSection id={searchableSetting("messaging-comms").id} title={gt`Comms`}>
       <SettingsRow
         title={gt`People, bots and org admin`}
         description={gt`Manage people, roles, groups, bots, org settings and compliance in Comms.`}

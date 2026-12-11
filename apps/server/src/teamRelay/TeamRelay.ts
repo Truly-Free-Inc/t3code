@@ -1,5 +1,5 @@
 /**
- * Team Relay (Labs): this server's Nostr key for the org relay, and the relay's NIP-86 admin API
+ * Team Relay (Messaging): this server's Nostr key for the org relay, and the relay's NIP-86 admin API
  * called with it. The key lives in the secret store and never leaves the server; each call is a
  * NIP-98 event over the exact request body. The relay is the only judge of who may do what.
  */
@@ -351,16 +351,11 @@ const make = Effect.gen(function* () {
       detail: `${detail}${cause instanceof Error ? `: ${cause.message}` : ""}`,
     });
 
-  /** The relay URL, or a refusal when the Labs flag is off. */
+  /** The relay URL, or null when none is set. */
   const relayUrl = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(failed("Settings could not be read")),
     );
-    if (!current.teamRelayEnabled)
-      return yield* new TeamRelayError({
-        reason: "disabled",
-        detail: "Team Relay is off in Labs.",
-      });
     const url = current.teamRelayUrl.trim();
     return url === "" ? null : url;
   });
