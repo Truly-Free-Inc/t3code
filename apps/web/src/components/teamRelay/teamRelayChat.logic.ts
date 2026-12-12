@@ -1,4 +1,5 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
+import { draftMentions } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
   TEAM_RELAY_MAX_UPLOAD_BYTES,
   type TeamRelayChatChannel,
@@ -122,6 +123,10 @@ export function otherPeople(overview: Pick<TeamRelayChatOverview, "me" | "people
   );
 }
 
+export function channelPeople(overview: Pick<TeamRelayChatOverview, "me" | "people">) {
+  return otherPeople(overview).filter((person) => person.botCanJoinChannels !== false);
+}
+
 export function dmTitle(
   channel: Pick<TeamRelayChatChannel, "members">,
   overview: Pick<TeamRelayChatOverview, "me" | "people">,
@@ -158,7 +163,7 @@ export function mentionCandidates(
 ) {
   const needle = query.toLowerCase();
   const memberSet = new Set(members);
-  return otherPeople(overview)
+  return channelPeople(overview)
     .filter((person) => person.displayName.toLowerCase().includes(needle))
     .toSorted((a, b) => {
       const rank = (person: TeamRelayChatPerson) =>
@@ -178,14 +183,18 @@ export function applyMention(text: string, start: number, caret: number, name: s
   };
 }
 
-/** The picked people whose `@Name` is still in the text, one key each. */
+/** Keep explicit people picks and resolve unambiguous typed bot names, including pasted drafts. */
 export function mentionedPubkeys(
   text: string,
-  picked: ReadonlyArray<{ readonly pubkey: string; readonly displayName: string }>,
+  picked: ReadonlyArray<TeamRelayChatPerson>,
+  overview: Pick<TeamRelayChatOverview, "me" | "people">,
 ) {
-  const keys = new Set<string>();
-  for (const person of picked) if (text.includes(`@${person.displayName}`)) keys.add(person.pubkey);
-  return [...keys];
+  const matches = draftMentions(text, overview, picked);
+  if (matches.length === 0) return [];
+  return matches.filter((key) => {
+    const person = overview.people.find((entry) => entry.pubkey === key);
+    return person?.bot ? person.botCanJoinChannels !== false : picked.some((p) => p.pubkey === key);
+  });
 }
 
 /** Splits text around each `@Name` of the mentioned people, for highlighting. */

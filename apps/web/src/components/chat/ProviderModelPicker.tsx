@@ -117,6 +117,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
+  /** Greys out a whole provider in the rail, with the reason as its tooltip. */
+  getInstanceDisabledReason?: (instanceId: ProviderInstanceId) => string | null;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** Shown after the model name inside the same trigger, such as the effort level. */
   triggerSuffix?: ReactNode;
@@ -338,6 +340,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           ? gt`Model picker is disabled`
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
+      {...(props.getInstanceDisabledReason
+        ? { getInstanceDisabledReason: props.getInstanceDisabledReason }
+        : {})}
       onInstanceModelChange={handleInstanceModelChange}
       {...(docked
         ? {

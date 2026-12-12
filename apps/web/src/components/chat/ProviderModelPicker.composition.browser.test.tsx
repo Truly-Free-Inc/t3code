@@ -91,3 +91,46 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
 });
+
+it("greys out a provider the caller rules out and names the reason", async () => {
+  const claudeId = ProviderInstanceId.make("claudeAgent");
+  const provider = (id: ProviderInstanceId, driver: string) => ({
+    instanceId: id,
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  });
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={claudeId}
+      model="opus"
+      lockedProvider={null}
+      instanceEntries={deriveProviderInstanceEntries([
+        provider(instanceId, "codex"),
+        provider(claudeId, "claudeAgent"),
+      ])}
+      modelOptionsByInstance={
+        new Map([
+          [instanceId, [{ slug: "gpt", name: "GPT model" }]],
+          [claudeId, [{ slug: "opus", name: "Opus model" }]],
+        ])
+      }
+      triggerAriaLabel="Choose model"
+      getInstanceDisabledReason={(id) =>
+        id === instanceId ? "Bots cannot use this provider" : null
+      }
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const rail = page.getByRole("button", { name: "Bots cannot use this provider" });
+  await expect.element(rail).toBeDisabled();
+});

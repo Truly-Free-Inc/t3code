@@ -37,6 +37,7 @@ export interface BotChannel {
     readonly conversationKey: string;
     readonly threadId: ThreadId;
     readonly text: string;
+    readonly wakeId?: string;
     /** Who the turn acted for, which the reply's AI watermark names. */
     readonly asker?: BotAsker;
   }) => Effect.Effect<void, BotChannelError>;
@@ -56,6 +57,7 @@ export interface BotChannel {
     readonly owner: string;
     readonly kind: string;
     readonly text: string;
+    readonly wakeId?: string;
   }) => Effect.Effect<void, BotChannelError>;
   /** A bot was saved, turned on or off, or deleted; called after running turns stopped. */
   readonly botChanged?: (

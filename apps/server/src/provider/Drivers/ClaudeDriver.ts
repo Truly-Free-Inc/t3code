@@ -23,6 +23,7 @@ import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  ClaudeProviderCapabilitiesV2,
   createClaudeAdapterV2,
   resolveClaudeModeAvailability,
   type ClaudeAdapterV2DriverEnv,
@@ -171,6 +172,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
       ...stampInstanceIdentity(provider),
+      supportsBotToolPolicy: ClaudeProviderCapabilitiesV2.toolPolicy.enforcement === "native",
       setup: { canAuthenticate: true, canInstall },
     });
 

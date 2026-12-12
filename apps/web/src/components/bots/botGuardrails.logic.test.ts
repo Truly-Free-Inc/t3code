@@ -1,4 +1,9 @@
-import type { BotAuditEntry, BotId, BotKillSwitchResult } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type BotAuditEntry,
+  type BotId,
+  type BotKillSwitchResult,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,6 +14,7 @@ import {
   latestBotGateStatus,
   parseBotGateOutcome,
   summarizeBotCapabilities,
+  supportsBotToolPolicy,
 } from "./botGuardrails.logic";
 
 const botId = "bot-1" as BotId;
@@ -23,6 +29,15 @@ const auditRow = (id: number, kind: string, outcome: string): BotAuditEntry => (
   subject: kind === "gate" ? "gate:proactive" : "thread:t1",
   outcome,
   ref: null,
+});
+
+it("uses the instance’s tool policy support even when it differs from the legacy driver default", () => {
+  const driver = ProviderDriverKind.make("other");
+  const claude = ProviderDriverKind.make("claudeAgent");
+  expect(supportsBotToolPolicy({ driver, supportsBotToolPolicy: true })).toBe(true);
+  expect(supportsBotToolPolicy({ driver })).toBe(false);
+  expect(supportsBotToolPolicy({ driver: claude, supportsBotToolPolicy: false })).toBe(false);
+  expect(supportsBotToolPolicy({ driver: claude })).toBe(true);
 });
 
 describe("botToolAllowed", () => {

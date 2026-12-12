@@ -99,13 +99,25 @@ export function TeamRelayComposer({
   const [sending, setSending] = useState(false);
 
   const mention = allowMentions && dismissedAt !== caret ? mentionAt(draft, caret) : null;
-  const candidates = mention ? mentionCandidates(mention.query, overview, members) : [];
+  const inDm = overview.channels.some(
+    (channel) => channel.groupId === groupId && channel.kind === "dm",
+  );
+  const candidates = mention
+    ? mentionCandidates(mention.query, overview, members).filter(
+        (person) => !inDm || !person.bot || members.includes(person.pubkey),
+      )
+    : [];
   const open = mention !== null && candidates.length > 0;
   const activeIndex = Math.min(active, Math.max(candidates.length - 1, 0));
-  const mentioned = mentionedPubkeys(draft, picked);
-  const botsNotified = picked.filter(
-    (person) => person.bot === true && mentioned.includes(person.pubkey),
-  );
+  const mentioned = allowMentions
+    ? mentionedPubkeys(draft, picked, overview).filter((key) => !inDm || members.includes(key))
+    : [];
+  const botsNotified =
+    mentioned.length === 0
+      ? []
+      : overview.people.filter(
+          (person) => person.bot === true && mentioned.includes(person.pubkey),
+        );
   const canSend =
     !busy &&
     !sending &&

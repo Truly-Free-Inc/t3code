@@ -85,6 +85,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatView from "../ChatView";
+import { useOpenThreadFamily } from "../ThreadRouteView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { ChatRightPanel } from "../chat/ChatRightPanel";
 import { LinkedThreadPane } from "../chat/LinkedThreadPane";
@@ -275,6 +276,7 @@ function BotHubBody({
   );
   const previewState = useThreadPreviewState(panelRef);
   const activeThreadShell = useQuietThreadShell(activeThreadRef);
+  useOpenThreadFamily(activeThreadRef, activeThreadRef !== null && activeThreadShell === null);
   const activeThreadProjection = useQuietThreadProjection(activeThreadRef)?.projection ?? null;
   const rawChildSubagentShells = useDescendantSubagentShells(activeThreadRef);
   const reopenedRemoteTasks = useReopenedRemoteTasks(activeThreadRef);
@@ -650,7 +652,11 @@ function BotHubBody({
               onOpenSection={(section) => setDrawerSection(section)}
               onOpenBrowser={() => void openBotBrowser()}
               onOpenSubagents={openBotSubagents}
-              onNewChat={() => setChatOverride({ mode: "new" })}
+              onNewChat={() => {
+                setDetailsOpen(false);
+                setDetailsPinnedWhilePanelOpen(false);
+                setChatOverride({ mode: "new" });
+              }}
             />
           ) : null}
         </div>
