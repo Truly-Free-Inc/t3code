@@ -23,7 +23,7 @@ import { useState, type ReactNode } from "react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
-import { providerInstanceEntriesFor } from "../../providerInstances";
+import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "../../providerInstances";
 import { botsEnvironment } from "../../state/bots";
 import { useProjects } from "../../state/entities";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -59,7 +59,7 @@ import {
   setBotAbilityLevel,
   type BotAbilityId,
 } from "./botAbilities.logic";
-import { summarizeBotCapabilities } from "./botGuardrails.logic";
+import { summarizeBotCapabilities, supportsBotToolPolicy } from "./botGuardrails.logic";
 import { BotGatewayAbilities } from "./BotGatewayAbilities";
 import {
   BotApprovalPolicySelect,
@@ -67,8 +67,6 @@ import {
   useBotApprovalPolicyCopy,
 } from "./BotCapabilitySummary";
 import { BOT_MASCOTS, BotAvatar, resolveBotAvatarId } from "./botPresentation";
-
-const CLAUDE_DRIVER = "claudeAgent";
 
 const BOT_ABILITIES: ReadonlyArray<BotAbilityId> = ["files", "browser", "botOps"];
 
@@ -365,17 +363,18 @@ export function BotEditorForm({
       : [...activeMcpServers, name];
     set({ mcpServers: next.join(", ") });
   };
-  // Bots run only on Claude, so no other provider is offered.
   const instanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
     selectedProject?.id ?? null,
-  ).filter((entry) => entry.driverKind === CLAUDE_DRIVER);
+  );
+  const botProviders = instanceEntries.filter((entry) => supportsBotToolPolicy(entry.snapshot));
+  const unsupported = gt`This provider cannot enforce bot tool permissions.`;
   const picked = draft.modelSelection;
   const selection =
-    picked && instanceEntries.some((entry) => entry.instanceId === picked.instanceId)
+    picked && botProviders.some((entry) => entry.enabled && entry.instanceId === picked.instanceId)
       ? picked
-      : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
+      : scheduledTaskDefaultModel(settings, selectedProject ?? null, botProviders);
   const modelOptionsByInstance = getCustomModelOptionsByInstance(
     settings,
     providers,
@@ -683,18 +682,21 @@ export function BotEditorForm({
         </FieldRow>
         <ControlRow
           title={<T>Model</T>}
-          description={<T>Bots run on Claude models.</T>}
+          description={<T>Only providers that enforce bot tool permissions can run bots.</T>}
           control={
             <ProviderModelPicker
               environmentId={environmentId}
               disabled={saving || !canOperate}
-              activeInstanceId={selection?.instanceId ?? ("" as never)}
+              activeInstanceId={selection?.instanceId ?? NO_PROVIDER_MODEL_SELECTION.instanceId}
               model={selection?.model ?? ""}
               lockedProvider={null}
               instanceEntries={instanceEntries}
               modelOptionsByInstance={modelOptionsByInstance}
               isComposerOwned={false}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              getModelDisabledReason={(instanceId) =>
+                botProviders.some((entry) => entry.instanceId === instanceId) ? null : unsupported
+              }
               onInstanceModelChange={(instanceId, model) =>
                 set({ modelSelection: createModelSelection(instanceId, model) })
               }

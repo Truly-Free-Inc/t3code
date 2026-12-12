@@ -9869,6 +9869,7 @@
   "da9ea5b042584463": "Novo chat",
   "564e34afb30c7f9c": "Abrir thread completa",
   "090b05beb36d772c": "Bots de equipe da organização",
+  "40c6774ba89fad5d": "Este provedor não consegue impor as permissões de ferramentas do bot.",
   "4abeb4bf76a96a2c": "Código neste projeto",
   "b2b80075601e6967": "Ler o projeto anexado, ou também editá-lo e executar comandos.",
   "f73b109003d9be93": "Notas e arquivos do cérebro",
@@ -9945,7 +9946,7 @@
   "da233287e3fc47b6": "Ativar quando alguém enviar uma mensagem direta a este bot",
   "c18513db2af4f78e": "Permitir rotinas agendadas e acionadas por eventos",
   "8257030da7a4ad4e": "Modelo",
-  "41bec518fb0fc6b9": "Os bots usam modelos Claude.",
+  "e75c2acd016e4987": "Somente provedores que impõem as permissões de ferramentas dos bots podem executá-los.",
   "b6c45742331e7b10": "Pasta de trabalho",
   "862b3f06510db9b4": [
     "Cada bot recebe sua própria pasta com ",

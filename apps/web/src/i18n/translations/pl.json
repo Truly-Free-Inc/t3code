@@ -10785,6 +10785,7 @@
   "da9ea5b042584463": "Nowy czat",
   "564e34afb30c7f9c": "Otwórz cały wątek",
   "090b05beb36d772c": "Boty zespołowe organizacji",
+  "40c6774ba89fad5d": "Ten dostawca nie może egzekwować uprawnień bota do narzędzi.",
   "4abeb4bf76a96a2c": "Kod w tym projekcie",
   "b2b80075601e6967": "Czytać dołączony projekt albo także go edytować i uruchamiać polecenia.",
   "f73b109003d9be93": "Notatki i pliki mózgu",
@@ -10861,7 +10862,7 @@
   "da233287e3fc47b6": "Uruchamiaj, gdy ktoś napisze bezpośrednio do bota",
   "c18513db2af4f78e": "Zezwalaj na rutyny zaplanowane i wyzwalane zdarzeniami",
   "8257030da7a4ad4e": "Model",
-  "41bec518fb0fc6b9": "Boty korzystają z modeli Claude.",
+  "e75c2acd016e4987": "Tylko dostawcy egzekwujący uprawnienia botów do narzędzi mogą uruchamiać boty.",
   "b6c45742331e7b10": "Folder roboczy",
   "862b3f06510db9b4": [
     "Każdy bot ma własny folder z ",

@@ -9785,6 +9785,7 @@
   "da9ea5b042584463": "Ny chatt",
   "564e34afb30c7f9c": "Öppna hela tråden",
   "090b05beb36d772c": "Organisationens teambotar",
+  "40c6774ba89fad5d": "Den här leverantören kan inte upprätthålla botens verktygsbehörigheter.",
   "4abeb4bf76a96a2c": "Kod i det här projektet",
   "b2b80075601e6967": "Läsa det bifogade projektet, eller även redigera det och köra kommandon.",
   "f73b109003d9be93": "Anteckningar och hjärnfiler",
@@ -9861,7 +9862,7 @@
   "da233287e3fc47b6": "Aktivera när någon skriver direkt till boten",
   "c18513db2af4f78e": "Tillåt schemalagda och händelsestyrda rutiner",
   "8257030da7a4ad4e": "Modell",
-  "41bec518fb0fc6b9": "Botar använder Claude-modeller.",
+  "e75c2acd016e4987": "Endast leverantörer som upprätthåller botars verktygsbehörigheter kan köra botar.",
   "b6c45742331e7b10": "Arbetsmapp",
   "862b3f06510db9b4": [
     "Varje bot får en egen mapp med ",

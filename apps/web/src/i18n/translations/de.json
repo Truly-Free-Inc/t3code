@@ -9917,6 +9917,7 @@
   "da9ea5b042584463": "Neuer Chat",
   "564e34afb30c7f9c": "Gesamten Thread öffnen",
   "090b05beb36d772c": "Team-Bots der Organisation",
+  "40c6774ba89fad5d": "Dieser Anbieter kann die Werkzeugberechtigungen von Bots nicht durchsetzen.",
   "4abeb4bf76a96a2c": "Code in diesem Projekt",
   "b2b80075601e6967": "Das angehängte Projekt lesen oder auch bearbeiten und Befehle ausführen.",
   "f73b109003d9be93": "Notizen und Gehirndateien",
@@ -9993,7 +9994,7 @@
   "da233287e3fc47b6": "Bei einer Direktnachricht an diesen Bot starten",
   "c18513db2af4f78e": "Geplante und ereignisgesteuerte Routinen zulassen",
   "8257030da7a4ad4e": "Modell",
-  "41bec518fb0fc6b9": "Bots verwenden Claude-Modelle.",
+  "e75c2acd016e4987": "Nur Anbieter, die die Werkzeugberechtigungen von Bots durchsetzen, können Bots ausführen.",
   "b6c45742331e7b10": "Arbeitsordner",
   "862b3f06510db9b4": [
     "Jeder Bot erhält im Bots-Verzeichnis von T3 einen eigenen Ordner mit ",

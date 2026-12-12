@@ -9894,6 +9894,7 @@
   "da9ea5b042584463": "Nouvelle discussion",
   "564e34afb30c7f9c": "Ouvrir le fil complet",
   "090b05beb36d772c": "Bots d’équipe de l’organisation",
+  "40c6774ba89fad5d": "Ce fournisseur ne peut pas faire respecter les autorisations d’outils du bot.",
   "4abeb4bf76a96a2c": "Code de ce projet",
   "b2b80075601e6967": "Lire le projet associé, ou aussi le modifier et exécuter des commandes.",
   "f73b109003d9be93": "Notes et fichiers du cerveau",
@@ -9970,7 +9971,7 @@
   "da233287e3fc47b6": "Activer lorsque quelqu’un écrit directement à ce bot",
   "c18513db2af4f78e": "Autoriser les routines planifiées et déclenchées par des événements",
   "8257030da7a4ad4e": "Modèle",
-  "41bec518fb0fc6b9": "Les bots utilisent des modèles Claude.",
+  "e75c2acd016e4987": "Seuls les fournisseurs qui font respecter les autorisations d’outils des bots peuvent les exécuter.",
   "b6c45742331e7b10": "Dossier de travail",
   "862b3f06510db9b4": [
     "Chaque bot dispose de son propre dossier contenant ",

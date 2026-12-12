@@ -8,7 +8,13 @@ import {
   type BotKillSwitchSystem,
   type BotTransferState,
   type RuntimeMode,
+  type ServerProvider,
 } from "@t3tools/contracts";
+
+// Servers predating the capability only enforced bot policies on Claude.
+export const supportsBotToolPolicy = (
+  provider: Pick<ServerProvider, "driver" | "supportsBotToolPolicy">,
+) => provider.supportsBotToolPolicy ?? provider.driver === "claudeAgent";
 
 const globToRegExp = (glob: string) =>
   new RegExp(`^${glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
