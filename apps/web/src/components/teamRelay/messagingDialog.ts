@@ -42,3 +42,9 @@ export function useMessagingDialogInitialQuery(): string {
     () => "",
   );
 }
+
+/**
+ * A dialog's primary action: the accent once it can act, else the neutral outline (at the
+ * primitive's disabled opacity), never a pale accent that reads as active.
+ */
+export const dialogPrimaryVariant = (ready: boolean) => (ready ? "default" : "outline");

@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { dialogPrimaryVariant } from "./messagingDialog";
 import { teamRelayShareDialogThreadAtom } from "./teamRelayShareDialogState";
 
 /** Suggestions aren't supported by this host yet, so the level isn't offered. */
@@ -147,7 +148,7 @@ function TeamRelayShareDialog({
         <DialogPanel>
           <div className="grid gap-4">
             {sharing.isPending && data === null ? (
-              <p className="text-muted-foreground text-sm">{gt`Loading…`}</p>
+              <p className="text-messaging-muted text-sm">{gt`Loading…`}</p>
             ) : null}
             {data && data.shares.length > 0 ? (
               <ul className="grid gap-2" aria-label={gt`Current shares`}>
@@ -158,7 +159,7 @@ function TeamRelayShareDialog({
                   >
                     <span className="min-w-0 flex-1 truncate text-sm">
                       {subjectName(share.subjectType, share.subjectId)}
-                      <span className="ml-2 text-muted-foreground text-xs">
+                      <span className="ml-2 text-messaging-muted text-xs">
                         {typeLabels[share.subjectType]}
                       </span>
                     </span>
@@ -209,7 +210,7 @@ function TeamRelayShareDialog({
                 ))}
               </ul>
             ) : data ? (
-              <p className="text-muted-foreground text-sm">{gt`Not shared with anyone yet.`}</p>
+              <p className="text-messaging-muted text-sm">{gt`Not shared with anyone yet.`}</p>
             ) : null}
 
             <div className="grid gap-2">
@@ -269,6 +270,7 @@ function TeamRelayShareDialog({
                 </Select>
                 <Button
                   size="sm"
+                  variant={dialogPrimaryVariant(canEdit && subjectId.trim() !== "")}
                   disabled={!canEdit || busy || subjectId.trim() === ""}
                   onClick={() => void add()}
                 >
@@ -281,12 +283,12 @@ function TeamRelayShareDialog({
                 </p>
               ) : null}
               {data && candidates.length === 0 ? (
-                <p className="text-muted-foreground text-xs">
+                <p className="text-messaging-muted text-xs">
                   {gt`There's no one of this kind you can share with.`}
                 </p>
               ) : null}
               {data?.caps ? (
-                <p className="text-muted-foreground text-xs">
+                <p className="text-messaging-muted text-xs">
                   {gt`Your org caps each role's level:`}{" "}
                   {ROLES.map(
                     (role) =>
@@ -298,7 +300,7 @@ function TeamRelayShareDialog({
             {data && data.people.length > 0 ? (
               <div className="grid gap-1">
                 <p className="font-medium text-xs">{gt`Who can open it`}</p>
-                <ul className="grid gap-0.5 text-muted-foreground text-xs">
+                <ul className="grid gap-0.5 text-messaging-muted text-xs">
                   {data.people
                     .toSorted(
                       (a, b) => teamRelayShareLevelRank(b.level) - teamRelayShareLevelRank(a.level),

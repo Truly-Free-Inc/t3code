@@ -80,7 +80,7 @@ function CodeSwitcherBadge({
   );
 }
 
-function MessagingSwitcherBadge() {
+function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
   const gt = useGT();
   const messages = useMessages();
   const environmentId = useTeamRelayChatEnvironmentId();
@@ -99,7 +99,7 @@ function MessagingSwitcherBadge() {
       : null,
   );
 
-  if (!connected || overview.data === null) return null;
+  if (hidden || !connected || overview.data === null) return null;
   const pings = live.data?.pings ?? {};
   let totalUnread = 0;
   let hasUrgent = false;
@@ -131,10 +131,10 @@ function MessagingSwitcherBadge() {
         data-switcher-badge="messaging"
         aria-label={gt`${{ count: totalUnread }} unread messages`}
         className={cn(
-          "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-2xs font-semibold leading-none tabular-nums",
+          "-ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-2xs font-semibold leading-none tabular-nums",
           hasUrgent
             ? "bg-primary text-primary-foreground"
-            : "bg-sidebar-row-selected text-sidebar-foreground",
+            : "bg-sidebar-foreground/10 text-sidebar-foreground",
         )}
       >
         {capped}
@@ -259,12 +259,13 @@ export function SidebarModeSwitcher({
       {/* Fixed order for every focus, so positions match Mod+Alt+1/2/3. */}
       <ToggleGroup
         aria-label={gt`Workspace section`}
-        className="w-full *:flex-1 *:min-w-0"
+        className="w-full"
         value={[mode]}
         onValueChange={handleValueChange}
       >
         <Toggle
           value="code"
+          className="flex-none"
           onMouseDown={preserveMainFocus}
           aria-description={showCodeBar ? openInWorkspaceLabel : undefined}
           data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
@@ -281,6 +282,7 @@ export function SidebarModeSwitcher({
         </Toggle>
         <Toggle
           value="messaging"
+          className="min-w-0 flex-1"
           onMouseDown={preserveMainFocus}
           aria-description={showMessagingBar ? openInWorkspaceLabel : undefined}
           data-open-in-workspace={openWorkspaceSections.has("messaging") ? "true" : undefined}
@@ -288,11 +290,12 @@ export function SidebarModeSwitcher({
           <span className="truncate">
             <T>Messaging</T>
           </span>
-          <MessagingSwitcherBadge />
+          <MessagingSwitcherBadge hidden={mode === "messaging"} />
           {showMessagingBar ? <ActiveWorkspaceBar /> : null}
         </Toggle>
         <Toggle
           value="bots"
+          className="flex-none"
           onMouseDown={preserveMainFocus}
           aria-description={showBotsBar ? openInWorkspaceLabel : undefined}
           data-open-in-workspace={openWorkspaceSections.has("bots") ? "true" : undefined}

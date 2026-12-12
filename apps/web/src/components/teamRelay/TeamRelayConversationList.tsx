@@ -7,121 +7,51 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CompassIcon,
   CornerDownLeftIcon,
   HashIcon,
   LockIcon,
   PlusIcon,
   SearchIcon,
-  UsersIcon,
+  SquarePenIcon,
 } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
-import { BotAvatar } from "../bots/botPresentation";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import type { MessagingDialog } from "./messagingDialog";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
+import { distinctPeople, personKey, presenceOf } from "./teamRelayAvatar.logic";
 import { channelTitle, displayName, unreadOf } from "./teamRelayChat.logic";
-
-type DmPresence = "online" | "away" | "dnd" | "offline";
-
-const AVATAR_TONES = [
-  "bg-info/15 text-info-foreground",
-  "bg-success/15 text-success-foreground",
-  "bg-warning/15 text-warning-foreground",
-  "bg-primary/15 text-primary",
-  "bg-destructive/15 text-destructive",
-  "bg-sidebar-row-selected text-sidebar-foreground",
-] as const;
-
-const PRESENCE_DOT_CLASSES: Record<DmPresence, string> = {
-  online: "bg-success",
-  away: "bg-warning",
-  dnd: "bg-destructive",
-  offline: "bg-sidebar border border-sidebar-muted-foreground/60",
-};
-
-function initialsForName(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
-  return `${words[0]![0] ?? ""}${words[words.length - 1]![0] ?? ""}`.toUpperCase();
-}
-
-function avatarToneForSeed(seed: string): string {
-  let hash = 0;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
-  }
-  return AVATAR_TONES[hash % AVATAR_TONES.length]!;
-}
-
-export function PersonDmAvatar({
-  name,
-  seed,
-  presence,
-}: {
-  readonly name: string;
-  readonly seed: string;
-  readonly presence?: DmPresence;
-}) {
-  return (
-    <span
-      data-dm-avatar="person"
-      aria-hidden
-      className={cn(
-        "relative inline-flex size-5 shrink-0 items-center justify-center rounded-full font-semibold text-3xs leading-none select-none",
-        avatarToneForSeed(seed),
-      )}
-    >
-      {initialsForName(name)}
-      {presence && (
-        <span
-          data-presence-dot={presence}
-          className={cn(
-            "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
-            PRESENCE_DOT_CLASSES[presence],
-          )}
-        />
-      )}
-    </span>
-  );
-}
-
-function BotDmAvatar({ seed }: { readonly seed: string }) {
-  return (
-    <span data-dm-avatar="bot" aria-hidden className="relative inline-flex shrink-0">
-      <BotAvatar seed={seed} size="xs" />
-      <span
-        data-presence-dot="online"
-        className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-success ring-2 ring-sidebar"
-      />
-    </span>
-  );
-}
+import { conversationBadge } from "./teamRelayConversationList.logic";
 
 function dmIconForChannel(
   channel: TeamRelayChatChannel,
   overview: TeamRelayChatOverview,
-  label: string,
 ): ReactNode {
-  const otherMembers = channel.members.filter((member) => member !== overview.me);
-  if (otherMembers.length > 1) {
-    return <UsersIcon data-dm-avatar="group" aria-hidden />;
+  const me = personKey(overview.me, overview.people);
+  const others = distinctPeople(channel.members, overview.people).filter((key) => key !== me);
+  if (others.length > 1) {
+    return <TeamRelayGroupAvatar pubkeys={others} people={overview.people} size={20} />;
   }
-  const peerPubkey = otherMembers[0];
-  const peerPerson = peerPubkey
-    ? overview.people.find((person) => person.pubkey === peerPubkey)
-    : undefined;
-  if (peerPerson?.bot === true) {
-    return <BotDmAvatar seed={peerPubkey ?? channel.groupId} />;
-  }
-  return <PersonDmAvatar presence="offline" name={label} seed={peerPubkey ?? channel.groupId} />;
+  const peer = others[0] ?? channel.groupId;
+  return (
+    <TeamRelayAvatar
+      pubkey={peer}
+      people={overview.people}
+      size={20}
+      surface="sidebar"
+      presence={presenceOf(peer, overview.people)}
+    />
+  );
 }
 
 /** Arrow keys move between conversations, Home and End jump to the ends. */
@@ -141,8 +71,8 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * Channels, DMs, shared threads and confidential DMs, with unread badges. It lives in the main
- * sidebar in Messaging mode: Messaging has one rail, never a second column beside it.
+ * Channels, DMs, shared threads and confidential DMs; unread is bold, and only mentions and DMs
+ * show a count. It lives in the main sidebar in Messaging mode: Messaging has one rail.
  */
 export function TeamRelayConversationList({
   environmentId,
@@ -176,10 +106,17 @@ export function TeamRelayConversationList({
       channel.member && !channel.archived && matchesQuery(channelTitle(channel, overview)),
   );
   const sections = [
-    { title: gt`Channels`, kinds: ["public", "private"], add: "create" as const },
-    { title: gt`Direct messages`, kinds: ["dm"], add: "dm" as const },
-    { title: gt`Shared threads`, kinds: ["t3_thread"], add: null },
+    { id: "channels", title: gt`Channels`, kinds: ["public", "private"], add: "create" as const },
+    { id: "dms", title: gt`Direct messages`, kinds: ["dm"], add: "dm" as const },
+    { id: "threads", title: gt`Shared threads`, kinds: ["t3_thread"], add: null },
   ] as const;
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleSection = (id: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const confidentialPeers = overview.confidentialPeers.filter((peer) =>
     matchesQuery(displayName(peer.peer, overview.people)),
   );
@@ -201,62 +138,69 @@ export function TeamRelayConversationList({
           (section.kinds as ReadonlyArray<string>).includes(channel.kind),
         );
         if (channels.length === 0 && (section.add === null || needle !== "")) return null;
+        const open = needle !== "" || !collapsed.has(section.id);
+        const rows = channels
+          .map((channel) => {
+            const key = teamRelayConversationKey({ _tag: "group", groupId: channel.groupId });
+            return { channel, key, unread: unreadOf(channel, pings[key], key === selectedKey) };
+          })
+          // A collapsed section keeps the open conversation and anything unread, like Slack.
+          .filter((row) => open || row.key === selectedKey || hasUnread(row.unread));
         return (
-          <div key={section.title} className="grid gap-0.5">
-            <div className="flex items-center justify-between px-2 pb-1">
-              <p className="font-medium text-sidebar-muted-foreground text-xs">{section.title}</p>
-              {section.add ? (
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={section.add === "create" ? gt`New channel` : gt`New message`}
-                  onClick={() => onDialog(section.add)}
-                >
-                  <PlusIcon />
-                </Button>
-              ) : null}
-            </div>
-            {channels.length === 0 ? (
-              <p className="px-2 text-sidebar-muted-foreground text-xs">
-                {section.add === "dm"
-                  ? gt`Start a conversation with a teammate or bot.`
-                  : gt`You haven't joined any channels yet.`}
-              </p>
+          <ConversationSection
+            key={section.id}
+            title={section.title}
+            open={open}
+            onToggle={needle === "" ? () => toggleSection(section.id) : undefined}
+            add={section.add}
+            onDialog={onDialog}
+          >
+            {open && channels.length === 0 ? (
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    data-conversation
+                    variant="utility"
+                    onClick={() => onDialog(section.add === "dm" ? "dm" : "browse")}
+                  >
+                    {section.add === "dm" ? (
+                      <SquarePenIcon aria-hidden className="mx-px size-3.5" />
+                    ) : (
+                      <CompassIcon aria-hidden className="mx-px size-3.5" />
+                    )}
+                    <span>{section.add === "dm" ? gt`New message` : gt`Browse channels`}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
             ) : null}
             <SidebarMenu>
-              {channels.map((channel) => {
-                const key = teamRelayConversationKey({ _tag: "group", groupId: channel.groupId });
-                const label = channelTitle(channel, overview);
-                return (
-                  <ConversationLink
-                    key={key}
-                    conversationKey={key}
-                    active={key === selectedKey}
-                    unread={unreadOf(channel, pings[key], key === selectedKey)}
-                    icon={
-                      channel.kind === "dm" ? (
-                        dmIconForChannel(channel, overview, label)
-                      ) : channel.kind === "private" ? (
-                        <LockIcon aria-hidden />
-                      ) : (
-                        <HashIcon aria-hidden />
-                      )
-                    }
-                    label={label}
-                    onClick={onSelect}
-                  />
-                );
-              })}
+              {rows.map(({ channel, key, unread }) => (
+                <ConversationLink
+                  key={key}
+                  conversationKey={key}
+                  active={key === selectedKey}
+                  unread={unread}
+                  direct={channel.kind === "dm"}
+                  icon={
+                    channel.kind === "dm" ? (
+                      dmIconForChannel(channel, overview)
+                    ) : channel.kind === "private" ? (
+                      <LockIcon aria-hidden />
+                    ) : (
+                      <HashIcon aria-hidden />
+                    )
+                  }
+                  label={channelTitle(channel, overview)}
+                  onClick={onSelect}
+                />
+              ))}
             </SidebarMenu>
-          </div>
+          </ConversationSection>
         );
       })}
       {(overview.confidentialMode || confidentialPeers.length > 0) &&
       (needle === "" || confidentialPeers.length > 0) ? (
-        <div className="grid gap-0.5">
-          <p className="px-2 pb-1 font-medium text-sidebar-muted-foreground text-xs">
-            {gt`Confidential`}
-          </p>
+        <ConversationSection title={gt`Confidential`} open>
           <SidebarMenu>
             {confidentialPeers.map((peer) => {
               const key = teamRelayConversationKey({ _tag: "confidential", peer: peer.peer });
@@ -265,6 +209,7 @@ export function TeamRelayConversationList({
                   key={key}
                   conversationKey={key}
                   active={key === selectedKey}
+                  direct
                   unread={unreadOf(
                     { lastActivityAt: peer.lastActivityAt },
                     pings[key],
@@ -277,13 +222,10 @@ export function TeamRelayConversationList({
               );
             })}
           </SidebarMenu>
-        </div>
+        </ConversationSection>
       ) : null}
       {archivedOpen ? (
-        <div className="grid gap-0.5">
-          <p className="px-2 pb-1 font-medium text-sidebar-muted-foreground text-xs">
-            {gt`Archived`}
-          </p>
+        <ConversationSection title={gt`Archived`} open>
           <SidebarMenu>
             <ConversationLink
               conversationKey={teamRelayConversationKey({
@@ -297,7 +239,7 @@ export function TeamRelayConversationList({
               onClick={onSelect}
             />
           </SidebarMenu>
-        </div>
+        </ConversationSection>
       ) : null}
       {trimmedQuery !== "" ? (
         <div className="border-t border-sidebar-border/60 pt-2">
@@ -323,10 +265,109 @@ export function TeamRelayConversationList({
   );
 }
 
+function hasUnread(unread: ReturnType<typeof unreadOf>) {
+  return conversationBadge(unread, false).bold;
+}
+
+/** A Slack-style section: a caret title that folds it, and an add button shown on hover. */
+function ConversationSection({
+  title,
+  open,
+  onToggle,
+  add = null,
+  onDialog,
+  children,
+}: {
+  readonly title: string;
+  readonly open: boolean;
+  readonly onToggle?: (() => void) | undefined;
+  /** Channels add by creating or browsing; DMs by starting a new message. */
+  readonly add?: "create" | "dm" | null;
+  readonly onDialog?: ((dialog: "create" | "browse" | "dm") => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const Caret = open ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <section aria-label={title} className="group/section grid gap-0.5">
+      <div className="flex h-7 items-center gap-1 pr-1">
+        {onToggle ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={onToggle}
+            className="flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 font-medium text-sidebar-muted-foreground text-xs outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <Caret aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">{title}</span>
+          </button>
+        ) : (
+          <p className="truncate px-2 font-medium text-sidebar-muted-foreground text-xs">{title}</p>
+        )}
+        {add && onDialog ? (
+          <span
+            className={cn(
+              "ml-auto flex opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100 pointer-coarse:opacity-100",
+              menuOpen && "opacity-100",
+            )}
+          >
+            {add === "dm" ? (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`New message`}
+                onClick={() => onDialog("dm")}
+              >
+                <PlusIcon />
+              </Button>
+            ) : (
+              <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+                <MenuTrigger
+                  render={
+                    <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Add channels`} />
+                  }
+                >
+                  <PlusIcon />
+                </MenuTrigger>
+                <MenuPopup align="start">
+                  <MenuItem onClick={() => onDialog("create")}>
+                    <PlusIcon />
+                    <T>New channel</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => onDialog("browse")}>
+                    <CompassIcon />
+                    <T>Browse channels</T>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            )}
+          </span>
+        ) : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** The one count pill: mentions anywhere, and unread messages in a DM. */
+function CountPill({ label, value }: { readonly label: string; readonly value: number }) {
+  return (
+    <span
+      aria-label={label}
+      data-count-pill
+      className="ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 font-semibold text-2xs text-primary-foreground tabular-nums leading-none"
+    >
+      {value > 99 ? "99+" : value}
+    </span>
+  );
+}
+
 function ConversationLink({
   conversationKey,
   active,
   unread,
+  direct = false,
   icon,
   label,
   onClick,
@@ -334,38 +375,39 @@ function ConversationLink({
   readonly conversationKey: string;
   readonly active: boolean;
   readonly unread: ReturnType<typeof unreadOf>;
+  /** A DM or group DM, which counts every unread message, not only mentions. */
+  readonly direct?: boolean;
   readonly icon: ReactNode;
   readonly label: string;
   readonly onClick: () => void;
 }) {
   const gt = useGT();
-  const hasUnread = unread.count > 0 || unread.mentions > 0 || unread.dot;
+  const { bold, pill } = conversationBadge(unread, direct);
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         data-conversation
         data-sidebar-row={`conv:${conversationKey}`}
+        data-unread={bold || undefined}
+        variant="tinted"
         isActive={active}
         render={<Link to="/messaging/chat" search={{ c: conversationKey }} onClick={onClick} />}
       >
         {icon}
-        <span
-          className={
-            hasUnread ? "flex-1 truncate font-semibold text-sidebar-foreground" : "flex-1 truncate"
-          }
-        >
+        <span className={cn("flex-1 truncate", bold && "font-semibold text-sidebar-foreground")}>
           {label}
         </span>
-        {unread.mentions > 0 ? (
-          <Badge size="sm" aria-label={gt`${{ count: unread.mentions }} mentions`}>
-            @{unread.mentions}
-          </Badge>
-        ) : unread.count > 0 ? (
-          <Badge size="sm" variant="secondary" aria-label={gt`${{ count: unread.count }} unread`}>
-            {unread.count > 99 ? "99+" : unread.count}
-          </Badge>
-        ) : unread.dot ? (
-          <span aria-label={gt`New activity`} className="size-2 rounded-full bg-primary" />
+        {pill ? (
+          <CountPill
+            value={pill.value}
+            label={
+              pill.kind === "mention"
+                ? gt`${{ count: pill.value }} mentions`
+                : gt`${{ count: pill.value }} unread`
+            }
+          />
+        ) : bold ? (
+          <span className="sr-only">{gt`Unread`}</span>
         ) : null}
       </SidebarMenuButton>
     </SidebarMenuItem>

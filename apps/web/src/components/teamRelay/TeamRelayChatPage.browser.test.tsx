@@ -17,7 +17,7 @@ import { applyThemeColorPreview, applyThemePalette, getStandardThemeColors } fro
 import { render } from "../../../test/render";
 import { SidebarMessagingHeader, SidebarMessagingNav } from "../sidebar/SidebarMessagingNav";
 import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
-import { SidebarInset, SidebarProvider } from "../ui/sidebar";
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
 
@@ -150,10 +150,11 @@ function MessagingSidebar() {
 const renderAt = async (conversation: string, width = 1280) => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
-  // As the app lays it out: the main sidebar in Messaging mode, then the page.
+  // As the app lays it out: the main sidebar in Messaging mode, the shell's toggle, then the page.
   const screen = await render(
     <SidebarProvider>
       <MessagingSidebar />
+      <SidebarTrigger aria-label="Toggle main sidebar" />
       <SidebarInset className="h-dvh min-h-0 overflow-hidden">
         <TeamRelayChat environmentId={environmentId} />
       </SidebarInset>
@@ -345,7 +346,7 @@ describe("Messaging collaboration", () => {
     expect(channel.elements()).toHaveLength(0);
     await userEvent.click(dm);
     await expect.element(dm).toHaveAttribute("aria-current", "page");
-    await expect.element(main.getByRole("heading", { name: "Bob" })).toBeVisible();
+    await expect.element(main.getByRole("heading", { name: "Bob", level: 1 })).toBeVisible();
     await expect.element(main.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
     await userEvent.click(rail.getByRole("button", { name: "Clear messaging search" }));
     await userEvent.click(channel);
@@ -354,12 +355,32 @@ describe("Messaging collaboration", () => {
     expect(page.getByRole("navigation", { name: "Messaging sections" }).elements()).toHaveLength(0);
   });
 
-  it("goes back to the conversation list below 768px", async () => {
+  it("opens message actions as a menu instead of the hover toolbar on a narrow screen", async () => {
+    setup();
+    await using _ = await renderAt("g:general", 375);
+    const text = page.getByText("hello");
+    await expect.element(text).toBeVisible();
+    await userEvent.hover(text);
+    expect(page.getByRole("button", { name: "Reply in thread" }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Message actions" }).elements()).toHaveLength(0);
+    text
+      .element()
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await expect.element(page.getByRole("menuitem", { name: "Reply in thread" })).toBeVisible();
+    await userEvent.click(page.getByRole("menuitem", { name: "React with 👍" }));
+    expect(state.run).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ _tag: "react", emoji: "👍" }) }),
+    );
+  });
+
+  it("reaches the conversation list from the one sidebar control below 768px", async () => {
     setup();
     await using _ = await renderAt("g:general", 375);
     await expect.element(page.getByText("hello")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Back to conversations" }));
-    await expect.element(page.getByText("Pick a channel or conversation")).toBeVisible();
+    const main = page.getByRole("main");
+    expect(main.getByRole("button", { name: "Back to conversations" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Toggle main sidebar" }));
+    await expect.element(page.getByRole("link", { name: "general" })).toBeVisible();
   });
 
   it("lists Manage pages in the rail only for the roles the relay allows", async () => {
@@ -405,7 +426,7 @@ describe("Messaging collaboration", () => {
     await using _ = await renderAt("g:general");
     await expect.element(page.getByText("Yesterday", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Today", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("New messages", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("separator", { name: "New messages" })).toBeVisible();
     expect(document.querySelector('[data-message-id="c"] [data-dm-avatar]')).toBeNull();
     expect(document.querySelector('[data-message-id="d"] [data-dm-avatar]')).not.toBeNull();
     await userEvent.hover(page.getByText("compact", { exact: true }));
@@ -414,7 +435,7 @@ describe("Messaging collaboration", () => {
     );
     await userEvent.click(page.getByRole("textbox", { name: "Message #general" }));
     await userEvent.keyboard("{Escape}");
-    expect(page.getByText("New messages", { exact: true }).elements()).toHaveLength(0);
+    expect(page.getByRole("separator", { name: "New messages" }).elements()).toHaveLength(0);
   });
 
   it("shares the Code conversation wallpaper and composer surface in light, dark and custom themes", async () => {
@@ -446,10 +467,18 @@ describe("Messaging collaboration", () => {
     const area = document.querySelector('[data-workspace-area="conversation"]')!;
     const inset = area.closest('[data-slot="sidebar-inset"]')!;
     const verify = () => {
-      const panes = area.querySelectorAll(":scope > section,:scope > aside");
+      const panes = area.querySelectorAll(":scope > div > section,:scope > aside");
       expect(panes).toHaveLength(2);
       for (const pane of panes) {
-        expect(getComputedStyle(pane).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        const background = getComputedStyle(pane).backgroundColor;
+        if (pane.tagName === "ASIDE") {
+          // The thread sits on a raised layer that stays translucent over the wallpaper.
+          const alpha = Number(/\/\s*([\d.]+)\)$/u.exec(background)?.[1] ?? 1);
+          expect(alpha).toBeGreaterThan(0);
+          expect(alpha).toBeLessThan(1);
+        } else {
+          expect(background).toBe("rgba(0, 0, 0, 0)");
+        }
         expect(
           getComputedStyle(pane.querySelector(".messages-timeline-scroll")!).backgroundColor,
         ).toBe("rgba(0, 0, 0, 0)");
@@ -543,6 +572,9 @@ describe("Messaging collaboration", () => {
     await expect.element(text).toBeVisible();
     expect(text.element().tagName).toBe("STRONG");
     expect(document.querySelector('[data-message-id="md"] mark')?.textContent).toBe("@Me");
+    expect(document.querySelector('[data-message-id="md"] mark')?.hasAttribute("data-self")).toBe(
+      true,
+    );
     expect(document.querySelector('[data-message-id="md"] code')?.textContent).toBe("@Me");
     await userEvent.hover(text);
     await userEvent.click(page.getByRole("button", { name: "React with 👍" }));
@@ -648,6 +680,32 @@ describe("Messaging collaboration", () => {
     await userEvent.keyboard("{Escape}");
     expect(page.getByRole("complementary", { name: "Thread" }).elements()).toHaveLength(0);
   });
+
+  it.each([
+    { width: 1280, threadStays: true },
+    { width: 600, threadStays: false },
+  ])(
+    "shows a thread's first message in the channel at $width px",
+    async ({ width, threadStays }) => {
+      setup({
+        history: {
+          messages: [mine("root", "topic"), mine("reply", "details", { rootId: "root" })],
+          activity: [],
+          hasMore: false,
+        },
+      });
+      await using _ = await renderAt("g:general", width);
+      await userEvent.click(page.getByRole("button", { name: "1 reply" }));
+      const thread = page.getByRole("complementary", { name: "Thread" });
+      await userEvent.click(thread.getByRole("button", { name: "View in channel" }));
+      expect(page.getByRole("complementary", { name: "Thread" }).elements()).toHaveLength(
+        threadStays ? 1 : 0,
+      );
+      await expect
+        .element(page.getByRole("region", { name: "general" }).getByText("topic"))
+        .toBeVisible();
+    },
+  );
 
   it("removes a message only after confirming, and marks removed ones", async () => {
     setup({
@@ -817,5 +875,91 @@ describe("TeamRelayShareDialog", () => {
         level: "full",
       },
     });
+  });
+});
+
+describe("Messaging composer", () => {
+  it("toggles the formatting bar, which formats the selection as Markdown", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "hello");
+    (box.element() as HTMLTextAreaElement).select();
+    expect(page.getByRole("toolbar", { name: "Formatting" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Formatting" }));
+    const bar = page.getByRole("toolbar", { name: "Formatting" });
+    await userEvent.click(bar.getByRole("button", { name: "Bold" }));
+    await expect.element(box).toHaveValue("**hello**");
+    await userEvent.click(bar.getByRole("button", { name: "Bulleted list" }));
+    await expect.element(box).toHaveValue("- **hello**");
+    await userEvent.click(bar.getByRole("button", { name: "Bold" }));
+    await expect.element(box).toHaveValue("- hello");
+    await userEvent.click(page.getByRole("button", { name: "Formatting" }));
+    await expect.element(bar).not.toBeInTheDocument();
+  });
+
+  it("enables Send only once there is something to send", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const sendButton = page.getByRole("button", { name: "Send", exact: true });
+    await expect.element(sendButton).toBeDisabled();
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "   ");
+    await expect.element(sendButton).toBeDisabled();
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "ready");
+    await expect.element(sendButton).toBeEnabled();
+    await userEvent.click(sendButton);
+    expect(state.run).toHaveBeenCalledWith(post("ready"));
+  });
+
+  it("opens mentions from the @ button and inserts emoji from the picker", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "hi");
+    await userEvent.click(page.getByRole("button", { name: "Mention someone" }));
+    await expect.element(box).toHaveValue("hi @");
+    await expect.element(page.getByRole("option", { name: "Bob" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("hi @Bob ");
+    await userEvent.click(page.getByRole("button", { name: "Insert emoji" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Search emoji" }), "rocket");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("hi @Bob 🚀");
+  });
+
+  it("uses the same composer in a thread, reading Reply… and offering the channel", async () => {
+    setup({
+      history: {
+        messages: [
+          {
+            id: "root",
+            author: BOB,
+            createdAt: 1_765_000_000,
+            content: "q",
+            edited: false,
+            attachments: [],
+          },
+          {
+            id: "r1",
+            author: ME,
+            createdAt: 1_765_000_100,
+            content: "a",
+            edited: false,
+            attachments: [],
+            rootId: "root",
+          },
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await userEvent.click(page.getByRole("button", { name: /^1 reply/ }));
+    const thread = page.getByRole("complementary", { name: "Thread" });
+    const reply = thread.getByRole("textbox", { name: "Reply in thread" });
+    await expect.element(reply).toHaveAttribute("placeholder", "Reply…");
+    await expect.element(thread.getByRole("button", { name: "Formatting" })).toBeVisible();
+    await expect.element(thread.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();
+    await expect.element(thread.getByRole("checkbox")).toBeVisible();
   });
 });

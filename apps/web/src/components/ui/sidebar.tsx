@@ -900,8 +900,13 @@ const sidebarMenuButtonVariants = cva(
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
-        nav: "font-medium text-sidebar-foreground",
+        // Secondary destinations (Manage trays, "Browse channels" placeholders): never heavier
+        // than a read row in the list above them.
+        utility: "font-normal text-sidebar-muted-foreground",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
+        // Dense lists of destinations (Messaging): readable resting rows, a theme-tinted selection.
+        tinted:
+          "font-normal text-sidebar-foreground/72 data-[active=true]:bg-messaging-selected data-[active=true]:font-semibold data-[active=true]:hover:bg-messaging-selected",
       },
     },
   },

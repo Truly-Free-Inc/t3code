@@ -149,6 +149,8 @@ export const TeamRelayChatPerson = Schema.Struct({
   displayName: Schema.String,
   /** Another of this person's keys, the one `members` and `me` use; absent for that key itself. */
   sameAs: Schema.optionalKey(Pubkey),
+  /** An http(s) profile picture URL from this key's kind 0 profile. */
+  picture: Schema.optionalKey(Schema.String),
   bot: Schema.optionalKey(Schema.Literal(true)),
   /** Only live team bots can join channels. Older hosts only reported the profile. */
   botCanJoinChannels: Schema.optionalKey(Schema.Boolean),

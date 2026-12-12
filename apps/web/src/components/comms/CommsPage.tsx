@@ -47,7 +47,7 @@ export function CommsLayout() {
       <div className="flex min-h-0 flex-1 flex-col">
         {environmentId === null ? (
           <>
-            <MessagingHeader />
+            <MessagingHeader hideTitle />
             <SignInEmptyState />
           </>
         ) : (
@@ -77,7 +77,7 @@ function CommsBody({
       {header === "org-bots" ? (
         <OrgBotsHeader />
       ) : signedOut || !onChat ? (
-        <MessagingHeader />
+        <MessagingHeader hideTitle={signedOut} />
       ) : null}
       {signedOut ? (
         <SignInEmptyState />
@@ -137,8 +137,8 @@ const noop = () => {};
 
 function SignInEmptyState() {
   return (
-    <div className="flex flex-1 items-start justify-center overflow-y-auto scrollbar-gutter-both p-6 pt-12">
-      <MessagingSignInPrompt variant="panel" />
+    <div className="flex flex-1 items-center justify-center overflow-y-auto scrollbar-gutter-both p-6">
+      <MessagingSignInPrompt variant="page" />
     </div>
   );
 }

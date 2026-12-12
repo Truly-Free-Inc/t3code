@@ -202,19 +202,38 @@ export function splitMentions(
   content: string,
   mentions: ReadonlyArray<string> | undefined,
   people: ReadonlyArray<TeamRelayChatPerson>,
-): ReadonlyArray<{ readonly text: string; readonly mention: boolean; readonly start: number }> {
+  /** The reader: a mention of them is marked `self`. */
+  me?: string,
+): ReadonlyArray<{
+  readonly text: string;
+  readonly mention: boolean;
+  readonly start: number;
+  readonly self?: true;
+}> {
   const names = (mentions ?? [])
     .map((pubkey) => people.find((person) => person.pubkey === pubkey)?.displayName)
     .filter((name): name is string => name !== undefined && name.length > 0)
     .toSorted((a, b) => b.length - a.length);
   if (names.length === 0) return [{ text: content, mention: false, start: 0 }];
   const pattern = new RegExp(`(@(?:${names.map(escapeRegExp).join("|")}))`, "u");
+  const myName =
+    me === undefined || !mentions?.includes(me)
+      ? undefined
+      : people.find((person) => person.pubkey === me)?.displayName;
   let start = 0;
   return content
     .split(pattern)
     .filter((part) => part.length > 0)
     .map((part) => {
-      const piece = { text: part, mention: part.startsWith("@") && pattern.test(part), start };
+      const mention = part.startsWith("@") && pattern.test(part);
+      const piece = {
+        text: part,
+        mention,
+        start,
+        ...(mention && myName !== undefined && part === `@${myName}`
+          ? { self: true as const }
+          : {}),
+      };
       start += part.length;
       return piece;
     });

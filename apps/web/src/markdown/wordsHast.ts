@@ -52,7 +52,10 @@ export interface MarkdownExtensions {
   };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
-  readonly splitMentions?: (value: string) => ReadonlyArray<{ text: string; mention: boolean }>;
+  /** `self` marks a mention of the reader, rendered as `<mark data-self>` so it can stand out. */
+  readonly splitMentions?: (
+    value: string,
+  ) => ReadonlyArray<{ text: string; mention: boolean; self?: boolean }>;
   /**
    * Chunked Markdown footnote rendering mode:
    * - `"omit"` hides the per-chunk `<section data-footnotes>`.
@@ -1347,12 +1350,12 @@ function highlightMentions(
     if (child.type === "element" && !["a", "code", "pre"].includes(child.tagName))
       highlightMentions(child, split);
     if (child.type !== "text" || !child.value.includes("@")) continue;
-    const parts = split(child.value).map(({ text, mention }): ElementContent =>
+    const parts = split(child.value).map(({ text, mention, self }): ElementContent =>
       mention
         ? {
             type: "element",
             tagName: "mark",
-            properties: {},
+            properties: self ? { dataSelf: "" } : {},
             children: [{ type: "text", value: text }],
           }
         : { type: "text", value: text },

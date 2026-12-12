@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { MessagesSquareIcon, XIcon } from "lucide-react";
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
@@ -35,8 +35,11 @@ export function MessagingSignInCard({
   onNavigate,
 }: {
   readonly prompt: MessagingSignInPrompt;
-  /** `card` for the sidebar, `panel` for a page. */
-  readonly variant: "card" | "panel";
+  /**
+   * `card` for a sidebar, `panel` inside a page, `page` as a page's whole content, and `status`
+   * for one quiet line beside a page that already shows the sign-in.
+   */
+  readonly variant: "card" | "panel" | "page" | "status";
   readonly dismissible: boolean;
   readonly dismissed: boolean;
   readonly signIn: ReactNode;
@@ -46,7 +49,19 @@ export function MessagingSignInCard({
   const gt = useGT();
   if (prompt.kind === "hidden" || (dismissible && dismissed)) return null;
 
+  if (variant === "status")
+    return (
+      <p className={cn("px-2 text-sidebar-muted-foreground text-xs", className)} role="status">
+        {prompt.kind === "sign-in" ? (
+          <T>Sign in to see your conversations.</T>
+        ) : (
+          <T>Messaging isn't connected.</T>
+        )}
+      </p>
+    );
+
   const card = variant === "card";
+  const page = variant === "page";
   const settingsLink = (
     <div>
       <Button
@@ -63,13 +78,18 @@ export function MessagingSignInCard({
     <section
       aria-label={gt`Messaging sign-in`}
       className={cn(
-        "relative flex flex-col gap-2 rounded-md border",
+        "relative flex flex-col gap-2",
         card
-          ? "mx-2 border-sidebar-border/60 p-3 text-sidebar-muted-foreground text-xs"
-          : "w-full max-w-lg border-border bg-card p-4 text-left text-muted-foreground text-sm",
+          ? "mx-2 rounded-md border border-sidebar-border/60 p-3 text-sidebar-muted-foreground text-xs"
+          : page
+            ? "w-full max-w-sm items-center gap-3 text-center text-messaging-muted text-sm"
+            : "w-full max-w-lg rounded-md border border-border bg-messaging-elevated p-4 text-left text-messaging-muted text-sm",
         className,
       )}
     >
+      {page ? (
+        <MessagesSquareIcon aria-hidden className="mb-1 size-10 text-messaging-muted" />
+      ) : null}
       {dismissible ? (
         <div className="absolute top-1.5 right-1.5">
           <Button
@@ -83,19 +103,21 @@ export function MessagingSignInCard({
           </Button>
         </div>
       ) : null}
-      <p className={cn("pe-6 font-medium text-foreground", card ? "text-xs" : "text-sm")}>
-        {prompt.kind === "sign-in" ? (
-          <T>Sign in with TruSphere</T>
-        ) : (
-          <T>Messaging isn't connected</T>
+      <p
+        className={cn(
+          "font-medium text-foreground",
+          dismissible && "pe-6",
+          card ? "text-xs" : page ? "font-semibold text-xl" : "text-sm",
         )}
+      >
+        {prompt.kind === "sign-in" ? <T>Sign in to Messaging</T> : <T>Messaging isn't connected</T>}
       </p>
       {prompt.kind === "sign-in" ? (
         <>
           <p>
             <T>
-              Message teammates and your org's team bots. Sign in once with your work Google
-              account.
+              Message teammates and your org's team bots. TruSphere signs you in with your work
+              Google account.
             </T>
           </p>
           {signIn}

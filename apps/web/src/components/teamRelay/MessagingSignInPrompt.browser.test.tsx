@@ -58,7 +58,7 @@ describe("Messaging sign-in prompt", () => {
     await using _screen = await render(<Harness />, { router: "/" });
 
     await expect.element(prompt()).toBeVisible();
-    await expect.element(page.getByText("Sign in with TruSphere")).toBeVisible();
+    await expect.element(page.getByText("Sign in to Messaging")).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "Start TruSphere sign-in" }))
       .toBeVisible();

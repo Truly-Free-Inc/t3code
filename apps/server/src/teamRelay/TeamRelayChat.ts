@@ -47,6 +47,7 @@ import {
   ProfileContent,
   profileIsBot,
   profileName,
+  profilePicture,
   putUserTags,
   reactionTags,
   removeUserTags,
@@ -263,12 +264,14 @@ const make = Effect.gen(function* () {
       { kinds: [KIND.profile], authors: [connection.pubkey], limit: 1 },
     ]);
     if (existing[0] && profileName(existing[0].content) === identity.displayName) return;
+    // A picture set from another client survives a name change.
+    const picture = existing[0] ? profilePicture(existing[0].content) : undefined;
     yield* connection.publish(
       signEvent(secretKey, {
         kind: KIND.profile,
         created_at: yield* nowSeconds,
         tags: [],
-        content: encodeProfile({ name: identity.displayName }),
+        content: encodeProfile({ name: identity.displayName, ...(picture ? { picture } : {}) }),
       }),
     );
   });
@@ -507,10 +510,14 @@ const make = Effect.gen(function* () {
       peers.set(peer, Math.max(peers.get(peer) ?? 0, message.createdAt));
     }
     const people = new Map<string, string>();
+    const pictures = new Map<string, string>();
     const bots = new Set<string>();
     for (const profile of [...profiles].sort((a, b) => a.created_at - b.created_at)) {
       const name = profileName(profile.content);
       if (name) people.set(profile.pubkey, name);
+      const picture = profilePicture(profile.content);
+      if (picture) pictures.set(profile.pubkey, picture);
+      else pictures.delete(profile.pubkey);
       if (profileIsBot(profile.content)) bots.add(profile.pubkey);
       else bots.delete(profile.pubkey);
     }
@@ -532,10 +539,12 @@ const make = Effect.gen(function* () {
         .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       people: [...people].map(([pubkey, displayName]) => {
         const main = sameAs.get(pubkey);
+        const picture = pictures.get(pubkey);
         return {
           pubkey,
           displayName,
           ...(main ? { sameAs: main } : {}),
+          ...(picture ? { picture } : {}),
           ...(bots.has(pubkey)
             ? { bot: true as const, botCanJoinChannels: teamBots.has(pubkey) }
             : {}),

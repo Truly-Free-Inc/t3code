@@ -20,7 +20,7 @@ export function MessagingSignInPrompt({
   className,
   onNavigate,
 }: {
-  readonly variant: "card" | "panel";
+  readonly variant: "card" | "panel" | "page" | "status";
   readonly dismissible?: boolean;
   readonly className?: string;
   readonly onNavigate?: () => void;
@@ -56,6 +56,7 @@ export function MessagingSignInPrompt({
         prompt.kind === "sign-in" ? (
           <TruSphereSignIn
             environmentId={prompt.environmentId}
+            size={variant === "page" ? "default" : "sm"}
             onReturn={statusQuery.refresh}
             onSignedIn={statusQuery.refresh}
           />

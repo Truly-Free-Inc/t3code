@@ -201,12 +201,12 @@ function PinnedManageTray({
           return (
             <SidebarMenuItem key={entry.key}>
               <SidebarMenuButton
-                variant="nav"
+                variant="utility"
                 isActive={entry.isActive}
                 aria-current={entry.isActive ? "page" : undefined}
                 render={link}
               >
-                <Icon />
+                <Icon className="mx-px size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{entry.label}</span>
                 {entry.trailing}
               </SidebarMenuButton>

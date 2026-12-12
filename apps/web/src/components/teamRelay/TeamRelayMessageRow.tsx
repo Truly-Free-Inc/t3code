@@ -3,16 +3,15 @@ import type {
   TeamRelayChatMessage,
   TeamRelayChatOverview,
   TeamRelayReaction,
-  TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
-  LinkIcon,
   CheckIcon,
   EllipsisIcon,
   EyeOffIcon,
+  LinkIcon,
   MessageSquareReplyIcon,
-  PaperclipIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -20,14 +19,21 @@ import {
 } from "lucide-react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import ChatMarkdown from "../ChatMarkdown";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { PersonDmAvatar } from "./TeamRelayConversationList";
-import { TeamRelayReactionPicker } from "./TeamRelayReactionPicker";
 import { cn } from "~/lib/utils";
+import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import {
+  RELAY_MESSAGE_TEXT,
+  TeamRelayAttachments,
+  TeamRelayReactions,
+  TeamRelayThreadSummary,
+} from "./TeamRelayMessageParts";
+import { TeamRelayReactionPicker } from "./TeamRelayReactionPicker";
+import { personOf } from "./teamRelayAvatar.logic";
 import {
   displayName,
   QUICK_REACTIONS,
@@ -35,7 +41,25 @@ import {
   type TeamRelayMessageItem,
 } from "./teamRelayChat.logic";
 
+export { TeamRelayActivityRow } from "./TeamRelayMessageParts";
+
 const RELAY_MARKDOWN = { userMessage: true, githubEmoji: true };
+
+/**
+ * Mentions read as links on any row surface, including the mention wash; a mention of me is a
+ * warm chip instead. Code blocks sit on the raised Messaging surface.
+ */
+const MARKDOWN_CLASSES = cn(
+  "min-w-0 break-words",
+  RELAY_MESSAGE_TEXT,
+  "[&_mark]:rounded-sm [&_mark]:bg-info/10 [&_mark]:px-0.5 [&_mark]:font-medium [&_mark]:text-info-foreground",
+  "[&_mark[data-self]]:bg-messaging-mention-me [&_mark[data-self]]:font-semibold [&_mark[data-self]]:text-foreground",
+  "[--code-background:var(--messaging-elevated)] [&_pre]:max-w-3xl",
+);
+
+/** Phones and narrow windows: no floating toolbar; a long press or right-click opens the menu. */
+const PRESS_MENU_MEDIA = "(max-width: 639px), (hover: none)";
+const LONG_PRESS_MS = 500;
 
 export interface TeamRelayMessageCapabilities {
   readonly reply: boolean;
@@ -69,7 +93,7 @@ export interface TeamRelayMessageHandlers {
 export function TeamRelayMessageRow({
   item,
   overview,
-  replyCount,
+  thread,
   compact = false,
   recentReplies,
   can,
@@ -79,10 +103,12 @@ export function TeamRelayMessageRow({
 }: {
   readonly item: TeamRelayMessageItem;
   readonly overview: TeamRelayChatOverview;
-  /** Shown under a thread's first message in the channel; null inside the thread itself. */
+  /** A follow-up from the same author: no avatar or name, its time in the gutter on hover. */
   readonly compact?: boolean;
   readonly recentReplies?: readonly TeamRelayChatMessage[] | undefined;
-  readonly replyCount: number | null;
+  /** Shown under a thread's first message in the channel; null inside the thread itself. */
+  /** The reply count and the day it is now, for a thread root; null otherwise. */
+  readonly thread: { readonly count: number; readonly today: Date } | null;
   readonly can: TeamRelayMessageCapabilities;
   readonly handlers: TeamRelayMessageHandlers;
   readonly highlighted: boolean;
@@ -90,7 +116,6 @@ export function TeamRelayMessageRow({
 }) {
   const gt = useGT();
   const message = item.message;
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
   const react = (emoji: string) =>
     handlers.onReact(
       message,
@@ -98,322 +123,429 @@ export function TeamRelayMessageRow({
       message.reactions?.find((r) => r.emoji === emoji && r.myEventId),
     );
   const own = message.author === overview.me;
-  const author = overview.people.find((person) => person.pubkey === message.author);
+  const author = personOf(message.author, overview.people);
+  const name = displayName(message.author, overview.people);
   const botThread = message.botThread;
   const canOpenBotThread =
     botThread !== undefined && overview.channels.some((c) => c.groupId === botThread);
   // The bot's host accepts only the asker's answer; everyone else sees the buttons disabled.
   const asker = message.approval?.askers.includes(overview.me) === true;
   const time = new Date(message.createdAt * 1000);
-  const lastReply = recentReplies?.at(-1);
+  const timeLabel = time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const mentioned = message.mentions?.includes(overview.me) && !item.removed;
   const hasMenu =
     !item.removed && (can.reply || can.react || can.pin || can.markUnread || (own && can.edit));
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [pressMenu, setPressMenu] = useState(false);
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const cancelPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  const startPress = (event: ReactPointerEvent) => {
+    if (!hasMenu || event.pointerType !== "touch") return;
+    cancelPress();
+    press.current = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: setTimeout(() => {
+        press.current = null;
+        setPressMenu(true);
+      }, LONG_PRESS_MS),
+    };
+  };
+  const toolbar = hasMenu ? (
+    <MessageToolbar
+      message={message}
+      own={own}
+      can={can}
+      busy={busy}
+      handlers={handlers}
+      onReact={react}
+    />
+  ) : null;
+  const meta = (
+    <>
+      {message.edited && !item.removed ? (
+        <span className="text-messaging-muted text-xs">{gt`(edited)`}</span>
+      ) : null}
+      {message.pinned && !item.removed ? (
+        <PinIcon
+          aria-label={gt`Pinned`}
+          className="size-3 shrink-0 self-center text-messaging-muted"
+        />
+      ) : null}
+    </>
+  );
 
   return (
     <div
+      ref={rowRef}
       data-message-id={message.id}
+      data-relay-row
       className={cn(
-        "group/message relative flex flex-col gap-0.5 py-1.5 pe-4 ps-16 hover:bg-muted/40",
-        compact && "py-0.5",
-        mentioned && "bg-warning-surface",
+        // The row the toolbar or menu acts on stays filled while its menu or picker is open.
+        "group/message relative flex gap-2 px-3 hover:bg-messaging-row-hover has-[:focus-visible]:bg-messaging-row-hover has-[[data-popup-open]]:bg-messaging-row-hover @md/pane:px-5",
+        compact ? "py-0.5" : "pt-2 pb-1",
+        mentioned &&
+          "bg-messaging-mention hover:bg-messaging-mention-me/60 has-[:focus-visible]:bg-messaging-mention-me/60 has-[[data-popup-open]]:bg-messaging-mention-me/60",
         highlighted && "bg-warning-surface ring-1 ring-warning/40 ring-inset",
+        pressMenu && (mentioned ? "bg-messaging-mention-me/60" : "bg-messaging-row-hover"),
       )}
+      onPointerDown={startPress}
+      onPointerMove={(event) => {
+        const start = press.current;
+        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10)
+          cancelPress();
+      }}
+      onPointerUp={cancelPress}
+      onPointerCancel={cancelPress}
+      onContextMenu={(event) => {
+        if (!hasMenu || !window.matchMedia(PRESS_MENU_MEDIA).matches) return;
+        event.preventDefault();
+        cancelPress();
+        setPressMenu(true);
+      }}
     >
-      {!compact && (
-        <div className="absolute start-7 top-2">
-          <PersonDmAvatar
-            seed={message.author}
-            name={displayName(message.author, overview.people)}
+      <div className="flex w-8 shrink-0 justify-center @md/pane:w-9">
+        {compact ? (
+          <time
+            dateTime={time.toISOString()}
+            className="pt-0.5 text-2xs text-messaging-muted leading-5.5 tabular-nums opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100"
+          >
+            {timeLabel.replace(/\s?[AP]M$/iu, "")}
+          </time>
+        ) : (
+          <TeamRelayAvatar
+            pubkey={message.author}
+            people={overview.people}
+            size={36}
+            className="mt-0.5 size-8 @md/pane:size-9"
           />
-        </div>
-      )}
-      <div className="flex items-baseline gap-2 text-xs">
-        <div className={cn("flex min-w-0 items-baseline gap-2", compact && "sr-only")}>
-          <span className="truncate font-medium">
-            {displayName(message.author, overview.people)}
-          </span>
-          {author?.bot ? (
-            <Badge variant="outline" size="sm">
-              <T context="noun, an AI bot">Bot</T>
-            </Badge>
-          ) : null}
-        </div>
-        <time
-          className={cn(
-            "shrink-0 text-muted-foreground",
-            compact &&
-              "absolute start-0 top-1 w-16 text-center text-3xs opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100",
-          )}
-          dateTime={time.toISOString()}
-        >
-          {time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
-        </time>
-        {message.edited && !item.removed ? (
-          <span className="text-muted-foreground">{gt`(edited)`}</span>
+        )}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {compact ? (
+          <>
+            <span className="sr-only">{name}</span>
+            {toolbar}
+          </>
+        ) : (
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className={cn("truncate font-bold text-foreground", RELAY_MESSAGE_TEXT)}>
+              {name}
+            </span>
+            {author?.bot ? (
+              <Badge variant="outline" size="sm" className="self-center">
+                <span className="font-semibold text-messaging-muted uppercase tracking-wide">
+                  <T context="noun, an AI bot">Bot</T>
+                </span>
+              </Badge>
+            ) : null}
+            <time className="shrink-0 text-messaging-muted text-xs" dateTime={time.toISOString()}>
+              {timeLabel}
+            </time>
+            {meta}
+            {toolbar}
+          </div>
+        )}
+        {item.removed ? (
+          <p className="text-messaging-muted text-sm italic">
+            {own
+              ? gt`You removed this message. Others can't see it.`
+              : gt`This message was removed.`}
+          </p>
+        ) : (
+          <ChatMarkdown
+            text={message.content}
+            cwd={undefined}
+            lineBreaks
+            parseRawHtml={false}
+            renderInsights={false}
+            extensions={
+              message.mentions?.length
+                ? {
+                    userMessage: true,
+                    githubEmoji: true,
+                    splitMentions: (text) =>
+                      splitMentions(text, message.mentions, overview.people, overview.me),
+                  }
+                : RELAY_MARKDOWN
+            }
+            className={MARKDOWN_CLASSES}
+          />
+        )}
+        {compact && (message.edited || message.pinned) && !item.removed ? (
+          <div className="flex items-center gap-2">{meta}</div>
         ) : null}
-        {message.pinned && !item.removed ? (
-          <PinIcon aria-label={gt`Pinned`} className="size-3 shrink-0 text-muted-foreground" />
-        ) : null}
-        {hasMenu ? (
-          <div className="pointer-events-none absolute end-2 -top-3 z-10 flex items-center rounded-md border bg-popover p-0.5 shadow-sm opacity-0 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:ms-auto [@media(hover:none)]:opacity-100">
-            {can.react && (
-              <>
-                {QUICK_REACTIONS.slice(0, 3).map((emoji) => (
-                  <Button
-                    key={emoji}
-                    size="icon-xs"
-                    variant="ghost"
-                    disabled={busy}
-                    aria-label={gt`React with ${{ emoji }}`}
-                    onClick={() => react(emoji)}
-                  >
-                    {emoji}
-                  </Button>
-                ))}
-                <TeamRelayReactionPicker onPick={react} />
-              </>
-            )}
-            {can.reply && (
-              <SharedTooltipTrigger
-                label={gt`Reply in thread`}
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt`Reply in thread`}
-                    onClick={(event) =>
-                      handlers.onReply(message.rootId ?? message.id, event.currentTarget)
-                    }
-                  >
-                    <MessageSquareReplyIcon />
-                  </Button>
-                }
-              />
-            )}
-            <SharedTooltipTrigger
-              label={gt`Copy link`}
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt`Copy link`}
-                  onClick={() => copyToClipboard(handlers.messageLink(message), undefined)}
-                >
-                  {isCopied ? <CheckIcon /> : <LinkIcon />}
-                </Button>
-              }
-            />
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt`Message actions`}
-                  />
-                }
+        {!item.removed && message.approval !== undefined ? (
+          <div className="mt-1 flex gap-1">
+            {(["accept", "decline"] as const).map((decision) => (
+              <Button
+                key={decision}
+                size="xs"
+                variant={decision === "accept" ? "default" : "outline"}
+                disabled={busy || !asker}
+                onClick={() => handlers.onAnswer(message.approval!, decision)}
               >
-                <EllipsisIcon />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {can.pin ? (
-                  <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
-                    {message.pinned ? <PinOffIcon /> : <PinIcon />}
-                    {message.pinned ? gt`Unpin` : gt`Pin to channel`}
-                  </MenuItem>
-                ) : null}
-                {can.markUnread ? (
-                  <MenuItem onClick={() => handlers.onMarkUnread(message.id)}>
-                    <EyeOffIcon />
-                    <T>Mark unread from here</T>
-                  </MenuItem>
-                ) : null}
-                {own && can.edit ? (
-                  <>
-                    <MenuSeparator />
-                    <MenuItem onClick={() => handlers.onEdit(message)}>
-                      <PencilIcon />
-                      <T context="verb, edit a message">Edit</T>
-                    </MenuItem>
-                    <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
-                      <Trash2Icon />
-                      <T context="verb, remove a message from view">Remove</T>
-                    </MenuItem>
-                  </>
-                ) : null}
-              </MenuPopup>
-            </Menu>
+                {decision === "accept" ? gt`Yes` : gt`No`}
+              </Button>
+            ))}
           </div>
         ) : null}
+        {!item.removed && canOpenBotThread ? (
+          <div>
+            <Button size="xs" variant="link" onClick={() => handlers.onOpenThread(botThread)}>
+              <T>Open the bot's thread</T>
+            </Button>
+          </div>
+        ) : null}
+        {!item.removed && message.attachments.length > 0 ? (
+          <TeamRelayAttachments
+            attachments={message.attachments}
+            onDownload={handlers.onDownload}
+          />
+        ) : null}
+        {!item.removed && (message.reactions?.length ?? 0) > 0 ? (
+          <TeamRelayReactions
+            reactions={message.reactions!}
+            people={overview.people}
+            canReact={can.react}
+            busy={busy}
+            onToggle={(reaction) =>
+              handlers.onReact(message, reaction.emoji, reaction.myEventId ? reaction : undefined)
+            }
+            onAdd={react}
+          />
+        ) : null}
+        {thread !== null && thread.count > 0 && can.reply ? (
+          <TeamRelayThreadSummary
+            replyCount={thread.count}
+            today={thread.today}
+            recentReplies={recentReplies}
+            people={overview.people}
+            onOpen={(invoker) => handlers.onReply(message.id, invoker)}
+          />
+        ) : null}
       </div>
-      {item.removed ? (
-        <p className="text-muted-foreground text-sm italic">
-          {own ? gt`You removed this message. Others can't see it.` : gt`This message was removed.`}
-        </p>
-      ) : (
-        <ChatMarkdown
-          text={message.content}
-          cwd={undefined}
-          lineBreaks
-          parseRawHtml={false}
-          renderInsights={false}
-          extensions={
-            message.mentions?.length
-              ? {
-                  userMessage: true,
-                  githubEmoji: true,
-                  splitMentions: (text) => splitMentions(text, message.mentions, overview.people),
-                }
-              : RELAY_MARKDOWN
-          }
-          className="min-w-0 break-words text-sm [&_mark]:rounded-sm [&_mark]:bg-primary/10 [&_mark]:px-0.5 [&_mark]:font-medium [&_mark]:text-primary"
-        />
-      )}
-      {!item.removed && message.approval !== undefined ? (
-        <div className="flex gap-1">
-          {(["accept", "decline"] as const).map((decision) => (
-            <Button
-              key={decision}
-              size="xs"
-              variant={decision === "accept" ? "default" : "outline"}
-              disabled={busy || !asker}
-              onClick={() => handlers.onAnswer(message.approval!, decision)}
-            >
-              {decision === "accept" ? gt`Yes` : gt`No`}
-            </Button>
-          ))}
-        </div>
-      ) : null}
-      {!item.removed && canOpenBotThread ? (
-        <div>
-          <Button size="xs" variant="link" onClick={() => handlers.onOpenThread(botThread)}>
-            <T>Open the bot's thread</T>
-          </Button>
-        </div>
-      ) : null}
-      {!item.removed && message.attachments.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {message.attachments.map((attachment) => (
-            <Button
-              key={attachment.sha256}
-              size="xs"
-              variant="outline"
-              onClick={() => handlers.onDownload(attachment)}
-            >
-              <PaperclipIcon />
-              <span className="max-w-56 truncate">{attachment.name}</span>
-            </Button>
-          ))}
-        </div>
-      ) : null}
-      {!item.removed && (message.reactions?.length ?? 0) > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {message.reactions!.map((reaction) => (
-            <SharedTooltipTrigger
-              key={reaction.emoji}
-              label={
-                reaction.authors?.map((key) => displayName(key, overview.people)).join(", ") ??
-                reaction.emoji
-              }
-              render={
-                <Button
-                  size="xs"
-                  variant={reaction.myEventId ? "secondary" : "outline"}
-                  aria-pressed={reaction.myEventId !== undefined}
-                  disabled={!can.react || busy}
-                  aria-label={gt`${{ emoji: reaction.emoji }} ${{ count: reaction.count }}`}
-                  onClick={() =>
-                    handlers.onReact(
-                      message,
-                      reaction.emoji,
-                      reaction.myEventId ? reaction : undefined,
-                    )
-                  }
-                >
-                  <span aria-hidden>{reaction.emoji}</span>
-                  <span aria-hidden>{reaction.count}</span>
-                </Button>
-              }
+      {pressMenu ? (
+        <Menu open onOpenChange={setPressMenu}>
+          <MenuPopup anchor={rowRef} side="bottom" align="start" sideOffset={-8}>
+            <MessageMenuItems
+              message={message}
+              own={own}
+              can={can}
+              busy={busy}
+              handlers={handlers}
+              onReact={react}
+              full
             />
-          ))}
-        </div>
-      ) : null}
-      {replyCount !== null && replyCount > 0 && can.reply ? (
-        <div>
-          <Button
-            size="xs"
-            variant="link"
-            onClick={(event) => handlers.onReply(message.id, event.currentTarget)}
-          >
-            {lastReply ? (
-              <span className="flex -space-x-1">
-                {[...new Set(recentReplies?.map((reply) => reply.author))].map((key) => (
-                  <PersonDmAvatar key={key} seed={key} name={displayName(key, overview.people)} />
-                ))}
-              </span>
-            ) : (
-              <MessageSquareReplyIcon />
-            )}
-            {replyCount === 1 ? gt`1 reply` : gt`${{ count: replyCount }} replies`}
-          </Button>
-          {lastReply && (
-            <time
-              className="ms-1 text-muted-foreground text-xs"
-              dateTime={new Date(lastReply.createdAt * 1000).toISOString()}
-            >
-              {new Date(lastReply.createdAt * 1000).toLocaleTimeString([], {
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-            </time>
-          )}
-        </div>
+          </MenuPopup>
+        </Menu>
       ) : null}
     </div>
   );
 }
 
-export function TeamRelayActivityRow({ entry }: { readonly entry: TeamRelayThreadActivityEntry }) {
+/**
+ * Floats over the row's top edge. Timeline containers clip paint, so the timeline lifts that
+ * clip from the row being hovered or focused (see `TIMELINE_ROW_OVERFLOW`).
+ */
+function MessageToolbar({
+  message,
+  own,
+  can,
+  busy,
+  handlers,
+  onReact,
+}: {
+  readonly message: TeamRelayChatMessage;
+  readonly own: boolean;
+  readonly can: TeamRelayMessageCapabilities;
+  readonly busy: boolean;
+  readonly handlers: TeamRelayMessageHandlers;
+  readonly onReact: (emoji: string) => void;
+}) {
   const gt = useGT();
-  const activity = entry.activity;
-  switch (activity._tag) {
-    case "message":
-      return (
-        <div className="flex flex-col gap-0.5 px-4 py-1.5">
-          <span className="text-muted-foreground text-xs">
-            {activity.role === "assistant"
-              ? gt`Agent`
-              : activity.role === "user"
-                ? gt`Owner`
-                : gt`System`}
-          </span>
-          <p className="whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2 py-1 text-sm">
-            {activity.text}
-            {activity.truncated ? (
-              <span className="text-muted-foreground"> {gt`(shortened)`}</span>
-            ) : null}
-          </p>
-        </div>
-      );
-    case "run":
-      return (
-        <p className="px-4 py-0.5 text-muted-foreground text-xs">{gt`Run ${{ status: activity.status }}`}</p>
-      );
-    case "request":
-      return (
-        <p className="px-4 py-0.5 text-muted-foreground text-xs">
-          {gt`Approval request ${{ status: activity.status }}`}
-        </p>
-      );
-    case "actionResult":
-      return activity.outcome === "done" ? null : (
-        <p className="px-4 py-0.5 text-muted-foreground text-xs" role="note">
-          {activity.outcome === "refused"
-            ? gt`The host refused an action: ${{ reason: activity.reason ?? "" }}`
-            : gt`The host doesn't support that action: ${{ reason: activity.reason ?? "" }}`}
-        </p>
-      );
-  }
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  return (
+    <div className="pointer-events-none absolute end-3 -top-5 z-10 flex items-center gap-0.5 rounded-lg border bg-messaging-elevated p-0.5 text-popover-foreground opacity-0 shadow-md group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 max-sm:hidden @md/pane:end-5 [@media(hover:none)]:hidden">
+      {can.react && (
+        <>
+          {QUICK_REACTIONS.slice(0, 3).map((emoji) => (
+            <Button
+              key={emoji}
+              size="icon"
+              variant="ghost"
+              disabled={busy}
+              aria-label={gt`React with ${{ emoji }}`}
+              onClick={() => onReact(emoji)}
+            >
+              <span aria-hidden className="text-base leading-none">
+                {emoji}
+              </span>
+            </Button>
+          ))}
+          <TeamRelayReactionPicker onPick={onReact} />
+          <ToolbarDivider />
+        </>
+      )}
+      {can.reply && (
+        <SharedTooltipTrigger
+          variant="inverted"
+          label={gt`Reply in thread`}
+          render={
+            <Button
+              size="icon"
+              variant="ghost-muted"
+              aria-label={gt`Reply in thread`}
+              onClick={(event) =>
+                handlers.onReply(message.rootId ?? message.id, event.currentTarget)
+              }
+            >
+              <MessageSquareReplyIcon />
+            </Button>
+          }
+        />
+      )}
+      <SharedTooltipTrigger
+        variant="inverted"
+        label={gt`Copy link`}
+        render={
+          <Button
+            size="icon"
+            variant="ghost-muted"
+            aria-label={gt`Copy link`}
+            onClick={() => copyToClipboard(handlers.messageLink(message), undefined)}
+          >
+            {isCopied ? <CheckIcon /> : <LinkIcon />}
+          </Button>
+        }
+      />
+      <ToolbarDivider />
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost-muted"
+              aria-label={gt`Message actions`}
+            />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MessageMenuItems
+            message={message}
+            own={own}
+            can={can}
+            busy={busy}
+            handlers={handlers}
+            onReact={onReact}
+            full={false}
+          />
+        </MenuPopup>
+      </Menu>
+    </div>
+  );
 }
+
+function ToolbarDivider() {
+  return <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-messaging-muted/40" />;
+}
+
+/**
+ * The message's menu. `full` is the long-press menu on touch and narrow screens, where the
+ * floating toolbar is hidden, so it also carries the toolbar's reactions, reply and link.
+ */
+function MessageMenuItems({
+  message,
+  own,
+  can,
+  busy,
+  handlers,
+  onReact,
+  full,
+}: {
+  readonly message: TeamRelayChatMessage;
+  readonly own: boolean;
+  readonly can: TeamRelayMessageCapabilities;
+  readonly busy: boolean;
+  readonly handlers: TeamRelayMessageHandlers;
+  readonly onReact: (emoji: string) => void;
+  readonly full: boolean;
+}) {
+  const gt = useGT();
+  const { copyToClipboard } = useCopyToClipboard();
+  return (
+    <>
+      {full && can.react ? (
+        <div role="group" aria-label={gt`Quick reactions`} className="flex gap-1">
+          {QUICK_REACTIONS.slice(0, 4).map((emoji) => (
+            <MenuItem
+              key={emoji}
+              disabled={busy}
+              aria-label={gt`React with ${{ emoji }}`}
+              className="flex-1 justify-center"
+              onClick={() => onReact(emoji)}
+            >
+              <span aria-hidden className="text-lg leading-none">
+                {emoji}
+              </span>
+            </MenuItem>
+          ))}
+        </div>
+      ) : null}
+      {full && can.reply ? (
+        <MenuItem onClick={() => handlers.onReply(message.rootId ?? message.id, null)}>
+          <MessageSquareReplyIcon />
+          {gt`Reply in thread`}
+        </MenuItem>
+      ) : null}
+      {full ? (
+        <MenuItem onClick={() => copyToClipboard(handlers.messageLink(message), undefined)}>
+          <LinkIcon />
+          <T>Copy link</T>
+        </MenuItem>
+      ) : null}
+      {full && (can.pin || can.markUnread || (own && can.edit)) ? <MenuSeparator /> : null}
+      {can.pin ? (
+        <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
+          {message.pinned ? <PinOffIcon /> : <PinIcon />}
+          {message.pinned ? gt`Unpin` : gt`Pin to channel`}
+        </MenuItem>
+      ) : null}
+      {can.markUnread ? (
+        <MenuItem onClick={() => handlers.onMarkUnread(message.id)}>
+          <EyeOffIcon />
+          <T>Mark unread from here</T>
+        </MenuItem>
+      ) : null}
+      {own && can.edit ? (
+        <>
+          <MenuSeparator />
+          <MenuItem onClick={() => handlers.onEdit(message)}>
+            <PencilIcon />
+            <T context="verb, edit a message">Edit</T>
+          </MenuItem>
+          <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
+            <Trash2Icon />
+            <T context="verb, remove a message from view">Remove</T>
+          </MenuItem>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The virtual list's item containers set `contain: paint`, which would cut off a row's toolbar
+ * where it overlaps the row above. Lift it, and raise the container, only while a row is in use.
+ */
+export const TIMELINE_ROW_OVERFLOW = cn(
+  "[&_[style*=contain]:has([data-relay-row]:hover)]:z-10 [&_[style*=contain]:has([data-relay-row]:hover)]:[contain:layout_style]!",
+  "[&_[style*=contain]:has([data-relay-row]:focus-within)]:z-10 [&_[style*=contain]:has([data-relay-row]:focus-within)]:[contain:layout_style]!",
+  "[&_[style*=contain]:has([data-popup-open])]:z-10 [&_[style*=contain]:has([data-popup-open])]:[contain:layout_style]!",
+);

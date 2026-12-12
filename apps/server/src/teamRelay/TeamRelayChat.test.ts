@@ -1154,6 +1154,36 @@ describe("TeamRelayChat", () => {
     );
   });
 
+  it.effect("gives each person's keys the picture from their own profile", () => {
+    return withRelay({ checkLevels: true, laptops: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        for (const [key, content] of [
+          [BOB_KEY, { name: "Bob", picture: "https://cdn.example.com/bob.png" }],
+          [BOB_LAPTOP_KEY, { name: "Bob", picture: "javascript:alert(1)" }],
+        ] as const) {
+          const connection = yield* bobConnection(fake, key);
+          yield* connection.publish(
+            signEvent(key, {
+              kind: KIND.profile,
+              created_at: NOW,
+              tags: [],
+              content: JSON.stringify(content),
+            }),
+          );
+        }
+        yield* chat.act({ _tag: "startDm", people: [BOB] });
+        const overview = yield* chat.overview;
+        expect(overview.people).toEqual(
+          expect.arrayContaining([
+            { pubkey: BOB, displayName: "Bob", picture: "https://cdn.example.com/bob.png" },
+            { pubkey: BOB_LAPTOP, displayName: "Bob", sameAs: BOB },
+          ]),
+        );
+      }),
+    );
+  });
+
   it.effect("starts a relay-readable DM, reuses it, and reads the other person's reply", () => {
     return withRelay({ checkLevels: true }, (fake) =>
       Effect.gen(function* () {

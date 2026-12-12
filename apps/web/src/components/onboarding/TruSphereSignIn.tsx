@@ -32,8 +32,11 @@ export function TruSphereSignIn({
   environmentId,
   onReturn,
   onSignedIn,
+  size = "sm",
 }: {
   readonly environmentId: EnvironmentId;
+  /** `default` where the sign-in is a page's one call to action. */
+  readonly size?: "sm" | "default";
   /** The browser closed and this window has focus again: the status may have changed. */
   readonly onReturn: () => void;
   readonly onSignedIn?: (claims: TruSphereProfileClaims | null) => void;
@@ -147,7 +150,7 @@ export function TruSphereSignIn({
     return (
       <div className="flex flex-col gap-2">
         <div>
-          <Button size="sm" disabled={!canStart || busy} onClick={signIn}>
+          <Button size={size} disabled={!canStart || busy} onClick={signIn}>
             <T>Sign in with TruSphere</T>
           </Button>
         </div>
