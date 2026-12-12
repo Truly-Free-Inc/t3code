@@ -569,6 +569,129 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
     }),
   );
 
+  it.effect("attaches TruSphere's own gateway to an enrolled bot, and its tools only", () =>
+    Effect.gen(function* () {
+      yield* seed(null);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE bot SET tool_policy_json = ${JSON.stringify({
+          mcpServers: ["local-dev"],
+          allow: [],
+          deny: ["mcp__trusphere-gateway__hiring_*"],
+        })}
+      `;
+      yield* sql`DELETE FROM bot_trusphere_gateway`;
+      yield* sql`
+        INSERT INTO bot_trusphere_gateway (bot_id, base_url, client_id, mcp_url, token_url,
+          owner_email, provisioned_at)
+        VALUES (${botId}, 'https://trusphere.example.test', 'tsg-client',
+          'https://trusphere.example.test/mcp/gateway/bots/bot%3Agw-1',
+          'https://trusphere.example.test/oauth/token', 'owner@example.test',
+          '2026-12-09T00:00:00.000Z')
+      `;
+      const { endpoint, run } = makeHarness();
+      const { policy, server } = yield* run(
+        Effect.gen(function* () {
+          const policy = yield* (yield* BotThreads.BotThreads).forThread(threadId);
+          const server = yield* (yield* BotGateway.BotGateway).prepareTurn({
+            threadId,
+            messageId: patMessage,
+          });
+          return { policy, server };
+        }),
+      );
+      assert.isTrue(policy?.gatewayManaged);
+      // A Team bot reaches org systems through its gateway alone, never a local MCP server.
+      assert.deepStrictEqual(policy?.toolPolicy, {
+        mcpServers: [],
+        allow: ["mcp__trusphere-gateway__*"],
+        deny: ["mcp__trusphere-gateway__hiring_*"],
+      });
+      assert.strictEqual(server?.name, "trusphere-gateway");
+      assert.deepInclude(server?.transport as object, {
+        url: "https://trusphere.example.test/mcp/gateway/bots/bot%3Agw-1",
+      });
+      assert.strictEqual(endpoint.sent[0]?.url, "https://trusphere.example.test/oauth/token");
+      assert.strictEqual(
+        endpoint.sent[0]?.form.get("subject_token_type"),
+        "urn:trusphere:params:oauth:token-type:asker-email",
+      );
+
+      // A Personal bot keeps its local servers.
+      yield* sql`UPDATE bot SET kind = 'personal'`;
+      const personal = yield* run(
+        Effect.flatMap(BotThreads.BotThreads, (threads) => threads.forThread(threadId)),
+      );
+      assert.lengthOf(personal?.toolPolicy.mcpServers ?? [], 1);
+
+      // A custom gateway holds the one gateway slot; the enrolled one steps aside.
+      yield* sql`UPDATE bot SET gateway_json = ${JSON.stringify(gatewayConfig())}`;
+      const custom = yield* run(
+        Effect.flatMap(BotThreads.BotThreads, (threads) => threads.forThread(threadId)),
+      );
+      assert.strictEqual(custom?.gateway?.name, "ops");
+      assert.isUndefined(custom?.gatewayManaged);
+      assert.notInclude(custom?.toolPolicy.allow ?? [], "mcp__trusphere-gateway__*");
+      yield* sql`DELETE FROM bot_trusphere_gateway`;
+    }),
+  );
+
+  it.effect(
+    "runs the turn without TruSphere's gateway when it refuses, and drops a bad client",
+    () =>
+      Effect.gen(function* () {
+        yield* seed(null);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM bot_trusphere_gateway`;
+        yield* sql`
+        INSERT INTO bot_trusphere_gateway (bot_id, base_url, client_id, mcp_url, token_url,
+          owner_email, provisioned_at)
+        VALUES (${botId}, 'https://trusphere.example.test', 'tsg-client',
+          'https://trusphere.example.test/mcp/gateway/bots/bot%3Agw-1',
+          'https://trusphere.example.test/oauth/token', NULL, '2026-12-09T00:00:00.000Z')
+      `;
+        const { endpoint, secrets, run } = makeHarness();
+        const servers = yield* run(
+          Effect.gen(function* () {
+            const gateway = yield* BotGateway.BotGateway;
+            endpoint.respond = () => Response.json({ error: "server_error" }, { status: 503 });
+            const down = yield* gateway.prepareTurn({ threadId, messageId: patMessage });
+            const unsigned = yield* gateway.prepareTurn({ threadId, messageId: ownerMessage });
+            endpoint.respond = () => Response.json({ error: "invalid_client" }, { status: 401 });
+            const rejected = yield* gateway.prepareTurn({ threadId, messageId: samMessage });
+            return [down, unsigned, rejected, yield* gateway.turnServer(threadId)];
+          }),
+        );
+        assert.deepStrictEqual(servers, [undefined, undefined, undefined, undefined]);
+        assert.lengthOf(endpoint.sent, 2);
+        // The rejected client's secret is gone, so the next sweep enrolls the bot again.
+        assert.strictEqual(secrets.size, 0);
+        assert.deepStrictEqual(
+          (yield* auditRows).map((row) => row.outcome.split(":").slice(0, 2).join(":")),
+          ["failed:refused", "failed:no-asker-email", "failed:refused"],
+        );
+        yield* sql`DELETE FROM bot_trusphere_gateway`;
+      }),
+  );
+
+  it.effect("ends a turn's token when the gateway says the bot was killed mid-turn", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const { run } = makeHarness();
+      yield* run(
+        Effect.gen(function* () {
+          const gateway = yield* BotGateway.BotGateway;
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
+          assert.isFalse(yield* gateway.tokenExpired(threadId, "ops"));
+          yield* gateway.revokeTurn(otherThreadId);
+          assert.isFalse(yield* gateway.tokenExpired(threadId, "ops"));
+          yield* gateway.revokeTurn(threadId);
+          assert.isTrue(yield* gateway.tokenExpired(threadId, "ops"));
+        }),
+      );
+    }),
+  );
+
   it.effect("a continuation turn acts for whoever asked the work it continues", () =>
     Effect.gen(function* () {
       yield* seed(gatewayConfig());

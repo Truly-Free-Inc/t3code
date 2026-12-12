@@ -110,7 +110,15 @@ function approvalSummary(
 }
 
 /** Codes a gateway, or T3's own hard-no fence, gives a tool it refuses a bot; the audit names it. */
-const GATEWAY_REFUSAL_CODES = [BOT_HARD_NO_CODE, "BOT_TOOL_NOT_ALLOWED"] as const;
+const GATEWAY_REFUSAL_CODES = [
+  BOT_HARD_NO_CODE,
+  "BOT_TOOL_NOT_ALLOWED",
+  "bot_killed",
+  "policy_revoked",
+] as const;
+
+/** The TruSphere gateway's word that this bot may make no more calls, not even in this turn. */
+const GATEWAY_REVOKED_CODES: ReadonlySet<string> = new Set(["bot_killed", "policy_revoked"]);
 
 const gatewayRefusal = (output: unknown) => {
   if (output === undefined || output === null) return undefined;
@@ -1307,18 +1315,27 @@ const make = Effect.gen(function* () {
         if (item.status !== "completed" && item.status !== "failed") return;
         const policy = yield* botThreads.forThread(event.threadId);
         if (policy === undefined) return;
+        const refusal =
+          item.status === "failed" && item.type === "dynamic_tool"
+            ? gatewayRefusal(item.output)
+            : undefined;
+        // Only the gateway's own tools speak for it; the code can't do more than end this turn's
+        // gateway calls, which TruSphere refuses by then anyway.
+        if (
+          refusal !== undefined &&
+          GATEWAY_REVOKED_CODES.has(refusal) &&
+          policy.gateway !== undefined &&
+          item.type === "dynamic_tool" &&
+          (item.toolName ?? "").startsWith(`mcp__${policy.gateway.name}__`)
+        ) {
+          yield* gateways.revokeTurn(event.threadId);
+        }
         yield* audit({
           botId: policy.botId,
           kind: "tool",
           subject:
             item.type === "dynamic_tool" ? `dynamic_tool:${item.toolName ?? "unknown"}` : item.type,
-          outcome:
-            item.status === "failed" && item.type === "dynamic_tool"
-              ? (() => {
-                  const code = gatewayRefusal(item.output);
-                  return code === undefined ? item.status : `refused:${code}`;
-                })()
-              : item.status,
+          outcome: refusal === undefined ? item.status : `refused:${refusal}`,
           ref: item.id,
         });
       }
