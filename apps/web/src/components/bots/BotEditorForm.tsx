@@ -12,14 +12,16 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  AbilityAccessLevel,
   RuntimeMode,
+  WorkspaceProfile,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { T, msg, useGT, useMessages } from "gt-react";
-import { BrainIcon, FolderIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { BrainIcon, ChevronRightIcon, FolderIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { botsEnvironment } from "../../state/bots";
@@ -28,9 +30,9 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "../../lib/utils";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -40,65 +42,35 @@ import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "../settings/settingsLayout";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
+import { WizardSteps } from "../ui/wizard";
+import {
+  BOT_ABILITY_LEVELS,
+  BOT_ABILITY_PRESETS,
+  applyBotAbilityLevels,
+  botLocalMcpAllowed,
+  botPresetLevels,
+  botProfileLevels,
+  canViewBotAdvanced,
+  type BotAbilityPreset,
+  BOT_ROUTINES_GLOBS,
+  DEFAULT_BOT_ALLOW_GLOBS,
+  botAbilityLevel,
+  checkBotGlobs,
+  setBotAbilityLevel,
+  type BotAbilityId,
+} from "./botAbilities.logic";
+import { summarizeBotCapabilities } from "./botGuardrails.logic";
+import { BotGatewayAbilities } from "./BotGatewayAbilities";
+import {
+  BotApprovalPolicySelect,
+  BotCapabilityList,
+  useBotApprovalPolicyCopy,
+} from "./BotCapabilitySummary";
 import { BOT_MASCOTS, BotAvatar, resolveBotAvatarId } from "./botPresentation";
 
 const CLAUDE_DRIVER = "claudeAgent";
 
-const BRAIN_FILES_GLOBS = ["Read", "Write", "Edit", "Glob", "Grep"] as const;
-const DEDICATED_BROWSER_GLOBS = ["mcp__t3-code__preview_*"] as const;
-const DELEGATE_SUBAGENTS_GLOBS = [
-  "mcp__t3-code__orchestrator_capabilities",
-  "mcp__t3-code__delegate_task",
-  "mcp__t3-code__task_status",
-  "mcp__t3-code__task_cancel",
-] as const;
-const MANAGE_ROUTINES_GLOBS = ["mcp__t3-code__bot_routines"] as const;
-const MANAGE_BOTS_GLOBS = [
-  "mcp__t3-code__t3_bot_list",
-  "mcp__t3-code__t3_bot_create",
-  "mcp__t3-code__t3_bot_message",
-] as const;
-
-const CAPABILITY_PRESETS = [
-  {
-    id: "brainFiles",
-    label: msg("Brain files"),
-    description: msg("Read and edit notes, memory, and workspace files"),
-    globs: BRAIN_FILES_GLOBS,
-  },
-  {
-    id: "dedicatedBrowser",
-    label: msg("Dedicated browser"),
-    description: msg("Use this bot's persistent browser profile"),
-    globs: DEDICATED_BROWSER_GLOBS,
-  },
-  {
-    id: "delegateSubagents",
-    label: msg("Delegate sub-agents"),
-    description: msg("Spawn and coordinate helper sub-agents"),
-    globs: DELEGATE_SUBAGENTS_GLOBS,
-  },
-  {
-    id: "manageBots",
-    label: msg("Manage & message bots"),
-    description: msg("Create new bots and coordinate with other bots"),
-    globs: MANAGE_BOTS_GLOBS,
-  },
-  {
-    id: "manageRoutines",
-    label: msg("Manage own routines"),
-    description: msg("Create, update, and pause its own routines"),
-    globs: MANAGE_ROUTINES_GLOBS,
-  },
-] as const;
-
-const DEFAULT_BOT_ALLOW_GLOBS: ReadonlyArray<string> = [
-  ...BRAIN_FILES_GLOBS,
-  ...DEDICATED_BROWSER_GLOBS,
-  ...DELEGATE_SUBAGENTS_GLOBS,
-  ...MANAGE_BOTS_GLOBS,
-  ...MANAGE_ROUTINES_GLOBS,
-];
+const BOT_ABILITIES: ReadonlyArray<BotAbilityId> = ["files", "browser", "botOps"];
 
 const splitLines = (value: string) =>
   value
@@ -106,24 +78,10 @@ const splitLines = (value: string) =>
     .map((line) => line.trim())
     .filter((line) => line !== "");
 
-const hasAllGlobs = (allowText: string, globs: ReadonlyArray<string>): boolean => {
-  const existing = new Set(splitLines(allowText));
-  return globs.every((glob) => existing.has(glob));
-};
-
-const applyCapabilityGlobs = (
-  allowText: string,
-  globs: ReadonlyArray<string>,
-  enabled: boolean,
-): string => {
+const withGlobs = (allowText: string, globs: ReadonlyArray<string>) => {
   const lines = splitLines(allowText);
-  if (enabled) {
-    const existing = new Set(lines);
-    const additions = globs.filter((glob) => !existing.has(glob));
-    return [...lines, ...additions].join("\n");
-  }
-  const toRemove = new Set(globs);
-  return lines.filter((line) => !toRemove.has(line)).join("\n");
+  const existing = new Set(lines);
+  return [...lines, ...globs.filter((glob) => !existing.has(glob))].join("\n");
 };
 
 const splitList = (value: string) =>
@@ -244,6 +202,12 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   hadGateway: false,
 };
 
+/** A new bot's draft, with local abilities set for the person's focus. */
+export const newBotDraft = (profile: WorkspaceProfile | null): BotDraft => ({
+  ...EMPTY_BOT_DRAFT,
+  allow: applyBotAbilityLevels([], botProfileLevels(profile), "brain").join("\n"),
+});
+
 export const botToDraft = (bot: Bot): BotDraft => ({
   id: bot.id,
   name: bot.name,
@@ -336,6 +300,8 @@ export function BotEditorForm({
   onSaved,
   saveLabel,
   showCancel = true,
+  wizard = false,
+  hostingControl,
   className,
 }: {
   readonly environmentId: EnvironmentId;
@@ -344,11 +310,16 @@ export function BotEditorForm({
   readonly onSaved?: (bot: Bot) => void;
   readonly saveLabel?: string;
   readonly showCancel?: boolean;
+  /** Creation: the four steps one at a time instead of one long page. */
+  readonly wizard?: boolean;
+  /** Where the bot runs; the form follows `environmentId` when it changes. */
+  readonly hostingControl?: ReactNode;
   readonly className?: string;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [draft, setDraft] = useState(initial);
+  const [step, setStep] = useState(0);
   const [hoveredMascot, setHoveredMascot] = useState<BotAvatarId | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
@@ -370,7 +341,9 @@ export function BotEditorForm({
       (project.archivedAt == null || project.id === initial.projectId),
   );
   const selectedProjectId =
-    draft.workspaceMode === "project" ? draft.projectId || projects[0]?.id || "" : "";
+    draft.workspaceMode === "project"
+      ? (projects.find((project) => project.id === draft.projectId)?.id ?? projects[0]?.id ?? "")
+      : "";
   const selectedProject =
     selectedProjectId !== ""
       ? projects.find((project) => project.id === selectedProjectId)
@@ -413,14 +386,75 @@ export function BotEditorForm({
     setSavedNote(false);
     setDraft((current) => ({ ...current, ...patch }));
   };
-  const canSave =
-    canOperate &&
-    !saving &&
-    draft.name.trim() !== "" &&
+  const allowLines = splitLines(draft.allow);
+  const denyLines = splitLines(draft.deny);
+  const attachedServers = [
+    ...activeMcpServers,
+    ...(draft.gateway !== null && draft.gateway.name.trim() !== ""
+      ? [draft.gateway.name.trim()]
+      : []),
+  ];
+  const allowIssues = checkBotGlobs(draft.allow, attachedServers);
+  const denyIssues = checkBotGlobs(draft.deny, attachedServers).filter(
+    (issue) => issue.kind === "invalid",
+  );
+  const globsValid = [...allowIssues, ...denyIssues].every((issue) => issue.kind !== "invalid");
+  const abilityCopy = (ability: BotAbilityId) => {
+    switch (ability) {
+      case "files":
+        return draft.workspaceMode === "project"
+          ? {
+              title: gt`Code in this project`,
+              description: gt`Read the attached project, or also edit it and run commands.`,
+            }
+          : {
+              title: gt`Notes and brain files`,
+              description: gt`Read its own memory, notes and journal, or also edit them.`,
+            };
+      case "browser":
+        return {
+          title: gt`Browse the web`,
+          description: gt`Open and use pages in this bot's own browser profile.`,
+        };
+      case "botOps":
+        return {
+          title: gt`Routines and helper bots`,
+          description: gt`Manage its own schedules, hand off sub-tasks and message other bots.`,
+        };
+    }
+  };
+  const localMcpAllowed = botLocalMcpAllowed(draft.kind, false);
+  const localMcpBlocked = !localMcpAllowed && activeMcpServers.length > 0;
+  const stepsValid = [
+    draft.name.trim() !== "",
+    true,
     selection !== null &&
-    (draft.workspaceMode === "brain" || selectedProjectId !== "") &&
-    draft.instructions.length <= 20_000 &&
-    (draft.gateway === null || gatewayComplete(draft.gateway));
+      (draft.workspaceMode === "brain" || selectedProjectId !== "") &&
+      draft.instructions.length <= 20_000,
+    globsValid && !localMcpBlocked && (draft.gateway === null || gatewayComplete(draft.gateway)),
+  ];
+  const lastStep = stepsValid.length - 1;
+  const wizardSteps = [gt`Identity`, gt`Audience`, gt`Purpose`, gt`Abilities`];
+  const canSave = canOperate && !saving && stepsValid.every(Boolean);
+  const capabilitySummary = summarizeBotCapabilities({
+    runtimeMode: draft.runtimeMode,
+    allow: allowLines,
+    deny: denyLines,
+    mcpServers: activeMcpServers,
+    gatewayName: draft.gateway === null ? null : draft.gateway.name.trim() || null,
+  });
+  const approvalCopy = useBotApprovalPolicyCopy(draft.runtimeMode);
+  const workspaceProfile = useClientSettings((clientSettings) => clientSettings.workspaceProfile);
+  const showAdvanced = canViewBotAdvanced(workspaceProfile);
+  const [gatewayPending, setGatewayPending] = useState<
+    Readonly<Record<string, AbilityAccessLevel>>
+  >({});
+  const applyPreset = (preset: BotAbilityPreset) =>
+    set({
+      allow: applyBotAbilityLevels(allowLines, botPresetLevels(preset), draft.workspaceMode).join(
+        "\n",
+      ),
+    });
   const setGateway = (patch: Partial<BotGatewayDraft>) => {
     setSavedNote(false);
     setDraft((current) => ({
@@ -479,8 +513,8 @@ export function BotEditorForm({
     setFailure(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
   };
 
-  return (
-    <div className={cn("@container/bot-editor space-y-8", className)}>
+  const identityStep = (
+    <>
       <SettingsSection title={gt`Identity`}>
         <FieldRow>
           <div className="min-w-0 space-y-2">
@@ -539,7 +573,7 @@ export function BotEditorForm({
           </div>
         </FieldRow>
         <FieldRow>
-          <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-[minmax(0,1fr)_11rem]">
+          <div>
             <Field label={gt`Name`} htmlFor="bot-name">
               <Input
                 id="bot-name"
@@ -548,29 +582,89 @@ export function BotEditorForm({
                 onChange={(event) => set({ name: event.currentTarget.value })}
               />
             </Field>
-            <Field label={gt`Kind`} htmlFor="bot-kind">
-              <Select
-                disabled={!canOperate}
-                value={draft.kind}
-                onValueChange={(kind) => kind && set({ kind })}
-              >
-                <SelectTrigger id="bot-kind">
-                  <SelectValue>
-                    {(kind: BotKind) => (kind === "team" ? gt`Team` : gt`Personal`)}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="personal">
-                    <T>Personal</T>
-                  </SelectItem>
-                  <SelectItem value="team">
-                    <T>Team</T>
-                  </SelectItem>
-                </SelectPopup>
-              </Select>
-            </Field>
           </div>
         </FieldRow>
+      </SettingsSection>
+    </>
+  );
+
+  const audienceStep = (
+    <SettingsSection
+      title={gt`Audience and hosting`}
+      description={gt`Who the bot works for and where it runs. Its model and workspace are checked against this host.`}
+    >
+      <FieldRow>
+        <Field label={gt`Kind`} htmlFor="bot-kind">
+          <Select
+            disabled={!canOperate}
+            value={draft.kind}
+            onValueChange={(kind) => kind && set({ kind })}
+          >
+            <SelectTrigger id="bot-kind">
+              <SelectValue>
+                {(kind: BotKind) => (kind === "team" ? gt`Team` : gt`Personal`)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="personal">
+                <T>Personal</T>
+              </SelectItem>
+              <SelectItem value="team">
+                <T>Team</T>
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+        </Field>
+      </FieldRow>
+      {hostingControl}
+      <ControlRow
+        title={<T>Mentions</T>}
+        description={<T>Wake when mentioned in a channel</T>}
+        control={
+          <Switch
+            checked={draft.wakeMentions}
+            disabled={!canOperate}
+            onCheckedChange={(checked) => set({ wakeMentions: Boolean(checked) })}
+            aria-label={gt`Wake on mentions`}
+          />
+        }
+      />
+      <ControlRow
+        title={<T>Direct messages</T>}
+        description={<T>Wake when someone messages this bot directly</T>}
+        control={
+          <Switch
+            checked={draft.wakeDirectMessages}
+            disabled={!canOperate}
+            onCheckedChange={(checked) => set({ wakeDirectMessages: Boolean(checked) })}
+            aria-label={gt`Wake on direct messages`}
+          />
+        }
+      />
+      <ControlRow
+        title={<T>Routines</T>}
+        description={<T>Allow scheduled and event-triggered routines</T>}
+        control={
+          <Switch
+            checked={draft.wakeRoutines}
+            disabled={!canOperate}
+            onCheckedChange={(checked) => {
+              const enabled = Boolean(checked);
+              set({
+                wakeRoutines: enabled,
+                ...(enabled ? { allow: withGlobs(draft.allow, BOT_ROUTINES_GLOBS) } : {}),
+              });
+            }}
+            aria-label={gt`Wake on routines`}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+
+  const purposeStep = (
+    <>
+      <SettingsSection title={gt`Purpose and model`}>
         <FieldRow>
           <Field
             label={gt`Instructions`}
@@ -607,36 +701,7 @@ export function BotEditorForm({
             />
           }
         />
-        <ControlRow
-          title={<T>Permissions</T>}
-          description={messages(runtimeModeConfig[draft.runtimeMode].description)}
-          control={
-            <Select
-              disabled={!canOperate}
-              value={draft.runtimeMode}
-              onValueChange={(mode) => mode && set({ runtimeMode: mode })}
-            >
-              <SelectTrigger
-                id="bot-runtime-mode"
-                aria-label={gt`Permissions`}
-                className="min-w-44"
-              >
-                <SelectValue>
-                  {(mode: RuntimeMode) => messages(runtimeModeConfig[mode].label)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {runtimeModeOptions.map((mode) => (
-                  <SelectItem key={mode} value={mode}>
-                    {messages(runtimeModeConfig[mode].label)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
       </SettingsSection>
-
       <SettingsSection title={gt`Workspace`}>
         <ControlRow
           title={<T>Working folder</T>}
@@ -711,268 +776,384 @@ export function BotEditorForm({
           />
         )}
       </SettingsSection>
+    </>
+  );
 
+  const approvalStep = (
+    <>
       <SettingsSection
-        title={gt`Triggers and capabilities`}
-        description={gt`Capabilities add or remove their allowed tool patterns under Tools and gateway.`}
+        title={gt`What this bot can do`}
+        description={gt`New bots work on their own by default. This list follows every change below.`}
       >
         <ControlRow
-          title={<T>Mentions</T>}
-          description={<T>Wake when mentioned in a channel</T>}
+          title={<T>Approval</T>}
+          description={approvalCopy.description}
           control={
-            <Switch
-              checked={draft.wakeMentions}
+            <BotApprovalPolicySelect
+              runtimeMode={draft.runtimeMode}
               disabled={!canOperate}
-              onCheckedChange={(checked) => set({ wakeMentions: Boolean(checked) })}
-              aria-label={gt`Wake on mentions`}
+              onChange={(runtimeMode) => set({ runtimeMode })}
             />
           }
         />
+        <FieldRow>
+          <BotCapabilityList
+            summary={capabilitySummary}
+            mcpServers={activeMcpServers}
+            gatewayName={draft.gateway === null ? null : draft.gateway.name.trim() || null}
+          />
+        </FieldRow>
+      </SettingsSection>
+      <SettingsSection title={gt`Abilities`} description={gt`What the bot may use, and for whom.`}>
         <ControlRow
-          title={<T>Direct messages</T>}
-          description={<T>Wake when someone messages this bot directly</T>}
+          title={<T>Start from</T>}
+          description={<T>Sets the abilities below; you can still change each one.</T>}
           control={
-            <Switch
-              checked={draft.wakeDirectMessages}
+            <ToggleGroup
+              aria-label={gt`Ability preset`}
               disabled={!canOperate}
-              onCheckedChange={(checked) => set({ wakeDirectMessages: Boolean(checked) })}
-              aria-label={gt`Wake on direct messages`}
-            />
-          }
-        />
-        <ControlRow
-          title={<T>Routines</T>}
-          description={<T>Allow scheduled and event-triggered routines</T>}
-          control={
-            <Switch
-              checked={draft.wakeRoutines}
-              disabled={!canOperate}
-              onCheckedChange={(checked) => {
-                const enabled = Boolean(checked);
-                set({
-                  wakeRoutines: enabled,
-                  ...(enabled
-                    ? { allow: applyCapabilityGlobs(draft.allow, MANAGE_ROUTINES_GLOBS, true) }
-                    : {}),
-                });
+              value={[]}
+              onValueChange={(next) => {
+                const preset = BOT_ABILITY_PRESETS.find((candidate) => candidate === next[0]);
+                if (preset !== undefined) applyPreset(preset);
               }}
-              aria-label={gt`Wake on routines`}
-            />
+            >
+              {BOT_ABILITY_PRESETS.map((preset) => (
+                <ToggleGroupItem key={preset} value={preset}>
+                  {preset === "assistant" ? (
+                    <T>Assistant</T>
+                  ) : preset === "coding" ? (
+                    <T>Coding</T>
+                  ) : preset === "triage" ? (
+                    <T>Triage</T>
+                  ) : preset === "research" ? (
+                    <T>Research</T>
+                  ) : (
+                    <T>Chat only</T>
+                  )}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
           }
         />
-        {CAPABILITY_PRESETS.map((preset) => {
-          const label = messages(preset.label);
+        {BOT_ABILITIES.map((ability) => {
+          const copy = abilityCopy(ability);
           return (
             <ControlRow
-              key={preset.id}
-              title={label}
-              description={messages(preset.description)}
+              key={ability}
+              title={copy.title}
+              description={copy.description}
               control={
-                <Switch
-                  checked={hasAllGlobs(draft.allow, preset.globs)}
+                <ToggleGroup
+                  aria-label={gt`${{ ability: copy.title }} access level`}
                   disabled={!canOperate}
-                  onCheckedChange={(next) =>
-                    set({ allow: applyCapabilityGlobs(draft.allow, preset.globs, Boolean(next)) })
-                  }
-                  aria-label={label}
-                />
+                  value={[botAbilityLevel(ability, allowLines, denyLines)]}
+                  onValueChange={(next) => {
+                    const level = next[0];
+                    if (level === "off" || level === "read" || level === "act") {
+                      set({
+                        allow: setBotAbilityLevel(
+                          allowLines,
+                          ability,
+                          level,
+                          draft.workspaceMode,
+                        ).join("\n"),
+                      });
+                    }
+                  }}
+                >
+                  {BOT_ABILITY_LEVELS[ability].map((level) => (
+                    <ToggleGroupItem key={level} value={level}>
+                      {level === "off" ? (
+                        <T>Off</T>
+                      ) : level === "read" ? (
+                        <T>Read</T>
+                      ) : BOT_ABILITY_LEVELS[ability].length === 2 ? (
+                        <T>On</T>
+                      ) : (
+                        <T>Read & act</T>
+                      )}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
               }
             />
           );
         })}
-      </SettingsSection>
-
-      <SettingsSection title={gt`Tools and gateway`}>
-        <FieldRow>
-          <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-2">
-            <Field
-              label={gt`Allowed tools`}
-              htmlFor="bot-allow"
-              hint={gt`One per line, * matches any`}
-            >
-              <Textarea
-                id="bot-allow"
-                aria-label={gt`Allowed tools`}
-                disabled={!canOperate}
-                rows={5}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- tool names, not prose
-                placeholder={"Read\nmcp__server__*"}
-                value={draft.allow}
-                onChange={(event) => set({ allow: event.target.value })}
-              />
-            </Field>
-            <Field
-              label={gt`Denied tools`}
-              htmlFor="bot-deny"
-              hint={gt`One per line, * matches any`}
-            >
-              <Textarea
-                id="bot-deny"
-                aria-label={gt`Denied tools`}
-                disabled={!canOperate}
-                rows={5}
-                placeholder="Bash"
-                value={draft.deny}
-                onChange={(event) => set({ deny: event.target.value })}
-              />
-            </Field>
-          </div>
-        </FieldRow>
-        <FieldRow>
-          <Field
-            label={gt`MCP servers`}
-            htmlFor="bot-mcp"
-            hint={gt`Servers not listed here are not attached`}
-          >
-            {configuredMcpNames.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {configuredMcpNames.map((serverName) => {
-                  const attached = activeMcpServers.includes(serverName);
-                  return (
-                    <button
-                      key={serverName}
-                      type="button"
-                      aria-pressed={attached}
-                      disabled={!canOperate}
-                      onClick={() => toggleMcpServer(serverName)}
-                      className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Badge variant={attached ? "default" : "outline"}>{serverName}</Badge>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-            <Input
-              id="bot-mcp"
-              aria-label={gt`MCP servers`}
-              disabled={!canOperate}
-              value={draft.mcpServers}
-              onChange={(event) => set({ mcpServers: event.currentTarget.value })}
-            />
-          </Field>
-        </FieldRow>
-        <ControlRow
-          title={<T>Gateway</T>}
-          description={
-            <T>
-              An MCP server the bot reaches as itself, acting for whoever asked. Each turn trades
-              the bot's client credentials for a short-lived token in that person's name. Its tools
-              still need an allowed-tools entry.
-            </T>
-          }
-          control={
-            <Switch
-              checked={draft.gateway !== null}
-              disabled={!canOperate}
-              onCheckedChange={(checked) =>
-                set({ gateway: checked ? (initial.gateway ?? EMPTY_GATEWAY) : null })
-              }
-              aria-label={gt`Use a gateway`}
-            />
+        <BotGatewayAbilities
+          state={null}
+          pending={gatewayPending}
+          disabled={!canOperate}
+          onChange={(abilityId, access) =>
+            setGatewayPending((current) => ({ ...current, [abilityId]: access }))
           }
         />
-        {draft.gateway !== null ? (
-          <FieldRow>
-            <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-2">
-              <Field
-                label={gt`Server name`}
-                htmlFor="bot-gateway-name"
-                hint={gt`Tools are mcp__<name>__*`}
-              >
-                <Input
-                  id="bot-gateway-name"
-                  disabled={!canOperate}
-                  value={draft.gateway.name}
-                  onChange={(event) => setGateway({ name: event.currentTarget.value })}
-                />
-              </Field>
-              <Field label={gt`MCP URL`} htmlFor="bot-gateway-mcp-url">
-                <Input
-                  id="bot-gateway-mcp-url"
-                  type="url"
-                  disabled={!canOperate}
-                  value={draft.gateway.mcpUrl}
-                  onChange={(event) => setGateway({ mcpUrl: event.currentTarget.value })}
-                />
-              </Field>
-              <Field label={gt`Token URL`} htmlFor="bot-gateway-token-url">
-                <Input
-                  id="bot-gateway-token-url"
-                  type="url"
-                  disabled={!canOperate}
-                  value={draft.gateway.tokenUrl}
-                  onChange={(event) => setGateway({ tokenUrl: event.currentTarget.value })}
-                />
-              </Field>
-              <Field label={gt`Subject token type`} htmlFor="bot-gateway-subject-type">
-                <Input
-                  id="bot-gateway-subject-type"
-                  disabled={!canOperate}
-                  value={draft.gateway.subjectTokenType}
-                  onChange={(event) => setGateway({ subjectTokenType: event.currentTarget.value })}
-                />
-              </Field>
-            </div>
-          </FieldRow>
-        ) : null}
-        {draft.gateway !== null ? (
-          <FieldRow>
-            <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-2">
-              <Field label={gt`Client ID`} htmlFor="bot-gateway-client-id">
-                <Input
-                  id="bot-gateway-client-id"
-                  disabled={!canOperate}
-                  value={draft.gateway.clientId}
-                  onChange={(event) => setGateway({ clientId: event.currentTarget.value })}
-                />
-              </Field>
-              <Field
-                label={gt`Client secret`}
-                htmlFor="bot-gateway-client-secret"
-                hint={draft.gateway.clientSecretSet ? gt`Set` : gt`Not set`}
-              >
-                <Input
-                  id="bot-gateway-client-secret"
-                  type="password"
-                  autoComplete="off"
-                  disabled={!canOperate}
-                  placeholder={draft.gateway.clientSecretSet ? gt`Leave empty to keep it` : ""}
-                  value={draft.gateway.clientSecret}
-                  onChange={(event) => setGateway({ clientSecret: event.currentTarget.value })}
-                />
-              </Field>
-              <Field
-                label={gt`Your email at the gateway`}
-                htmlFor="bot-gateway-owner-email"
-                hint={gt`For messages you send from T3 Code`}
-              >
-                <Input
-                  id="bot-gateway-owner-email"
-                  type="email"
-                  disabled={!canOperate}
-                  value={draft.gateway.ownerEmail}
-                  onChange={(event) => setGateway({ ownerEmail: event.currentTarget.value })}
-                />
-              </Field>
-              <Field
-                label={gt`Extra parameters`}
-                htmlFor="bot-gateway-params"
-                hint={gt`name=value, one per line`}
-              >
-                <Textarea
-                  id="bot-gateway-params"
-                  size="sm"
-                  disabled={!canOperate}
-                  value={draft.gateway.extraParams}
-                  onChange={(event) => setGateway({ extraParams: event.target.value })}
-                />
-              </Field>
-            </div>
-          </FieldRow>
-        ) : null}
       </SettingsSection>
 
+      {showAdvanced ? (
+        <Collapsible>
+          <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 text-left text-sm font-medium text-muted-foreground hover:text-foreground sm:px-4">
+            <ChevronRightIcon
+              aria-hidden
+              className="size-3.5 shrink-0 transition-transform duration-200 group-data-panel-open:rotate-90"
+            />
+            <T>Advanced (admins and developers)</T>
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <div className="pt-4">
+              <SettingsSection title={gt`Tools and gateway`}>
+                <FieldRow>
+                  <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-2">
+                    <Field
+                      label={gt`Allowed tools`}
+                      htmlFor="bot-allow"
+                      hint={gt`One per line, * matches any`}
+                    >
+                      <Textarea
+                        id="bot-allow"
+                        aria-label={gt`Allowed tools`}
+                        disabled={!canOperate}
+                        rows={5}
+                        // oxlint-disable-next-line t3code/no-untranslated-copy -- tool names, not prose
+                        placeholder={"Read\nmcp__server__*"}
+                        value={draft.allow}
+                        onChange={(event) => set({ allow: event.target.value })}
+                      />
+                    </Field>
+                    <Field
+                      label={gt`Denied tools`}
+                      htmlFor="bot-deny"
+                      hint={gt`One per line, * matches any`}
+                    >
+                      <Textarea
+                        id="bot-deny"
+                        aria-label={gt`Denied tools`}
+                        disabled={!canOperate}
+                        rows={5}
+                        placeholder="Bash"
+                        value={draft.deny}
+                        onChange={(event) => set({ deny: event.target.value })}
+                      />
+                    </Field>
+                  </div>
+                  {allowIssues.length + denyIssues.length > 0 ? (
+                    <ul className="space-y-1 text-xs">
+                      {[...allowIssues, ...denyIssues].map((issue) => (
+                        <li
+                          key={`${issue.kind}:${issue.line}:${issue.glob}`}
+                          role={issue.kind === "invalid" ? "alert" : undefined}
+                          className={
+                            issue.kind === "invalid" ? "text-destructive" : "text-muted-foreground"
+                          }
+                        >
+                          {issue.kind === "invalid"
+                            ? gt`Line ${{ line: issue.line }}: "${{ glob: issue.glob }}" isn't a valid pattern. Use letters, digits, _, -, : and *.`
+                            : gt`Line ${{ line: issue.line }}: "${{ glob: issue.glob }}" needs the ${{ server: issue.server }} MCP server, which isn't attached.`}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </FieldRow>
+                <FieldRow>
+                  <Field
+                    label={gt`MCP servers`}
+                    htmlFor="bot-mcp"
+                    hint={
+                      localMcpAllowed
+                        ? gt`Servers not listed here are not attached`
+                        : gt`Team bots can't use local MCP servers unless an org admin allows it.`
+                    }
+                  >
+                    {configuredMcpNames.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {configuredMcpNames.map((serverName) => {
+                          const attached = activeMcpServers.includes(serverName);
+                          return (
+                            <button
+                              key={serverName}
+                              type="button"
+                              aria-pressed={attached}
+                              disabled={!canOperate || (!localMcpAllowed && !attached)}
+                              onClick={() => toggleMcpServer(serverName)}
+                              className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <Badge variant={attached ? "default" : "outline"}>{serverName}</Badge>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <Input
+                      id="bot-mcp"
+                      aria-label={gt`MCP servers`}
+                      disabled={!canOperate}
+                      value={draft.mcpServers}
+                      onChange={(event) => set({ mcpServers: event.currentTarget.value })}
+                    />
+                    {localMcpBlocked ? (
+                      <p role="alert" className="text-xs text-destructive">
+                        <T>Remove these servers to save, or make the bot Personal.</T>
+                      </p>
+                    ) : null}
+                  </Field>
+                </FieldRow>
+                <ControlRow
+                  title={<T>Gateway</T>}
+                  description={
+                    <T>
+                      An MCP server the bot reaches as itself, acting for whoever asked. Each turn
+                      trades the bot's client credentials for a short-lived token in that person's
+                      name. Its tools still need an allowed-tools entry.
+                    </T>
+                  }
+                  control={
+                    <Switch
+                      checked={draft.gateway !== null}
+                      disabled={!canOperate}
+                      onCheckedChange={(checked) =>
+                        set({ gateway: checked ? (initial.gateway ?? EMPTY_GATEWAY) : null })
+                      }
+                      aria-label={gt`Use a gateway`}
+                    />
+                  }
+                />
+                {draft.gateway !== null ? (
+                  <FieldRow>
+                    <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-2">
+                      <Field
+                        label={gt`Server name`}
+                        htmlFor="bot-gateway-name"
+                        hint={gt`Tools are mcp__<name>__*`}
+                      >
+                        <Input
+                          id="bot-gateway-name"
+                          disabled={!canOperate}
+                          value={draft.gateway.name}
+                          onChange={(event) => setGateway({ name: event.currentTarget.value })}
+                        />
+                      </Field>
+                      <Field label={gt`MCP URL`} htmlFor="bot-gateway-mcp-url">
+                        <Input
+                          id="bot-gateway-mcp-url"
+                          type="url"
+                          disabled={!canOperate}
+                          value={draft.gateway.mcpUrl}
+                          onChange={(event) => setGateway({ mcpUrl: event.currentTarget.value })}
+                        />
+                      </Field>
+                      <Field label={gt`Token URL`} htmlFor="bot-gateway-token-url">
+                        <Input
+                          id="bot-gateway-token-url"
+                          type="url"
+                          disabled={!canOperate}
+                          value={draft.gateway.tokenUrl}
+                          onChange={(event) => setGateway({ tokenUrl: event.currentTarget.value })}
+                        />
+                      </Field>
+                      <Field label={gt`Subject token type`} htmlFor="bot-gateway-subject-type">
+                        <Input
+                          id="bot-gateway-subject-type"
+                          disabled={!canOperate}
+                          value={draft.gateway.subjectTokenType}
+                          onChange={(event) =>
+                            setGateway({ subjectTokenType: event.currentTarget.value })
+                          }
+                        />
+                      </Field>
+                    </div>
+                  </FieldRow>
+                ) : null}
+                {draft.gateway !== null ? (
+                  <FieldRow>
+                    <div className="grid grid-cols-1 gap-4 @min-[32rem]/bot-editor:grid-cols-2">
+                      <Field label={gt`Client ID`} htmlFor="bot-gateway-client-id">
+                        <Input
+                          id="bot-gateway-client-id"
+                          disabled={!canOperate}
+                          value={draft.gateway.clientId}
+                          onChange={(event) => setGateway({ clientId: event.currentTarget.value })}
+                        />
+                      </Field>
+                      <Field
+                        label={gt`Client secret`}
+                        htmlFor="bot-gateway-client-secret"
+                        hint={draft.gateway.clientSecretSet ? gt`Set` : gt`Not set`}
+                      >
+                        <Input
+                          id="bot-gateway-client-secret"
+                          type="password"
+                          autoComplete="off"
+                          disabled={!canOperate}
+                          placeholder={
+                            draft.gateway.clientSecretSet ? gt`Leave empty to keep it` : ""
+                          }
+                          value={draft.gateway.clientSecret}
+                          onChange={(event) =>
+                            setGateway({ clientSecret: event.currentTarget.value })
+                          }
+                        />
+                      </Field>
+                      <Field
+                        label={gt`Your email at the gateway`}
+                        htmlFor="bot-gateway-owner-email"
+                        hint={gt`For messages you send from T3 Code`}
+                      >
+                        <Input
+                          id="bot-gateway-owner-email"
+                          type="email"
+                          disabled={!canOperate}
+                          value={draft.gateway.ownerEmail}
+                          onChange={(event) =>
+                            setGateway({ ownerEmail: event.currentTarget.value })
+                          }
+                        />
+                      </Field>
+                      <Field
+                        label={gt`Extra parameters`}
+                        htmlFor="bot-gateway-params"
+                        hint={gt`name=value, one per line`}
+                      >
+                        <Textarea
+                          id="bot-gateway-params"
+                          size="sm"
+                          disabled={!canOperate}
+                          value={draft.gateway.extraParams}
+                          onChange={(event) => setGateway({ extraParams: event.target.value })}
+                        />
+                      </Field>
+                    </div>
+                  </FieldRow>
+                ) : null}
+              </SettingsSection>
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
+      ) : null}
+    </>
+  );
+
+  return (
+    <div className={cn("@container/bot-editor space-y-8", className)}>
+      {wizard ? (
+        <>
+          <WizardSteps
+            steps={wizardSteps}
+            currentStep={step}
+            onStepChange={setStep}
+            isStepDisabled={(target) =>
+              target > step && !stepsValid.slice(0, target).every(Boolean)
+            }
+          />
+          {[identityStep, audienceStep, purposeStep, approvalStep][step]}
+        </>
+      ) : (
+        <>
+          {identityStep}
+          {audienceStep}
+          {purposeStep}
+          {approvalStep}
+        </>
+      )}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 px-3 pt-2 sm:px-4">
           <label className="flex items-center gap-2.5 text-sm font-medium text-foreground">
@@ -990,14 +1171,25 @@ export function BotEditorForm({
                 <T>Saved</T>
               </span>
             ) : null}
-            {showCancel && onClose ? (
+            {showCancel && onClose && (!wizard || step === 0) ? (
               <Button variant="ghost" disabled={saving} onClick={onClose}>
                 <T>Cancel</T>
               </Button>
             ) : null}
-            <Button disabled={!canSave} onClick={() => void save()}>
-              {saveLabel ?? <T>Save</T>}
-            </Button>
+            {wizard && step > 0 ? (
+              <Button variant="ghost" disabled={saving} onClick={() => setStep(step - 1)}>
+                <T>Back</T>
+              </Button>
+            ) : null}
+            {wizard && step < lastStep ? (
+              <Button disabled={!stepsValid[step]} onClick={() => setStep(step + 1)}>
+                <T>Next</T>
+              </Button>
+            ) : (
+              <Button disabled={!canSave} onClick={() => void save()}>
+                {saveLabel ?? <T>Save</T>}
+              </Button>
+            )}
           </div>
         </div>
         {failure ? (

@@ -33,11 +33,6 @@ const exceptions = new Set([
   "04d5b11def8ab0fe",
   "f64cfb78d6194173",
   "5ac8ffe5a0115823",
-  // These hashes expire when the misleading bot approval copy is replaced.
-  "610492d79acaf6e7",
-  "dc32eba20f2911b5",
-  "e3dc326d5143b4f2",
-  "687a52a03355f56f",
 ]);
 
 const sharedTerms = new Set([
@@ -45,9 +40,12 @@ const sharedTerms = new Set([
   "Linux/WSL",
   "PID",
   "PR",
+  "Slack",
   "T3 Code",
   "T3 Connect",
   "Tailscale HTTPS",
+  "TruSphere",
+  "TruSphere Always-On",
   "URL",
 ]);
 

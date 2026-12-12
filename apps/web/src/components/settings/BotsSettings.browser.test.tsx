@@ -187,6 +187,9 @@ function setup() {
   state.setBehaviours.mockReset().mockResolvedValue(success(skillsResult));
 }
 
+const level = (ability: string, name: string) =>
+  page.getByRole("group", { name: `${ability} access level` }).getByRole("button", { name });
+
 const DEFAULT_ALLOW_GLOBS = [
   "Read",
   "Write",
@@ -223,24 +226,17 @@ describe("BotsSection", () => {
     await userEvent.click(page.getByRole("button", { name: "New bot" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Scribe");
     await userEvent.fill(page.getByRole("textbox", { name: "Instructions" }), "Write things down.");
+    await userEvent.click(page.getByRole("button", { name: "Advanced (admins and developers)" }));
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue(DEFAULT_ALLOW_GLOBS.join("\n"));
     await expect
-      .element(page.getByRole("switch", { name: "Brain files" }))
-      .toHaveAttribute("aria-checked", "true");
+      .element(level("Notes and brain files", "Read & act"))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(level("Browse the web", "On")).toHaveAttribute("aria-pressed", "true");
     await expect
-      .element(page.getByRole("switch", { name: "Dedicated browser" }))
-      .toHaveAttribute("aria-checked", "true");
-    await expect
-      .element(page.getByRole("switch", { name: "Delegate sub-agents" }))
-      .toHaveAttribute("aria-checked", "true");
-    await expect
-      .element(page.getByRole("switch", { name: "Manage & message bots" }))
-      .toHaveAttribute("aria-checked", "true");
-    await expect
-      .element(page.getByRole("switch", { name: "Manage own routines" }))
-      .toHaveAttribute("aria-checked", "true");
+      .element(level("Routines and helper bots", "On"))
+      .toHaveAttribute("aria-pressed", "true");
     await userEvent.fill(
       page.getByRole("textbox", { name: "Allowed tools" }),
       "Read\nmcp__trusphere__*",
@@ -313,19 +309,18 @@ describe("BotsSection", () => {
     });
   });
 
-  it("toggles capability presets without losing custom allowed globs", async () => {
+  it("changes an ability without losing custom allowed globs", async () => {
     setup();
     await using _ = await render(<BotsSection />);
     await userEvent.click(page.getByRole("button", { name: "New bot" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Researcher");
+    await userEvent.click(page.getByRole("button", { name: "Advanced (admins and developers)" }));
     await userEvent.fill(
       page.getByRole("textbox", { name: "Allowed tools" }),
       "mcp__custom__search\nmcp__t3-code__preview_*",
     );
-    await expect
-      .element(page.getByRole("switch", { name: "Dedicated browser" }))
-      .toHaveAttribute("aria-checked", "true");
-    await userEvent.click(page.getByRole("switch", { name: "Dedicated browser" }));
+    await expect.element(level("Browse the web", "On")).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(level("Browse the web", "Off"));
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue("mcp__custom__search");
@@ -333,8 +328,8 @@ describe("BotsSection", () => {
     await userEvent.click(page.getByRole("switch", { name: "Wake on routines" }));
     await userEvent.click(page.getByRole("switch", { name: "Wake on routines" }));
     await expect
-      .element(page.getByRole("switch", { name: "Manage own routines" }))
-      .toHaveAttribute("aria-checked", "true");
+      .element(level("Routines and helper bots", "On"))
+      .toHaveAttribute("aria-pressed", "true");
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue("mcp__custom__search\nmcp__t3-code__bot_routines");

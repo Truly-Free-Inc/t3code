@@ -211,17 +211,28 @@ export function buildBotRouteParams(environmentId: EnvironmentId, botId: BotId) 
   return { environmentId, botId };
 }
 
-export type BotDrawerSection = "brain" | "routines" | "skills" | "tools" | "settings";
+/** `computer` is WS-08's tab; the hub reserves the slot. */
+export type BotDrawerSection =
+  | "brain"
+  | "routines"
+  | "skills"
+  | "tools"
+  | "safety"
+  | "hosting"
+  | "computer"
+  | "settings";
+
+const BOT_DRAWER_SECTIONS: ReadonlySet<unknown> = new Set<BotDrawerSection>([
+  "brain",
+  "routines",
+  "skills",
+  "tools",
+  "safety",
+  "hosting",
+  "computer",
+  "settings",
+]);
 
 export function parseBotDrawerSection(value: unknown): BotDrawerSection | null {
-  if (
-    value === "brain" ||
-    value === "routines" ||
-    value === "skills" ||
-    value === "tools" ||
-    value === "settings"
-  ) {
-    return value;
-  }
-  return null;
+  return BOT_DRAWER_SECTIONS.has(value) ? (value as BotDrawerSection) : null;
 }
