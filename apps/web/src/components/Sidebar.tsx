@@ -82,7 +82,7 @@ import {
 import { isBotsProject, isBotThreadId } from "@t3tools/client-runtime/state/projects";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { BotIcon, ChevronDownIcon, Code2Icon, MessagesSquareIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -3639,18 +3639,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               value={[sidebarMode]}
               onValueChange={handleSidebarModeChange}
             >
+              {/* Text only: three icons plus labels don't fit the default sidebar width. */}
               <Toggle value="code">
-                <Code2Icon className="size-3.5" />
                 <T>Code</T>
               </Toggle>
               <Toggle value="messaging">
-                <MessagesSquareIcon className="size-3.5" />
-                <span className="truncate">
-                  <T>Messaging</T>
-                </span>
+                <T>Messaging</T>
               </Toggle>
               <Toggle value="bots">
-                <BotIcon className="size-3.5" />
                 <T>Bots</T>
                 <BotsSwitcherStatusDot botThreads={botThreads} activeThreadKey={routeThreadKey} />
               </Toggle>

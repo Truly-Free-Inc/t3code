@@ -5,11 +5,11 @@ import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigat
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
 /** Dedicated Bots workspace routes share the main sidebar in Bots mode. */
-export function isBotsPage(pathname: string) {
+function isBotsPage(pathname: string) {
   return pathname === "/bots" || pathname.startsWith("/bots/");
 }
 
-export function isMessagingPage(pathname: string) {
+function isMessagingPage(pathname: string) {
   return pathname === "/messaging" || pathname.startsWith("/messaging/");
 }
 
@@ -32,7 +32,7 @@ const SECTION_HOME_HREFS = {
 const LAST_SECTION_STORAGE_KEY = "trucode:last-app-section:v1";
 
 /** The section the last session ended in; Code when unknown or storage is off. */
-export function readLastAppSection(): AppSection {
+function readLastAppSection(): AppSection {
   try {
     const stored = localStorage.getItem(LAST_SECTION_STORAGE_KEY);
     return APP_SECTIONS.find((section) => section === stored) ?? "code";
@@ -133,9 +133,12 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     );
     if (!isSidebarUtilityPage(pathname)) {
       mainAppHref = href;
-      const section = appSectionForPath(pathname);
-      lastSectionHrefs[section] = href;
-      storeLastAppSection(section);
+      // First-run setup is not a place a section switch should return to.
+      if (pathname !== "/welcome") {
+        const section = appSectionForPath(pathname);
+        lastSectionHrefs[section] = href;
+        storeLastAppSection(section);
+      }
     }
   };
   // A launch on the bare home page reopens the section the last session ended in; any other

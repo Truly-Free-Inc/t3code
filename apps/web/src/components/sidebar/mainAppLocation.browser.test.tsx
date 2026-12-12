@@ -4,6 +4,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import {
+  appSectionHref,
   startMainAppLocationTracking,
   useCloseAppModal,
   useNavigateToMainApp,
@@ -57,6 +58,16 @@ describe("main app return location", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/usage\/?$/));
+  });
+
+  it("never makes first-run setup the Code section's return page", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    await settled(router, router.navigate({ href: THREAD_PATH }));
+    await settled(router, router.navigate({ href: "/welcome" }));
+
+    expect(appSectionHref("code")).toBe(THREAD_PATH);
   });
 
   it("does not return Back to a utility page loaded at its trailing-slash URL", async () => {

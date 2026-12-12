@@ -857,6 +857,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
   {
+    id: "workspace-focus",
+    title: msg("Workspace focus"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("focus profile engineer employee bot builder org admin compliance landing first run"),
+    ],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",
