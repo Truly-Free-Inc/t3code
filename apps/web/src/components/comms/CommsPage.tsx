@@ -11,6 +11,7 @@ import { Skeleton } from "../ui/skeleton";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { MessagingHeader } from "../teamRelay/MessagingHeader";
 import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { COMMS_TAB_PATHS, type CommsTab } from "./comms.logic";
@@ -46,7 +47,7 @@ export function CommsLayout() {
       <div className="flex min-h-0 flex-1 flex-col bg-background">
         {environmentId === null ? (
           <>
-            <CommsHeader />
+            <MessagingHeader />
             <SignInEmptyState />
           </>
         ) : (
@@ -69,14 +70,15 @@ function CommsBody({
   readonly children: ReactNode;
 }) {
   const { status, statusSettled, tabs } = useCommsTabs(environmentId);
-  const isMessagingChat = useLocation({
-    select: (location) => location.pathname === COMMS_TAB_PATHS.chat,
-  });
+  const onChat = useLocation({ select: (location) => location.pathname === COMMS_TAB_PATHS.chat });
   const signedOut = status?.state === "unbound" || status?.state === "not-configured";
-  const showCommsHeader = header === "messaging" && (signedOut || !isMessagingChat);
   return (
     <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
-      {showCommsHeader ? <CommsHeader /> : header === "org-bots" ? <OrgBotsHeader /> : null}
+      {header === "org-bots" ? (
+        <OrgBotsHeader />
+      ) : signedOut || !onChat ? (
+        <MessagingHeader />
+      ) : null}
       {signedOut ? (
         <SignInEmptyState />
       ) : (
@@ -138,22 +140,6 @@ function SignInEmptyState() {
     <div className="flex flex-1 items-start justify-center overflow-y-auto scrollbar-gutter-both p-6 pt-12">
       <MessagingSignInPrompt variant="panel" />
     </div>
-  );
-}
-
-/** Just the title: Messaging's sections and conversations are in the main sidebar. */
-function CommsHeader() {
-  const gt = useGT();
-  return (
-    <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-      <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`}>
-        <WorkspaceBreadcrumbItem current>
-          <h1 className="truncate">
-            <T>Messaging</T>
-          </h1>
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
-    </WorkspacePageHeader>
   );
 }
 

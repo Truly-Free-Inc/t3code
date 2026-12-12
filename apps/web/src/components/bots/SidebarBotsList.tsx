@@ -71,7 +71,7 @@ import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { sidebarCardHeightRem, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useSidebarMobile } from "../ui/sidebar";
+import { SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import {
   BotAvatar,
@@ -446,7 +446,7 @@ function SidebarBotRow({
       : modelLabel;
 
   return (
-    <li className="list-none">
+    <SidebarMenuItem>
       <div
         className={cn(
           "group/sidebar-row relative w-full overflow-hidden rounded-md",
@@ -621,7 +621,7 @@ function SidebarBotRow({
           ) : null}
         </ul>
       ) : null}
-    </li>
+    </SidebarMenuItem>
   );
 }
 

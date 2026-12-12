@@ -8,15 +8,16 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { SidebarMessagingNav } from "../sidebar/SidebarMessagingNav";
+import { SidebarMessagingHeader, SidebarMessagingNav } from "../sidebar/SidebarMessagingNav";
 import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
-import { SidebarProvider } from "../ui/sidebar";
-import { TeamRelayChatPage } from "./TeamRelayChatPage";
+import { SidebarInset, SidebarProvider } from "../ui/sidebar";
+import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -130,19 +131,33 @@ const setup = (extra: Partial<typeof state> = {}) => {
   state.run.mockImplementation(async () => ({ _tag: "Success", value: {} }));
 };
 
+function MessagingSidebar() {
+  const [query, setQuery] = useState("");
+  return (
+    <aside aria-label="Main sidebar" className="w-64 shrink-0">
+      <SidebarMessagingHeader
+        searchQuery={query}
+        onSearchQueryChange={setQuery}
+        onNavigate={() => {}}
+      />
+      <SidebarMessagingNav searchQuery={query} onNavigate={() => {}} />
+      <SidebarPinnedManage mode="messaging" onNavigate={() => {}} />
+    </aside>
+  );
+}
+
 const renderAt = async (conversation: string, width = 1280) => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
   // As the app lays it out: the main sidebar in Messaging mode, then the page.
   const screen = await render(
     <SidebarProvider>
-      <aside aria-label="Main sidebar" className="w-64 shrink-0">
-        <SidebarMessagingNav onNavigate={() => {}} />
-        <SidebarPinnedManage mode="messaging" onNavigate={() => {}} />
-      </aside>
-      <TeamRelayChatPage />
+      <MessagingSidebar />
+      <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+        <TeamRelayChat environmentId={environmentId} />
+      </SidebarInset>
     </SidebarProvider>,
-    { router: conversation ? `/?c=${conversation}` : "/" },
+    { router: conversation ? `/messaging/chat?c=${conversation}` : "/messaging/chat" },
   );
   return {
     [Symbol.asyncDispose]: async () => {
@@ -166,7 +181,7 @@ describe("TeamRelayChatPage", () => {
   it("lists conversations and sends a message only when submitted", async () => {
     setup();
     await using _ = await renderAt("g:general");
-    await expect.element(page.getByRole("button", { name: "general" })).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "general" })).toBeVisible();
     await expect.element(page.getByText("hello")).toBeVisible();
     await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "hi Bob");
     expect(state.run).not.toHaveBeenCalledWith(post("hi Bob"));
@@ -320,9 +335,21 @@ describe("Messaging collaboration", () => {
     expect(lists.elements()).toHaveLength(1);
     await expect.element(rail.getByRole("navigation", { name: "Conversations" })).toBeVisible();
     await expect.element(rail.getByText("Channels")).toBeVisible();
-    await expect.element(rail.getByRole("button", { name: "general" })).toBeVisible();
+    const channel = rail.getByRole("link", { name: "general" });
+    await expect.element(channel).toHaveAttribute("aria-current", "page");
     await expect.element(rail.getByText("Direct messages")).toBeVisible();
-    await expect.element(rail.getByRole("button", { name: "Bob" })).toBeVisible();
+    const dm = rail.getByRole("link", { name: "Bob" });
+    const main = page.getByRole("main");
+    await userEvent.fill(rail.getByRole("searchbox", { name: "Search messaging" }), "bo");
+    expect(channel.elements()).toHaveLength(0);
+    await userEvent.click(dm);
+    await expect.element(dm).toHaveAttribute("aria-current", "page");
+    await expect.element(main.getByRole("heading", { name: "Bob" })).toBeVisible();
+    await expect.element(main.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
+    await userEvent.click(rail.getByRole("button", { name: "Clear messaging search" }));
+    await userEvent.click(channel);
+    await expect.element(main.getByRole("textbox", { name: "Message #general" })).toBeVisible();
+    expect(page.getByRole("dialog").elements()).toHaveLength(0);
     expect(page.getByRole("navigation", { name: "Messaging sections" }).elements()).toHaveLength(0);
   });
 
@@ -346,7 +373,7 @@ describe("Messaging collaboration", () => {
     setup();
     await using _ = await renderAt("");
     await expect.element(page.getByText("Pick a channel or conversation")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Browse channels" }));
+    await userEvent.click(page.getByRole("main").getByRole("button", { name: "Browse channels" }));
     await expect.element(page.getByRole("switch", { name: "Show archived" })).toBeVisible();
   });
 
@@ -446,6 +473,18 @@ describe("Messaging collaboration", () => {
     setup();
     state.run.mockImplementation(async (value) => {
       const input = (value as { input: { _tag: string } }).input;
+      if (input._tag === "fetchAround") {
+        return {
+          _tag: "Success",
+          value: {
+            around: {
+              messages: [mine("m0", "Only in general")],
+              activity: [],
+              hasMore: false,
+            },
+          },
+        };
+      }
       return input._tag === "search"
         ? {
             _tag: "Success",
@@ -476,6 +515,10 @@ describe("Messaging collaboration", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("option")).toBeVisible();
     await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Only in general")).toBeVisible();
+    await userEvent.click(page.getByRole("link", { name: "Bob" }));
+    await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
+    expect(page.getByText("Only in general").elements()).toHaveLength(0);
     expect(state.run).toHaveBeenCalledWith({
       environmentId,
       input: {

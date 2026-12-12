@@ -60,14 +60,20 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/usage\/?$/));
   });
 
-  it("never makes first-run setup the Code section's return page", async () => {
+  it("keeps the thread, conversation and bot when switching sections or finishing setup", async () => {
     await using screen = await render(<ReturnControls />, { router: "/" });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
     await settled(router, router.navigate({ href: THREAD_PATH }));
+    await settled(router, router.navigate({ href: "/messaging/chat?c=g%3Adm-1" }));
+    const conversation = router.state.location.href;
+    await settled(router, router.navigate({ href: "/bots/environment-one/bot-one" }));
     await settled(router, router.navigate({ href: "/welcome" }));
 
     expect(appSectionHref("code")).toBe(THREAD_PATH);
+    expect(appSectionHref("messaging")).toBe(conversation);
+    expect(appSectionHref("bots")).toBe("/bots/environment-one/bot-one");
+    await settled(router, router.navigate({ href: THREAD_PATH }));
   });
 
   it("does not return Back to a utility page loaded at its trailing-slash URL", async () => {

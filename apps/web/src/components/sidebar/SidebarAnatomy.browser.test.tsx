@@ -282,16 +282,14 @@ describe("SidebarAnatomy (Stream S1)", () => {
       { router: "/messaging/chat" },
     );
 
-    const bryantRow = screen
-      .getByRole("button", { name: "Bryant Stephens", exact: true })
-      .element();
+    const bryantRow = screen.getByRole("link", { name: "Bryant Stephens", exact: true }).element();
     expect(bryantRow.querySelector('[data-dm-avatar="person"]')).not.toBeNull();
     expect(bryantRow.querySelector("[data-presence-dot]")).not.toBeNull();
 
-    const botRow = screen.getByRole("button", { name: /Ops Bot/ }).element();
+    const botRow = screen.getByRole("link", { name: /Ops Bot/ }).element();
     expect(botRow.querySelector('[data-dm-avatar="bot"]')).not.toBeNull();
 
-    const groupRow = screen.getByRole("button", { name: /Bryant Stephens, Carla Diaz/ }).element();
+    const groupRow = screen.getByRole("link", { name: /Bryant Stephens, Carla Diaz/ }).element();
     expect(groupRow.querySelector('[data-dm-avatar="group"]')).not.toBeNull();
     expect(groupRow.querySelector('[data-dm-avatar="person"]')).toBeNull();
   });

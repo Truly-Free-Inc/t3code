@@ -1,8 +1,4 @@
-import {
-  teamRelayConversationKey,
-  type EnvironmentId,
-  type TeamRelayConversation,
-} from "@t3tools/contracts";
+import { teamRelayConversationKey, type EnvironmentId } from "@t3tools/contracts";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CompassIcon, SquarePenIcon } from "lucide-react";
@@ -237,10 +233,6 @@ function SidebarConversations({
   }
   const selected = onChat ? parseConversationKey(search.c) : null;
 
-  const open = (conversation: TeamRelayConversation) => {
-    onNavigate();
-    void navigate({ to: CHAT_PATH, search: { c: teamRelayConversationKey(conversation) } });
-  };
   const openDialog = (
     dialog: Exclude<MessagingDialog, null>,
     options?: { readonly initialQuery?: string },
@@ -256,7 +248,7 @@ function SidebarConversations({
       overview={overview.data}
       selected={selected}
       searchQuery={searchQuery}
-      onSelect={open}
+      onSelect={onNavigate}
       onDialog={openDialog}
     />
   );
