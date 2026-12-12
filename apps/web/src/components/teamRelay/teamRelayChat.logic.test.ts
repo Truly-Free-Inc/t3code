@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyMention,
+  channelPeople,
   channelTimeline,
   cursorBefore,
   dmTitle,
@@ -172,9 +173,29 @@ describe("mentions", () => {
       { pubkey: BOB, displayName: "Bob" },
       { pubkey: BOT, displayName: "Bobby Bot" },
     ];
-    expect(mentionedPubkeys("ping @Bobby Bot", picked)).toEqual([BOB, BOT]);
-    expect(mentionedPubkeys("ping @Bob", picked)).toEqual([BOB]);
-    expect(mentionedPubkeys("ping", picked)).toEqual([]);
+    expect(mentionedPubkeys("ping @Bobby Bot", picked, overview)).toEqual([BOT]);
+    expect(mentionedPubkeys("ping @Bob", picked, overview)).toEqual([BOB]);
+    expect(mentionedPubkeys("ping", picked, overview)).toEqual([]);
+  });
+
+  it("resolves typed bot mentions without waking an ambiguous name, an email or a prefix", () => {
+    expect(mentionedPubkeys("@bobby bot, help", [], overview)).toEqual([BOT]);
+    expect(mentionedPubkeys("user@Bobby Bot @Bobby Bots @Bob", [], overview)).toEqual([]);
+    const duplicate = { pubkey: BOB, displayName: "Bobby Bot" };
+    const ambiguous = { ...overview, people: [duplicate, overview.people[2]!] };
+    expect(mentionedPubkeys("@Bobby Bot", [], ambiguous)).toEqual([]);
+    expect(mentionedPubkeys("@Bobby Bot", [duplicate], ambiguous)).toEqual([BOB]);
+  });
+
+  it("keeps personal and inactive bots out of channel invites and mentions", () => {
+    const restricted = {
+      ...overview,
+      people: [{ ...overview.people[2]!, botCanJoinChannels: false }],
+    };
+    expect(otherPeople(restricted)).toHaveLength(1);
+    expect(channelPeople(restricted)).toEqual([]);
+    expect(mentionCandidates("bo", restricted, [])).toEqual([]);
+    expect(mentionedPubkeys("@Bobby Bot", [], restricted)).toEqual([]);
   });
 
   it("splits text around mentioned names, longest name first", () => {

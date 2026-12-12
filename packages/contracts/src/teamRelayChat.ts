@@ -148,8 +148,9 @@ export const TeamRelayChatPerson = Schema.Struct({
   displayName: Schema.String,
   /** Another of this person's keys, the one `members` and `me` use; absent for that key itself. */
   sameAs: Schema.optionalKey(Pubkey),
-  /** The key is a bot's (its profile says `"bot": true`). */
   bot: Schema.optionalKey(Schema.Literal(true)),
+  /** Only live team bots can join channels. Older hosts only reported the profile. */
+  botCanJoinChannels: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamRelayChatPerson = typeof TeamRelayChatPerson.Type;
 

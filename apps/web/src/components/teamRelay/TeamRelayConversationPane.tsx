@@ -595,7 +595,7 @@ export function TeamRelayConversationPane({
                 }
                 submitLabel={editing !== null ? gt`Save` : gt`Send`}
                 allowAttachments={plain && editing === null}
-                allowMentions={plain && !promptMode}
+                allowMentions={plain && !promptMode && editing === null}
                 busy={busy}
                 onSubmit={(submit) => send(submit)}
                 onEditLast={plain ? editLast : undefined}

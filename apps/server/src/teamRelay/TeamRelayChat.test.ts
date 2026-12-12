@@ -86,6 +86,7 @@ interface Channel {
 }
 
 interface FakeBot {
+  readonly name: string;
   readonly ownerId: string;
   readonly kind: "personal" | "team";
   readonly host: string;
@@ -545,8 +546,30 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
             hosts.set(params[0] as string, caller.id);
             return reply({ result: { pubkey: params[0], registered: true } });
           }
+          case "teamrelay.listbots":
+            return reply({
+              result: [...bots].flatMap(([pubkey, bot]) =>
+                bot.ownerId === caller.id || (bot.kind === "team" && bot.state === "live")
+                  ? [
+                      {
+                        pubkey,
+                        id: pubkey,
+                        name: bot.name,
+                        kind: bot.kind,
+                        ownerId: bot.ownerId,
+                        host: bot.host,
+                        registeredAt: "now",
+                        approvedAt: bot.state === "live" ? "now" : null,
+                        approvedBy: null,
+                        disabledAt: bot.state === "disabled" ? "now" : null,
+                        disabledBy: null,
+                      },
+                    ]
+                  : [],
+              ),
+            });
           case "teamrelay.registerbot": {
-            const [pubkey, , kind, rawProof, hostKey] = params as [
+            const [pubkey, name, kind, rawProof, hostKey] = params as [
               string,
               string,
               "personal" | "team",
@@ -565,6 +588,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
             if (hosts.get(hostKey) !== caller.id) return reply({ error: "not your host" }, 403);
             if (bots.has(pubkey)) return reply({ result: { pubkey, registered: false } });
             bots.set(pubkey, {
+              name,
               ownerId: caller.id,
               kind,
               host: hostKey,
@@ -1649,6 +1673,7 @@ describe("TeamRelayBots", () => {
         yield* save(bots, waker, bot("personal"));
         const pal = botKeyOf(fake, "personal");
         expect(fake.bots.get(pal)).toEqual({
+          name: "Pal",
           ownerId: "p-alice",
           kind: "personal",
           host: HOST,
@@ -1656,6 +1681,13 @@ describe("TeamRelayBots", () => {
         });
         const profile = fake.events.find((e) => e.kind === KIND.profile && e.pubkey === pal);
         expect(JSON.parse(profile!.content)).toEqual({ name: "Pal", bot: true });
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        expect((yield* chat.overview).people).toContainEqual({
+          pubkey: pal,
+          displayName: "Pal",
+          bot: true,
+          botCanJoinChannels: false,
+        });
       }),
     ),
   );
@@ -1714,9 +1746,17 @@ describe("TeamRelayBots", () => {
       Effect.gen(function* () {
         yield* save(bots, waker, bot("team"));
         const helper = botKeyOf(fake, "team");
-        fake.approveBot(helper);
-        yield* save(bots, waker, bot("team"));
         const chat = yield* TeamRelayChat.TeamRelayChat;
+        expect((yield* chat.overview).people.some((p) => p.pubkey === helper)).toBe(false);
+        fake.approveBot(helper);
+        // The host hasn't signed in and published a profile yet.
+        expect((yield* chat.overview).people).toContainEqual({
+          pubkey: helper,
+          displayName: "Helper",
+          bot: true,
+          botCanJoinChannels: true,
+        });
+        yield* save(bots, waker, bot("team"));
         const groupId = (yield* chat.act({ _tag: "createChannel", name: "Release", private: true }))
           .groupId!;
         const rootId = (yield* chat.act({ _tag: "post", groupId, content: "ship?" })).eventId!;
@@ -1798,7 +1838,14 @@ describe("TeamRelayBots", () => {
         const helper = botKeyOf(fake, "team");
         expect(fake.bots.get(helper)?.state).toBe("pending");
         fake.approveBot(helper);
-        yield* save(bots, waker, bot("team"));
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO trusphere_gateway_client
+          (id, base_url, trusphere_bot_id, client_id, mcp_url, token_url, subject_token_type,
+            provisioned_at)
+          VALUES (1, 'https://example.test', 'helper', 'helper', '/mcp', '/token',
+            'urn:test:asker-email', 'now')`;
+        const { gateway: _manual, ...managed } = bot("team");
+        yield* save(bots, waker, managed);
         const bob = yield* bobConnection(fake);
         yield* bob.publish(
           signEvent(BOB_KEY, {
@@ -1838,6 +1885,7 @@ describe("TeamRelayBots", () => {
           conversationKey: `launch/${asked.id}`,
           threadId,
           text: "Shipped.",
+          wakeId: asked.id,
           asker: woke.asker,
         });
         const answer = yield* fake.next((e) => e.kind === KIND.chat && e.pubkey === helper);
@@ -1848,16 +1896,35 @@ describe("TeamRelayBots", () => {
         expect(answer.tags).toContainEqual(["ai", "bot", woke.asker.displayName]);
         expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
+        expect(answer.tags).toContainEqual(["also", "channel"]);
 
         // A relay that includes the email on resolvekey needs no directory lookup.
         fake.people.get(BOB)!.email = "current@x.test";
-        // A reply in the conversation wakes it without a mention.
-        yield* post(fake, BOB_KEY, "launch", "and the docs?", [["e", asked.id, "", "root"]]);
+        // A broadcast in a known thread must not trigger the implicit follow-up wake.
+        yield* post(fake, BOB_KEY, "launch", "@here", [
+          ["e", asked.id, "", "root"],
+          ["broadcast", "here"],
+        ]);
+        const followUp = yield* post(fake, BOB_KEY, "launch", "and the docs?", [
+          ["e", asked.id, "", "root"],
+        ]);
         expect(yield* Queue.take(waker.wakes)).toMatchObject({
           conversationKey: `launch/${asked.id}`,
           text: "and the docs?",
           asker: { id: "p-bob", email: "current@x.test" },
         });
+        yield* bots.channel.reply({
+          botId: BotId.make("bot:helper"),
+          threadId,
+          conversationKey: `launch/${asked.id}`,
+          text: "Updated.",
+          wakeId: followUp.id,
+          asker: woke.asker,
+        });
+        const threaded = yield* fake.next(
+          (e) => e.kind === KIND.chat && e.pubkey === helper && e.id !== answer.id,
+        );
+        expect(threaded.tags).not.toContainEqual(["also", "channel"]);
         expect(fake.shareTargetCalls).toEqual([[]]);
 
         // An unlisted guest with the same display name cannot act as Bob.
@@ -1956,6 +2023,7 @@ describe("TeamRelayBots", () => {
           pubkey: helper,
           displayName: "Helper",
           bot: true,
+          botCanJoinChannels: true,
         });
         const history = yield* chat.history({
           conversation: { _tag: "group", groupId: "launch" },

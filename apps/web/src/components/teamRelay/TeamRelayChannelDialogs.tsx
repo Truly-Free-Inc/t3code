@@ -34,7 +34,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { displayName, otherPeople } from "./teamRelayChat.logic";
+import { channelPeople, displayName, otherPeople } from "./teamRelayChat.logic";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
 /** New channel: name, topic, public or private, and the people and bots to add. */
@@ -56,7 +56,7 @@ export function TeamRelayCreateChannelDialog({
   const [isPrivate, setPrivate] = useState(false);
   const [filter, setFilter] = useState("");
   const [people, setPeople] = useState<ReadonlyArray<string>>([]);
-  const candidates = otherPeople(overview).filter((person) =>
+  const candidates = channelPeople(overview).filter((person) =>
     person.displayName.toLowerCase().includes(filter.trim().toLowerCase()),
   );
 
@@ -324,7 +324,7 @@ export function TeamRelayChannelInfoDialog({
   const [confirm, setConfirm] = useState<"leave" | "archive" | null>(null);
   const editable = channel.member && !channel.archived && channel.kind !== "dm";
   const metadataChanged = name.trim() !== channel.name || about.trim() !== (channel.about ?? "");
-  const addable = otherPeople(overview).filter(
+  const addable = channelPeople(overview).filter(
     (person) => !channel.members.includes(person.pubkey),
   );
 
@@ -438,6 +438,11 @@ export function TeamRelayChannelInfoDialog({
                   );
                 })}
               </ul>
+              {editable && channel.kind !== "t3_thread" ? (
+                <p className="text-muted-foreground text-xs">
+                  <T>Only approved team bots can join channels. Type @ to mention one.</T>
+                </p>
+              ) : null}
               {editable && channel.kind !== "t3_thread" && addable.length > 0 ? (
                 <Select
                   value=""
@@ -451,12 +456,15 @@ export function TeamRelayChannelInfoDialog({
                       });
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label={gt`Add someone`}>
-                    <SelectValue>{gt`Add someone`}</SelectValue>
+                  <SelectTrigger size="sm" aria-label={gt`Add a person or bot`}>
+                    <SelectValue>{gt`Add a person or bot`}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     {addable.map((person) => (
                       <SelectItem key={person.pubkey} value={person.pubkey}>
+                        {person.bot ? (
+                          <BotIcon aria-hidden className="size-3.5 opacity-70" />
+                        ) : null}
                         {person.displayName}
                       </SelectItem>
                     ))}

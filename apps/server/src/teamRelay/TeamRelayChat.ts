@@ -21,6 +21,7 @@ import {
   TeamRelayError,
   TeamRelayIdentity,
   TeamRelayThreadActivity,
+  teamRelayBotState,
   teamRelayConversationKey,
   type TeamRelayAttachment,
   type TeamRelayChatAction,
@@ -435,7 +436,7 @@ const make = Effect.gen(function* () {
   const overview = Effect.gen(function* () {
     const s = yield* session;
     const revision = s.revision;
-    const [metadata, members, grants, profiles, recent, permissions] = yield* Effect.all(
+    const [metadata, members, grants, profiles, recent, permissions, directory] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.groupMetadata] }]),
         s.connection.query([{ kinds: [KIND.groupMembers] }]),
@@ -443,6 +444,7 @@ const make = Effect.gen(function* () {
         s.connection.query([{ kinds: [KIND.profile] }]),
         s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
         relay.myPermissions,
+        relay.bots.pipe(Effect.orElseSucceed(() => [])),
         loadConfidential(s),
       ],
       { concurrency: "unbounded" },
@@ -512,6 +514,15 @@ const make = Effect.gen(function* () {
       if (profileIsBot(profile.content)) bots.add(profile.pubkey);
       else bots.delete(profile.pubkey);
     }
+    // Approval can precede the first profile. The directory also includes pending, disabled
+    // and personal bots visible to the owner or an admin, never channel invite targets.
+    const teamBots = new Set<string>();
+    for (const bot of directory) {
+      bots.add(bot.pubkey);
+      if (bot.kind !== "team" || teamRelayBotState(bot) !== "live") continue;
+      teamBots.add(bot.pubkey);
+      if (!people.has(bot.pubkey)) people.set(bot.pubkey, bot.name);
+    }
     return {
       me: s.me,
       confidentialMode: permissions.confidentialMode,
@@ -525,7 +536,9 @@ const make = Effect.gen(function* () {
           pubkey,
           displayName,
           ...(main ? { sameAs: main } : {}),
-          ...(bots.has(pubkey) ? { bot: true as const } : {}),
+          ...(bots.has(pubkey)
+            ? { bot: true as const, botCanJoinChannels: teamBots.has(pubkey) }
+            : {}),
         };
       }),
     } satisfies TeamRelayChatOverview;
