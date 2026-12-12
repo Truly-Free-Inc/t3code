@@ -369,23 +369,25 @@ function MessageToolbar({
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   return (
-    <div className="pointer-events-none absolute end-3 -top-4 z-10 flex items-center gap-0.5 rounded-lg border bg-messaging-elevated p-0.5 text-popover-foreground opacity-0 shadow-md group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 max-sm:hidden @md/pane:end-5 [@media(hover:none)]:hidden">
+    <div className="pointer-events-none absolute end-3 -top-5 z-10 flex items-center gap-0.5 rounded-lg border bg-messaging-elevated p-0.5 text-popover-foreground opacity-0 shadow-md group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 max-sm:hidden @md/pane:end-5 [@media(hover:none)]:hidden">
       {can.react && (
         <>
           {QUICK_REACTIONS.slice(0, 3).map((emoji) => (
             <Button
               key={emoji}
-              size="icon-xs"
+              size="icon"
               variant="ghost"
               disabled={busy}
               aria-label={gt`React with ${{ emoji }}`}
               onClick={() => onReact(emoji)}
             >
-              {emoji}
+              <span aria-hidden className="text-base leading-none">
+                {emoji}
+              </span>
             </Button>
           ))}
           <TeamRelayReactionPicker onPick={onReact} />
-          <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+          <ToolbarDivider />
         </>
       )}
       {can.reply && (
@@ -394,7 +396,7 @@ function MessageToolbar({
           label={gt`Reply in thread`}
           render={
             <Button
-              size="icon-xs"
+              size="icon"
               variant="ghost-muted"
               aria-label={gt`Reply in thread`}
               onClick={(event) =>
@@ -411,7 +413,7 @@ function MessageToolbar({
         label={gt`Copy link`}
         render={
           <Button
-            size="icon-xs"
+            size="icon"
             variant="ghost-muted"
             aria-label={gt`Copy link`}
             onClick={() => copyToClipboard(handlers.messageLink(message), undefined)}
@@ -420,12 +422,13 @@ function MessageToolbar({
           </Button>
         }
       />
+      <ToolbarDivider />
       <Menu>
         <MenuTrigger
           render={
             <Button
               type="button"
-              size="icon-xs"
+              size="icon"
               variant="ghost-muted"
               aria-label={gt`Message actions`}
             />
@@ -447,6 +450,10 @@ function MessageToolbar({
       </Menu>
     </div>
   );
+}
+
+function ToolbarDivider() {
+  return <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-messaging-muted/40" />;
 }
 
 /**

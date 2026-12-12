@@ -12,7 +12,8 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { MessagingHeader } from "./MessagingHeader";
-import { TeamRelayAvatar, TeamRelayAvatarStack } from "./TeamRelayAvatar";
+import { TeamRelayAvatar, TeamRelayAvatarStack, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
+import { presenceOf } from "./teamRelayAvatar.logic";
 import { displayName, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 /** The open conversation's title bar: who or what it is, and its tools on the right. */
@@ -65,9 +66,14 @@ export function TeamRelayConversationHeader({
       />
     </span>
   ) : isDm && others.length === 1 ? (
-    <TeamRelayAvatar pubkey={others[0]!} people={overview.people} size={24} />
+    <TeamRelayAvatar
+      pubkey={others[0]!}
+      people={overview.people}
+      size={24}
+      presence={presenceOf(others[0]!, overview.people)}
+    />
   ) : isDm && others.length > 1 ? (
-    <TeamRelayAvatarStack pubkeys={others} people={overview.people} size={24} max={2} />
+    <TeamRelayGroupAvatar pubkeys={others} people={overview.people} size={24} overflow />
   ) : channel?.kind === "private" ? (
     <LockIcon aria-hidden className="size-4 shrink-0 text-messaging-muted" />
   ) : (
@@ -95,12 +101,12 @@ export function TeamRelayConversationHeader({
       ) : null}
       <div className="flex-1" />
       {canInterrupt ? (
-        <Button size="xs" variant="outline" disabled={busy} onClick={onInterrupt}>
+        <Button size="sm" variant="outline" disabled={busy} onClick={onInterrupt}>
           <T context="stop the running agent">Stop</T>
         </Button>
       ) : null}
       {channel && channel.kind === "public" && !channel.member && !archived ? (
-        <Button size="xs" disabled={busy} onClick={onJoin}>
+        <Button size="sm" disabled={busy} onClick={onJoin}>
           <T context="join a chat channel">Join</T>
         </Button>
       ) : null}

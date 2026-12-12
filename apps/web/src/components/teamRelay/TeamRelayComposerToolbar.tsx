@@ -19,7 +19,6 @@ import { formatShortcutLabel } from "~/keybindings";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Separator } from "../ui/separator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { TeamRelayEmojiPicker } from "./TeamRelayEmojiPicker";
@@ -104,7 +103,7 @@ export function TeamRelayFormattingBar({
     <div
       role="toolbar"
       aria-label={gt`Formatting`}
-      className="flex flex-wrap items-center gap-0.5 rounded-t-2xl border-b bg-accent/70 px-1.5 py-1"
+      className="flex flex-wrap items-center gap-0.5 rounded-t-2xl border-b px-1.5 py-1"
     >
       {groups.map((group, index) => (
         <Fragment key={group[0]![0]}>
@@ -117,7 +116,7 @@ export function TeamRelayFormattingBar({
               render={
                 <Button
                   type="button"
-                  size="icon-sm"
+                  size="icon"
                   variant="ghost-muted"
                   aria-label={label}
                   onMouseDown={keepComposerFocus}
@@ -168,9 +167,15 @@ export function TeamRelayComposerEmoji({
   );
 }
 
-/** A thin rule between groups of toolbar controls. */
+/** A rule between groups of toolbar controls, dark enough to read on the elevated composer. */
 export function ComposerToolDivider() {
-  return <Separator orientation="vertical" className="mx-1 h-5" />;
+  return (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      className="mx-1 h-4 w-px shrink-0 bg-messaging-muted/40"
+    />
+  );
 }
 
 /**

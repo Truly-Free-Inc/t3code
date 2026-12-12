@@ -54,9 +54,10 @@ import {
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
-// A field edge that reads at rest in every theme; only a focused field turns the ring colour.
+// At rest the edge is the divider token, so the box never outshines the messages; only a
+// focused field turns the ring colour.
 const RELAY_COMPOSER_OUTLINE =
-  "[--chat-composer-contrast-outline:color-mix(in_srgb,var(--input),var(--foreground)_12%)] has-[textarea:focus-visible]:[--chat-composer-contrast-outline:var(--ring)]";
+  "[--chat-composer-contrast-outline:var(--border)] has-[textarea:focus-visible]:[--chat-composer-contrast-outline:var(--ring)]";
 
 interface RelayDraft {
   text: string;
@@ -338,70 +339,76 @@ export function TeamRelayComposer({
               }}
             >
               {open ? (
-                <div className="absolute start-3 end-3 bottom-full z-20 mb-1 max-w-80 overflow-hidden rounded-lg border bg-messaging-elevated text-popover-foreground shadow-lg">
-                  <p
-                    aria-hidden
-                    className="px-3 pt-2 pb-1 font-medium text-messaging-muted text-xs"
-                  >
-                    {mention ? gt`People` : gt`Emoji`}
-                  </p>
-                  <ul
-                    id={listId}
-                    role="listbox"
-                    aria-label={mention ? gt`People and bots to mention` : gt`Emoji`}
-                    className="grid max-h-64 overflow-y-auto px-1 pb-1"
-                  >
-                    {candidates.map((person, index) => {
-                      const selected = index === activeIndex;
-                      return (
-                        <li
-                          key={"emoji" in person ? person.alias : person.pubkey}
-                          id={`${listId}-${index}`}
-                          role="option"
-                          aria-selected={selected}
-                          className={cn(
-                            "flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm",
-                            selected && "bg-messaging-selected",
-                          )}
-                          onPointerMove={() => {
-                            if (!selected) setActive(index);
-                          }}
-                          onPointerDown={(event) => {
-                            event.preventDefault();
-                            pick(person);
-                          }}
-                        >
-                          {"emoji" in person ? (
-                            <>
-                              <span aria-hidden className="w-5 text-center text-base leading-none">
-                                {person.emoji}
-                              </span>
-                              <span className="truncate">:{person.alias}:</span>
-                            </>
-                          ) : (
-                            <>
-                              <TeamRelayAvatar
-                                pubkey={person.pubkey}
-                                people={overview.people}
-                                size={20}
-                                surface="elevated"
-                              />
-                              <span className="truncate font-medium">{person.displayName}</span>
-                              {person.bot || !members.includes(person.pubkey) ? (
+                <div className="absolute start-3 end-3 bottom-full z-20 mb-1 max-w-80 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg">
+                  {/* An opaque base, so the elevated tint stays readable over messages. */}
+                  <div className="bg-messaging-elevated">
+                    <p
+                      aria-hidden
+                      className="px-3 pt-2 pb-1 font-medium text-messaging-muted text-xs"
+                    >
+                      {mention ? gt`People` : gt`Emoji`}
+                    </p>
+                    <ul
+                      id={listId}
+                      role="listbox"
+                      aria-label={mention ? gt`People and bots to mention` : gt`Emoji`}
+                      className="grid max-h-64 overflow-y-auto px-1 pb-1"
+                    >
+                      {candidates.map((person, index) => {
+                        const selected = index === activeIndex;
+                        return (
+                          <li
+                            key={"emoji" in person ? person.alias : person.pubkey}
+                            id={`${listId}-${index}`}
+                            role="option"
+                            aria-selected={selected}
+                            className={cn(
+                              "flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm",
+                              selected && "bg-messaging-selected",
+                            )}
+                            onPointerMove={() => {
+                              if (!selected) setActive(index);
+                            }}
+                            onPointerDown={(event) => {
+                              event.preventDefault();
+                              pick(person);
+                            }}
+                          >
+                            {"emoji" in person ? (
+                              <>
                                 <span
-                                  // A bot's tag is visual only, so the option keeps the bot's name.
-                                  aria-hidden={members.includes(person.pubkey) || undefined}
-                                  className="ms-auto shrink-0 text-messaging-muted text-xs"
+                                  aria-hidden
+                                  className="w-5 text-center text-base leading-none"
                                 >
-                                  {members.includes(person.pubkey) ? gt`Bot` : gt`not in channel`}
+                                  {person.emoji}
                                 </span>
-                              ) : null}
-                            </>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                                <span className="truncate">:{person.alias}:</span>
+                              </>
+                            ) : (
+                              <>
+                                <TeamRelayAvatar
+                                  pubkey={person.pubkey}
+                                  people={overview.people}
+                                  size={20}
+                                  surface="elevated"
+                                />
+                                <span className="truncate font-medium">{person.displayName}</span>
+                                {person.bot || !members.includes(person.pubkey) ? (
+                                  <span
+                                    // A bot's tag is visual only, so the option keeps the bot's name.
+                                    aria-hidden={members.includes(person.pubkey) || undefined}
+                                    className="ms-auto shrink-0 text-messaging-muted text-xs"
+                                  >
+                                    {members.includes(person.pubkey) ? gt`Bot` : gt`not in channel`}
+                                  </span>
+                                ) : null}
+                              </>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
                 </div>
               ) : null}
               {formatting ? <TeamRelayFormattingBar onFormat={format} /> : null}

@@ -18,17 +18,20 @@ export function MessagingHeader({
   readonly icon?: ReactNode;
   /** False when another pane's header sits to its right and reserves the window controls. */
   readonly trailingEdge?: boolean;
-  /** Keeps "Messaging" for screen readers only, on pages whose own heading already says it. */
+  /**
+   * For pages with no conversation open, whose own heading already says Messaging: the title is
+   * for screen readers only and the bar has no fill or divider, leaving just the window drag strip.
+   */
   readonly hideTitle?: boolean;
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
   return (
     <WorkspacePageHeader
-      data-chat-header
+      data-chat-header={hideTitle ? undefined : ""}
       electron={isElectron}
       reserveNativeControls={isElectron && trailingEdge}
-      className="relative border-border border-b bg-background"
+      className={cn("relative", !hideTitle && "border-border border-b bg-background")}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {icon}

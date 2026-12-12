@@ -470,7 +470,15 @@ describe("Messaging collaboration", () => {
       const panes = area.querySelectorAll(":scope > div > section,:scope > aside");
       expect(panes).toHaveLength(2);
       for (const pane of panes) {
-        expect(getComputedStyle(pane).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        const background = getComputedStyle(pane).backgroundColor;
+        if (pane.tagName === "ASIDE") {
+          // The thread sits on a raised layer that stays translucent over the wallpaper.
+          const alpha = Number(/\/\s*([\d.]+)\)$/u.exec(background)?.[1] ?? 1);
+          expect(alpha).toBeGreaterThan(0);
+          expect(alpha).toBeLessThan(1);
+        } else {
+          expect(background).toBe("rgba(0, 0, 0, 0)");
+        }
         expect(
           getComputedStyle(pane.querySelector(".messages-timeline-scroll")!).backgroundColor,
         ).toBe("rgba(0, 0, 0, 0)");

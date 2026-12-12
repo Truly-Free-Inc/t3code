@@ -114,14 +114,14 @@ export function TeamRelayReactions({
                 disabled={!canReact || busy}
                 aria-label={gt`${{ emoji: reaction.emoji }} ${{ count: reaction.count }}`}
                 className={cn(
-                  "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default",
+                  "inline-flex h-6 items-center gap-1 rounded-full border ps-1.5 pe-2 font-medium text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default",
                   mine
                     ? "border-info/60 bg-info/10 font-semibold text-info-foreground"
                     : "border-border bg-messaging-elevated text-foreground enabled:hover:border-input",
                 )}
                 onClick={() => onToggle(reaction)}
               >
-                <span aria-hidden className="text-sm leading-none">
+                <span aria-hidden className="text-base leading-none">
                   {reaction.emoji}
                 </span>
                 <span aria-hidden>{reaction.count}</span>

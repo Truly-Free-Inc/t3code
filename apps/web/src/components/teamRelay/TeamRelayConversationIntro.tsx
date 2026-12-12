@@ -7,7 +7,8 @@ import { T, useGT } from "gt-react";
 import { HashIcon, LockIcon, PencilIcon, ShieldIcon, UserPlusIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
-import { TeamRelayAvatar, TeamRelayAvatarStack } from "./TeamRelayAvatar";
+import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
+import { distinctPeople, personKey, presenceOf } from "./teamRelayAvatar.logic";
 
 /**
  * The top of a conversation's history, and the whole of an empty one: what this place is and
@@ -33,9 +34,10 @@ export function TeamRelayConversationIntro({
 }) {
   const gt = useGT();
   const confidential = conversation._tag === "confidential";
+  const me = personKey(overview.me, overview.people);
   const others = confidential
     ? [conversation.peer]
-    : (channel?.members ?? []).filter((member) => member !== overview.me);
+    : distinctPeople(channel?.members ?? [], overview.people).filter((key) => key !== me);
 
   if (confidential || channel?.kind === "dm") {
     return (
@@ -43,28 +45,27 @@ export function TeamRelayConversationIntro({
         aria-label={gt`Conversation start`}
         className="grid justify-items-start gap-3 px-3 pt-8 pb-4 @md/pane:px-5"
       >
-        {others.length === 1 ? (
-          <TeamRelayAvatar pubkey={others[0]!} people={overview.people} size={72} />
-        ) : (
-          <TeamRelayAvatarStack
-            pubkeys={others}
+        {others.length <= 1 ? (
+          <TeamRelayAvatar
+            pubkey={others[0] ?? me}
             people={overview.people}
             size={72}
-            max={3}
-            className="-space-x-2"
+            presence={presenceOf(others[0] ?? me, overview.people)}
           />
+        ) : (
+          <TeamRelayGroupAvatar pubkeys={others} people={overview.people} size={72} />
         )}
-        <div className="grid gap-1">
+        <div className="grid gap-1.5">
           <h2 className="font-bold text-xl">{title}</h2>
-          <p className="flex items-center gap-1.5 text-messaging-muted text-sm">
+          <p className="flex items-center gap-1.5 text-messaging-muted text-xs">
             {confidential ? (
               <>
-                <LockIcon aria-hidden className="size-3.5 shrink-0" />
+                <LockIcon aria-hidden className="size-3 shrink-0" />
                 {gt`End-to-end encrypted. Only you and this person can read it.`}
               </>
             ) : (
               <>
-                <ShieldIcon aria-hidden className="size-3.5 shrink-0" />
+                <ShieldIcon aria-hidden className="size-3 shrink-0" />
                 {gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
               </>
             )}

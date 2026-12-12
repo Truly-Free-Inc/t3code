@@ -1373,9 +1373,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
   --code-foreground: var(--foreground);
   /* Messaging only. Secondary text and icons (timestamps, meta, helper lines, toolbar glyphs) as
-     a share of the foreground, so they clear 4.5:1 over any pane, hover or wallpaper; the global
-     muted-foreground stays as the rest of the app uses it. */
-  --messaging-muted-foreground: color-mix(in srgb, var(--contrast-foreground) 68%, transparent);
+     a share of the foreground, so small antialiased text still clears 4.5:1 over any pane, hover,
+     raised layer or wallpaper; the global muted-foreground stays as the rest of the app uses it. */
+  --messaging-muted-foreground: color-mix(in srgb, var(--contrast-foreground) 72%, transparent);
   /* Raised Messaging surfaces (composer, cards, pills, popovers, docks): the theme's popover,
      plus a soft step in dark where popover and pane are both near black. */
   --messaging-elevated: var(--popover);

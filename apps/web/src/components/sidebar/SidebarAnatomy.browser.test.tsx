@@ -146,9 +146,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
     const codeBox = measure();
 
     await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
-    await expect
-      .element(screen.getByText("Sign in to see your channels and messages."))
-      .toBeVisible();
+    await expect.element(screen.getByText("Sign in to see your conversations.")).toBeVisible();
     expect(screen.container.querySelector('[data-sidebar-zone="search"]')).toBeNull();
     const messagingSwitcher = switcherBox();
 
@@ -296,7 +294,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
     expect(screen.getByRole("link", { name: "Compliance" }).elements()).toHaveLength(0);
   });
 
-  it("renders person avatar + presence dot for 1:1 DM, bot avatar for Bot DM, and UsersIcon for Group DM (D-06)", async () => {
+  it("renders person avatar + presence dot for 1:1 DM, bot avatar for Bot DM, and a two-face group avatar for Group DM (D-06)", async () => {
     using env = setup();
     await using screen = await render(
       <RegistryContext value={env.registry}>
@@ -316,7 +314,25 @@ describe("SidebarAnatomy (Stream S1)", () => {
 
     const groupRow = screen.getByRole("link", { name: /Bryant Stephens, Carla Diaz/ }).element();
     expect(groupRow.querySelector('[data-dm-avatar="group"]')).not.toBeNull();
-    expect(groupRow.querySelector('[data-dm-avatar="person"]')).toBeNull();
+    expect(groupRow.querySelectorAll('[data-dm-avatar="group"] [data-dm-avatar]')).toHaveLength(2);
+    expect(groupRow.querySelector("[data-presence-dot]")).toBeNull();
+  });
+
+  it("offers New channel and Browse channels from the Channels section's add button", async () => {
+    using env = setup();
+    await using screen = await render(
+      <RegistryContext value={env.registry}>
+        <SidebarProvider>
+          <SidebarMessagingNav onNavigate={() => {}} />
+        </SidebarProvider>
+      </RegistryContext>,
+      { router: "/messaging/chat" },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Add channels" }));
+    await expect.element(page.getByRole("menuitem", { name: "New channel" })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Browse channels" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "New message" })).toBeInTheDocument();
   });
 
   it("renders reduced-motion-safe loading skeletons while Messaging overview loads (D-08)", async () => {

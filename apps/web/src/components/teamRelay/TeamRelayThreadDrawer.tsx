@@ -1,6 +1,6 @@
 import type { EnvironmentId, TeamRelayChatOverview } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, CornerLeftUpIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -63,7 +63,7 @@ export function TeamRelayThreadDrawer({
   return (
     <aside
       aria-label={gt`Thread`}
-      className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-[26rem] @3xl/messaging:flex-none @3xl/messaging:border-border @3xl/messaging:border-s"
+      className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-[26rem] @3xl/messaging:flex-none @3xl/messaging:border-border @3xl/messaging:border-s @3xl/messaging:bg-messaging-elevated/60"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.preventDefault();
@@ -74,7 +74,7 @@ export function TeamRelayThreadDrawer({
       <header
         data-chat-header
         className={cn(
-          "flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-border border-b bg-background ps-2 pe-(--workspace-gutter-end) @3xl/messaging:ps-5",
+          "flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-border border-b bg-background ps-2 pe-(--workspace-gutter-end) @3xl/messaging:bg-transparent @3xl/messaging:ps-5",
           isElectron && "drag-region wco:pe-(--workspace-native-controls-inset)",
         )}
       >
@@ -120,16 +120,19 @@ export function TeamRelayThreadDrawer({
               {gt`This thread's first message isn't loaded. Scroll the channel back to find it.`}
             </p>
           )}
-          <div className="my-1 flex h-7 items-center gap-2 px-3 text-messaging-muted text-xs @md/pane:px-5">
+          <div className="my-1 flex h-7 items-center gap-2 px-3 font-medium text-messaging-muted text-xs @md/pane:px-5">
             <span>
               {replies.length === 1 ? gt`1 reply` : gt`${{ count: replies.length }} replies`}
             </span>
             <span aria-hidden className="h-px flex-1 bg-border" />
             {onShowSource ? (
-              <Button size="xs" variant="ghost-muted" onClick={onShowSource}>
-                <CornerLeftUpIcon />
+              <button
+                type="button"
+                className="rounded-sm font-semibold text-info-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                onClick={onShowSource}
+              >
                 <T context="jump to the thread's first message in its channel">View in channel</T>
-              </Button>
+              </button>
             ) : null}
           </div>
           {replies.map((reply) => (

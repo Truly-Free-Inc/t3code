@@ -32,9 +32,11 @@ import {
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { dialogPrimaryVariant } from "./messagingDialog";
 import { channelPeople, displayName, otherPeople } from "./teamRelayChat.logic";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { TeamRelayPeoplePicker } from "./TeamRelayPeoplePicker";
@@ -167,7 +169,6 @@ export function TeamRelayCreateChannelDialog({
                 candidates={candidates}
                 selected={people}
                 onChange={setPeople}
-                compact
                 label={gt`People and bots to add`}
               />
             </fieldset>
@@ -182,7 +183,12 @@ export function TeamRelayCreateChannelDialog({
           <Button variant="outline" onClick={onClose} disabled={busy}>
             <T>Cancel</T>
           </Button>
-          <Button type="submit" form="team-relay-create-channel" disabled={busy || !name.trim()}>
+          <Button
+            type="submit"
+            form="team-relay-create-channel"
+            variant={dialogPrimaryVariant(name.trim() !== "")}
+            disabled={busy || !name.trim()}
+          >
             <T context="verb, create a channel">Create</T>
           </Button>
         </DialogFooter>
@@ -293,55 +299,63 @@ export function TeamRelayBrowseChannelsDialog({
                 {gt`No channels match.`}
               </p>
             ) : (
-              <ul className="divide-y rounded-lg border">
-                {channels.map((channel) => (
-                  <li
-                    key={channel.groupId}
-                    className="flex min-h-14 items-center gap-3 px-3 py-2 first:rounded-t-lg last:rounded-b-lg hover:bg-accent/50"
-                  >
-                    <span
-                      aria-hidden
-                      className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-messaging-muted [&_svg]:size-4"
-                    >
-                      {channel.kind === "private" ? <LockIcon /> : <HashIcon />}
-                    </span>
-                    <div className="grid min-w-0 flex-1 gap-0.5">
-                      <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
-                        <span className="truncate">{channel.name}</span>
-                        {channel.archived ? (
-                          <Badge variant="outline" size="sm">
-                            <T context="channel state">Archived</T>
-                          </Badge>
-                        ) : null}
-                      </span>
-                      <span className="truncate text-messaging-muted text-xs">
-                        {[
-                          channel.members.length === 1
-                            ? gt`1 member`
-                            : gt`${{ count: channel.members.length }} members`,
-                          channel.about || null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    </div>
-                    {channel.member || channel.archived ? (
-                      <Button size="xs" variant="ghost" onClick={() => onOpen(channel.groupId)}>
-                        <T context="open a channel">Open</T>
-                      </Button>
-                    ) : (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => void join(channel.groupId)}
+              <div className="overflow-hidden rounded-lg border">
+                <ScrollArea scrollFade className="max-h-80">
+                  <ul className="divide-y">
+                    {channels.map((channel) => (
+                      <li
+                        key={channel.groupId}
+                        className="flex min-h-14 items-center gap-3 px-3 py-2 hover:bg-accent/50"
                       >
-                        <T context="join a chat channel">Join</T>
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                        <span
+                          aria-hidden
+                          className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-messaging-muted [&_svg]:size-4"
+                        >
+                          {channel.kind === "private" ? <LockIcon /> : <HashIcon />}
+                        </span>
+                        <div className="grid min-w-0 flex-1 gap-0.5">
+                          <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+                            <span className="truncate">{channel.name}</span>
+                            {channel.archived ? (
+                              <Badge variant="outline" size="sm">
+                                <T context="channel state">Archived</T>
+                              </Badge>
+                            ) : null}
+                          </span>
+                          <span className="truncate text-messaging-muted text-xs">
+                            {[
+                              channel.members.length === 1
+                                ? gt`1 member`
+                                : gt`${{ count: channel.members.length }} members`,
+                              channel.about || null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </div>
+                        {channel.member || channel.archived ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => onOpen(channel.groupId)}
+                          >
+                            <T context="open a channel">Open</T>
+                          </Button>
+                        ) : (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => void join(channel.groupId)}
+                          >
+                            <T context="join a chat channel">Join</T>
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollArea>
+              </div>
             )}
           </div>
         </DialogPanel>
@@ -445,7 +459,12 @@ export function TeamRelayChannelInfoDialog({
                 </label>
                 {editable ? (
                   <div className="flex justify-end">
-                    <Button type="submit" size="sm" disabled={busy || !metadataChanged}>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant={dialogPrimaryVariant(metadataChanged)}
+                      disabled={busy || !metadataChanged}
+                    >
                       <T>Save</T>
                     </Button>
                   </div>
@@ -458,44 +477,48 @@ export function TeamRelayChannelInfoDialog({
                   ? gt`1 member`
                   : gt`${{ count: channel.members.length }} members`}
               </h3>
-              <ul className="grid max-h-48 gap-0.5 overflow-y-auto rounded-md border p-1">
-                {channel.members.map((member) => {
-                  return (
-                    <li
-                      key={member}
-                      className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1 text-sm"
-                    >
-                      <TeamRelayAvatar
-                        pubkey={member}
-                        people={overview.people}
-                        size={24}
-                        surface="elevated"
-                      />
-                      <span className="flex-1 truncate">
-                        {displayName(member, overview.people)}
-                        {member === overview.me ? ` ${gt`(you)`}` : ""}
-                      </span>
-                      {editable && member !== overview.me && channel.kind !== "t3_thread" ? (
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          disabled={busy}
-                          aria-label={gt`Remove ${{ name: displayName(member, overview.people) }}`}
-                          onClick={() =>
-                            void run({
-                              _tag: "removeUser",
-                              groupId: channel.groupId,
-                              pubkey: member,
-                            })
-                          }
+              <div className="overflow-hidden rounded-lg border">
+                <ScrollArea scrollFade className="max-h-80">
+                  <ul className="grid gap-0.5 p-1">
+                    {channel.members.map((member) => {
+                      return (
+                        <li
+                          key={member}
+                          className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1 text-sm"
                         >
-                          <UserMinusIcon />
-                        </Button>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
+                          <TeamRelayAvatar
+                            pubkey={member}
+                            people={overview.people}
+                            size={24}
+                            surface="elevated"
+                          />
+                          <span className="flex-1 truncate">
+                            {displayName(member, overview.people)}
+                            {member === overview.me ? ` ${gt`(you)`}` : ""}
+                          </span>
+                          {editable && member !== overview.me && channel.kind !== "t3_thread" ? (
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              disabled={busy}
+                              aria-label={gt`Remove ${{ name: displayName(member, overview.people) }}`}
+                              onClick={() =>
+                                void run({
+                                  _tag: "removeUser",
+                                  groupId: channel.groupId,
+                                  pubkey: member,
+                                })
+                              }
+                            >
+                              <UserMinusIcon />
+                            </Button>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </ScrollArea>
+              </div>
               {editable && channel.kind !== "t3_thread" ? (
                 <p className="text-messaging-muted text-xs">
                   <T>Only approved team bots can join channels. Type @ to mention one.</T>
@@ -707,7 +730,11 @@ export function TeamRelayNewDmDialog({
           <Button variant="outline" onClick={onClose} disabled={busy}>
             <T>Cancel</T>
           </Button>
-          <Button disabled={busy || people.length === 0} onClick={() => void start()}>
+          <Button
+            variant={dialogPrimaryVariant(people.length > 0)}
+            disabled={busy || people.length === 0}
+            onClick={() => void start()}
+          >
             <T context="start a conversation">Start</T>
           </Button>
         </DialogFooter>

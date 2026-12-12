@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { dialogPrimaryVariant } from "./messagingDialog";
 import { teamRelayShareDialogThreadAtom } from "./teamRelayShareDialogState";
 
 /** Suggestions aren't supported by this host yet, so the level isn't offered. */
@@ -269,6 +270,7 @@ function TeamRelayShareDialog({
                 </Select>
                 <Button
                   size="sm"
+                  variant={dialogPrimaryVariant(canEdit && subjectId.trim() !== "")}
                   disabled={!canEdit || busy || subjectId.trim() === ""}
                   onClick={() => void add()}
                 >

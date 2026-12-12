@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
   ChevronDownIcon,
@@ -27,8 +27,9 @@ import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { Button } from "../ui/button";
 import type { MessagingDialog } from "./messagingDialog";
-import { TeamRelayAvatar } from "./TeamRelayAvatar";
-import { distinctPeople, personKey, personOf } from "./teamRelayAvatar.logic";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
+import { distinctPeople, personKey, presenceOf } from "./teamRelayAvatar.logic";
 import { channelTitle, displayName, unreadOf } from "./teamRelayChat.logic";
 import { conversationBadge } from "./teamRelayConversationList.logic";
 
@@ -39,25 +40,16 @@ function dmIconForChannel(
   const me = personKey(overview.me, overview.people);
   const others = distinctPeople(channel.members, overview.people).filter((key) => key !== me);
   if (others.length > 1) {
-    return (
-      <span
-        data-dm-avatar="group"
-        aria-hidden
-        className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm bg-sidebar-foreground/10 font-semibold text-2xs text-sidebar-foreground tabular-nums"
-      >
-        {others.length + 1}
-      </span>
-    );
+    return <TeamRelayGroupAvatar pubkeys={others} people={overview.people} size={20} />;
   }
   const peer = others[0] ?? channel.groupId;
-  const bot = personOf(peer, overview.people)?.bot === true;
   return (
     <TeamRelayAvatar
       pubkey={peer}
       people={overview.people}
       size={20}
       surface="sidebar"
-      presence={bot ? "online" : "offline"}
+      presence={presenceOf(peer, overview.people)}
     />
   );
 }
@@ -160,14 +152,8 @@ export function TeamRelayConversationList({
             title={section.title}
             open={open}
             onToggle={needle === "" ? () => toggleSection(section.id) : undefined}
-            addLabel={
-              section.add === "create"
-                ? gt`New channel`
-                : section.add === "dm"
-                  ? gt`New message`
-                  : null
-            }
-            onAdd={section.add && channels.length > 0 ? () => onDialog(section.add) : undefined}
+            add={section.add}
+            onDialog={onDialog}
           >
             {open && channels.length === 0 ? (
               <SidebarMenu>
@@ -288,17 +274,20 @@ function ConversationSection({
   title,
   open,
   onToggle,
-  addLabel = null,
-  onAdd,
+  add = null,
+  onDialog,
   children,
 }: {
   readonly title: string;
   readonly open: boolean;
   readonly onToggle?: (() => void) | undefined;
-  readonly addLabel?: string | null;
-  readonly onAdd?: (() => void) | undefined;
+  /** Channels add by creating or browsing; DMs by starting a new message. */
+  readonly add?: "create" | "dm" | null;
+  readonly onDialog?: ((dialog: "create" | "browse" | "dm") => void) | undefined;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
+  const [menuOpen, setMenuOpen] = useState(false);
   const Caret = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <section aria-label={title} className="group/section grid gap-0.5">
@@ -316,11 +305,43 @@ function ConversationSection({
         ) : (
           <p className="truncate px-2 font-medium text-sidebar-muted-foreground text-xs">{title}</p>
         )}
-        {addLabel && onAdd ? (
-          <span className="ml-auto flex opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100 pointer-coarse:opacity-100">
-            <Button size="icon-xs" variant="ghost-muted" aria-label={addLabel} onClick={onAdd}>
-              <PlusIcon />
-            </Button>
+        {add && onDialog ? (
+          <span
+            className={cn(
+              "ml-auto flex opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100 pointer-coarse:opacity-100",
+              menuOpen && "opacity-100",
+            )}
+          >
+            {add === "dm" ? (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`New message`}
+                onClick={() => onDialog("dm")}
+              >
+                <PlusIcon />
+              </Button>
+            ) : (
+              <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+                <MenuTrigger
+                  render={
+                    <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Add channels`} />
+                  }
+                >
+                  <PlusIcon />
+                </MenuTrigger>
+                <MenuPopup align="start">
+                  <MenuItem onClick={() => onDialog("create")}>
+                    <PlusIcon />
+                    <T>New channel</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => onDialog("browse")}>
+                    <CompassIcon />
+                    <T>Browse channels</T>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            )}
           </span>
         ) : null}
       </div>

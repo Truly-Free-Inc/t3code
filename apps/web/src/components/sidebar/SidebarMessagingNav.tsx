@@ -1,7 +1,7 @@
 import { teamRelayConversationKey, type EnvironmentId } from "@t3tools/contracts";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { CompassIcon, SquarePenIcon } from "lucide-react";
+import { SquarePenIcon } from "lucide-react";
 
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
@@ -21,7 +21,7 @@ const CHAT_PATH = COMMS_TAB_PATHS.chat;
 
 /**
  * Zone 3 search and action row for Messaging mode: live-filters Zone 4 conversations and opens
- * full-text search on Enter, paired with Browse channels and New message action icons.
+ * full-text search on Enter, beside New message. Browsing lives on the Channels section's "+".
  */
 export function SidebarMessagingHeader({
   searchQuery,
@@ -110,22 +110,13 @@ export function SidebarMessagingHeader({
       ariaLabel={gt`Search messaging`}
       clearAriaLabel={gt`Clear messaging search`}
       actions={
-        <>
-          <SidebarHeaderIconButton
-            label={gt`Browse channels`}
-            disabled={!connected}
-            onClick={() => openDialog("browse")}
-          >
-            <CompassIcon />
-          </SidebarHeaderIconButton>
-          <SidebarHeaderIconButton
-            label={gt`New message`}
-            disabled={!connected}
-            onClick={() => openDialog("dm")}
-          >
-            <SquarePenIcon />
-          </SidebarHeaderIconButton>
-        </>
+        <SidebarHeaderIconButton
+          label={gt`New message`}
+          disabled={!connected}
+          onClick={() => openDialog("dm")}
+        >
+          <SquarePenIcon />
+        </SidebarHeaderIconButton>
       }
     />
   );

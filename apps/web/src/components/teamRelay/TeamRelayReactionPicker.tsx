@@ -34,11 +34,11 @@ export function TeamRelayReactionPicker({
             />
           }
         >
-          <SmilePlusIcon aria-hidden className="size-3.5" />
+          <SmilePlusIcon aria-hidden className="size-4" />
         </PopoverTrigger>
       ) : (
         <PopoverTrigger
-          render={<Button size="icon-xs" variant="ghost-muted" aria-label={gt`Emoji`} />}
+          render={<Button size="icon" variant="ghost-muted" aria-label={gt`Emoji`} />}
         >
           <SmilePlusIcon />
         </PopoverTrigger>

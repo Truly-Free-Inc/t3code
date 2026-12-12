@@ -8,6 +8,7 @@ import {
   initialsFor,
   personKey,
   personPicture,
+  presenceOf,
 } from "./teamRelayAvatar.logic";
 
 const SAMIR = "b8".repeat(32);
@@ -84,5 +85,15 @@ describe("initialsFor", () => {
 
   it("keeps multi-unit characters whole", () => {
     expect(initialsFor("Émile 😀")).toBe("É😀");
+  });
+});
+
+describe("presenceOf", () => {
+  it("shows bots online and people with the quiet ring, on every key of theirs", () => {
+    const BOT = "d1".repeat(32);
+    const people = [...PEOPLE, { pubkey: BOT, displayName: "Release Bot", bot: true as const }];
+    expect(presenceOf(BOT, people)).toBe("online");
+    expect(presenceOf(SAMIR_PHONE, people)).toBe("offline");
+    expect(presenceOf(STRANGER, people)).toBe("offline");
   });
 });

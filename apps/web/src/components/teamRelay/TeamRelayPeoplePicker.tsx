@@ -9,8 +9,8 @@ import { sharedChannelCount } from "./teamRelayPeoplePicker.logic";
 
 /**
  * People and bots to pick, each with the avatar used everywhere else in Messaging, their name
- * and a meta line. By default the list grows and the dialog scrolls; `compact` gives it its own
- * scroll with a fade, for a dialog that has other fields below the fold.
+ * and a meta line. Lists in Messaging dialogs share `max-h-80`, which ends partway through a
+ * row inside the scroll fade, so the list reads as scrollable without a hard cut through text.
  */
 export function TeamRelayPeoplePicker({
   overview,
@@ -18,7 +18,6 @@ export function TeamRelayPeoplePicker({
   selected,
   onChange,
   full = false,
-  compact = false,
   label,
 }: {
   readonly overview: TeamRelayChatOverview;
@@ -27,7 +26,6 @@ export function TeamRelayPeoplePicker({
   readonly onChange: (next: ReadonlyArray<string>) => void;
   /** No more seats: unpicked rows are disabled. */
   readonly full?: boolean;
-  readonly compact?: boolean;
   readonly label: string;
 }) {
   const gt = useGT();
@@ -93,13 +91,9 @@ export function TeamRelayPeoplePicker({
   );
   return (
     <div className="overflow-hidden rounded-lg border">
-      {compact ? (
-        <ScrollArea scrollFade className="max-h-60">
-          {rows}
-        </ScrollArea>
-      ) : (
-        rows
-      )}
+      <ScrollArea scrollFade className="max-h-80">
+        {rows}
+      </ScrollArea>
     </div>
   );
 }

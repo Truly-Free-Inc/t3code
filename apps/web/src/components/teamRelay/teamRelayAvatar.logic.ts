@@ -35,20 +35,20 @@ export function personPicture(pubkey: string, people: People) {
 }
 
 /**
- * Calm tints with initials in the same hue, at 7:1 or better in light and dark, so a missing
- * picture sits quietly beside real ones instead of shouting in a saturated block.
+ * Solid calm tints with initials in the same hue, at 7:1 or better in light and dark. Solid in
+ * both themes, like a photo, so a missing picture reads as a sibling of real ones over any wallpaper.
  */
 export const AVATAR_FILLS = [
-  "bg-blue-200 text-blue-900 dark:bg-blue-400/25 dark:text-blue-100",
-  "bg-emerald-200 text-emerald-900 dark:bg-emerald-400/25 dark:text-emerald-100",
-  "bg-orange-200 text-orange-900 dark:bg-orange-400/25 dark:text-orange-100",
-  "bg-violet-200 text-violet-900 dark:bg-violet-400/25 dark:text-violet-100",
-  "bg-pink-200 text-pink-900 dark:bg-pink-400/25 dark:text-pink-100",
-  "bg-teal-200 text-teal-900 dark:bg-teal-400/25 dark:text-teal-100",
-  "bg-amber-200 text-amber-900 dark:bg-amber-400/25 dark:text-amber-100",
-  "bg-indigo-200 text-indigo-900 dark:bg-indigo-400/25 dark:text-indigo-100",
-  "bg-lime-200 text-lime-900 dark:bg-lime-400/25 dark:text-lime-100",
-  "bg-cyan-200 text-cyan-900 dark:bg-cyan-400/25 dark:text-cyan-100",
+  "bg-blue-200 text-blue-900 dark:bg-blue-800 dark:text-blue-100",
+  "bg-emerald-200 text-emerald-900 dark:bg-emerald-800 dark:text-emerald-100",
+  "bg-orange-200 text-orange-900 dark:bg-orange-800 dark:text-orange-100",
+  "bg-violet-200 text-violet-900 dark:bg-violet-800 dark:text-violet-100",
+  "bg-pink-200 text-pink-900 dark:bg-pink-800 dark:text-pink-100",
+  "bg-teal-200 text-teal-900 dark:bg-teal-800 dark:text-teal-100",
+  "bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100",
+  "bg-indigo-200 text-indigo-900 dark:bg-indigo-800 dark:text-indigo-100",
+  "bg-lime-200 text-lime-900 dark:bg-lime-800 dark:text-lime-100",
+  "bg-cyan-200 text-cyan-900 dark:bg-cyan-800 dark:text-cyan-100",
 ] as const;
 
 /** One fill per person, the same on every device key. */
@@ -69,6 +69,14 @@ export function initialsFor(name: string) {
   if (words.length === 0) return "?";
   if (words.length === 1) return [...words[0]!].slice(0, 2).join("").toUpperCase();
   return `${[...words[0]!][0] ?? ""}${[...words.at(-1)!][0] ?? ""}`.toUpperCase();
+}
+
+/**
+ * The presence dot for a 1:1 DM. The relay reports no human presence, so people show the quiet
+ * hollow ring and bots, which answer whenever their host runs, show as online.
+ */
+export function presenceOf(pubkey: string, people: People): "online" | "offline" {
+  return personOf(pubkey, people)?.bot ? "online" : "offline";
 }
 
 /** Distinct people among these keys, in order, each under their main key. */

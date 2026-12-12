@@ -53,7 +53,7 @@ export function MessagingSignInCard({
     return (
       <p className={cn("px-2 text-sidebar-muted-foreground text-xs", className)} role="status">
         {prompt.kind === "sign-in" ? (
-          <T>Sign in to see your channels and messages.</T>
+          <T>Sign in to see your conversations.</T>
         ) : (
           <T>Messaging isn't connected.</T>
         )}
