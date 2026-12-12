@@ -4,6 +4,7 @@ import {
   botBuiltInTools,
   botMcpServerAllowed,
   BOT_MESSAGE_OWNER_TOOL,
+  BOT_REQUEST_SECRET_TOOL,
   BOT_SKILL_PROPOSE_TOOL,
   botSkillInvocationAllowed,
   botToolAllowed,
@@ -103,6 +104,11 @@ describe("botToolAllowed", () => {
 
   it("lets every bot message its owner unless a deny glob matches", () => {
     assert.isTrue(botToolAllowed(policy, BOT_MESSAGE_OWNER_TOOL));
+    // Asking only shows the owner a secret card, so every bot may, unless denied.
+    assert.isTrue(botToolAllowed(policy, BOT_REQUEST_SECRET_TOOL));
+    assert.isFalse(
+      botToolAllowed({ ...policy, deny: ["mcp__t3-code__*"] }, BOT_REQUEST_SECRET_TOOL),
+    );
     assert.isFalse(
       botToolAllowed({ ...policy, deny: ["mcp__t3-code__*"] }, BOT_MESSAGE_OWNER_TOOL),
     );

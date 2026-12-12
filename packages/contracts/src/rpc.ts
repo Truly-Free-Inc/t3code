@@ -512,6 +512,14 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  BotSecretRequestAnswerInput,
+  BotSecretRequestCancelInput,
+  BotSecretRequestError,
+  BotSecretRequestListInput,
+  BotSecretRequestListResult,
+  BotSecretRequestResult,
+} from "./botLifecycle.ts";
+import {
   BotAuditListInput,
   BotAuditListResult,
   BotDeleteInput,
@@ -784,6 +792,9 @@ export const WS_METHODS = {
   botsRunProactiveNow: "bots.runProactiveNow",
   botsAuditList: "bots.auditList",
   botsKillSwitch: "bots.killSwitch",
+  botsSecretRequestList: "bots.secretRequestList",
+  botsSecretRequestAnswer: "bots.secretRequestAnswer",
+  botsSecretRequestCancel: "bots.secretRequestCancel",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2855,6 +2866,24 @@ const WsBotsKillSwitchRpc = Rpc.make(WS_METHODS.botsKillSwitch, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsSecretRequestListRpc = Rpc.make(WS_METHODS.botsSecretRequestList, {
+  payload: BotSecretRequestListInput,
+  success: BotSecretRequestListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsSecretRequestAnswerRpc = Rpc.make(WS_METHODS.botsSecretRequestAnswer, {
+  payload: BotSecretRequestAnswerInput,
+  success: BotSecretRequestResult,
+  error: Schema.Union([BotSecretRequestError, BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsSecretRequestCancelRpc = Rpc.make(WS_METHODS.botsSecretRequestCancel, {
+  payload: BotSecretRequestCancelInput,
+  success: BotSecretRequestResult,
+  error: Schema.Union([BotSecretRequestError, BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
   payload: BotDeleteInput,
   success: BotDeleteResult,
@@ -3181,6 +3210,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsSetEnabledRpc,
   WsBotsAuditListRpc,
   WsBotsKillSwitchRpc,
+  WsBotsSecretRequestListRpc,
+  WsBotsSecretRequestAnswerRpc,
+  WsBotsSecretRequestCancelRpc,
   WsBotsDeleteRpc,
   WsBotsMessageRpc,
   WsBotsPlanRoutineImportRpc,

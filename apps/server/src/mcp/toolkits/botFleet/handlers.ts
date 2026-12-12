@@ -9,6 +9,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
+import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -18,6 +19,7 @@ import { unavailable } from "../../threadAccess.ts";
 import {
   BOT_CREATE_TOOL,
   BOT_KILL_SWITCH_TOOL,
+  BOT_REQUEST_SECRET_TOOL,
   BOT_LIST_TOOL,
   BOT_MESSAGE_OWNER_TOOL,
   BOT_MESSAGE_TOOL,
@@ -370,6 +372,38 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         })
         .pipe(Effect.mapError(toFailure));
       return { threadId: woke.threadId, delivered: true };
+    }),
+  ),
+  [BOT_REQUEST_SECRET_TOOL]: McpToolAccess.writesWithCapability((params) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const botThreads = yield* BotThreads.BotThreads;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const requests = yield* BotSecretRequests.BotSecretRequests;
+      if (scope.thread === undefined || scope.thread.subagent === true) {
+        return yield* denied(`Only a bot's own threads can call ${BOT_REQUEST_SECRET_TOOL}.`);
+      }
+      const threadId = scope.thread.threadId;
+      const callerBot = yield* botThreads
+        .forThread(threadId)
+        .pipe(Effect.mapError(botThreadsFailure));
+      if (callerBot === undefined) {
+        return yield* denied(`Only a bot's own threads can call ${BOT_REQUEST_SECRET_TOOL}.`);
+      }
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+      // The card is bound to whoever asked this turn; a turn nobody asked is the owner's.
+      const turn = yield* currentTurn(threadId, shell);
+      const request = yield* requests
+        .create({
+          botId: callerBot.botId,
+          asker: turn?.asker ?? BotThreads.T3_OWNER_ASKER,
+          threadId,
+          keyName: params.keyName,
+          serviceTitle: params.serviceTitle,
+          approvedHost: params.approvedHost,
+        })
+        .pipe(Effect.mapError(toFailure));
+      return { requestId: request.requestId, expiresAt: request.expiresAt };
     }),
   ),
   [BOT_KILL_SWITCH_TOOL]: McpToolAccess.writes((params) =>

@@ -103,6 +103,7 @@ import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
 import * as Bots from "../src/bots/BotService.ts";
 import * as BotRoutines from "../src/bots/BotRoutines.ts";
 import * as BotSafety from "../src/bots/BotSafety.ts";
+import * as BotSecretRequests from "../src/bots/BotSecretRequests.ts";
 import { noRoutineHooks } from "../src/scheduledTasks/RoutineHooks.ts";
 import * as BotSkills from "../src/bots/BotSkills.ts";
 import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.ts";
@@ -1391,6 +1392,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(TeamRelayHost.TeamRelayHost)({}),
         Layer.mock(RoutineImportService.RoutineImportService)({}),
         Layer.mock(BotSafety.BotSafety)({}),
+        Layer.mock(BotSecretRequests.BotSecretRequests)({}),
         Layer.mock(Bots.BotService)({}),
         Layer.mock(BotRoutines.BotRoutines)({ hooks: noRoutineHooks }),
         Layer.mock(BotSkills.BotSkills)({}),

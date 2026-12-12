@@ -65,6 +65,7 @@ import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
 import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
+import { pastedSecretNotice, removePastedSecrets } from "./pastedSecrets.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
 import { BOT_HARD_NO_CODE } from "./toolPolicy.ts";
 
@@ -765,9 +766,29 @@ const make = Effect.gen(function* () {
     yield* ensureBrain(bot);
     const wakeId = input.wakeId ?? (yield* uuid);
     const messageId = MessageId.make(`bot-wake:${bot.id}:${wakeId}`);
+    // A secret pasted in a channel message never reaches the bot or its thread. T3 Code's own UI
+    // is the owner's private chat, which isn't kept for eDiscovery, so it is left alone.
+    const scanned = input.channel === BOT_T3_CHANNEL ? undefined : removePastedSecrets(input.text);
+    const wakeInput =
+      scanned === undefined || scanned.removed === 0
+        ? input
+        : {
+            ...input,
+            text: `${scanned.text}\n\n${pastedSecretNotice(input.asker.displayName)}`,
+          };
+    if (scanned !== undefined && scanned.removed > 0) {
+      yield* audit({
+        botId: bot.id,
+        kind: "wake",
+        subject: `${input.channel}:${input.conversationKey}`,
+        outcome: `secret-removed:${scanned.removed}`,
+        asker: input.asker,
+        ref: `secret:${wakeId}`,
+      }).pipe(Effect.mapError(failed("Could not record the wake.", bot.id)));
+    }
     const text = Option.isSome(behaviourRunner)
-      ? yield* behaviourRunner.value.prepareWake(input)
-      : input.text;
+      ? yield* behaviourRunner.value.prepareWake(wakeInput)
+      : wakeInput.text;
     const now = yield* nowIso;
     const proposedThreadId = ThreadId.make(`thread:bot:${yield* uuid}`);
     // The conversation is recorded before its thread exists, so the first turn already runs fenced.

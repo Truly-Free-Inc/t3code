@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as BotRoutines from "../bots/BotRoutines.ts";
 import * as BotSafety from "../bots/BotSafety.ts";
+import * as BotSecretRequests from "../bots/BotSecretRequests.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotSkills from "../bots/BotSkills.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
@@ -76,6 +77,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
   Layer.mock(BotRoutines.BotRoutines)({ hooks: noRoutineHooks }),
   Layer.mock(BotSafety.BotSafety)({}),
+  Layer.mock(BotSecretRequests.BotSecretRequests)({}),
   Layer.mock(BotService.BotService)({}),
   Layer.mock(BotSkills.BotSkills)({}),
   Layer.mock(BotThreads.BotThreads)({}),
