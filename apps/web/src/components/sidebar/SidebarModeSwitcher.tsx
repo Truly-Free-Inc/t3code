@@ -131,7 +131,7 @@ function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
         data-switcher-badge="messaging"
         aria-label={gt`${{ count: totalUnread }} unread messages`}
         className={cn(
-          "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-2xs font-semibold leading-none tabular-nums",
+          "-ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-2xs font-semibold leading-none tabular-nums",
           hasUrgent
             ? "bg-primary text-primary-foreground"
             : "bg-sidebar-foreground/10 text-sidebar-foreground",
