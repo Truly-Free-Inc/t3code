@@ -290,6 +290,7 @@ import {
   type AppSection,
 } from "./sidebar/mainAppLocation";
 import { SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
+import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -3651,6 +3652,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <BotsSwitcherStatusDot botThreads={botThreads} activeThreadKey={routeThreadKey} />
               </Toggle>
             </ToggleGroup>
+            {sidebarMode === "messaging" ? null : (
+              <MessagingSignInPrompt
+                variant="card"
+                dismissible
+                className="mx-0 mt-2"
+                onNavigate={() => {
+                  if (isMobile) setOpenMobile(false);
+                }}
+              />
+            )}
           </SidebarGroup>
         }
       >

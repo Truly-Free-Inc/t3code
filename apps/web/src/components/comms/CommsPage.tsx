@@ -12,6 +12,7 @@ import { Skeleton } from "../ui/skeleton";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { COMMS_TAB_PATHS, type CommsTab } from "./comms.logic";
 import { useCommsTabs } from "./useCommsTabs";
@@ -45,7 +46,6 @@ export function useComms(): CommsContextValue {
  * talks to the relay. Tabs follow the role the relay reports; the relay still decides each call.
  */
 export function CommsLayout() {
-  const gt = useGT();
   const environmentId = useTeamRelayChatEnvironmentId();
   return (
     <SidebarInset
@@ -56,9 +56,7 @@ export function CommsLayout() {
         {environmentId === null ? (
           <>
             <CommsHeader tabs={[]} />
-            <p className="p-6 text-muted-foreground text-sm">
-              {gt`Messaging isn't set up for this server yet. Open Settings → Messaging to connect.`}
-            </p>
+            <SignInEmptyState />
           </>
         ) : (
           <CommsBody key={environmentId} environmentId={environmentId}>
@@ -80,28 +78,34 @@ function CommsBody({
   readonly children: ReactNode;
 }) {
   const { status, statusSettled, tabs } = useCommsTabs(environmentId);
+  const signedOut = status?.state === "unbound" || status?.state === "not-configured";
   return (
     <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
       {header === "messaging" ? <CommsHeader tabs={tabs} /> : <OrgBotsHeader />}
-      {/* Bots and People reuse Settings rows, which read the scope; pin it to this server. */}
-      <SettingsScopeProvider search={{ machine: environmentId }} singleEnvironment onChange={noop}>
-        {children}
-      </SettingsScopeProvider>
+      {signedOut ? (
+        <SignInEmptyState />
+      ) : (
+        // Bots and People reuse Settings rows, which read the scope; pin it to this server.
+        <SettingsScopeProvider
+          search={{ machine: environmentId }}
+          singleEnvironment
+          onChange={noop}
+        >
+          {children}
+        </SettingsScopeProvider>
+      )}
     </CommsContext>
   );
 }
 
 /** `/bots/org`: the relay's team bots and approvals, inside the Bots workspace. */
 export function OrgBotsPage({ children }: { readonly children: ReactNode }) {
-  const gt = useGT();
   const environmentId = useTeamRelayChatEnvironmentId();
   if (environmentId === null) {
     return (
       <>
         <OrgBotsHeader />
-        <p className="p-6 text-muted-foreground text-sm">
-          {gt`Org team bots need Messaging. Open Settings → Messaging to connect.`}
-        </p>
+        <SignInEmptyState />
       </>
     );
   }
@@ -133,6 +137,14 @@ function OrgBotsHeader() {
 }
 
 const noop = () => {};
+
+function SignInEmptyState() {
+  return (
+    <div className="flex flex-1 items-start justify-center overflow-y-auto scrollbar-gutter-both p-6 pt-12">
+      <MessagingSignInPrompt variant="panel" />
+    </div>
+  );
+}
 
 function CommsHeader({ tabs }: { readonly tabs: ReadonlyArray<CommsTab> }) {
   const gt = useGT();
