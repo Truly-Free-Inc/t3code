@@ -69,6 +69,7 @@ const botInput = (overrides: Partial<BotUpsertInput> = {}): BotUpsertInput => ({
 const relayAsker = { channel: "team-relay", id: "person-1", displayName: "Pat" };
 
 interface World {
+  readonly sql: SqlClient.SqlClient;
   readonly launches: Ref.Ref<Array<ThreadLaunchService.ThreadLaunchInput>>;
   readonly commands: Ref.Ref<Array<OrchestrationV2ServerCommand>>;
   readonly threads: Ref.Ref<Set<ThreadId>>;
@@ -87,6 +88,7 @@ interface World {
 
 const makeWorld = Effect.gen(function* () {
   return {
+    sql: yield* SqlClient.SqlClient,
     launches: yield* Ref.make<Array<ThreadLaunchService.ThreadLaunchInput>>([]),
     commands: yield* Ref.make<Array<OrchestrationV2ServerCommand>>([]),
     threads: yield* Ref.make(new Set<ThreadId>()),
@@ -279,6 +281,13 @@ const serviceLayer = (
                   cause: new Error("No orchestration projection exists for this thread."),
                 });
               }
+              yield* world.sql`
+                INSERT OR IGNORE INTO orchestration_v2_projection_threads
+                  (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                   created_at, updated_at, payload_json)
+                VALUES (${input.threadId!}, ${input.projectId}, ${input.title}, 'claudeAgent',
+                  ${input.runtimeMode}, ${input.interactionMode}, '2026-01-01', '2026-01-01', '{}')
+              `.pipe(Effect.orDie);
             }).pipe(
               Effect.andThen(Ref.update(world.launches, (all) => [...all, input])),
               Effect.andThen(Ref.update(world.threads, (all) => new Set(all).add(input.threadId!))),
@@ -449,6 +458,34 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           yield* bots.upsert(botInput({ name: "Plain" }));
           yield* bots.upsert({ ...brainInput, name: "Off", enabled: false });
           assert.lengthOf(yield* Ref.get(world.launches), 1);
+
+          // The managed project was recreated after onboarding. A new chat must launch in
+          // the current one, keeping the existing brain and leaving the greeting alone.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE bot SET project_id = 'removed-project' WHERE bot_id = ${bot.id}`;
+          const next = yield* bots.message({ botId: bot.id, text: "hi" });
+          const second = (yield* Ref.get(world.launches))[1]!;
+          assert.notStrictEqual(next.threadId, bot.latestThreadId);
+          assert.strictEqual(second.projectId, botsProjectId);
+          assert.deepStrictEqual(second.workspaceStrategy, bot.workspaceStrategy);
+          assert.strictEqual(second.initialMessage?.text, "hi");
+          const latest = bots
+            .list()
+            .pipe(Effect.map(({ bots }) => bots.find((b) => b.id === bot.id)));
+          assert.strictEqual((yield* latest)?.latestThreadId, next.threadId);
+          assert.strictEqual((yield* latest)?.projectId, botsProjectId);
+
+          // A reservation that failed before thread.create must not replace the working chat.
+          yield* sql`INSERT INTO bot_conversation
+            SELECT bot_id, channel, 'failed', 'thread:bot:failed', asker_json, created_at
+            FROM bot_conversation WHERE thread_id = ${next.threadId}`;
+          assert.strictEqual((yield* latest)?.latestThreadId, next.threadId);
+          const followUp = yield* bots.wakeOwnerThread({
+            botId: bot.id,
+            text: "hello",
+            wakeId: "owner-next",
+          });
+          assert.strictEqual(followUp.threadId, next.threadId);
         }),
         { baseDir },
       );

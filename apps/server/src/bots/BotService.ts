@@ -351,17 +351,26 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // A wake reserves its conversation before launching so the first turn is fenced. Only
+  // a committed thread can be shown in the hub or receive messages for the owner.
+  const ownerChats = sql`
+    FROM bot_conversation c
+    JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
+    WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+      AND c.channel = ${BOT_T3_CHANNEL}
+      AND c.conversation_key NOT LIKE 'routine:%'
+      AND c.conversation_key != 'behaviour:proactive'
+  `;
+  const botsWithLatestChat = sql`
+    SELECT bot.*, (
+      SELECT c.thread_id ${ownerChats} AND c.bot_id = bot.bot_id
+      ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1
+    ) AS latest_thread_id FROM bot
+  `;
+
   const findBot = Effect.fnUntraced(function* (id: BotId) {
     const rows = yield* sql<BotRow>`
-      SELECT bot.*, (
-        SELECT thread_id FROM bot_conversation
-        WHERE bot_conversation.bot_id = bot.bot_id
-          AND bot_conversation.channel = ${BOT_T3_CHANNEL}
-          AND bot_conversation.conversation_key NOT LIKE 'routine:%'
-          AND bot_conversation.conversation_key != 'behaviour:proactive'
-        ORDER BY created_at DESC, rowid DESC LIMIT 1
-      ) AS latest_thread_id
-      FROM bot
+      ${botsWithLatestChat}
       WHERE bot.bot_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
     return rows[0] === undefined ? undefined : yield* decodeRow(rows[0]);
@@ -424,15 +433,7 @@ const make = Effect.gen(function* () {
   const list: BotService["Service"]["list"] = Effect.fn("BotService.list")(function* () {
     yield* requireEnabledInSettings;
     const rows = yield* sql<BotRow>`
-      SELECT bot.*, (
-        SELECT thread_id FROM bot_conversation
-        WHERE bot_conversation.bot_id = bot.bot_id
-          AND bot_conversation.channel = ${BOT_T3_CHANNEL}
-          AND bot_conversation.conversation_key NOT LIKE 'routine:%'
-          AND bot_conversation.conversation_key != 'behaviour:proactive'
-        ORDER BY created_at DESC, rowid DESC LIMIT 1
-      ) AS latest_thread_id
-      FROM bot
+      ${botsWithLatestChat}
       ORDER BY name, bot_id
     `.pipe(
       NodeSqliteClient.readOnly,
@@ -688,7 +689,7 @@ const make = Effect.gen(function* () {
   /** The bot's brain folder, with any removed folder or seed file put back. */
   const ensureBrain = Effect.fnUntraced(function* (bot: Bot) {
     if (bot.brainPath === undefined || Option.isNone(workspace)) return undefined;
-    yield* workspace.value
+    const { projectId } = yield* workspace.value
       .ensureBrainFolder({
         botId: bot.id,
         name: bot.name,
@@ -697,7 +698,7 @@ const make = Effect.gen(function* () {
         existingPath: bot.brainPath,
       })
       .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", bot.id)));
-    return { workspace: workspace.value, brainPath: bot.brainPath };
+    return { workspace: workspace.value, brainPath: bot.brainPath, projectId };
   });
 
   const brainFileError =
@@ -771,7 +772,14 @@ const make = Effect.gen(function* () {
     if (!bot.enabled) return yield* fail("bot-disabled", "This bot is turned off.", bot.id);
     yield* requireEnforcingProvider(bot);
     // Puts back a brain folder or seed file someone removed, before the bot runs in it.
-    yield* ensureBrain(bot);
+    const brain = yield* ensureBrain(bot);
+    const projectId = brain?.projectId ?? bot.projectId;
+    if (projectId !== bot.projectId) {
+      yield* sql`UPDATE bot SET project_id = ${projectId}
+        WHERE bot_id = ${bot.id} AND project_id = ${bot.projectId}`.pipe(
+        Effect.mapError(failed("Could not reconnect the bot's brain folder.", bot.id)),
+      );
+    }
     const wakeId = input.wakeId ?? (yield* uuid);
     const messageId = MessageId.make(`bot-wake:${bot.id}:${wakeId}`);
     // A secret pasted in a channel message never reaches the bot or its thread. T3 Code's own UI
@@ -846,7 +854,7 @@ const make = Effect.gen(function* () {
         .launch({
           commandId: CommandId.make(`bot-conversation:${threadId}`),
           threadId,
-          projectId: bot.projectId,
+          projectId,
           title: bot.name,
           titleRenamed: true,
           modelSelection: bot.modelSelection,
@@ -896,12 +904,8 @@ const make = Effect.gen(function* () {
     "BotService.wakeOwnerThread",
   )(function* (input) {
     const rows = yield* sql<{ readonly conversation_key: string }>`
-      SELECT conversation_key FROM bot_conversation
-      WHERE bot_id = ${input.botId}
-        AND channel = ${BOT_T3_CHANNEL}
-        AND conversation_key NOT LIKE 'routine:%'
-        AND conversation_key != 'behaviour:proactive'
-      ORDER BY created_at DESC, rowid DESC LIMIT 1
+      SELECT c.conversation_key ${ownerChats} AND c.bot_id = ${input.botId}
+      ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(failed("Could not read the bot's conversations.", input.botId)),
