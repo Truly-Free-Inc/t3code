@@ -32,8 +32,10 @@ import {
   BookOpenIcon,
   BrainIcon,
   Clock3Icon,
+  CloudIcon,
   CopyIcon,
   PanelRightIcon,
+  ShieldIcon,
   SlidersHorizontalIcon,
   SquareMenuIcon,
   Trash2Icon,
@@ -46,8 +48,8 @@ import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { ComposerHandleContext } from "~/composerHandleContext";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
+import { useEnvironmentIdentities } from "~/state/environments";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useRightPanelSurfaceClose } from "~/hooks/useRightPanelSurfaceClose";
@@ -107,6 +109,7 @@ import { Toggle } from "../ui/toggle";
 import { ToggleGroup, Toggle as ToggleGroupItem } from "../ui/toggle-group";
 import { BotBrainPanel } from "./BotBrainPanel";
 import { BotComposer } from "./BotComposer";
+import { BotConfirmDialog } from "./BotConfirmDialog";
 import { BotDetailsCard } from "./BotDetailsCard";
 import { BotEditorForm, botToDraft } from "./BotEditorForm";
 import {
@@ -116,7 +119,9 @@ import {
   type BotDrawerSection,
   type BotSpriteState,
 } from "./botPresentation";
+import { BotHostingPanel } from "./BotHosting";
 import { BotRoutinesTab } from "./BotRoutinesTab";
+import { BotSafetyPanel, type BotAuditFeed } from "./BotSafetyPanel";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -143,6 +148,9 @@ const DRAWER_LABELS = {
   routines: msg({ context: "bot drawer section" })`Routines`,
   skills: msg({ context: "bot drawer section" })`Skills`,
   tools: msg({ context: "bot drawer section" })`Tools`,
+  safety: msg({ context: "bot drawer section" })`Safety`,
+  hosting: msg({ context: "bot drawer section" })`Hosting`,
+  computer: msg({ context: "bot drawer section" })`Computer`,
   settings: msg({ context: "bot drawer section" })`Settings`,
 } as const satisfies Record<BotDrawerSection, unknown>;
 
@@ -236,6 +244,9 @@ function BotHubBody({
     label: "use brain folder",
     reportFailure: false,
   });
+  const identities = useEnvironmentIdentities();
+  const hostLabel =
+    identities.find((identity) => identity.environmentId === environmentId)?.label ?? environmentId;
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [detailsPinnedWhilePanelOpen, setDetailsPinnedWhilePanelOpen] = useState(false);
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
@@ -808,6 +819,14 @@ function BotHubBody({
                       <WrenchIcon className="size-3.5" />
                       <span>{messages(DRAWER_LABELS.tools)}</span>
                     </ToggleGroupItem>
+                    <ToggleGroupItem value="safety">
+                      <ShieldIcon className="size-3.5" />
+                      <span>{messages(DRAWER_LABELS.safety)}</span>
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="hosting">
+                      <CloudIcon className="size-3.5" />
+                      <span>{messages(DRAWER_LABELS.hosting)}</span>
+                    </ToggleGroupItem>
                     <ToggleGroupItem value="settings">
                       <SlidersHorizontalIcon className="size-3.5" />
                       <span>{messages(DRAWER_LABELS.settings)}</span>
@@ -840,6 +859,35 @@ function BotHubBody({
                       />
                     </div>
                   </SettingsSection>
+                ) : drawerSection === "safety" ? (
+                  <BotSafetyTab environmentId={environmentId} bot={bot} canOperate={canOperate} />
+                ) : drawerSection === "hosting" ? (
+                  <BotHostingPanel
+                    botName={bot.name}
+                    sourceLabel={hostLabel}
+                    canOperate={canOperate}
+                  />
+                ) : drawerSection === "computer" ? (
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyTitle>{messages(DRAWER_LABELS.computer)}</EmptyTitle>
+                      <EmptyDescription>
+                        <T>
+                          Bot computers run on TruSphere. Move this bot to TruSphere Always-On to
+                          give it one.
+                        </T>
+                      </EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDrawerSection("hosting")}
+                      >
+                        <T>Open Hosting</T>
+                      </Button>
+                    </EmptyContent>
+                  </Empty>
                 ) : drawerSection === "tools" ? (
                   <BotToolsSection
                     environmentId={environmentId}
@@ -930,7 +978,7 @@ function BotChatCanvas({
         <p className="mt-1 max-w-md whitespace-pre-line text-sm text-muted-foreground line-clamp-3">
           {bot.instructions.trim() !== ""
             ? bot.instructions.trim()
-            : gt`Send a message to start a fenced conversation with this bot. It asks before any write.`}
+            : gt`Send a message to start a conversation with this bot. It uses its allowed tools without asking; see what it can do in Settings.`}
         </p>
         {onResumeLatest ? (
           <Button size="xs" variant="ghost" className="mt-3" onClick={onResumeLatest}>
@@ -1135,14 +1183,15 @@ function BotSettingsSection({
     reportFailure: false,
   });
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const deleteBot = async () => {
-    const text = `${gt`Delete "${{ name: bot.name }}"?`}\n${gt`This cannot be undone.`}`;
-    const confirmed =
-      (await requestConfirmDialog(text, { variant: "destructive" })) ?? window.confirm(text);
-    if (!confirmed) return;
     setDeleteFailure(null);
+    setDeleting(true);
     const result = await remove({ environmentId, input: { id: bot.id } });
+    setDeleting(false);
+    setConfirmingDelete(false);
     if (result._tag !== "Success") {
       setDeleteFailure(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
       return;
@@ -1174,7 +1223,7 @@ function BotSettingsSection({
               size="xs"
               variant="destructive-outline"
               disabled={!canOperate}
-              onClick={() => void deleteBot()}
+              onClick={() => setConfirmingDelete(true)}
             >
               <Trash2Icon className="size-3.5" />
               <T>Delete bot</T>
@@ -1182,6 +1231,62 @@ function BotSettingsSection({
           }
         />
       </SettingsSection>
+      <BotConfirmDialog
+        open={confirmingDelete}
+        busy={deleting}
+        title={gt`Delete "${{ name: bot.name }}"?`}
+        description={gt`This cannot be undone.`}
+        confirmLabel={<T>Delete bot</T>}
+        onConfirm={() => void deleteBot()}
+        onOpenChange={setConfirmingDelete}
+      />
     </div>
+  );
+}
+
+/** The Safety tab's data: the newest audit rows and the kill switch command. */
+/** Newest audit rows the Safety tab shows. */
+const BOT_AUDIT_PAGE = 100;
+
+function BotSafetyTab({
+  environmentId,
+  bot,
+  canOperate,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly canOperate: boolean;
+}) {
+  const gt = useGT();
+  const auditQuery = useEnvironmentQuery(
+    botsEnvironment.auditList({ environmentId, input: { botId: bot.id, limit: BOT_AUDIT_PAGE } }),
+  );
+  const canKill = useAtomValue(botsEnvironment.killSwitch.permissionAtom(environmentId));
+  const killSwitch = useAtomCommand(botsEnvironment.killSwitch, {
+    label: "bot kill switch",
+    reportFailure: false,
+  });
+  const audit: BotAuditFeed =
+    auditQuery.data !== undefined && auditQuery.data !== null
+      ? { status: "ready", entries: auditQuery.data.entries, hasMore: auditQuery.data.hasMore }
+      : auditQuery.error !== null
+        ? { status: "failed", message: auditQuery.error }
+        : { status: "loading" };
+  return (
+    <BotSafetyPanel
+      bot={bot}
+      canOperate={canOperate && canKill}
+      audit={audit}
+      killSwitch={async (drill, reason) => {
+        const result = await killSwitch({
+          environmentId,
+          input: { botId: bot.id, reason, ...(drill ? { drill } : {}) },
+        });
+        auditQuery.refresh();
+        return result._tag === "Success"
+          ? result.value
+          : (botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
+      }}
+    />
   );
 }

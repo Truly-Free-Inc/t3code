@@ -26,7 +26,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { requestConfirmDialog } from "~/confirmDialog";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { botsEnvironment } from "~/state/bots";
@@ -45,6 +44,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
+import { BotConfirmDialog } from "./BotConfirmDialog";
 import { BotRoutineEditor } from "./BotRoutineEditor";
 
 const HEALTH_LABELS = {
@@ -149,6 +149,9 @@ export function BotRoutinesTab({
     (overview.data?.routines ?? []).map((summary) => [summary.taskId, summary] as const),
   );
 
+  const [pendingDelete, setPendingDelete] = useState<ScheduledTask | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const toggleTask = async (task: ScheduledTask, enabled: boolean) => {
     setActionError(null);
     const result = await setTaskEnabled({ environmentId, input: { id: task.id, enabled } });
@@ -176,12 +179,11 @@ export function BotRoutinesTab({
   };
 
   const removeTask = async (task: ScheduledTask) => {
-    const text = `${gt`Delete routine "${{ title: task.title }}"?`}\n${gt`This cannot be undone.`}`;
-    const confirmed =
-      (await requestConfirmDialog(text, { variant: "destructive" })) ?? window.confirm(text);
-    if (!confirmed) return;
     setActionError(null);
+    setDeleting(true);
     const result = await deleteTask({ environmentId, input: { id: task.id } });
+    setDeleting(false);
+    setPendingDelete(null);
     if (result._tag !== "Success") {
       setActionError(
         thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
@@ -364,7 +366,7 @@ export function BotRoutinesTab({
                       variant="ghost"
                       disabled={!canOperate}
                       aria-label={gt`Delete ${{ title: task.title }}`}
-                      onClick={() => void removeTask(task)}
+                      onClick={() => setPendingDelete(task)}
                     >
                       <Trash2Icon className="size-3.5" />
                     </Button>
@@ -400,6 +402,19 @@ export function BotRoutinesTab({
       ) : null}
 
       <RoutineImportSectionBody environmentId={environmentId} />
+      <BotConfirmDialog
+        open={pendingDelete !== null}
+        busy={deleting}
+        title={gt`Delete routine "${{ title: pendingDelete?.title ?? "" }}"?`}
+        description={gt`This cannot be undone.`}
+        confirmLabel={<T>Delete routine</T>}
+        onConfirm={() => {
+          if (pendingDelete !== null) void removeTask(pendingDelete);
+        }}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }

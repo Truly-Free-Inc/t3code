@@ -5,10 +5,10 @@ import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
+import { useClientSettings } from "~/hooks/useSettings";
 import { botsEnvironment } from "~/state/bots";
 import { useEnvironmentIdentities } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
@@ -22,10 +22,10 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "../ui/empty";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import { BotEditorForm, EMPTY_BOT_DRAFT } from "./BotEditorForm";
+import { BotEditorForm, newBotDraft } from "./BotEditorForm";
+import { BotHostChoice } from "./BotHosting";
 import { buildBotRouteParams, useBotsEnabledEnvironmentIds } from "./botPresentation";
 
 export function BotsLayout() {
@@ -139,8 +139,8 @@ function BotsIndexBody({
             </EmptyTitle>
             <EmptyDescription>
               <T>
-                Give a bot instructions, attach MCP servers or a gateway, and add routines or
-                skills. Bots run fenced on Claude models and ask before any write.
+                Give a bot a purpose, pick what it may use, and add routines or skills. New bots
+                work on their own by default; each one shows exactly what it can do.
               </T>
             </EmptyDescription>
           </EmptyHeader>
@@ -174,6 +174,7 @@ export function BotCreatePage() {
     identities.map((identity) => [identity.environmentId, identity.label] as const),
   );
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(null);
+  const workspaceProfile = useClientSettings((settings) => settings.workspaceProfile);
   const environmentId =
     selectedEnvId && environmentIds.includes(selectedEnvId)
       ? selectedEnvId
@@ -211,40 +212,18 @@ export function BotCreatePage() {
               </T>
             </p>
           </div>
-          {environmentIds.length > 1 ? (
-            <SettingsSection title={gt`Server`}>
-              <SettingsRow
-                title={<T>Server</T>}
-                description={<T>Where this bot runs and keeps its brain folder.</T>}
-                control={
-                  <Select
-                    value={environmentId}
-                    onValueChange={(value) => value && setSelectedEnvId(value as EnvironmentId)}
-                  >
-                    <SelectTrigger id="new-bot-environment" aria-label={gt`Server`}>
-                      <SelectValue>
-                        {environmentLabelById.get(environmentId) ?? environmentId}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {environmentIds.map((id) => {
-                        const label = environmentLabelById.get(id) ?? id;
-                        return (
-                          <SelectItem key={id} value={id} label={label}>
-                            {label}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectPopup>
-                  </Select>
-                }
-              />
-            </SettingsSection>
-          ) : null}
           <BotEditorForm
-            key={environmentId}
             environmentId={environmentId}
-            initial={EMPTY_BOT_DRAFT}
+            initial={newBotDraft(workspaceProfile)}
+            wizard
+            hostingControl={
+              <BotHostChoice
+                environmentIds={environmentIds}
+                environmentId={environmentId}
+                labelById={environmentLabelById}
+                onChange={setSelectedEnvId}
+              />
+            }
             saveLabel={gt`Create bot`}
             onClose={() => void navigate({ to: "/bots" })}
             onSaved={(bot) =>

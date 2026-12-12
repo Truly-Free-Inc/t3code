@@ -22,12 +22,14 @@ import {
   BrainIcon,
   ChevronRightIcon,
   Clock3Icon,
+  CloudIcon,
   CpuIcon,
   ExternalLinkIcon,
   FolderIcon,
   GitForkIcon,
   GlobeIcon,
   MessagesSquareIcon,
+  ShieldIcon,
   SlidersHorizontalIcon,
   SquarePenIcon,
   UsersIcon,
@@ -62,6 +64,7 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
+import { useBotApprovalPolicyCopy } from "./BotCapabilitySummary";
 import { BotAvatar, type BotDrawerSection, type BotSpriteState } from "./botPresentation";
 
 /**
@@ -98,6 +101,7 @@ export function BotDetailsCard({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const approvalCopy = useBotApprovalPolicyCopy(bot.runtimeMode);
   const detailsArea = workspaceAreaProps("details", 3, gt`Bot details`);
   const project = useProject({ environmentId, projectId: bot.projectId });
   const canOperate = useAtomValue(botsEnvironment.upsert.permissionAtom(environmentId));
@@ -573,6 +577,35 @@ export function BotDetailsCard({
                     {toolCount > 0 ? <span>{toolCount}</span> : null}
                     <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
                   </span>
+                </ThreadDetailsControl>
+
+                <ThreadDetailsControl
+                  variant="ghost"
+                  size="sm"
+                  data-pressed={activeSection === "safety" || undefined}
+                  onClick={() => onOpenSection("safety")}
+                >
+                  <ShieldIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                    <T>Safety</T>
+                  </span>
+                  <span className="truncate text-2xs text-muted-foreground">
+                    {approvalCopy.label}
+                  </span>
+                  <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
+                </ThreadDetailsControl>
+
+                <ThreadDetailsControl
+                  variant="ghost"
+                  size="sm"
+                  data-pressed={activeSection === "hosting" || undefined}
+                  onClick={() => onOpenSection("hosting")}
+                >
+                  <CloudIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                    <T>Hosting</T>
+                  </span>
+                  <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
                 </ThreadDetailsControl>
 
                 <ThreadDetailsControl
