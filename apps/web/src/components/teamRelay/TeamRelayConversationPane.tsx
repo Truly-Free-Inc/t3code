@@ -304,7 +304,7 @@ export function TeamRelayConversationPane({
           <Button
             size="icon-sm"
             variant="ghost"
-            className="@3xl/messaging:hidden"
+            className="md:hidden"
             aria-label={gt`Back to conversations`}
             onClick={onBack}
           >
