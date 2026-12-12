@@ -3,80 +3,213 @@ import {
   type EnvironmentId,
   type TeamRelayConversation,
 } from "@t3tools/contracts";
-import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
-import { msg, useGT, useMessages } from "gt-react";
-import { BuildingIcon, ShieldIcon, UsersIcon, type LucideIcon } from "lucide-react";
+import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
+import { CompassIcon, SquarePenIcon } from "lucide-react";
 
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { COMMS_TAB_PATHS } from "../comms/comms.logic";
 import { useCommsTabs } from "../comms/useCommsTabs";
+import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { openMessagingDialog, type MessagingDialog } from "../teamRelay/messagingDialog";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
-import { parseConversationKey } from "../teamRelay/teamRelayChat.logic";
+import { channelTitle, displayName, parseConversationKey } from "../teamRelay/teamRelayChat.logic";
 import { TeamRelayConversationList } from "../teamRelay/TeamRelayConversationList";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { Button } from "../ui/button";
+import { Skeleton } from "../ui/skeleton";
+import { SidebarSearchRow } from "./SidebarSearchRow";
+import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
-const MANAGE = {
-  people: { label: msg({ context: "Messaging sidebar entry" })`People`, icon: UsersIcon },
-  org: { label: msg({ context: "Messaging sidebar entry" })`Org & migration`, icon: BuildingIcon },
-  compliance: {
-    label: msg({ context: "Messaging sidebar entry" })`Compliance`,
-    icon: ShieldIcon,
-  },
-} as const satisfies Record<string, { label: unknown; icon: LucideIcon }>;
-const MANAGE_TABS = ["people", "org", "compliance"] as const;
 const CHAT_PATH = COMMS_TAB_PATHS.chat;
 
 /**
- * The main sidebar in Messaging mode, and Messaging's only rail: search, channels, DMs and
- * shared threads, then the Manage pages the relay allows. Until signed in, the Messaging page
- * carries the sign-in prompt, so this stays empty rather than repeating it.
+ * Zone 3 search and action row for Messaging mode: live-filters Zone 4 conversations and opens
+ * full-text search on Enter, paired with Browse channels and New message action icons.
  */
-export function SidebarMessagingNav({ onNavigate }: { readonly onNavigate: () => void }) {
-  const environmentId = useTeamRelayChatEnvironmentId();
-  const { status, tabs } = useCommsTabs(environmentId);
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const messages = useMessages();
+export function SidebarMessagingHeader({
+  searchQuery,
+  onSearchQueryChange,
+  onNavigate,
+}: {
+  readonly searchQuery: string;
+  readonly onSearchQueryChange: (value: string) => void;
+  readonly onNavigate: () => void;
+}) {
   const gt = useGT();
-  const manage = MANAGE_TABS.filter((tab) => tabs.includes(tab));
+  const messages = useMessages();
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const environmentId = useTeamRelayChatEnvironmentId();
+  const { status } = useCommsTabs(environmentId);
+  const connected = environmentId !== null && status?.state === "connected";
+  const overview = useEnvironmentQuery(
+    connected ? teamRelayEnvironment.chatOverview({ environmentId, input: {} }) : null,
+    messages,
+  );
+  const onChat = pathname === CHAT_PATH;
+
+  const openDialog = (
+    dialog: Exclude<MessagingDialog, null>,
+    options?: { readonly initialQuery?: string },
+  ) => {
+    if (!onChat) void navigate({ to: CHAT_PATH });
+    onNavigate();
+    openMessagingDialog(dialog, options);
+  };
+
+  const handleEnter = () => {
+    const trimmed = searchQuery.trim();
+    if (!connected || trimmed === "") return;
+    const data = overview.data;
+    if (data !== null) {
+      const needle = trimmed.toLowerCase();
+      const matchedChannel = data.channels.find(
+        (channel) =>
+          channel.member &&
+          !channel.archived &&
+          channelTitle(channel, data).toLowerCase().includes(needle),
+      );
+      if (matchedChannel) {
+        onNavigate();
+        void navigate({
+          to: CHAT_PATH,
+          search: {
+            c: teamRelayConversationKey({ _tag: "group", groupId: matchedChannel.groupId }),
+          },
+        });
+        return;
+      }
+      const matchedPeer = data.confidentialPeers.find((peer) =>
+        displayName(peer.peer, data.people).toLowerCase().includes(needle),
+      );
+      if (matchedPeer) {
+        onNavigate();
+        void navigate({
+          to: CHAT_PATH,
+          search: { c: teamRelayConversationKey({ _tag: "confidential", peer: matchedPeer.peer }) },
+        });
+        return;
+      }
+    }
+    openDialog("search", { initialQuery: trimmed });
+  };
 
   return (
-    <div className="flex flex-col gap-4">
-      {status?.state === "unreachable" ? (
-        <p className="mx-2 rounded-md border border-sidebar-border/60 p-3 text-sidebar-muted-foreground text-xs">
-          {gt`Couldn't reach your org's Messaging server.`}
-        </p>
-      ) : null}
-      {environmentId !== null && status?.state === "connected" ? (
-        <SidebarConversations
-          environmentId={environmentId}
-          onChat={pathname === CHAT_PATH}
-          onNavigate={onNavigate}
-        />
-      ) : null}
-      {manage.length > 0 ? (
+    <SidebarSearchRow
+      value={searchQuery}
+      onChange={onSearchQueryChange}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          handleEnter();
+        }
+      }}
+      placeholder={gt({ context: "search messaging placeholder" })`Search messaging`}
+      ariaLabel={gt`Search messaging`}
+      clearAriaLabel={gt`Clear messaging search`}
+      actions={
+        <>
+          <SidebarHeaderIconButton
+            label={gt`Browse channels`}
+            disabled={!connected}
+            onClick={() => openDialog("browse")}
+          >
+            <CompassIcon />
+          </SidebarHeaderIconButton>
+          <SidebarHeaderIconButton
+            label={gt`New message`}
+            disabled={!connected}
+            onClick={() => openDialog("dm")}
+          >
+            <SquarePenIcon />
+          </SidebarHeaderIconButton>
+        </>
+      }
+    />
+  );
+}
+
+/**
+ * Zone 4 scrolling list in Messaging mode: channels, DMs, shared threads and confidential peers,
+ * plus inline loading skeletons and signed-out/unreachable status cards. Manage lives in Zone 5.
+ */
+export function SidebarMessagingNav({
+  searchQuery = "",
+  onNavigate,
+}: {
+  readonly searchQuery?: string;
+  readonly onNavigate: () => void;
+}) {
+  const environmentId = useTeamRelayChatEnvironmentId();
+  const messages = useMessages();
+  const statusQuery = useEnvironmentQuery(
+    environmentId === null ? null : teamRelayEnvironment.status({ environmentId, input: {} }),
+    messages,
+  );
+  const { status, statusSettled } = useCommsTabs(environmentId);
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const gt = useGT();
+
+  if (environmentId === null || status?.state === "unbound" || status?.state === "not-configured") {
+    return (
+      <div className="flex flex-col gap-3">
+        <MessagingSignInPrompt variant="card" className="mx-0" onNavigate={onNavigate} />
+      </div>
+    );
+  }
+
+  if (!statusSettled && status === null) {
+    return <SidebarMessagingSkeleton />;
+  }
+
+  if (status?.state === "unreachable") {
+    return (
+      <div className="flex flex-col gap-2 rounded-md border border-sidebar-border/60 p-3 text-sidebar-muted-foreground text-xs">
+        <p>{gt`Couldn't reach your org's Messaging server.`}</p>
         <div>
-          <p className="px-4 pb-1 font-medium text-muted-foreground text-xs">{gt`Manage`}</p>
-          <SidebarMenu aria-label={gt`Manage Messaging`}>
-            {manage.map((tab) => {
-              const { label, icon: Icon } = MANAGE[tab];
-              const to = COMMS_TAB_PATHS[tab];
-              return (
-                <SidebarMenuItem key={tab}>
-                  <SidebarMenuButton
-                    isActive={pathname === to}
-                    render={<Link to={to} onClick={onNavigate} />}
-                  >
-                    <Icon />
-                    <span>{messages(label)}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
-          </SidebarMenu>
+          <Button size="xs" variant="outline" onClick={() => statusQuery.refresh()}>
+            <T>Retry</T>
+          </Button>
         </div>
-      ) : null}
+      </div>
+    );
+  }
+
+  if (status?.state === "connected") {
+    return (
+      <SidebarConversations
+        environmentId={environmentId}
+        onChat={pathname === CHAT_PATH}
+        searchQuery={searchQuery}
+        onNavigate={onNavigate}
+      />
+    );
+  }
+
+  return null;
+}
+
+function SidebarMessagingSkeleton() {
+  const gt = useGT();
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={gt`Loading conversations`}
+      className="flex flex-col gap-4"
+    >
+      <div className="grid gap-1">
+        <Skeleton className="mx-2 mb-1 h-3 w-16" />
+        <Skeleton className="h-8 w-full" />
+        <Skeleton className="h-8 w-full" />
+        <Skeleton className="h-8 w-full" />
+      </div>
+      <div className="grid gap-1">
+        <Skeleton className="mx-2 mb-1 h-3 w-24" />
+        <Skeleton className="h-8 w-full" />
+        <Skeleton className="h-8 w-full" />
+      </div>
     </div>
   );
 }
@@ -84,10 +217,12 @@ export function SidebarMessagingNav({ onNavigate }: { readonly onNavigate: () =>
 function SidebarConversations({
   environmentId,
   onChat,
+  searchQuery,
   onNavigate,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onChat: boolean;
+  readonly searchQuery: string;
   readonly onNavigate: () => void;
 }) {
   const messages = useMessages();
@@ -97,24 +232,30 @@ function SidebarConversations({
     teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
     messages,
   );
-  if (overview.data === null) return null;
+  if (overview.data === null) {
+    return overview.isPending ? <SidebarMessagingSkeleton /> : null;
+  }
   const selected = onChat ? parseConversationKey(search.c) : null;
 
   const open = (conversation: TeamRelayConversation) => {
     onNavigate();
     void navigate({ to: CHAT_PATH, search: { c: teamRelayConversationKey(conversation) } });
   };
-  const openDialog = (dialog: Exclude<MessagingDialog, null>) => {
+  const openDialog = (
+    dialog: Exclude<MessagingDialog, null>,
+    options?: { readonly initialQuery?: string },
+  ) => {
     // The dialogs live on the chat page; open it first when another Messaging page is showing.
     if (!onChat) void navigate({ to: CHAT_PATH });
     onNavigate();
-    openMessagingDialog(dialog);
+    openMessagingDialog(dialog, options);
   };
   return (
     <TeamRelayConversationList
       environmentId={environmentId}
       overview={overview.data}
       selected={selected}
+      searchQuery={searchQuery}
       onSelect={open}
       onDialog={openDialog}
     />

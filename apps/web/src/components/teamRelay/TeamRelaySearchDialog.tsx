@@ -4,7 +4,7 @@ import type {
   TeamRelayChatSearchHit,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -30,6 +30,7 @@ export function TeamRelaySearchDialog({
   environmentId,
   overview,
   currentGroupId,
+  initialQuery = "",
   onClose,
   onJump,
 }: {
@@ -37,13 +38,14 @@ export function TeamRelaySearchDialog({
   readonly overview: TeamRelayChatOverview;
   /** The channel on screen, offered as a scope. */
   readonly currentGroupId: string | null;
+  readonly initialQuery?: string;
   readonly onClose: () => void;
   readonly onJump: (groupId: string, messageId: string) => void;
 }) {
   const gt = useGT();
   const { act, failure, busy } = useTeamRelayChatAction(environmentId);
-  const [query, setQuery] = useState("");
-  const [here, setHere] = useState(currentGroupId !== null);
+  const [query, setQuery] = useState(initialQuery);
+  const [here, setHere] = useState(currentGroupId !== null && initialQuery.trim() === "");
   const [hits, setHits] = useState<ReadonlyArray<TeamRelayChatSearchHit> | null>(null);
   const [searched, setSearched] = useState("");
   const [active, setActive] = useState(0);
@@ -71,6 +73,22 @@ export function TeamRelaySearchDialog({
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => void search(text, scoped), DEBOUNCE_MS);
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fires the server search when opened with a pre-filled query from the sidebar search row
+  useEffect(() => {
+    const trimmed = initialQuery.trim();
+    if (trimmed === "") return;
+    let cancelled = false;
+    void act({ _tag: "search", search: { query: trimmed, limit: 50 } }).then((result) => {
+      if (cancelled) return;
+      setSearched(trimmed);
+      setActive(0);
+      setHits(result?.found ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [act, initialQuery]);
+
   const jump = (hit: TeamRelayChatSearchHit) => {
     onJump(hit.groupId, hit.message.id);
     onClose();

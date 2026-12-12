@@ -70,7 +70,6 @@ export const parseBotAskerRoute = (
 
 /** The one TruSphere gateway server an enrolled bot attaches, by this name (mcp-gateway.md §8). */
 const TRUSPHERE_GATEWAY_SERVER = "trusphere-gateway";
-const TRUSPHERE_SUBJECT_TOKEN_TYPE = "urn:trusphere:params:oauth:token-type:asker-email";
 
 export interface BotThreadPolicy {
   readonly botId: BotId;
@@ -217,6 +216,7 @@ interface BotPolicyRow {
   readonly tsg_client_id: string | null;
   readonly tsg_mcp_url: string | null;
   readonly tsg_token_url: string | null;
+  readonly tsg_subject_token_type: string | null;
   readonly tsg_owner_email: string | null;
 }
 
@@ -244,15 +244,17 @@ const managedGatewayOf = (row: BotPolicyRow): BotGatewaySettings | undefined =>
   row.gateway_json !== null ||
   row.tsg_client_id === null ||
   row.tsg_mcp_url === null ||
-  row.tsg_token_url === null
+  row.tsg_token_url === null ||
+  row.tsg_subject_token_type === null
     ? undefined
     : {
         name: TRUSPHERE_GATEWAY_SERVER,
         mcpUrl: row.tsg_mcp_url,
         tokenUrl: row.tsg_token_url,
         clientId: row.tsg_client_id,
-        subjectTokenType: TRUSPHERE_SUBJECT_TOKEN_TYPE,
-        extraParams: [],
+        subjectTokenType: row.tsg_subject_token_type,
+        // TruSphere mints a per-turn gateway token only for `resource` = the bot's endpoint.
+        extraParams: [{ name: "resource", value: row.tsg_mcp_url }],
         ...(row.tsg_owner_email === null ? {} : { ownerEmail: row.tsg_owner_email }),
       };
 
@@ -293,9 +295,10 @@ const make = Effect.gen(function* () {
           bot.name, bot.kind, bot.enabled, bot.tool_policy_json,
           bot.instructions, bot.rules_rev, bot.runtime_mode, bot.gateway_json,
           bot.workspace_strategy_json, tsg.client_id AS tsg_client_id, tsg.mcp_url AS tsg_mcp_url,
-          tsg.token_url AS tsg_token_url, tsg.owner_email AS tsg_owner_email
+          tsg.token_url AS tsg_token_url, tsg.subject_token_type AS tsg_subject_token_type,
+          tsg.owner_email AS tsg_owner_email
         FROM bot_conversation LEFT JOIN bot ON bot.bot_id = bot_conversation.bot_id
-          LEFT JOIN bot_trusphere_gateway tsg ON tsg.bot_id = bot_conversation.bot_id
+          LEFT JOIN trusphere_gateway_client tsg ON tsg.id = 1
         WHERE bot_conversation.thread_id = ${threadId}
       `.pipe(NodeSqliteClient.readOnly);
       const row = rows[0];
