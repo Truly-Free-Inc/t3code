@@ -15,6 +15,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarMessagingHeader, SidebarMessagingNav } from "../sidebar/SidebarMessagingNav";
+import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarInset, SidebarProvider } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
@@ -134,8 +135,13 @@ function MessagingSidebar() {
   const [query, setQuery] = useState("");
   return (
     <aside aria-label="Main sidebar" className="w-64 shrink-0">
-      <SidebarMessagingHeader searchQuery={query} onSearchQueryChange={setQuery} />
-      <SidebarMessagingNav searchQuery={query} onNavigate={() => setQuery("")} />
+      <SidebarMessagingHeader
+        searchQuery={query}
+        onSearchQueryChange={setQuery}
+        onNavigate={() => {}}
+      />
+      <SidebarMessagingNav searchQuery={query} onNavigate={() => {}} />
+      <SidebarPinnedManage mode="messaging" onNavigate={() => {}} />
     </aside>
   );
 }
@@ -334,12 +340,13 @@ describe("Messaging collaboration", () => {
     await expect.element(rail.getByText("Direct messages")).toBeVisible();
     const dm = rail.getByRole("link", { name: "Bob" });
     const main = page.getByRole("main");
-    await userEvent.fill(rail.getByRole("searchbox", { name: "Search conversations" }), "bo");
+    await userEvent.fill(rail.getByRole("searchbox", { name: "Search messaging" }), "bo");
     expect(channel.elements()).toHaveLength(0);
     await userEvent.click(dm);
     await expect.element(dm).toHaveAttribute("aria-current", "page");
     await expect.element(main.getByRole("heading", { name: "Bob" })).toBeVisible();
     await expect.element(main.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
+    await userEvent.click(rail.getByRole("button", { name: "Clear messaging search" }));
     await userEvent.click(channel);
     await expect.element(main.getByRole("textbox", { name: "Message #general" })).toBeVisible();
     expect(page.getByRole("dialog").elements()).toHaveLength(0);

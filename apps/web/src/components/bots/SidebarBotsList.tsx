@@ -30,7 +30,6 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertCircleIcon,
-  ArrowUpRightIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   CircleDashedIcon,
@@ -67,12 +66,12 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { SidebarListHeader } from "../sidebar/SidebarListHeader";
+import { SidebarSearchRow } from "../sidebar/SidebarSearchRow";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { sidebarCardHeightRem, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useSidebarMobile } from "../ui/sidebar";
+import { SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import {
   BotAvatar,
@@ -85,24 +84,33 @@ export function SidebarBotsHeader({
   searchQuery,
   onSearchQueryChange,
   onNewBot,
+  onSearchEnter,
 }: {
   readonly searchQuery: string;
   readonly onSearchQueryChange: (value: string) => void;
   readonly onNewBot: () => void;
+  readonly onSearchEnter?: () => void;
 }) {
   const gt = useGT();
   return (
-    <SidebarListHeader
-      searchQuery={searchQuery}
-      onSearchQueryChange={onSearchQueryChange}
+    <SidebarSearchRow
+      value={searchQuery}
+      onChange={onSearchQueryChange}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && onSearchEnter) {
+          event.preventDefault();
+          onSearchEnter();
+        }
+      }}
       placeholder={gt({ context: "search bots placeholder" })`Search bots`}
-      searchLabel={gt`Search bots`}
-      clearLabel={gt`Clear bot search`}
-    >
-      <SidebarHeaderIconButton label={gt`New bot`} onClick={onNewBot}>
-        <SquarePenIcon />
-      </SidebarHeaderIconButton>
-    </SidebarListHeader>
+      ariaLabel={gt`Search bots`}
+      clearAriaLabel={gt`Clear bot search`}
+      actions={
+        <SidebarHeaderIconButton label={gt`New bot`} onClick={onNewBot}>
+          <SquarePenIcon />
+        </SidebarHeaderIconButton>
+      }
+    />
   );
 }
 
@@ -438,7 +446,7 @@ function SidebarBotRow({
       : modelLabel;
 
   return (
-    <li className="list-none">
+    <SidebarMenuItem>
       <div
         className={cn(
           "group/sidebar-row relative w-full overflow-hidden rounded-md",
@@ -452,6 +460,7 @@ function SidebarBotRow({
         <Link
           to="/bots/$environmentId/$botId"
           params={buildBotRouteParams(environmentId, bot.id)}
+          data-sidebar-row={`bot:${environmentId}:${bot.id}`}
           onClick={onSelect}
           className="block w-full text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
@@ -612,7 +621,7 @@ function SidebarBotRow({
           ) : null}
         </ul>
       ) : null}
-    </li>
+    </SidebarMenuItem>
   );
 }
 
@@ -829,20 +838,13 @@ function OrgRelayBotsSection({
         <span className="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
           <T>Org team bots</T>
         </span>
-        <Link
-          to="/bots/org"
-          onClick={onSelect}
-          className="inline-flex items-center gap-0.5 text-2xs text-sidebar-muted-foreground hover:text-sidebar-foreground"
-        >
-          <T>Manage</T>
-          <ArrowUpRightIcon className="size-2.5" />
-        </Link>
       </div>
       <ul className="flex flex-col gap-0.5" role="list" aria-label={gt`Org team bots`}>
         {liveTeamBots.map((bot) => (
           <li key={bot.pubkey} className="list-none">
             <button
               type="button"
+              data-sidebar-row={`org-bot:${bot.pubkey}`}
               disabled={!canMessage}
               onClick={() => void openDm(bot)}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover disabled:cursor-not-allowed disabled:opacity-50"

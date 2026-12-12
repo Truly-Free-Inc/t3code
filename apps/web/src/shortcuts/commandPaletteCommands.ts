@@ -9,11 +9,12 @@ import {
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
-import { appSectionHref, type AppSection } from "../components/sidebar/mainAppLocation";
+import { type AppSection } from "../components/sidebar/mainAppLocation";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { m } from "../i18n/messages";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { activateSidebarMode, syncSidebarModeForSection } from "../sidebarModeStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -56,7 +57,7 @@ export function installCommandPaletteCommands(
       consume(event);
       if (event.repeat) return;
       dispatchCommandPalette({ _tag: "SetOpen", open: false });
-      void router.navigate({ href: appSectionHref(section) });
+      activateSidebarMode(section, { openSidebar: true, focusList: true });
     };
 
   // A child search (files, contents) goes back to the palette on Escape before
@@ -122,6 +123,7 @@ export function installCommandPaletteCommands(
         consume(event);
         if (event.repeat) return;
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        syncSidebarModeForSection("bots");
         void router.navigate({ to: "/bots/new" });
       },
       "usage.open": (event) => {

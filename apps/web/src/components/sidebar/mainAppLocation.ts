@@ -112,7 +112,10 @@ function dismissAppModalEntries(keys: readonly string[]) {
 }
 
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
-export function startMainAppLocationTracking(router: AnyRouter): () => void {
+export function startMainAppLocationTracking(
+  router: AnyRouter,
+  options?: { readonly onInitialSection?: (section: AppSection) => void },
+): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
   const record = () => {
     const { pathname } = router.state.location;
@@ -144,10 +147,20 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   // A launch on the bare home page reopens the section the last session ended in; any other
   // URL is a deep link and wins.
   const restored = readLastAppSection();
-  if (router.state.location.pathname === "/" && restored !== "code") {
+  const initialPathname = router.state.location.pathname;
+  if (initialPathname === "/" && restored !== "code") {
+    options?.onInitialSection?.(restored);
     void router.navigate({ href: SECTION_HOME_HREFS[restored], replace: true });
   } else {
     record();
+    if (
+      initialPathname !== "/welcome" &&
+      !isAppModalPage(initialPathname) &&
+      !isShellLessPage(initialPathname) &&
+      !isSidebarUtilityPage(initialPathname)
+    ) {
+      options?.onInitialSection?.(appSectionForPath(initialPathname));
+    }
   }
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
   const unsubscribeLoad = router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
@@ -182,11 +195,6 @@ export function useNavigateToMainApp() {
 /** Where a section opens: where it was left this session, else its home. */
 export function appSectionHref(section: AppSection): string {
   return lastSectionHrefs[section] ?? SECTION_HOME_HREFS[section];
-}
-
-export function useNavigateToSection() {
-  const navigate = useNavigate();
-  return (section: AppSection) => navigate({ href: appSectionHref(section) });
 }
 
 /** Leaves Settings or Usage for the page that opened it. */

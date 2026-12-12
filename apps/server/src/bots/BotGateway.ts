@@ -19,6 +19,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
+
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
 import { TEAM_RELAY_BOT_CHANNEL, verifyWakeProof } from "../teamRelay/wakeProof.ts";
@@ -103,11 +106,6 @@ export class BotGateway extends Context.Service<
     ) => Effect.Effect<boolean, ServerSecretStore.SecretStoreError>;
     /** Ends the tokens the bot's turns hold, after its gateway changes or it is turned off. */
     readonly forget: (botId: BotId) => Effect.Effect<void>;
-    /**
-     * Ends the token this thread's turn holds, so none of its later gateway calls start: the
-     * gateway said mid-turn that the bot was killed or its policy revoked.
-     */
-    readonly revokeTurn: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("t3/bots/BotGateway") {}
 
@@ -134,6 +132,20 @@ const refusalCode = (body: unknown): string | undefined => {
 };
 
 const clientSecretName = (botId: BotId) => `bot-gateway-${botId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+/** This server's one TruSphere gateway client, shared by every bot without a custom gateway. */
+export const TRUSPHERE_GATEWAY_SECRET = "trusphere-gateway-client";
+
+const TURN_ID_PATTERN = /^[A-Za-z0-9_.:-]{8,64}$/;
+/**
+ * The gateway's id for a turn: the asker's signed message when there is one, as TruSphere
+ * requires of team bots (one message, one turn); else the message id, hashed when TruSphere's
+ * `[A-Za-z0-9_.:-]{8,64}` can't carry it.
+ */
+const gatewayTurnId = (messageId: MessageId, wakeProof: string | undefined) => {
+  const event = wakeProof === undefined ? undefined : verifyWakeProof(wakeProof);
+  if (event !== undefined) return event.id;
+  return TURN_ID_PATTERN.test(messageId) ? messageId : bytesToHex(sha256(utf8ToBytes(messageId)));
+};
 
 const isT3Owner = (asker: BotAsker) =>
   asker.channel === BOT_T3_CHANNEL && asker.id === BotThreads.T3_OWNER_ASKER.id;
@@ -179,9 +191,9 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  const readSecret = (botId: BotId) =>
+  const readSecret = (name: string) =>
     secrets
-      .get(clientSecretName(botId))
+      .get(name)
       .pipe(
         Effect.map(Option.map((bytes) => new TextDecoder().decode(bytes))),
         Effect.map(Option.filter((secret) => secret !== "")),
@@ -190,6 +202,7 @@ const make = Effect.gen(function* () {
   const exchange = Effect.fn("BotGateway.exchange")(function* (input: {
     readonly botId: BotId;
     readonly gateway: BotGatewaySettings;
+    readonly secretName: string;
     readonly email: string;
     readonly channel: string;
     readonly turnId: string;
@@ -197,7 +210,7 @@ const make = Effect.gen(function* () {
   }) {
     const fail = (reason: BotGatewayFailure, extra: { status?: number; code?: string } = {}) =>
       new BotGatewayError({ botId: input.botId, gateway: input.gateway.name, reason, ...extra });
-    const secret = yield* readSecret(input.botId).pipe(
+    const secret = yield* readSecret(input.secretName).pipe(
       Effect.mapError(() => fail("no-client-secret")),
     );
     if (Option.isNone(secret)) return yield* fail("no-client-secret");
@@ -249,7 +262,9 @@ const make = Effect.gen(function* () {
       gatewayNames.set(threadId, gateway.name);
       const asker = yield* botThreads.askerForMessage(threadId, messageId);
       // TruSphere's own gateway fails closed by itself: without it the turn still runs, on the
-      // bot's local tools only. A rejected client is re-enrolled by the next sweep.
+      // bot's local tools only. A rejected client is provisioned again by the next sweep.
+      const secretName =
+        policy.gatewayManaged === true ? TRUSPHERE_GATEWAY_SECRET : clientSecretName(policy.botId);
       const failed = (error: BotGatewayError) =>
         audit({
           botId: policy.botId,
@@ -260,8 +275,8 @@ const make = Effect.gen(function* () {
           Effect.andThen(
             policy.gatewayManaged !== true
               ? Effect.fail(error)
-              : (error.code === "invalid_client"
-                  ? secrets.remove(clientSecretName(policy.botId)).pipe(Effect.ignore)
+              : (error.code?.toUpperCase() === "INVALID_CLIENT"
+                  ? secrets.remove(secretName).pipe(Effect.ignore)
                   : Effect.void
                 ).pipe(Effect.as(undefined)),
           ),
@@ -296,9 +311,10 @@ const make = Effect.gen(function* () {
       const issued = yield* exchange({
         botId: policy.botId,
         gateway,
+        secretName,
         email,
         channel: asker.channel,
-        turnId: messageId,
+        turnId: gatewayTurnId(messageId, wakeProof),
         wakeProof,
       }).pipe(Effect.catch(failed));
       if (issued === undefined) return undefined;
@@ -361,19 +377,13 @@ const make = Effect.gen(function* () {
     secrets.remove(clientSecretName(botId));
 
   const hasClientSecret: BotGateway["Service"]["hasClientSecret"] = (botId) =>
-    readSecret(botId).pipe(Effect.map(Option.isSome));
+    readSecret(clientSecretName(botId)).pipe(Effect.map(Option.isSome));
 
   const forget: BotGateway["Service"]["forget"] = (botId) =>
     Effect.sync(() => {
       for (const [threadId, token] of held) {
         if (token.botId === botId) held.set(threadId, { ...token, expiresAtMs: 0 });
       }
-    });
-
-  const revokeTurn: BotGateway["Service"]["revokeTurn"] = (threadId) =>
-    Effect.sync(() => {
-      const token = held.get(threadId);
-      if (token !== undefined) held.set(threadId, { ...token, expiresAtMs: 0 });
     });
 
   return BotGateway.of({
@@ -385,7 +395,6 @@ const make = Effect.gen(function* () {
     removeClientSecret,
     hasClientSecret,
     forget,
-    revokeTurn,
   });
 });
 

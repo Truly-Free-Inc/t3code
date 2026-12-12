@@ -37,7 +37,12 @@ import { TeamRelayConversationPane, type TeamRelayJump } from "./TeamRelayConver
 import { TeamRelaySearchDialog } from "./TeamRelaySearchDialog";
 import { parseConversationKey } from "./teamRelayChat.logic";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
-import { openMessagingDialog, useMessagingDialog, type MessagingDialog } from "./messagingDialog";
+import {
+  openMessagingDialog,
+  useMessagingDialog,
+  useMessagingDialogInitialQuery,
+  type MessagingDialog,
+} from "./messagingDialog";
 
 const SEARCH_COMMANDS = new Set(["chat.find", "messaging.search"]);
 
@@ -60,6 +65,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { act } = useTeamRelayChatAction(environmentId);
   const dialog = useMessagingDialog();
+  const initialSearchQuery = useMessagingDialogInitialQuery();
   const setDialog = openMessagingDialog;
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [jump, setJump] = useState<(TeamRelayJump & { groupId: string }) | null>(null);
@@ -176,6 +182,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
           environmentId={environmentId}
           overview={data}
           currentGroupId={groupId}
+          initialQuery={initialSearchQuery}
           onClose={() => setDialog(null)}
           onJump={(hitGroupId, messageId) => void jumpTo(hitGroupId, messageId)}
         />
