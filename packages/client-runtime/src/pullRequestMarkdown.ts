@@ -605,10 +605,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
 const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
 
-/** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
-export function githubEmojiAliases(
-  text: string,
-): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
+export function githubEmojiMap(): ReadonlyMap<string, string> {
   githubEmojiByAlias ??= new Map(
     GITHUB_EMOJI_ALIASES.trim()
       .split("\n")
@@ -617,10 +614,18 @@ export function githubEmojiAliases(
         return [line.slice(0, space), line.slice(space + 1)] as const;
       }),
   );
+  return githubEmojiByAlias;
+}
+
+/** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
+export function githubEmojiAliases(
+  text: string,
+): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
+  const aliases = githubEmojiMap();
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;
   for (const match of text.matchAll(githubEmojiAlias)) {
-    const emoji = githubEmojiByAlias.get(match[1]!);
+    const emoji = aliases.get(match[1]!);
     if (emoji === undefined || match.index < end) continue;
     end = match.index + match[0].length + 1;
     found.push({ index: match.index, text: `${match[0]}:`, emoji });

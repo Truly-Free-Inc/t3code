@@ -52,6 +52,7 @@ export interface MarkdownExtensions {
   };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
+  readonly splitMentions?: (value: string) => ReadonlyArray<{ text: string; mention: boolean }>;
   /**
    * Chunked Markdown footnote rendering mode:
    * - `"omit"` hides the per-chunk `<section data-footnotes>`.
@@ -1336,6 +1337,31 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
+function highlightMentions(
+  node: Root | Element,
+  split: NonNullable<MarkdownExtensions["splitMentions"]>,
+) {
+  const children = node.children as ElementContent[];
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i]!;
+    if (child.type === "element" && !["a", "code", "pre"].includes(child.tagName))
+      highlightMentions(child, split);
+    if (child.type !== "text" || !child.value.includes("@")) continue;
+    const parts = split(child.value).map(({ text, mention }): ElementContent =>
+      mention
+        ? {
+            type: "element",
+            tagName: "mark",
+            properties: {},
+            children: [{ type: "text", value: text }],
+          }
+        : { type: "text", value: text },
+    );
+    children.splice(i, 1, ...parts);
+    i += parts.length - 1;
+  }
+}
+
 /** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
@@ -1473,6 +1499,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
+  if (extensions.splitMentions) highlightMentions(hast, extensions.splitMentions);
   if (insights) {
     restorePositions(hast, insights.toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
