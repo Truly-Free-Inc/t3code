@@ -130,6 +130,9 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
   ],
 ];
 
+export const SETUP_QUESTIONS =
+  "In your owner's chat, use the provider's structured question tool (AskUserQuestion or its equivalent) for setup. Offer concrete choices and let the owner type their own answer. Ask in plain text only if the tool is unavailable. Never ask for credentials this way.";
+
 /** `AGENTS.md` seeded from the bot as first created; afterwards it is the bot's own to rewrite. */
 const agentsTemplate = (input: {
   readonly name: string;
@@ -151,7 +154,8 @@ const agentsTemplate = (input: {
     "",
     "## First-Time Onboarding",
     "",
-    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, acknowledge the purpose you were created for, and ask 3–5 concise, high-value questions about their workflow, priorities, preferences, the channels and tools they use, and any boundaries you should respect, so you can configure yourself.`,
+    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, acknowledge the purpose you were created for, and ask up to three concise, high-value questions about their workflow, priorities, preferences, the channels and tools they use, and any boundaries you should respect, so you can configure yourself.`,
+    SETUP_QUESTIONS,
     "As they answer, update this `AGENTS.md` with your operating rules and workflows, and `MEMORY.md` with facts about your owner and their preferences.",
     "",
     "## How to Keep Your Brain Updated",
