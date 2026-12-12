@@ -361,6 +361,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
+  /** Greys out a whole provider in the rail, with the reason as its tooltip. */
+  getInstanceDisabledReason?: (instanceId: ProviderInstanceId) => string | null;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -381,6 +383,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelOptionsByInstance,
     instanceEntries,
     getModelDisabledReason,
+    getInstanceDisabledReason,
     onInstanceModelChange,
     onToggleModel,
     onRequestClose,
@@ -670,12 +673,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return Math.max(0, ...unitsByTab.values());
   })();
   const lockedDisabledInstanceIds = (() => {
-    if (!isLocked) {
+    if (!isLocked && !getInstanceDisabledReason) {
       return undefined;
     }
     const disabled = new Set<ProviderInstanceId>();
     for (const entry of instanceEntries) {
-      if (!matchesLockedProvider(entry)) {
+      if (
+        (isLocked && !matchesLockedProvider(entry)) ||
+        getInstanceDisabledReason?.(entry.instanceId)
+      ) {
         disabled.add(entry.instanceId);
       }
     }
@@ -683,16 +689,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
   const sidebarInstanceEntries = (() => {
     const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
-    if (!isLocked) {
+    if (!lockedDisabledInstanceIds) {
       return enabledEntries;
     }
     const available: ProviderInstanceEntry[] = [];
     const disabled: ProviderInstanceEntry[] = [];
     for (const entry of enabledEntries) {
-      if (matchesLockedProvider(entry)) {
-        available.push(entry);
-      } else {
+      if (lockedDisabledInstanceIds.has(entry.instanceId)) {
         disabled.push(entry);
+      } else {
+        available.push(entry);
       }
     }
     return [...available, ...disabled];
@@ -991,6 +997,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               ? {
                   disabledInstanceIds: lockedDisabledInstanceIds,
                   getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
+                    getInstanceDisabledReason?.(entry.instanceId) ??
                     gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
                 }
               : {})}

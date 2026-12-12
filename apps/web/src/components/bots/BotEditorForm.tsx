@@ -505,8 +505,9 @@ export function BotEditorForm({
     setSaving(false);
     if (result._tag === "Success") {
       setSavedNote(true);
-      onSaved?.(result.value.bot);
-      onClose?.();
+      // onSaved owns where to go next; closing as well would navigate away from the new bot.
+      if (onSaved) onSaved(result.value.bot);
+      else onClose?.();
       return;
     }
     setFailure(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
@@ -695,6 +696,9 @@ export function BotEditorForm({
               isComposerOwned={false}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
               getModelDisabledReason={(instanceId) =>
+                botProviders.some((entry) => entry.instanceId === instanceId) ? null : unsupported
+              }
+              getInstanceDisabledReason={(instanceId) =>
                 botProviders.some((entry) => entry.instanceId === instanceId) ? null : unsupported
               }
               onInstanceModelChange={(instanceId, model) =>
