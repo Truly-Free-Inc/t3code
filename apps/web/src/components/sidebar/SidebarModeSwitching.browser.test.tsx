@@ -111,15 +111,26 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     // Active-workspace indicator appears on Code tab while sidebar shows Messaging
     const codeTab = screen.getByRole("button", { name: /^Code/ }).element();
     expect(codeTab.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
-    // Messaging unread badge appears on Messaging tab
+    // Like Code's, the Messaging unread badge hides while its own list is showing
     const messagingTab = screen.getByRole("button", { name: /^Messaging/ }).element();
-    expect(messagingTab.textContent).toContain("3");
+    expect(messagingTab.querySelector("[data-switcher-badge]")).toBeNull();
 
     // Click Bots: still does not navigate
     await userEvent.click(screen.getByRole("button", { name: /^Bots/ }));
     expect(useSidebarModeStore.getState().mode).toBe("bots");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
     expect(codeTab.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
+    await expect
+      .poll(() => messagingTab.querySelector('[data-switcher-badge="messaging"]')?.textContent)
+      .toBe("3");
+    // Every tab label fits whole, even beside the Messaging badge.
+    const labels = document.querySelectorAll<HTMLElement>(
+      '[aria-label="Workspace section"] [data-slot="toggle"] > span:first-child',
+    );
+    expect(labels).toHaveLength(3);
+    for (const label of labels) {
+      expect(label.scrollWidth, label.textContent ?? "").toBeLessThanOrEqual(label.clientWidth);
+    }
 
     // Keyboard shortcuts Mod+Alt+1 / 2 / 3 switch sidebar mode without navigating
     await userEvent.keyboard("{Control>}{Alt>}2{/Alt}{/Control}");

@@ -66,7 +66,7 @@ export function TeamRelayThreadDrawer({
         }
       }}
     >
-      <div className="flex min-h-12 items-center gap-2 border-border/60 border-b px-2 py-1.5 @3xl/messaging:ps-5 @3xl/messaging:pe-3">
+      <div className="flex min-h-12 items-center gap-2 border-border/60 border-b px-2 py-1.5 @3xl/messaging:ps-3 @3xl/messaging:pe-2 @md/pane:ps-5 @md/pane:pe-3">
         <Button
           size="sm"
           variant="ghost"
@@ -154,14 +154,16 @@ export function TeamRelayThreadDrawer({
                 return ok;
               }}
               onEscape={onClose}
+              extra={
+                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 text-muted-foreground text-xs">
+                  <Checkbox
+                    checked={alsoToChannel}
+                    onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
+                  />
+                  <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
+                </label>
+              }
             />
-            <label className="mt-2 flex items-center gap-2 text-muted-foreground text-xs">
-              <Checkbox
-                checked={alsoToChannel}
-                onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
-              />
-              {gt`Also send to ${{ channel: channelName }}`}
-            </label>
           </div>
         </div>
       ) : null}

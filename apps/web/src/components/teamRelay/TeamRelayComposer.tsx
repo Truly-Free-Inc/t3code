@@ -418,7 +418,7 @@ export function TeamRelayComposer({
                 ref={textarea}
                 aria-label={label}
                 placeholder={placeholder}
-                className="field-sizing-content max-h-64 min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground sm:text-sm"
+                className="field-sizing-content max-h-64 min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground sm:text-relay"
                 value={draft}
                 readOnly={sending}
                 autoFocus={autoFocus}

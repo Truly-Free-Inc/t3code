@@ -39,6 +39,8 @@ export function SidebarMessagingHeader({
   const environmentId = useTeamRelayChatEnvironmentId();
   const { status } = useCommsTabs(environmentId);
   const connected = environmentId !== null && status?.state === "connected";
+  const signedOut =
+    environmentId === null || status?.state === "unbound" || status?.state === "not-configured";
   const overview = useEnvironmentQuery(
     connected ? teamRelayEnvironment.chatOverview({ environmentId, input: {} }) : null,
     messages,
@@ -104,23 +106,26 @@ export function SidebarMessagingHeader({
       placeholder={gt({ context: "search messaging placeholder" })`Search messaging`}
       ariaLabel={gt`Search messaging`}
       clearAriaLabel={gt`Clear messaging search`}
+      inputProps={{ disabled: signedOut }}
       actions={
-        <>
-          <SidebarHeaderIconButton
-            label={gt`Browse channels`}
-            disabled={!connected}
-            onClick={() => openDialog("browse")}
-          >
-            <CompassIcon />
-          </SidebarHeaderIconButton>
-          <SidebarHeaderIconButton
-            label={gt`New message`}
-            disabled={!connected}
-            onClick={() => openDialog("dm")}
-          >
-            <SquarePenIcon />
-          </SidebarHeaderIconButton>
-        </>
+        signedOut ? null : (
+          <>
+            <SidebarHeaderIconButton
+              label={gt`Browse channels`}
+              disabled={!connected}
+              onClick={() => openDialog("browse")}
+            >
+              <CompassIcon />
+            </SidebarHeaderIconButton>
+            <SidebarHeaderIconButton
+              label={gt`New message`}
+              disabled={!connected}
+              onClick={() => openDialog("dm")}
+            >
+              <SquarePenIcon />
+            </SidebarHeaderIconButton>
+          </>
+        )
       }
     />
   );
@@ -148,11 +153,7 @@ export function SidebarMessagingNav({
   const gt = useGT();
 
   if (environmentId === null || status?.state === "unbound" || status?.state === "not-configured") {
-    return (
-      <div className="flex flex-col gap-3">
-        <MessagingSignInPrompt variant="card" className="mx-0" onNavigate={onNavigate} />
-      </div>
-    );
+    return <MessagingSignInPrompt variant="status" className="mx-0" onNavigate={onNavigate} />;
   }
 
   if (!statusSettled && status === null) {

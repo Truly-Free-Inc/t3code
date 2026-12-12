@@ -28,7 +28,7 @@ const PRESENCE_CLASSES: Record<TeamRelayPresence, string> = {
   online: "bg-success",
   away: "bg-warning",
   dnd: "bg-destructive",
-  offline: "bg-background border border-muted-foreground/60",
+  offline: "border border-muted-foreground/70",
 };
 
 /** URLs that failed once; every later avatar for them shows initials without asking again. */
@@ -44,6 +44,7 @@ export function TeamRelayAvatar({
   size,
   presence,
   ring = false,
+  surface = "background",
   className,
 }: {
   readonly pubkey: string;
@@ -52,8 +53,11 @@ export function TeamRelayAvatar({
   readonly presence?: TeamRelayPresence | undefined;
   /** A background-coloured ring, for avatars that overlap in a stack. */
   readonly ring?: boolean;
+  /** The surface behind the avatar, so rings and the presence dot cut out cleanly. */
+  readonly surface?: "background" | "sidebar";
   readonly className?: string | undefined;
 }) {
+  const ringColor = surface === "sidebar" ? "ring-sidebar" : "ring-background";
   const person = personOf(pubkey, people);
   const picture = personPicture(pubkey, people);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -62,16 +66,18 @@ export function TeamRelayAvatar({
   const frame = cn(
     "relative inline-flex shrink-0 select-none items-center justify-center",
     SIZE_CLASSES[size],
-    ring && "ring-2 ring-background",
+    ring && ["ring-2", ringColor],
     className,
   );
   const dot = presence ? (
     <span
       data-presence-dot={presence}
       className={cn(
-        "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background",
+        "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2",
+        ringColor,
         size >= 36 && "size-2.5",
         PRESENCE_CLASSES[presence],
+        presence === "offline" && (surface === "sidebar" ? "bg-sidebar" : "bg-background"),
       )}
     />
   ) : null;
