@@ -1,0 +1,219 @@
+import { teamRelayBotState, type EnvironmentId } from "@t3tools/contracts";
+import { Link, useLocation, useSearch } from "@tanstack/react-router";
+import { useGT, useMessages } from "gt-react";
+import {
+  BuildingIcon,
+  ClipboardCheckIcon,
+  ShieldIcon,
+  SlidersHorizontalIcon,
+  UsersIcon,
+  type LucideIcon,
+} from "lucide-react";
+import type { ReactNode } from "react";
+
+import { useEnvironmentQuery } from "~/state/query";
+import { teamRelayEnvironment } from "~/state/teamRelay";
+import { COMMS_TAB_PATHS, isRelayAdminRole } from "../comms/comms.logic";
+import { useCommsTabs } from "../comms/useCommsTabs";
+import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import type { AppSection } from "./mainAppLocation";
+
+interface PinnedManageEntry {
+  readonly key: string;
+  readonly label: string;
+  readonly icon: LucideIcon;
+  readonly to: "/messaging/people" | "/messaging/org" | "/messaging/compliance" | "/bots/org";
+  readonly search?: { readonly tab?: "approvals" };
+  readonly isActive: boolean;
+  readonly trailing?: ReactNode;
+}
+
+/**
+ * Zone 5: Mode-scoped Manage tray pinned directly above the persistent sidebar footer, outside
+ * ScrollArea. Code mode renders nothing (0px); unauthorized entries are omitted from the DOM.
+ */
+export function SidebarPinnedManage({
+  mode,
+  onNavigate,
+}: {
+  readonly mode: AppSection;
+  readonly onNavigate: () => void;
+}) {
+  if (mode === "code") return null;
+  if (mode === "messaging") return <MessagingPinnedManage onNavigate={onNavigate} />;
+  return <BotsPinnedManage onNavigate={onNavigate} />;
+}
+
+function MessagingPinnedManage({ onNavigate }: { readonly onNavigate: () => void }) {
+  const gt = useGT();
+  const environmentId = useTeamRelayChatEnvironmentId();
+  const { status, tabs } = useCommsTabs(environmentId);
+  const pathname = useLocation({ select: (location) => location.pathname });
+
+  if (status?.state !== "connected") return null;
+  const isAdmin = isRelayAdminRole(status.identity?.orgRole ?? null);
+  const complianceActive = status.complianceSession !== null;
+
+  const entries: PinnedManageEntry[] = [];
+  if (tabs.includes("people")) {
+    entries.push({
+      key: "people",
+      label: isAdmin
+        ? gt({ context: "Messaging sidebar entry" })`People`
+        : gt({ context: "Messaging sidebar entry" })`Invite requests`,
+      icon: UsersIcon,
+      to: COMMS_TAB_PATHS.people,
+      isActive: pathname === COMMS_TAB_PATHS.people,
+    });
+  }
+  if (tabs.includes("org")) {
+    entries.push({
+      key: "org",
+      label: gt({ context: "Messaging sidebar entry" })`Org & migration`,
+      icon: BuildingIcon,
+      to: COMMS_TAB_PATHS.org,
+      isActive: pathname === COMMS_TAB_PATHS.org,
+    });
+  }
+  if (tabs.includes("compliance")) {
+    entries.push({
+      key: "compliance",
+      label: gt({ context: "Messaging sidebar entry" })`Compliance`,
+      icon: ShieldIcon,
+      to: COMMS_TAB_PATHS.compliance,
+      isActive: pathname === COMMS_TAB_PATHS.compliance,
+      trailing: complianceActive ? (
+        <span
+          aria-label={gt`Compliance session active`}
+          className="ms-auto size-1.5 shrink-0 rounded-full bg-success"
+        />
+      ) : null,
+    });
+  }
+
+  return (
+    <PinnedManageTray ariaLabel={gt`Manage Messaging`} entries={entries} onNavigate={onNavigate} />
+  );
+}
+
+function BotsPinnedManage({ onNavigate }: { readonly onNavigate: () => void }) {
+  const environmentId = useTeamRelayChatEnvironmentId();
+  if (environmentId === null) return null;
+  return <BotsPinnedManageConnected environmentId={environmentId} onNavigate={onNavigate} />;
+}
+
+function BotsPinnedManageConnected({
+  environmentId,
+  onNavigate,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onNavigate: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { status, tabs } = useCommsTabs(environmentId);
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const search = useSearch({ strict: false }) as { readonly tab?: string };
+  const isConnected = status?.state === "connected";
+  const relayBots = useEnvironmentQuery(
+    isConnected ? teamRelayEnvironment.bots({ environmentId, input: {} }) : null,
+    messages,
+  );
+
+  if (!isConnected) return null;
+  const isAdmin = isRelayAdminRole(status.identity?.orgRole ?? null);
+  const bots = relayBots.data ?? [];
+  const pendingApprovals = bots.filter(
+    (bot) => bot.kind === "team" && teamRelayBotState(bot) === "pending",
+  ).length;
+  const hasFleetTools = tabs.includes("bots") || bots.length > 0;
+  const onBotsOrg = pathname === COMMS_TAB_PATHS.bots;
+
+  const entries: PinnedManageEntry[] = [];
+  if (isAdmin) {
+    entries.push({
+      key: "approvals",
+      label: gt({ context: "Bots sidebar entry" })`Team bot approvals`,
+      icon: ClipboardCheckIcon,
+      to: COMMS_TAB_PATHS.bots,
+      search: { tab: "approvals" },
+      isActive: onBotsOrg && search.tab === "approvals",
+      trailing:
+        pendingApprovals > 0 ? (
+          <span
+            aria-label={gt`${{ count: pendingApprovals }} pending`}
+            className="ms-auto inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning/20 px-1 text-2xs font-semibold text-warning-foreground tabular-nums"
+          >
+            {pendingApprovals > 99 ? "99+" : pendingApprovals}
+          </span>
+        ) : null,
+    });
+  }
+  if (hasFleetTools) {
+    entries.push({
+      key: "fleet",
+      label: gt({ context: "Bots sidebar entry" })`Fleet tools`,
+      icon: SlidersHorizontalIcon,
+      to: COMMS_TAB_PATHS.bots,
+      search: {},
+      isActive: onBotsOrg && search.tab !== "approvals",
+    });
+  }
+
+  return <PinnedManageTray ariaLabel={gt`Manage Bots`} entries={entries} onNavigate={onNavigate} />;
+}
+
+function PinnedManageTray({
+  ariaLabel,
+  entries,
+  onNavigate,
+}: {
+  readonly ariaLabel: string;
+  readonly entries: ReadonlyArray<PinnedManageEntry>;
+  readonly onNavigate: () => void;
+}) {
+  const gt = useGT();
+  if (entries.length === 0) return null;
+
+  return (
+    <div
+      data-sidebar-zone="manage"
+      className="shrink-0 border-t border-sidebar-border/60 border-b border-b-sidebar-border/40 px-(--sidebar-content-inset) pt-2 pb-1.5"
+    >
+      <p className="px-2 pb-1 text-2xs font-medium tracking-wide text-sidebar-muted-foreground">
+        {gt`Manage`}
+      </p>
+      <SidebarMenu aria-label={ariaLabel}>
+        {entries.map((entry) => {
+          const Icon = entry.icon;
+          const link =
+            entry.to === "/bots/org" ? (
+              <Link
+                to="/bots/org"
+                search={entry.search ?? {}}
+                onClick={onNavigate}
+                data-sidebar-row={`manage:${entry.key}`}
+              />
+            ) : (
+              <Link to={entry.to} onClick={onNavigate} data-sidebar-row={`manage:${entry.key}`} />
+            );
+          return (
+            <SidebarMenuItem key={entry.key}>
+              <SidebarMenuButton
+                variant="nav"
+                isActive={entry.isActive}
+                aria-current={entry.isActive ? "page" : undefined}
+                render={link}
+              >
+                <Icon />
+                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                {entry.trailing}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          );
+        })}
+      </SidebarMenu>
+    </div>
+  );
+}

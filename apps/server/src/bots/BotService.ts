@@ -113,12 +113,12 @@ function approvalSummary(
 const GATEWAY_REFUSAL_CODES = [
   BOT_HARD_NO_CODE,
   "BOT_TOOL_NOT_ALLOWED",
-  "bot_killed",
-  "policy_revoked",
+  // TruSphere's gateway re-reads the bot's abilities and the asker's rights on every call.
+  "ABILITY_NOT_ENABLED",
+  "NO_ABILITY",
+  "ASKER_NOT_ALLOWED",
+  "ASKER_NOT_ELIGIBLE",
 ] as const;
-
-/** The TruSphere gateway's word that this bot may make no more calls, not even in this turn. */
-const GATEWAY_REVOKED_CODES: ReadonlySet<string> = new Set(["bot_killed", "policy_revoked"]);
 
 const gatewayRefusal = (output: unknown) => {
   if (output === undefined || output === null) return undefined;
@@ -1327,17 +1327,6 @@ const make = Effect.gen(function* () {
           item.status === "failed" && item.type === "dynamic_tool"
             ? gatewayRefusal(item.output)
             : undefined;
-        // Only the gateway's own tools speak for it; the code can't do more than end this turn's
-        // gateway calls, which TruSphere refuses by then anyway.
-        if (
-          refusal !== undefined &&
-          GATEWAY_REVOKED_CODES.has(refusal) &&
-          policy.gateway !== undefined &&
-          item.type === "dynamic_tool" &&
-          (item.toolName ?? "").startsWith(`mcp__${policy.gateway.name}__`)
-        ) {
-          yield* gateways.revokeTurn(event.threadId);
-        }
         yield* audit({
           botId: policy.botId,
           kind: "tool",

@@ -17,6 +17,7 @@ import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { openFileInPreview, openUrlInPreview } from "../../browser/openFileInPreview";
+import { syncSidebarModeForPath } from "../../sidebarModeStore";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { connectPairing } from "../../connection/onboarding";
@@ -223,6 +224,7 @@ export function DesktopWebLinkCoordinator() {
     }
     const appPath = promptLinkAppPath(url);
     if (appPath !== null) {
+      syncSidebarModeForPath(appPath);
       // router.navigate would reserialize the prompt query before history keeps it.
       router.history.push(appPath);
       return;

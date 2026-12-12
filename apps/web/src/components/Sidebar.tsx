@@ -49,7 +49,6 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
@@ -90,6 +89,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -227,7 +227,6 @@ import {
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
-  resolveThreadLastVisitedAt,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
@@ -281,18 +280,24 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import {
-  APP_SECTIONS,
   appModalReturnSection,
   appSectionForPath,
   isAppModalPage,
   isSidebarUtilityPage,
-  useNavigateToSection,
   type AppSection,
 } from "./sidebar/mainAppLocation";
-import { SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
+import { SidebarMessagingHeader, SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
+import { SidebarModeSwitcher } from "./sidebar/SidebarModeSwitcher";
+import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
-import { Toggle, ToggleGroup } from "./ui/toggle-group";
+import { moveWorkspaceFocus } from "../lib/workspaceFocus";
+import {
+  activateSidebarMode,
+  registerSidebarListFocusHandler,
+  registerSidebarScrollReader,
+  useSidebarModeStore,
+} from "../sidebarModeStore";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -463,53 +468,22 @@ function scrollSidebarToTop(content: HTMLElement | null) {
   content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
 }
 
-const EMPTY_BOT_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
-
-function BotsSwitcherStatusDot({
-  botThreads,
-  activeThreadKey,
-}: {
-  readonly botThreads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly activeThreadKey: string | null;
-}) {
-  const gt = useGT();
-  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
-  let hasAttention = false;
-  let hasUnread = false;
-
-  for (const shell of botThreads) {
-    if (
-      shell.hasPendingApprovals ||
-      shell.hasPendingUserInput ||
-      shell.pendingSubagentRequest === "approval" ||
-      shell.pendingSubagentRequest === "user_input"
-    ) {
-      hasAttention = true;
-      break;
-    }
-    if (!hasUnread) {
-      const key = threadShellKey(shell);
-      if (key !== activeThreadKey) {
-        const lastVisitedAt = resolveThreadLastVisitedAt(
-          shell.lastVisitedAt,
-          localLastVisitedAtById[key],
-        );
-        if (hasUnseenCompletion({ ...shell, lastVisitedAt })) {
-          hasUnread = true;
-        }
-      }
-    }
-  }
-
-  if (!hasAttention && !hasUnread) return null;
-
-  return (
-    <span
-      aria-label={hasAttention ? gt`Bots need attention` : gt`Bots have unread updates`}
-      className={cn("size-2 shrink-0 rounded-full", hasAttention ? "bg-warning" : "bg-info")}
-    />
-  );
+function focusSidebarListForMode(content: HTMLElement | null, mode: AppSection) {
+  if (!content) return;
+  const savedRowId = useSidebarModeStore.getState().byMode[mode].lastFocusedRowId;
+  const savedElement =
+    savedRowId === null
+      ? null
+      : content.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(savedRowId)}"]`);
+  const target =
+    savedElement ??
+    content.querySelector<HTMLElement>(
+      "a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])",
+    );
+  target?.focus();
 }
+
+const EMPTY_BOT_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -1150,7 +1124,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       matches.find((match) => isSidebarUtilityPage(match.pathname))?.pathname ?? null,
   });
   // Settings and Usage keep the section they opened over.
-  const sidebarMode: AppSection = useMatches({
+  const routeSection: AppSection = useMatches({
     select: (matches) => {
       for (const match of matches) {
         if (isAppModalPage(match.pathname)) return appModalReturnSection();
@@ -1160,8 +1134,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return "code";
     },
   });
-  const navigateToSection = useNavigateToSection();
-  const [botSearchQuery, setBotSearchQuery] = useState("");
+  const hasSplitThreadPanes = useSplitViewStore((store) => store.paneKeys.length > 0);
+  const openWorkspaceSections = new Set<AppSection>([routeSection]);
+  if (hasSplitThreadPanes) openWorkspaceSections.add("code");
+
+  const sidebarMode = useSidebarModeStore((store) => store.mode);
+  const threadSearchQuery = useSidebarModeStore((store) => store.byMode.code.searchQuery);
+  const messagingSearchQuery = useSidebarModeStore((store) => store.byMode.messaging.searchQuery);
+  const botSearchQuery = useSidebarModeStore((store) => store.byMode.bots.searchQuery);
+  const setThreadSearchQuery = (value: string) =>
+    useSidebarModeStore.getState().setSearchQuery("code", value);
+  const setMessagingSearchQuery = (value: string) =>
+    useSidebarModeStore.getState().setSearchQuery("messaging", value);
+  const setBotSearchQuery = (value: string) =>
+    useSidebarModeStore.getState().setSearchQuery("bots", value);
   const routeDraftThread = useComposerDraftStore((store) =>
     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
   );
@@ -1177,7 +1163,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
-  const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
@@ -1185,16 +1170,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (environmentId) => serverConfigs.get(environmentId)?.settings.botsEnabled === true,
   );
   const hasBotsEnabled = botsEnabledEnvironmentIds.length > 0;
-  const handleSidebarModeChange = (next: ReadonlyArray<string>) => {
-    const mode = APP_SECTIONS.find((section) => section === next[0]);
-    if (mode !== undefined && mode !== sidebarMode) {
-      void navigateToSection(mode);
+  const handleSidebarModeChange = (nextMode: AppSection) => {
+    if (nextMode !== sidebarMode) {
+      // Returning to Code with an active search should restore scrollTop, not jump to row 0.
+      if (sidebarMode === "code") setScrollActiveSearchResult(false);
+      activateSidebarMode(nextMode);
     }
   };
-  const handleNewBot = () => {
+  const closeMobileSidebar = () => {
     if (isMobile) setOpenMobile(false);
+  };
+  const handleNewBot = () => {
+    closeMobileSidebar();
     void router.navigate({ to: "/bots/new" });
   };
+  const pendingFocusModeRef = useRef<AppSection | null>(null);
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
   const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
@@ -3576,21 +3566,102 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wires DOM scroll viewport and keyboard focus handlers to sidebarModeStore
+  useEffect(() => {
+    const readViewport = () =>
+      sidebarContentRef.current?.closest<HTMLElement>("[data-slot=scroll-area-viewport]") ?? null;
+    const unregisterScrollReader = registerSidebarScrollReader(
+      () => readViewport()?.scrollTop ?? 0,
+    );
+    const unregisterFocusHandler = registerSidebarListFocusHandler((mode) => {
+      pendingFocusModeRef.current = mode;
+      focusSidebarListForMode(sidebarContentRef.current, mode);
+    });
+    const viewport = readViewport();
+    const onScroll = () => {
+      if (!viewport) return;
+      useSidebarModeStore
+        .getState()
+        .setScrollTop(useSidebarModeStore.getState().mode, viewport.scrollTop);
+    };
+    viewport?.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      unregisterScrollReader();
+      unregisterFocusHandler();
+      viewport?.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the incoming mode's saved scrollTop synchronously after mode switch
+  useLayoutEffect(() => {
+    const viewport =
+      sidebarContentRef.current?.closest<HTMLElement>("[data-slot=scroll-area-viewport]") ?? null;
+    if (viewport) {
+      viewport.scrollTop = useSidebarModeStore.getState().byMode[sidebarMode].scrollTop;
+    }
+    if (pendingFocusModeRef.current === sidebarMode) {
+      pendingFocusModeRef.current = null;
+      focusSidebarListForMode(sidebarContentRef.current, sidebarMode);
+    }
+  }, [sidebarMode]);
+
+  const handleSidebarContentFocusCapture = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const rowId = target?.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow ?? null;
+    if (rowId !== null) {
+      useSidebarModeStore.getState().setLastFocusedRowId(sidebarMode, rowId);
+    }
+  };
+
+  const handleSidebarContentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+      return;
+    }
+    event.preventDefault();
+    moveWorkspaceFocus(1);
+  };
+
+  const handleBotSearchEnter = () => {
+    const firstBotLink = sidebarContentRef.current?.querySelector<HTMLElement>(
+      '[data-sidebar-row^="bot:"], [data-sidebar-row^="org-bot:"]',
+    );
+    firstBotLink?.click();
+  };
+
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
+        onFocusCapture={handleSidebarContentFocusCapture}
+        onKeyDown={handleSidebarContentKeyDown}
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            <SidebarModeSwitcher
+              mode={sidebarMode}
+              openWorkspaceSections={openWorkspaceSections}
+              codeThreads={threads}
+              botThreads={botThreads}
+              activeThreadKey={routeThreadKey}
+              onModeChange={handleSidebarModeChange}
+            />
             {sidebarMode === "bots" ? (
               <SidebarBotsHeader
                 searchQuery={botSearchQuery}
                 onSearchQueryChange={setBotSearchQuery}
                 onNewBot={handleNewBot}
+                onSearchEnter={handleBotSearchEnter}
               />
-            ) : sidebarMode === "messaging" ? null : (
+            ) : sidebarMode === "messaging" ? (
+              <SidebarMessagingHeader
+                searchQuery={messagingSearchQuery}
+                onSearchQueryChange={setMessagingSearchQuery}
+                onNavigate={closeMobileSidebar}
+              />
+            ) : (
               <SidebarThreadHeader
                 hasProjects={projectGroups.length > 0}
                 projectScope={
@@ -3633,40 +3704,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onClearSearch={clearThreadSearch}
               />
             )}
-            {/* Fixed order for every focus, so positions match Mod+Alt+1/2/3. */}
-            <ToggleGroup
-              aria-label={gt`Workspace section`}
-              className="mt-1.5 w-full *:flex-1 *:min-w-0 pointer-coarse:mt-4"
-              value={[sidebarMode]}
-              onValueChange={handleSidebarModeChange}
-            >
-              {/* Text only: three icons plus labels don't fit the default sidebar width. */}
-              <Toggle value="code">
-                <T>Code</T>
-              </Toggle>
-              <Toggle value="messaging">
-                <T>Messaging</T>
-              </Toggle>
-              <Toggle value="bots">
-                <T>Bots</T>
-                <BotsSwitcherStatusDot botThreads={botThreads} activeThreadKey={routeThreadKey} />
-              </Toggle>
-            </ToggleGroup>
-            {sidebarMode === "messaging" ? null : (
-              <MessagingSignInPrompt
-                variant="card"
-                dismissible
-                className="mx-0 mt-2"
-                onNavigate={() => {
-                  if (isMobile) setOpenMobile(false);
-                }}
-              />
-            )}
           </SidebarGroup>
         }
       >
         {sidebarMode === "bots" ? (
           <SidebarGroup className="flex-1" role="presentation">
+            <MessagingSignInPrompt
+              variant="card"
+              dismissible
+              className="mx-0 mb-2"
+              onNavigate={closeMobileSidebar}
+            />
             <SidebarBotsList
               environmentIds={botsEnabledEnvironmentIds}
               environmentLabelById={environmentLabelById}
@@ -3679,13 +3727,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ) : sidebarMode === "messaging" ? (
           <SidebarGroup className="flex-1" role="presentation">
             <SidebarMessagingNav
-              onNavigate={() => {
-                if (isMobile) setOpenMobile(false);
-              }}
+              searchQuery={messagingSearchQuery}
+              onNavigate={closeMobileSidebar}
             />
           </SidebarGroup>
         ) : (
           <SidebarGroup className="flex-1" role="presentation">
+            <MessagingSignInPrompt
+              variant="card"
+              dismissible
+              className="mx-0 mb-2"
+              onNavigate={closeMobileSidebar}
+            />
             {isSearchingThreads ? (
               threadSearchResults.length > 0 ? (
                 <DndContext
@@ -4317,6 +4370,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         )}
       </SidebarContent>
+      <SidebarPinnedManage mode={sidebarMode} onNavigate={closeMobileSidebar} />
       <SidebarChromeFooter />
     </SidebarFolderDrop>
   );

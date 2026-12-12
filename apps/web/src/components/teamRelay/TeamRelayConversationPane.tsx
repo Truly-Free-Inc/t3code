@@ -24,9 +24,12 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { SHARE_LEVEL_LABELS } from "../settings/teamRelayCommon";
 import {
   AlertDialog,
@@ -300,7 +303,13 @@ export function TeamRelayConversationPane({
   return (
     <div className="relative flex min-h-0 flex-1">
       <section aria-label={title} className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-11 items-center gap-1.5 border-b px-2 py-1.5 @md/pane:px-4">
+        <div
+          className={cn(
+            "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1.5 border-b px-2 py-1.5 @md/pane:px-4",
+            isElectron && "drag-region",
+            COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          )}
+        >
           <Button
             size="icon-sm"
             variant="ghost"

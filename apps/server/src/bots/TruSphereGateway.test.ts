@@ -1,24 +1,54 @@
 import { assert, it } from "@effect/vitest";
-import type { BotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as BotGateway from "./BotGateway.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
+import { TRUSPHERE_GATEWAY_SECRET } from "./BotGateway.ts";
 import * as KevBinding from "./KevBinding.ts";
 import * as TruSphereGateway from "./TruSphereGateway.ts";
 
 const BASE = "https://trusphere.example.test";
+const ISSUER = "https://api.trusphere.example.test";
 
 interface World {
   readonly sent: Array<{ url: string; body: string; headers: Record<string, string> }>;
   readonly secrets: Map<string, string>;
   signedIn: boolean;
+  reply: (n: number) => Response;
 }
+
+/** TruSphere's `POST /api/v1/mcp-gateway/provision` reply (TSP-435). */
+const provisioned = (n: number, overrides: Record<string, unknown> = {}) =>
+  Response.json(
+    {
+      success: true,
+      data: {
+        botId: "bc_1",
+        clientId: "bc_1",
+        clientSecret: `secret-${n}`,
+        kind: "personal",
+        tokenUrl: `${ISSUER}/oauth/token`,
+        gatewayUrl: `${ISSUER}/mcp/gateway/bots/bc_1`,
+        grantType: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subjectTokenType: "urn:trusphere:params:oauth:token-type:asker-email",
+        ...overrides,
+      },
+    },
+    { status: n === 1 ? 201 : 200 },
+  );
+
+const newWorld = (): World => ({
+  sent: [],
+  secrets: new Map(),
+  signedIn: true,
+  reply: (n) => provisioned(n),
+});
 
 const harness = (world: World, truSphereUrl: string) =>
   TruSphereGateway.layer.pipe(
@@ -32,17 +62,30 @@ const harness = (world: World, truSphereUrl: string) =>
             forget: Effect.void,
             authorize: ({ bot }) =>
               Effect.succeed(
-                world.signedIn ? Option.some({ authorization: `Nostr for ${bot}` }) : Option.none(),
+                world.signedIn
+                  ? Option.some({ authorization: "Nostr signed", "x-kev-binding": "b", bot })
+                  : Option.none(),
               ),
           }),
         ),
-        // Only the client-secret store of BotGateway is used here.
-        Layer.succeed(BotGateway.BotGateway, {
-          saveClientSecret: (botId: BotId, value: string) =>
-            Effect.sync(() => void world.secrets.set(botId, value)),
-          hasClientSecret: (botId: BotId) => Effect.sync(() => world.secrets.has(botId)),
-          removeClientSecret: (botId: BotId) => Effect.sync(() => void world.secrets.delete(botId)),
-        } as unknown as BotGateway.BotGateway["Service"]),
+        // Only the relay identity's email is read here.
+        Layer.succeed(TeamRelay.TeamRelay, {
+          status: Effect.succeed({
+            state: "connected",
+            identity: { personId: "p1", email: "owner@example.test", displayName: "O" },
+          }),
+        } as unknown as TeamRelay.TeamRelay["Service"]),
+        Layer.succeed(ServerSecretStore.ServerSecretStore, {
+          get: (name: string) =>
+            Effect.sync(() =>
+              Option.map(Option.fromNullishOr(world.secrets.get(name)), (value) =>
+                new TextEncoder().encode(value),
+              ),
+            ),
+          set: (name: string, value: Uint8Array) =>
+            Effect.sync(() => void world.secrets.set(name, new TextDecoder().decode(value))),
+          remove: (name: string) => Effect.sync(() => void world.secrets.delete(name)),
+        } as unknown as ServerSecretStore.ServerSecretStore["Service"]),
         Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
@@ -53,18 +96,7 @@ const harness = (world: World, truSphereUrl: string) =>
                 body: body === undefined ? "" : new TextDecoder().decode(body),
                 headers: request.headers,
               });
-              const n = world.sent.length;
-              return HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  success: true,
-                  data: {
-                    clientId: `tsg-${n}`,
-                    clientSecret: `secret-${n}`,
-                    ownerEmail: "o@x.test",
-                  },
-                }),
-              );
+              return HttpClientResponse.fromWeb(request, world.reply(world.sent.length));
             }),
           ),
         ),
@@ -72,106 +104,126 @@ const harness = (world: World, truSphereUrl: string) =>
     ),
   );
 
-const seed = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`DELETE FROM bot`;
-  yield* sql`DELETE FROM bot_trusphere_gateway`;
-  const bots = [
-    ["bot:team", "Team helper", "team", 1, null],
-    ["bot:off", "Off helper", "personal", 0, null],
-    ["bot:custom", "Custom helper", "team", 1, '{"name":"ops"}'],
-  ] as const;
-  for (const [id, name, kind, enabled, gateway] of bots) {
-    yield* sql`
-      INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
-        runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
-        created_at, updated_at, gateway_json)
-      VALUES (${id}, ${name}, ${kind}, 'owner', '', 1,
-        '{"instanceId":"claudeAgent","model":"claude-haiku-4-5"}', 'approval-required',
-        'project-1', '{"type":"root"}', '{"mcpServers":[],"allow":[],"deny":[]}',
-        '{"mentions":true,"directMessages":true,"routines":false}', ${enabled},
-        '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z', ${gateway})
-    `;
-  }
-  // An enrollment left from before the owner set a custom gateway.
-  yield* sql`
-    INSERT INTO bot_trusphere_gateway (bot_id, base_url, client_id, mcp_url, token_url,
-      owner_email, provisioned_at)
-    VALUES ('bot:custom', ${BASE}, 'old', 'x', 'y', NULL, '2026-12-09T00:00:00.000Z')
-  `;
-});
+const sweep = (world: World, truSphereUrl = BASE) =>
+  Effect.flatMap(TruSphereGateway.TruSphereGateway, (gateway) => gateway.sweep).pipe(
+    Effect.provide(harness(world, truSphereUrl)),
+  );
 
-const enrolled = Effect.gen(function* () {
+const seed = (bots: ReadonlyArray<readonly [string, number, string | null]>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM bot`;
+    yield* sql`DELETE FROM trusphere_gateway_client`;
+    for (const [id, enabled, gateway] of bots) {
+      yield* sql`
+        INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+          runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
+          created_at, updated_at, gateway_json)
+        VALUES (${id}, ${id}, 'team', 'owner', '', 1,
+          '{"instanceId":"claudeAgent","model":"claude-haiku-4-5"}', 'approval-required',
+          'project-1', '{"type":"root"}', '{"mcpServers":[],"allow":[],"deny":[]}',
+          '{"mentions":true,"directMessages":true,"routines":false}', ${enabled},
+          '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z', ${gateway})
+      `;
+    }
+  });
+
+const client = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  return yield* sql<{
-    readonly bot_id: string;
-    readonly client_id: string;
-    readonly mcp_url: string;
-  }>`
-    SELECT bot_id, client_id, mcp_url FROM bot_trusphere_gateway ORDER BY bot_id
+  return yield* sql<Record<string, string | null>>`
+    SELECT base_url, trusphere_bot_id, client_id, mcp_url, token_url, subject_token_type,
+      owner_email
+    FROM trusphere_gateway_client
   `;
 });
 
 it.layer(SqlitePersistence.layerMemory)("TruSphereGateway", (it) => {
-  it.effect("enrolls each enabled bot without a custom gateway, once, while signed in", () =>
+  it.effect("provisions this server's one gateway client, signed with its Kev binding", () =>
     Effect.gen(function* () {
-      yield* seed;
-      const world: World = { sent: [], secrets: new Map(), signedIn: true };
-      const sweep = Effect.flatMap(TruSphereGateway.TruSphereGateway, (g) => g.sweep).pipe(
-        Effect.provide(harness(world, `${BASE}/`)),
-      );
-      yield* sweep;
-      assert.deepStrictEqual(
-        world.sent.map((sent) => [sent.url, JSON.parse(sent.body), sent.headers["authorization"]]),
-        [
-          [
-            `${BASE}/api/v1/bots/bot%3Ateam/gateway/provision`,
-            { name: "Team helper", kind: "team" },
-            "Nostr for bot:team",
-          ],
-        ],
-      );
-      assert.deepStrictEqual(yield* enrolled, [
+      yield* seed([
+        ["bot:a", 1, null],
+        ["bot:b", 1, null],
+      ]);
+      const world = newWorld();
+      yield* sweep(world, `${BASE}/`);
+      assert.lengthOf(world.sent, 1);
+      const sent = world.sent[0]!;
+      assert.strictEqual(sent.url, `${BASE}/api/v1/mcp-gateway/provision`);
+      assert.strictEqual(sent.headers["authorization"], "Nostr signed");
+      assert.strictEqual(sent.headers["x-kev-binding"], "b");
+      // Each machine gets its own client: TruSphere rotates the secret of a client provisioned again.
+      assert.deepStrictEqual(Object.keys(JSON.parse(sent.body)), ["deviceLabel"]);
+      assert.deepStrictEqual(yield* client, [
         {
-          bot_id: "bot:team",
-          client_id: "tsg-1",
-          mcp_url: `${BASE}/mcp/gateway/bots/bot%3Ateam`,
+          base_url: BASE,
+          trusphere_bot_id: "bc_1",
+          client_id: "bc_1",
+          mcp_url: `${ISSUER}/mcp/gateway/bots/bc_1`,
+          token_url: `${ISSUER}/oauth/token`,
+          subject_token_type: "urn:trusphere:params:oauth:token-type:asker-email",
+          owner_email: "owner@example.test",
         },
       ]);
-      assert.deepStrictEqual([...world.secrets], [["bot:team", "secret-1"]]);
+      assert.deepStrictEqual([...world.secrets], [[TRUSPHERE_GATEWAY_SECRET, "secret-1"]]);
 
-      // Already enrolled: nothing new. A client TruSphere rejected (secret gone) enrolls again.
-      yield* sweep;
+      // Provisioning again would rotate the secret, so a client that has one is left alone.
+      yield* sweep(world);
       assert.lengthOf(world.sent, 1);
+      // TruSphere rejected the client (its secret was dropped): provision, and so rotate, again.
       world.secrets.clear();
-      yield* sweep;
+      yield* sweep(world);
       assert.lengthOf(world.sent, 2);
-      assert.strictEqual((yield* enrolled)[0]?.client_id, "tsg-2");
-
-      // Not bound to TruSphere: a new bot waits, nothing is sent.
-      world.signedIn = false;
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE bot SET enabled = 1 WHERE bot_id = 'bot:off'`;
-      const outcome = yield* Effect.flatMap(TruSphereGateway.TruSphereGateway, (g) =>
-        g.enroll("bot:off" as BotId),
-      ).pipe(Effect.provide(harness(world, BASE)));
-      assert.strictEqual(outcome, "not-signed-in");
-      assert.lengthOf(world.sent, 2);
+      assert.strictEqual(world.secrets.get(TRUSPHERE_GATEWAY_SECRET), "secret-2");
     }),
   );
 
-  it.effect("drops enrollments and their secrets once TruSphere is no longer set", () =>
+  it.effect("asks for no client while no bot would use one, or this server isn't bound", () =>
     Effect.gen(function* () {
-      yield* seed;
-      const world: World = { sent: [], secrets: new Map(), signedIn: true };
-      yield* Effect.flatMap(TruSphereGateway.TruSphereGateway, (g) => g.sweep).pipe(
-        Effect.provide(harness(world, BASE)),
-      );
-      assert.lengthOf(yield* enrolled, 1);
-      yield* Effect.flatMap(TruSphereGateway.TruSphereGateway, (g) => g.sweep).pipe(
-        Effect.provide(harness(world, "")),
-      );
-      assert.lengthOf(yield* enrolled, 0);
+      yield* seed([
+        ["bot:off", 0, null],
+        ["bot:custom", 1, '{"name":"ops"}'],
+      ]);
+      const world = newWorld();
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 0);
+
+      yield* seed([["bot:a", 1, null]]);
+      world.signedIn = false;
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 0);
+      assert.lengthOf(yield* client, 0);
+    }),
+  );
+
+  it.effect("keeps nothing from a reply that points the gateway off TruSphere's https", () =>
+    Effect.gen(function* () {
+      yield* seed([["bot:a", 1, null]]);
+      for (const overrides of [
+        { gatewayUrl: "http://evil.example.test/mcp/gateway/bots/bc_1" },
+        { tokenUrl: "http://evil.example.test/oauth/token" },
+        { success: false },
+      ]) {
+        const world = newWorld();
+        world.reply = (n) =>
+          "success" in overrides
+            ? Response.json({ success: false, code: "BOT_DISABLED", error: "off" }, { status: 403 })
+            : provisioned(n, overrides);
+        yield* sweep(world);
+        assert.lengthOf(world.sent, 1);
+        assert.lengthOf(yield* client, 0);
+        assert.strictEqual(world.secrets.size, 0);
+      }
+    }),
+  );
+
+  it.effect("drops the client and its secret once TruSphere is no longer set", () =>
+    Effect.gen(function* () {
+      yield* seed([["bot:a", 1, null]]);
+      const world = newWorld();
+      yield* sweep(world);
+      assert.lengthOf(yield* client, 1);
+      yield* sweep(world, "");
+      assert.lengthOf(yield* client, 0);
       assert.strictEqual(world.secrets.size, 0);
     }),
   );
