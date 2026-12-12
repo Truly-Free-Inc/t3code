@@ -1,5 +1,5 @@
 import type { EnvironmentId, TeamRelayStatus } from "@t3tools/contracts";
-import { Link, Navigate, Outlet } from "@tanstack/react-router";
+import { Link, Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { createContext, useContext, type ReactNode } from "react";
 
@@ -13,7 +13,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
-import type { CommsTab } from "./comms.logic";
+import { COMMS_TAB_PATHS, type CommsTab } from "./comms.logic";
 import { useCommsTabs } from "./useCommsTabs";
 
 interface CommsContextValue {
@@ -69,10 +69,14 @@ function CommsBody({
   readonly children: ReactNode;
 }) {
   const { status, statusSettled, tabs } = useCommsTabs(environmentId);
+  const isMessagingChat = useLocation({
+    select: (location) => location.pathname === COMMS_TAB_PATHS.chat,
+  });
   const signedOut = status?.state === "unbound" || status?.state === "not-configured";
+  const showCommsHeader = header === "messaging" && (signedOut || !isMessagingChat);
   return (
     <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
-      {header === "messaging" ? <CommsHeader /> : <OrgBotsHeader />}
+      {showCommsHeader ? <CommsHeader /> : header === "org-bots" ? <OrgBotsHeader /> : null}
       {signedOut ? (
         <SignInEmptyState />
       ) : (

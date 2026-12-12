@@ -11,7 +11,6 @@ import { T, useGT, useMessages } from "gt-react";
 import { CompassIcon, MessagesSquareIcon, SearchIcon, UsersIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { isElectron } from "~/env";
 import { resolveShortcutCommand } from "~/keybindings";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -21,8 +20,6 @@ import { teamRelayEnvironment } from "~/state/teamRelay";
 import { isRelayAdminRole } from "../comms/comms.logic";
 import { Button } from "../ui/button";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useTeamRelayChatEnvironmentId } from "./teamRelayAvailability";
 import {
   TeamRelayBrowseChannelsDialog,
@@ -33,7 +30,12 @@ import { TeamRelayConversationPane, type TeamRelayJump } from "./TeamRelayConver
 import { TeamRelaySearchDialog } from "./TeamRelaySearchDialog";
 import { parseConversationKey } from "./teamRelayChat.logic";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
-import { openMessagingDialog, useMessagingDialog, type MessagingDialog } from "./messagingDialog";
+import {
+  openMessagingDialog,
+  useMessagingDialog,
+  useMessagingDialogInitialQuery,
+  type MessagingDialog,
+} from "./messagingDialog";
 
 const SEARCH_COMMANDS = new Set(["chat.find", "messaging.search"]);
 
@@ -50,15 +52,6 @@ export function TeamRelayChatPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 flex-1 flex-col bg-background">
-        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`}>
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">
-                <T>Messaging</T>
-              </h1>
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-        </WorkspacePageHeader>
         {environmentId === null ? (
           <p className="p-6 text-muted-foreground text-sm">
             {gt`Messaging isn't set up for this server yet. Open Settings → Messaging to connect.`}
@@ -89,6 +82,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { act } = useTeamRelayChatAction(environmentId);
   const dialog = useMessagingDialog();
+  const initialSearchQuery = useMessagingDialogInitialQuery();
   const setDialog = openMessagingDialog;
   const { isMobile, setOpenMobile } = useSidebar();
   const [jump, setJump] = useState<TeamRelayJump | null>(null);
@@ -194,6 +188,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
           environmentId={environmentId}
           overview={data}
           currentGroupId={groupId}
+          initialQuery={initialSearchQuery}
           onClose={() => setDialog(null)}
           onJump={(hitGroupId, messageId) => void jumpTo(hitGroupId, messageId)}
         />
