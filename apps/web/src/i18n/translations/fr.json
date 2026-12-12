@@ -21629,21 +21629,33 @@
   "8d9ba9f09bbd0e7a": "Conformité",
   "5829dae5fa2a06dd": "Session de conformité",
   "61eb646ce75d1dfc": "Ouverte",
-  "f56c524c63c61066": ["Ouverte jusqu'à ", ["time"], "."],
+  "0da1429ef46c0e78": [
+    "Ouverte sur cet appareil jusqu’à ",
+    ["time"],
+    ". Les conservations et les résultats se ferment à l’échéance."
+  ],
+  "a445000103ee1492": "Ouverte sur un autre appareil",
+  "e54a8d5882472b8f": [
+    "Votre session est ouverte dans un autre client de ce serveur jusqu’à ",
+    ["time"],
+    ". Les conservations et la recherche y restent. Pour travailler ici, terminez-la et confirmez de nouveau votre identité."
+  ],
+  "32c3b94432fb9f69": "Terminer la session de conformité sur l’autre appareil ?",
+  "7e34e69923246606": "Les conservations et les résultats ouverts là-bas se ferment immédiatement. Vous pourrez confirmer de nouveau votre identité ici avec une nouvelle connexion Google.",
   "751c5ebca3d64b56": "Démarrer une session de conformité",
   "31a2525e8e67e07b": "Les sessions de conformité nécessitent la connexion Google. Renseignez l'ID client Google ci-dessus.",
-  "b1497166b12e1161": "Reconnectez-vous avec Google pour confirmer que c'est bien vous. Une session dure une heure.",
-  "67b62a9dbda3ce76": "La connexion Google fonctionne dans un navigateur. Ouvrez ce serveur dans T3 Code sur le web pour démarrer une session ; elle s'applique ensuite ici aussi.",
+  "25152d4778291272": "Connectez-vous de nouveau avec Google pour confirmer votre identité. Une session dure une heure et reste sur cet appareil.",
+  "e166d4a9cc4d1b8b": "La connexion Google fonctionne dans un navigateur. Ouvrez ce serveur dans T3 Code sur le web pour y démarrer une session.",
   "18561e56d05ef65e": "Conservations légales",
   "a2e762bfc203c6ac": "Placer une conservation",
   "74a1da05f35c339e": "Les messages conservés ne peuvent pas être supprimés, même par la rétention. Les dépositaires apportent tout ce qu'ils ont écrit et chaque canal dont ils ont fait partie ; sans dépositaire ni canal, une conservation couvre tout ce qui se trouve dans ses dates.",
+  "6b8bd400ee33fe57": "Impossible de charger les conservations",
+  "bec58b43f715c3b8": "Aucune conservation pour l'instant",
   "574a85186aa9c3f6": "ID du dossier",
   "d2398583904efffd": "Nom de la conservation",
   "7f879e9053679146": "Nom (facultatif)",
   "f74fcd88a2fdc87b": "Requête texte",
   "7c7852da0ce81032": "Requête texte (facultatif)",
-  "6b8bd400ee33fe57": "Impossible de charger les conservations",
-  "bec58b43f715c3b8": "Aucune conservation pour l'instant",
   "c2b1980f27102458": "Tout ce qui se trouve dans ses dates",
   "79cdbf9dec40cc0d": "un canal",
   "7eb6aeb25e89a2ea": [["caseId"], " · ", ["name"]],
@@ -21664,57 +21676,22 @@
   ],
   "3d8872f6a60a78cb": "active",
   "f8c030244fa50094": "levée",
-  "558fb3f855cc5a42": "Impossible de charger les personnes et les canaux",
-  "60a917f9a8a1d48c": "(archivé)",
-  "ecc6bd61b660e279": "Ajouter un canal",
-  "bc1643a016ecfe7d": "Ajouter un dépositaire",
-  "9030b0983b9a0c08": "Du (UTC)",
-  "caa8e7b560961e05": "Au (UTC)",
-  "a848c4c6be094e32": "Recherche et export",
-  "7bfe6d72241ff293": "Filtres",
-  "eead3b6478150af8": "Les résultats incluent les versions supprimées et modifiées. Chaque recherche et chaque export sont consignés dans le journal d'audit du relais.",
-  "81d0dbcf6a44e413": "Texte (facultatif)",
-  "1c84e2fbfc2fc82f": "ID du dossier à exporter",
-  "7e6d562cd03cf936": "ID du dossier pour l'export",
-  "916e7b6ce0f5e70a": "Export refusé",
-  "db0d532ab63bc572": [
-    "Le relais a refusé cet export : ",
-    ["detail"],
-    ". Les gros dossiers et les relais dont l'export est désactivé passent par la commande d'export du relais."
+  "db3c46f478a310ef": ["Modifier la conservation ", ["caseId"]],
+  "8fd1609d6ca653c2": [
+    "L’enregistrement ajoute la version ",
+    ["version"],
+    ". Les versions précédentes restent dans l’historique."
   ],
-  "6bae08decef0a4b5": "Export prêt",
-  "e830b4603485a453": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " événement"],
-        "other": [["count"], " événements"]
-      }
-    ],
-    ". Vérifiez le paquet hors ligne avec le hash du manifeste :"
+  "71257748ce5e7b95": [
+    "Quelqu’un a enregistré la version ",
+    ["version"],
+    " pendant que vous modifiiez"
   ],
-  "8376699bb8cbee53": ["Télécharger ", ["path"]],
-  "70146aee37d72bfd": "Inclure (tous si aucun n’est choisi)",
-  "6f283c61a451770f": "Autre événement",
-  "43dcc6d24a8f5b49": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " résultat"],
-        "other": [["count"], " résultats"]
-      }
-    ]
+  "8c275e119d944a1b": [
+    "Elle couvre désormais : ",
+    ["scope"],
+    ". Vos modifications n’ont pas été enregistrées. Repartez de sa version, ou annulez."
   ],
-  "3f7c007658e9ca66": "Affichage des 500 premiers. Affinez les filtres pour voir la suite.",
-  "64d1dfb5a27d9ad1": "Expéditeur inconnu",
-  "fbe14a666ad25a10": "Messages et réponses",
-  "9b15be97dc875a8d": "Modifications",
-  "b2de137d1bb2aa91": "Suppressions",
-  "b72fabac88ade055": "Réactions",
-  "fae8a5797d8d62f6": "Activité des fils partagés",
-  "b81136ac768a723d": "Arrivées et départs",
   "b5a8f9715ec73658": "Terminer la session",
   "603fcf739a87e935": "Placer la conservation",
   "da91091ea683a6a5": "Active",
@@ -21722,10 +21699,9 @@
   "f3a554b557472d7e": "Masquer l'historique",
   "5b8cdb141615bc41": "Historique",
   "69fedc392a667d93": "Lever",
-  "8bf884ecbe252c46": "Rechercher",
-  "a89ae8d0adf1744f": "Exporter",
-  "d6c8fad26b565faa": "Supprimé",
-  "43327e5f20dcd255": "Modifié",
+  "99c4574550d58248": "Modifier",
+  "016da87f8e40ef9e": "Repartir de sa version",
+  "703a6f731019ca63": "Enregistrer une nouvelle version",
   "e5ed347dbc8b93f8": "Impossible de charger la connexion Google.",
   "4bb800f888d7ebd1": "Les membres peuvent créer des canaux",
   "4601835e0a2d9aaf": "Les membres peuvent inviter des personnes",
@@ -21820,6 +21796,95 @@
   "7e11663d5385e332": "Fils partagés",
   "ad2f25a6de23c2d7": "Conserver indéfiniment",
   "faa6d1975c7f9f21": "Un Super administrateur peut les remettre sur Conserver pour toujours.",
+  "a848c4c6be094e32": "Recherche et export",
+  "7bfe6d72241ff293": "Filtres",
+  "777dcaa6daa3713d": "Chaque recherche, vérification de périmètre et export est consigné dans le journal d’audit du relais.",
+  "81d0dbcf6a44e413": "Texte (facultatif)",
+  "d53144b9507022bd": "Inclure les versions modifiées et supprimées",
+  "1c84e2fbfc2fc82f": "ID du dossier à exporter",
+  "7e6d562cd03cf936": "ID du dossier pour l'export",
+  "40c1a815b770e68e": "Les exports couvrent tous les types de conversation et toutes les versions. Sélectionnez tous les types de conversation et incluez les versions modifiées et supprimées pour exporter.",
+  "080c2b9f15a5bf83": "Ce dossier dépasse 25 MB, trop volumineux pour être exporté ici. Restreignez les dates ou les personnes, ou demandez à l’opérateur du relais un export du relais.",
+  "916e7b6ce0f5e70a": "Export refusé",
+  "db0d532ab63bc572": [
+    "Le relais a refusé cet export : ",
+    ["detail"],
+    ". Les gros dossiers et les relais dont l'export est désactivé passent par la commande d'export du relais."
+  ],
+  "c32ff4d0bd992104": "Périmètre effectif",
+  "56eb4b8190fe3b6c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message"],
+        "other": [["count"], " messages"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier"],
+        "other": [["count"], " fichiers"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "f605df90c4275817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message confidentiel ne contient que des métadonnées"],
+        "other": [["count"], " messages confidentiels ne contiennent que des métadonnées"]
+      }
+    ],
+    ": le relais ne peut pas les lire."
+  ],
+  "907dd186175b93f7": "Les décomptes s’arrêtent à 500. Affinez les filtres pour obtenir un décompte exact.",
+  "6d2537bcb225589c": "Conversations",
+  "6bae08decef0a4b5": "Export prêt",
+  "e830b4603485a453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " événement"],
+        "other": [["count"], " événements"]
+      }
+    ],
+    ". Vérifiez le paquet hors ligne avec le hash du manifeste :"
+  ],
+  "8376699bb8cbee53": ["Télécharger ", ["path"]],
+  "70146aee37d72bfd": "Inclure (tous si aucun n’est choisi)",
+  "6f283c61a451770f": "Autre événement",
+  "43dcc6d24a8f5b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " résultat"],
+        "other": [["count"], " résultats"]
+      }
+    ]
+  ],
+  "3f7c007658e9ca66": "Affichage des 500 premiers. Affinez les filtres pour voir la suite.",
+  "64d1dfb5a27d9ad1": "Expéditeur inconnu",
+  "e38b5fc521b28f5e": "Messages confidentiels",
+  "fbe14a666ad25a10": "Messages et réponses",
+  "9b15be97dc875a8d": "Modifications",
+  "b2de137d1bb2aa91": "Suppressions",
+  "b72fabac88ade055": "Réactions",
+  "fae8a5797d8d62f6": "Activité des fils partagés",
+  "b81136ac768a723d": "Arrivées et départs",
+  "adb0360f2ff7acb6": "Vérifier le périmètre",
+  "8bf884ecbe252c46": "Rechercher",
+  "a89ae8d0adf1744f": "Exporter",
+  "d6c8fad26b565faa": "Supprimé",
+  "43327e5f20dcd255": "Modifié",
   "1af568cb8c198870": "Messagerie",
   "616ccce91273be16": "Connectez-vous d'abord à un environnement",
   "5e3c05169fc3d1b3": "URL du relais",
@@ -22948,6 +23013,12 @@
   "4432746ce5e02f55": "Suggestion",
   "dd33bfc3146a872a": "Prompt",
   "b46cf4f3995a0f6f": "Complet",
+  "558fb3f855cc5a42": "Impossible de charger les personnes et les canaux",
+  "60a917f9a8a1d48c": "(archivé)",
+  "ecc6bd61b660e279": "Ajouter un canal",
+  "bc1643a016ecfe7d": "Ajouter un dépositaire",
+  "9030b0983b9a0c08": "Du (UTC)",
+  "caa8e7b560961e05": "Au (UTC)",
   "9ca6dc8dd0127c29": "Le canal de mise à jour n’a pas changé.",
   "62a91a077eb715c2": [
     "Cette app a trouvé ",
@@ -23683,7 +23754,6 @@
   "73c1111f41ede975": "Un bot doit être dans le canal pour répondre. Tous les membres du canal verront ses réponses, et il pourra lire l'historique du canal. Votre message reste ici si vous annulez.",
   "c2d903a8359d6989": "Ajouter et envoyer",
   "c60de310b3db4c73": "Canaux",
-  "6d2537bcb225589c": "Conversations",
   "8dc600b820d672ed": "Nouveau canal",
   "00b9eb5bde360a7a": "Nouveau message",
   "a8fd1e79f75e111c": "Démarrez une conversation avec un coéquipier ou un bot.",

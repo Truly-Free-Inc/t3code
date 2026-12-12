@@ -21531,21 +21531,33 @@
   "8d9ba9f09bbd0e7a": "Cumplimiento",
   "5829dae5fa2a06dd": "Sesión de cumplimiento",
   "61eb646ce75d1dfc": "Abierta",
-  "f56c524c63c61066": ["Abierta hasta ", ["time"], "."],
+  "0da1429ef46c0e78": [
+    "Abierta en este dispositivo hasta ",
+    ["time"],
+    ". Las retenciones y los resultados se cierran al terminar."
+  ],
+  "a445000103ee1492": "Abierta en otro dispositivo",
+  "e54a8d5882472b8f": [
+    "Tu sesión está abierta en otro cliente de este servidor hasta ",
+    ["time"],
+    ". Las retenciones y la búsqueda se quedan allí. Para trabajar aquí, ciérrala y vuelve a confirmar tu identidad."
+  ],
+  "32c3b94432fb9f69": "¿Finalizar la sesión de cumplimiento en el otro dispositivo?",
+  "7e34e69923246606": "Las retenciones y los resultados abiertos allí se cierran al instante. Puedes volver a confirmar tu identidad aquí con un nuevo inicio de sesión con Google.",
   "751c5ebca3d64b56": "Iniciar una sesión de cumplimiento",
   "31a2525e8e67e07b": "Las sesiones de cumplimiento necesitan el inicio de sesión con Google. Configura arriba el ID de cliente de Google.",
-  "b1497166b12e1161": "Vuelve a iniciar sesión con Google para confirmar que eres tú. Una sesión dura una hora.",
-  "67b62a9dbda3ce76": "El inicio de sesión con Google funciona en un navegador. Abre este servidor en T3 Code en la web para iniciar una sesión; después también se aplica aquí.",
+  "25152d4778291272": "Inicia sesión con Google de nuevo para confirmar que eres tú. Una sesión dura una hora y se queda en este dispositivo.",
+  "e166d4a9cc4d1b8b": "El inicio de sesión con Google funciona en un navegador. Abre este servidor en T3 Code en la web para iniciar una sesión allí.",
   "18561e56d05ef65e": "Retenciones legales",
   "a2e762bfc203c6ac": "Aplicar una retención",
   "74a1da05f35c339e": "Los mensajes retenidos no se pueden eliminar, ni siquiera por la política de conservación. Los custodios aportan todo lo que escribieron y cada canal en el que estuvieron; sin custodios ni canales, una retención cubre todo lo que hay en sus fechas.",
+  "6b8bd400ee33fe57": "No se pudieron cargar las retenciones",
+  "bec58b43f715c3b8": "Aún no hay retenciones",
   "574a85186aa9c3f6": "ID del caso",
   "d2398583904efffd": "Nombre de la retención",
   "7f879e9053679146": "Nombre (opcional)",
   "f74fcd88a2fdc87b": "Consulta de texto",
   "7c7852da0ce81032": "Consulta de texto (opcional)",
-  "6b8bd400ee33fe57": "No se pudieron cargar las retenciones",
-  "bec58b43f715c3b8": "Aún no hay retenciones",
   "c2b1980f27102458": "Todo lo que hay en sus fechas",
   "79cdbf9dec40cc0d": "un canal",
   "7eb6aeb25e89a2ea": [["caseId"], " · ", ["name"]],
@@ -21566,57 +21578,18 @@
   ],
   "3d8872f6a60a78cb": "activa",
   "f8c030244fa50094": "liberada",
-  "558fb3f855cc5a42": "No se pudieron cargar las personas y los canales",
-  "60a917f9a8a1d48c": "(archivado)",
-  "ecc6bd61b660e279": "Añadir canal",
-  "bc1643a016ecfe7d": "Añadir custodio",
-  "9030b0983b9a0c08": "Desde (UTC)",
-  "caa8e7b560961e05": "Hasta (UTC)",
-  "a848c4c6be094e32": "Búsqueda y exportación",
-  "7bfe6d72241ff293": "Filtros",
-  "eead3b6478150af8": "Los resultados incluyen versiones eliminadas y editadas. Cada búsqueda y exportación queda registrada en el registro de auditoría del relay.",
-  "81d0dbcf6a44e413": "Texto (opcional)",
-  "1c84e2fbfc2fc82f": "ID del caso para exportar",
-  "7e6d562cd03cf936": "ID del caso para la exportación",
-  "916e7b6ce0f5e70a": "Exportación rechazada",
-  "db0d532ab63bc572": [
-    "El relay rechazó esta exportación: ",
-    ["detail"],
-    ". Los casos grandes y los relays con la exportación desactivada usan el comando de exportación del propio relay."
+  "db3c46f478a310ef": ["Editar la retención ", ["caseId"]],
+  "8fd1609d6ca653c2": [
+    "Al guardar se añade la versión ",
+    ["version"],
+    ". Las versiones anteriores siguen en el historial."
   ],
-  "6bae08decef0a4b5": "Exportación lista",
-  "e830b4603485a453": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " evento"],
-        "other": [["count"], " eventos"]
-      }
-    ],
-    ". Comprueba el paquete sin conexión con el hash del manifiesto:"
+  "71257748ce5e7b95": ["Alguien guardó la versión ", ["version"], " mientras editabas"],
+  "8c275e119d944a1b": [
+    "Ahora abarca: ",
+    ["scope"],
+    ". No se guardaron tus cambios. Empieza de nuevo desde su versión o cancela."
   ],
-  "8376699bb8cbee53": ["Descargar ", ["path"]],
-  "70146aee37d72bfd": "Incluir (todos si no se elige ninguno)",
-  "6f283c61a451770f": "Otro evento",
-  "43dcc6d24a8f5b49": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " resultado"],
-        "other": [["count"], " resultados"]
-      }
-    ]
-  ],
-  "3f7c007658e9ca66": "Se muestran los primeros 500. Acota los filtros para ver el resto.",
-  "64d1dfb5a27d9ad1": "Remitente desconocido",
-  "fbe14a666ad25a10": "Mensajes y respuestas",
-  "9b15be97dc875a8d": "Ediciones",
-  "b2de137d1bb2aa91": "Eliminaciones",
-  "b72fabac88ade055": "Reacciones",
-  "fae8a5797d8d62f6": "Actividad de hilos compartidos",
-  "b81136ac768a723d": "Entradas y salidas",
   "b5a8f9715ec73658": "Finalizar sesión",
   "603fcf739a87e935": "Aplicar retención",
   "da91091ea683a6a5": "Activa",
@@ -21624,10 +21597,9 @@
   "f3a554b557472d7e": "Ocultar historial",
   "5b8cdb141615bc41": "Historial",
   "69fedc392a667d93": "Liberar",
-  "8bf884ecbe252c46": "Buscar",
-  "a89ae8d0adf1744f": "Exportar",
-  "d6c8fad26b565faa": "Eliminado",
-  "43327e5f20dcd255": "Editado",
+  "99c4574550d58248": "Editar",
+  "016da87f8e40ef9e": "Empezar desde su versión",
+  "703a6f731019ca63": "Guardar nueva versión",
   "e5ed347dbc8b93f8": "No se pudo cargar el inicio de sesión con Google.",
   "4bb800f888d7ebd1": "Los miembros pueden crear canales",
   "4601835e0a2d9aaf": "Los miembros pueden invitar a personas",
@@ -21722,6 +21694,95 @@
   "7e11663d5385e332": "Hilos compartidos",
   "ad2f25a6de23c2d7": "Conservar para siempre",
   "faa6d1975c7f9f21": "Un superadministrador puede volver a ponerlas en Conservar para siempre.",
+  "a848c4c6be094e32": "Búsqueda y exportación",
+  "7bfe6d72241ff293": "Filtros",
+  "777dcaa6daa3713d": "Cada búsqueda, comprobación de alcance y exportación queda registrada en el registro de auditoría del relay.",
+  "81d0dbcf6a44e413": "Texto (opcional)",
+  "d53144b9507022bd": "Incluir versiones editadas y eliminadas",
+  "1c84e2fbfc2fc82f": "ID del caso para exportar",
+  "7e6d562cd03cf936": "ID del caso para la exportación",
+  "40c1a815b770e68e": "Las exportaciones cubren todos los tipos de conversación y todas las versiones. Elige todos los tipos de conversación e incluye las versiones editadas y eliminadas para exportar.",
+  "080c2b9f15a5bf83": "Este caso supera los 25 MB, demasiado grande para exportarlo aquí. Acota las fechas o las personas, o pide al operador del relay una exportación del relay.",
+  "916e7b6ce0f5e70a": "Exportación rechazada",
+  "db0d532ab63bc572": [
+    "El relay rechazó esta exportación: ",
+    ["detail"],
+    ". Los casos grandes y los relays con la exportación desactivada usan el comando de exportación del propio relay."
+  ],
+  "c32ff4d0bd992104": "Alcance efectivo",
+  "56eb4b8190fe3b6c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje"],
+        "other": [["count"], " mensajes"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivo"],
+        "other": [["count"], " archivos"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "f605df90c4275817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje confidencial es solo de metadatos"],
+        "other": [["count"], " mensajes confidenciales son solo de metadatos"]
+      }
+    ],
+    ": el relay no puede leerlos."
+  ],
+  "907dd186175b93f7": "Los recuentos se detienen en 500. Acota los filtros para obtener un recuento exacto.",
+  "6d2537bcb225589c": "Conversaciones",
+  "6bae08decef0a4b5": "Exportación lista",
+  "e830b4603485a453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " evento"],
+        "other": [["count"], " eventos"]
+      }
+    ],
+    ". Comprueba el paquete sin conexión con el hash del manifiesto:"
+  ],
+  "8376699bb8cbee53": ["Descargar ", ["path"]],
+  "70146aee37d72bfd": "Incluir (todos si no se elige ninguno)",
+  "6f283c61a451770f": "Otro evento",
+  "43dcc6d24a8f5b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " resultado"],
+        "other": [["count"], " resultados"]
+      }
+    ]
+  ],
+  "3f7c007658e9ca66": "Se muestran los primeros 500. Acota los filtros para ver el resto.",
+  "64d1dfb5a27d9ad1": "Remitente desconocido",
+  "e38b5fc521b28f5e": "Mensajes confidenciales",
+  "fbe14a666ad25a10": "Mensajes y respuestas",
+  "9b15be97dc875a8d": "Ediciones",
+  "b2de137d1bb2aa91": "Eliminaciones",
+  "b72fabac88ade055": "Reacciones",
+  "fae8a5797d8d62f6": "Actividad de hilos compartidos",
+  "b81136ac768a723d": "Entradas y salidas",
+  "adb0360f2ff7acb6": "Comprobar alcance",
+  "8bf884ecbe252c46": "Buscar",
+  "a89ae8d0adf1744f": "Exportar",
+  "d6c8fad26b565faa": "Eliminado",
+  "43327e5f20dcd255": "Editado",
   "1af568cb8c198870": "Mensajería",
   "616ccce91273be16": "Conéctate primero a un entorno",
   "5e3c05169fc3d1b3": "URL del relay",
@@ -22829,6 +22890,12 @@
   "4432746ce5e02f55": "Sugerir",
   "dd33bfc3146a872a": "Enviar prompts",
   "b46cf4f3995a0f6f": "Completo",
+  "558fb3f855cc5a42": "No se pudieron cargar las personas y los canales",
+  "60a917f9a8a1d48c": "(archivado)",
+  "ecc6bd61b660e279": "Añadir canal",
+  "bc1643a016ecfe7d": "Añadir custodio",
+  "9030b0983b9a0c08": "Desde (UTC)",
+  "caa8e7b560961e05": "Hasta (UTC)",
   "9ca6dc8dd0127c29": "El canal de actualizaciones no cambió.",
   "62a91a077eb715c2": [
     "Esta app encontró ",
@@ -23567,7 +23634,6 @@
   "73c1111f41ede975": "Un bot tiene que estar en el canal para responder. Todos los del canal verán sus respuestas y podrá leer el historial del canal. Tu mensaje se queda aquí si cancelas.",
   "c2d903a8359d6989": "Añadir y enviar",
   "c60de310b3db4c73": "Canales",
-  "6d2537bcb225589c": "Conversaciones",
   "8dc600b820d672ed": "Nuevo canal",
   "00b9eb5bde360a7a": "Mensaje nuevo",
   "a8fd1e79f75e111c": "Inicia una conversación con un compañero o un bot.",
