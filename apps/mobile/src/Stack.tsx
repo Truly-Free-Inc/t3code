@@ -150,6 +150,8 @@ import { SettingsProjectOverviewRouteScreen } from "./features/settings/Settings
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { MessagingConversationRouteScreen } from "./features/messaging/MessagingConversationScreen";
+import { BotDetailRouteScreen } from "./features/bots/BotDetailRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -177,6 +179,8 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 // route options stay plain objects because registerPresentedRoutes reads them at load.
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
+  MessagingConversation: msg({ context: "screen title, a Messaging conversation" })`Conversation`,
+  BotDetail: msg({ context: "screen title, one bot" })`Bot`,
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
@@ -808,6 +812,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadQueue: createNativeStackScreen({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
+    }),
+    MessagingConversation: createNativeStackScreen({
+      screen: MessagingConversationRouteScreen,
+      linking: { path: "messaging/:environmentId/:conversationKey" },
+      options: pageRoute(),
+    }),
+    BotDetail: createNativeStackScreen({
+      screen: BotDetailRouteScreen,
+      linking: { path: "bots/:environmentId/:botId" },
+      options: pageRoute(),
     }),
     WorkflowRun: createNativeStackScreen({
       screen: WorkflowRunRouteScreen,

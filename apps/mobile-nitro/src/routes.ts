@@ -55,6 +55,14 @@ export type AddProjectRoutes = {
 
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
+  /** apps/mobile's MessagingConversation; `thread` opens one thread in it. */
+  MessagingConversation: {
+    readonly environmentId: EnvironmentId;
+    readonly conversationKey: string;
+    readonly thread?: string;
+  };
+  /** apps/mobile's BotDetail: status, chat, routines (read-only), kill switch and audit log. */
+  BotDetail: { readonly environmentId: EnvironmentId; readonly botId: string };
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** The draft's pickers: branch, the worktree's repository checklist, project and environment. */
@@ -357,6 +365,8 @@ export type SettingsRoutes = {
   OverflowPullRequests: undefined;
   OverflowIssues: undefined;
   OverflowUsage: undefined;
+  OverflowMessaging: undefined;
+  OverflowBots: undefined;
 };
 
 export type UsageRoutes = {
@@ -374,10 +384,14 @@ export type TabStackRoutes = {
   Chats: undefined;
   PullRequestList: undefined;
   IssueList: undefined;
+  MessagingList: undefined;
+  BotList: undefined;
 } & DetailRoutes;
 
 export type TabRoutes = {
   Chats: undefined;
+  MessagingTab: undefined;
+  BotsTab: undefined;
   PullRequests: undefined;
   IssuesTab: undefined;
   UsageTab: undefined;

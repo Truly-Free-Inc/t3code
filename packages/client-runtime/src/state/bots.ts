@@ -1,6 +1,10 @@
 import {
+  BOT_KILL_SWITCH_SYSTEMS,
   BotError,
+  type Bot,
   type BotId,
+  type BotKillSwitchResult,
+  type BotKillSwitchStep,
   RoutineImportError,
   WS_METHODS,
   type EnvironmentId,
@@ -183,6 +187,23 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: refreshSkills,
     }),
+    /** The bot's audit log, newest first. Rows hold no message text and no email. */
+    auditList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:bots:audit-list",
+      tag: WS_METHODS.botsAuditList,
+    }),
+    /** Stops the bot everywhere; turning it back on is `setEnabled`. */
+    killSwitch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:kill-switch",
+      tag: WS_METHODS.botsKillSwitch,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(list({ environmentId, input: {} }));
+          registry.refresh(routines({ environmentId, input: { botId: input.botId } }));
+        }),
+    }),
     /** Runs the bot's proactive check now in its own proactive thread, not the owner's chat. */
     runProactiveNow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:run-proactive-now",
@@ -207,4 +228,74 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
     }),
   };
+}
+
+/** On or off, as a list row shows it; a bot that is off can't be woken until turned back on. */
+export function botRunState(bot: Pick<Bot, "enabled">): "on" | "off" {
+  return bot.enabled ? "on" : "off";
+}
+
+export type BotKillSwitchRowStatus = "pending" | "confirmed" | "failed" | "not_applicable";
+
+export interface BotKillSwitchRow {
+  /** A `BOT_KILL_SWITCH_SYSTEMS` key, a legacy step, or a system this client doesn't know. */
+  readonly system: string;
+  readonly status: BotKillSwitchRowStatus;
+  readonly detail: string | null;
+  readonly retryable: boolean;
+}
+
+const LEGACY_STEPS = [
+  "botDisabled",
+  "routinesPaused",
+  "slackRevoked",
+  "trusphereDisabled",
+] as const;
+
+function legacyStatus(step: BotKillSwitchStep): BotKillSwitchRowStatus {
+  return step.outcome === "done"
+    ? "confirmed"
+    : step.outcome === "failed"
+      ? "failed"
+      : "not_applicable";
+}
+
+/**
+ * One row per system the kill switch cleaned up, known systems first in their fixed order.
+ * Servers from before per-system cleanup send only the four steps, which are shown instead.
+ */
+export function botKillSwitchRows(result: BotKillSwitchResult): ReadonlyArray<BotKillSwitchRow> {
+  const systems = result.systems;
+  if (systems === undefined) {
+    return LEGACY_STEPS.map((system) => ({
+      system,
+      status: legacyStatus(result[system]),
+      detail: result[system].detail ?? null,
+      retryable: result[system].outcome === "failed",
+    }));
+  }
+  const known: ReadonlyArray<string> = BOT_KILL_SWITCH_SYSTEMS;
+  const keys = [
+    ...BOT_KILL_SWITCH_SYSTEMS.filter((system) => systems[system] !== undefined),
+    ...Object.keys(systems)
+      .filter((system) => !known.includes(system))
+      .sort(),
+  ];
+  return keys.flatMap((system) => {
+    const entry = systems[system];
+    if (entry === undefined) return [];
+    return [
+      {
+        system,
+        status: entry.status,
+        detail: entry.detail ?? null,
+        retryable: entry.status === "failed" && entry.retryable !== false,
+      },
+    ];
+  });
+}
+
+/** Done when nothing is pending or failed; a failed system keeps the sheet open with a retry. */
+export function botKillSwitchSettled(rows: ReadonlyArray<BotKillSwitchRow>): boolean {
+  return rows.every((row) => row.status === "confirmed" || row.status === "not_applicable");
 }

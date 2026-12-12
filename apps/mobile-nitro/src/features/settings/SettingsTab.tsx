@@ -1,4 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { BotsScreen } from "../bots/BotsScreen.tsx";
+import { MessagingScreen } from "../messaging/MessagingScreen.tsx";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
 import { Platform } from "nitro-ui-core";
@@ -323,6 +325,18 @@ export function SettingsTab() {
         component={UsageScreen}
         getId={() => "OverflowUsage"}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowMessaging"
+        component={MessagingScreen}
+        getId={() => "OverflowMessaging"}
+        options={{ title: m(msg({ context: "navigation tab" })`Messaging`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowBots"
+        component={BotsScreen}
+        getId={() => "OverflowBots"}
+        options={{ title: m(msg({ context: "navigation tab" })`Bots`) }}
       />
       <SettingsStack.Screen
         name="UsageAccount"
