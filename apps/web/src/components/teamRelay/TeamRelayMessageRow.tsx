@@ -5,6 +5,7 @@ import type {
   TeamRelayReaction,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   CheckIcon,
   EllipsisIcon,
@@ -44,13 +45,21 @@ export { TeamRelayActivityRow } from "./TeamRelayMessageParts";
 
 const RELAY_MARKDOWN = { userMessage: true, githubEmoji: true };
 
-/** Mentions read as links on any row surface, including the mention wash. */
+/**
+ * Mentions read as links on any row surface, including the mention wash; a mention of me is a
+ * warm chip instead. Code blocks sit on the raised Messaging surface.
+ */
 const MARKDOWN_CLASSES = cn(
   "min-w-0 break-words",
   RELAY_MESSAGE_TEXT,
   "[&_mark]:rounded-sm [&_mark]:bg-info/10 [&_mark]:px-0.5 [&_mark]:font-medium [&_mark]:text-info-foreground",
-  "[&_pre]:max-w-3xl",
+  "[&_mark[data-self]]:bg-messaging-mention-me [&_mark[data-self]]:font-semibold [&_mark[data-self]]:text-foreground",
+  "[--code-background:var(--messaging-elevated)] [&_pre]:max-w-3xl",
 );
+
+/** Phones and narrow windows: no floating toolbar; a long press or right-click opens the menu. */
+const PRESS_MENU_MEDIA = "(max-width: 639px), (hover: none)";
+const LONG_PRESS_MS = 500;
 
 export interface TeamRelayMessageCapabilities {
   readonly reply: boolean;
@@ -126,6 +135,25 @@ export function TeamRelayMessageRow({
   const mentioned = message.mentions?.includes(overview.me) && !item.removed;
   const hasMenu =
     !item.removed && (can.reply || can.react || can.pin || can.markUnread || (own && can.edit));
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [pressMenu, setPressMenu] = useState(false);
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const cancelPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  const startPress = (event: ReactPointerEvent) => {
+    if (!hasMenu || event.pointerType !== "touch") return;
+    cancelPress();
+    press.current = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: setTimeout(() => {
+        press.current = null;
+        setPressMenu(true);
+      }, LONG_PRESS_MS),
+    };
+  };
   const toolbar = hasMenu ? (
     <MessageToolbar
       message={message}
@@ -139,12 +167,12 @@ export function TeamRelayMessageRow({
   const meta = (
     <>
       {message.edited && !item.removed ? (
-        <span className="text-muted-foreground text-xs">{gt`(edited)`}</span>
+        <span className="text-messaging-muted text-xs">{gt`(edited)`}</span>
       ) : null}
       {message.pinned && !item.removed ? (
         <PinIcon
           aria-label={gt`Pinned`}
-          className="size-3 shrink-0 self-center text-muted-foreground"
+          className="size-3 shrink-0 self-center text-messaging-muted"
         />
       ) : null}
     </>
@@ -152,21 +180,37 @@ export function TeamRelayMessageRow({
 
   return (
     <div
+      ref={rowRef}
       data-message-id={message.id}
       data-relay-row
       className={cn(
         "group/message relative flex gap-2 px-3 hover:bg-accent/70 @md/pane:px-5",
         compact ? "py-0.5" : "pt-2 pb-1",
         mentioned &&
-          "bg-warning/8 before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-warning hover:bg-warning/12 dark:bg-warning/10",
+          "bg-messaging-mention before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-warning/70 hover:bg-messaging-mention-me/60",
         highlighted && "bg-warning-surface ring-1 ring-warning/40 ring-inset",
+        pressMenu && "bg-accent",
       )}
+      onPointerDown={startPress}
+      onPointerMove={(event) => {
+        const start = press.current;
+        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10)
+          cancelPress();
+      }}
+      onPointerUp={cancelPress}
+      onPointerCancel={cancelPress}
+      onContextMenu={(event) => {
+        if (!hasMenu || !window.matchMedia(PRESS_MENU_MEDIA).matches) return;
+        event.preventDefault();
+        cancelPress();
+        setPressMenu(true);
+      }}
     >
       <div className="flex w-8 shrink-0 justify-center @md/pane:w-9">
         {compact ? (
           <time
             dateTime={time.toISOString()}
-            className="pt-0.5 text-2xs text-muted-foreground leading-5.5 tabular-nums opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100"
+            className="pt-0.5 text-2xs text-messaging-muted leading-5.5 tabular-nums opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100"
           >
             {timeLabel.replace(/\s?[AP]M$/iu, "")}
           </time>
@@ -183,9 +227,7 @@ export function TeamRelayMessageRow({
         {compact ? (
           <>
             <span className="sr-only">{name}</span>
-            {toolbar ? (
-              <div className="flex justify-end [@media(hover:hover)]:contents">{toolbar}</div>
-            ) : null}
+            {toolbar}
           </>
         ) : (
           <div className="flex min-w-0 items-baseline gap-2">
@@ -197,7 +239,7 @@ export function TeamRelayMessageRow({
                 <T context="noun, an AI bot">Bot</T>
               </Badge>
             ) : null}
-            <time className="shrink-0 text-muted-foreground text-xs" dateTime={time.toISOString()}>
+            <time className="shrink-0 text-messaging-muted text-xs" dateTime={time.toISOString()}>
               {timeLabel}
             </time>
             {meta}
@@ -205,7 +247,7 @@ export function TeamRelayMessageRow({
           </div>
         )}
         {item.removed ? (
-          <p className="text-muted-foreground text-sm italic">
+          <p className="text-messaging-muted text-sm italic">
             {own
               ? gt`You removed this message. Others can't see it.`
               : gt`This message was removed.`}
@@ -222,7 +264,8 @@ export function TeamRelayMessageRow({
                 ? {
                     userMessage: true,
                     githubEmoji: true,
-                    splitMentions: (text) => splitMentions(text, message.mentions, overview.people),
+                    splitMentions: (text) =>
+                      splitMentions(text, message.mentions, overview.people, overview.me),
                   }
                 : RELAY_MARKDOWN
             }
@@ -282,6 +325,21 @@ export function TeamRelayMessageRow({
           />
         ) : null}
       </div>
+      {pressMenu ? (
+        <Menu open onOpenChange={setPressMenu}>
+          <MenuPopup anchor={rowRef} side="bottom" align="start" sideOffset={-8}>
+            <MessageMenuItems
+              message={message}
+              own={own}
+              can={can}
+              busy={busy}
+              handlers={handlers}
+              onReact={react}
+              full
+            />
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </div>
   );
 }
@@ -308,7 +366,7 @@ function MessageToolbar({
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   return (
-    <div className="pointer-events-none absolute end-3 -top-4 z-10 flex items-center gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground opacity-0 shadow-md group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 @md/pane:end-5 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:ms-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-none">
+    <div className="pointer-events-none absolute end-3 -top-4 z-10 flex items-center gap-0.5 rounded-lg border bg-messaging-elevated p-0.5 text-popover-foreground opacity-0 shadow-md group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 max-sm:hidden @md/pane:end-5 [@media(hover:none)]:hidden">
       {can.react && (
         <>
           {QUICK_REACTIONS.slice(0, 3).map((emoji) => (
@@ -329,6 +387,7 @@ function MessageToolbar({
       )}
       {can.reply && (
         <SharedTooltipTrigger
+          variant="inverted"
           label={gt`Reply in thread`}
           render={
             <Button
@@ -345,6 +404,7 @@ function MessageToolbar({
         />
       )}
       <SharedTooltipTrigger
+        variant="inverted"
         label={gt`Copy link`}
         render={
           <Button
@@ -371,34 +431,102 @@ function MessageToolbar({
           <EllipsisIcon />
         </MenuTrigger>
         <MenuPopup align="end">
-          {can.pin ? (
-            <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
-              {message.pinned ? <PinOffIcon /> : <PinIcon />}
-              {message.pinned ? gt`Unpin` : gt`Pin to channel`}
-            </MenuItem>
-          ) : null}
-          {can.markUnread ? (
-            <MenuItem onClick={() => handlers.onMarkUnread(message.id)}>
-              <EyeOffIcon />
-              <T>Mark unread from here</T>
-            </MenuItem>
-          ) : null}
-          {own && can.edit ? (
-            <>
-              <MenuSeparator />
-              <MenuItem onClick={() => handlers.onEdit(message)}>
-                <PencilIcon />
-                <T context="verb, edit a message">Edit</T>
-              </MenuItem>
-              <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
-                <Trash2Icon />
-                <T context="verb, remove a message from view">Remove</T>
-              </MenuItem>
-            </>
-          ) : null}
+          <MessageMenuItems
+            message={message}
+            own={own}
+            can={can}
+            busy={busy}
+            handlers={handlers}
+            onReact={onReact}
+            full={false}
+          />
         </MenuPopup>
       </Menu>
     </div>
+  );
+}
+
+/**
+ * The message's menu. `full` is the long-press menu on touch and narrow screens, where the
+ * floating toolbar is hidden, so it also carries the toolbar's reactions, reply and link.
+ */
+function MessageMenuItems({
+  message,
+  own,
+  can,
+  busy,
+  handlers,
+  onReact,
+  full,
+}: {
+  readonly message: TeamRelayChatMessage;
+  readonly own: boolean;
+  readonly can: TeamRelayMessageCapabilities;
+  readonly busy: boolean;
+  readonly handlers: TeamRelayMessageHandlers;
+  readonly onReact: (emoji: string) => void;
+  readonly full: boolean;
+}) {
+  const gt = useGT();
+  const { copyToClipboard } = useCopyToClipboard();
+  return (
+    <>
+      {full && can.react ? (
+        <div role="group" aria-label={gt`Quick reactions`} className="flex gap-1">
+          {QUICK_REACTIONS.slice(0, 4).map((emoji) => (
+            <MenuItem
+              key={emoji}
+              disabled={busy}
+              aria-label={gt`React with ${{ emoji }}`}
+              className="flex-1 justify-center"
+              onClick={() => onReact(emoji)}
+            >
+              <span aria-hidden className="text-lg leading-none">
+                {emoji}
+              </span>
+            </MenuItem>
+          ))}
+        </div>
+      ) : null}
+      {full && can.reply ? (
+        <MenuItem onClick={() => handlers.onReply(message.rootId ?? message.id, null)}>
+          <MessageSquareReplyIcon />
+          {gt`Reply in thread`}
+        </MenuItem>
+      ) : null}
+      {full ? (
+        <MenuItem onClick={() => copyToClipboard(handlers.messageLink(message), undefined)}>
+          <LinkIcon />
+          <T>Copy link</T>
+        </MenuItem>
+      ) : null}
+      {full && (can.pin || can.markUnread || (own && can.edit)) ? <MenuSeparator /> : null}
+      {can.pin ? (
+        <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
+          {message.pinned ? <PinOffIcon /> : <PinIcon />}
+          {message.pinned ? gt`Unpin` : gt`Pin to channel`}
+        </MenuItem>
+      ) : null}
+      {can.markUnread ? (
+        <MenuItem onClick={() => handlers.onMarkUnread(message.id)}>
+          <EyeOffIcon />
+          <T>Mark unread from here</T>
+        </MenuItem>
+      ) : null}
+      {own && can.edit ? (
+        <>
+          <MenuSeparator />
+          <MenuItem onClick={() => handlers.onEdit(message)}>
+            <PencilIcon />
+            <T context="verb, edit a message">Edit</T>
+          </MenuItem>
+          <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
+            <Trash2Icon />
+            <T context="verb, remove a message from view">Remove</T>
+          </MenuItem>
+        </>
+      ) : null}
+    </>
   );
 }
 

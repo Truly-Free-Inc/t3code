@@ -57,7 +57,7 @@ export function TeamRelayAttachments({
             key={attachment.sha256}
             type="button"
             aria-label={gt`Download ${{ name: attachment.name }}`}
-            className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-card px-3 py-2 text-start outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2 text-start outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             onClick={() => onDownload(attachment)}
           >
             <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
@@ -65,7 +65,7 @@ export function TeamRelayAttachments({
             </span>
             <span className="grid min-w-0">
               <span className="truncate font-semibold text-sm">{attachment.name}</span>
-              <span className="text-muted-foreground text-xs">
+              <span className="text-messaging-muted text-xs">
                 {fileKind(attachment)} · {formatSize(attachment.size)}
               </span>
             </span>
@@ -100,6 +100,8 @@ export function TeamRelayReactions({
         return (
           <SharedTooltipTrigger
             key={reaction.emoji}
+            variant="inverted"
+            align="start"
             label={
               names.length > 0
                 ? gt`${{ names: names.join(", ") }} reacted with ${{ emoji: reaction.emoji }}`
@@ -115,7 +117,7 @@ export function TeamRelayReactions({
                   "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default",
                   mine
                     ? "border-info/60 bg-info/10 font-semibold text-info-foreground"
-                    : "border-transparent bg-accent text-foreground enabled:hover:border-input",
+                    : "border-border bg-messaging-elevated text-foreground enabled:hover:border-input",
                 )}
                 onClick={() => onToggle(reaction)}
               >
@@ -161,7 +163,7 @@ export function TeamRelayThreadSummary({
         ? gt`Last reply yesterday at ${{ time: formatTime(lastAt) }}`
         : gt`Last reply ${{ date: lastAt.toLocaleDateString(undefined, { dateStyle: "medium" }) }}`;
   return (
-    <div className="group/summary relative -ms-1 mt-1 flex h-8 w-full max-w-md items-center gap-2 rounded-md border border-transparent px-1 has-[button:hover]:border-border has-[button:hover]:bg-background has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-ring has-[button:focus-visible]:ring-inset">
+    <div className="group/summary relative -ms-1 mt-1 flex h-8 w-full max-w-md items-center gap-2 rounded-md border border-transparent px-1 has-[button:hover]:border-border has-[button:hover]:bg-messaging-elevated has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-ring has-[button:focus-visible]:ring-inset">
       <button
         type="button"
         aria-describedby={lastLabel ? timeId : undefined}
@@ -183,7 +185,7 @@ export function TeamRelayThreadSummary({
         <time
           id={timeId}
           dateTime={lastAt.toISOString()}
-          className="pointer-events-none min-w-0 truncate text-muted-foreground text-xs"
+          className="pointer-events-none min-w-0 truncate text-messaging-muted text-xs"
         >
           {lastLabel}
         </time>
@@ -200,7 +202,7 @@ export function TeamRelayActivityRow({ entry }: { readonly entry: TeamRelayThrea
     case "message":
       return (
         <div className={cn("flex flex-col gap-0.5 py-1.5", inset)}>
-          <span className="text-muted-foreground text-xs">
+          <span className="text-messaging-muted text-xs">
             {activity.role === "assistant"
               ? gt`Agent`
               : activity.role === "user"
@@ -210,26 +212,26 @@ export function TeamRelayActivityRow({ entry }: { readonly entry: TeamRelayThrea
           <p className="whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2 py-1 text-sm">
             {activity.text}
             {activity.truncated ? (
-              <span className="text-muted-foreground"> {gt`(shortened)`}</span>
+              <span className="text-messaging-muted"> {gt`(shortened)`}</span>
             ) : null}
           </p>
         </div>
       );
     case "run":
       return (
-        <p className={cn("py-0.5 text-muted-foreground text-xs", inset)}>
+        <p className={cn("py-0.5 text-messaging-muted text-xs", inset)}>
           {gt`Run ${{ status: activity.status }}`}
         </p>
       );
     case "request":
       return (
-        <p className={cn("py-0.5 text-muted-foreground text-xs", inset)}>
+        <p className={cn("py-0.5 text-messaging-muted text-xs", inset)}>
           {gt`Approval request ${{ status: activity.status }}`}
         </p>
       );
     case "actionResult":
       return activity.outcome === "done" ? null : (
-        <p className={cn("py-0.5 text-muted-foreground text-xs", inset)} role="note">
+        <p className={cn("py-0.5 text-messaging-muted text-xs", inset)} role="note">
           {activity.outcome === "refused"
             ? gt`The host refused an action: ${{ reason: activity.reason ?? "" }}`
             : gt`The host doesn't support that action: ${{ reason: activity.reason ?? "" }}`}

@@ -34,18 +34,21 @@ export function personPicture(pubkey: string, people: People) {
   return people.find((person) => person.sameAs === key && person.picture)?.picture;
 }
 
-/** Solid fills that keep white initials at 4.5:1 or better in light and dark themes. */
+/**
+ * Calm tints with initials in the same hue, at 7:1 or better in light and dark, so a missing
+ * picture sits quietly beside real ones instead of shouting in a saturated block.
+ */
 export const AVATAR_FILLS = [
-  "bg-blue-600",
-  "bg-emerald-700",
-  "bg-orange-700",
-  "bg-violet-600",
-  "bg-pink-700",
-  "bg-teal-700",
-  "bg-amber-700",
-  "bg-indigo-600",
-  "bg-lime-700",
-  "bg-cyan-700",
+  "bg-blue-200 text-blue-900 dark:bg-blue-400/25 dark:text-blue-100",
+  "bg-emerald-200 text-emerald-900 dark:bg-emerald-400/25 dark:text-emerald-100",
+  "bg-orange-200 text-orange-900 dark:bg-orange-400/25 dark:text-orange-100",
+  "bg-violet-200 text-violet-900 dark:bg-violet-400/25 dark:text-violet-100",
+  "bg-pink-200 text-pink-900 dark:bg-pink-400/25 dark:text-pink-100",
+  "bg-teal-200 text-teal-900 dark:bg-teal-400/25 dark:text-teal-100",
+  "bg-amber-200 text-amber-900 dark:bg-amber-400/25 dark:text-amber-100",
+  "bg-indigo-200 text-indigo-900 dark:bg-indigo-400/25 dark:text-indigo-100",
+  "bg-lime-200 text-lime-900 dark:bg-lime-400/25 dark:text-lime-100",
+  "bg-cyan-200 text-cyan-900 dark:bg-cyan-400/25 dark:text-cyan-100",
 ] as const;
 
 /** One fill per person, the same on every device key. */

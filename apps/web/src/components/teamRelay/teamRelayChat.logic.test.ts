@@ -209,6 +209,14 @@ describe("mentions", () => {
       { text: "plain", mention: false, start: 0 },
     ]);
   });
+
+  it("marks a mention of the reader as self", () => {
+    expect(splitMentions("@Bob and @Bobby Bot", [BOB, BOT], overview.people, BOB)).toEqual([
+      { text: "@Bob", mention: true, start: 0, self: true },
+      { text: " and ", mention: false, start: 4 },
+      { text: "@Bobby Bot", mention: true, start: 9 },
+    ]);
+  });
 });
 
 describe("unread and read cursors", () => {

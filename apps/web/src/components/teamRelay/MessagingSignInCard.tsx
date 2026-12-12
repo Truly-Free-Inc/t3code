@@ -82,13 +82,13 @@ export function MessagingSignInCard({
         card
           ? "mx-2 rounded-md border border-sidebar-border/60 p-3 text-sidebar-muted-foreground text-xs"
           : page
-            ? "w-full max-w-sm items-center gap-3 text-center text-muted-foreground text-sm"
-            : "w-full max-w-lg rounded-md border border-border bg-card p-4 text-left text-muted-foreground text-sm",
+            ? "w-full max-w-sm items-center gap-3 text-center text-messaging-muted text-sm"
+            : "w-full max-w-lg rounded-md border border-border bg-messaging-elevated p-4 text-left text-messaging-muted text-sm",
         className,
       )}
     >
       {page ? (
-        <span className="mb-1 flex size-12 items-center justify-center rounded-xl border bg-card text-foreground shadow-xs">
+        <span className="mb-1 flex size-12 items-center justify-center rounded-xl border bg-messaging-elevated text-foreground shadow-xs">
           <MessagesSquareIcon aria-hidden className="size-6" />
         </span>
       ) : null}

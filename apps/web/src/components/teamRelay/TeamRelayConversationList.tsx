@@ -28,6 +28,7 @@ import type { MessagingDialog } from "./messagingDialog";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { distinctPeople, personKey, personOf } from "./teamRelayAvatar.logic";
 import { channelTitle, displayName, unreadOf } from "./teamRelayChat.logic";
+import { conversationBadge } from "./teamRelayConversationList.logic";
 
 function dmIconForChannel(
   channel: TeamRelayChatChannel,
@@ -76,8 +77,8 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * Channels, DMs, shared threads and confidential DMs, with unread badges. It lives in the main
- * sidebar in Messaging mode: Messaging has one rail, never a second column beside it.
+ * Channels, DMs, shared threads and confidential DMs; unread is bold, and only mentions and DMs
+ * show a count. It lives in the main sidebar in Messaging mode: Messaging has one rail.
  */
 export function TeamRelayConversationList({
   environmentId,
@@ -187,6 +188,7 @@ export function TeamRelayConversationList({
                   conversationKey={key}
                   active={key === selectedKey}
                   unread={unread}
+                  direct={channel.kind === "dm"}
                   icon={
                     channel.kind === "dm" ? (
                       dmIconForChannel(channel, overview)
@@ -215,6 +217,7 @@ export function TeamRelayConversationList({
                   key={key}
                   conversationKey={key}
                   active={key === selectedKey}
+                  direct
                   unread={unreadOf(
                     { lastActivityAt: peer.lastActivityAt },
                     pings[key],
@@ -271,7 +274,7 @@ export function TeamRelayConversationList({
 }
 
 function hasUnread(unread: ReturnType<typeof unreadOf>) {
-  return unread.count > 0 || unread.mentions > 0 || unread.dot;
+  return conversationBadge(unread, false).bold;
 }
 
 /** A Slack-style section: a caret title that folds it, and an add button shown on hover. */
@@ -320,26 +323,13 @@ function ConversationSection({
   );
 }
 
-/** One pill for every count: muted for unread messages, primary for mentions. */
-function CountPill({
-  mention,
-  label,
-  value,
-}: {
-  readonly mention: boolean;
-  readonly label: string;
-  readonly value: number;
-}) {
+/** The one count pill: mentions anywhere, and unread messages in a DM. */
+function CountPill({ label, value }: { readonly label: string; readonly value: number }) {
   return (
     <span
       aria-label={label}
-      data-count-pill={mention ? "mention" : "unread"}
-      className={cn(
-        "ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full px-1.5 font-semibold text-2xs tabular-nums leading-none",
-        mention
-          ? "bg-primary text-primary-foreground"
-          : "bg-sidebar-foreground/10 text-sidebar-foreground",
-      )}
+      data-count-pill
+      className="ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 font-semibold text-2xs text-primary-foreground tabular-nums leading-none"
     >
       {value > 99 ? "99+" : value}
     </span>
@@ -350,6 +340,7 @@ function ConversationLink({
   conversationKey,
   active,
   unread,
+  direct = false,
   icon,
   label,
   onClick,
@@ -357,46 +348,39 @@ function ConversationLink({
   readonly conversationKey: string;
   readonly active: boolean;
   readonly unread: ReturnType<typeof unreadOf>;
+  /** A DM or group DM, which counts every unread message, not only mentions. */
+  readonly direct?: boolean;
   readonly icon: ReactNode;
   readonly label: string;
   readonly onClick: () => void;
 }) {
   const gt = useGT();
+  const { bold, pill } = conversationBadge(unread, direct);
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         data-conversation
         data-sidebar-row={`conv:${conversationKey}`}
+        data-unread={bold || undefined}
         variant="tinted"
         isActive={active}
         render={<Link to="/messaging/chat" search={{ c: conversationKey }} onClick={onClick} />}
       >
         {icon}
-        <span
-          className={cn(
-            "flex-1 truncate",
-            hasUnread(unread) && "font-bold text-sidebar-foreground",
-          )}
-        >
+        <span className={cn("flex-1 truncate", bold && "font-bold text-sidebar-foreground")}>
           {label}
         </span>
-        {unread.mentions > 0 ? (
+        {pill ? (
           <CountPill
-            mention
-            value={unread.mentions}
-            label={gt`${{ count: unread.mentions }} mentions`}
+            value={pill.value}
+            label={
+              pill.kind === "mention"
+                ? gt`${{ count: pill.value }} mentions`
+                : gt`${{ count: pill.value }} unread`
+            }
           />
-        ) : unread.count > 0 ? (
-          <CountPill
-            mention={false}
-            value={unread.count}
-            label={gt`${{ count: unread.count }} unread`}
-          />
-        ) : unread.dot ? (
-          <span
-            aria-label={gt`New activity`}
-            className="mr-1.5 size-2 shrink-0 rounded-full bg-primary"
-          />
+        ) : bold ? (
+          <span className="sr-only">{gt`Unread`}</span>
         ) : null}
       </SidebarMenuButton>
     </SidebarMenuItem>

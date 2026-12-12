@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon, BotIcon, HashIcon, LockIcon, UserMinusIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -20,7 +20,6 @@ import {
 } from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -31,10 +30,14 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { channelPeople, displayName, otherPeople } from "./teamRelayChat.logic";
+import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { TeamRelayPeoplePicker } from "./TeamRelayPeoplePicker";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
 /** New channel: name, topic, public or private, and the people and bots to add. */
@@ -105,23 +108,49 @@ export function TeamRelayCreateChannelDialog({
           >
             <label className="grid gap-1 text-sm">
               <T>Name</T>
-              <Input
-                autoFocus
-                value={name}
-                placeholder={gt`e.g. launch-plans`}
-                onChange={(event) => setName(event.currentTarget.value)}
-              />
+              <InputGroup>
+                <InputGroupAddon aria-hidden>
+                  {isPrivate ? <LockIcon /> : <HashIcon />}
+                </InputGroupAddon>
+                <InputGroupInput
+                  autoFocus
+                  value={name}
+                  placeholder={gt`e.g. launch-plans`}
+                  onChange={(event) => setName(event.currentTarget.value)}
+                />
+              </InputGroup>
             </label>
             <label className="grid gap-1 text-sm">
               <T>Topic (optional)</T>
               <Input value={about} onChange={(event) => setAbout(event.currentTarget.value)} />
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <Switch checked={isPrivate} onCheckedChange={setPrivate} />
-              {isPrivate
-                ? gt`Private: only people you add can find and read it`
-                : gt`Public: anyone in the org can find and join it`}
-            </label>
+            <fieldset className="grid gap-1">
+              <legend className="mb-1 text-sm">
+                <T>Visibility</T>
+              </legend>
+              <RadioGroup
+                aria-label={gt`Visibility`}
+                value={isPrivate ? "private" : "public"}
+                onValueChange={(value) => setPrivate(value === "private")}
+              >
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <VisibilityOption
+                    value="public"
+                    checked={!isPrivate}
+                    icon={<HashIcon aria-hidden />}
+                    title={gt`Public`}
+                    description={gt`Anyone in the org can find and join it`}
+                  />
+                  <VisibilityOption
+                    value="private"
+                    checked={isPrivate}
+                    icon={<LockIcon aria-hidden />}
+                    title={gt`Private`}
+                    description={gt`Only people you add can find and read it`}
+                  />
+                </div>
+              </RadioGroup>
+            </fieldset>
             <fieldset className="grid gap-1.5">
               <legend className="mb-1 text-sm">
                 <T>Add people and bots (optional)</T>
@@ -133,31 +162,14 @@ export function TeamRelayCreateChannelDialog({
                 value={filter}
                 onChange={(event) => setFilter(event.currentTarget.value)}
               />
-              <div className="grid max-h-40 gap-0.5 overflow-y-auto rounded-md border p-1">
-                {candidates.length === 0 ? (
-                  <p className="px-2 py-1 text-muted-foreground text-xs">{gt`No one matches.`}</p>
-                ) : (
-                  candidates.map((person) => (
-                    <label
-                      key={person.pubkey}
-                      className="flex items-center gap-2 rounded-sm px-2 py-1 text-sm hover:bg-accent"
-                    >
-                      <Checkbox
-                        checked={people.includes(person.pubkey)}
-                        onCheckedChange={(checked) =>
-                          setPeople((current) =>
-                            checked === true
-                              ? [...current, person.pubkey]
-                              : current.filter((key) => key !== person.pubkey),
-                          )
-                        }
-                      />
-                      {person.bot ? <BotIcon aria-hidden className="size-3.5 opacity-70" /> : null}
-                      <span className="truncate">{person.displayName}</span>
-                    </label>
-                  ))
-                )}
-              </div>
+              <TeamRelayPeoplePicker
+                overview={overview}
+                candidates={candidates}
+                selected={people}
+                onChange={setPeople}
+                compact
+                label={gt`People and bots to add`}
+              />
             </fieldset>
             {failure ? (
               <p className="text-destructive text-sm" role="alert">
@@ -176,6 +188,38 @@ export function TeamRelayCreateChannelDialog({
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function VisibilityOption({
+  value,
+  checked,
+  icon,
+  title,
+  description,
+}: {
+  readonly value: "public" | "private";
+  readonly checked: boolean;
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly description: string;
+}) {
+  return (
+    <label
+      className={cn(
+        "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 hover:bg-accent/50",
+        checked && "border-primary bg-primary/6 hover:bg-primary/6",
+      )}
+    >
+      <Radio value={value} className="mt-0.5" />
+      <span className="grid min-w-0 gap-0.5">
+        <span className="flex items-center gap-1.5 font-medium text-foreground text-sm [&_svg]:size-3.5 [&_svg]:shrink-0">
+          {icon}
+          {title}
+        </span>
+        <span className="text-messaging-muted text-xs">{description}</span>
+      </span>
+    </label>
   );
 }
 
@@ -224,71 +268,81 @@ export function TeamRelayBrowseChannelsDialog({
           <DialogTitle>
             <T>Browse channels</T>
           </DialogTitle>
+          <Input
+            autoFocus
+            className="mt-2"
+            aria-label={gt`Find a channel`}
+            placeholder={gt`Find a channel`}
+            value={filter}
+            onChange={(event) => setFilter(event.currentTarget.value)}
+          />
+          <label className="flex items-center gap-2 text-sm">
+            <Switch size="sm" checked={showArchived} onCheckedChange={setShowArchived} />
+            <T>Show archived</T>
+          </label>
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-3">
-            <Input
-              autoFocus
-              aria-label={gt`Find a channel`}
-              placeholder={gt`Find a channel`}
-              value={filter}
-              onChange={(event) => setFilter(event.currentTarget.value)}
-            />
-            <label className="flex items-center gap-2 text-sm">
-              <Switch size="sm" checked={showArchived} onCheckedChange={setShowArchived} />
-              <T>Show archived</T>
-            </label>
             {failure ? (
               <p className="text-destructive text-sm" role="alert">
                 {failure}
               </p>
             ) : null}
-            <ul className="grid max-h-96 gap-1 overflow-y-auto">
-              {channels.length === 0 ? (
-                <li className="px-2 py-4 text-center text-muted-foreground text-sm">
-                  {gt`No channels match.`}
-                </li>
-              ) : (
-                channels.map((channel) => (
+            {channels.length === 0 ? (
+              <p className="px-2 py-4 text-center text-messaging-muted text-sm">
+                {gt`No channels match.`}
+              </p>
+            ) : (
+              <ul className="divide-y rounded-lg border">
+                {channels.map((channel) => (
                   <li
                     key={channel.groupId}
-                    className="flex items-center gap-2 rounded-md border px-3 py-2"
+                    className="flex min-h-14 items-center gap-3 px-3 py-2 first:rounded-t-lg last:rounded-b-lg hover:bg-accent/50"
                   >
-                    {channel.kind === "private" ? (
-                      <LockIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
-                    ) : (
-                      <HashIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
-                    )}
-                    <div className="grid min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 truncate font-medium text-sm">
-                        {channel.name}
+                    <span
+                      aria-hidden
+                      className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-messaging-muted [&_svg]:size-4"
+                    >
+                      {channel.kind === "private" ? <LockIcon /> : <HashIcon />}
+                    </span>
+                    <div className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+                        <span className="truncate">{channel.name}</span>
                         {channel.archived ? (
                           <Badge variant="outline" size="sm">
                             <T context="channel state">Archived</T>
                           </Badge>
                         ) : null}
                       </span>
-                      <span className="truncate text-muted-foreground text-xs">
-                        {channel.about
-                          ? channel.about
-                          : channel.members.length === 1
+                      <span className="truncate text-messaging-muted text-xs">
+                        {[
+                          channel.members.length === 1
                             ? gt`1 member`
-                            : gt`${{ count: channel.members.length }} members`}
+                            : gt`${{ count: channel.members.length }} members`,
+                          channel.about || null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
                     </div>
                     {channel.member || channel.archived ? (
-                      <Button size="xs" variant="outline" onClick={() => onOpen(channel.groupId)}>
+                      <Button size="xs" variant="ghost" onClick={() => onOpen(channel.groupId)}>
                         <T context="open a channel">Open</T>
                       </Button>
                     ) : (
-                      <Button size="xs" disabled={busy} onClick={() => void join(channel.groupId)}>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void join(channel.groupId)}
+                      >
                         <T context="join a chat channel">Join</T>
                       </Button>
                     )}
                   </li>
-                ))
-              )}
-            </ul>
+                ))}
+              </ul>
+            )}
           </div>
         </DialogPanel>
       </DialogPopup>
@@ -406,13 +460,17 @@ export function TeamRelayChannelInfoDialog({
               </h3>
               <ul className="grid max-h-48 gap-0.5 overflow-y-auto rounded-md border p-1">
                 {channel.members.map((member) => {
-                  const person = overview.people.find((p) => p.pubkey === member);
                   return (
                     <li
                       key={member}
-                      className="flex items-center gap-2 rounded-sm px-2 py-1 text-sm"
+                      className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1 text-sm"
                     >
-                      {person?.bot ? <BotIcon aria-hidden className="size-3.5 opacity-70" /> : null}
+                      <TeamRelayAvatar
+                        pubkey={member}
+                        people={overview.people}
+                        size={24}
+                        surface="elevated"
+                      />
                       <span className="flex-1 truncate">
                         {displayName(member, overview.people)}
                         {member === overview.me ? ` ${gt`(you)`}` : ""}
@@ -439,7 +497,7 @@ export function TeamRelayChannelInfoDialog({
                 })}
               </ul>
               {editable && channel.kind !== "t3_thread" ? (
-                <p className="text-muted-foreground text-xs">
+                <p className="text-messaging-muted text-xs">
                   <T>Only approved team bots can join channels. Type @ to mention one.</T>
                 </p>
               ) : null}
@@ -598,54 +656,30 @@ export function TeamRelayNewDmDialog({
               ? gt`Only you and this person can read it. It isn't covered by your org's records.`
               : gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
           </DialogDescription>
+          <Input
+            autoFocus
+            className="mt-2"
+            aria-label={gt`Find people and bots`}
+            placeholder={gt`Find people and bots`}
+            value={filter}
+            onChange={(event) => setFilter(event.currentTarget.value)}
+          />
+          <p className="text-messaging-muted text-xs" role="status">
+            {people.length === 0
+              ? gt`Pick up to ${{ max: MAX_DM_SEATS - 1 }} people or bots.`
+              : gt`${{ picked: people.length }} of ${{ max: MAX_DM_SEATS - 1 }} picked`}
+          </p>
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-3">
-            <Input
-              autoFocus
-              aria-label={gt`Find people and bots`}
-              placeholder={gt`Find people and bots`}
-              value={filter}
-              onChange={(event) => setFilter(event.currentTarget.value)}
+            <TeamRelayPeoplePicker
+              overview={overview}
+              candidates={candidates}
+              selected={people}
+              onChange={setPeople}
+              full={full}
+              label={gt`People and bots`}
             />
-            <p className="text-muted-foreground text-xs" role="status">
-              {gt`${{ seats }} of ${{ max: MAX_DM_SEATS }} people, counting you`}
-            </p>
-            <div className="grid max-h-60 gap-0.5 overflow-y-auto rounded-md border p-1">
-              {candidates.length === 0 ? (
-                <p className="px-2 py-1 text-muted-foreground text-xs">{gt`No one matches.`}</p>
-              ) : (
-                candidates.map((person) => {
-                  const checked = people.includes(person.pubkey);
-                  return (
-                    <label
-                      key={person.pubkey}
-                      className={cn(
-                        "flex items-center gap-2 rounded-sm px-2 py-1 text-sm hover:bg-accent",
-                        full && !checked && "opacity-60",
-                      )}
-                    >
-                      <Checkbox
-                        checked={checked}
-                        disabled={full && !checked}
-                        onCheckedChange={(next) =>
-                          setPeople((current) =>
-                            next === true
-                              ? [...current, person.pubkey]
-                              : current.filter((key) => key !== person.pubkey),
-                          )
-                        }
-                      />
-                      {person.bot ? <BotIcon aria-hidden className="size-3.5 opacity-70" /> : null}
-                      <span className="flex-1 truncate">{person.displayName}</span>
-                      {full && !checked ? (
-                        <span className="text-muted-foreground text-xs">{gt`DM is full`}</span>
-                      ) : null}
-                    </label>
-                  );
-                })
-              )}
-            </div>
             {overview.confidentialMode ? (
               <div className="grid gap-1">
                 <label className="flex items-center gap-2 text-sm">
@@ -658,7 +692,7 @@ export function TeamRelayNewDmDialog({
                   <T>Confidential (end-to-end encrypted)</T>
                 </label>
                 {confidentialBlocked !== null && people.length > 0 ? (
-                  <p className="text-muted-foreground text-xs">{confidentialBlocked}</p>
+                  <p className="text-messaging-muted text-xs">{confidentialBlocked}</p>
                 ) : null}
               </div>
             ) : null}

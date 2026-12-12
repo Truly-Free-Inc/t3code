@@ -308,6 +308,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-row-active: var(--contrast-sidebar-row-active);
   --color-sidebar-row-selected: var(--contrast-sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
+  --color-messaging-muted: var(--messaging-muted-foreground);
+  --color-messaging-elevated: var(--messaging-elevated);
+  --color-messaging-mention: var(--messaging-mention);
+  --color-messaging-mention-me: var(--messaging-mention-me);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -1366,6 +1370,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-stage-fade: var(--sidebar);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
   --code-foreground: var(--foreground);
+  /* Messaging only. Secondary text and icons (timestamps, meta, helper lines, toolbar glyphs) as
+     a share of the foreground, so they clear 4.5:1 over any pane, hover or wallpaper; the global
+     muted-foreground stays as the rest of the app uses it. */
+  --messaging-muted-foreground: color-mix(in srgb, var(--contrast-foreground) 68%, transparent);
+  /* Raised Messaging surfaces (composer, cards, pills, popovers, docks): the theme's popover,
+     plus a soft step in dark where popover and pane are both near black. */
+  --messaging-elevated: var(--popover);
+  /* A row that mentions me, and the chip on my own name: warm alpha washes for any theme. */
+  --messaging-mention: color-mix(in srgb, var(--warning) 9%, transparent);
+  --messaging-mention-me: color-mix(in srgb, var(--warning) 22%, transparent);
   --terminal-background: var(--background);
   --terminal-foreground: var(--foreground);
   --terminal-cursor: rgb(38 56 78);
@@ -1412,6 +1426,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --sidebar-row-active: var(--accent);
     --sidebar-row-selected: var(--muted);
     --sidebar-stage-fade: var(--card);
+    --messaging-elevated: color-mix(in srgb, var(--popover) 93%, var(--foreground));
+    --messaging-mention: color-mix(in srgb, var(--warning) 8%, transparent);
+    --messaging-mention-me: color-mix(in srgb, var(--warning) 26%, transparent);
     --terminal-cursor: rgb(180 203 255);
     --terminal-selection-background: rgb(180 203 255 / 25%);
   }

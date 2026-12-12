@@ -176,7 +176,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
             aria-busy="true"
             aria-label={gt`Connecting to Messaging`}
           >
-            <p className="p-6 text-muted-foreground text-sm">{gt`Connecting to Messaging…`}</p>
+            <p className="p-6 text-messaging-muted text-sm">{gt`Connecting to Messaging…`}</p>
           </div>
         )}
       </>
@@ -293,7 +293,7 @@ function EmptyState({
     <Empty className="flex-1">
       <EmptyHeader>
         <EmptyMedia>
-          <span className="flex size-12 items-center justify-center rounded-xl border bg-card text-foreground shadow-xs">
+          <span className="flex size-12 items-center justify-center rounded-xl border bg-messaging-elevated text-foreground shadow-xs">
             <MessagesSquareIcon aria-hidden className="size-6" />
           </span>
         </EmptyMedia>

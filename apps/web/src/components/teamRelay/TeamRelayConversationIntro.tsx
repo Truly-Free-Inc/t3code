@@ -4,11 +4,17 @@ import type {
   TeamRelayConversation,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { HashIcon, LockIcon, ShieldIcon, UserPlusIcon } from "lucide-react";
+import {
+  CompassIcon,
+  HashIcon,
+  LockIcon,
+  PencilIcon,
+  ShieldIcon,
+  UserPlusIcon,
+} from "lucide-react";
 
 import { Button } from "../ui/button";
 import { TeamRelayAvatar, TeamRelayAvatarStack } from "./TeamRelayAvatar";
-import { displayName } from "./teamRelayChat.logic";
 
 /**
  * The top of a conversation's history, and the whole of an empty one: what this place is and
@@ -19,15 +25,20 @@ export function TeamRelayConversationIntro({
   conversation,
   channel,
   title,
-  canAddPeople,
+  canEdit,
   onAddPeople,
+  onEditDetails,
+  onBrowse,
 }: {
   readonly overview: TeamRelayChatOverview;
   readonly conversation: TeamRelayConversation;
   readonly channel: TeamRelayChatChannel | undefined;
   readonly title: string;
-  readonly canAddPeople: boolean;
+  /** A member of a live channel: they can add people and edit its details. */
+  readonly canEdit: boolean;
   readonly onAddPeople: () => void;
+  readonly onEditDetails: () => void;
+  readonly onBrowse: () => void;
 }) {
   const gt = useGT();
   const confidential = conversation._tag === "confidential";
@@ -36,7 +47,6 @@ export function TeamRelayConversationIntro({
     : (channel?.members ?? []).filter((member) => member !== overview.me);
 
   if (confidential || channel?.kind === "dm") {
-    const names = others.map((key) => displayName(key, overview.people));
     return (
       <section
         aria-label={gt`Conversation start`}
@@ -50,30 +60,25 @@ export function TeamRelayConversationIntro({
             people={overview.people}
             size={72}
             max={3}
-            className="-space-x-4"
+            className="-space-x-2"
           />
         )}
         <div className="grid gap-1">
           <h2 className="font-bold text-xl">{title}</h2>
-          <p className="text-muted-foreground text-sm">
-            {others.length === 1
-              ? gt`This is the start of your conversation with ${{ name: names[0] ?? title }}.`
-              : gt`This is the start of your group conversation with ${{ names: names.join(", ") }}.`}
+          <p className="flex items-center gap-1.5 text-messaging-muted text-sm">
+            {confidential ? (
+              <>
+                <LockIcon aria-hidden className="size-3.5 shrink-0" />
+                {gt`End-to-end encrypted. Only you and this person can read it.`}
+              </>
+            ) : (
+              <>
+                <ShieldIcon aria-hidden className="size-3.5 shrink-0" />
+                {gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
+              </>
+            )}
           </p>
         </div>
-        <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
-          {confidential ? (
-            <>
-              <LockIcon aria-hidden className="size-3.5" />
-              {gt`End-to-end encrypted. Only you and this person can read it.`}
-            </>
-          ) : (
-            <>
-              <ShieldIcon aria-hidden className="size-3.5" />
-              {gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
-            </>
-          )}
-        </p>
       </section>
     );
   }
@@ -87,20 +92,32 @@ export function TeamRelayConversationIntro({
     >
       <div className="grid gap-1">
         <h2 className="flex items-center gap-1.5 font-bold text-2xl">
-          <Icon aria-hidden className="size-6 shrink-0 text-muted-foreground" />
+          <Icon aria-hidden className="size-6 shrink-0 text-messaging-muted" />
           <span className="min-w-0 truncate">{channel.name}</span>
         </h2>
-        {channel.about ? <p className="text-foreground text-sm">{channel.about}</p> : null}
-        <p className="text-muted-foreground text-sm">
-          {gt`This is the start of #${{ channel: channel.name }}. Type @ to mention someone or a bot.`}
+        {channel.about ? <p className="text-foreground text-relay">{channel.about}</p> : null}
+        <p className="text-messaging-muted text-sm">
+          {gt`This is the start of #${{ channel: channel.name }}.`}
         </p>
       </div>
-      {canAddPeople ? (
-        <Button size="sm" variant="outline" onClick={onAddPeople}>
-          <UserPlusIcon />
-          <T>Add people</T>
+      <div className="flex flex-wrap gap-2">
+        {canEdit ? (
+          <>
+            <Button size="sm" variant="outline" onClick={onAddPeople}>
+              <UserPlusIcon />
+              <T>Add people</T>
+            </Button>
+            <Button size="sm" variant="outline" onClick={onEditDetails}>
+              <PencilIcon />
+              <T>Edit details</T>
+            </Button>
+          </>
+        ) : null}
+        <Button size="sm" variant="outline" onClick={onBrowse}>
+          <CompassIcon />
+          <T>Browse channels</T>
         </Button>
-      ) : null}
+      </div>
     </section>
   );
 }

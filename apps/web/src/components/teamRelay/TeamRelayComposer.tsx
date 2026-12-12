@@ -43,7 +43,9 @@ import {
 } from "./teamRelayChat.logic";
 import { applyFormat, FORMAT_SHORTCUT_KEYS, type TeamRelayFormat } from "./teamRelayComposerFormat";
 import {
+  COMPOSER_ICON,
   ComposerTool,
+  ComposerToolDivider,
   keepComposerFocus,
   TeamRelayComposerEmoji,
   TeamRelayFormattingBar,
@@ -51,6 +53,10 @@ import {
 } from "./TeamRelayComposerToolbar";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
+
+// A field edge that reads at rest in every theme, and the focus colour while typing.
+const RELAY_COMPOSER_OUTLINE =
+  "[--chat-composer-contrast-outline:color-mix(in_srgb,var(--input),var(--foreground)_12%)] has-[textarea:focus-visible]:[--chat-composer-contrast-outline:var(--ring)]";
 
 interface RelayDraft {
   text: string;
@@ -299,7 +305,7 @@ export function TeamRelayComposer({
   };
 
   return (
-    <ComposerSurface.Shell>
+    <ComposerSurface.Shell className={RELAY_COMPOSER_OUTLINE}>
       <ComposerSurface.Host>
         <form
           data-chat-composer-form="true"
@@ -316,7 +322,7 @@ export function TeamRelayComposer({
           <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
             <div
               data-chat-composer-surface="true"
-              className="relative grid rounded-2xl ring-ring/48 has-[textarea:focus-visible]:ring-1 has-[textarea:focus-visible]:ring-inset"
+              className="relative grid rounded-2xl bg-messaging-elevated ring-ring/40 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-inset"
               onDragOver={(event) => {
                 if (allowAttachments && event.dataTransfer.types.includes("Files"))
                   event.preventDefault();
@@ -328,47 +334,73 @@ export function TeamRelayComposer({
               }}
             >
               {open ? (
-                <ul
-                  id={listId}
-                  role="listbox"
-                  aria-label={mention ? gt`People and bots to mention` : gt`Emoji`}
-                  className="absolute bottom-full left-0 z-20 mb-1 grid max-h-64 w-72 max-w-full overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
-                >
-                  {candidates.map((person, index) => (
-                    <li
-                      key={"emoji" in person ? person.alias : person.pubkey}
-                      id={`${listId}-${index}`}
-                      role="option"
-                      aria-selected={index === activeIndex}
-                      className={cn(
-                        "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm",
-                        index === activeIndex && "bg-accent text-accent-foreground",
-                      )}
-                      onPointerDown={(event) => {
-                        event.preventDefault();
-                        pick(person);
-                      }}
-                    >
-                      {"emoji" in person ? (
-                        <span>
-                          {person.emoji} :{person.alias}:
-                        </span>
-                      ) : (
-                        <>
-                          <TeamRelayAvatar
-                            pubkey={person.pubkey}
-                            people={overview.people}
-                            size={20}
-                          />
-                          <span className="truncate">{person.displayName}</span>
-                          {members.includes(person.pubkey) ? null : (
-                            <span className="ml-auto text-muted-foreground text-xs">{gt`not in channel`}</span>
+                <div className="absolute start-3 end-3 bottom-full z-20 mb-1 max-w-80 overflow-hidden rounded-lg border bg-messaging-elevated text-popover-foreground shadow-lg">
+                  <p
+                    aria-hidden
+                    className="px-3 pt-2 pb-1 font-medium text-messaging-muted text-xs"
+                  >
+                    {mention ? gt`People` : gt`Emoji`}
+                  </p>
+                  <ul
+                    id={listId}
+                    role="listbox"
+                    aria-label={mention ? gt`People and bots to mention` : gt`Emoji`}
+                    className="grid max-h-64 overflow-y-auto px-1 pb-1"
+                  >
+                    {candidates.map((person, index) => {
+                      const selected = index === activeIndex;
+                      return (
+                        <li
+                          key={"emoji" in person ? person.alias : person.pubkey}
+                          id={`${listId}-${index}`}
+                          role="option"
+                          aria-selected={selected}
+                          className={cn(
+                            "flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm",
+                            selected ? "bg-primary text-primary-foreground" : "hover:bg-accent",
                           )}
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                          onPointerDown={(event) => {
+                            event.preventDefault();
+                            pick(person);
+                          }}
+                        >
+                          {"emoji" in person ? (
+                            <>
+                              <span aria-hidden className="w-5 text-center text-base leading-none">
+                                {person.emoji}
+                              </span>
+                              <span className="truncate">:{person.alias}:</span>
+                            </>
+                          ) : (
+                            <>
+                              <TeamRelayAvatar
+                                pubkey={person.pubkey}
+                                people={overview.people}
+                                size={20}
+                                surface="elevated"
+                              />
+                              <span className="truncate font-medium">{person.displayName}</span>
+                              {person.bot || !members.includes(person.pubkey) ? (
+                                <span
+                                  // A bot's tag is visual only, so the option keeps the bot's name.
+                                  aria-hidden={members.includes(person.pubkey) || undefined}
+                                  className={cn(
+                                    "ms-auto shrink-0 text-xs",
+                                    selected
+                                      ? "text-primary-foreground/80"
+                                      : "text-messaging-muted",
+                                  )}
+                                >
+                                  {members.includes(person.pubkey) ? gt`Bot` : gt`not in channel`}
+                                </span>
+                              ) : null}
+                            </>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               ) : null}
               {formatting ? <TeamRelayFormattingBar onFormat={format} /> : null}
               {attachments.length > 0 || uploadingNames.length > 0 ? (
@@ -398,7 +430,7 @@ export function TeamRelayComposer({
                   {uploadingNames.map((name) => (
                     <span
                       key={name}
-                      className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-muted-foreground text-xs"
+                      className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-messaging-muted text-xs"
                     >
                       <LoaderIcon aria-hidden className="size-3" />
                       <span className="max-w-48 truncate">{gt`Uploading ${{ name }}…`}</span>
@@ -407,7 +439,7 @@ export function TeamRelayComposer({
                 </div>
               ) : null}
               {botsNotified.length > 0 ? (
-                <p className="flex flex-wrap items-center gap-1 px-3 pt-2 text-muted-foreground text-xs">
+                <p className="flex flex-wrap items-center gap-1 px-3 pt-2 text-messaging-muted text-xs">
                   <BotIcon aria-hidden className="size-3.5" />
                   {gt`Will notify: ${{ bots: botsNotified.map((bot) => `@${bot.displayName}`).join(", ") }}`}
                 </p>
@@ -418,7 +450,7 @@ export function TeamRelayComposer({
                 ref={textarea}
                 aria-label={label}
                 placeholder={placeholder}
-                className="field-sizing-content max-h-64 min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground sm:text-relay"
+                className="field-sizing-content max-h-64 min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-messaging-muted sm:text-relay"
                 value={draft}
                 readOnly={sending}
                 autoFocus={autoFocus}
@@ -498,7 +530,7 @@ export function TeamRelayComposer({
                       render={
                         <Button
                           type="button"
-                          size="icon-sm"
+                          size="icon"
                           variant="ghost-muted"
                           aria-label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
                           disabled={uploading}
@@ -506,15 +538,16 @@ export function TeamRelayComposer({
                         />
                       }
                     >
-                      <PlusIcon />
+                      <PlusIcon className={COMPOSER_ICON} />
                     </ComposerTool>
+                    <ComposerToolDivider />
                   </>
                 ) : null}
                 <ComposerTool
                   label={formatting ? gt`Hide formatting` : gt`Show formatting`}
                   render={
                     <Toggle
-                      size="sm"
+                      size="default"
                       aria-label={gt`Formatting`}
                       pressed={formatting}
                       onPressedChange={setFormatting}
@@ -522,8 +555,9 @@ export function TeamRelayComposer({
                     />
                   }
                 >
-                  <CaseSensitiveIcon className="text-muted-foreground in-data-pressed:text-foreground" />
+                  <CaseSensitiveIcon className="size-5 text-messaging-muted opacity-100 in-data-pressed:text-foreground [button:hover>&]:text-foreground" />
                 </ComposerTool>
+                <ComposerToolDivider />
                 <TeamRelayComposerEmoji onPick={(emoji) => insert(emoji)} returnFocus={textarea} />
                 {allowMentions ? (
                   <ComposerTool
@@ -531,7 +565,7 @@ export function TeamRelayComposer({
                     render={
                       <Button
                         type="button"
-                        size="icon-sm"
+                        size="icon"
                         variant="ghost-muted"
                         aria-label={gt`Mention someone`}
                         onMouseDown={keepComposerFocus}
@@ -542,11 +576,16 @@ export function TeamRelayComposer({
                       />
                     }
                   >
-                    <AtSignIcon />
+                    <AtSignIcon className={COMPOSER_ICON} />
                   </ComposerTool>
                 ) : null}
-                <div className="ms-auto flex items-center gap-2">
-                  {extra}
+                <div className="ms-auto flex min-w-0 items-center gap-1 ps-2">
+                  {extra ? (
+                    <>
+                      <div className="flex min-w-0 items-center pe-1">{extra}</div>
+                      <ComposerToolDivider />
+                    </>
+                  ) : null}
                   <TeamRelaySendButton label={submitLabel} ready={canSend} />
                 </div>
               </div>

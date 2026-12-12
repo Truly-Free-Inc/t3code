@@ -4,6 +4,7 @@ import type {
   TeamRelayChatSearchHit,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { LockIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -17,7 +18,9 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { channelTitle, displayName } from "./teamRelayChat.logic";
+import { excerptAround, highlightParts, plainSnippet } from "./teamRelaySearch.logic";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
 const DEBOUNCE_MS = 200;
@@ -104,7 +107,9 @@ export function TeamRelaySearchDialog({
   };
   const channelName = (groupId: string) => {
     const channel = overview.channels.find((c) => c.groupId === groupId);
-    return channel ? channelTitle(channel, overview) : groupId;
+    if (!channel) return groupId;
+    const title = channelTitle(channel, overview);
+    return channel.kind === "public" ? `#${title}` : title;
   };
 
   return (
@@ -122,66 +127,63 @@ export function TeamRelaySearchDialog({
           <DialogDescription>
             <T>Searches the channels and DMs you can read. Confidential DMs aren't searched.</T>
           </DialogDescription>
+          <Input
+            autoFocus
+            className="mt-2"
+            aria-label={gt`Search messages`}
+            placeholder={gt`Search messages`}
+            value={query}
+            maxLength={256}
+            onChange={(event) => {
+              setQuery(event.currentTarget.value);
+              schedule(event.currentTarget.value, here);
+            }}
+            onKeyDown={(event) => {
+              const list = hits ?? [];
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                if (list.length === 0) return;
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setActive((active + step + list.length) % list.length);
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                const hit = list[active];
+                if (hit && searched === query.trim()) jump(hit);
+                else void search(query, here);
+              }
+            }}
+          />
+          {currentGroupId !== null ? (
+            <label className="flex items-center gap-2 text-sm">
+              <Switch
+                size="sm"
+                checked={here}
+                onCheckedChange={(checked) => {
+                  setHere(checked);
+                  schedule(query, checked);
+                }}
+              />
+              {gt`Only in ${{ channel: channelName(currentGroupId) }}`}
+            </label>
+          ) : null}
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-3">
-            <Input
-              autoFocus
-              aria-label={gt`Search messages`}
-              placeholder={gt`Search messages`}
-              value={query}
-              maxLength={256}
-              onChange={(event) => {
-                setQuery(event.currentTarget.value);
-                schedule(event.currentTarget.value, here);
-              }}
-              onKeyDown={(event) => {
-                const list = hits ?? [];
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  if (list.length === 0) return;
-                  event.preventDefault();
-                  const step = event.key === "ArrowDown" ? 1 : -1;
-                  setActive((active + step + list.length) % list.length);
-                } else if (event.key === "Enter") {
-                  event.preventDefault();
-                  const hit = list[active];
-                  if (hit && searched === query.trim()) jump(hit);
-                  else void search(query, here);
-                }
-              }}
-            />
-            {currentGroupId !== null ? (
-              <label className="flex items-center gap-2 text-sm">
-                <Switch
-                  size="sm"
-                  checked={here}
-                  onCheckedChange={(checked) => {
-                    setHere(checked);
-                    schedule(query, checked);
-                  }}
-                />
-                {gt`Only in ${{ channel: channelName(currentGroupId) }}`}
-              </label>
-            ) : null}
             {failure ? (
               <p className="text-destructive text-sm" role="alert">
                 {failure}
               </p>
             ) : busy ? (
-              <p className="text-muted-foreground text-sm" role="status">
+              <p className="text-messaging-muted text-sm" role="status">
                 {gt`Searching…`}
               </p>
             ) : hits !== null && hits.length === 0 ? (
-              <p className="text-muted-foreground text-sm" role="status">
+              <p className="text-messaging-muted text-sm" role="status">
                 {gt`No messages matched "${{ query: searched }}" in conversations you can see.`}
               </p>
             ) : null}
             {hits !== null && hits.length > 0 ? (
-              <ul
-                role="listbox"
-                aria-label={gt`Results`}
-                className="grid max-h-96 gap-0.5 overflow-y-auto"
-              >
+              <ul role="listbox" aria-label={gt`Results`} className="grid gap-0.5">
                 {hits.map((hit, index) => (
                   <li
                     key={`${hit.groupId}:${hit.message.id}`}
@@ -191,24 +193,30 @@ export function TeamRelaySearchDialog({
                     <button
                       type="button"
                       className={cn(
-                        "grid w-full gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-accent",
+                        "flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left hover:bg-accent",
                         index === active && "bg-accent",
                       )}
                       onClick={() => jump(hit)}
                     >
-                      <span className="flex gap-2 text-muted-foreground text-xs">
-                        <span className="truncate font-medium text-foreground">
-                          {displayName(hit.message.author, overview.people)}
+                      <TeamRelayAvatar
+                        pubkey={hit.message.author}
+                        people={overview.people}
+                        size={24}
+                        surface="elevated"
+                        className="mt-0.5"
+                      />
+                      <span className="grid min-w-0 flex-1 gap-0.5">
+                        <span className="flex min-w-0 items-baseline gap-2 text-messaging-muted text-xs">
+                          <span className="truncate font-semibold text-foreground text-sm">
+                            {displayName(hit.message.author, overview.people)}
+                          </span>
+                          <ChannelLabel overview={overview} groupId={hit.groupId} />
+                          <time className="ml-auto shrink-0 tabular-nums">
+                            {resultTime(hit.message.createdAt)}
+                          </time>
                         </span>
-                        <span className="truncate">{channelName(hit.groupId)}</span>
-                        <time className="ml-auto shrink-0">
-                          {new Date(hit.message.createdAt * 1000).toLocaleString([], {
-                            dateStyle: "medium",
-                            timeStyle: "short",
-                          })}
-                        </time>
+                        <SearchSnippet content={hit.message.content} query={searched} />
                       </span>
-                      <span className="line-clamp-2 text-sm">{hit.message.content}</span>
                     </button>
                   </li>
                 ))}
@@ -219,4 +227,60 @@ export function TeamRelaySearchDialog({
       </DialogPopup>
     </Dialog>
   );
+}
+
+/** "#design" for a channel, a lock for a private one, and the DM's people for a DM. */
+function ChannelLabel({
+  overview,
+  groupId,
+}: {
+  readonly overview: TeamRelayChatOverview;
+  readonly groupId: string;
+}) {
+  const channel = overview.channels.find((c) => c.groupId === groupId);
+  if (!channel) return <span className="truncate">{groupId}</span>;
+  const title = channelTitle(channel, overview);
+  if (channel.kind === "private") {
+    return (
+      <span className="flex min-w-0 items-center gap-0.5">
+        <LockIcon aria-hidden className="size-3 shrink-0" />
+        <span className="truncate">{title}</span>
+      </span>
+    );
+  }
+  return <span className="truncate">{channel.kind === "public" ? `#${title}` : title}</span>;
+}
+
+/** Plain text with markdown stripped, starting near the first match, matches marked. */
+function SearchSnippet({ content, query }: { readonly content: string; readonly query: string }) {
+  const text = excerptAround(plainSnippet(content), query);
+  return (
+    <span className="line-clamp-2 text-foreground text-sm">
+      {highlightParts(text, query).map((part, index) =>
+        part.match ? (
+          <mark
+            // oxlint-disable-next-line react/no-array-index-key -- parts are a pure split of one string
+            key={index}
+            data-search-match
+            className="rounded-xs bg-warning/24 font-semibold text-foreground"
+          >
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </span>
+  );
+}
+
+function resultTime(seconds: number) {
+  const date = new Date(seconds * 1000);
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }

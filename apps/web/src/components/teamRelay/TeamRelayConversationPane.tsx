@@ -41,6 +41,7 @@ import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
+import { openMessagingDialog } from "./messagingDialog";
 import {
   channelTimeline,
   cursorBefore,
@@ -397,7 +398,7 @@ export function TeamRelayConversationPane({
       >
         {jump && jumpIndex === -1 ? (
           <p
-            className="border-b bg-muted/40 px-3 py-1.5 text-muted-foreground text-xs @md/pane:px-5"
+            className="border-b bg-muted/40 px-3 py-1.5 text-messaging-muted text-xs @md/pane:px-5"
             role="status"
           >
             {gt`That message is further back. Scroll up to find it.`}
@@ -424,10 +425,12 @@ export function TeamRelayConversationPane({
                 conversation={conversation}
                 channel={channel}
                 title={title}
-                canAddPeople={
+                canEdit={
                   channel !== undefined && member && !archived && channel.kind !== "t3_thread"
                 }
                 onAddPeople={() => setInfoOpen(true)}
+                onEditDetails={() => setInfoOpen(true)}
+                onBrowse={() => openMessagingDialog("browse")}
               />
             )
           }
@@ -475,7 +478,7 @@ export function TeamRelayConversationPane({
         <div className="w-full px-3 pt-2 pb-3 @md/pane:px-5">
           <div className="chat-content-lane">
             {archived ? (
-              <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
                 <ArchiveIcon aria-hidden className="size-4" />
                 <span className="flex-1">{gt`This channel is archived. Its history is kept forever and can't be changed.`}</span>
                 {isOrgAdmin ? (
@@ -490,7 +493,7 @@ export function TeamRelayConversationPane({
                 ) : null}
               </div>
             ) : !member ? (
-              <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
                 <span className="flex-1">{gt`Join ${{ channel: channelLabel }} to post here.`}</span>
                 {channel?.kind === "public" ? (
                   <Button
@@ -503,14 +506,14 @@ export function TeamRelayConversationPane({
                 ) : null}
               </div>
             ) : !canPost ? (
-              <p className="text-muted-foreground text-xs">{gt`Your level lets you read this thread only.`}</p>
+              <p className="text-messaging-muted text-xs">{gt`Your level lets you read this thread only.`}</p>
             ) : (
               <>
                 <TeamRelayComposer
                   key={editing?.id ?? "new"}
                   banner={
                     editing !== null ? (
-                      <div className="flex px-2 items-center gap-2 text-muted-foreground text-xs">
+                      <div className="flex px-2 items-center gap-2 text-messaging-muted text-xs">
                         <T>Editing a message. Others see it marked edited; the original is kept.</T>
                         <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
                           <T>Cancel</T>
@@ -567,7 +570,7 @@ export function TeamRelayConversationPane({
                   }
                 />
                 {confidential ? (
-                  <p className="mt-1 text-muted-foreground text-xs">
+                  <p className="mt-1 text-messaging-muted text-xs">
                     {gt`Only you and this person can read it. Files, threads and reactions aren't available in confidential DMs.`}
                   </p>
                 ) : null}

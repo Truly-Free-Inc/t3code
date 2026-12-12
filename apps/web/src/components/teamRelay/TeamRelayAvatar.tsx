@@ -35,7 +35,7 @@ const PRESENCE_CLASSES: Record<TeamRelayPresence, string> = {
 const failedPictures = new Set<string>();
 
 /**
- * A person or bot in Messaging: their profile picture, or white initials on their own colour.
+ * A person or bot in Messaging: their profile picture, or initials on their own calm tint.
  * Picture and colour come from the person, not the key, so every device of theirs looks the same.
  */
 export function TeamRelayAvatar({
@@ -54,10 +54,15 @@ export function TeamRelayAvatar({
   /** A background-coloured ring, for avatars that overlap in a stack. */
   readonly ring?: boolean;
   /** The surface behind the avatar, so rings and the presence dot cut out cleanly. */
-  readonly surface?: "background" | "sidebar";
+  readonly surface?: "background" | "sidebar" | "elevated" | undefined;
   readonly className?: string | undefined;
 }) {
-  const ringColor = surface === "sidebar" ? "ring-sidebar" : "ring-background";
+  const ringColor =
+    surface === "sidebar"
+      ? "ring-sidebar"
+      : surface === "elevated"
+        ? "ring-messaging-elevated"
+        : "ring-background";
   const person = personOf(pubkey, people);
   const picture = personPicture(pubkey, people);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -77,7 +82,12 @@ export function TeamRelayAvatar({
         ringColor,
         size >= 36 && "size-2.5",
         PRESENCE_CLASSES[presence],
-        presence === "offline" && (surface === "sidebar" ? "bg-sidebar" : "bg-background"),
+        presence === "offline" &&
+          (surface === "sidebar"
+            ? "bg-sidebar"
+            : surface === "elevated"
+              ? "bg-messaging-elevated"
+              : "bg-background"),
       )}
     />
   ) : null;
@@ -100,10 +110,7 @@ export function TeamRelayAvatar({
       data-dm-avatar="person"
       data-person={personKey(pubkey, people)}
       aria-hidden
-      className={cn(
-        frame,
-        !showPicture && ["font-semibold text-white", avatarFill(pubkey, people)],
-      )}
+      className={cn(frame, !showPicture && ["font-semibold", avatarFill(pubkey, people)])}
     >
       {showPicture ? (
         <img
@@ -127,26 +134,38 @@ export function TeamRelayAvatar({
   );
 }
 
-/** Up to `max` distinct people, overlapping; one per person even across their device keys. */
+/**
+ * Up to `max` distinct people, one per person even across their device keys. They overlap only
+ * by their background-coloured rings, so no face or initials is cut.
+ */
 export function TeamRelayAvatarStack({
   pubkeys,
   people,
   size,
   max = 3,
+  surface,
   className,
 }: {
   readonly pubkeys: ReadonlyArray<string>;
   readonly people: ReadonlyArray<TeamRelayChatPerson>;
   readonly size: TeamRelayAvatarSize;
   readonly max?: number;
+  readonly surface?: "background" | "sidebar" | "elevated" | undefined;
   readonly className?: string | undefined;
 }) {
   return (
-    <span aria-hidden className={cn("inline-flex shrink-0 items-center -space-x-1.5", className)}>
+    <span aria-hidden className={cn("inline-flex shrink-0 items-center -space-x-0.5", className)}>
       {distinctPeople(pubkeys, people)
         .slice(0, max)
         .map((key) => (
-          <TeamRelayAvatar key={key} pubkey={key} people={people} size={size} ring />
+          <TeamRelayAvatar
+            key={key}
+            pubkey={key}
+            people={people}
+            size={size}
+            surface={surface}
+            ring
+          />
         ))}
     </span>
   );

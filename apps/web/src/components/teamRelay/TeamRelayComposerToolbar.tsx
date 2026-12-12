@@ -17,12 +17,12 @@ import { Fragment, useState, type ReactElement, type ReactNode, type RefObject }
 
 import { formatShortcutLabel } from "~/keybindings";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Separator } from "../ui/separator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { emojiMatches } from "./teamRelayEmoji";
+import { cn } from "~/lib/utils";
+import { TeamRelayEmojiPicker } from "./TeamRelayEmojiPicker";
 import { FORMAT_SHORTCUT_KEYS, type TeamRelayFormat } from "./teamRelayComposerFormat";
 
 const modShortcut = (key: string) =>
@@ -38,6 +38,9 @@ const SHORTCUTS = new Map(
   [...FORMAT_SHORTCUT_KEYS].map(([key, format]) => [format, modShortcut(key)] as const),
 );
 
+/** Toolbar glyphs: 18px on the `icon` button's 32px desktop and 36px phone targets. */
+export const COMPOSER_ICON = "size-4.5 text-messaging-muted [button:hover>&]:text-foreground";
+
 /** A toolbar control with a tooltip naming it, and its shortcut when it has one. */
 export function ComposerTool({
   label,
@@ -52,6 +55,7 @@ export function ComposerTool({
 }) {
   return (
     <SharedTooltipTrigger
+      variant="inverted"
       render={render}
       label={
         shortcut ? (
@@ -100,11 +104,11 @@ export function TeamRelayFormattingBar({
     <div
       role="toolbar"
       aria-label={gt`Formatting`}
-      className="flex flex-wrap items-center gap-0.5 border-b px-1.5 py-1"
+      className="flex flex-wrap items-center gap-0.5 rounded-t-2xl border-b bg-accent/70 px-1.5 py-1"
     >
       {groups.map((group, index) => (
         <Fragment key={group[0]![0]}>
-          {index > 0 ? <Separator orientation="vertical" className="mx-1 h-4" /> : null}
+          {index > 0 ? <ComposerToolDivider /> : null}
           {group.map(([format, Icon, label]) => (
             <ComposerTool
               key={format}
@@ -113,7 +117,7 @@ export function TeamRelayFormattingBar({
               render={
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost-muted"
                   aria-label={label}
                   onMouseDown={keepComposerFocus}
@@ -121,7 +125,7 @@ export function TeamRelayFormattingBar({
                 />
               }
             >
-              <Icon />
+              <Icon className="size-4 text-messaging-muted [button:hover>&]:text-foreground" />
             </ComposerTool>
           ))}
         </Fragment>
@@ -130,7 +134,7 @@ export function TeamRelayFormattingBar({
   );
 }
 
-/** The existing emoji search, inserting at the caret instead of reacting. */
+/** The emoji picker, inserting at the caret instead of reacting. */
 export function TeamRelayComposerEmoji({
   onPick,
   returnFocus,
@@ -140,65 +144,39 @@ export function TeamRelayComposerEmoji({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const matches = open ? emojiMatches(query, 48) : [];
   const pick = (emoji: string) => {
     setOpen(false);
     onPick(emoji);
   };
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        setQuery("");
-      }}
-    >
+    <Popover open={open} onOpenChange={setOpen}>
       <ComposerTool
         label={gt`Emoji`}
         render={
           <PopoverTrigger
-            render={<Button type="button" size="icon-sm" variant="ghost-muted" />}
+            render={<Button type="button" size="icon" variant="ghost-muted" />}
             aria-label={gt`Insert emoji`}
           />
         }
       >
-        <SmileIcon />
+        <SmileIcon className={COMPOSER_ICON} />
       </ComposerTool>
-      <PopoverPopup width="sm" side="top" align="start" padding="compact" finalFocus={returnFocus}>
-        <Input
-          size="sm"
-          aria-label={gt`Search emoji`}
-          placeholder={gt`Search emoji`}
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && matches[0]) {
-              event.preventDefault();
-              pick(matches[0].emoji);
-            }
-          }}
-        />
-        <div className="mt-2 grid grid-cols-8">
-          {matches.map(({ alias, emoji }) => (
-            <Button
-              key={alias}
-              type="button"
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Insert ${{ emoji }}`}
-              onClick={() => pick(emoji)}
-            >
-              {emoji}
-            </Button>
-          ))}
-        </div>
+      <PopoverPopup width="md" side="top" align="start" padding="compact" finalFocus={returnFocus}>
+        <TeamRelayEmojiPicker onPick={pick} pickLabel={(emoji) => gt`Insert ${{ emoji }}`} />
       </PopoverPopup>
     </Popover>
   );
 }
 
-/** A send icon: muted while there's nothing to send, the primary colour once there is. */
+/** A thin rule between groups of toolbar controls. */
+export function ComposerToolDivider() {
+  return <Separator orientation="vertical" className="mx-1 h-5" />;
+}
+
+/**
+ * Send: a quiet filled square while there's nothing to send, the primary colour once there is.
+ * A native button, so the empty state stays legible instead of taking the primitive's disabled fade.
+ */
 export function TeamRelaySendButton({
   label,
   ready,
@@ -211,16 +189,20 @@ export function TeamRelaySendButton({
       label={label}
       shortcut="Enter"
       render={
-        <Button
+        <button
           type="submit"
-          size="icon-sm"
-          variant={ready ? "default" : "ghost-muted"}
           disabled={!ready}
           aria-label={label}
+          className={cn(
+            "relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 sm:size-8",
+            ready
+              ? "cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
+              : "cursor-not-allowed bg-messaging-muted/12 text-messaging-muted",
+          )}
         />
       }
     >
-      <SendHorizontalIcon />
+      <SendHorizontalIcon aria-hidden className="size-4.5 sm:size-4" />
     </ComposerTool>
   );
 }

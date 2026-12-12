@@ -355,6 +355,24 @@ describe("Messaging collaboration", () => {
     expect(page.getByRole("navigation", { name: "Messaging sections" }).elements()).toHaveLength(0);
   });
 
+  it("opens message actions as a menu instead of the hover toolbar on a narrow screen", async () => {
+    setup();
+    await using _ = await renderAt("g:general", 375);
+    const text = page.getByText("hello");
+    await expect.element(text).toBeVisible();
+    await userEvent.hover(text);
+    expect(page.getByRole("button", { name: "Reply in thread" }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Message actions" }).elements()).toHaveLength(0);
+    text
+      .element()
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await expect.element(page.getByRole("menuitem", { name: "Reply in thread" })).toBeVisible();
+    await userEvent.click(page.getByRole("menuitem", { name: "React with 👍" }));
+    expect(state.run).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ _tag: "react", emoji: "👍" }) }),
+    );
+  });
+
   it("reaches the conversation list from the one sidebar control below 768px", async () => {
     setup();
     await using _ = await renderAt("g:general", 375);
@@ -546,6 +564,9 @@ describe("Messaging collaboration", () => {
     await expect.element(text).toBeVisible();
     expect(text.element().tagName).toBe("STRONG");
     expect(document.querySelector('[data-message-id="md"] mark')?.textContent).toBe("@Me");
+    expect(document.querySelector('[data-message-id="md"] mark')?.hasAttribute("data-self")).toBe(
+      true,
+    );
     expect(document.querySelector('[data-message-id="md"] code')?.textContent).toBe("@Me");
     await userEvent.hover(text);
     await userEvent.click(page.getByRole("button", { name: "React with 👍" }));

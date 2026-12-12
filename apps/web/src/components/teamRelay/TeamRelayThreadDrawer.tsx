@@ -58,7 +58,7 @@ export function TeamRelayThreadDrawer({
   return (
     <aside
       aria-label={gt`Thread`}
-      className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-[26rem] @3xl/messaging:flex-none @3xl/messaging:border-border/60 @3xl/messaging:border-s"
+      className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-[26rem] @3xl/messaging:flex-none @3xl/messaging:border-border @3xl/messaging:border-s"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.preventDefault();
@@ -66,7 +66,7 @@ export function TeamRelayThreadDrawer({
         }
       }}
     >
-      <div className="flex min-h-12 items-center gap-2 border-border/60 border-b px-2 py-1.5 @3xl/messaging:ps-3 @3xl/messaging:pe-2 @md/pane:ps-5 @md/pane:pe-3">
+      <div className="flex min-h-12 items-center gap-2 border-border border-b bg-messaging-elevated px-2 py-1.5 @3xl/messaging:ps-3 @3xl/messaging:pe-2 @md/pane:ps-5 @md/pane:pe-3">
         <Button
           size="sm"
           variant="ghost"
@@ -81,7 +81,7 @@ export function TeamRelayThreadDrawer({
           <span className="font-bold text-lg">
             <T>Thread</T>
           </span>
-          <span className="truncate text-muted-foreground text-sm">{channelName}</span>
+          <span className="truncate text-messaging-muted text-sm">{channelName}</span>
         </h3>
         <Button
           size="icon-sm"
@@ -106,11 +106,11 @@ export function TeamRelayThreadDrawer({
               busy={busy}
             />
           ) : (
-            <p className="px-3 py-2 text-muted-foreground text-sm @md/pane:px-5">
+            <p className="px-3 py-2 text-messaging-muted text-sm @md/pane:px-5">
               {gt`This thread's first message isn't loaded. Scroll the channel back to find it.`}
             </p>
           )}
-          <div className="my-2 flex items-center gap-2 px-3 text-muted-foreground text-xs @md/pane:px-5">
+          <div className="my-2 flex items-center gap-2 px-3 text-messaging-muted text-xs @md/pane:px-5">
             <span>
               {replies.length === 1 ? gt`1 reply` : gt`${{ count: replies.length }} replies`}
             </span>
@@ -155,7 +155,7 @@ export function TeamRelayThreadDrawer({
               }}
               onEscape={onClose}
               extra={
-                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 text-muted-foreground text-xs">
+                <label className="me-1 flex min-w-0 cursor-pointer items-center gap-1.5 text-messaging-muted text-xs hover:text-foreground">
                   <Checkbox
                     checked={alsoToChannel}
                     onCheckedChange={(checked) => setAlsoToChannel(checked === true)}

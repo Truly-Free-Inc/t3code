@@ -141,7 +141,7 @@ export function TeamRelayTimeline({
           aria-label={gt`Messages`}
           ListHeaderComponent={
             loadingOlder ? (
-              <p className="px-5 py-2 text-center text-muted-foreground text-xs" role="status">
+              <p className="px-5 py-2 text-center text-messaging-muted text-xs" role="status">
                 {gt`Loading older messages…`}
               </p>
             ) : undefined
@@ -173,7 +173,7 @@ export function TeamRelayTimeline({
                       aria-hidden
                       className="absolute inset-x-3 h-px bg-border @md/pane:inset-x-5"
                     />
-                    <span className="relative rounded-full border bg-popover px-3 py-0.5 font-semibold text-popover-foreground text-xs">
+                    <span className="relative rounded-full border bg-messaging-elevated px-3 py-0.5 font-semibold text-foreground text-xs">
                       {dayLabel(date)}
                     </span>
                   </div>
@@ -221,7 +221,7 @@ export function TeamRelayTimeline({
         <div className="flex justify-center px-3 pt-1 @md/pane:px-5">
           <button
             type="button"
-            className="inline-flex h-8 items-center gap-2 rounded-full border bg-popover px-3 font-medium text-popover-foreground text-sm shadow-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="inline-flex h-8 items-center gap-2 rounded-full border bg-messaging-elevated px-3 font-medium text-foreground text-sm shadow-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             onClick={() => void listRef.current?.scrollToEnd({ animated: false })}
           >
             <ArrowDownIcon aria-hidden className="size-4" />

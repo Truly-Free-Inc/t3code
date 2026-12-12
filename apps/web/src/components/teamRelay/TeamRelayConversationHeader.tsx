@@ -66,9 +66,9 @@ export function TeamRelayConversationHeader({
   ) : isDm && others.length > 1 ? (
     <TeamRelayAvatarStack pubkeys={others} people={overview.people} size={24} max={2} />
   ) : channel?.kind === "private" ? (
-    <LockIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    <LockIcon aria-hidden className="size-4 shrink-0 text-messaging-muted" />
   ) : (
-    <HashIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    <HashIcon aria-hidden className="size-4 shrink-0 text-messaging-muted" />
   );
 
   return (
@@ -86,7 +86,7 @@ export function TeamRelayConversationHeader({
       ) : null}
       {level ? <Badge variant="outline">{messages(SHARE_LEVEL_LABELS[level])}</Badge> : null}
       {channel?.about ? (
-        <span className="hidden min-w-0 truncate border-border border-s ps-2 text-muted-foreground text-sm @2xl/messaging:inline">
+        <span className="hidden min-w-0 truncate border-border border-s ps-2 text-messaging-muted text-sm @2xl/messaging:inline">
           {channel.about}
         </span>
       ) : null}
@@ -132,7 +132,7 @@ export function TeamRelayConversationHeader({
             }
           >
             <PinIcon />
-            <span aria-hidden className="text-muted-foreground text-xs tabular-nums">
+            <span aria-hidden className="text-messaging-muted text-xs tabular-nums">
               {channel.pins?.length ?? 0}
             </span>
           </PopoverTrigger>
@@ -142,7 +142,7 @@ export function TeamRelayConversationHeader({
                 <T>Pinned messages</T>
               </p>
               {pinned.length === 0 ? (
-                <p className="text-muted-foreground text-xs">
+                <p className="text-messaging-muted text-xs">
                   {gt`The pinned messages aren't loaded yet. Scroll back to find them.`}
                 </p>
               ) : (
