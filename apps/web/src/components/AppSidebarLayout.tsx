@@ -20,6 +20,7 @@ import {
 } from "../hooks/showThreadUndoNotice";
 import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
 import {
+  isBoldShortcut,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
   resolveShortcutCommand,
@@ -353,6 +354,12 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       ) {
         return;
       }
+      if (
+        event.target instanceof HTMLTextAreaElement &&
+        event.target.hasAttribute("data-messaging-composer") &&
+        isBoldShortcut(event)
+      )
+        return;
       if (
         isRichTextBoldShortcut(event, window.getSelection()) &&
         event.target instanceof HTMLElement &&
