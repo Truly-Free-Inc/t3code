@@ -1,4 +1,10 @@
-import { BOT_T3_CHANNEL, BotAsker, BotBehaviours, type BotId } from "@t3tools/contracts";
+import {
+  BOT_T3_CHANNEL,
+  BotAsker,
+  BotBehaviours,
+  DEFAULT_BOT_BEHAVIOURS,
+  type BotId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -37,6 +43,17 @@ const checkInText = (days: number) =>
 /** The prompt a proactive run gets when its owner has not written one. */
 export const DEFAULT_PROACTIVE_INSTRUCTION =
   "Review your brain files (AGENTS.md, MEMORY.md, notes/, journal/) and any recent context. Check if anything is ready or needs your owner's attention. If something is worth surfacing, use t3_bot_message_owner to brief your owner in your main chat; otherwise reply NO_ACTION.";
+
+// Only seed new bots. Missing settings on older bots must still decode to off.
+export const NEW_BOT_BEHAVIOURS = {
+  proactive: {
+    ...DEFAULT_BOT_BEHAVIOURS.proactive,
+    enabled: true,
+    instruction: DEFAULT_PROACTIVE_INSTRUCTION,
+  },
+  intro: { enabled: true },
+  checkIn: { ...DEFAULT_BOT_BEHAVIOURS.checkIn, enabled: true },
+} satisfies BotBehaviours;
 
 /** The text a proactive run's turn gets, its `{{bot}}` and `{{date}}` filled in. */
 export const proactiveWakeText = (instruction: string, bot: string, now: DateTime.Utc) =>

@@ -684,7 +684,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
-  it.effect("introduces the bot to a new person when its intro switch is on", () =>
+  it.effect("introduces the bot to a new person by default", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
       yield* run(
@@ -692,11 +692,6 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         Effect.gen(function* () {
           const bots = yield* BotService.BotService;
           const { bot } = yield* bots.upsert(botInput());
-          const sql = yield* SqlClient.SqlClient;
-          yield* sql`
-            INSERT INTO bot_behaviour (bot_id, behaviours_json)
-            VALUES (${bot.id}, '{"intro":{"enabled":true}}')
-          `;
           yield* bots.wake({
             botId: bot.id,
             channel: "team-relay",
@@ -749,8 +744,9 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           assert.strictEqual(yield* latest, owner.threadId);
 
           yield* sql`
-            INSERT INTO bot_behaviour (bot_id, behaviours_json)
-            VALUES (${bot.id}, '{"proactive":{"enabled":true,"intervalMinutes":15,"instruction":"Check {{bot}}'' tickets."}}')
+            UPDATE bot_behaviour SET behaviours_json =
+              '{"proactive":{"enabled":true,"intervalMinutes":15,"instruction":"Check {{bot}}'' tickets."}}'
+            WHERE bot_id = ${bot.id}
           `;
           const again = yield* bots.runProactiveNow({ botId: bot.id });
           assert.strictEqual(again.threadId, proactive.threadId);

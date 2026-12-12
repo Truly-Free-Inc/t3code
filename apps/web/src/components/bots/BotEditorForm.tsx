@@ -14,7 +14,6 @@ import type {
   ProjectId,
   AbilityAccessLevel,
   RuntimeMode,
-  WorkspaceProfile,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
@@ -49,7 +48,6 @@ import {
   applyBotAbilityLevels,
   botLocalMcpAllowed,
   botPresetLevels,
-  botProfileLevels,
   canViewBotAdvanced,
   type BotAbilityPreset,
   BOT_ROUTINES_GLOBS,
@@ -201,12 +199,6 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   gateway: null,
   hadGateway: false,
 };
-
-/** A new bot's draft, with local abilities set for the person's focus. */
-export const newBotDraft = (profile: WorkspaceProfile | null): BotDraft => ({
-  ...EMPTY_BOT_DRAFT,
-  allow: applyBotAbilityLevels([], botProfileLevels(profile), "brain").join("\n"),
-});
 
 export const botToDraft = (bot: Bot): BotDraft => ({
   id: bot.id,

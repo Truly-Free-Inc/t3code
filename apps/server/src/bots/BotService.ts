@@ -213,6 +213,9 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 const encodeGateway = Schema.encodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
 const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
+const newBotBehavioursJson = Schema.encodeSync(Schema.fromJsonString(BotBehaviours))(
+  BotBehaviourRunner.NEW_BOT_BEHAVIOURS,
+);
 const decodeBehaviours = Schema.decodeUnknownEffect(Schema.fromJsonString(BotBehaviours));
 
 const fail = (reason: BotErrorReason, message: string, botId?: BotId, cause?: unknown) =>
@@ -562,7 +565,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("Could not remove the gateway's client secret.", id)));
     }
     if (rulesChanged || !bot.enabled) yield* gateways.forget(id);
-    yield* sql`
+    const saveBot = sql`
       INSERT INTO bot (bot_id, name, kind, avatar, owner, instructions, rules_rev,
         model_selection_json, runtime_mode, project_id, workspace_strategy_json, tool_policy_json,
         wake_json, enabled, created_at, updated_at, gateway_json)
@@ -580,7 +583,16 @@ const make = Effect.gen(function* () {
         tool_policy_json = excluded.tool_policy_json, wake_json = excluded.wake_json,
         enabled = excluded.enabled, updated_at = excluded.updated_at,
         gateway_json = excluded.gateway_json
-    `.pipe(Effect.mapError(failed("Could not save the bot.", id)));
+    `;
+    const seedBehaviours = sql`
+      INSERT INTO bot_behaviour (bot_id, behaviours_json)
+      VALUES (${id}, ${newBotBehavioursJson})
+    `;
+    const save =
+      existing === undefined
+        ? sql.withTransaction(saveBot.pipe(Effect.andThen(seedBehaviours)))
+        : saveBot;
+    yield* save.pipe(Effect.mapError(failed("Could not save the bot.", id)));
     yield* audit({
       botId: id,
       kind: "admin",

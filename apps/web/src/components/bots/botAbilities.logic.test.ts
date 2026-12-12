@@ -7,7 +7,6 @@ import {
   applyBotAbilityLevels,
   botLocalMcpAllowed,
   botPresetLevels,
-  botProfileLevels,
   canViewBotAdvanced,
   gatewayAbilityGroups,
   gatewayAbilityLevels,
@@ -68,11 +67,6 @@ describe("presets and roles", () => {
     expect(botAbilityLevel("files", allow, [])).toBe("act");
     expect(botAbilityLevel("browser", allow, [])).toBe("off");
     expect(botAbilityLevel("botOps", allow, [])).toBe("off");
-  });
-
-  it("defaults by focus and keeps compliance read-only", () => {
-    expect(botProfileLevels("compliance_officer").files).toBe("read");
-    expect(botProfileLevels(null)).toEqual(botProfileLevels("engineer"));
   });
 
   it("shows Advanced to builders only and keeps local MCP servers off Team bots", () => {
