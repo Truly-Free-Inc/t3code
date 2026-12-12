@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
+import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
@@ -338,6 +339,7 @@ it.effect("McpServer hides botFleet tools while scope.bots is off and exposes th
           }),
         ),
         Layer.provide(Layer.mock(BotSafety.BotSafety)({})),
+        Layer.provide(Layer.mock(BotSecretRequests.BotSecretRequests)({})),
       ),
     ),
   ),

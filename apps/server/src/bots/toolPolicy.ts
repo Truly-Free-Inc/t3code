@@ -46,6 +46,9 @@ export const BOT_SKILL_PROPOSE_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_sk
 /** Every bot may write to its owner's main chat with it, unless its policy denies that. */
 export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_message_owner");
 
+/** Every bot may ask its owner for a credential through the secret card, unless denied. */
+export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_request_secret");
+
 /** The plugin name a bot's skills load under; Claude names them `bot-skills:<name>`. */
 export const BOT_SKILLS_PLUGIN = "bot-skills";
 
@@ -148,7 +151,7 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (NEVER_FOR_BOTS.has(toolName)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
-  if (toolName === BOT_MESSAGE_OWNER_TOOL) return true;
+  if (toolName === BOT_MESSAGE_OWNER_TOOL || toolName === BOT_REQUEST_SECRET_TOOL) return true;
   return policy.allow.some((glob) => globMatches(glob, toolName));
 }
 

@@ -628,6 +628,62 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
+  it.effect("never lets a secret pasted in a channel message reach the bot or its thread", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const pasted = [
+        "ghp_0123456789abcdefghijABCDEFGHIJ0123456789",
+        "AKIAIOSFODNN7EXAMPLE",
+        "xoxb-1234567890-abcdefghijkl",
+        "sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwYXQifQ.c2lnbmF0dXJlLXZhbHVlLWhlcmU",
+        "hunter2hunter2",
+      ];
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(botInput());
+          yield* bots.wake({
+            botId: bot.id,
+            channel: "team-relay",
+            conversationKey: "dm-pasted",
+            asker: relayAsker,
+            text: `use ${pasted[0]} and ${pasted[1]}, ${pasted[2]}, ${pasted[3]}, ${pasted[4]}\npassword: ${pasted[5]}`,
+            wakeId: "event-pasted",
+          });
+          const launched = (yield* Ref.get(world.launches))[0]?.initialMessage?.text ?? "";
+          for (const secret of pasted) assert.notInclude(launched, secret);
+          assert.include(launched, "password: [secret removed]");
+          assert.include(launched, "rotate it now");
+          assert.include(launched, "t3_bot_request_secret");
+          const audit = yield* auditRows(bot.id);
+          assert.include(
+            audit.map((row) => row.outcome),
+            "secret-removed:6",
+          );
+          for (const secret of pasted) assert.notInclude(JSON.stringify(audit), secret);
+
+          // The owner's own chat in T3 Code isn't kept for eDiscovery, and isn't touched.
+          const owned = yield* bots.message({ botId: bot.id, text: `try ${pasted[0]}` });
+          const commands = yield* Ref.get(world.commands);
+          const ownerTurn = (yield* Ref.get(world.launches)).find(
+            (launch) => launch.threadId === owned.threadId,
+          );
+          const ownerText = [
+            ownerTurn?.initialMessage?.text,
+            ...commands.flatMap((command) =>
+              command.type === "message.dispatch" && command.threadId === owned.threadId
+                ? [command.text]
+                : [],
+            ),
+          ].join("\n");
+          assert.include(ownerText, pasted[0]!);
+        }),
+      );
+    }),
+  );
+
   it.effect("introduces the bot to a new person when its intro switch is on", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

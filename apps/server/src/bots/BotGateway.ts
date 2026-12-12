@@ -21,6 +21,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
+import { TEAM_RELAY_BOT_CHANNEL, verifyWakeProof } from "../teamRelay/wakeProof.ts";
 import * as BotThreads from "./BotThreads.ts";
 
 const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
@@ -31,6 +32,7 @@ const CHANNEL_PARAM_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
 
 export const BotGatewayFailure = Schema.Literals([
   "no-asker-email",
+  "no-wake-proof",
   "no-client-secret",
   "refused",
   "unreachable",
@@ -50,6 +52,8 @@ export class BotGatewayError extends Schema.TaggedError<BotGatewayError>()("BotG
     switch (this.reason) {
       case "no-asker-email":
         return `This bot acts for whoever asks at ${this.gateway}, but the person who asked has no email it knows. Set the owner email in the bot's gateway settings for turns asked in T3 Code.`;
+      case "no-wake-proof":
+        return `${this.gateway} needs proof that the person who asked sent this message, and this turn has none it can check. Ask them to send it again.`;
       case "no-client-secret":
         return `This bot has no client secret for ${this.gateway}. Add it in the bot's gateway settings.`;
       case "refused":
@@ -183,6 +187,8 @@ const make = Effect.gen(function* () {
     readonly gateway: BotGatewaySettings;
     readonly email: string;
     readonly channel: string;
+    readonly turnId: string;
+    readonly wakeProof: string | undefined;
   }) {
     const fail = (reason: BotGatewayFailure, extra: { status?: number; code?: string } = {}) =>
       new BotGatewayError({ botId: input.botId, gateway: input.gateway.name, reason, ...extra });
@@ -204,6 +210,8 @@ const make = Effect.gen(function* () {
         ["subject_token", input.email],
         ["subject_token_type", input.gateway.subjectTokenType],
         ...(CHANNEL_PARAM_PATTERN.test(channel) ? [["channel", channel] as const] : []),
+        ["turn_id", input.turnId],
+        ...(input.wakeProof === undefined ? [] : [["wake_proof", input.wakeProof] as const]),
       ]),
     );
     const response = yield* http.execute(request).pipe(Effect.mapError(() => fail("unreachable")));
@@ -252,6 +260,21 @@ const make = Effect.gen(function* () {
           }),
         );
       }
+      // A signing channel's turn goes only with its asker's signed message, which the gateway
+      // checks against the relay's key binding; a missing or broken one never reaches it.
+      const wakeProof = yield* botThreads.wakeProofForMessage(threadId, messageId);
+      if (
+        asker.channel === TEAM_RELAY_BOT_CHANNEL &&
+        (wakeProof === undefined || verifyWakeProof(wakeProof) === undefined)
+      ) {
+        return yield* failed(
+          new BotGatewayError({
+            botId: policy.botId,
+            gateway: gateway.name,
+            reason: "no-wake-proof",
+          }),
+        );
+      }
       // Never reused, not even for the same asker: each turn starts with its token's full life.
       const now = yield* Clock.currentTimeMillis;
       const issued = yield* exchange({
@@ -259,6 +282,8 @@ const make = Effect.gen(function* () {
         gateway,
         email,
         channel: asker.channel,
+        turnId: messageId,
+        wakeProof,
       }).pipe(Effect.catch(failed));
       yield* audit({ botId: policy.botId, gateway: gateway.name, asker, outcome: "exchanged" });
       const server: ResolvedMcpServer = {

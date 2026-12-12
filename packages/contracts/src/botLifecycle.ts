@@ -279,3 +279,43 @@ export const BotSecretRequestFailure = Schema.Literals([
   "revoked",
 ]);
 export type BotSecretRequestFailure = typeof BotSecretRequestFailure.Type;
+
+export class BotSecretRequestError extends Schema.TaggedError<BotSecretRequestError>()(
+  "BotSecretRequestError",
+  { reason: BotSecretRequestFailure, requestId: Schema.String },
+) {
+  override get message(): string {
+    return {
+      not_found: "There is no such secret request.",
+      not_yours: "This secret request is for someone else.",
+      already_fulfilled: "This secret request was already answered.",
+      cancelled: "This secret request was cancelled.",
+      expired: "This secret request expired. Ask the bot to request it again.",
+      revoked: "This secret request was revoked: its bot is off or gone.",
+    }[this.reason];
+  }
+}
+
+/** Requests the viewer may answer, newest first; pending ones only unless asked otherwise. */
+export const BotSecretRequestListInput = Schema.Struct({
+  botId: Schema.optionalKey(BotId),
+});
+export type BotSecretRequestListInput = typeof BotSecretRequestListInput.Type;
+
+export const BotSecretRequestListResult = Schema.Struct({
+  requests: ForwardCompatibleArray(BotSecretRequest),
+});
+export type BotSecretRequestListResult = typeof BotSecretRequestListResult.Type;
+
+/** Sent only from the app's own `SecretCard`. The value is stored, never echoed or logged. */
+export const BotSecretRequestAnswerInput = Schema.Struct({
+  requestId: TrimmedNonEmptyString,
+  value: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+});
+export type BotSecretRequestAnswerInput = typeof BotSecretRequestAnswerInput.Type;
+
+export const BotSecretRequestCancelInput = Schema.Struct({ requestId: TrimmedNonEmptyString });
+export type BotSecretRequestCancelInput = typeof BotSecretRequestCancelInput.Type;
+
+export const BotSecretRequestResult = Schema.Struct({ request: BotSecretRequest });
+export type BotSecretRequestResult = typeof BotSecretRequestResult.Type;

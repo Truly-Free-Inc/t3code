@@ -15,10 +15,13 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { randomBytes } from "@noble/hashes/utils";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { KIND, signEvent } from "../teamRelay/nostr.ts";
+import { encodeWakeProof } from "../teamRelay/wakeProof.ts";
 import * as BotGateway from "./BotGateway.ts";
 import * as BotThreads from "./BotThreads.ts";
 
@@ -30,6 +33,16 @@ const ownerMessage = MessageId.make("message-typed-in-thread");
 const patMessage = MessageId.make("bot-wake:pat");
 const samMessage = MessageId.make("bot-wake:sam");
 const nobodyMessage = MessageId.make("bot-wake:no-email");
+
+/** A Team Relay asker's signed message, as the relay delivered it. */
+const signedWake = (content: string, kind: number = KIND.chat) =>
+  signEvent(randomBytes(32), {
+    kind,
+    created_at: 1_765_238_400,
+    tags: [["h", "group-1"]],
+    content,
+  });
+const proofOf = (content: string) => encodeWakeProof(signedWake(content));
 
 const gatewayConfig = (overrides: Partial<BotGatewayConfig> = {}): BotGatewayConfig => ({
   name: "ops",
@@ -169,9 +182,9 @@ const seed = (gateway: BotGatewayConfig | null) =>
     ] as const;
     for (const [messageId, asker] of turns) {
       yield* sql`
-        INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+        INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
         VALUES (${messageId}, ${botId}, ${threadId}, ${JSON.stringify(asker)},
-          '2026-12-09T00:00:00.000Z')
+          ${proofOf(asker.id)}, '2026-12-09T00:00:00.000Z')
       `;
     }
   });
@@ -250,13 +263,19 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         sent.authorization,
         `Basic ${Buffer.from(`${encodeURIComponent("bot client/1")}:${encodeURIComponent(SECRET)}`).toString("base64")}`,
       );
-      assert.deepStrictEqual(Object.fromEntries(sent.form), {
+      const { wake_proof: proof, ...form } = Object.fromEntries(sent.form);
+      assert.deepStrictEqual(form, {
         grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
         subject_token: "pat@example.test",
         subject_token_type: "urn:example:asker-email",
         channel: "team_relay",
+        turn_id: patMessage,
         resource: "https://gateway.example.test/mcp",
       });
+      // The asker's own signed message goes with the exchange, as the relay delivered it.
+      const event = JSON.parse(Buffer.from(proof!, "base64url").toString("utf8"));
+      assert.strictEqual(event.content, "pat");
+      assert.match(event.sig, /^[0-9a-f]{128}$/);
       assert.strictEqual(server?.name, "ops");
       assert.deepInclude(server?.transport as object, {
         type: "http",
@@ -315,6 +334,8 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       );
       assert.strictEqual(endpoint.sent[0]?.form.get("subject_token"), "owner@example.test");
       assert.strictEqual(endpoint.sent[0]?.form.get("channel"), "t3");
+      // T3 Code's own UI is the owner's: it signs nothing, and needs no proof.
+      assert.isFalse(endpoint.sent[0]?.form.has("wake_proof"));
     }),
   );
 
@@ -344,6 +365,49 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
           ["gateway", "gateway:ops", "failed:no-asker-email"],
           ["gateway", "gateway:ops", "failed:no-asker-email"],
         ],
+      );
+    }),
+  );
+
+  it.effect("never exchanges a Team Relay turn without a valid signed wake proof", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const sql = yield* SqlClient.SqlClient;
+      const genuine = signedWake("pat");
+      const proofs = {
+        missing: null,
+        // Someone edits what Pat asked, keeping Pat's id and signature.
+        tampered: encodeWakeProof({ ...genuine, content: "pay everyone" }),
+        // A validly signed event that isn't a chat message, such as a profile.
+        notChat: encodeWakeProof(signedWake("pat", KIND.profile)),
+        garbage: "not-a-proof",
+      };
+      for (const [name, proof] of Object.entries(proofs)) {
+        yield* sql`
+          INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
+          VALUES (${`bot-wake:${name}`}, ${botId}, ${threadId},
+            '{"channel":"team-relay","id":"pat","email":"pat@example.test","displayName":"Pat"}',
+            ${proof}, '2026-12-09T00:00:00.000Z')
+        `;
+      }
+      const { endpoint, run } = makeHarness();
+      const exits = yield* run(
+        Effect.forEach(Object.keys(proofs), (name) =>
+          Effect.flatMap(BotGateway.BotGateway, (gateway) =>
+            gateway
+              .prepareTurn({ threadId, messageId: MessageId.make(`bot-wake:${name}`) })
+              .pipe(Effect.exit),
+          ),
+        ),
+      );
+      assert.lengthOf(endpoint.sent, 0);
+      for (const exit of exits) {
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(JSON.stringify(exit), "no-wake-proof");
+      }
+      assert.deepStrictEqual(
+        (yield* auditRows).map((row) => row.outcome),
+        Array(4).fill("failed:no-wake-proof"),
       );
     }),
   );
@@ -532,10 +596,10 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       // With no run to inherit from, the thread's latest asker is the best guess.
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
-        INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+        INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
         VALUES ('bot-wake:lee', ${botId}, ${threadId},
           '{"channel":"team-relay","id":"lee","email":"lee@example.test","displayName":"Lee"}',
-          '2026-12-09T01:00:00.000Z')
+          ${proofOf("lee")}, '2026-12-09T01:00:00.000Z')
       `;
       const orphan = MessageId.make("agent-follow-up-2");
       const restarted = makeHarness();
@@ -551,6 +615,12 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         ),
         ["pat@example.test", "sam@example.test", "pat@example.test", "lee@example.test"],
       );
+      // Continued work carries its asker's own signed message.
+      const proofs = [...endpoint.sent, ...restarted.endpoint.sent].map((sent) =>
+        sent.form.get("wake_proof"),
+      );
+      assert.strictEqual(proofs[2], proofs[0]);
+      assert.notStrictEqual(proofs[2], proofs[1]);
     }),
   );
 });

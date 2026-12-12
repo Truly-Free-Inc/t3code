@@ -85,6 +85,8 @@ Bots act on their own, within a few limits that no setting lifts:
 - **No HR, payroll or payment tools.** A bot can't call tools from HR or payroll systems, or tools that pay, sign contracts, submit expenses or place orders. The refusal is recorded in the bot's audit log.
 - **Labeled messages.** Every message a bot posts in Team Relay ends with "posted by AI bot · on behalf of <the person who asked>".
 - **Memory per person.** When anyone but the bot's owner asks it something, the bot can read its shared notes but can only write notes about that person, which only their conversations see. Those turns can't use the shell or change the bot's routines.
+- **Only fresh, signed messages wake a bot.** A bot answers messages sent in the last ten minutes, never `@channel` or `@here`. A bot connected to a TruSphere gateway sends the asker's own signed message with each request, so TruSphere can confirm who asked.
+- **No secrets in messages.** Messages are kept forever, so a bot never uses a secret pasted into one. It removes the secret before reading the message and asks the sender to rotate it. To give a bot a credential, let it ask: you get a secret card in TruCode, the value goes straight to the bot's secret store, bound to the one host named on the card.
 - **Kill switch.** To stop a bot everywhere at once, ask an agent in T3 Code to use the bot's kill switch. It turns the bot off, pauses its routines and revokes its Slack app. A drill does the same but keeps the Slack app. Turn the bot back on yourself afterwards. After a real switch, reinstall its Slack app.
 
 ### Slack and Gmail for team bots

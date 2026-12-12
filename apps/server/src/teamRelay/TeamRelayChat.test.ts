@@ -45,6 +45,7 @@ import { openRelayConnection } from "./relayConnection.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayBots from "./TeamRelayBots.ts";
+import { verifyWakeProof, WAKE_MAX_AGE_SECONDS, WAKE_MAX_FUTURE_SECONDS } from "./wakeProof.ts";
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
@@ -1742,6 +1743,50 @@ describe("TeamRelayBots", () => {
         });
         yield* chat.act({ _tag: "removeUser", groupId, pubkey: helper });
         expect(yield* Effect.flip(mention)).toMatchObject({ reason: "refused" });
+      }),
+    ),
+  );
+
+  it.effect("wakes only on a fresh, signed, non-broadcast message, and keeps it as proof", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        yield* save(bots, waker, bot("team"));
+        const helper = botKeyOf(fake, "team");
+        fake.approveBot(helper);
+        yield* save(bots, waker, bot("team"));
+        const bob = yield* bobConnection(fake);
+        yield* bob.publish(
+          signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW,
+            tags: [["h", "launch"]],
+            content: "",
+          }),
+        );
+        yield* fake.addMember("launch", helper);
+        const mentionAt = (createdAt: number, content: string, extra: Array<Array<string>> = []) =>
+          bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: createdAt,
+              tags: [["h", "launch"], ["p", helper], ...extra],
+              content,
+            }),
+          );
+        // A replayed old message (the subscription's `since` drops it here), one dated ahead of
+        // this host, and an @here never wake it.
+        yield* mentionAt(NOW - WAKE_MAX_AGE_SECONDS - 1, "@Helper old news");
+        yield* mentionAt(NOW + WAKE_MAX_FUTURE_SECONDS + 60, "@Helper from the future");
+        yield* mentionAt(NOW, "@here @Helper everyone look", [["broadcast", "here"]]);
+        const asked = yield* post(fake, BOB_KEY, "launch", "@Helper ship it?", [["p", helper]]);
+        const woke = yield* Queue.take(waker.wakes);
+        expect(woke.wakeId).toBe(asked.id);
+        expect(yield* Queue.size(waker.wakes)).toBe(0);
+        // The proof is Bob's own signed message, which the gateway checks against his key.
+        const proof = verifyWakeProof(woke.wakeProof!);
+        expect(proof).toMatchObject({ id: asked.id, pubkey: BOB, content: "@Helper ship it?" });
+        const outcomes = (yield* auditOutcomes).map((row) => row.outcome);
+        expect(outcomes).toContain("refused-future-wake");
       }),
     ),
   );

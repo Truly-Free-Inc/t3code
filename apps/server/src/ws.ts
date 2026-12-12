@@ -167,6 +167,7 @@ import * as Bots from "./bots/BotService.ts";
 import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
+import * as BotSecretRequests from "./bots/BotSecretRequests.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2081,6 +2082,7 @@ export const layerWsRpc = (
       const routineImport = yield* RoutineImportService.RoutineImportService;
       const botRoutines = yield* BotRoutines.BotRoutines;
       const botSafety = yield* BotSafety.BotSafety;
+      const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
       const botSkills = yield* BotSkills.BotSkills;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3237,6 +3239,22 @@ export const layerWsRpc = (
         [WS_METHODS.botsSetEnabled]: (input) => bots.setEnabled(input),
         [WS_METHODS.botsAuditList]: (input) => botSafety.auditList(input),
         [WS_METHODS.botsKillSwitch]: (input) => botSafety.killSwitch(input),
+        // This host's app is its owner's, so its secret card answers as the owner.
+        [WS_METHODS.botsSecretRequestList]: (input) =>
+          botSecretRequests.list({
+            ...input,
+            viewerPersonId: BotSecretRequests.OWNER_PERSON_ID,
+          }),
+        [WS_METHODS.botsSecretRequestAnswer]: (input) =>
+          botSecretRequests.answer({
+            ...input,
+            viewerPersonId: BotSecretRequests.OWNER_PERSON_ID,
+          }),
+        [WS_METHODS.botsSecretRequestCancel]: (input) =>
+          botSecretRequests.cancel({
+            ...input,
+            viewerPersonId: BotSecretRequests.OWNER_PERSON_ID,
+          }),
         [WS_METHODS.botsDelete]: (input) => bots.delete(input),
         [WS_METHODS.botsMessage]: (input) => bots.message(input),
         [WS_METHODS.botsBrainFiles]: (input) => bots.brainFiles(input),
@@ -4805,6 +4823,7 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const routineImport = yield* RoutineImportService.RoutineImportService;
     const botSafety = yield* BotSafety.BotSafety;
+    const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4919,6 +4938,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),
                   Layer.succeed(BotSafety.BotSafety, botSafety),
+                  Layer.succeed(BotSecretRequests.BotSecretRequests, botSecretRequests),
                 ),
               ),
               Layer.provide(OtlpEndpointCheck.layer),
