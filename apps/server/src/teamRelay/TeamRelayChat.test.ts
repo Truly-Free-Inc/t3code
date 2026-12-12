@@ -1839,9 +1839,11 @@ describe("TeamRelayBots", () => {
         expect(fake.bots.get(helper)?.state).toBe("pending");
         fake.approveBot(helper);
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO bot_trusphere_gateway
-          (bot_id, base_url, client_id, mcp_url, token_url, provisioned_at)
-          VALUES ('bot:helper', 'https://example.test', 'helper', '/mcp', '/token', 'now')`;
+        yield* sql`INSERT INTO trusphere_gateway_client
+          (id, base_url, trusphere_bot_id, client_id, mcp_url, token_url, subject_token_type,
+            provisioned_at)
+          VALUES (1, 'https://example.test', 'helper', 'helper', '/mcp', '/token',
+            'urn:test:asker-email', 'now')`;
         const { gateway: _manual, ...managed } = bot("team");
         yield* save(bots, waker, managed);
         const bob = yield* bobConnection(fake);

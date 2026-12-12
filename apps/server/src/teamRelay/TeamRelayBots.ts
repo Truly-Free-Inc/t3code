@@ -349,10 +349,10 @@ const make = Effect.gen(function* () {
         ref: event.id,
       });
     }
-    // Managed TruSphere enrollment is stored separately from a bot's manual gateway.
+    // A bot without a manual gateway uses the server's one TruSphere gateway client, if enrolled.
     const hasGateway =
       bot.gateway !== undefined ||
-      (yield* sql`SELECT 1 FROM bot_trusphere_gateway WHERE bot_id = ${bot.id}`).length > 0;
+      (yield* sql`SELECT 1 FROM trusphere_gateway_client WHERE id = 1`).length > 0;
     const email = hasGateway
       ? yield* askerEmail(person).pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
