@@ -9,10 +9,11 @@ import {
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { applyThemeColorPreview, applyThemePalette, getStandardThemeColors } from "~/themePalette";
 import { render } from "../../../test/render";
 import { SidebarMessagingHeader, SidebarMessagingNav } from "../sidebar/SidebarMessagingNav";
 import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
@@ -377,6 +378,232 @@ describe("Messaging collaboration", () => {
     await expect.element(page.getByRole("switch", { name: "Show archived" })).toBeVisible();
   });
 
+  it("groups nearby messages but breaks at days, unread boundaries and long pauses", async () => {
+    const noon = new Date(2026, 3, 18, 12);
+    vi.setSystemTime(noon);
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const at = noon.getTime() / 1000;
+    const previous = new Date(noon);
+    previous.setDate(previous.getDate() - 1);
+    const data = overview();
+    setup({
+      overview: { ...data, channels: [{ ...data.channels[0]!, readCursor: { at, eventId: "a" } }] },
+      history: {
+        messages: [
+          mine("y", "previous day", { createdAt: previous.getTime() / 1000 }),
+          mine("a", "first", { createdAt: at }),
+          mine("b", "unread", { createdAt: at + 1, author: BOB }),
+          mine("c", "compact", { createdAt: at + 100, author: BOB }),
+          mine("d", "later", { createdAt: at + 401, author: BOB }),
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("Yesterday", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Today", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("New messages", { exact: true })).toBeVisible();
+    expect(document.querySelector('[data-message-id="c"] [data-dm-avatar]')).toBeNull();
+    expect(document.querySelector('[data-message-id="d"] [data-dm-avatar]')).not.toBeNull();
+    await userEvent.hover(page.getByText("compact", { exact: true }));
+    expect(getComputedStyle(document.querySelector('[data-message-id="c"] time')!).opacity).toBe(
+      "1",
+    );
+    await userEvent.click(page.getByRole("textbox", { name: "Message #general" }));
+    await userEvent.keyboard("{Escape}");
+    expect(page.getByText("New messages", { exact: true }).elements()).toHaveLength(0);
+  });
+
+  it("shares the Code conversation wallpaper and composer surface in light, dark and custom themes", async () => {
+    setup({
+      history: {
+        messages: [mine("root", "topic"), mine("reply", "details", { rootId: "root" })],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await userEvent.click(page.getByRole("button", { name: "1 reply" }));
+    const root = document.documentElement;
+    const dark = root.classList.contains("dark");
+    const image = URL.createObjectURL(
+      new Blob(
+        [
+          '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="teal"/></svg>',
+        ],
+        { type: "image/svg+xml" },
+      ),
+    );
+    onTestFinished(() => {
+      applyThemePalette(dark ? "dark" : "light");
+      root.classList.toggle("dark", dark);
+      root.style.removeProperty("--theme-background-image");
+      URL.revokeObjectURL(image);
+    });
+    const area = document.querySelector('[data-workspace-area="conversation"]')!;
+    const inset = area.closest('[data-slot="sidebar-inset"]')!;
+    const verify = () => {
+      const panes = area.querySelectorAll(":scope > section,:scope > aside");
+      expect(panes).toHaveLength(2);
+      for (const pane of panes) {
+        expect(getComputedStyle(pane).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        expect(
+          getComputedStyle(pane.querySelector(".messages-timeline-scroll")!).backgroundColor,
+        ).toBe("rgba(0, 0, 0, 0)");
+        const composer = pane.querySelector('[data-slot="composer-shell"]')!;
+        expect(
+          getComputedStyle(composer).getPropertyValue("--chat-composer-glass-surface").trim(),
+        ).not.toBe("");
+        expect(getComputedStyle(composer).maxWidth).toBe(
+          getComputedStyle(pane.querySelector(".chat-content-lane")!).maxWidth,
+        );
+      }
+    };
+    applyThemeColorPreview(getStandardThemeColors("light"), "light", undefined);
+    const light = getComputedStyle(inset).backgroundColor;
+    verify();
+    applyThemeColorPreview(getStandardThemeColors("dark"), "dark", undefined);
+    await vi.waitFor(() => expect(getComputedStyle(inset).backgroundColor).not.toBe(light));
+    verify();
+    applyThemeColorPreview(
+      getStandardThemeColors("dark"),
+      "dark",
+      undefined,
+      '[data-workspace-area="conversation"] { background: var(--theme-background-image) center / cover no-repeat; }',
+    );
+    root.style.setProperty("--theme-background-image", `url("${image}")`);
+    expect(getComputedStyle(area).backgroundImage).toContain(image);
+    verify();
+  });
+
+  it("returns a scrolled-up virtual list to the latest message", async () => {
+    setup({
+      history: {
+        messages: Array.from({ length: 100 }, (_, i) =>
+          mine(String(i), "line " + i, { createdAt: 1765000000 + i }),
+        ),
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("line 99", { exact: true })).toBeVisible();
+    const list = document.querySelector<HTMLElement>('[aria-label="Messages"]')!;
+    await vi.waitFor(() => expect(list.scrollTop).toBeGreaterThan(500));
+    list.scrollTop = 100;
+    await userEvent.click(page.getByRole("button", { name: "Jump to latest" }));
+    await vi.waitFor(() =>
+      expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeLessThan(3),
+    );
+  });
+
+  it("uses emoji search from the keyboard and toggles a reaction off", async () => {
+    setup({
+      history: {
+        messages: [
+          mine("react", "ready", {
+            reactions: [{ emoji: "👍", authors: [BOB, ME], count: 2, myEventId: "r" }],
+          }),
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    const chip = page.getByRole("button", { name: "👍 2" });
+    await expect.element(chip).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(chip);
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "delete", groupId: "general", eventId: "r" },
+    });
+    await userEvent.hover(page.getByText("ready", { exact: true }));
+    await userEvent.click(page.getByRole("button", { name: "Emoji", exact: true }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Search emoji" }), "rocket");
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "react", groupId: "general", eventId: "react", author: ME, emoji: "🚀" },
+    });
+  });
+
+  it("renders markdown and tagged mentions, and reacts from the hover toolbar", async () => {
+    setup({
+      history: {
+        messages: [mine("md", "**hello** @Me and `@Me`", { author: BOB, mentions: [ME] })],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:general");
+    const text = page.getByText("hello", { exact: true });
+    await expect.element(text).toBeVisible();
+    expect(text.element().tagName).toBe("STRONG");
+    expect(document.querySelector('[data-message-id="md"] mark')?.textContent).toBe("@Me");
+    expect(document.querySelector('[data-message-id="md"] code')?.textContent).toBe("@Me");
+    await userEvent.hover(text);
+    await userEvent.click(page.getByRole("button", { name: "React with 👍" }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "react", groupId: "general", eventId: "md", author: BOB, emoji: "👍" },
+    });
+    await userEvent.hover(text);
+    await userEvent.click(page.getByRole("button", { name: "Message actions" }));
+    await expect.element(page.getByRole("menuitem", { name: "Pin to channel" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Edit" }).elements()).toHaveLength(0);
+  });
+
+  it("edits the last message and formats, completes emoji and sends multiline drafts", async () => {
+    setup({ history: { messages: [mine("own", "original")], activity: [], hasMore: false } });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.click(box);
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(box).toHaveValue("original");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.fill(box, "hello");
+    (box.element() as HTMLTextAreaElement).select();
+    await userEvent.keyboard("{Control>}b{/Control}");
+    await expect.element(box).toHaveValue("**hello**");
+    await userEvent.fill(box, ":rocket");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(box).toHaveValue("🚀 ");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}go{Enter}");
+    expect(state.run).toHaveBeenCalledWith(post("🚀 \ngo"));
+  });
+
+  it("keeps separate drafts across Alt+Arrow conversation switches", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "unsent");
+    await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toHaveValue("");
+    await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    await expect.element(box).toHaveValue("unsent");
+  });
+
+  it("autocompletes a channel bot and shows who will be notified", async () => {
+    const data = overview();
+    setup({
+      overview: {
+        ...data,
+        people: [data.people[0]!, { pubkey: BOB, displayName: "Build Bot", bot: true }],
+      },
+    });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "@Bui");
+    await expect.element(page.getByRole("option", { name: "Build Bot" })).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.getByText("Will notify: @Build Bot")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith(post("@Build Bot", { mentions: [BOB] }));
+  });
+
   it("autocompletes an @mention and tags the person on send", async () => {
     setup();
     await using _ = await renderAt("g:general");
@@ -428,6 +655,7 @@ describe("Messaging collaboration", () => {
       live: { messages: [], deleted: new Set(["gone"]), activity: [], pings: {} },
     });
     await using _ = await renderAt("g:general");
+    await userEvent.hover(page.getByText("oops"));
     await userEvent.click(page.getByRole("button", { name: "Message actions" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Remove" }));
     expect(state.run).not.toHaveBeenCalledWith(
@@ -519,18 +747,21 @@ describe("Messaging collaboration", () => {
     await userEvent.click(page.getByRole("link", { name: "Bob" }));
     await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
     expect(page.getByText("Only in general").elements()).toHaveLength(0);
-    expect(state.run).toHaveBeenCalledWith({
-      environmentId,
-      input: {
-        _tag: "fetchAround",
-        around: {
-          conversation: { _tag: "group", groupId: "general" },
-          eventId: "m1",
-          before: 25,
-          after: 25,
+    expect(state.run).toHaveBeenCalledWith(
+      {
+        environmentId,
+        input: {
+          _tag: "fetchAround",
+          around: {
+            conversation: { _tag: "group", groupId: "general" },
+            eventId: "m1",
+            before: 25,
+            after: 25,
+          },
         },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 });
 
