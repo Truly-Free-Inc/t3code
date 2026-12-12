@@ -1533,10 +1533,15 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             }),
           );
           yield* bots.handle(toolItem("item-3", "Something else broke"));
+          yield* bots.handle(
+            toolItem("item-4", {
+              structuredContent: refusal("bot_killed", "This bot was turned off in TruSphere."),
+            }),
+          );
           const audit = yield* auditRows(bot.id);
           assert.deepStrictEqual(
             audit.filter((row) => row.kind === "tool").map((row) => row.outcome),
-            ["refused:BOT_HARD_NO", "refused:BOT_TOOL_NOT_ALLOWED", "failed"],
+            ["refused:BOT_HARD_NO", "refused:BOT_TOOL_NOT_ALLOWED", "failed", "refused:bot_killed"],
           );
         }),
       );

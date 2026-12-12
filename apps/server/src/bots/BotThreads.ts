@@ -68,6 +68,10 @@ export const parseBotAskerRoute = (
   return reply === "" ? { hop } : { hop, replyThreadId: ThreadId.make(reply) };
 };
 
+/** The one TruSphere gateway server an enrolled bot attaches, by this name (mcp-gateway.md §8). */
+const TRUSPHERE_GATEWAY_SERVER = "trusphere-gateway";
+const TRUSPHERE_SUBJECT_TOKEN_TYPE = "urn:trusphere:params:oauth:token-type:asker-email";
+
 export interface BotThreadPolicy {
   readonly botId: BotId;
   readonly name: string;
@@ -78,6 +82,11 @@ export interface BotThreadPolicy {
   readonly rulesRev: number;
   readonly runtimeMode: RuntimeMode;
   readonly gateway?: BotGatewaySettings;
+  /**
+   * The gateway is TruSphere's, enrolled without setup: its tools are allowed by default (TruSphere
+   * enforces each one), and when it can't be reached the turn runs without them.
+   */
+  readonly gatewayManaged?: boolean;
   /** The bot's own brain folder, when its threads run there rather than in a project. */
   readonly brainPath?: string;
 }
@@ -203,7 +212,41 @@ interface BotPolicyRow {
   readonly runtime_mode: string | null;
   readonly gateway_json: string | null;
   readonly workspace_strategy_json: string | null;
+  readonly tsg_client_id: string | null;
+  readonly tsg_mcp_url: string | null;
+  readonly tsg_token_url: string | null;
+  readonly tsg_owner_email: string | null;
 }
+
+/**
+ * What a bot may actually use. Local MCP servers are for Personal bots only: a Team bot acts for
+ * other people, so it reaches org systems through its gateway alone (mcp-gateway.md §8).
+ */
+const effectiveToolPolicy = (
+  stored: BotToolPolicy,
+  kind: BotKind,
+  managedGateway: boolean,
+): BotToolPolicy => ({
+  mcpServers: kind === "personal" ? stored.mcpServers : [],
+  allow: managedGateway ? [...stored.allow, `mcp__${TRUSPHERE_GATEWAY_SERVER}__*`] : stored.allow,
+  deny: stored.deny,
+});
+
+const managedGatewayOf = (row: BotPolicyRow): BotGatewaySettings | undefined =>
+  row.gateway_json !== null ||
+  row.tsg_client_id === null ||
+  row.tsg_mcp_url === null ||
+  row.tsg_token_url === null
+    ? undefined
+    : {
+        name: TRUSPHERE_GATEWAY_SERVER,
+        mcpUrl: row.tsg_mcp_url,
+        tokenUrl: row.tsg_token_url,
+        clientId: row.tsg_client_id,
+        subjectTokenType: TRUSPHERE_SUBJECT_TOKEN_TYPE,
+        extraParams: [],
+        ...(row.tsg_owner_email === null ? {} : { ownerEmail: row.tsg_owner_email }),
+      };
 
 const NOTHING_ALLOWED: BotToolPolicy = { mcpServers: [], allow: [], deny: [] };
 
@@ -240,23 +283,31 @@ const make = Effect.gen(function* () {
       const rows = yield* sql<BotPolicyRow>`
         SELECT bot_conversation.bot_id, bot.name, bot.kind, bot.enabled, bot.tool_policy_json,
           bot.instructions, bot.rules_rev, bot.runtime_mode, bot.gateway_json,
-          bot.workspace_strategy_json
+          bot.workspace_strategy_json, tsg.client_id AS tsg_client_id, tsg.mcp_url AS tsg_mcp_url,
+          tsg.token_url AS tsg_token_url, tsg.owner_email AS tsg_owner_email
         FROM bot_conversation LEFT JOIN bot ON bot.bot_id = bot_conversation.bot_id
+          LEFT JOIN bot_trusphere_gateway tsg ON tsg.bot_id = bot_conversation.bot_id
         WHERE bot_conversation.thread_id = ${threadId}
       `.pipe(NodeSqliteClient.readOnly);
       const row = rows[0];
       if (row === undefined) return undefined;
       const brainPath = brainPathOf(row.workspace_strategy_json);
+      const kind = row.kind ?? "personal";
+      const managed = managedGatewayOf(row);
       // A deleted bot's threads stay bot threads that can no longer run.
       return {
         botId: BotId.make(row.bot_id),
         name: row.name ?? "",
-        kind: row.kind ?? "personal",
+        kind,
         enabled: row.enabled === 1,
         toolPolicy:
           row.tool_policy_json === null
             ? NOTHING_ALLOWED
-            : yield* decodeToolPolicy(row.tool_policy_json),
+            : effectiveToolPolicy(
+                yield* decodeToolPolicy(row.tool_policy_json),
+                kind,
+                managed !== undefined,
+              ),
         instructions: row.instructions ?? "",
         rulesRev: row.rules_rev ?? 0,
         runtimeMode:
@@ -264,6 +315,7 @@ const make = Effect.gen(function* () {
             ? ("approval-required" as const)
             : yield* decodeRuntimeMode(row.runtime_mode),
         ...(row.gateway_json === null ? {} : { gateway: yield* decodeGateway(row.gateway_json) }),
+        ...(managed === undefined ? {} : { gateway: managed, gatewayManaged: true }),
         ...(brainPath === undefined ? {} : { brainPath }),
       };
     },

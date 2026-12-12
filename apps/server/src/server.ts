@@ -17,6 +17,7 @@ import * as BotSkills from "./bots/BotSkills.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
 import * as KevBinding from "./bots/KevBinding.ts";
+import * as TruSphereGateway from "./bots/TruSphereGateway.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -1055,7 +1056,13 @@ const layerMakeRoutes = Layer.mergeAll(
   // Slack bots resolve askers through the relay host that the Team Relay layers provide. The
   // kill switch revokes Slack apps, so it sits on the Slack layer.
   Layer.provide(
-    Layer.merge(BotSafety.layer, BotSecretRequests.layer).pipe(
+    Layer.mergeAll(
+      BotSafety.layer,
+      BotSecretRequests.layer,
+      TruSphereGateway.layerSweeping.pipe(
+        Layer.provide(Layer.merge(BotGateway.layerLive, KevBinding.layerLive)),
+      ),
+    ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(SlackBots.layerLive, RoutineEventRouter.layer, RoutineImportService.layer),
       ),

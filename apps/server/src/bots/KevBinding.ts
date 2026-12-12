@@ -89,7 +89,7 @@ const ErrorEnvelope = Schema.Struct({
 const decodeErrorEnvelope = Schema.decodeUnknownOption(ErrorEnvelope);
 
 /** TruSphere's base URL: https, or http on this machine for development. */
-const truSphereBase = (setting: string) => {
+export const truSphereBase = (setting: string) => {
   if (!URL.canParse(setting.trim())) return null;
   const url = new URL(setting.trim());
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);

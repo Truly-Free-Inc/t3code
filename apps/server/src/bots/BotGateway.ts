@@ -103,6 +103,11 @@ export class BotGateway extends Context.Service<
     ) => Effect.Effect<boolean, ServerSecretStore.SecretStoreError>;
     /** Ends the tokens the bot's turns hold, after its gateway changes or it is turned off. */
     readonly forget: (botId: BotId) => Effect.Effect<void>;
+    /**
+     * Ends the token this thread's turn holds, so none of its later gateway calls start: the
+     * gateway said mid-turn that the bot was killed or its policy revoked.
+     */
+    readonly revokeTurn: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("t3/bots/BotGateway") {}
 
@@ -243,13 +248,24 @@ const make = Effect.gen(function* () {
       }
       gatewayNames.set(threadId, gateway.name);
       const asker = yield* botThreads.askerForMessage(threadId, messageId);
+      // TruSphere's own gateway fails closed by itself: without it the turn still runs, on the
+      // bot's local tools only. A rejected client is re-enrolled by the next sweep.
       const failed = (error: BotGatewayError) =>
         audit({
           botId: policy.botId,
           gateway: gateway.name,
           asker,
           outcome: `failed:${error.reason}${error.code === undefined ? "" : `:${error.code}`}`,
-        }).pipe(Effect.andThen(Effect.fail(error)));
+        }).pipe(
+          Effect.andThen(
+            policy.gatewayManaged !== true
+              ? Effect.fail(error)
+              : (error.code === "invalid_client"
+                  ? secrets.remove(clientSecretName(policy.botId)).pipe(Effect.ignore)
+                  : Effect.void
+                ).pipe(Effect.as(undefined)),
+          ),
+        );
       const email = isT3Owner(asker) ? gateway.ownerEmail : asker.email;
       if (email === undefined) {
         return yield* failed(
@@ -285,6 +301,7 @@ const make = Effect.gen(function* () {
         turnId: messageId,
         wakeProof,
       }).pipe(Effect.catch(failed));
+      if (issued === undefined) return undefined;
       yield* audit({ botId: policy.botId, gateway: gateway.name, asker, outcome: "exchanged" });
       const server: ResolvedMcpServer = {
         name: gateway.name,
@@ -353,6 +370,12 @@ const make = Effect.gen(function* () {
       }
     });
 
+  const revokeTurn: BotGateway["Service"]["revokeTurn"] = (threadId) =>
+    Effect.sync(() => {
+      const token = held.get(threadId);
+      if (token !== undefined) held.set(threadId, { ...token, expiresAtMs: 0 });
+    });
+
   return BotGateway.of({
     prepareTurn,
     turnServer,
@@ -362,6 +385,7 @@ const make = Effect.gen(function* () {
     removeClientSecret,
     hasClientSecret,
     forget,
+    revokeTurn,
   });
 });
 
