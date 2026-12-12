@@ -61,7 +61,7 @@ export const proactiveWakeText = (instruction: string, bot: string, now: DateTim
     instruction
       .replaceAll("{{bot}}", bot)
       .replaceAll("{{date}}", DateTime.formatIso(now).slice(0, 10)),
-    `[Built-in proactive check (${DateTime.formatIso(now).slice(0, 10)}): inspect what needs attention. If you have a brain folder, log what you observed to \`journal/YYYY-MM-DD.md\` and update \`MEMORY.md\` if something durable changed. This run is not your main chat with your owner, so your reply here is not shown to them. When something is ready or worth interrupting your owner about, call \`t3_bot_message_owner\` with a clear, concise summary or the action to take in your main chat with them. When nothing warrants interrupting your owner, reply only \`NO_ACTION: <short reason>\` and stay silent.]`,
+    `[Built-in proactive check (${DateTime.formatIso(now).slice(0, 10)}): inspect what needs attention. If you have a brain folder, log what you observed to \`journal/YYYY-MM-DD.md\` and update \`MEMORY.md\` if your current priorities changed. This run is not your main chat with your owner, so your reply here is not shown to them. When something is ready or worth interrupting your owner about, call \`t3_bot_message_owner\` with a clear, concise summary or the action to take in your main chat with them. When nothing warrants interrupting your owner, reply only \`NO_ACTION: <short reason>\` and stay silent.]`,
   ].join("\n\n");
 
 /** The behaviour's own conversation, so proactive work keeps one thread per bot. */

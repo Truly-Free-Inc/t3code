@@ -1,0 +1,48 @@
+import { OrchestratorMcpFailure, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as Schema from "effect/Schema";
+
+import * as BotMemory from "../../../bots/BotMemory.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const key = TrimmedNonEmptyString.check(Schema.isMaxLength(96));
+const entry = Schema.Struct({ key, fact: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)) });
+const common = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BotMemory.BotMemory,
+  ],
+};
+
+export const BotMemoryToolkit = Toolkit.make(
+  Tool.make("t3_bot_remember", {
+    ...common,
+    description:
+      "Save a durable fact for this asker. Reusing a key replaces its fact. Never store secrets.",
+    parameters: entry,
+    success: Schema.Struct({ saved: Schema.Boolean }),
+  })
+    .annotate(Tool.Destructive, true)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly),
+  Tool.make("t3_bot_recall", {
+    ...common,
+    description:
+      "Find up to eight recent memories for this asker by a literal keyword in the key or fact.",
+    parameters: Schema.Struct({ query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)) }),
+    success: Schema.Struct({ memories: Schema.Array(entry) }),
+  })
+    .annotate(Tool.Readonly, true)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly),
+  Tool.make("t3_bot_forget", {
+    ...common,
+    description: "Delete this asker's memory by exact key.",
+    parameters: Schema.Struct({ key }),
+    success: Schema.Struct({ deleted: Schema.Boolean }),
+  })
+    .annotate(Tool.Destructive, true)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly),
+);

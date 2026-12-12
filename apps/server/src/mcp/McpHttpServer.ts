@@ -57,6 +57,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as BotMemory from "../bots/BotMemory.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -122,6 +123,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as BotMemoryHandlers from "./toolkits/botMemory/handlers.ts";
+import { BotMemoryToolkit } from "./toolkits/botMemory/tools.ts";
 import * as BotSkillsHandlers from "./toolkits/botSkills/handlers.ts";
 import { BotSkillsToolkit } from "./toolkits/botSkills/tools.ts";
 import * as BotFleetHandlers from "./toolkits/botFleet/handlers.ts";
@@ -1634,6 +1637,10 @@ export const layerPullRequestsToolkit = toolkitRegistration(
 
 const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.layer);
 
+const layerBotMemoryToolkit = toolkitRegistration(BotMemoryToolkit, BotMemoryHandlers.layer).pipe(
+  Layer.provide(BotMemory.layer.pipe(Layer.provide(ProjectionStore.layer))),
+);
+
 const layerBotSkillsToolkit = toolkitRegistration(BotSkillsToolkit, BotSkillsHandlers.layer);
 
 export const layerBotFleetToolkit = toolkitRegistration(BotFleetToolkit, BotFleetHandlers.layer);
@@ -1701,6 +1708,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,
+  layerBotMemoryToolkit,
   layerBotSkillsToolkit,
   layerBotFleetToolkit,
 );
