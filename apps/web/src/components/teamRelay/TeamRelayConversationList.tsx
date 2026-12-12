@@ -61,10 +61,10 @@ function avatarToneForSeed(seed: string): string {
   return AVATAR_TONES[hash % AVATAR_TONES.length]!;
 }
 
-function PersonDmAvatar({
+export function PersonDmAvatar({
   name,
   seed,
-  presence = "offline",
+  presence,
 }: {
   readonly name: string;
   readonly seed: string;
@@ -80,13 +80,15 @@ function PersonDmAvatar({
       )}
     >
       {initialsForName(name)}
-      <span
-        data-presence-dot={presence}
-        className={cn(
-          "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
-          PRESENCE_DOT_CLASSES[presence],
-        )}
-      />
+      {presence && (
+        <span
+          data-presence-dot={presence}
+          className={cn(
+            "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
+            PRESENCE_DOT_CLASSES[presence],
+          )}
+        />
+      )}
     </span>
   );
 }
@@ -119,7 +121,7 @@ function dmIconForChannel(
   if (peerPerson?.bot === true) {
     return <BotDmAvatar seed={peerPubkey ?? channel.groupId} />;
   }
-  return <PersonDmAvatar name={label} seed={peerPubkey ?? channel.groupId} />;
+  return <PersonDmAvatar presence="offline" name={label} seed={peerPubkey ?? channel.groupId} />;
 }
 
 /** Arrow keys move between conversations, Home and End jump to the ends. */
@@ -337,7 +339,7 @@ function ConversationLink({
   readonly onClick: () => void;
 }) {
   const gt = useGT();
-  const hasUnread = unread.count > 0 || unread.dot;
+  const hasUnread = unread.count > 0 || unread.mentions > 0 || unread.dot;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton

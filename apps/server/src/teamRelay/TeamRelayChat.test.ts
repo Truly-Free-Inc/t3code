@@ -900,7 +900,14 @@ describe("TeamRelayChat", () => {
             {
               id: rootId,
               replyCount: 2,
-              reactions: [{ emoji: "🚀", count: 2, myEventId: mine.eventId }],
+              reactions: [
+                {
+                  emoji: "🚀",
+                  count: 2,
+                  authors: expect.arrayContaining([BOB, ALICE]),
+                  myEventId: mine.eventId,
+                },
+              ],
             },
             { id: replyTo, rootId, alsoToChannel: false },
             { id: posted.eventId, rootId, replyTo, alsoToChannel: true, mentions: [BOB] },
@@ -923,16 +930,20 @@ describe("TeamRelayChat", () => {
           );
           expect(yield* Queue.take(live)).toMatchObject({
             _tag: "message",
-            message: { id: replyTo, rootId, reactions: [{ emoji: "👍", count: 1 }] },
+            message: {
+              id: replyTo,
+              rootId,
+              reactions: [{ emoji: "👍", count: 1, authors: [ALICE] }],
+            },
           });
           yield* chat.act({ _tag: "delete", groupId, eventId: mine.eventId! });
           expect(yield* Queue.take(live)).toMatchObject({
             _tag: "message",
-            message: { id: rootId, reactions: [{ emoji: "🚀", count: 1 }] },
+            message: { id: rootId, reactions: [{ emoji: "🚀", count: 1, authors: [BOB] }] },
           });
           yield* chat.act({ _tag: "delete", groupId, eventId: posted.eventId! });
           const after = yield* chat.history({ conversation });
-          expect(after.messages[0]?.reactions).toEqual([{ emoji: "🚀", count: 1 }]);
+          expect(after.messages[0]?.reactions).toEqual([{ emoji: "🚀", count: 1, authors: [BOB] }]);
           expect(after.messages[0]?.replyCount).toBe(1);
         }),
       ),

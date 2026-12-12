@@ -7,6 +7,8 @@ import type {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
+  LinkIcon,
+  CheckIcon,
   EllipsisIcon,
   EyeOffIcon,
   MessageSquareReplyIcon,
@@ -17,16 +19,23 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import ChatMarkdown from "../ChatMarkdown";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { PersonDmAvatar } from "./TeamRelayConversationList";
+import { TeamRelayReactionPicker } from "./TeamRelayReactionPicker";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Menu, MenuGroup, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import {
   displayName,
   QUICK_REACTIONS,
   splitMentions,
   type TeamRelayMessageItem,
 } from "./teamRelayChat.logic";
+
+const RELAY_MARKDOWN = { userMessage: true, githubEmoji: true };
 
 export interface TeamRelayMessageCapabilities {
   readonly reply: boolean;
@@ -38,6 +47,7 @@ export interface TeamRelayMessageCapabilities {
 }
 
 export interface TeamRelayMessageHandlers {
+  readonly messageLink: (message: TeamRelayChatMessage) => string;
   readonly onReply: (messageId: string, invoker: HTMLElement | null) => void;
   readonly onEdit: (message: TeamRelayChatMessage) => void;
   readonly onRemove: (message: TeamRelayChatMessage) => void;
@@ -60,6 +70,8 @@ export function TeamRelayMessageRow({
   item,
   overview,
   replyCount,
+  compact = false,
+  recentReplies,
   can,
   handlers,
   highlighted,
@@ -68,6 +80,8 @@ export function TeamRelayMessageRow({
   readonly item: TeamRelayMessageItem;
   readonly overview: TeamRelayChatOverview;
   /** Shown under a thread's first message in the channel; null inside the thread itself. */
+  readonly compact?: boolean;
+  readonly recentReplies?: readonly TeamRelayChatMessage[] | undefined;
   readonly replyCount: number | null;
   readonly can: TeamRelayMessageCapabilities;
   readonly handlers: TeamRelayMessageHandlers;
@@ -76,6 +90,13 @@ export function TeamRelayMessageRow({
 }) {
   const gt = useGT();
   const message = item.message;
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const react = (emoji: string) =>
+    handlers.onReact(
+      message,
+      emoji,
+      message.reactions?.find((r) => r.emoji === emoji && r.myEventId),
+    );
   const own = message.author === overview.me;
   const author = overview.people.find((person) => person.pubkey === message.author);
   const botThread = message.botThread;
@@ -84,6 +105,8 @@ export function TeamRelayMessageRow({
   // The bot's host accepts only the asker's answer; everyone else sees the buttons disabled.
   const asker = message.approval?.askers.includes(overview.me) === true;
   const time = new Date(message.createdAt * 1000);
+  const lastReply = recentReplies?.at(-1);
+  const mentioned = message.mentions?.includes(overview.me) && !item.removed;
   const hasMenu =
     !item.removed && (can.reply || can.react || can.pin || can.markUnread || (own && can.edit));
 
@@ -91,18 +114,39 @@ export function TeamRelayMessageRow({
     <div
       data-message-id={message.id}
       className={cn(
-        "group flex flex-col gap-0.5 px-4 py-1.5",
+        "group/message relative flex flex-col gap-0.5 py-1.5 pe-4 ps-16 hover:bg-muted/40",
+        compact && "py-0.5",
+        mentioned && "bg-warning-surface",
         highlighted && "bg-warning-surface ring-1 ring-warning/40 ring-inset",
       )}
     >
+      {!compact && (
+        <div className="absolute start-7 top-2">
+          <PersonDmAvatar
+            seed={message.author}
+            name={displayName(message.author, overview.people)}
+          />
+        </div>
+      )}
       <div className="flex items-baseline gap-2 text-xs">
-        <span className="truncate font-medium">{displayName(message.author, overview.people)}</span>
-        {author?.bot ? (
-          <Badge variant="outline" size="sm">
-            <T context="noun, an AI bot">Bot</T>
-          </Badge>
-        ) : null}
-        <time className="shrink-0 text-muted-foreground" dateTime={time.toISOString()}>
+        <div className={cn("flex min-w-0 items-baseline gap-2", compact && "sr-only")}>
+          <span className="truncate font-medium">
+            {displayName(message.author, overview.people)}
+          </span>
+          {author?.bot ? (
+            <Badge variant="outline" size="sm">
+              <T context="noun, an AI bot">Bot</T>
+            </Badge>
+          ) : null}
+        </div>
+        <time
+          className={cn(
+            "shrink-0 text-muted-foreground",
+            compact &&
+              "absolute start-0 top-1 w-16 text-center text-3xs opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100",
+          )}
+          dateTime={time.toISOString()}
+        >
           {time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
         </time>
         {message.edited && !item.removed ? (
@@ -112,84 +156,96 @@ export function TeamRelayMessageRow({
           <PinIcon aria-label={gt`Pinned`} className="size-3 shrink-0 text-muted-foreground" />
         ) : null}
         {hasMenu ? (
-          <Menu>
-            <MenuTrigger
+          <div className="pointer-events-none absolute end-2 -top-3 z-10 flex items-center rounded-md border bg-popover p-0.5 shadow-sm opacity-0 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:ms-auto [@media(hover:none)]:opacity-100">
+            {can.react && (
+              <>
+                {QUICK_REACTIONS.slice(0, 3).map((emoji) => (
+                  <Button
+                    key={emoji}
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={busy}
+                    aria-label={gt`React with ${{ emoji }}`}
+                    onClick={() => react(emoji)}
+                  >
+                    {emoji}
+                  </Button>
+                ))}
+                <TeamRelayReactionPicker onPick={react} />
+              </>
+            )}
+            {can.reply && (
+              <SharedTooltipTrigger
+                label={gt`Reply in thread`}
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Reply in thread`}
+                    onClick={(event) =>
+                      handlers.onReply(message.rootId ?? message.id, event.currentTarget)
+                    }
+                  >
+                    <MessageSquareReplyIcon />
+                  </Button>
+                }
+              />
+            )}
+            <SharedTooltipTrigger
+              label={gt`Copy link`}
               render={
                 <Button
-                  type="button"
                   size="icon-xs"
                   variant="ghost-muted"
-                  className="ml-auto self-center"
-                  aria-label={gt`Message actions`}
-                />
-              }
-            >
-              <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {can.react ? (
-                <MenuGroup aria-label={gt`Reactions`}>
-                  <div className="grid grid-cols-6">
-                    {QUICK_REACTIONS.map((emoji) => (
-                      <MenuItem
-                        key={emoji}
-                        aria-label={gt`React with ${{ emoji }}`}
-                        onClick={() =>
-                          handlers.onReact(
-                            message,
-                            emoji,
-                            message.reactions?.find((r) => r.emoji === emoji && r.myEventId),
-                          )
-                        }
-                      >
-                        {emoji}
-                      </MenuItem>
-                    ))}
-                  </div>
-                </MenuGroup>
-              ) : null}
-              {can.react ? <MenuSeparator /> : null}
-              {can.reply ? (
-                <MenuItem
-                  onClick={(event) =>
-                    handlers.onReply(
-                      message.rootId ?? message.id,
-                      event.currentTarget.closest("[data-message-id]")?.querySelector("button") ??
-                        null,
-                    )
-                  }
+                  aria-label={gt`Copy link`}
+                  onClick={() => copyToClipboard(handlers.messageLink(message), undefined)}
                 >
-                  <MessageSquareReplyIcon />
-                  <T>Reply in thread</T>
-                </MenuItem>
-              ) : null}
-              {can.pin ? (
-                <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
-                  {message.pinned ? <PinOffIcon /> : <PinIcon />}
-                  {message.pinned ? gt`Unpin` : gt`Pin to channel`}
-                </MenuItem>
-              ) : null}
-              {can.markUnread ? (
-                <MenuItem onClick={() => handlers.onMarkUnread(message.id)}>
-                  <EyeOffIcon />
-                  <T>Mark unread from here</T>
-                </MenuItem>
-              ) : null}
-              {own && can.edit ? (
-                <>
-                  <MenuSeparator />
-                  <MenuItem onClick={() => handlers.onEdit(message)}>
-                    <PencilIcon />
-                    <T context="verb, edit a message">Edit</T>
+                  {isCopied ? <CheckIcon /> : <LinkIcon />}
+                </Button>
+              }
+            />
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Message actions`}
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {can.pin ? (
+                  <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
+                    {message.pinned ? <PinOffIcon /> : <PinIcon />}
+                    {message.pinned ? gt`Unpin` : gt`Pin to channel`}
                   </MenuItem>
-                  <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
-                    <Trash2Icon />
-                    <T context="verb, remove a message from view">Remove</T>
+                ) : null}
+                {can.markUnread ? (
+                  <MenuItem onClick={() => handlers.onMarkUnread(message.id)}>
+                    <EyeOffIcon />
+                    <T>Mark unread from here</T>
                   </MenuItem>
-                </>
-              ) : null}
-            </MenuPopup>
-          </Menu>
+                ) : null}
+                {own && can.edit ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem onClick={() => handlers.onEdit(message)}>
+                      <PencilIcon />
+                      <T context="verb, edit a message">Edit</T>
+                    </MenuItem>
+                    <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
+                      <Trash2Icon />
+                      <T context="verb, remove a message from view">Remove</T>
+                    </MenuItem>
+                  </>
+                ) : null}
+              </MenuPopup>
+            </Menu>
+          </div>
         ) : null}
       </div>
       {item.removed ? (
@@ -197,20 +253,23 @@ export function TeamRelayMessageRow({
           {own ? gt`You removed this message. Others can't see it.` : gt`This message was removed.`}
         </p>
       ) : (
-        <p className="whitespace-pre-wrap break-words text-sm">
-          {splitMentions(message.content, message.mentions, overview.people).map((part) =>
-            part.mention ? (
-              <span
-                key={part.start}
-                className="rounded-sm bg-primary/10 px-0.5 font-medium text-primary"
-              >
-                {part.text}
-              </span>
-            ) : (
-              <span key={part.start}>{part.text}</span>
-            ),
-          )}
-        </p>
+        <ChatMarkdown
+          text={message.content}
+          cwd={undefined}
+          lineBreaks
+          parseRawHtml={false}
+          renderInsights={false}
+          extensions={
+            message.mentions?.length
+              ? {
+                  userMessage: true,
+                  githubEmoji: true,
+                  splitMentions: (text) => splitMentions(text, message.mentions, overview.people),
+                }
+              : RELAY_MARKDOWN
+          }
+          className="min-w-0 break-words text-sm [&_mark]:rounded-sm [&_mark]:bg-primary/10 [&_mark]:px-0.5 [&_mark]:font-medium [&_mark]:text-primary"
+        />
       )}
       {!item.removed && message.approval !== undefined ? (
         <div className="flex gap-1">
@@ -252,20 +311,32 @@ export function TeamRelayMessageRow({
       {!item.removed && (message.reactions?.length ?? 0) > 0 ? (
         <div className="flex flex-wrap gap-1">
           {message.reactions!.map((reaction) => (
-            <Button
+            <SharedTooltipTrigger
               key={reaction.emoji}
-              size="xs"
-              variant={reaction.myEventId ? "secondary" : "outline"}
-              aria-pressed={reaction.myEventId !== undefined}
-              disabled={!can.react || busy}
-              aria-label={gt`${{ emoji: reaction.emoji }} ${{ count: reaction.count }}`}
-              onClick={() =>
-                handlers.onReact(message, reaction.emoji, reaction.myEventId ? reaction : undefined)
+              label={
+                reaction.authors?.map((key) => displayName(key, overview.people)).join(", ") ??
+                reaction.emoji
               }
-            >
-              <span aria-hidden>{reaction.emoji}</span>
-              <span aria-hidden>{reaction.count}</span>
-            </Button>
+              render={
+                <Button
+                  size="xs"
+                  variant={reaction.myEventId ? "secondary" : "outline"}
+                  aria-pressed={reaction.myEventId !== undefined}
+                  disabled={!can.react || busy}
+                  aria-label={gt`${{ emoji: reaction.emoji }} ${{ count: reaction.count }}`}
+                  onClick={() =>
+                    handlers.onReact(
+                      message,
+                      reaction.emoji,
+                      reaction.myEventId ? reaction : undefined,
+                    )
+                  }
+                >
+                  <span aria-hidden>{reaction.emoji}</span>
+                  <span aria-hidden>{reaction.count}</span>
+                </Button>
+              }
+            />
           ))}
         </div>
       ) : null}
@@ -276,9 +347,28 @@ export function TeamRelayMessageRow({
             variant="link"
             onClick={(event) => handlers.onReply(message.id, event.currentTarget)}
           >
-            <MessageSquareReplyIcon />
+            {lastReply ? (
+              <span className="flex -space-x-1">
+                {[...new Set(recentReplies?.map((reply) => reply.author))].map((key) => (
+                  <PersonDmAvatar key={key} seed={key} name={displayName(key, overview.people)} />
+                ))}
+              </span>
+            ) : (
+              <MessageSquareReplyIcon />
+            )}
             {replyCount === 1 ? gt`1 reply` : gt`${{ count: replyCount }} replies`}
           </Button>
+          {lastReply && (
+            <time
+              className="ms-1 text-muted-foreground text-xs"
+              dateTime={new Date(lastReply.createdAt * 1000).toISOString()}
+            >
+              {new Date(lastReply.createdAt * 1000).toLocaleTimeString([], {
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+            </time>
+          )}
         </div>
       ) : null}
     </div>

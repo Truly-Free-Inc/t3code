@@ -16,7 +16,7 @@ export function MessagingHeader({
 }) {
   const gt = useGT();
   return (
-    <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+    <WorkspacePageHeader data-chat-header electron={isElectron} className="relative bg-background">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         {icon}
         <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`}>

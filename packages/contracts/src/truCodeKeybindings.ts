@@ -7,5 +7,7 @@ export const TRUCODE_KEYBINDING_COMMANDS = [
   "bots.open",
   "bots.new",
   "messaging.search",
+  "messaging.previous",
+  "messaging.next",
 ] as const;
 export type TruCodeKeybindingCommand = (typeof TRUCODE_KEYBINDING_COMMANDS)[number];

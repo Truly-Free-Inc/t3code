@@ -6,7 +6,7 @@ import {
   type TeamRelayChatOverview,
   type TeamRelayConversation,
 } from "@t3tools/contracts";
-import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CompassIcon, MessagesSquareIcon, SearchIcon, UsersIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -33,10 +33,11 @@ import {
   TeamRelayCreateChannelDialog,
   TeamRelayNewDmDialog,
 } from "./TeamRelayChannelDialogs";
+import type { RelayDrafts } from "./TeamRelayComposer";
 import { TeamRelayConversationPane, type TeamRelayJump } from "./TeamRelayConversationPane";
 import { TeamRelaySearchDialog } from "./TeamRelaySearchDialog";
 import { parseConversationKey } from "./teamRelayChat.logic";
-import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
+import { useAtomCommand } from "~/state/use-atom-command";
 import {
   openMessagingDialog,
   useMessagingDialog,
@@ -44,7 +45,12 @@ import {
   type MessagingDialog,
 } from "./messagingDialog";
 
-const SEARCH_COMMANDS = new Set(["chat.find", "messaging.search"]);
+const MESSAGING_COMMANDS = new Set([
+  "chat.find",
+  "messaging.search",
+  "messaging.previous",
+  "messaging.next",
+]);
 
 /**
  * Messaging: channels, DMs, confidential DMs and threads shared with this person. Messages
@@ -54,8 +60,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const router = useRouter();
-  const search = useSearch({ strict: false }) as { readonly c?: string };
+  const search = useSearch({ strict: false }) as { readonly c?: string; readonly m?: string };
   const conversation = parseConversationKey(search.c);
   const overview = useEnvironmentQuery(
     teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
@@ -63,12 +68,16 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   );
   const status = useEnvironmentQuery(teamRelayEnvironment.status({ environmentId, input: {} }));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { act } = useTeamRelayChatAction(environmentId);
+  const fetchAround = useAtomCommand(teamRelayEnvironment.chatAction, {
+    label: "Messaging",
+    reportFailure: false,
+  });
   const dialog = useMessagingDialog();
   const initialSearchQuery = useMessagingDialogInitialQuery();
   const setDialog = openMessagingDialog;
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const [jump, setJump] = useState<(TeamRelayJump & { groupId: string }) | null>(null);
+  const [drafts] = useState<RelayDrafts>(() => new Map());
+  const [jump, setJump] = useState<(TeamRelayJump & { conversationKey: string }) | null>(null);
   const [notice, setNotice] = useState<{ groupId: string; text: string } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const isOrgAdmin = isRelayAdminRole(status.data?.identity?.orgRole ?? null);
@@ -80,34 +89,68 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
       search: next ? { c: teamRelayConversationKey(next) } : {},
     });
   };
-  const jumpTo = async (groupId: string, messageId: string) => {
-    const target: TeamRelayConversation = { _tag: "group", groupId };
-    const location = router.state.location;
-    const around = await act({
-      _tag: "fetchAround",
-      around: { conversation: target, eventId: messageId, before: 25, after: 25 },
-    });
-    if (router.state.location !== location) return;
-    void navigate({ to: "/messaging/chat", search: { c: teamRelayConversationKey(target) } });
-    setJump({ key: Date.now(), groupId, messageId, page: around?.around ?? null });
-  };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the dialog store outlives this page; leaving Messaging closes whatever was open
   useEffect(() => () => openMessagingDialog(null), []);
 
+  const lookup = useEffectEvent(
+    (target: TeamRelayConversation, eventId: string, signal: AbortSignal) =>
+      fetchAround(
+        {
+          environmentId,
+          input: {
+            _tag: "fetchAround",
+            around: { conversation: target, eventId, before: 25, after: 25 },
+          },
+        },
+        { signal },
+      ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Search results and permalinks request a relay page centered on the URL's message.
+  useEffect(() => {
+    const target = parseConversationKey(search.c);
+    const messageId = search.m;
+    if (!target || !messageId) return;
+    const controller = new AbortController();
+    void lookup(target, messageId, controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      setJump({
+        key: Date.now(),
+        conversationKey: teamRelayConversationKey(target),
+        messageId,
+        page: result._tag === "Success" ? (result.value.around ?? null) : null,
+      });
+    });
+    return () => controller.abort();
+  }, [search.c, search.m]);
+  const switchConversation = useEffectEvent((step: number) => {
+    const data = overview.data;
+    if (!data || dialog) return;
+    const choices: TeamRelayConversation[] = [["public", "private"], ["dm"], ["t3_thread"]].flatMap(
+      (kinds) =>
+        data.channels
+          .filter((channel) => channel.member && !channel.archived && kinds.includes(channel.kind))
+          .map((channel) => ({ _tag: "group" as const, groupId: channel.groupId })),
+    );
+    for (const { peer } of data.confidentialPeers) choices.push({ _tag: "confidential", peer });
+    const current = choices.findIndex((choice) => teamRelayConversationKey(choice) === search.c);
+    const next = choices[current < 0 ? (step > 0 ? 0 : choices.length - 1) : current + step];
+    if (next) select(next);
+  });
   const openSearch = useEffectEvent(() => setDialog("search"));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A window keydown listener: Mod+F opens Messaging search while this page is mounted.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
       const command = resolveShortcutCommand(event, keybindings, {
-        matchCommand: (candidate) => SEARCH_COMMANDS.has(candidate),
+        matchCommand: (candidate) => MESSAGING_COMMANDS.has(candidate),
         readContext: () => ({ terminalFocus: false, previewFocus: false }),
       });
-      if (command === null || !SEARCH_COMMANDS.has(command)) return;
+      if (command === null || !MESSAGING_COMMANDS.has(command)) return;
       event.preventDefault();
       event.stopPropagation();
-      openSearch();
+      if (command === "messaging.previous" || command === "messaging.next")
+        switchConversation(command === "messaging.previous" ? -1 : 1);
+      else openSearch();
     };
     const view = root.current?.ownerDocument.defaultView ?? window;
     view.addEventListener("keydown", onKeyDown, true);
@@ -142,7 +185,8 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   const data = overview.data;
   const groupId = conversation?._tag === "group" ? conversation.groupId : null;
 
-  const activeJump = jump?.groupId === groupId ? jump : null;
+  const activeJump =
+    jump?.conversationKey === search.c && jump?.messageId === search.m ? jump : null;
 
   return (
     <div ref={root} className="@container/messaging flex min-h-0 flex-1 flex-col">
@@ -153,7 +197,8 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
         </>
       ) : (
         <TeamRelayConversationPane
-          key={`${teamRelayConversationKey(conversation)}:${activeJump?.key ?? 0}`}
+          drafts={drafts}
+          key={`${environmentId}:${data.me}:${teamRelayConversationKey(conversation)}:${activeJump?.key ?? 0}`}
           environmentId={environmentId}
           overview={data}
           conversation={conversation}
@@ -184,7 +229,15 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
           currentGroupId={groupId}
           initialQuery={initialSearchQuery}
           onClose={() => setDialog(null)}
-          onJump={(hitGroupId, messageId) => void jumpTo(hitGroupId, messageId)}
+          onJump={(hitGroupId, messageId) =>
+            void navigate({
+              to: "/messaging/chat",
+              search: {
+                c: teamRelayConversationKey({ _tag: "group", groupId: hitGroupId }),
+                m: messageId,
+              },
+            })
+          }
         />
       ) : null}
       {dialog === "create" ? (

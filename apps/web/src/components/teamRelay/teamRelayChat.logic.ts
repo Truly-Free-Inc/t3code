@@ -69,7 +69,7 @@ export function mergeConversation(
   return items.toSorted((a, b) => createdAt(a) - createdAt(b) || a.id.localeCompare(b.id));
 }
 
-const createdAt = (item: TeamRelayTimelineItem) =>
+export const createdAt = (item: TeamRelayTimelineItem) =>
   item.kind === "message" ? item.message.createdAt : item.entry.createdAt;
 
 /** The channel stream: thread replies stay in their thread unless sent to the channel too. */

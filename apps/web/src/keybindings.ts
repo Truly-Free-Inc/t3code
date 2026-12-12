@@ -563,12 +563,12 @@ export function isRichTextBoldShortcut(
   event: ShortcutEventLike,
   selection: Pick<Selection, "isCollapsed"> | null,
 ): boolean {
-  if (event.type !== undefined && event.type !== "keydown") {
-    return false;
-  }
+  return selection !== null && !selection.isCollapsed && isBoldShortcut(event);
+}
+
+export function isBoldShortcut(event: ShortcutEventLike): boolean {
   return (
-    selection !== null &&
-    !selection.isCollapsed &&
+    (event.type === undefined || event.type === "keydown") &&
     resolveEventKeys(event).has("b") &&
     (event.metaKey || event.ctrlKey) &&
     !event.altKey &&

@@ -51,7 +51,16 @@ export function TeamRelaySearchDialog({
   const [active, setActive] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the pending relay search when the dialog closes.
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+
   const search = async (text: string, scoped: boolean) => {
+    if (timer.current !== null) clearTimeout(timer.current);
     const trimmed = text.trim();
     if (trimmed === "") {
       setHits(null);
