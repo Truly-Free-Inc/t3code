@@ -77,7 +77,7 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
       }
       assert.strictEqual(
         yield* fileSystem.readFileString(path.join(brain.brainPath, "MEMORY.md")),
-        "# Memory\n\n## Owner & preferences\n\n## Key facts & context\n\n## Standing learnings\n",
+        "# Memory\n\n## Who I am\n\n## What matters now\n",
       );
       const agents = yield* fileSystem.readFileString(path.join(brain.brainPath, "AGENTS.md"));
       assert.isTrue(agents.startsWith("# Café Helper!\n"));

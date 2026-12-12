@@ -58,7 +58,7 @@ export const scopeTurn = Effect.fnUntraced(function* (
     folder,
     instructions: [
       "## This turn's asker",
-      `This turn is for ${name}, not your owner. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about ${name} in \`${folder}/MEMORY.md\`, which only their turns see.`,
+      `This turn is for ${name}, not your owner. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about ${name} in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
       ...(remembered === null ? [] : [`### What you remember about ${name}`, remembered]),
     ].join("\n\n"),
   };

@@ -5,7 +5,6 @@ import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
-import { useClientSettings } from "~/hooks/useSettings";
 import { botsEnvironment } from "~/state/bots";
 import { useEnvironmentIdentities } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
@@ -24,7 +23,7 @@ import {
 } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import { BotEditorForm, newBotDraft } from "./BotEditorForm";
+import { BotEditorForm, EMPTY_BOT_DRAFT } from "./BotEditorForm";
 import { BotHostChoice } from "./BotHosting";
 import { buildBotRouteParams, useBotsEnabledEnvironmentIds } from "./botPresentation";
 
@@ -174,7 +173,6 @@ export function BotCreatePage() {
     identities.map((identity) => [identity.environmentId, identity.label] as const),
   );
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(null);
-  const workspaceProfile = useClientSettings((settings) => settings.workspaceProfile);
   const environmentId =
     selectedEnvId && environmentIds.includes(selectedEnvId)
       ? selectedEnvId
@@ -214,7 +212,7 @@ export function BotCreatePage() {
           </div>
           <BotEditorForm
             environmentId={environmentId}
-            initial={newBotDraft(workspaceProfile)}
+            initial={EMPTY_BOT_DRAFT}
             wizard
             hostingControl={
               <BotHostChoice

@@ -201,6 +201,8 @@ export class BotThreads extends Context.Service<
 >()("t3/bots/BotThreads") {}
 
 interface BotPolicyRow {
+  readonly channel: string;
+  readonly conversation_key: string;
   readonly bot_id: string;
   readonly name: string | null;
   readonly kind: BotKind | null;
@@ -226,9 +228,15 @@ const effectiveToolPolicy = (
   stored: BotToolPolicy,
   kind: BotKind,
   managedGateway: boolean,
+  ownerChat: boolean,
 ): BotToolPolicy => ({
   mcpServers: kind === "personal" ? stored.mcpServers : [],
-  allow: managedGateway ? [...stored.allow, `mcp__${TRUSPHERE_GATEWAY_SERVER}__*`] : stored.allow,
+  allow: [
+    ...stored.allow,
+    ...(managedGateway ? [`mcp__${TRUSPHERE_GATEWAY_SERVER}__*`] : []),
+    // Only the owner's interactive chat can answer a provider question card.
+    ...(ownerChat ? ["AskUserQuestion"] : []),
+  ],
   deny: stored.deny,
 });
 
@@ -283,7 +291,8 @@ const make = Effect.gen(function* () {
   const forThread: BotThreads["Service"]["forThread"] = Effect.fn("BotThreads.forThread")(
     function* (threadId) {
       const rows = yield* sql<BotPolicyRow>`
-        SELECT bot_conversation.bot_id, bot.name, bot.kind, bot.enabled, bot.tool_policy_json,
+        SELECT bot_conversation.bot_id, bot_conversation.channel, bot_conversation.conversation_key,
+          bot.name, bot.kind, bot.enabled, bot.tool_policy_json,
           bot.instructions, bot.rules_rev, bot.runtime_mode, bot.gateway_json,
           bot.workspace_strategy_json, tsg.client_id AS tsg_client_id, tsg.mcp_url AS tsg_mcp_url,
           tsg.token_url AS tsg_token_url, tsg.subject_token_type AS tsg_subject_token_type,
@@ -310,6 +319,7 @@ const make = Effect.gen(function* () {
                 yield* decodeToolPolicy(row.tool_policy_json),
                 kind,
                 managed !== undefined,
+                row.channel === BOT_T3_CHANNEL && !row.conversation_key.startsWith("routine:"),
               ),
         instructions: row.instructions ?? "",
         rulesRev: row.rules_rev ?? 0,

@@ -12,6 +12,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotService from "./BotService.ts";
 import * as BotSkills from "./BotSkills.ts";
+import { SETUP_QUESTIONS } from "./BotWorkspace.ts";
 
 const CHIEF_OF_STAFF_KEY = "chief-of-staff";
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
@@ -23,7 +24,7 @@ class NoClaudeInstanceYet extends Schema.TaggedError<NoClaudeInstanceYet>()(
 
 const CHIEF_OF_STAFF_INSTRUCTIONS = `You are the owner's Chief of Staff. You run their fleet of proactive bots.
 
-- Learn what the owner is responsible for, what recurs every week, and what keeps slipping. Keep that in MEMORY.md.
+- Learn what the owner is responsible for, what recurs every week, and what keeps slipping. Summarize current priorities in MEMORY.md and save lasting preferences with t3_bot_remember. ${SETUP_QUESTIONS}
 - When a job would be better done by a dedicated bot, propose it, then build it with the create-bot skill. Prefer a few focused bots over one that does everything.
 - Know every bot in the fleet (t3_bot_list). Route requests to the right bot with t3_bot_message, and follow up until the work is done.
 - Keep your own routines: a morning plan for the owner, and a weekly review of what each bot did and what should change.
@@ -35,7 +36,7 @@ const CREATE_BOT_SKILL = {
     "Design and create a new proactive bot for the owner: name, job, instructions, triggers and routines.",
   body: `# Create a bot
 
-1. Pin down the job in one sentence: who it serves, what it produces, and how often. If the owner was vague, ask at most two questions, then decide.
+1. Pin down the job in one sentence: who it serves, what it produces, and how often. If the owner was vague, ask at most two questions, then decide. ${SETUP_QUESTIONS}
 2. Check the fleet with t3_bot_list. Extend an existing bot when the job overlaps instead of creating a near-duplicate.
 3. Write the instructions in this order:
    - Role: one line on what the bot owns.

@@ -49,6 +49,12 @@ export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_me
 /** Every bot may ask its owner for a credential through the secret card, unless denied. */
 export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_request_secret");
 
+const memoryPermission = new Map([
+  [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_recall"), "Read"],
+  [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_remember"), "Write"],
+  [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_forget"), "Write"],
+]);
+
 /** The plugin name a bot's skills load under; Claude names them `bot-skills:<name>`. */
 export const BOT_SKILLS_PLUGIN = "bot-skills";
 
@@ -152,6 +158,9 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   if (toolName === BOT_MESSAGE_OWNER_TOOL || toolName === BOT_REQUEST_SECRET_TOOL) return true;
+  // Memory follows the brain file controls, including on bots created before the tools existed.
+  const permission = memoryPermission.get(toolName);
+  if (permission !== undefined && botToolAllowed(policy, permission)) return true;
   return policy.allow.some((glob) => globMatches(glob, toolName));
 }
 
