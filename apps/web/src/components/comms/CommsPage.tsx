@@ -1,10 +1,9 @@
 import type { EnvironmentId, TeamRelayStatus } from "@t3tools/contracts";
 import { Link, Navigate, Outlet } from "@tanstack/react-router";
-import { T, useGT, useMessages, msg } from "gt-react";
+import { T, useGT } from "gt-react";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
-import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
 import { SidebarInset } from "../ui/sidebar";
@@ -14,16 +13,8 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
-import { COMMS_TAB_PATHS, type CommsTab } from "./comms.logic";
+import type { CommsTab } from "./comms.logic";
 import { useCommsTabs } from "./useCommsTabs";
-
-const TAB_LABELS = {
-  chat: msg({ context: "Messaging tab: Team Relay chat" })`Chat`,
-  bots: msg({ context: "Messaging tab" })`Bots`,
-  people: msg({ context: "Messaging tab" })`People`,
-  org: msg({ context: "Messaging tab" })`Org admin`,
-  compliance: msg({ context: "Messaging tab" })`Compliance`,
-} as const satisfies Record<CommsTab, unknown>;
 
 interface CommsContextValue {
   readonly environmentId: EnvironmentId;
@@ -55,7 +46,7 @@ export function CommsLayout() {
       <div className="flex min-h-0 flex-1 flex-col bg-background">
         {environmentId === null ? (
           <>
-            <CommsHeader tabs={[]} />
+            <CommsHeader />
             <SignInEmptyState />
           </>
         ) : (
@@ -81,7 +72,7 @@ function CommsBody({
   const signedOut = status?.state === "unbound" || status?.state === "not-configured";
   return (
     <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
-      {header === "messaging" ? <CommsHeader tabs={tabs} /> : <OrgBotsHeader />}
+      {header === "messaging" ? <CommsHeader /> : <OrgBotsHeader />}
       {signedOut ? (
         <SignInEmptyState />
       ) : (
@@ -146,9 +137,9 @@ function SignInEmptyState() {
   );
 }
 
-function CommsHeader({ tabs }: { readonly tabs: ReadonlyArray<CommsTab> }) {
+/** Just the title: Messaging's sections and conversations are in the main sidebar. */
+function CommsHeader() {
   const gt = useGT();
-  const messages = useMessages();
   return (
     <WorkspacePageHeader electron={isElectron} className="relative bg-background">
       <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`}>
@@ -158,22 +149,6 @@ function CommsHeader({ tabs }: { readonly tabs: ReadonlyArray<CommsTab> }) {
           </h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {tabs.length > 0 ? (
-        <nav aria-label={gt`Messaging sections`} className="flex min-w-0 items-center gap-1">
-          {tabs.map((tab) => (
-            <Link
-              key={tab}
-              to={COMMS_TAB_PATHS[tab]}
-              className={cn(
-                "rounded-md px-2 py-1 text-muted-foreground text-sm hover:bg-accent hover:text-foreground",
-                "aria-[current=page]:bg-accent aria-[current=page]:text-foreground",
-              )}
-            >
-              {messages(TAB_LABELS[tab])}
-            </Link>
-          ))}
-        </nav>
-      ) : null}
     </WorkspacePageHeader>
   );
 }

@@ -13,6 +13,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { SidebarMessagingNav } from "../sidebar/SidebarMessagingNav";
 import { SidebarProvider } from "../ui/sidebar";
 import { TeamRelayChatPage } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
@@ -96,8 +97,15 @@ const overview = (patch: Partial<TeamRelayChatOverview> = {}): TeamRelayChatOver
   ...patch,
 });
 
+const connected = (orgRole: "member" | "admin" = "member") => ({
+  state: "connected",
+  identity: { orgRole },
+  permissions: null,
+});
+
 const setup = (extra: Partial<typeof state> = {}) => {
   Object.assign(state, {
+    status: connected(),
     overview: overview(),
     history: {
       messages: [
@@ -124,8 +132,12 @@ const setup = (extra: Partial<typeof state> = {}) => {
 const renderAt = async (conversation: string, width = 1280) => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
+  // As the app lays it out: the main sidebar in Messaging mode, then the page.
   const screen = await render(
     <SidebarProvider>
+      <aside aria-label="Main sidebar" className="w-64 shrink-0">
+        <SidebarMessagingNav onNavigate={() => {}} />
+      </aside>
       <TeamRelayChatPage />
     </SidebarProvider>,
     { router: conversation ? `/?c=${conversation}` : "/" },
@@ -298,13 +310,34 @@ describe("Messaging collaboration", () => {
     ...extra,
   });
 
-  it("shows one pane at a time below 768px, with a way back to the list", async () => {
+  it("has one rail: channels and DMs sit in the main sidebar, with no second column", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const rail = page.getByRole("complementary", { name: "Main sidebar" });
+    const lists = page.getByRole("navigation", { name: "Conversations" });
+    expect(lists.elements()).toHaveLength(1);
+    await expect.element(rail.getByRole("navigation", { name: "Conversations" })).toBeVisible();
+    await expect.element(rail.getByText("Channels")).toBeVisible();
+    await expect.element(rail.getByRole("button", { name: "general" })).toBeVisible();
+    await expect.element(rail.getByText("Direct messages")).toBeVisible();
+    await expect.element(rail.getByRole("button", { name: "Bob" })).toBeVisible();
+    expect(page.getByRole("navigation", { name: "Messaging sections" }).elements()).toHaveLength(0);
+  });
+
+  it("goes back to the conversation list below 768px", async () => {
     setup();
     await using _ = await renderAt("g:general", 375);
     await expect.element(page.getByText("hello")).toBeVisible();
-    expect(page.getByRole("navigation", { name: "Conversations" }).elements()).toHaveLength(0);
     await userEvent.click(page.getByRole("button", { name: "Back to conversations" }));
-    await expect.element(page.getByRole("navigation", { name: "Conversations" })).toBeVisible();
+    await expect.element(page.getByText("Pick a channel or conversation")).toBeVisible();
+  });
+
+  it("lists Manage pages in the rail only for the roles the relay allows", async () => {
+    setup({ status: connected("admin") });
+    await using _ = await renderAt("");
+    const manage = page.getByRole("list", { name: "Manage Messaging" });
+    await expect.element(manage.getByText("Org & migration")).toBeVisible();
+    await expect.element(manage.getByText("People")).toBeVisible();
   });
 
   it("greets with a way to start when no conversation is open", async () => {
@@ -393,7 +426,7 @@ describe("Messaging collaboration", () => {
           },
         ],
       }),
-      status: { identity: { orgRole: "admin" } },
+      status: connected("admin"),
     });
     await using _ = await renderAt("g:general");
     await expect
