@@ -9,7 +9,7 @@ import {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CompassIcon, MessagesSquareIcon, SearchIcon, UsersIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { resolveShortcutCommand } from "~/keybindings";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -18,7 +18,9 @@ import { useEnvironmentQuery } from "~/state/query";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { isRelayAdminRole } from "../comms/comms.logic";
+import { WorkspacePaneContext } from "../split/splitViewContext";
 import { Button } from "../ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { useTeamRelayChatEnvironmentId } from "./teamRelayAvailability";
 import {
@@ -68,12 +70,23 @@ export function TeamRelayChatPage() {
  * The Messaging client. It sizes by its own width, not the window's: under 768px it shows the
  * list or one conversation, and from 1024px a thread sits beside the stream.
  */
-export function TeamRelayChat({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function TeamRelayChat({
+  environmentId,
+  conversationKeyOverride,
+  onSelectConversation,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly conversationKeyOverride?: string;
+  readonly onSelectConversation?: (conversation: TeamRelayConversation | null) => void;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const pane = useContext(WorkspacePaneContext);
   const search = useSearch({ strict: false }) as { readonly c?: string };
-  const conversation = parseConversationKey(search.c);
+  const activeConversationKey =
+    conversationKeyOverride !== undefined ? conversationKeyOverride : search.c;
+  const conversation = parseConversationKey(activeConversationKey);
   const overview = useEnvironmentQuery(
     teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
     messages,
@@ -92,6 +105,10 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
 
   const select = (next: TeamRelayConversation | null) => {
     setJump(null);
+    if (onSelectConversation) {
+      onSelectConversation(next);
+      return;
+    }
     void navigate({
       to: "/messaging/chat",
       search: next ? { c: teamRelayConversationKey(next) } : {},
@@ -103,7 +120,11 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
       _tag: "fetchAround",
       around: { conversation: target, eventId: messageId, before: 25, after: 25 },
     });
-    void navigate({ to: "/messaging/chat", search: { c: teamRelayConversationKey(target) } });
+    if (onSelectConversation) {
+      onSelectConversation(target);
+    } else {
+      void navigate({ to: "/messaging/chat", search: { c: teamRelayConversationKey(target) } });
+    }
     setJump({ key: Date.now(), messageId, page: around?.around ?? null });
   };
 
@@ -111,8 +132,10 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   useEffect(() => () => openMessagingDialog(null), []);
 
   const openSearch = useEffectEvent(() => setDialog("search"));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A window keydown listener: Mod+F opens Messaging search while this page is mounted.
+  const paneFocused = pane ? pane.isFocused : true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A window keydown listener: Mod+F opens Messaging search while this pane is focused.
   useEffect(() => {
+    if (!paneFocused) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
       const command = resolveShortcutCommand(event, keybindings, {
@@ -127,7 +150,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
     const view = root.current?.ownerDocument.defaultView ?? window;
     view.addEventListener("keydown", onKeyDown, true);
     return () => view.removeEventListener("keydown", onKeyDown, true);
-  }, [keybindings]);
+  }, [keybindings, paneFocused]);
 
   if (overview.data === null) {
     return overview.error ? (
@@ -151,6 +174,10 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   }
   const data = overview.data;
   const groupId = conversation?._tag === "group" ? conversation.groupId : null;
+  const matchedGroup =
+    groupId === null ? null : (data.channels.find((c) => c.groupId === groupId) ?? null);
+  const conversationAccessLost =
+    pane?.isSplit === true && groupId !== null && (matchedGroup === null || !matchedGroup.member);
 
   return (
     <div ref={root} className="@container/messaging flex min-h-0 flex-1">
@@ -163,7 +190,30 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
             </Button>
           </p>
         ) : null}
-        {conversation === null ? (
+        {conversationAccessLost ? (
+          <Empty className="flex-1">
+            <EmptyHeader>
+              <EmptyTitle>
+                <T>Channel unavailable</T>
+              </EmptyTitle>
+              <EmptyDescription>
+                <T>You no longer have access to this item.</T>
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <div className="flex items-center gap-2">
+                {pane.canGoBackInPane ? (
+                  <Button size="sm" variant="outline" onClick={pane.onGoBackInPane}>
+                    <T>Back</T>
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="outline" onClick={pane.onClosePane}>
+                  <T>Close pane</T>
+                </Button>
+              </div>
+            </EmptyContent>
+          </Empty>
+        ) : conversation === null ? (
           <EmptyState overview={data} onDialog={setDialog} />
         ) : (
           <TeamRelayConversationPane

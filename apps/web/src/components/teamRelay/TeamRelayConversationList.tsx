@@ -18,9 +18,16 @@ import {
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { flattenSplitPanes, paneCurrentTarget, useSplitViewStore } from "~/splitViewStore";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { BotAvatar } from "../bots/botPresentation";
+import {
+  handleSplitAltClick,
+  handleSplitAuxClick,
+  showSplitContextMenu,
+} from "../split/openInSplit";
+import { paneTargetKey, type PaneTarget } from "../split/paneTargets";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import type { MessagingDialog } from "./messagingDialog";
@@ -165,6 +172,19 @@ export function TeamRelayConversationList({
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: selected } }),
   );
   const selectedKey = selected ? teamRelayConversationKey(selected) : null;
+  const splitColumns = useSplitViewStore((state) => state.columns);
+  const focusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
+  const splitPaneIndexByConvKey = new Map<string, number>();
+  const allSplitPanes = flattenSplitPanes(splitColumns);
+  if (allSplitPanes.length > 1) {
+    allSplitPanes.forEach((pane, idx) => {
+      if (pane.id === focusedPaneId) return;
+      const target = paneCurrentTarget(pane);
+      if (target?.kind === "messaging-chat" && target.conversationKey) {
+        splitPaneIndexByConvKey.set(target.conversationKey, idx + 1);
+      }
+    });
+  }
   const pings = live.data?.pings ?? {};
   const trimmedQuery = searchQuery.trim();
   const needle = trimmedQuery.toLowerCase();
@@ -224,11 +244,18 @@ export function TeamRelayConversationList({
             {channels.map((channel) => {
               const key = `g:${channel.groupId}`;
               const label = channelTitle(channel, overview);
+              const splitTarget: PaneTarget = {
+                kind: "messaging-chat",
+                environmentId,
+                conversationKey: key,
+              };
               return (
                 <ListButton
                   key={key}
                   rowId={`conv:${key}`}
                   active={key === selectedKey}
+                  splitPaneNumber={splitPaneIndexByConvKey.get(key) ?? null}
+                  splitTarget={splitTarget}
                   unread={unreadOf(channel, pings[key], key === selectedKey)}
                   icon={
                     channel.kind === "dm" ? (
@@ -255,11 +282,18 @@ export function TeamRelayConversationList({
           </p>
           {confidentialPeers.map((peer) => {
             const key = `c:${peer.peer}`;
+            const splitTarget: PaneTarget = {
+              kind: "messaging-chat",
+              environmentId,
+              conversationKey: key,
+            };
             return (
               <ListButton
                 key={key}
                 rowId={`conv:${key}`}
                 active={key === selectedKey}
+                splitPaneNumber={splitPaneIndexByConvKey.get(key) ?? null}
+                splitTarget={splitTarget}
                 unread={unreadOf(
                   { lastActivityAt: peer.lastActivityAt },
                   pings[key],
@@ -281,6 +315,12 @@ export function TeamRelayConversationList({
           <ListButton
             rowId={`conv:g:${archivedOpen.groupId}`}
             active
+            splitPaneNumber={null}
+            splitTarget={{
+              kind: "messaging-chat",
+              environmentId,
+              conversationKey: `g:${archivedOpen.groupId}`,
+            }}
             unread={{ count: 0, mentions: 0, dot: false }}
             icon={<ArchiveIcon aria-hidden />}
             label={archivedOpen.name}
@@ -315,6 +355,8 @@ export function TeamRelayConversationList({
 function ListButton({
   rowId,
   active,
+  splitPaneNumber,
+  splitTarget,
   unread,
   icon,
   label,
@@ -322,6 +364,8 @@ function ListButton({
 }: {
   readonly rowId: string;
   readonly active: boolean;
+  readonly splitPaneNumber: number | null;
+  readonly splitTarget: PaneTarget;
   readonly unread: ReturnType<typeof unreadOf>;
   readonly icon: ReactNode;
   readonly label: string;
@@ -329,18 +373,34 @@ function ListButton({
 }) {
   const gt = useGT();
   const hasUnread = unread.count > 0 || unread.dot;
+  const inUnfocusedSplit = !active && splitPaneNumber !== null;
   return (
     <button
       type="button"
       data-conversation
       data-sidebar-row={rowId}
+      data-in-split-pane={inUnfocusedSplit ? "true" : undefined}
+      data-pane-target-key={paneTargetKey(splitTarget)}
       aria-current={active ? "page" : undefined}
+      aria-description={
+        inUnfocusedSplit ? gt`Open in split pane ${{ number: splitPaneNumber }}` : undefined
+      }
       className={cn(
         "relative flex min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sidebar-foreground text-sm outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-(--sidebar-icon-color) hover:[&>svg]:text-sidebar-foreground",
         active && "bg-sidebar-row-selected font-medium [&>svg]:text-sidebar-foreground",
+        inUnfocusedSplit && "bg-sidebar-row-selected/55",
         hasUnread && "font-semibold",
       )}
-      onClick={onClick}
+      onClick={(event) => {
+        if (handleSplitAltClick(event, splitTarget)) return;
+        onClick();
+      }}
+      onAuxClick={(event) => {
+        handleSplitAuxClick(event, splitTarget);
+      }}
+      onContextMenu={(event) => {
+        void showSplitContextMenu(event, splitTarget);
+      }}
     >
       {active ? (
         <span
@@ -350,6 +410,14 @@ function ListButton({
       ) : null}
       {icon}
       <span className="flex-1 truncate">{label}</span>
+      {inUnfocusedSplit ? (
+        <span
+          aria-hidden
+          className="rounded bg-sidebar-border/70 px-1 text-2xs tabular-nums text-sidebar-foreground"
+        >
+          {splitPaneNumber}
+        </span>
+      ) : null}
       {unread.mentions > 0 ? (
         <Badge size="sm" aria-label={gt`${{ count: unread.mentions }} mentions`}>
           @{unread.mentions}
