@@ -234,22 +234,31 @@ export function reactionToggleAction(input: {
 export function draftMentions(
   draft: string,
   overview: Pick<TeamRelayChatOverview, "me" | "people">,
+  picked: ReadonlyArray<TeamRelayChatPerson> = [],
 ): ReadonlyArray<string> {
+  if (!draft.includes("@")) return [];
   const lower = draft.toLowerCase();
   const found = new Set<string>();
-  // Each `@` names one person: the longest name that fits it.
   const claimed = new Set<number>();
-  const candidates = [...otherPeople(overview)].sort(
-    (a, b) => b.displayName.length - a.displayName.length,
-  );
-  for (const person of candidates) {
-    const needle = `@${person.displayName.toLowerCase()}`;
+  // An ambiguous name still consumes the whole mention. Only a picker choice resolves it.
+  const names = new Map<string, string | null>();
+  for (const person of otherPeople(overview)) {
+    const name = person.displayName.trim().toLowerCase();
+    if (name) names.set(name, names.has(name) ? null : person.pubkey);
+  }
+  for (const person of picked) names.set(person.displayName.toLowerCase(), person.pubkey);
+  for (const [name, pubkey] of [...names].sort(([a], [b]) => b.length - a.length)) {
+    const needle = `@${name}`;
     let at = lower.indexOf(needle);
     while (at !== -1) {
       const next = lower[at + needle.length];
-      if (!claimed.has(at) && (next === undefined || !/[\p{L}\p{N}_]/u.test(next))) {
+      if (
+        !claimed.has(at) &&
+        (at === 0 || /\s/u.test(lower[at - 1]!)) &&
+        (next === undefined || !/[\p{L}\p{N}_]/u.test(next))
+      ) {
         claimed.add(at);
-        found.add(person.pubkey);
+        if (pubkey !== null && name !== "here" && name !== "channel") found.add(pubkey);
       }
       at = lower.indexOf(needle, at + 1);
     }

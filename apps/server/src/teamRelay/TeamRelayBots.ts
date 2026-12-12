@@ -43,6 +43,7 @@ import {
   signEvent,
   tagValue,
   tagValues,
+  threadReplyTags,
   type NostrEvent,
 } from "./nostr.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
@@ -297,7 +298,7 @@ const make = Effect.gen(function* () {
   /** A message the bot can read: wakes it when it's addressed to it by someone it may serve. */
   const hear = Effect.fn("TeamRelayBots.hear")(function* (session: BotSession, event: NostrEvent) {
     if (event.kind !== KIND.chat || event.pubkey === session.pubkey) return;
-    if (!hasValidSignature(event)) return;
+    if (!hasValidSignature(event) || isBroadcast(event)) return;
     const bots_ = waker;
     const bot = bots.get(session.botId);
     if (bots_ === null || bot === undefined || !bot.enabled) return;
@@ -312,7 +313,7 @@ const make = Effect.gen(function* () {
     } else if (bot.kind === "personal") {
       return;
     } else if (tagValues(event, "p").includes(session.pubkey)) {
-      if (!bot.wake.mentions || isBroadcast(event)) return;
+      if (!bot.wake.mentions) return;
       rootId = root ?? event.id;
     } else if (root !== undefined) {
       const known = yield* sql<{ readonly thread_id: string }>`
@@ -348,10 +349,13 @@ const make = Effect.gen(function* () {
         ref: event.id,
       });
     }
-    const email =
-      bot.gateway === undefined
-        ? undefined
-        : yield* askerEmail(person).pipe(Effect.orElseSucceed(() => undefined));
+    // Managed TruSphere enrollment is stored separately from a bot's manual gateway.
+    const hasGateway =
+      bot.gateway !== undefined ||
+      (yield* sql`SELECT 1 FROM bot_trusphere_gateway WHERE bot_id = ${bot.id}`).length > 0;
+    const email = hasGateway
+      ? yield* askerEmail(person).pipe(Effect.orElseSucceed(() => undefined))
+      : undefined;
     const asker: BotAsker = {
       channel: TEAM_RELAY_BOT_CHANNEL,
       id: person.personId,
@@ -573,9 +577,11 @@ const make = Effect.gen(function* () {
     return row;
   });
 
-  const conversationTags = (row: BotThreadRow) => [
+  const conversationTags = (row: BotThreadRow, wakeId?: string) => [
     ["h", row.conversation_group_id],
-    ...(row.root_id === null ? [] : [["e", row.root_id, "", "root"]]),
+    ...(row.root_id === null
+      ? []
+      : threadReplyTags({ rootId: row.root_id, alsoToChannel: wakeId === row.root_id })),
   ];
 
   const channelError = (operation: "reply" | "askApproval") => (cause: unknown) =>
@@ -610,7 +616,7 @@ const make = Effect.gen(function* () {
       const session = yield* sessionFor(input.botId);
       yield* publishChat(session, {
         tags: [
-          ...conversationTags(row),
+          ...conversationTags(row, input.wakeId),
           ...(row.bot_thread_group_id === null ? [] : [["t3_thread", row.bot_thread_group_id]]),
         ],
         text: input.text,

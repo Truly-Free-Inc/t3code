@@ -1190,12 +1190,16 @@ const make = Effect.gen(function* () {
     const asker = yield* botThreads
       .askerForMessage(threadId, run.userMessageId)
       .pipe(Effect.orElseSucceed(() => undefined));
+    const wakePrefix = `bot-wake:${botId}:`;
     yield* channel
       .reply({
         botId,
         conversationKey: conversation.conversation_key,
         threadId,
         text: answer.text,
+        ...(run.userMessageId.startsWith(wakePrefix)
+          ? { wakeId: run.userMessageId.slice(wakePrefix.length) }
+          : {}),
         ...(asker === undefined ? {} : { asker }),
       })
       .pipe(

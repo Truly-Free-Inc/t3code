@@ -154,6 +154,16 @@ describe("mentions", () => {
     expect(draftMentions("hi @Ann Lee!", overview)).toEqual([ANN]);
     expect(draftMentions("ask @ann, please", overview)).toEqual([BOT]);
     expect(draftMentions("@Annex", overview)).toEqual([]);
+    expect(draftMentions("me@ann.example", overview)).toEqual([]);
+    expect(
+      draftMentions("@here @channel", {
+        me: ME,
+        people: [
+          { pubkey: BOT, displayName: "Here", bot: true },
+          { pubkey: ANN, displayName: "Channel" },
+        ],
+      }),
+    ).toEqual([]);
   });
 
   it("finds and completes the open @ token", () => {
