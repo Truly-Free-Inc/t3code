@@ -129,7 +129,13 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     );
     expect(labels).toHaveLength(3);
     for (const label of labels) {
-      expect(label.scrollWidth, label.textContent ?? "").toBeLessThanOrEqual(label.clientWidth);
+      // Compare with the text's own advance width: scrollWidth also counts glyph overhang, which varies by font.
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const text = range.getBoundingClientRect().width;
+      expect(label.getBoundingClientRect().width, label.textContent ?? "").toBeGreaterThanOrEqual(
+        text - 0.5,
+      );
     }
 
     // Keyboard shortcuts Mod+Alt+1 / 2 / 3 switch sidebar mode without navigating
