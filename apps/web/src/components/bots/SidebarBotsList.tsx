@@ -840,7 +840,7 @@ function OrgRelayBotsSection({
     const groupId = result.value.groupId;
     if (groupId) {
       void navigate({
-        to: "/comms/chat",
+        to: "/messaging/chat",
         search: { c: teamRelayConversationKey({ _tag: "group", groupId }) },
       });
     }
@@ -853,11 +853,11 @@ function OrgRelayBotsSection({
           <T>Org team bots</T>
         </span>
         <Link
-          to="/comms/bots"
+          to="/bots/org"
           onClick={onSelect}
           className="inline-flex items-center gap-0.5 text-2xs text-sidebar-muted-foreground hover:text-sidebar-foreground"
         >
-          <T>Comms</T>
+          <T>Manage</T>
           <ArrowUpRightIcon className="size-2.5" />
         </Link>
       </div>

@@ -1,10 +1,4 @@
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ChartNoAxesColumnIcon,
-  MessagesSquareIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -43,9 +37,6 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
-import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
-import { useEnvironmentQuery } from "../../state/query";
-import { teamRelayEnvironment } from "../../state/teamRelay";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -235,17 +226,6 @@ function SidebarUtilityItem({
   );
 }
 
-/** Shown only while Team Relay is on for a connected server and its relay accepts this key. */
-function SidebarTeamRelayItem({ onClick }: { onClick: () => void }) {
-  const gt = useGT();
-  const environmentId = useTeamRelayChatEnvironmentId();
-  const status = useEnvironmentQuery(
-    environmentId === null ? null : teamRelayEnvironment.status({ environmentId, input: {} }),
-  );
-  if (status.data?.state !== "connected") return null;
-  return <SidebarUtilityItem icon={<MessagesSquareIcon />} label={gt`Comms`} onClick={onClick} />;
-}
-
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -276,11 +256,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
-  };
-
-  const handleTeamRelayClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/comms/chat" });
   };
 
   const handleUsageClick = () => {
@@ -327,7 +302,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          <SidebarTeamRelayItem onClick={handleTeamRelayClick} />
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}

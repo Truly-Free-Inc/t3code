@@ -82,7 +82,7 @@ import {
 import { isBotsProject, isBotThreadId } from "@t3tools/client-runtime/state/projects";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { BotIcon, ChevronDownIcon, Code2Icon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -281,13 +281,16 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import {
-  isAppModalOverBots,
+  APP_SECTIONS,
+  appModalReturnSection,
+  appSectionForPath,
   isAppModalPage,
-  isBotsPage,
   isSidebarUtilityPage,
-  useNavigateToBotsMode,
-  useNavigateToCodeMode,
+  useNavigateToSection,
+  type AppSection,
 } from "./sidebar/mainAppLocation";
+import { SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
+import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1146,15 +1149,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     select: (matches) =>
       matches.find((match) => isSidebarUtilityPage(match.pathname))?.pathname ?? null,
   });
-  const isBotsRoute = useMatches({
-    select: (matches) =>
-      matches.some(
-        (match) =>
-          isBotsPage(match.pathname) || (isAppModalPage(match.pathname) && isAppModalOverBots()),
-      ),
+  // Settings and Usage keep the section they opened over.
+  const sidebarMode: AppSection = useMatches({
+    select: (matches) => {
+      for (const match of matches) {
+        if (isAppModalPage(match.pathname)) return appModalReturnSection();
+        const section = appSectionForPath(match.pathname);
+        if (section !== "code") return section;
+      }
+      return "code";
+    },
   });
-  const navigateToCodeMode = useNavigateToCodeMode();
-  const navigateToBotsMode = useNavigateToBotsMode();
+  const navigateToSection = useNavigateToSection();
   const [botSearchQuery, setBotSearchQuery] = useState("");
   const routeDraftThread = useComposerDraftStore((store) =>
     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
@@ -1179,13 +1185,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (environmentId) => serverConfigs.get(environmentId)?.settings.botsEnabled === true,
   );
   const hasBotsEnabled = botsEnabledEnvironmentIds.length > 0;
-  const sidebarMode: "code" | "bots" = hasBotsEnabled && isBotsRoute ? "bots" : "code";
   const handleSidebarModeChange = (next: ReadonlyArray<string>) => {
-    const mode = next[0];
-    if (mode === "bots" && sidebarMode !== "bots") {
-      void navigateToBotsMode();
-    } else if (mode === "code" && sidebarMode !== "code") {
-      void navigateToCodeMode();
+    const mode = APP_SECTIONS.find((section) => section === next[0]);
+    if (mode !== undefined && mode !== sidebarMode) {
+      void navigateToSection(mode);
     }
   };
   const handleNewBot = () => {
@@ -3587,7 +3590,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onSearchQueryChange={setBotSearchQuery}
                 onNewBot={handleNewBot}
               />
-            ) : (
+            ) : sidebarMode === "messaging" ? null : (
               <SidebarThreadHeader
                 hasProjects={projectGroups.length > 0}
                 projectScope={
@@ -3630,24 +3633,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onClearSearch={clearThreadSearch}
               />
             )}
-            {hasBotsEnabled ? (
-              <ToggleGroup
-                aria-label={gt`Workspace mode`}
-                className="mt-1.5 w-full *:flex-1 pointer-coarse:mt-4"
-                value={[sidebarMode]}
-                onValueChange={handleSidebarModeChange}
-              >
-                <Toggle value="code">
-                  <Code2Icon className="size-3.5" />
-                  <T>Code</T>
-                </Toggle>
-                <Toggle value="bots">
-                  <BotIcon className="size-3.5" />
-                  <T>Bots</T>
-                  <BotsSwitcherStatusDot botThreads={botThreads} activeThreadKey={routeThreadKey} />
-                </Toggle>
-              </ToggleGroup>
-            ) : null}
+            {/* Fixed order for every focus, so positions match Mod+Alt+1/2/3. */}
+            <ToggleGroup
+              aria-label={gt`Workspace section`}
+              className="mt-1.5 w-full *:flex-1 *:min-w-0 pointer-coarse:mt-4"
+              value={[sidebarMode]}
+              onValueChange={handleSidebarModeChange}
+            >
+              {/* Text only: three icons plus labels don't fit the default sidebar width. */}
+              <Toggle value="code">
+                <T>Code</T>
+              </Toggle>
+              <Toggle value="messaging">
+                <T>Messaging</T>
+              </Toggle>
+              <Toggle value="bots">
+                <T>Bots</T>
+                <BotsSwitcherStatusDot botThreads={botThreads} activeThreadKey={routeThreadKey} />
+              </Toggle>
+            </ToggleGroup>
+            {sidebarMode === "messaging" ? null : (
+              <MessagingSignInPrompt
+                variant="card"
+                dismissible
+                className="mx-0 mt-2"
+                onNavigate={() => {
+                  if (isMobile) setOpenMobile(false);
+                }}
+              />
+            )}
           </SidebarGroup>
         }
       >
@@ -3660,6 +3674,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               providerEntriesByEnvironment={providerEntriesByEnvironment}
               searchQuery={botSearchQuery}
               onNewBot={handleNewBot}
+            />
+          </SidebarGroup>
+        ) : sidebarMode === "messaging" ? (
+          <SidebarGroup className="flex-1" role="presentation">
+            <SidebarMessagingNav
+              onNavigate={() => {
+                if (isMobile) setOpenMobile(false);
+              }}
             />
           </SidebarGroup>
         ) : (

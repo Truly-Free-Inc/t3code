@@ -8,19 +8,30 @@ import { mFallback, msg, type M } from "gt-react";
 
 export type CommsTab = "chat" | "bots" | "people" | "org" | "compliance";
 
+/** Org team bots live with the other bots; the rest is Messaging. */
 export const COMMS_TAB_PATHS = {
-  chat: "/comms/chat",
-  bots: "/comms/bots",
-  people: "/comms/people",
-  org: "/comms/org",
-  compliance: "/comms/compliance",
+  chat: "/messaging/chat",
+  bots: "/bots/org",
+  people: "/messaging/people",
+  org: "/messaging/org",
+  compliance: "/messaging/compliance",
 } as const satisfies Record<CommsTab, string>;
+
+/** Where an old `/comms…` bookmark lands now. Unknown sections fall back to Chat. */
+export function messagingPathForLegacyCommsPath(
+  pathname: string,
+): (typeof COMMS_TAB_PATHS)[CommsTab] {
+  const section = pathname.replace(/^\/comms\/?/, "").split("/", 1)[0] ?? "";
+  return isCommsTab(section) ? COMMS_TAB_PATHS[section] : COMMS_TAB_PATHS.chat;
+}
+
+const isCommsTab = (value: string): value is CommsTab => Object.hasOwn(COMMS_TAB_PATHS, value);
 
 export const isRelayAdminRole = (role: TeamRelayOrgRole | null) =>
   role === "super_admin" || role === "admin";
 
 /**
- * The Comms tabs this person sees. The relay decides every call; tabs only hide what it would
+ * The Messaging tabs this person sees. The relay decides every call; tabs only hide what it would
  * refuse. People also serves a Member who may invite, and Compliance follows the officer grant,
  * not the role.
  */

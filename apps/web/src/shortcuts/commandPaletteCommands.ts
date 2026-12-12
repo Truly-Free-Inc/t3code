@@ -9,6 +9,7 @@ import {
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
+import { appSectionHref, type AppSection } from "../components/sidebar/mainAppLocation";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { m } from "../i18n/messages";
@@ -49,6 +50,14 @@ export function installCommandPaletteCommands(
   options: Pick<CommandScopeOptions, "keybindings"> = {},
 ): () => void {
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  const openSection =
+    (section: AppSection): CommandHandler =>
+    (event) => {
+      consume(event);
+      if (event.repeat) return;
+      dispatchCommandPalette({ _tag: "SetOpen", open: false });
+      void router.navigate({ href: appSectionHref(section) });
+    };
 
   // A child search (files, contents) goes back to the palette on Escape before
   // its own widgets or the dialog can treat the key as a close.
@@ -106,11 +115,14 @@ export function installCommandPaletteCommands(
         const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
         toggleThemeEditorForTheme({ theme, themeHalves, initialAppearance: resolvedTheme });
       },
-      "teamRelay.open": (event) => {
+      "code.open": openSection("code"),
+      "teamRelay.open": openSection("messaging"),
+      "bots.open": openSection("bots"),
+      "bots.new": (event) => {
         consume(event);
         if (event.repeat) return;
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
-        void router.navigate({ to: "/comms/chat" });
+        void router.navigate({ to: "/bots/new" });
       },
       "usage.open": (event) => {
         consume(event);

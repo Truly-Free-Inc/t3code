@@ -1,6 +1,6 @@
 /**
  * TruCode's own keybinding commands, kept apart from upstream's list to keep the daily sync
- * clean. None has a default shortcut yet: each owning stream picks one that collides with none.
+ * clean. Defaults live with the rest in `@t3tools/shared/keybindings`.
  */
 export const TRUCODE_KEYBINDING_COMMANDS = [
   "code.open",

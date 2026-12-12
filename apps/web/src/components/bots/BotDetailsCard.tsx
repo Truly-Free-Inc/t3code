@@ -638,13 +638,13 @@ export function BotDetailsCard({
                     <ThreadDetailsControl
                       variant="ghost"
                       size="sm"
-                      render={<Link to="/comms/bots" />}
+                      render={<Link to="/bots/org" />}
                     >
                       <MessagesSquareIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
                       <span
                         className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
                       >
-                        <T>Comms → Bots</T>
+                        <T>Org team bots</T>
                       </span>
                     </ThreadDetailsControl>
                   ) : null}

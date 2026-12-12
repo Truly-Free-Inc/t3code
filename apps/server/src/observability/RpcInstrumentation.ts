@@ -221,6 +221,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayAdmin]: "server",
   [WS_METHODS.teamRelayRotateKey]: "server",
   [WS_METHODS.teamRelayStartTruSphereSignIn]: "server",
+  [WS_METHODS.teamRelayCompleteTruSphereSignIn]: "server",
+  [WS_METHODS.teamRelayCancelTruSphereSignIn]: "server",
   [WS_METHODS.teamRelayOrg]: "server",
   [WS_METHODS.teamRelayHolds]: "server",
   [WS_METHODS.teamRelayCompliance]: "server",

@@ -52,6 +52,8 @@ vi.mock("../../state/teamRelay", () => ({
     complianceDirectory: () => "directory",
     rotateKey: { permissionAtom: () => Atom.make(true) },
     startTruSphereSignIn: { permissionAtom: () => Atom.make(true) },
+    completeTruSphereSignIn: {},
+    cancelTruSphereSignIn: {},
     admin: { permissionAtom: () => Atom.make(true) },
     compliance: { permissionAtom: () => Atom.make(true) },
   },
@@ -209,13 +211,47 @@ describe("MessagingSettingsPanel", () => {
     await using _ = await render(<MessagingSettingsPanel />);
     expect(page.getByRole("button", { name: "Google" }).elements()).toHaveLength(0);
     await userEvent.click(page.getByRole("button", { name: "Sign in with TruSphere" }));
-    expect(state.run).toHaveBeenCalledWith({ environmentId, input: {} });
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { transport: expect.any(String), clientSessionId: expect.any(String) },
+    });
     expect(state.openExternal).toHaveBeenCalledWith(start);
-    await expect
-      .element(page.getByText("Finish signing in in your browser.", { exact: false }))
-      .toBeVisible();
+    // An older server names no state, so the sign-in comes back over loopback.
+    await expect.element(page.getByText("Finish in your browser", { exact: false })).toBeVisible();
     state.refreshStatus.mockClear();
     await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(state.refreshStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishes a sign-in from another computer with the code TruSphere shows, or cancels it", async () => {
+    setup(
+      { ...connectedAs("member"), state: "unbound", identity: null, permissions: null },
+      { googleClientId: "", truSphereUrl: "https://trusphere.test" },
+    );
+    const start = "https://trusphere.test/api/v1/auth/relay/start?transport=https_code&state=s1";
+    state.run.mockImplementation(async (value) => {
+      const input = (value as { input: Record<string, unknown> }).input;
+      return input.code !== undefined
+        ? { _tag: "Success", value: { claims: null } }
+        : input.state !== undefined
+          ? { _tag: "Success", value: undefined }
+          : { _tag: "Success", value: { url: start, state: "s1" } };
+    });
+    await using _ = await render(<MessagingSettingsPanel />);
+
+    await userEvent.click(page.getByRole("button", { name: "Sign in with TruSphere" }));
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    const cancelInput = state.run.mock.calls.at(-1)?.[0] as { input: Record<string, unknown> };
+    expect(cancelInput.input).toEqual({ state: "s1", clientSessionId: expect.any(String) });
+
+    await userEvent.click(page.getByRole("button", { name: "Sign in with TruSphere" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Code from TruSphere" }), " ab-12 ");
+    state.refreshStatus.mockClear();
+    await userEvent.click(page.getByRole("button", { name: "Finish sign-in" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { state: "s1", code: "ab-12", clientSessionId: expect.any(String) },
+    });
     expect(state.refreshStatus).toHaveBeenCalledTimes(1);
   });
 
@@ -257,10 +293,10 @@ describe("MessagingSettingsPanel", () => {
     expect(state.run).toHaveBeenCalledWith({ environmentId, input: {} });
   });
 
-  it("links a connected person to Comms for people and org admin", async () => {
+  it("links a connected person to Messaging for people and org admin", async () => {
     setup(connectedAs("admin"));
     await using _ = await render(<MessagingSettingsPanel />);
-    await expect.element(page.getByRole("link", { name: "Open Comms" })).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "Open Messaging" })).toBeVisible();
     expect(page.getByText("Org settings").elements()).toHaveLength(0);
   });
 });

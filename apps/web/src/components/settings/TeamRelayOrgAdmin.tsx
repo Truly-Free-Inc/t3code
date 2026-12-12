@@ -37,7 +37,7 @@ type OrgAdminProps = {
   readonly myRole: TeamRelayOrgRole;
 };
 
-/** Comms → People, after the people list: invite requests and user groups. */
+/** Messaging → People, after the people list: invite requests and user groups. */
 export function TeamRelayPeopleAdminSections({ environmentId, org, people }: OrgAdminProps) {
   return (
     <>
@@ -48,7 +48,7 @@ export function TeamRelayPeopleAdminSections({ environmentId, org, people }: Org
 }
 
 /**
- * Comms → Org admin for relay Admins and Super Admins: org settings, confidential-mode grants,
+ * Messaging → Org admin for relay Admins and Super Admins: org settings, confidential-mode grants,
  * full-access shares and, for Super Admins, Compliance Officers. The relay decides each change;
  * controls a role can't use are disabled, not hidden, so the policy stays visible.
  */

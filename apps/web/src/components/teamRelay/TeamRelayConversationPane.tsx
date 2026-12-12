@@ -280,7 +280,7 @@ export function TeamRelayConversationPane({
       }),
     onOpenThread: (botThreadId) =>
       void navigate({
-        to: "/comms/chat",
+        to: "/messaging/chat",
         search: { c: teamRelayConversationKey({ _tag: "group", groupId: botThreadId }) },
       }),
   };

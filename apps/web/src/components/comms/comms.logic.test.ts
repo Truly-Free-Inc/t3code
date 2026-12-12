@@ -1,7 +1,12 @@
 import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { routinePauseText, spendText, visibleCommsTabs } from "./comms.logic";
+import {
+  messagingPathForLegacyCommsPath,
+  routinePauseText,
+  spendText,
+  visibleCommsTabs,
+} from "./comms.logic";
 
 const connected = (
   orgRole: TeamRelayOrgRole,
@@ -91,5 +96,18 @@ describe("routine pause and spend copy", () => {
   it("shows spend against a budget, or alone when there is none", () => {
     expect(spendText(1.2, 5)).toBe("$1.20 of $5.00 today");
     expect(spendText(0.256, null)).toBe("$0.26 today");
+  });
+});
+
+describe("messagingPathForLegacyCommsPath", () => {
+  it("sends old Comms links to Messaging, and Comms bots to the org bots page", () => {
+    expect(messagingPathForLegacyCommsPath("/comms")).toBe("/messaging/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/")).toBe("/messaging/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/chat")).toBe("/messaging/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/people")).toBe("/messaging/people");
+    expect(messagingPathForLegacyCommsPath("/comms/compliance/")).toBe("/messaging/compliance");
+    expect(messagingPathForLegacyCommsPath("/comms/bots")).toBe("/bots/org");
+    expect(messagingPathForLegacyCommsPath("/comms/unknown/x")).toBe("/messaging/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/constructor")).toBe("/messaging/chat");
   });
 });

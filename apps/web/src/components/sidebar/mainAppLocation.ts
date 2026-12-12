@@ -5,8 +5,46 @@ import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigat
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
 /** Dedicated Bots workspace routes share the main sidebar in Bots mode. */
-export function isBotsPage(pathname: string) {
+function isBotsPage(pathname: string) {
   return pathname === "/bots" || pathname.startsWith("/bots/");
+}
+
+function isMessagingPage(pathname: string) {
+  return pathname === "/messaging" || pathname.startsWith("/messaging/");
+}
+
+/** The top-level sections, in the switcher's fixed order. */
+export const APP_SECTIONS = ["code", "messaging", "bots"] as const;
+export type AppSection = (typeof APP_SECTIONS)[number];
+
+export function appSectionForPath(pathname: string): AppSection {
+  if (isMessagingPage(pathname)) return "messaging";
+  if (isBotsPage(pathname)) return "bots";
+  return "code";
+}
+
+const SECTION_HOME_HREFS = {
+  code: "/",
+  messaging: "/messaging/chat",
+  bots: "/bots",
+} as const satisfies Record<AppSection, string>;
+
+const LAST_SECTION_STORAGE_KEY = "trucode:last-app-section:v1";
+
+/** The section the last session ended in; Code when unknown or storage is off. */
+function readLastAppSection(): AppSection {
+  try {
+    const stored = localStorage.getItem(LAST_SECTION_STORAGE_KEY);
+    return APP_SECTIONS.find((section) => section === stored) ?? "code";
+  } catch {
+    return "code";
+  }
+}
+
+function storeLastAppSection(section: AppSection) {
+  try {
+    localStorage.setItem(LAST_SECTION_STORAGE_KEY, section);
+  } catch {}
 }
 
 /** Settings and Usage open as modals over the last main-app view. */
@@ -21,9 +59,7 @@ export function isAppModalPage(pathname: string) {
 
 export function isSidebarUtilityPage(pathname: string) {
   return (
-    pathname.startsWith("/projects/") ||
-    /^\/(pull-requests|issues|workflows|team-relay|comms)\/?$/.test(pathname) ||
-    pathname.startsWith("/comms/")
+    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
   );
 }
 
@@ -43,8 +79,11 @@ export function isShellLessPage(pathname: string) {
 }
 
 let mainAppHref: string | null = null;
-let lastCodeHref: string | null = null;
-let lastBotsHref: string | null = null;
+const lastSectionHrefs: Record<AppSection, string | null> = {
+  code: null,
+  messaging: null,
+  bots: null,
+};
 let appModalReturnHref: string | null = null;
 let appModalReturnHistoryIndex: number | null = null;
 let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
@@ -94,14 +133,22 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     );
     if (!isSidebarUtilityPage(pathname)) {
       mainAppHref = href;
-      if (isBotsPage(pathname)) {
-        lastBotsHref = href;
-      } else {
-        lastCodeHref = href;
+      // First-run setup is not a place a section switch should return to.
+      if (pathname !== "/welcome") {
+        const section = appSectionForPath(pathname);
+        lastSectionHrefs[section] = href;
+        storeLastAppSection(section);
       }
     }
   };
-  record();
+  // A launch on the bare home page reopens the section the last session ended in; any other
+  // URL is a deep link and wins.
+  const restored = readLastAppSection();
+  if (router.state.location.pathname === "/" && restored !== "code") {
+    void router.navigate({ href: SECTION_HOME_HREFS[restored], replace: true });
+  } else {
+    record();
+  }
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
   const unsubscribeLoad = router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
     const key = toLocation.state.__TSR_key;
@@ -121,11 +168,10 @@ export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
 }
 
-/** Whether the current Settings or Usage modal opened over the Bots workspace. */
-export function isAppModalOverBots() {
-  if (!appModalReturnHref) return false;
-  const pathname = appModalReturnHref.split(/[?#]/, 1)[0] ?? "";
-  return isBotsPage(pathname);
+/** The section the current Settings or Usage modal opened over. */
+export function appModalReturnSection(): AppSection {
+  if (!appModalReturnHref) return "code";
+  return appSectionForPath(appModalReturnHref.split(/[?#]/, 1)[0] ?? "");
 }
 
 export function useNavigateToMainApp() {
@@ -133,14 +179,14 @@ export function useNavigateToMainApp() {
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
-export function useNavigateToCodeMode() {
-  const navigate = useNavigate();
-  return () => navigate({ href: lastCodeHref ?? "/" });
+/** Where a section opens: where it was left this session, else its home. */
+export function appSectionHref(section: AppSection): string {
+  return lastSectionHrefs[section] ?? SECTION_HOME_HREFS[section];
 }
 
-export function useNavigateToBotsMode() {
+export function useNavigateToSection() {
   const navigate = useNavigate();
-  return () => navigate({ href: lastBotsHref ?? "/bots" });
+  return (section: AppSection) => navigate({ href: appSectionHref(section) });
 }
 
 /** Leaves Settings or Usage for the page that opened it. */

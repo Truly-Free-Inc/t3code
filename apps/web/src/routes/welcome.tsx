@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
+import { WelcomeFocusStep } from "../components/onboarding/WelcomeFocusStep";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
@@ -56,27 +57,30 @@ function WelcomeRouteView() {
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
+  const plainSetup = !reviewProjects && !resumeAgents && setupInstanceId === undefined;
   if (waitingForCatalog) return null;
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
     // Plain first-run setup only: a shortcut into one part of setup goes straight there.
-    <DesktopSignInStep enabled={!reviewProjects && !resumeAgents && setupInstanceId === undefined}>
-      <WelcomePage
-        key={environmentId}
-        environmentId={environmentId}
-        reviewProjects={reviewProjects}
-        setupInstanceId={setupForEnvironment}
-        onDone={async (projectRef) => {
-          setDismissed(true);
-          if (projectRef !== undefined) {
-            await openNewThread(projectRef, { replace: true }).catch(() =>
-              navigate({ to: "/", replace: true }),
-            );
-            return;
-          }
-          await navigate({ to: "/", replace: true });
-        }}
-      />
+    <DesktopSignInStep enabled={plainSetup}>
+      <WelcomeFocusStep enabled={plainSetup}>
+        <WelcomePage
+          key={environmentId}
+          environmentId={environmentId}
+          reviewProjects={reviewProjects}
+          setupInstanceId={setupForEnvironment}
+          onDone={async (projectRef) => {
+            setDismissed(true);
+            if (projectRef !== undefined) {
+              await openNewThread(projectRef, { replace: true }).catch(() =>
+                navigate({ to: "/", replace: true }),
+              );
+              return;
+            }
+            await navigate({ to: "/", replace: true });
+          }}
+        />
+      </WelcomeFocusStep>
     </DesktopSignInStep>
   );
 }

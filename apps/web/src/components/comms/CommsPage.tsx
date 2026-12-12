@@ -12,16 +12,17 @@ import { Skeleton } from "../ui/skeleton";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { COMMS_TAB_PATHS, type CommsTab } from "./comms.logic";
 import { useCommsTabs } from "./useCommsTabs";
 
 const TAB_LABELS = {
-  chat: msg({ context: "Comms tab: Team Relay chat" })`Chat`,
-  bots: msg({ context: "Comms tab" })`Bots`,
-  people: msg({ context: "Comms tab" })`People`,
-  org: msg({ context: "Comms tab" })`Org admin`,
-  compliance: msg({ context: "Comms tab" })`Compliance`,
+  chat: msg({ context: "Messaging tab: Team Relay chat" })`Chat`,
+  bots: msg({ context: "Messaging tab" })`Bots`,
+  people: msg({ context: "Messaging tab" })`People`,
+  org: msg({ context: "Messaging tab" })`Org admin`,
+  compliance: msg({ context: "Messaging tab" })`Compliance`,
 } as const satisfies Record<CommsTab, unknown>;
 
 interface CommsContextValue {
@@ -36,16 +37,15 @@ const CommsContext = createContext<CommsContextValue | null>(null);
 
 export function useComms(): CommsContextValue {
   const value = useContext(CommsContext);
-  if (value === null) throw new Error("Comms tabs render inside CommsLayout.");
+  if (value === null) throw new Error("Messaging tabs render inside CommsLayout or OrgBotsPage.");
   return value;
 }
 
 /**
- * Comms: Team Relay chat, bots, people, org admin and compliance, through the server whose key
+ * Messaging: Team Relay chat, people, org admin and compliance, through the server whose key
  * talks to the relay. Tabs follow the role the relay reports; the relay still decides each call.
  */
 export function CommsLayout() {
-  const gt = useGT();
   const environmentId = useTeamRelayChatEnvironmentId();
   return (
     <SidebarInset
@@ -56,47 +56,110 @@ export function CommsLayout() {
         {environmentId === null ? (
           <>
             <CommsHeader tabs={[]} />
-            <p className="p-6 text-muted-foreground text-sm">
-              {gt`Messaging isn't set up for this server yet. Open Settings → Messaging to connect.`}
-            </p>
+            <SignInEmptyState />
           </>
         ) : (
-          <CommsBody key={environmentId} environmentId={environmentId} />
+          <CommsBody key={environmentId} environmentId={environmentId}>
+            <Outlet />
+          </CommsBody>
         )}
       </div>
     </SidebarInset>
   );
 }
 
-function CommsBody({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function CommsBody({
+  environmentId,
+  header = "messaging",
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly header?: "messaging" | "org-bots";
+  readonly children: ReactNode;
+}) {
   const { status, statusSettled, tabs } = useCommsTabs(environmentId);
+  const signedOut = status?.state === "unbound" || status?.state === "not-configured";
   return (
     <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
-      <CommsHeader tabs={tabs} />
-      {/* Bots and People reuse Settings rows, which read the scope; pin it to this server. */}
-      <SettingsScopeProvider search={{ machine: environmentId }} singleEnvironment onChange={noop}>
-        <Outlet />
-      </SettingsScopeProvider>
+      {header === "messaging" ? <CommsHeader tabs={tabs} /> : <OrgBotsHeader />}
+      {signedOut ? (
+        <SignInEmptyState />
+      ) : (
+        // Bots and People reuse Settings rows, which read the scope; pin it to this server.
+        <SettingsScopeProvider
+          search={{ machine: environmentId }}
+          singleEnvironment
+          onChange={noop}
+        >
+          {children}
+        </SettingsScopeProvider>
+      )}
     </CommsContext>
   );
 }
 
+/** `/bots/org`: the relay's team bots and approvals, inside the Bots workspace. */
+export function OrgBotsPage({ children }: { readonly children: ReactNode }) {
+  const environmentId = useTeamRelayChatEnvironmentId();
+  if (environmentId === null) {
+    return (
+      <>
+        <OrgBotsHeader />
+        <SignInEmptyState />
+      </>
+    );
+  }
+  return (
+    <CommsBody key={environmentId} environmentId={environmentId} header="org-bots">
+      {children}
+    </CommsBody>
+  );
+}
+
+function OrgBotsHeader() {
+  const gt = useGT();
+  return (
+    <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+      <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`}>
+        <WorkspaceBreadcrumbItem>
+          <Link to="/bots" className="hover:text-foreground">
+            <T>Bots</T>
+          </Link>
+        </WorkspaceBreadcrumbItem>
+        <WorkspaceBreadcrumbItem current>
+          <h1 className="truncate">
+            <T>Org team bots</T>
+          </h1>
+        </WorkspaceBreadcrumbItem>
+      </WorkspaceBreadcrumb>
+    </WorkspacePageHeader>
+  );
+}
+
 const noop = () => {};
+
+function SignInEmptyState() {
+  return (
+    <div className="flex flex-1 items-start justify-center overflow-y-auto scrollbar-gutter-both p-6 pt-12">
+      <MessagingSignInPrompt variant="panel" />
+    </div>
+  );
+}
 
 function CommsHeader({ tabs }: { readonly tabs: ReadonlyArray<CommsTab> }) {
   const gt = useGT();
   const messages = useMessages();
   return (
     <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-      <WorkspaceBreadcrumb ariaLabel={gt`Comms breadcrumb`}>
+      <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`}>
         <WorkspaceBreadcrumbItem current>
           <h1 className="truncate">
-            <T>Comms</T>
+            <T>Messaging</T>
           </h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {tabs.length > 0 ? (
-        <nav aria-label={gt`Comms sections`} className="flex min-w-0 items-center gap-1">
+        <nav aria-label={gt`Messaging sections`} className="flex min-w-0 items-center gap-1">
           {tabs.map((tab) => (
             <Link
               key={tab}
@@ -129,7 +192,7 @@ export function CommsTabPage({
   const context = useComms();
   if (!context.tabs.includes(tab)) {
     if (!context.statusSettled && tab !== "bots") return <CommsTabSkeleton />;
-    return <Navigate to="/comms/chat" replace />;
+    return <Navigate to="/messaging/chat" replace />;
   }
   return (
     <div className="topbar-scroll-fade flex-1 overflow-y-auto">
