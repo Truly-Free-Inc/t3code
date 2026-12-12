@@ -26,6 +26,7 @@ import {
   TeamRelayFoundEvent,
   TeamRelayGrants,
   TeamRelayGroup,
+  TeamRelayHold,
   TeamRelayHolds,
   TeamRelayIdentity,
   TeamRelayInviteRequest,
@@ -37,6 +38,8 @@ import {
   type TeamRelayAdminAction,
   type TeamRelayComplianceAction,
   type TeamRelayComplianceResult,
+  type TeamRelayComplianceScope,
+  type TeamRelayComplianceScopeEstimate,
   type TeamRelayOrg,
   type TeamRelayStatus,
   type TeamRelayTruSphereSignIn,
@@ -73,7 +76,13 @@ export interface TeamRelayCredentials {
 export class TeamRelay extends Context.Service<
   TeamRelay,
   {
-    readonly complianceDirectory: Effect.Effect<TeamRelayComplianceDirectory, TeamRelayError>;
+    /**
+     * Compliance reads take the calling client's auth session: a compliance session belongs to the
+     * client that stepped up, and every other client of this server is refused.
+     */
+    readonly complianceDirectory: (
+      clientSessionId: string,
+    ) => Effect.Effect<TeamRelayComplianceDirectory, TeamRelayError>;
     /** The relay URL and this server's person key; refuses while off or unset. */
     readonly credentials: Effect.Effect<TeamRelayCredentials, TeamRelayError>;
     /** One NIP-86 call signed with `secretKey` (this server's person key unless given). */
@@ -97,7 +106,11 @@ export class TeamRelay extends Context.Service<
     readonly people: Effect.Effect<typeof TeamRelayPeople.Type, TeamRelayError>;
     /** `teamrelay.listbots`: every bot for Admins, otherwise own bots and live team bots. */
     readonly bots: Effect.Effect<typeof TeamRelayBots.Type, TeamRelayError>;
-    readonly admin: (action: TeamRelayAdminAction) => Effect.Effect<void, TeamRelayError>;
+    /** Hold changes and starting a compliance session need the calling client's auth session. */
+    readonly admin: (
+      action: TeamRelayAdminAction,
+      clientSessionId?: string,
+    ) => Effect.Effect<void, TeamRelayError>;
     readonly rotateKey: Effect.Effect<TeamRelayStatus, TeamRelayError>;
     /** Starts binding this server's key through TruSphere's Google login; one use, 10 minutes. */
     readonly startTruSphereSignIn: (
@@ -118,9 +131,12 @@ export class TeamRelay extends Context.Service<
       readonly error?: string | undefined;
     }) => Effect.Effect<void, TeamRelayError>;
     readonly org: Effect.Effect<TeamRelayOrg, TeamRelayError>;
-    readonly holds: Effect.Effect<typeof TeamRelayHolds.Type, TeamRelayError>;
+    readonly holds: (
+      clientSessionId: string,
+    ) => Effect.Effect<typeof TeamRelayHolds.Type, TeamRelayError>;
     readonly compliance: (
       action: TeamRelayComplianceAction,
+      clientSessionId: string,
     ) => Effect.Effect<TeamRelayComplianceResult, TeamRelayError>;
   }
 >()("t3/teamRelay/TeamRelay") {}
@@ -299,6 +315,83 @@ const complianceParams = (action: RelayComplianceAction): RelayCall => {
   }
 };
 
+type FoundEvent = TeamRelayFoundEvent;
+type ConversationType = NonNullable<TeamRelayComplianceScope["conversationTypes"]>[number];
+
+/** The relay stops a compliance search at this many events (team-relay `SEARCH_LIMIT`). */
+const RELAY_SEARCH_LIMIT = 500;
+/** NIP-59 gift wraps: confidential DMs, which the relay stores but can't read. */
+const GIFT_WRAP_KIND = 1059;
+
+const conversationTypeOf = (found: FoundEvent): ConversationType | null => {
+  if (found.event.kind === GIFT_WRAP_KIND) return "confidential_dm";
+  switch (found.channel?.kind) {
+    case "public":
+    case "private":
+    case "dm":
+    case "t3_thread":
+      return found.channel.kind;
+    default:
+      return null;
+  }
+};
+
+/**
+ * The scope's predicates over what the relay found. Versions are kept unless the scope says
+ * `includeVersions: false`, so leaving it out never drops evidence.
+ */
+const inScope = (scope: TeamRelayComplianceScope) => (found: FoundEvent) => {
+  if (scope.includeVersions === false && (found.hiddenAt !== null || found.supersededBy !== null))
+    return false;
+  if (scope.conversationTypes === undefined) return true;
+  const type = conversationTypeOf(found);
+  return type !== null && scope.conversationTypes.includes(type);
+};
+
+/** Who sent a message isn't something this server can tell for every officer; see `searchScope`. */
+const narrowsActors = (scope: TeamRelayComplianceScope) =>
+  scope.actorTypes !== undefined && new Set(scope.actorTypes).size < 3;
+
+const fileSizes = (found: FoundEvent) =>
+  found.event.tags
+    .filter((tag) => tag[0] === "imeta")
+    .map((tag) => {
+      const size = tag.find((entry) => entry.startsWith("size "))?.slice(5);
+      return size === undefined ? 0 : Number(size) || 0;
+    });
+
+const formatBytes = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 * 1024
+      ? `${(bytes / 1024).toFixed(1)} KB`
+      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+const estimateOf = (
+  found: ReadonlyArray<FoundEvent>,
+  truncated: boolean,
+): TeamRelayComplianceScopeEstimate => {
+  const sizes = found.flatMap(fileSizes);
+  const bytes =
+    found.reduce((sum, item) => sum + encoder.encode(item.event.content).byteLength, 0) +
+    sizes.reduce((sum, size) => sum + size, 0);
+  const confidentialMetadataOnly = found.filter(
+    (item) => conversationTypeOf(item) === "confidential_dm",
+  ).length;
+  const counted = `${found.length} ${found.length === 1 ? "message" : "messages"}, ${sizes.length} ${sizes.length === 1 ? "file" : "files"}, about ${formatBytes(bytes)}`;
+  const summary = [
+    truncated
+      ? `At least ${counted}: the relay stops a search at ${RELAY_SEARCH_LIMIT} matches, so narrow the filters for an exact count.`
+      : `${counted}.`,
+    confidentialMetadataOnly > 0
+      ? `${confidentialMetadataOnly} confidential ${confidentialMetadataOnly === 1 ? "message is" : "messages are"} metadata only; the relay can't read them.`
+      : null,
+  ]
+    .filter((line) => line !== null)
+    .join(" ");
+  return { summary, messages: found.length, files: sizes.length, bytes, confidentialMetadataOnly };
+};
+
 const RelayReply = Schema.Struct({
   result: Schema.optional(Schema.Unknown),
   error: Schema.optional(Schema.String),
@@ -330,6 +423,10 @@ const decodeGrants = Schema.decodeUnknownEffect(TeamRelayGrants);
 const decodeInviteRequests = Schema.decodeUnknownEffect(Schema.Array(TeamRelayInviteRequest));
 const decodeRetention = Schema.decodeUnknownEffect(Schema.Array(TeamRelayRetentionPolicy));
 const decodeHolds = Schema.decodeUnknownEffect(TeamRelayHolds);
+const decodeHold = Schema.decodeUnknownEffect(TeamRelayHold);
+const decodeSessionStart = Schema.decodeUnknownEffect(
+  Schema.Struct({ sessionId: Schema.optional(Schema.String) }),
+);
 const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(TeamRelayFoundEvent));
 const decodeExport = Schema.decodeUnknownEffect(TeamRelayExport);
 
@@ -357,6 +454,17 @@ const make = Effect.gen(function* () {
       readonly clientSessionId: string | null;
     }
   >();
+  /**
+   * The client that opened this key's compliance session. The relay ties a session to the key,
+   * which every client of this server shares, so the client tie is kept here. Lost on restart:
+   * the session then shows as closed and stepping up again takes it over.
+   */
+  let complianceOwner: {
+    readonly clientSessionId: string;
+    readonly relayUrl: string;
+    readonly pubkey: string;
+    readonly sessionId: string | null;
+  } | null = null;
 
   const failed = (detail: string) => (cause: unknown) =>
     new TeamRelayError({
@@ -446,6 +554,54 @@ const make = Effect.gen(function* () {
   const invitesOf = (decision: RelayPermissions["invite"]["member"]) =>
     decision === "allow" ? "add" : decision === "request" ? "request" : "none";
 
+  const ownsSession = (relayUrlNow: string, pubkey: string) =>
+    complianceOwner !== null &&
+    complianceOwner.relayUrl === relayUrlNow &&
+    complianceOwner.pubkey === pubkey
+      ? complianceOwner
+      : null;
+
+  /** The relay's open session, only while this server knows which client opened it. */
+  const ownedSession = (
+    relayUrlNow: string,
+    pubkey: string,
+    officerPersonId: string,
+    session: { readonly expiresAt: string },
+  ): TeamRelayStatus["complianceSession"] => {
+    const owner = ownsSession(relayUrlNow, pubkey);
+    if (owner === null) return null;
+    return {
+      expiresAt: session.expiresAt,
+      officerPersonId,
+      pubkey,
+      clientSessionId: owner.clientSessionId,
+      ...(owner.sessionId === null ? {} : { sessionId: owner.sessionId }),
+    };
+  };
+
+  /** Refuses unless `clientSessionId` is the client that opened this key's compliance session. */
+  const requireSessionOwner = Effect.fn("TeamRelay.requireSessionOwner")(function* (
+    url: string,
+    clientSessionId: string | undefined,
+  ) {
+    const pubkey = bytesToHex(schnorr.getPublicKey(yield* secretKey));
+    const owner = ownsSession(url, pubkey);
+    if (
+      owner !== null &&
+      clientSessionId !== undefined &&
+      owner.clientSessionId === clientSessionId
+    )
+      return;
+    return yield* new TeamRelayError({
+      reason: "refused",
+      detail:
+        owner === null
+          ? "Step up to open a compliance session on this device."
+          : "This compliance session is open on another device. End it, then step up on this one.",
+      status: 403,
+    });
+  });
+
   const status: Effect.Effect<TeamRelayStatus, TeamRelayError> = Effect.gen(function* () {
     const url = yield* relayUrl;
     if (url === null)
@@ -488,7 +644,10 @@ const make = Effect.gen(function* () {
                       complianceOfficer: relay.complianceOfficer,
                       invites: invitesOf(relay.invite.member),
                     },
-              complianceSession: relay?.complianceOfficer ? relay.complianceSession : null,
+              complianceSession:
+                relay?.complianceOfficer && relay.complianceSession
+                  ? ownedSession(url, pubkey, identity.personId, relay.complianceSession)
+                  : null,
             };
           }),
         ),
@@ -767,16 +926,41 @@ const make = Effect.gen(function* () {
     yield* bindGoogle(entry.relayUrl, form.idToken);
   });
 
-  const admin = Effect.fn("TeamRelay.admin")(function* (action: TeamRelayAdminAction) {
+  const admin = Effect.fn("TeamRelay.admin")(function* (
+    action: TeamRelayAdminAction,
+    clientSessionId?: string,
+  ) {
     const url = yield* requireUrl;
     switch (action._tag) {
       case "bindGoogle":
         return yield* bindGoogle(url, action.idToken);
-      case "startComplianceSession":
-        yield* call(url, "teamrelay.compliance.startsession", [action.idToken]);
+      case "startComplianceSession": {
+        if (clientSessionId === undefined)
+          return yield* new TeamRelayError({
+            reason: "refused",
+            detail: "A compliance session must be started from a signed-in client.",
+          });
+        const started = yield* call(url, "teamrelay.compliance.startsession", [action.idToken]);
+        const { sessionId } = yield* decodeSessionStart(started ?? {}).pipe(
+          Effect.orElseSucceed(() => ({ sessionId: undefined })),
+        );
+        complianceOwner = {
+          clientSessionId,
+          relayUrl: url,
+          pubkey: bytesToHex(schnorr.getPublicKey(yield* secretKey)),
+          sessionId: sessionId ?? null,
+        };
         return;
+      }
+      // Any client may end it: that is how a session left open on another device is closed.
       case "endComplianceSession":
         yield* call(url, "teamrelay.compliance.endsession", []);
+        complianceOwner = null;
+        return;
+      case "createHold":
+      case "releaseHold":
+        yield* requireSessionOwner(url, clientSessionId);
+        yield* call(url, adminParams(action).method, adminParams(action).params);
         return;
       default: {
         const { method, params } = adminParams(action);
@@ -804,27 +988,85 @@ const make = Effect.gen(function* () {
     ).pipe(understood("org admin answer"));
   }).pipe(Effect.withSpan("TeamRelay.org"));
 
-  const holds = Effect.gen(function* () {
+  const holds = Effect.fn("TeamRelay.holds")(function* (clientSessionId: string) {
     const url = yield* requireUrl;
+    yield* requireSessionOwner(url, clientSessionId);
     return yield* call(url, "teamrelay.compliance.listholds", []).pipe(
       Effect.flatMap(decodeHolds),
       understood("hold list"),
     );
-  }).pipe(Effect.withSpan("TeamRelay.holds"));
+  });
+
+  /** What the relay finds for a scope, narrowed by the predicates it doesn't know. */
+  const findInScope = Effect.fn("TeamRelay.findInScope")(function* (
+    url: string,
+    scope: TeamRelayComplianceScope,
+    limit: number | undefined,
+  ) {
+    if (narrowsActors(scope))
+      return yield* new TeamRelayError({
+        reason: "refused",
+        detail: "Filtering by who sent a message needs a relay update. Search without that filter.",
+      });
+    const relayLimit = Math.min(limit ?? RELAY_SEARCH_LIMIT, RELAY_SEARCH_LIMIT);
+    const found = yield* call(url, "teamrelay.compliance.search", [scope.filters, relayLimit]).pipe(
+      Effect.flatMap(decodeEvents),
+      understood("search results"),
+    );
+    return { events: found.filter(inScope(scope)), truncated: found.length >= relayLimit };
+  });
+
+  /**
+   * A new hold version if `expectedVersion` is still the latest. The relay has no compare-and-set,
+   * so a change landing between the read and the write still wins; the window is one round trip.
+   */
+  const updateHold = Effect.fn("TeamRelay.updateHold")(function* (
+    url: string,
+    action: Extract<TeamRelayComplianceAction, { readonly _tag: "updateHold" }>,
+  ) {
+    const versions = yield* call(url, "teamrelay.compliance.holdhistory", [action.holdId]).pipe(
+      Effect.flatMap(decodeHolds),
+      understood("hold history"),
+    );
+    const latest = versions.reduce<TeamRelayHold | null>(
+      (newest, version) => (newest === null || version.version > newest.version ? version : newest),
+      null,
+    );
+    if (latest === null)
+      return yield* new TeamRelayError({ reason: "refused", detail: "No such hold.", status: 404 });
+    if (latest.version !== action.expectedVersion)
+      return { _tag: "holdConflict", latestHold: latest } as const;
+    const hold = yield* call(url, "teamrelay.compliance.updatehold", [
+      action.holdId,
+      action.hold,
+    ]).pipe(Effect.flatMap(decodeHold), understood("updated hold"));
+    return { _tag: "holdUpdated", hold } as const;
+  });
 
   const compliance = Effect.fn("TeamRelay.compliance")(function* (
     action: TeamRelayComplianceAction,
+    clientSessionId: string,
   ) {
     const url = yield* requireUrl;
+    yield* requireSessionOwner(url, clientSessionId);
     switch (action._tag) {
       case "updateHold":
-      case "searchScope":
-      case "estimateScope":
+        return yield* updateHold(url, action);
+      case "searchScope": {
+        const { events } = yield* findInScope(url, action.scope, action.limit);
+        return { _tag: "search", events } as const;
+      }
+      case "estimateScope": {
+        const { events, truncated } = yield* findInScope(url, action.scope, undefined);
+        return { _tag: "estimateScope", estimate: estimateOf(events, truncated) } as const;
+      }
+      // The relay builds no multi-part signed exports yet.
       case "startLargeExport":
       case "largeExportStatus":
         return yield* new TeamRelayError({
           reason: "refused",
-          detail: "This server can't do that yet. Update TruCode and try again.",
+          detail:
+            "This relay can't build large exports yet. Narrow the case to export it in one go.",
         });
     }
     const { method, params } = complianceParams(action);
@@ -857,13 +1099,16 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("TeamRelay.rotateKey"));
 
   /** Called when the hold or search form opens; the relay audits each call. */
-  const complianceDirectory = Effect.gen(function* () {
+  const complianceDirectory = Effect.fn("TeamRelay.complianceDirectory")(function* (
+    clientSessionId: string,
+  ) {
     const url = yield* requireUrl;
+    yield* requireSessionOwner(url, clientSessionId);
     return yield* call(url, "teamrelay.compliance.directory", []).pipe(
       Effect.flatMap(decodeDirectory),
       understood("directory"),
     );
-  }).pipe(Effect.withSpan("TeamRelay.complianceDirectory"));
+  });
 
   const credentials = Effect.gen(function* () {
     const url = yield* requireUrl;

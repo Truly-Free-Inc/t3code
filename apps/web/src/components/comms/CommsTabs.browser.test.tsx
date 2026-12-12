@@ -17,10 +17,12 @@ import { render } from "../../../test/render";
 import { CommsCompliance, CommsOrg, CommsPeople } from "./CommsTabs";
 
 const environmentId = EnvironmentId.make("laptop");
+const SESSION_ENDS = "2099-12-05T23:00:00Z";
 const KEY = "a".repeat(64);
 
 const state = vi.hoisted(() => ({
   googleClientId: "",
+  sessionId: "client-mine" as string | null,
   status: null as TeamRelayStatus | null,
   people: [] as TeamRelayPerson[],
   org: null as TeamRelayOrg | null,
@@ -65,6 +67,10 @@ vi.mock("../settings/TeamRelayGoogleSignIn", () => ({
       Google
     </button>
   ),
+}));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentSessionId: () => state.sessionId,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
@@ -278,7 +284,7 @@ describe("Comms tabs", () => {
     setup(
       {
         ...connectedAs("member", { complianceOfficer: true, invites: "none" }),
-        complianceSession: { expiresAt: "2026-12-05T23:00:00Z" },
+        complianceSession: { expiresAt: SESSION_ENDS },
       },
       { holds: [HOLD] },
     );
@@ -331,6 +337,24 @@ describe("Comms tabs", () => {
     await expect.element(result.getByText("Messages and replies")).toBeVisible();
     expect(page.getByText(KEY.slice(0, 12)).elements()).toHaveLength(0);
 
+    // A narrower scope than the relay's own search goes through the server, and can't be exported.
+    await userEvent.click(page.getByRole("checkbox", { name: "Direct messages" }));
+    await userEvent.click(page.getByRole("button", { name: "Search" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        _tag: "searchScope",
+        scope: {
+          filters: { text: "memo" },
+          conversationTypes: ["public", "private", "t3_thread", "confidential_dm"],
+          includeVersions: true,
+        },
+      },
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Export case ID" }), "C-7");
+    await expect.element(page.getByRole("button", { name: "Export" })).toBeDisabled();
+    await userEvent.click(page.getByRole("checkbox", { name: "Direct messages" }));
+
     state.run.mockImplementation(async () => ({
       _tag: "Failure",
       cause: Cause.fail(
@@ -346,12 +370,86 @@ describe("Comms tabs", () => {
     await expect.element(page.getByText("Export refused")).toBeVisible();
   });
 
+  it("keeps holds and search on the device that stepped up, and ends a session left elsewhere", async () => {
+    setup(
+      {
+        ...connectedAs("member", { complianceOfficer: true, invites: "none" }),
+        complianceSession: { expiresAt: SESSION_ENDS, clientSessionId: "client-other" },
+      },
+      { holds: [HOLD] },
+    );
+    await using _ = await render(
+      <CommsCompliance environmentId={environmentId} status={state.status} />,
+    );
+    await expect.element(page.getByText("Open on another device")).toBeVisible();
+    expect(page.getByText("Legal holds").elements()).toHaveLength(0);
+    expect(page.getByText("C-7").elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "End session" }));
+    expect(state.run).not.toHaveBeenCalled();
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "End session" }),
+    );
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "endComplianceSession" },
+    });
+  });
+
+  it("edits a hold from the version shown, and shows a newer one instead of overwriting it", async () => {
+    setup(
+      {
+        ...connectedAs("member", { complianceOfficer: true, invites: "none" }),
+        complianceSession: { expiresAt: SESSION_ENDS, clientSessionId: "client-mine" },
+      },
+      { holds: [HOLD] },
+    );
+    const newer = { ...HOLD, version: 2, custodians: ["bo", "cy"] };
+    state.run.mockImplementation(async () => ({
+      _tag: "Success",
+      value: { _tag: "holdConflict", latestHold: newer },
+    }));
+    await using _ = await render(
+      <CommsCompliance environmentId={environmentId} status={state.status} />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Edit" }));
+    const dialog = page.getByRole("dialog");
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Hold name" }), "Audit");
+    await userEvent.click(dialog.getByRole("button", { name: "Save new version" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        _tag: "updateHold",
+        holdId: "h1",
+        expectedVersion: 1,
+        hold: { caseId: "C-7", name: "Audit", custodians: ["bo"] },
+      },
+    });
+    await expect
+      .element(dialog.getByText("Someone saved version 2 while you were editing"))
+      .toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Start from their version" }));
+    state.run.mockImplementation(async () => ({
+      _tag: "Success",
+      value: { _tag: "holdUpdated", hold: { ...newer, version: 3 } },
+    }));
+    await userEvent.click(dialog.getByRole("button", { name: "Save new version" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        _tag: "updateHold",
+        holdId: "h1",
+        expectedVersion: 2,
+        hold: { caseId: "C-7", custodians: ["bo", "cy"] },
+      },
+    });
+  });
+
   it("lets an officer pick custodians and channels from the directory instead of typing IDs", async () => {
     setup(
       {
         ...connectedAs("member"),
         permissions: { confidentialMode: false, complianceOfficer: true, invites: "none" },
-        complianceSession: { expiresAt: "2026-12-05T23:00:00Z" },
+        complianceSession: { expiresAt: SESSION_ENDS },
       },
       {
         directory: {

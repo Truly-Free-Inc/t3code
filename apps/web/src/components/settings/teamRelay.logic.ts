@@ -1,9 +1,12 @@
 import type {
   TeamRelayComplianceDirectory,
+  TeamRelayComplianceScope,
+  TeamRelayHold,
   TeamRelayHoldSpec,
   TeamRelayOrgRole,
   TeamRelayPerson,
   TeamRelaySearchFilters,
+  TeamRelayStatus,
 } from "@t3tools/contracts";
 
 export const isRelayAdmin = (role: TeamRelayOrgRole) => role === "super_admin" || role === "admin";
@@ -42,7 +45,21 @@ function dayBound(day: string, edge: "start" | "end"): string | undefined {
   return edge === "start" ? `${day}T00:00:00.000Z` : `${day}T23:59:59.999Z`;
 }
 
+export type ConversationType = NonNullable<TeamRelayComplianceScope["conversationTypes"]>[number];
+
+export const CONVERSATION_TYPES: ReadonlyArray<ConversationType> = [
+  "public",
+  "private",
+  "dm",
+  "t3_thread",
+  "confidential_dm",
+];
+
 export interface FilterForm {
+  /** Every type searches every conversation. */
+  readonly conversationTypes: ReadonlyArray<ConversationType>;
+  /** Keep every edit and each deleted original, not only the latest version. */
+  readonly includeVersions: boolean;
   readonly custodians: ReadonlyArray<string>;
   readonly channels: ReadonlyArray<string>;
   readonly from: string;
@@ -53,6 +70,8 @@ export interface FilterForm {
 }
 
 export const EMPTY_FILTER_FORM: FilterForm = {
+  conversationTypes: CONVERSATION_TYPES,
+  includeVersions: true,
   custodians: [],
   channels: [],
   from: "",
@@ -76,6 +95,22 @@ export function searchFilters(form: FilterForm): TeamRelaySearchFilters {
     ...(kinds.length > 0 ? { kinds } : {}),
     ...(text ? { text } : {}),
   };
+}
+
+/** The form as a scope with this server's predicates. */
+export function complianceScope(form: FilterForm): TeamRelayComplianceScope {
+  return {
+    filters: searchFilters(form),
+    ...(form.conversationTypes.length < CONVERSATION_TYPES.length
+      ? { conversationTypes: form.conversationTypes }
+      : {}),
+    includeVersions: form.includeVersions,
+  };
+}
+
+/** Whether the form narrows what the relay's own search and export would cover. */
+export function narrowsScope(form: FilterForm): boolean {
+  return form.conversationTypes.length < CONVERSATION_TYPES.length || !form.includeVersions;
 }
 
 export interface HoldForm {
@@ -116,6 +151,44 @@ export function holdSpec(form: HoldForm): TeamRelayHoldSpec | null {
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
   };
+}
+
+/** A hold's terms back in the form, to edit them as a new version. */
+export function holdForm(hold: TeamRelayHold): HoldForm {
+  return {
+    caseId: hold.caseId,
+    name: hold.name,
+    custodians: hold.custodians,
+    channels: hold.channels,
+    query: hold.query ?? "",
+    from: hold.from?.slice(0, 10) ?? "",
+    to: hold.to?.slice(0, 10) ?? "",
+  };
+}
+
+/**
+ * The edited hold's terms. A bound the form left on its day keeps the hold's exact time, so a
+ * hold set by time elsewhere isn't widened just by editing something else.
+ */
+export function editedHoldSpec(form: HoldForm, hold: TeamRelayHold): TeamRelayHoldSpec | null {
+  const spec = holdSpec(form);
+  if (spec === null) return null;
+  const kept = (bound: string | null, day: string) =>
+    bound !== null && bound.slice(0, 10) === day ? bound : undefined;
+  const from = kept(hold.from, form.from);
+  const to = kept(hold.to, form.to);
+  return { ...spec, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
+/**
+ * Whether the compliance session is this client's. Older servers don't say which client opened
+ * it; there every client shares it.
+ */
+export function sessionIsHere(
+  session: NonNullable<TeamRelayStatus["complianceSession"]>,
+  ownSessionId: string | null,
+): boolean {
+  return session.clientSessionId === undefined || session.clientSessionId === ownSessionId;
 }
 
 /** Who a picker or chip names: a relay person, or a compliance directory entry. */

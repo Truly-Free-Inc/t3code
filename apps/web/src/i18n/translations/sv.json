@@ -21417,21 +21417,33 @@
   "8d9ba9f09bbd0e7a": "Regelefterlevnad",
   "5829dae5fa2a06dd": "Efterlevnadssession",
   "61eb646ce75d1dfc": "Öppen",
-  "f56c524c63c61066": ["Öppen till ", ["time"], "."],
+  "0da1429ef46c0e78": [
+    "Öppen på den här enheten till ",
+    ["time"],
+    ". Bevarandebeslut och resultat stängs när den tar slut."
+  ],
+  "a445000103ee1492": "Öppen på en annan enhet",
+  "e54a8d5882472b8f": [
+    "Din session är öppen i en annan klient på den här servern till ",
+    ["time"],
+    ". Bevarandebeslut och sökning stannar där. Avsluta den och bekräfta igen för att arbeta här."
+  ],
+  "32c3b94432fb9f69": "Avsluta efterlevnadssessionen på den andra enheten?",
+  "7e34e69923246606": "Bevarandebeslut och resultat som är öppna där stängs direkt. Du kan bekräfta igen här med en ny Google-inloggning.",
   "751c5ebca3d64b56": "Starta en efterlevnadssession",
   "31a2525e8e67e07b": "Efterlevnadssessioner kräver Google-inloggning. Ange Google-klient-ID ovan.",
-  "b1497166b12e1161": "Logga in med Google igen för att bekräfta att det är du. En session varar i en timme.",
-  "67b62a9dbda3ce76": "Google-inloggning fungerar i en webbläsare. Öppna den här servern i T3 Code på webben för att starta en session; den gäller sedan här också.",
+  "25152d4778291272": "Logga in med Google igen för att bekräfta att det är du. En session varar i en timme och stannar på den här enheten.",
+  "e166d4a9cc4d1b8b": "Google-inloggning fungerar i en webbläsare. Öppna den här servern i T3 Code på webben för att starta en session där.",
   "18561e56d05ef65e": "Rättsliga bevarandebeslut",
   "a2e762bfc203c6ac": "Lägg till ett bevarandebeslut",
   "74a1da05f35c339e": "Bevarade meddelanden kan inte raderas, inte ens av gallringsregler. Förvarare tar med allt de har skrivit och varje kanal de har varit med i; utan förvarare och kanaler omfattar beslutet allt inom sina datum.",
+  "6b8bd400ee33fe57": "Det gick inte att läsa in bevarandebesluten",
+  "bec58b43f715c3b8": "Inga bevarandebeslut än",
   "574a85186aa9c3f6": "Ärende-ID",
   "d2398583904efffd": "Beslutets namn",
   "7f879e9053679146": "Namn (valfritt)",
   "f74fcd88a2fdc87b": "Textsökning",
   "7c7852da0ce81032": "Textsökning (valfritt)",
-  "6b8bd400ee33fe57": "Det gick inte att läsa in bevarandebesluten",
-  "bec58b43f715c3b8": "Inga bevarandebeslut än",
   "c2b1980f27102458": "Allt inom dess datum",
   "79cdbf9dec40cc0d": "en kanal",
   "7eb6aeb25e89a2ea": [["caseId"], " · ", ["name"]],
@@ -21452,57 +21464,18 @@
   ],
   "3d8872f6a60a78cb": "aktivt",
   "f8c030244fa50094": "hävt",
-  "558fb3f855cc5a42": "Det gick inte att läsa in personer och kanaler",
-  "60a917f9a8a1d48c": "(arkiverad)",
-  "ecc6bd61b660e279": "Lägg till kanal",
-  "bc1643a016ecfe7d": "Lägg till förvarare",
-  "9030b0983b9a0c08": "Från (UTC)",
-  "caa8e7b560961e05": "Till (UTC)",
-  "a848c4c6be094e32": "Sök och exportera",
-  "7bfe6d72241ff293": "Filter",
-  "eead3b6478150af8": "Resultaten innehåller raderade och redigerade versioner. Varje sökning och export loggas i reläets granskningslogg.",
-  "81d0dbcf6a44e413": "Text (valfritt)",
-  "1c84e2fbfc2fc82f": "Ärende-ID för export",
-  "7e6d562cd03cf936": "Ärende-ID för export",
-  "916e7b6ce0f5e70a": "Exporten nekades",
-  "db0d532ab63bc572": [
-    "Reläet nekade den här exporten: ",
-    ["detail"],
-    ". Stora ärenden och reläer med export avstängd använder reläets eget exportkommando."
+  "db3c46f478a310ef": ["Redigera bevarandebeslutet ", ["caseId"]],
+  "8fd1609d6ca653c2": [
+    "När du sparar läggs version ",
+    ["version"],
+    " till. Tidigare versioner finns kvar i historiken."
   ],
-  "6bae08decef0a4b5": "Exporten är klar",
-  "e830b4603485a453": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " händelse"],
-        "other": [["count"], " händelser"]
-      }
-    ],
-    ". Kontrollera paketet offline mot manifestets hash:"
+  "71257748ce5e7b95": ["Någon sparade version ", ["version"], " medan du redigerade"],
+  "8c275e119d944a1b": [
+    "Det omfattar nu: ",
+    ["scope"],
+    ". Dina ändringar sparades inte. Börja om från deras version eller avbryt."
   ],
-  "8376699bb8cbee53": ["Ladda ned ", ["path"]],
-  "70146aee37d72bfd": "Inkludera (alla när ingen är vald)",
-  "6f283c61a451770f": "Annan händelse",
-  "43dcc6d24a8f5b49": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " resultat"],
-        "other": [["count"], " resultat"]
-      }
-    ]
-  ],
-  "3f7c007658e9ca66": "Visar de första 500. Snäva in filtren för att se resten.",
-  "64d1dfb5a27d9ad1": "Okänd avsändare",
-  "fbe14a666ad25a10": "Meddelanden och svar",
-  "9b15be97dc875a8d": "Redigeringar",
-  "b2de137d1bb2aa91": "Borttagningar",
-  "b72fabac88ade055": "Reaktioner",
-  "fae8a5797d8d62f6": "Aktivitet i delade trådar",
-  "b81136ac768a723d": "Anslutningar och avhopp",
   "b5a8f9715ec73658": "Avsluta session",
   "603fcf739a87e935": "Lägg till beslut",
   "da91091ea683a6a5": "Aktivt",
@@ -21510,10 +21483,9 @@
   "f3a554b557472d7e": "Dölj historik",
   "5b8cdb141615bc41": "Historik",
   "69fedc392a667d93": "Häv",
-  "8bf884ecbe252c46": "Sök",
-  "a89ae8d0adf1744f": "Exportera",
-  "d6c8fad26b565faa": "Raderad",
-  "43327e5f20dcd255": "Redigerad",
+  "99c4574550d58248": "Redigera",
+  "016da87f8e40ef9e": "Börja från deras version",
+  "703a6f731019ca63": "Spara ny version",
   "e5ed347dbc8b93f8": "Det gick inte att läsa in Google-inloggningen.",
   "4bb800f888d7ebd1": "Medlemmar kan skapa kanaler",
   "4601835e0a2d9aaf": "Medlemmar kan bjuda in personer",
@@ -21607,6 +21579,95 @@
   "7e11663d5385e332": "Delade trådar",
   "ad2f25a6de23c2d7": "Spara för alltid",
   "faa6d1975c7f9f21": "En superadministratör kan återställa dem till Behåll för alltid.",
+  "a848c4c6be094e32": "Sök och exportera",
+  "7bfe6d72241ff293": "Filter",
+  "777dcaa6daa3713d": "Varje sökning, omfångskontroll och export loggas i reläets granskningslogg.",
+  "81d0dbcf6a44e413": "Text (valfritt)",
+  "d53144b9507022bd": "Ta med redigerade och raderade versioner",
+  "1c84e2fbfc2fc82f": "Ärende-ID för export",
+  "7e6d562cd03cf936": "Ärende-ID för export",
+  "40c1a815b770e68e": "Exporter omfattar alla konversationstyper och alla versioner. Välj alla konversationstyper och ta med redigerade och raderade versioner för att exportera.",
+  "080c2b9f15a5bf83": "Det här ärendet är över 25 MB, för stort för att exportera här. Begränsa datumen eller personerna, eller be reläets operatör om en reläexport.",
+  "916e7b6ce0f5e70a": "Exporten nekades",
+  "db0d532ab63bc572": [
+    "Reläet nekade den här exporten: ",
+    ["detail"],
+    ". Stora ärenden och reläer med export avstängd använder reläets eget exportkommando."
+  ],
+  "c32ff4d0bd992104": "Gällande omfång",
+  "56eb4b8190fe3b6c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " meddelande"],
+        "other": [["count"], " meddelanden"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil"],
+        "other": [["count"], " filer"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "f605df90c4275817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konfidentiellt meddelande är bara metadata"],
+        "other": [["count"], " konfidentiella meddelanden är bara metadata"]
+      }
+    ],
+    ": reläet kan inte läsa dem."
+  ],
+  "907dd186175b93f7": "Antalen slutar vid 500. Begränsa filtren för ett exakt antal.",
+  "6d2537bcb225589c": "Konversationer",
+  "6bae08decef0a4b5": "Exporten är klar",
+  "e830b4603485a453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " händelse"],
+        "other": [["count"], " händelser"]
+      }
+    ],
+    ". Kontrollera paketet offline mot manifestets hash:"
+  ],
+  "8376699bb8cbee53": ["Ladda ned ", ["path"]],
+  "70146aee37d72bfd": "Inkludera (alla när ingen är vald)",
+  "6f283c61a451770f": "Annan händelse",
+  "43dcc6d24a8f5b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " resultat"],
+        "other": [["count"], " resultat"]
+      }
+    ]
+  ],
+  "3f7c007658e9ca66": "Visar de första 500. Snäva in filtren för att se resten.",
+  "64d1dfb5a27d9ad1": "Okänd avsändare",
+  "e38b5fc521b28f5e": "Konfidentiella meddelanden",
+  "fbe14a666ad25a10": "Meddelanden och svar",
+  "9b15be97dc875a8d": "Redigeringar",
+  "b2de137d1bb2aa91": "Borttagningar",
+  "b72fabac88ade055": "Reaktioner",
+  "fae8a5797d8d62f6": "Aktivitet i delade trådar",
+  "b81136ac768a723d": "Anslutningar och avhopp",
+  "adb0360f2ff7acb6": "Kontrollera omfång",
+  "8bf884ecbe252c46": "Sök",
+  "a89ae8d0adf1744f": "Exportera",
+  "d6c8fad26b565faa": "Raderad",
+  "43327e5f20dcd255": "Redigerad",
   "1af568cb8c198870": "Meddelanden",
   "616ccce91273be16": "Anslut till en miljö först",
   "5e3c05169fc3d1b3": "Relä-URL",
@@ -22725,6 +22786,12 @@
   "4432746ce5e02f55": "Föreslå",
   "dd33bfc3146a872a": "Prompta",
   "b46cf4f3995a0f6f": "Full",
+  "558fb3f855cc5a42": "Det gick inte att läsa in personer och kanaler",
+  "60a917f9a8a1d48c": "(arkiverad)",
+  "ecc6bd61b660e279": "Lägg till kanal",
+  "bc1643a016ecfe7d": "Lägg till förvarare",
+  "9030b0983b9a0c08": "Från (UTC)",
+  "caa8e7b560961e05": "Till (UTC)",
   "9ca6dc8dd0127c29": "Uppdateringsspåret ändrades inte.",
   "62a91a077eb715c2": [
     "Appen hittade ",
@@ -23449,7 +23516,6 @@
   "73c1111f41ede975": "En bot måste vara i kanalen för att svara. Alla i kanalen ser dess svar, och den kan läsa kanalens historik. Ditt meddelande blir kvar här om du avbryter.",
   "c2d903a8359d6989": "Lägg till och skicka",
   "c60de310b3db4c73": "Kanaler",
-  "6d2537bcb225589c": "Konversationer",
   "8dc600b820d672ed": "Ny kanal",
   "00b9eb5bde360a7a": "Nytt meddelande",
   "a8fd1e79f75e111c": "Starta en konversation med en lagkamrat eller bot.",

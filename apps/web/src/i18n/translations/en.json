@@ -21303,21 +21303,33 @@
   "8d9ba9f09bbd0e7a": "Compliance",
   "5829dae5fa2a06dd": "Compliance session",
   "61eb646ce75d1dfc": "Open",
-  "f56c524c63c61066": ["Open until ", ["time"], "."],
+  "0da1429ef46c0e78": [
+    "Open on this device until ",
+    ["time"],
+    ". Holds and results close when it ends."
+  ],
+  "a445000103ee1492": "Open on another device",
+  "e54a8d5882472b8f": [
+    "Your session is open in another client of this server until ",
+    ["time"],
+    ". Holds and search stay there. To work here, end it and step up again."
+  ],
+  "32c3b94432fb9f69": "End the compliance session on the other device?",
+  "7e34e69923246606": "Holds and results open there close at once. You can step up again here with a fresh Google sign-in.",
   "751c5ebca3d64b56": "Start a compliance session",
   "31a2525e8e67e07b": "Compliance sessions need Google sign-in. Set the Google client ID above.",
-  "b1497166b12e1161": "Sign in with Google again to confirm it's you. A session lasts an hour.",
-  "67b62a9dbda3ce76": "Google sign-in works in a browser. Open this server in T3 Code on the web to start a session; it then applies here too.",
+  "25152d4778291272": "Sign in with Google again to confirm it's you. A session lasts an hour and stays on this device.",
+  "e166d4a9cc4d1b8b": "Google sign-in works in a browser. Open this server in T3 Code on the web to start a session there.",
   "18561e56d05ef65e": "Legal holds",
   "a2e762bfc203c6ac": "Place a hold",
   "74a1da05f35c339e": "Held messages can't be deleted, even by retention. Custodians bring in everything they wrote and every channel they were in; with no custodians or channels, a hold covers everything in its dates.",
+  "6b8bd400ee33fe57": "Could not load holds",
+  "bec58b43f715c3b8": "No holds yet",
   "574a85186aa9c3f6": "Case ID",
   "d2398583904efffd": "Hold name",
   "7f879e9053679146": "Name (optional)",
   "f74fcd88a2fdc87b": "Text query",
   "7c7852da0ce81032": "Text query (optional)",
-  "6b8bd400ee33fe57": "Could not load holds",
-  "bec58b43f715c3b8": "No holds yet",
   "c2b1980f27102458": "Everything in its dates",
   "79cdbf9dec40cc0d": "a channel",
   "7eb6aeb25e89a2ea": [["caseId"], " · ", ["name"]],
@@ -21338,57 +21350,14 @@
   ],
   "3d8872f6a60a78cb": "active",
   "f8c030244fa50094": "released",
-  "558fb3f855cc5a42": "Could not load people and channels",
-  "60a917f9a8a1d48c": "(archived)",
-  "ecc6bd61b660e279": "Add channel",
-  "bc1643a016ecfe7d": "Add custodian",
-  "9030b0983b9a0c08": "From (UTC)",
-  "caa8e7b560961e05": "To (UTC)",
-  "a848c4c6be094e32": "Search and export",
-  "7bfe6d72241ff293": "Filters",
-  "eead3b6478150af8": "Results include deleted and edited versions. Each search and export is recorded in the relay's audit log.",
-  "81d0dbcf6a44e413": "Text (optional)",
-  "1c84e2fbfc2fc82f": "Export case ID",
-  "7e6d562cd03cf936": "Case ID for export",
-  "916e7b6ce0f5e70a": "Export refused",
-  "db0d532ab63bc572": [
-    "The relay refused this export: ",
-    ["detail"],
-    ". Large cases and relays with exports off go through the relay's own export command."
+  "db3c46f478a310ef": ["Edit hold ", ["caseId"]],
+  "8fd1609d6ca653c2": ["Saving adds version ", ["version"], ". Earlier versions stay in History."],
+  "71257748ce5e7b95": ["Someone saved version ", ["version"], " while you were editing"],
+  "8c275e119d944a1b": [
+    "It now covers: ",
+    ["scope"],
+    ". Your changes weren't saved. Start again from their version, or cancel."
   ],
-  "6bae08decef0a4b5": "Export ready",
-  "e830b4603485a453": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " event"],
-        "other": [["count"], " events"]
-      }
-    ],
-    ". Check the bundle offline against the manifest hash:"
-  ],
-  "8376699bb8cbee53": ["Download ", ["path"]],
-  "70146aee37d72bfd": "Include (all when none are picked)",
-  "6f283c61a451770f": "Other event",
-  "43dcc6d24a8f5b49": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " result"],
-        "other": [["count"], " results"]
-      }
-    ]
-  ],
-  "3f7c007658e9ca66": "Showing the first 500. Narrow the filters to see the rest.",
-  "64d1dfb5a27d9ad1": "Unknown sender",
-  "fbe14a666ad25a10": "Messages and replies",
-  "9b15be97dc875a8d": "Edits",
-  "b2de137d1bb2aa91": "Deletions",
-  "b72fabac88ade055": "Reactions",
-  "fae8a5797d8d62f6": "Shared thread activity",
-  "b81136ac768a723d": "Joins and leaves",
   "b5a8f9715ec73658": "End session",
   "603fcf739a87e935": "Place hold",
   "da91091ea683a6a5": "Active",
@@ -21396,10 +21365,9 @@
   "f3a554b557472d7e": "Hide history",
   "5b8cdb141615bc41": "History",
   "69fedc392a667d93": "Release",
-  "8bf884ecbe252c46": "Search",
-  "a89ae8d0adf1744f": "Export",
-  "d6c8fad26b565faa": "Deleted",
-  "43327e5f20dcd255": "Edited",
+  "99c4574550d58248": "Edit",
+  "016da87f8e40ef9e": "Start from their version",
+  "703a6f731019ca63": "Save new version",
   "e5ed347dbc8b93f8": "Google sign-in could not load.",
   "4bb800f888d7ebd1": "Members can create channels",
   "4601835e0a2d9aaf": "Members can invite people",
@@ -21493,6 +21461,95 @@
   "7e11663d5385e332": "Shared threads",
   "ad2f25a6de23c2d7": "Keep forever",
   "faa6d1975c7f9f21": "A Super Admin can set these back to Keep forever.",
+  "a848c4c6be094e32": "Search and export",
+  "7bfe6d72241ff293": "Filters",
+  "777dcaa6daa3713d": "Each search, scope check and export is recorded in the relay's audit log.",
+  "81d0dbcf6a44e413": "Text (optional)",
+  "d53144b9507022bd": "Include edited and deleted versions",
+  "1c84e2fbfc2fc82f": "Export case ID",
+  "7e6d562cd03cf936": "Case ID for export",
+  "40c1a815b770e68e": "Exports cover every conversation type and every version. Pick all conversation types and include edited and deleted versions to export.",
+  "080c2b9f15a5bf83": "This case is over 25 MB, too big to export here. Narrow the dates or people, or ask the relay's operator for a relay export.",
+  "916e7b6ce0f5e70a": "Export refused",
+  "db0d532ab63bc572": [
+    "The relay refused this export: ",
+    ["detail"],
+    ". Large cases and relays with exports off go through the relay's own export command."
+  ],
+  "c32ff4d0bd992104": "Effective scope",
+  "56eb4b8190fe3b6c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message"],
+        "other": [["count"], " messages"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " file"],
+        "other": [["count"], " files"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "f605df90c4275817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " confidential message is metadata only"],
+        "other": [["count"], " confidential messages are metadata only"]
+      }
+    ],
+    ": the relay can't read them."
+  ],
+  "907dd186175b93f7": "Counts stop at 500. Narrow the filters for an exact count.",
+  "6d2537bcb225589c": "Conversations",
+  "6bae08decef0a4b5": "Export ready",
+  "e830b4603485a453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " event"],
+        "other": [["count"], " events"]
+      }
+    ],
+    ". Check the bundle offline against the manifest hash:"
+  ],
+  "8376699bb8cbee53": ["Download ", ["path"]],
+  "70146aee37d72bfd": "Include (all when none are picked)",
+  "6f283c61a451770f": "Other event",
+  "43dcc6d24a8f5b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " result"],
+        "other": [["count"], " results"]
+      }
+    ]
+  ],
+  "3f7c007658e9ca66": "Showing the first 500. Narrow the filters to see the rest.",
+  "64d1dfb5a27d9ad1": "Unknown sender",
+  "e38b5fc521b28f5e": "Confidential messages",
+  "fbe14a666ad25a10": "Messages and replies",
+  "9b15be97dc875a8d": "Edits",
+  "b2de137d1bb2aa91": "Deletions",
+  "b72fabac88ade055": "Reactions",
+  "fae8a5797d8d62f6": "Shared thread activity",
+  "b81136ac768a723d": "Joins and leaves",
+  "adb0360f2ff7acb6": "Check scope",
+  "8bf884ecbe252c46": "Search",
+  "a89ae8d0adf1744f": "Export",
+  "d6c8fad26b565faa": "Deleted",
+  "43327e5f20dcd255": "Edited",
   "1af568cb8c198870": "Messaging",
   "616ccce91273be16": "Connect to an environment first",
   "5e3c05169fc3d1b3": "Relay URL",
@@ -22576,6 +22633,12 @@
   "4432746ce5e02f55": "Suggest",
   "dd33bfc3146a872a": "Prompt",
   "b46cf4f3995a0f6f": "Full",
+  "558fb3f855cc5a42": "Could not load people and channels",
+  "60a917f9a8a1d48c": "(archived)",
+  "ecc6bd61b660e279": "Add channel",
+  "bc1643a016ecfe7d": "Add custodian",
+  "9030b0983b9a0c08": "From (UTC)",
+  "caa8e7b560961e05": "To (UTC)",
   "9ca6dc8dd0127c29": "The update track did not change.",
   "62a91a077eb715c2": [
     "This app found ",
@@ -23299,7 +23362,6 @@
   "73c1111f41ede975": "A bot has to be in the channel to answer. Everyone in the channel will see its replies, and it can read the channel's history. Your message stays here if you cancel.",
   "c2d903a8359d6989": "Add and send",
   "c60de310b3db4c73": "Channels",
-  "6d2537bcb225589c": "Conversations",
   "8dc600b820d672ed": "New channel",
   "00b9eb5bde360a7a": "New message",
   "a8fd1e79f75e111c": "Start a conversation with a teammate or bot.",

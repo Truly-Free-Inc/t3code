@@ -23014,21 +23014,33 @@
   "8d9ba9f09bbd0e7a": "Zgodność",
   "5829dae5fa2a06dd": "Sesja zgodności",
   "61eb646ce75d1dfc": "Otwarta",
-  "f56c524c63c61066": ["Otwarta do ", ["time"], "."],
+  "0da1429ef46c0e78": [
+    "Otwarta na tym urządzeniu do ",
+    ["time"],
+    ". Blokady i wyniki zamykają się po jej zakończeniu."
+  ],
+  "a445000103ee1492": "Otwarta na innym urządzeniu",
+  "e54a8d5882472b8f": [
+    "Twoja sesja jest otwarta w innym kliencie tego serwera do ",
+    ["time"],
+    ". Blokady i wyszukiwanie zostają tam. Aby pracować tutaj, zakończ ją i potwierdź tożsamość ponownie."
+  ],
+  "32c3b94432fb9f69": "Zakończyć sesję zgodności na drugim urządzeniu?",
+  "7e34e69923246606": "Otwarte tam blokady i wyniki zamkną się od razu. Tutaj możesz potwierdzić tożsamość ponownie, logując się na nowo przez Google.",
   "751c5ebca3d64b56": "Rozpocznij sesję zgodności",
   "31a2525e8e67e07b": "Sesje zgodności wymagają logowania przez Google. Ustaw powyżej identyfikator klienta Google.",
-  "b1497166b12e1161": "Zaloguj się ponownie przez Google, aby potwierdzić, że to Ty. Sesja trwa godzinę.",
-  "67b62a9dbda3ce76": "Logowanie przez Google działa w przeglądarce. Otwórz ten serwer w T3 Code w przeglądarce, aby rozpocząć sesję; potem obowiązuje także tutaj.",
+  "25152d4778291272": "Zaloguj się ponownie przez Google, aby potwierdzić, że to ty. Sesja trwa godzinę i zostaje na tym urządzeniu.",
+  "e166d4a9cc4d1b8b": "Logowanie przez Google działa w przeglądarce. Otwórz ten serwer w T3 Code w przeglądarce, aby tam rozpocząć sesję.",
   "18561e56d05ef65e": "Blokady prawne",
   "a2e762bfc203c6ac": "Nałóż blokadę",
   "74a1da05f35c339e": "Zablokowanych wiadomości nie można usunąć, nawet przez zasady przechowywania. Powiernicy wnoszą wszystko, co napisali, i każdy kanał, w którym byli; bez powierników i kanałów blokada obejmuje wszystko w swoim zakresie dat.",
+  "6b8bd400ee33fe57": "Nie udało się wczytać blokad",
+  "bec58b43f715c3b8": "Brak blokad",
   "574a85186aa9c3f6": "ID sprawy",
   "d2398583904efffd": "Nazwa blokady",
   "7f879e9053679146": "Nazwa (opcjonalnie)",
   "f74fcd88a2fdc87b": "Zapytanie tekstowe",
   "7c7852da0ce81032": "Zapytanie tekstowe (opcjonalnie)",
-  "6b8bd400ee33fe57": "Nie udało się wczytać blokad",
-  "bec58b43f715c3b8": "Brak blokad",
   "c2b1980f27102458": "Wszystko w jej zakresie dat",
   "79cdbf9dec40cc0d": "kanał",
   "7eb6aeb25e89a2ea": [["caseId"], " · ", ["name"]],
@@ -23049,61 +23061,18 @@
   ],
   "3d8872f6a60a78cb": "aktywna",
   "f8c030244fa50094": "zwolniona",
-  "558fb3f855cc5a42": "Nie udało się wczytać osób i kanałów",
-  "60a917f9a8a1d48c": "(zarchiwizowany)",
-  "ecc6bd61b660e279": "Dodaj kanał",
-  "bc1643a016ecfe7d": "Dodaj powiernika",
-  "9030b0983b9a0c08": "Od (UTC)",
-  "caa8e7b560961e05": "Do (UTC)",
-  "a848c4c6be094e32": "Wyszukiwanie i eksport",
-  "7bfe6d72241ff293": "Filtry",
-  "eead3b6478150af8": "Wyniki obejmują usunięte i edytowane wersje. Każde wyszukiwanie i eksport trafia do dziennika audytu przekaźnika.",
-  "81d0dbcf6a44e413": "Tekst (opcjonalnie)",
-  "1c84e2fbfc2fc82f": "ID sprawy do eksportu",
-  "7e6d562cd03cf936": "ID sprawy do eksportu",
-  "916e7b6ce0f5e70a": "Eksport odrzucony",
-  "db0d532ab63bc572": [
-    "Przekaźnik odrzucił ten eksport: ",
-    ["detail"],
-    ". Duże sprawy i przekaźniki z wyłączonym eksportem korzystają z własnego polecenia eksportu przekaźnika."
+  "db3c46f478a310ef": ["Edytuj blokadę ", ["caseId"]],
+  "8fd1609d6ca653c2": [
+    "Zapisanie doda wersję ",
+    ["version"],
+    ". Wcześniejsze wersje zostają w historii."
   ],
-  "6bae08decef0a4b5": "Eksport gotowy",
-  "e830b4603485a453": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " zdarzenie"],
-        "few": [["count"], " zdarzenia"],
-        "many": [["count"], " zdarzeń"],
-        "other": [["count"], " zdarzenia"]
-      }
-    ],
-    ". Sprawdź paczkę offline za pomocą skrótu manifestu:"
+  "71257748ce5e7b95": ["Ktoś zapisał wersję ", ["version"], " w trakcie edycji"],
+  "8c275e119d944a1b": [
+    "Obejmuje teraz: ",
+    ["scope"],
+    ". Twoje zmiany nie zostały zapisane. Zacznij od ich wersji albo anuluj."
   ],
-  "8376699bb8cbee53": ["Pobierz ", ["path"]],
-  "70146aee37d72bfd": "Uwzględnij (wszystkie, gdy nic nie wybrano)",
-  "6f283c61a451770f": "Inne zdarzenie",
-  "43dcc6d24a8f5b49": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wynik"],
-        "few": [["count"], " wyniki"],
-        "many": [["count"], " wyników"],
-        "other": [["count"], " wyniku"]
-      }
-    ]
-  ],
-  "3f7c007658e9ca66": "Wyświetlono pierwsze 500. Zawęź filtry, aby zobaczyć resztę.",
-  "64d1dfb5a27d9ad1": "Nieznany nadawca",
-  "fbe14a666ad25a10": "Wiadomości i odpowiedzi",
-  "9b15be97dc875a8d": "Edycje",
-  "b2de137d1bb2aa91": "Usunięcia",
-  "b72fabac88ade055": "Reakcje",
-  "fae8a5797d8d62f6": "Aktywność we wspólnych wątkach",
-  "b81136ac768a723d": "Dołączenia i wyjścia",
   "b5a8f9715ec73658": "Zakończ sesję",
   "603fcf739a87e935": "Nałóż blokadę",
   "da91091ea683a6a5": "Aktywna",
@@ -23111,10 +23080,9 @@
   "f3a554b557472d7e": "Ukryj historię",
   "5b8cdb141615bc41": "Historia",
   "69fedc392a667d93": "Zwolnij",
-  "8bf884ecbe252c46": "Szukaj",
-  "a89ae8d0adf1744f": "Eksportuj",
-  "d6c8fad26b565faa": "Usunięte",
-  "43327e5f20dcd255": "Edytowane",
+  "99c4574550d58248": "Edytuj",
+  "016da87f8e40ef9e": "Zacznij od ich wersji",
+  "703a6f731019ca63": "Zapisz nową wersję",
   "e5ed347dbc8b93f8": "Nie udało się wczytać logowania przez Google.",
   "4bb800f888d7ebd1": "Członkowie mogą tworzyć kanały",
   "4601835e0a2d9aaf": "Członkowie mogą zapraszać osoby",
@@ -23212,6 +23180,105 @@
   "7e11663d5385e332": "Udostępnione wątki",
   "ad2f25a6de23c2d7": "Przechowuj na zawsze",
   "faa6d1975c7f9f21": "Superadministrator może przywrócić je do „Przechowuj na zawsze”.",
+  "a848c4c6be094e32": "Wyszukiwanie i eksport",
+  "7bfe6d72241ff293": "Filtry",
+  "777dcaa6daa3713d": "Każde wyszukiwanie, sprawdzenie zakresu i eksport jest zapisywane w dzienniku audytu relay.",
+  "81d0dbcf6a44e413": "Tekst (opcjonalnie)",
+  "d53144b9507022bd": "Uwzględnij edytowane i usunięte wersje",
+  "1c84e2fbfc2fc82f": "ID sprawy do eksportu",
+  "7e6d562cd03cf936": "ID sprawy do eksportu",
+  "40c1a815b770e68e": "Eksporty obejmują wszystkie typy rozmów i każdą wersję. Aby wyeksportować, wybierz wszystkie typy rozmów i uwzględnij edytowane i usunięte wersje.",
+  "080c2b9f15a5bf83": "Ta sprawa przekracza 25 MB, więc jest za duża do eksportu tutaj. Zawęź daty lub osoby albo poproś operatora relay o eksport z relay.",
+  "916e7b6ce0f5e70a": "Eksport odrzucony",
+  "db0d532ab63bc572": [
+    "Przekaźnik odrzucił ten eksport: ",
+    ["detail"],
+    ". Duże sprawy i przekaźniki z wyłączonym eksportem korzystają z własnego polecenia eksportu przekaźnika."
+  ],
+  "c32ff4d0bd992104": "Obowiązujący zakres",
+  "56eb4b8190fe3b6c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wiadomość"],
+        "few": [["count"], " wiadomości"],
+        "many": [["count"], " wiadomości"],
+        "other": [["count"], " wiadomości"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plik"],
+        "few": [["count"], " pliki"],
+        "many": [["count"], " plików"],
+        "other": [["count"], " pliku"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "f605df90c4275817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " poufna wiadomość to tylko metadane"],
+        "few": [["count"], " poufne wiadomości to tylko metadane"],
+        "many": [["count"], " poufnych wiadomości to tylko metadane"],
+        "other": [["count"], " poufnej wiadomości to tylko metadane"]
+      }
+    ],
+    ": relay nie może tego odczytać."
+  ],
+  "907dd186175b93f7": "Liczba zatrzymuje się na 500. Zawęź filtry, aby poznać dokładną liczbę.",
+  "6d2537bcb225589c": "Rozmowy",
+  "6bae08decef0a4b5": "Eksport gotowy",
+  "e830b4603485a453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " zdarzenie"],
+        "few": [["count"], " zdarzenia"],
+        "many": [["count"], " zdarzeń"],
+        "other": [["count"], " zdarzenia"]
+      }
+    ],
+    ". Sprawdź paczkę offline za pomocą skrótu manifestu:"
+  ],
+  "8376699bb8cbee53": ["Pobierz ", ["path"]],
+  "70146aee37d72bfd": "Uwzględnij (wszystkie, gdy nic nie wybrano)",
+  "6f283c61a451770f": "Inne zdarzenie",
+  "43dcc6d24a8f5b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wynik"],
+        "few": [["count"], " wyniki"],
+        "many": [["count"], " wyników"],
+        "other": [["count"], " wyniku"]
+      }
+    ]
+  ],
+  "3f7c007658e9ca66": "Wyświetlono pierwsze 500. Zawęź filtry, aby zobaczyć resztę.",
+  "64d1dfb5a27d9ad1": "Nieznany nadawca",
+  "e38b5fc521b28f5e": "Poufne wiadomości",
+  "fbe14a666ad25a10": "Wiadomości i odpowiedzi",
+  "9b15be97dc875a8d": "Edycje",
+  "b2de137d1bb2aa91": "Usunięcia",
+  "b72fabac88ade055": "Reakcje",
+  "fae8a5797d8d62f6": "Aktywność we wspólnych wątkach",
+  "b81136ac768a723d": "Dołączenia i wyjścia",
+  "adb0360f2ff7acb6": "Sprawdź zakres",
+  "8bf884ecbe252c46": "Szukaj",
+  "a89ae8d0adf1744f": "Eksportuj",
+  "d6c8fad26b565faa": "Usunięte",
+  "43327e5f20dcd255": "Edytowane",
   "1af568cb8c198870": "Wiadomości",
   "616ccce91273be16": "Najpierw połącz się ze środowiskiem",
   "5e3c05169fc3d1b3": "URL przekaźnika",
@@ -24376,6 +24443,12 @@
   "4432746ce5e02f55": "Sugerowanie",
   "dd33bfc3146a872a": "Promptowanie",
   "b46cf4f3995a0f6f": "Pełny",
+  "558fb3f855cc5a42": "Nie udało się wczytać osób i kanałów",
+  "60a917f9a8a1d48c": "(zarchiwizowany)",
+  "ecc6bd61b660e279": "Dodaj kanał",
+  "bc1643a016ecfe7d": "Dodaj powiernika",
+  "9030b0983b9a0c08": "Od (UTC)",
+  "caa8e7b560961e05": "Do (UTC)",
   "9ca6dc8dd0127c29": "Ścieżka aktualizacji nie została zmieniona.",
   "62a91a077eb715c2": [
     "Ta aplikacja znalazła ",
@@ -25227,7 +25300,6 @@
   "73c1111f41ede975": "Bot musi być w kanale, aby odpowiadać. Wszyscy w kanale zobaczą jego odpowiedzi, a bot będzie mógł czytać historię kanału. Twoja wiadomość zostanie tutaj, jeśli anulujesz.",
   "c2d903a8359d6989": "Dodaj i wyślij",
   "c60de310b3db4c73": "Kanały",
-  "6d2537bcb225589c": "Rozmowy",
   "8dc600b820d672ed": "Nowy kanał",
   "00b9eb5bde360a7a": "Nowa wiadomość",
   "a8fd1e79f75e111c": "Zacznij rozmowę z kolegą z zespołu lub botem.",
