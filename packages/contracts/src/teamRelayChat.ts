@@ -38,6 +38,7 @@ export type TeamRelayAttachment = typeof TeamRelayAttachment.Type;
 
 /** One emoji's reactions (NIP-25, kind 7) on a message. */
 export const TeamRelayReaction = Schema.Struct({
+  authors: Schema.optionalKey(Schema.Array(Pubkey)),
   emoji: Schema.String,
   count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   /** This person's own reaction with this emoji; a `delete` of it takes the reaction back. */

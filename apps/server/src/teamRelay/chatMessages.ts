@@ -80,10 +80,13 @@ const entryOf = (event: NostrEvent): Entry => ({
 });
 
 const render = (entry: Entry, me: string): TeamRelayChatMessage => {
-  const reactions = new Map<string, TeamRelayReaction>();
+  const reactions = new Map<string, TeamRelayReaction & { authors: string[] }>();
   for (const [id, { emoji, author }] of entry.reactions) {
     const previous = reactions.get(emoji);
+    const authors = previous?.authors ?? [];
+    authors.push(author);
     reactions.set(emoji, {
+      authors,
       ...previous,
       emoji,
       count: (previous?.count ?? 0) + 1,
