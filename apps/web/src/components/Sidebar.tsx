@@ -289,7 +289,7 @@ import {
   useNavigateToSection,
   type AppSection,
 } from "./sidebar/mainAppLocation";
-import { SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
+import { SidebarMessagingHeader, SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
@@ -1161,6 +1161,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const navigateToSection = useNavigateToSection();
+  const [messagingSearchQuery, setMessagingSearchQuery] = useState("");
   const [botSearchQuery, setBotSearchQuery] = useState("");
   const routeDraftThread = useComposerDraftStore((store) =>
     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
@@ -3590,7 +3591,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onSearchQueryChange={setBotSearchQuery}
                 onNewBot={handleNewBot}
               />
-            ) : sidebarMode === "messaging" ? null : (
+            ) : sidebarMode === "messaging" ? (
+              <SidebarMessagingHeader
+                searchQuery={messagingSearchQuery}
+                onSearchQueryChange={setMessagingSearchQuery}
+              />
+            ) : (
               <SidebarThreadHeader
                 hasProjects={projectGroups.length > 0}
                 projectScope={
@@ -3679,7 +3685,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ) : sidebarMode === "messaging" ? (
           <SidebarGroup className="flex-1" role="presentation">
             <SidebarMessagingNav
+              searchQuery={messagingSearchQuery}
               onNavigate={() => {
+                setMessagingSearchQuery("");
                 if (isMobile) setOpenMobile(false);
               }}
             />

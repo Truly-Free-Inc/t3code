@@ -6,24 +6,28 @@ import {
   type TeamRelayChatOverview,
   type TeamRelayConversation,
 } from "@t3tools/contracts";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CompassIcon, MessagesSquareIcon, SearchIcon, UsersIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { isElectron } from "~/env";
 import { resolveShortcutCommand } from "~/keybindings";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
-import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { useEnvironmentQuery } from "~/state/query";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { isRelayAdminRole } from "../comms/comms.logic";
 import { Button } from "../ui/button";
-import { SidebarInset, useSidebar } from "../ui/sidebar";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { useTeamRelayChatEnvironmentId } from "./teamRelayAvailability";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
+import { useSidebarMobile } from "../ui/sidebar";
+import { MessagingHeader } from "./MessagingHeader";
 import {
   TeamRelayBrowseChannelsDialog,
   TeamRelayCreateChannelDialog,
@@ -41,44 +45,11 @@ const SEARCH_COMMANDS = new Set(["chat.find", "messaging.search"]);
  * Messaging: channels, DMs, confidential DMs and threads shared with this person. Messages
  * reach the browser only for the conversation on screen; the rest send a small ping.
  */
-export function TeamRelayChatPage() {
-  const gt = useGT();
-  const environmentId = useTeamRelayChatEnvironmentId();
-  return (
-    <SidebarInset
-      {...workspaceAreaProps("team-relay", 1)}
-      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
-    >
-      <div className="flex min-h-0 flex-1 flex-col bg-background">
-        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`}>
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">
-                <T>Messaging</T>
-              </h1>
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-        </WorkspacePageHeader>
-        {environmentId === null ? (
-          <p className="p-6 text-muted-foreground text-sm">
-            {gt`Messaging isn't set up for this server yet. Open Settings → Messaging to connect.`}
-          </p>
-        ) : (
-          <TeamRelayChat key={environmentId} environmentId={environmentId} />
-        )}
-      </div>
-    </SidebarInset>
-  );
-}
-
-/**
- * The Messaging client. It sizes by its own width, not the window's: under 768px it shows the
- * list or one conversation, and from 1024px a thread sits beside the stream.
- */
 export function TeamRelayChat({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const router = useRouter();
   const search = useSearch({ strict: false }) as { readonly c?: string };
   const conversation = parseConversationKey(search.c);
   const overview = useEnvironmentQuery(
@@ -90,9 +61,9 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   const { act } = useTeamRelayChatAction(environmentId);
   const dialog = useMessagingDialog();
   const setDialog = openMessagingDialog;
-  const { isMobile, setOpenMobile } = useSidebar();
-  const [jump, setJump] = useState<TeamRelayJump | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const [jump, setJump] = useState<(TeamRelayJump & { groupId: string }) | null>(null);
+  const [notice, setNotice] = useState<{ groupId: string; text: string } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const isOrgAdmin = isRelayAdminRole(status.data?.identity?.orgRole ?? null);
 
@@ -105,12 +76,14 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   };
   const jumpTo = async (groupId: string, messageId: string) => {
     const target: TeamRelayConversation = { _tag: "group", groupId };
+    const location = router.state.location;
     const around = await act({
       _tag: "fetchAround",
       around: { conversation: target, eventId: messageId, before: 25, after: 25 },
     });
+    if (router.state.location !== location) return;
     void navigate({ to: "/messaging/chat", search: { c: teamRelayConversationKey(target) } });
-    setJump({ key: Date.now(), messageId, page: around?.around ?? null });
+    setJump({ key: Date.now(), groupId, messageId, page: around?.around ?? null });
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the dialog store outlives this page; leaving Messaging closes whatever was open
@@ -136,59 +109,68 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
   }, [keybindings]);
 
   if (overview.data === null) {
-    return overview.error ? (
-      <div className="grid justify-items-start gap-2 p-6" role="alert">
-        <p className="text-destructive text-sm">
-          {teamRelayFailure(overview.failure) ?? overview.error}
-        </p>
-        <Button size="xs" variant="outline" onClick={() => overview.refresh()}>
-          <T>Try again</T>
-        </Button>
-      </div>
-    ) : (
-      <div
-        className="flex min-h-0 flex-1"
-        aria-busy="true"
-        aria-label={gt`Connecting to Messaging`}
-      >
-        <p className="p-6 text-muted-foreground text-sm">{gt`Connecting to Messaging…`}</p>
-      </div>
+    return (
+      <>
+        <MessagingHeader />
+        {overview.error ? (
+          <div className="grid justify-items-start gap-2 p-6" role="alert">
+            <p className="text-destructive text-sm">
+              {teamRelayFailure(overview.failure) ?? overview.error}
+            </p>
+            <Button size="xs" variant="outline" onClick={() => overview.refresh()}>
+              <T>Try again</T>
+            </Button>
+          </div>
+        ) : (
+          <div
+            className="flex min-h-0 flex-1"
+            aria-busy="true"
+            aria-label={gt`Connecting to Messaging`}
+          >
+            <p className="p-6 text-muted-foreground text-sm">{gt`Connecting to Messaging…`}</p>
+          </div>
+        )}
+      </>
     );
   }
   const data = overview.data;
   const groupId = conversation?._tag === "group" ? conversation.groupId : null;
 
+  const activeJump = jump?.groupId === groupId ? jump : null;
+
   return (
-    <div ref={root} className="@container/messaging flex min-h-0 flex-1">
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {notice ? (
-          <p className="border-b bg-warning-surface px-4 py-1.5 text-xs" role="status">
-            {notice}
-            <Button size="xs" variant="link" onClick={() => setNotice(null)}>
-              <T context="dismiss a notice">Dismiss</T>
-            </Button>
-          </p>
-        ) : null}
-        {conversation === null ? (
+    <div ref={root} className="@container/messaging flex min-h-0 flex-1 flex-col">
+      {conversation === null ? (
+        <>
+          <MessagingHeader />
           <EmptyState overview={data} onDialog={setDialog} />
-        ) : (
-          <TeamRelayConversationPane
-            key={`${teamRelayConversationKey(conversation)}:${jump?.key ?? 0}`}
-            environmentId={environmentId}
-            overview={data}
-            conversation={conversation}
-            isOrgAdmin={isOrgAdmin}
-            jump={jump}
-            onBack={() => {
-              select(null);
-              // Below md the sidebar is a sheet; going back means showing the conversation list.
-              if (isMobile) setOpenMobile(true);
-            }}
-            onSearch={() => setDialog("search")}
-            onOverviewChanged={() => overview.refresh()}
-          />
-        )}
-      </main>
+        </>
+      ) : (
+        <TeamRelayConversationPane
+          key={`${teamRelayConversationKey(conversation)}:${activeJump?.key ?? 0}`}
+          environmentId={environmentId}
+          overview={data}
+          conversation={conversation}
+          isOrgAdmin={isOrgAdmin}
+          jump={activeJump}
+          onBack={() => {
+            select(null);
+            // Below md the sidebar is a sheet; going back means showing the conversation list.
+            if (isMobile) setOpenMobile(true);
+          }}
+          onSearch={() => setDialog("search")}
+          onOverviewChanged={() => overview.refresh()}
+        >
+          {notice && notice.groupId === groupId ? (
+            <p className="border-b bg-warning-surface px-4 py-1.5 text-xs" role="status">
+              {notice.text}
+              <Button size="xs" variant="link" onClick={() => setNotice(null)}>
+                <T context="dismiss a notice">Dismiss</T>
+              </Button>
+            </p>
+          ) : null}
+        </TeamRelayConversationPane>
+      )}
       {dialog === "search" ? (
         <TeamRelaySearchDialog
           environmentId={environmentId}
@@ -205,7 +187,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
           onClose={() => setDialog(null)}
           onCreated={(created, warning) => {
             setDialog(null);
-            setNotice(warning);
+            setNotice(warning ? { groupId: created, text: warning } : null);
             overview.refresh();
             select({ _tag: "group", groupId: created });
           }}
@@ -248,32 +230,36 @@ function EmptyState({
   const gt = useGT();
   const joined = overview.channels.some((channel) => channel.member);
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <MessagesSquareIcon aria-hidden className="size-10 opacity-40" />
-      <div className="grid gap-1">
-        <p className="font-medium">
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <MessagesSquareIcon />
+        </EmptyMedia>
+        <EmptyTitle>
           {joined ? gt`Pick a channel or conversation` : gt`Welcome to Messaging`}
-        </p>
-        <p className="max-w-sm text-muted-foreground text-sm">
+        </EmptyTitle>
+        <EmptyDescription>
           {joined
             ? gt`Or start something new. Everything here is kept forever.`
             : gt`Join a channel to see what your team is talking about, or start a conversation with a teammate or bot.`}
-        </p>
-      </div>
-      <div className="flex flex-wrap justify-center gap-2">
-        <Button size="sm" variant="outline" onClick={() => onDialog("browse")}>
-          <CompassIcon />
-          <T>Browse channels</T>
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => onDialog("dm")}>
-          <UsersIcon />
-          <T>New message</T>
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => onDialog("search")}>
-          <SearchIcon />
-          <T>Search</T>
-        </Button>
-      </div>
-    </div>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => onDialog("browse")}>
+            <CompassIcon />
+            <T>Browse channels</T>
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => onDialog("dm")}>
+            <UsersIcon />
+            <T>New message</T>
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => onDialog("search")}>
+            <SearchIcon />
+            <T>Search</T>
+          </Button>
+        </div>
+      </EmptyContent>
+    </Empty>
   );
 }

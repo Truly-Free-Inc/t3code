@@ -22,7 +22,7 @@ import {
   SearchIcon,
   UsersIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
@@ -41,6 +41,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Skeleton } from "../ui/skeleton";
+import { MessagingHeader } from "./MessagingHeader";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import { TeamRelayComposer, type TeamRelayComposerSubmit } from "./TeamRelayComposer";
 import {
@@ -79,6 +80,7 @@ export function TeamRelayConversationPane({
   onBack,
   onSearch,
   onOverviewChanged,
+  children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -88,6 +90,7 @@ export function TeamRelayConversationPane({
   readonly onBack: () => void;
   readonly onSearch: () => void;
   readonly onOverviewChanged: () => void;
+  readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -297,10 +300,11 @@ export function TeamRelayConversationPane({
 
   const requests = thread ? pendingRequests(items) : [];
 
-  return (
-    <div className="relative flex min-h-0 flex-1">
-      <section aria-label={title} className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-11 items-center gap-1.5 border-b px-2 py-1.5 @md/pane:px-4">
+  const header = (
+    <MessagingHeader
+      title={title}
+      icon={
+        <>
           <Button
             size="icon-sm"
             variant="ghost"
@@ -317,110 +321,112 @@ export function TeamRelayConversationPane({
           ) : (
             <HashIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
           )}
-          <h2 className="min-w-0 truncate font-medium text-sm">{title}</h2>
-          {confidential ? (
-            <Badge variant="outline" className="hidden @md/pane:inline-flex">
-              <T>End-to-end encrypted</T>
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="hidden @md/pane:inline-flex">
-              <T>Keep forever</T>
-            </Badge>
-          )}
-          {archived ? (
-            <Badge variant="outline">
-              <ArchiveIcon aria-hidden />
-              <T context="channel state">Archived</T>
-            </Badge>
-          ) : null}
-          {level ? <Badge variant="outline">{messages(SHARE_LEVEL_LABELS[level])}</Badge> : null}
-          {channel?.about ? (
-            <span className="hidden min-w-0 truncate text-muted-foreground text-xs @2xl/pane:inline">
-              {channel.about}
-            </span>
-          ) : null}
-          <div className="flex-1" />
-          {thread && canThread("interrupt") ? (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              onClick={() =>
-                void act({ _tag: "threadAction", groupId: thread.groupId, action: "interrupt" })
-              }
-            >
-              <T context="stop the running agent">Stop</T>
-            </Button>
-          ) : null}
-          {channel && channel.kind === "public" && !channel.member && !archived ? (
-            <Button
-              size="xs"
-              disabled={busy}
-              onClick={() => void refreshing({ _tag: "join", groupId: channel.groupId })}
-            >
-              <T context="join a chat channel">Join</T>
-            </Button>
-          ) : null}
-          {!confidential ? (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Search Messaging`}
-              onClick={onSearch}
-            >
-              <SearchIcon />
-            </Button>
-          ) : null}
-          {channel && channel.kind !== "t3_thread" && (channel.pins?.length ?? 0) > 0 ? (
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={gt`Pinned messages (${{ count: channel.pins?.length ?? 0 }})`}
-                  />
-                }
-              >
-                <PinIcon />
-                <span aria-hidden>{channel.pins?.length ?? 0}</span>
-              </PopoverTrigger>
-              <PopoverPopup align="end" className="w-80">
-                <div className="grid gap-2">
-                  <p className="font-medium text-sm">
-                    <T>Pinned messages</T>
-                  </p>
-                  {pinned.length === 0 ? (
-                    <p className="text-muted-foreground text-xs">
-                      {gt`The pinned messages aren't loaded yet. Scroll back to find them.`}
-                    </p>
-                  ) : (
-                    pinned.map((item) => (
-                      <div key={item.id} className="grid gap-0.5 rounded-md border px-2 py-1.5">
-                        <span className="text-muted-foreground text-xs">
-                          {displayName(item.message.author, overview.people)}
-                        </span>
-                        <span className="line-clamp-3 text-sm">
-                          {item.removed ? gt`This message was removed.` : item.message.content}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </PopoverPopup>
-            </Popover>
-          ) : null}
-          {channel ? (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Channel details`}
-              onClick={() => setInfoOpen(true)}
-            >
-              <InfoIcon />
-            </Button>
-          ) : null}
-        </div>
+        </>
+      }
+    >
+      {confidential ? (
+        <Badge variant="outline" className="hidden @md/messaging:inline-flex">
+          <T>End-to-end encrypted</T>
+        </Badge>
+      ) : (
+        <Badge variant="outline" className="hidden @md/messaging:inline-flex">
+          <T>Keep forever</T>
+        </Badge>
+      )}
+      {archived ? (
+        <Badge variant="outline">
+          <ArchiveIcon aria-hidden />
+          <T context="channel state">Archived</T>
+        </Badge>
+      ) : null}
+      {level ? <Badge variant="outline">{messages(SHARE_LEVEL_LABELS[level])}</Badge> : null}
+      {channel?.about ? (
+        <span className="hidden min-w-0 truncate text-muted-foreground text-xs @2xl/messaging:inline">
+          {channel.about}
+        </span>
+      ) : null}
+      <div className="flex-1" />
+      {thread && canThread("interrupt") ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            void act({ _tag: "threadAction", groupId: thread.groupId, action: "interrupt" })
+          }
+        >
+          <T context="stop the running agent">Stop</T>
+        </Button>
+      ) : null}
+      {channel && channel.kind === "public" && !channel.member && !archived ? (
+        <Button
+          size="xs"
+          disabled={busy}
+          onClick={() => void refreshing({ _tag: "join", groupId: channel.groupId })}
+        >
+          <T context="join a chat channel">Join</T>
+        </Button>
+      ) : null}
+      {!confidential ? (
+        <Button size="icon-sm" variant="ghost" aria-label={gt`Search Messaging`} onClick={onSearch}>
+          <SearchIcon />
+        </Button>
+      ) : null}
+      {channel && channel.kind !== "t3_thread" && (channel.pins?.length ?? 0) > 0 ? (
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={gt`Pinned messages (${{ count: channel.pins?.length ?? 0 }})`}
+              />
+            }
+          >
+            <PinIcon />
+            <span aria-hidden>{channel.pins?.length ?? 0}</span>
+          </PopoverTrigger>
+          <PopoverPopup align="end" className="w-80">
+            <div className="grid gap-2">
+              <p className="font-medium text-sm">
+                <T>Pinned messages</T>
+              </p>
+              {pinned.length === 0 ? (
+                <p className="text-muted-foreground text-xs">
+                  {gt`The pinned messages aren't loaded yet. Scroll back to find them.`}
+                </p>
+              ) : (
+                pinned.map((item) => (
+                  <div key={item.id} className="grid gap-0.5 rounded-md border px-2 py-1.5">
+                    <span className="text-muted-foreground text-xs">
+                      {displayName(item.message.author, overview.people)}
+                    </span>
+                    <span className="line-clamp-3 text-sm">
+                      {item.removed ? gt`This message was removed.` : item.message.content}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
+      {channel ? (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Channel details`}
+          onClick={() => setInfoOpen(true)}
+        >
+          <InfoIcon />
+        </Button>
+      ) : null}
+    </MessagingHeader>
+  );
+
+  const body = (
+    <div className="relative flex min-h-0 flex-1">
+      <section aria-label={title} className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col">
         {channel?.kind === "dm" ? (
           <p className="border-b bg-muted/40 px-4 py-1.5 text-muted-foreground text-xs">
             {gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
@@ -685,5 +691,12 @@ export function TeamRelayConversationPane({
         </AlertDialogPopup>
       </AlertDialog>
     </div>
+  );
+  return (
+    <>
+      {header}
+      {children}
+      {body}
+    </>
   );
 }

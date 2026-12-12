@@ -1,5 +1,5 @@
 import type { EnvironmentId, TeamRelayStatus } from "@t3tools/contracts";
-import { Link, Navigate, Outlet } from "@tanstack/react-router";
+import { Link, Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { createContext, useContext, type ReactNode } from "react";
 
@@ -11,9 +11,10 @@ import { Skeleton } from "../ui/skeleton";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { MessagingHeader } from "../teamRelay/MessagingHeader";
 import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
-import type { CommsTab } from "./comms.logic";
+import { COMMS_TAB_PATHS, type CommsTab } from "./comms.logic";
 import { useCommsTabs } from "./useCommsTabs";
 
 interface CommsContextValue {
@@ -46,7 +47,7 @@ export function CommsLayout() {
       <div className="flex min-h-0 flex-1 flex-col bg-background">
         {environmentId === null ? (
           <>
-            <CommsHeader />
+            <MessagingHeader />
             <SignInEmptyState />
           </>
         ) : (
@@ -69,10 +70,15 @@ function CommsBody({
   readonly children: ReactNode;
 }) {
   const { status, statusSettled, tabs } = useCommsTabs(environmentId);
+  const onChat = useLocation({ select: (location) => location.pathname === COMMS_TAB_PATHS.chat });
   const signedOut = status?.state === "unbound" || status?.state === "not-configured";
   return (
     <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
-      {header === "messaging" ? <CommsHeader /> : <OrgBotsHeader />}
+      {header === "org-bots" ? (
+        <OrgBotsHeader />
+      ) : signedOut || !onChat ? (
+        <MessagingHeader />
+      ) : null}
       {signedOut ? (
         <SignInEmptyState />
       ) : (
@@ -134,22 +140,6 @@ function SignInEmptyState() {
     <div className="flex flex-1 items-start justify-center overflow-y-auto scrollbar-gutter-both p-6 pt-12">
       <MessagingSignInPrompt variant="panel" />
     </div>
-  );
-}
-
-/** Just the title: Messaging's sections and conversations are in the main sidebar. */
-function CommsHeader() {
-  const gt = useGT();
-  return (
-    <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-      <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`}>
-        <WorkspaceBreadcrumbItem current>
-          <h1 className="truncate">
-            <T>Messaging</T>
-          </h1>
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
-    </WorkspacePageHeader>
   );
 }
 
