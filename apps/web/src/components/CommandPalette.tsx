@@ -300,7 +300,7 @@ import {
 import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
 import { useCommsTabs } from "./comms/useCommsTabs";
-import { useNavigateToSection } from "./sidebar/mainAppLocation";
+import { activateSidebarMode, syncSidebarModeForSection } from "../sidebarModeStore";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -486,7 +486,6 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const router = useRouter();
   const navigate = useNavigate();
-  const navigateToSection = useNavigateToSection();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -1074,6 +1073,7 @@ function OpenCommandPaletteDialog(props: {
           clientSettings.sidebarThreadSortOrder,
         );
     if (latestThread) {
+      syncSidebarModeForSection("code");
       await navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(latestThread.environmentId, latestThread.id)),
@@ -2076,12 +2076,12 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:open-code",
-    searchTerms: ["code", "threads", "projects", "workspace"],
-    title: gt`Open Code`,
+    searchTerms: ["code", "threads", "projects", "workspace", "sidebar", "open code"],
+    title: gt`Sidebar: Show Code`,
     icon: <Code2Icon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "code.open",
     run: async () => {
-      await navigateToSection("code");
+      activateSidebarMode("code", { openSidebar: true });
     },
   });
   // Messaging is always on: without a relay its page says how to connect.
@@ -2098,23 +2098,25 @@ function OpenCommandPaletteDialog(props: {
       "messages",
       "dm",
       "shared threads",
+      "sidebar",
+      "open messaging",
     ],
-    title: gt`Open Messaging`,
+    title: gt`Sidebar: Show Messaging`,
     icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "teamRelay.open",
     run: async () => {
-      await navigateToSection("messaging");
+      activateSidebarMode("messaging", { openSidebar: true });
     },
   });
   actionItems.push({
     kind: "action",
     value: "action:open-bots",
-    searchTerms: ["bots", "bot", "routines", "skills", "agents"],
-    title: gt`Open Bots`,
+    searchTerms: ["bots", "bot", "routines", "skills", "agents", "sidebar", "open bots"],
+    title: gt`Sidebar: Show Bots`,
     icon: <BotIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "bots.open",
     run: async () => {
-      await navigateToSection("bots");
+      activateSidebarMode("bots", { openSidebar: true });
     },
   });
   if (botsEnabledEnvironmentIds.length > 0) {
@@ -2126,6 +2128,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "bots.new",
       run: async () => {
+        syncSidebarModeForSection("bots");
         await navigate({ to: "/bots/new" });
       },
     });
@@ -2138,6 +2141,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Open org team bots`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        syncSidebarModeForSection("bots");
         await navigate({ to: "/bots/org" });
       },
     });
@@ -2159,6 +2163,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Open Messaging people`,
       icon: <UsersIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        syncSidebarModeForSection("messaging");
         await navigate({ to: "/messaging/people" });
       },
     });
@@ -2180,6 +2185,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Open Messaging org admin`,
       icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        syncSidebarModeForSection("messaging");
         await navigate({ to: "/messaging/org" });
       },
     });
@@ -2200,6 +2206,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Open Messaging compliance`,
       icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        syncSidebarModeForSection("messaging");
         await navigate({ to: "/messaging/compliance" });
       },
     });
@@ -2364,6 +2371,7 @@ function OpenCommandPaletteDialog(props: {
                 query: linkedThreadSearch.query,
                 icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
                 runThread: async (thread) => {
+                  syncSidebarModeForSection("code");
                   await navigate({
                     to: "/$environmentId/$threadId",
                     params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),

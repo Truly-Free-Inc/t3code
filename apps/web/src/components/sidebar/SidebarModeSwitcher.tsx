@@ -1,0 +1,309 @@
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { teamRelayBotState } from "@t3tools/contracts";
+import { T, useGT, useMessages } from "gt-react";
+
+import { cn } from "~/lib/utils";
+import { useEnvironmentQuery } from "~/state/query";
+import { teamRelayEnvironment } from "~/state/teamRelay";
+import { useUiStateStore } from "~/uiStateStore";
+import { isRelayAdminRole } from "../comms/comms.logic";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
+import { unreadOf } from "../teamRelay/teamRelayChat.logic";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { APP_SECTIONS, type AppSection } from "./mainAppLocation";
+
+export interface SidebarModeSwitcherProps {
+  readonly mode: AppSection;
+  readonly openWorkspaceSections: ReadonlySet<AppSection>;
+  readonly codeThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly botThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly activeThreadKey: string | null;
+  readonly onModeChange: (mode: AppSection) => void;
+}
+
+function ActiveWorkspaceBar() {
+  return (
+    <span
+      aria-hidden
+      data-active-workspace-indicator=""
+      className="pointer-events-none absolute bottom-0.5 left-1/2 h-0.5 w-5 -translate-x-1/2 rounded-full bg-foreground/45"
+    />
+  );
+}
+
+function CodeSwitcherBadge({
+  threads,
+  activeThreadKey,
+  hidden,
+}: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly activeThreadKey: string | null;
+  readonly hidden: boolean;
+}) {
+  const gt = useGT();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  if (hidden) return null;
+
+  let hasActivity = false;
+  for (const shell of threads) {
+    const key = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
+    if (key === activeThreadKey) continue;
+    if (
+      shell.hasPendingApprovals ||
+      shell.hasPendingUserInput ||
+      shell.pendingSubagentRequest === "approval" ||
+      shell.pendingSubagentRequest === "user_input"
+    ) {
+      hasActivity = true;
+      break;
+    }
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      shell.lastVisitedAt,
+      localLastVisitedAtById[key],
+    );
+    if (hasUnseenCompletion({ ...shell, lastVisitedAt })) {
+      hasActivity = true;
+      break;
+    }
+  }
+  if (!hasActivity) return null;
+
+  return (
+    <span
+      aria-label={gt`Code threads have updates`}
+      data-switcher-badge="code"
+      className="size-1.5 shrink-0 rounded-full bg-info"
+    />
+  );
+}
+
+function MessagingSwitcherBadge() {
+  const gt = useGT();
+  const messages = useMessages();
+  const environmentId = useTeamRelayChatEnvironmentId();
+  const status = useEnvironmentQuery(
+    environmentId === null ? null : teamRelayEnvironment.status({ environmentId, input: {} }),
+    messages,
+  );
+  const connected = environmentId !== null && status.data?.state === "connected";
+  const overview = useEnvironmentQuery(
+    connected ? teamRelayEnvironment.chatOverview({ environmentId, input: {} }) : null,
+    messages,
+  );
+  const live = useEnvironmentQuery(
+    connected
+      ? teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } })
+      : null,
+  );
+
+  if (!connected || overview.data === null) return null;
+  const pings = live.data?.pings ?? {};
+  let totalUnread = 0;
+  let hasUrgent = false;
+  let hasDot = false;
+
+  for (const channel of overview.data.channels) {
+    if (!channel.member || channel.archived) continue;
+    const key = `g:${channel.groupId}`;
+    const unread = unreadOf(channel, pings[key], false);
+    totalUnread += unread.count;
+    if (unread.mentions > 0 || (channel.kind === "dm" && (unread.count > 0 || unread.dot))) {
+      hasUrgent = true;
+    }
+    if (unread.dot) hasDot = true;
+  }
+  for (const peer of overview.data.confidentialPeers) {
+    const key = `c:${peer.peer}`;
+    const unread = unreadOf({ lastActivityAt: peer.lastActivityAt }, pings[key], false);
+    if (unread.dot) {
+      hasDot = true;
+      hasUrgent = true;
+    }
+  }
+
+  if (totalUnread > 0) {
+    const capped = totalUnread > 99 ? "99+" : String(totalUnread);
+    return (
+      <span
+        data-switcher-badge="messaging"
+        aria-label={gt`${{ count: totalUnread }} unread messages`}
+        className={cn(
+          "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-2xs font-semibold leading-none tabular-nums",
+          hasUrgent
+            ? "bg-primary text-primary-foreground"
+            : "bg-sidebar-row-selected text-sidebar-foreground",
+        )}
+      >
+        {capped}
+      </span>
+    );
+  }
+  if (hasDot) {
+    return (
+      <span
+        data-switcher-badge="messaging"
+        aria-label={gt`Messaging has new activity`}
+        className="size-1.5 shrink-0 rounded-full bg-primary"
+      />
+    );
+  }
+  return null;
+}
+
+function BotsSwitcherBadge({
+  botThreads,
+  activeThreadKey,
+}: {
+  readonly botThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly activeThreadKey: string | null;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const relayEnvironmentId = useTeamRelayChatEnvironmentId();
+  const status = useEnvironmentQuery(
+    relayEnvironmentId === null
+      ? null
+      : teamRelayEnvironment.status({ environmentId: relayEnvironmentId, input: {} }),
+    messages,
+  );
+  const isRelayAdmin =
+    relayEnvironmentId !== null &&
+    status.data?.state === "connected" &&
+    isRelayAdminRole(status.data.identity?.orgRole ?? null);
+  const relayBots = useEnvironmentQuery(
+    isRelayAdmin
+      ? teamRelayEnvironment.bots({ environmentId: relayEnvironmentId, input: {} })
+      : null,
+    messages,
+  );
+
+  let hasAttention = (relayBots.data ?? []).some(
+    (bot) => bot.kind === "team" && teamRelayBotState(bot) === "pending",
+  );
+  let hasUnread = false;
+
+  if (!hasAttention) {
+    for (const shell of botThreads) {
+      if (
+        shell.hasPendingApprovals ||
+        shell.hasPendingUserInput ||
+        shell.pendingSubagentRequest === "approval" ||
+        shell.pendingSubagentRequest === "user_input"
+      ) {
+        hasAttention = true;
+        break;
+      }
+      if (!hasUnread) {
+        const key = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
+        if (key !== activeThreadKey) {
+          const lastVisitedAt = resolveThreadLastVisitedAt(
+            shell.lastVisitedAt,
+            localLastVisitedAtById[key],
+          );
+          if (hasUnseenCompletion({ ...shell, lastVisitedAt })) {
+            hasUnread = true;
+          }
+        }
+      }
+    }
+  }
+
+  if (!hasAttention && !hasUnread) return null;
+
+  return (
+    <span
+      data-switcher-badge="bots"
+      aria-label={hasAttention ? gt`Bots need attention` : gt`Bots have unread updates`}
+      className={cn("size-1.5 shrink-0 rounded-full", hasAttention ? "bg-warning" : "bg-info")}
+    />
+  );
+}
+
+/**
+ * Zone 2: Fixed-position Code | Messaging | Bots mode switcher.
+ * Clicking switches only the sidebar lens without navigating the main workspace or stealing focus.
+ */
+export function SidebarModeSwitcher({
+  mode,
+  openWorkspaceSections,
+  codeThreads,
+  botThreads,
+  activeThreadKey,
+  onModeChange,
+}: SidebarModeSwitcherProps) {
+  const gt = useGT();
+  const openInWorkspaceLabel = gt`Open in workspace`;
+
+  const handleValueChange = (next: ReadonlyArray<string>) => {
+    const nextMode = APP_SECTIONS.find((section) => section === next[0]);
+    if (nextMode !== undefined && nextMode !== mode) {
+      onModeChange(nextMode);
+    }
+  };
+
+  // Prevent mouse clicks from stealing focus from an active composer or terminal.
+  const preserveMainFocus = (event: React.MouseEvent) => {
+    event.preventDefault();
+  };
+
+  const showCodeBar = openWorkspaceSections.has("code") && mode !== "code";
+  const showMessagingBar = openWorkspaceSections.has("messaging") && mode !== "messaging";
+  const showBotsBar = openWorkspaceSections.has("bots") && mode !== "bots";
+
+  return (
+    <div data-sidebar-zone="switcher" className="flex h-8 shrink-0 items-center">
+      {/* Fixed order for every focus, so positions match Mod+Alt+1/2/3. */}
+      <ToggleGroup
+        aria-label={gt`Workspace section`}
+        className="w-full *:flex-1 *:min-w-0"
+        value={[mode]}
+        onValueChange={handleValueChange}
+      >
+        <Toggle
+          value="code"
+          onMouseDown={preserveMainFocus}
+          aria-description={showCodeBar ? openInWorkspaceLabel : undefined}
+          data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
+        >
+          <span className="truncate">
+            <T>Code</T>
+          </span>
+          <CodeSwitcherBadge
+            threads={codeThreads}
+            activeThreadKey={activeThreadKey}
+            hidden={mode === "code"}
+          />
+          {showCodeBar ? <ActiveWorkspaceBar /> : null}
+        </Toggle>
+        <Toggle
+          value="messaging"
+          onMouseDown={preserveMainFocus}
+          aria-description={showMessagingBar ? openInWorkspaceLabel : undefined}
+          data-open-in-workspace={openWorkspaceSections.has("messaging") ? "true" : undefined}
+        >
+          <span className="truncate">
+            <T>Messaging</T>
+          </span>
+          <MessagingSwitcherBadge />
+          {showMessagingBar ? <ActiveWorkspaceBar /> : null}
+        </Toggle>
+        <Toggle
+          value="bots"
+          onMouseDown={preserveMainFocus}
+          aria-description={showBotsBar ? openInWorkspaceLabel : undefined}
+          data-open-in-workspace={openWorkspaceSections.has("bots") ? "true" : undefined}
+        >
+          <span className="truncate">
+            <T>Bots</T>
+          </span>
+          <BotsSwitcherBadge botThreads={botThreads} activeThreadKey={activeThreadKey} />
+          {showBotsBar ? <ActiveWorkspaceBar /> : null}
+        </Toggle>
+      </ToggleGroup>
+    </div>
+  );
+}

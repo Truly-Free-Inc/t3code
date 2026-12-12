@@ -30,7 +30,6 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertCircleIcon,
-  ArrowUpRightIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   CircleDashedIcon,
@@ -38,11 +37,9 @@ import {
   GitForkIcon,
   MessageCircleQuestionIcon,
   PlusIcon,
-  SearchIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
   UsersIcon,
-  XIcon,
 } from "lucide-react";
 import type { CSSProperties } from "react";
 
@@ -69,12 +66,12 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { SidebarSearchRow } from "../sidebar/SidebarSearchRow";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { sidebarCardHeightRem, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
-import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
+import { useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import {
   BotAvatar,
@@ -87,45 +84,33 @@ export function SidebarBotsHeader({
   searchQuery,
   onSearchQueryChange,
   onNewBot,
+  onSearchEnter,
 }: {
   readonly searchQuery: string;
   readonly onSearchQueryChange: (value: string) => void;
   readonly onNewBot: () => void;
+  readonly onSearchEnter?: () => void;
 }) {
   const gt = useGT();
-  const isSearching = searchQuery.trim().length > 0;
   return (
-    <div className="flex items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
-        <SidebarInput
-          nativeInput
-          type="search"
-          value={searchQuery}
-          onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
-          placeholder={gt({ context: "search bots placeholder" })`Search bots`}
-          aria-label={gt`Search bots`}
-          className="min-w-0 flex-1"
-        />
-        {isSearching ? (
-          <Button
-            type="button"
-            size="icon-micro"
-            variant="ghost-muted"
-            className="shrink-0"
-            aria-label={gt`Clear bot search`}
-            onClick={() => onSearchQueryChange("")}
-          >
-            <XIcon className="size-3" />
-          </Button>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 items-center">
+    <SidebarSearchRow
+      value={searchQuery}
+      onChange={onSearchQueryChange}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && onSearchEnter) {
+          event.preventDefault();
+          onSearchEnter();
+        }
+      }}
+      placeholder={gt({ context: "search bots placeholder" })`Search bots`}
+      ariaLabel={gt`Search bots`}
+      clearAriaLabel={gt`Clear bot search`}
+      actions={
         <SidebarHeaderIconButton label={gt`New bot`} onClick={onNewBot}>
           <SquarePenIcon />
         </SidebarHeaderIconButton>
-      </div>
-    </div>
+      }
+    />
   );
 }
 
@@ -475,6 +460,7 @@ function SidebarBotRow({
         <Link
           to="/bots/$environmentId/$botId"
           params={buildBotRouteParams(environmentId, bot.id)}
+          data-sidebar-row={`bot:${environmentId}:${bot.id}`}
           onClick={onSelect}
           className="block w-full text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
@@ -852,20 +838,13 @@ function OrgRelayBotsSection({
         <span className="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
           <T>Org team bots</T>
         </span>
-        <Link
-          to="/bots/org"
-          onClick={onSelect}
-          className="inline-flex items-center gap-0.5 text-2xs text-sidebar-muted-foreground hover:text-sidebar-foreground"
-        >
-          <T>Manage</T>
-          <ArrowUpRightIcon className="size-2.5" />
-        </Link>
       </div>
       <ul className="flex flex-col gap-0.5" role="list" aria-label={gt`Org team bots`}>
         {liveTeamBots.map((bot) => (
           <li key={bot.pubkey} className="list-none">
             <button
               type="button"
+              data-sidebar-row={`org-bot:${bot.pubkey}`}
               disabled={!canMessage}
               onClick={() => void openDm(bot)}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover disabled:cursor-not-allowed disabled:opacity-50"

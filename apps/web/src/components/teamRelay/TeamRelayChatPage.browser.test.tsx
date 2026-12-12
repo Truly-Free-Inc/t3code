@@ -14,6 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarMessagingNav } from "../sidebar/SidebarMessagingNav";
+import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarProvider } from "../ui/sidebar";
 import { TeamRelayChatPage } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
@@ -137,6 +138,7 @@ const renderAt = async (conversation: string, width = 1280) => {
     <SidebarProvider>
       <aside aria-label="Main sidebar" className="w-64 shrink-0">
         <SidebarMessagingNav onNavigate={() => {}} />
+        <SidebarPinnedManage mode="messaging" onNavigate={() => {}} />
       </aside>
       <TeamRelayChatPage />
     </SidebarProvider>,

@@ -1,13 +1,14 @@
 import {
   teamRelayConversationKey,
   type EnvironmentId,
+  type TeamRelayChatChannel,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import {
   ArchiveIcon,
-  CompassIcon,
+  CornerDownLeftIcon,
   HashIcon,
   LockIcon,
   PlusIcon,
@@ -19,10 +20,105 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
+import { BotAvatar } from "../bots/botPresentation";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import type { MessagingDialog } from "./messagingDialog";
 import { channelTitle, displayName, unreadOf } from "./teamRelayChat.logic";
+
+type DmPresence = "online" | "away" | "dnd" | "offline";
+
+const AVATAR_TONES = [
+  "bg-info/15 text-info-foreground",
+  "bg-success/15 text-success-foreground",
+  "bg-warning/15 text-warning-foreground",
+  "bg-primary/15 text-primary",
+  "bg-destructive/15 text-destructive",
+  "bg-sidebar-row-selected text-sidebar-foreground",
+] as const;
+
+const PRESENCE_DOT_CLASSES: Record<DmPresence, string> = {
+  online: "bg-success",
+  away: "bg-warning",
+  dnd: "bg-destructive",
+  offline: "bg-sidebar border border-sidebar-muted-foreground/60",
+};
+
+function initialsForName(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
+  return `${words[0]![0] ?? ""}${words[words.length - 1]![0] ?? ""}`.toUpperCase();
+}
+
+function avatarToneForSeed(seed: string): string {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length]!;
+}
+
+function PersonDmAvatar({
+  name,
+  seed,
+  presence = "offline",
+}: {
+  readonly name: string;
+  readonly seed: string;
+  readonly presence?: DmPresence;
+}) {
+  return (
+    <span
+      data-dm-avatar="person"
+      aria-hidden
+      className={cn(
+        "relative inline-flex size-5 shrink-0 items-center justify-center rounded-full font-semibold text-3xs leading-none select-none",
+        avatarToneForSeed(seed),
+      )}
+    >
+      {initialsForName(name)}
+      <span
+        data-presence-dot={presence}
+        className={cn(
+          "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
+          PRESENCE_DOT_CLASSES[presence],
+        )}
+      />
+    </span>
+  );
+}
+
+function BotDmAvatar({ seed }: { readonly seed: string }) {
+  return (
+    <span data-dm-avatar="bot" aria-hidden className="relative inline-flex shrink-0">
+      <BotAvatar seed={seed} size="xs" />
+      <span
+        data-presence-dot="online"
+        className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-success ring-2 ring-sidebar"
+      />
+    </span>
+  );
+}
+
+function dmIconForChannel(
+  channel: TeamRelayChatChannel,
+  overview: TeamRelayChatOverview,
+  label: string,
+): ReactNode {
+  const otherMembers = channel.members.filter((member) => member !== overview.me);
+  if (otherMembers.length > 1) {
+    return <UsersIcon data-dm-avatar="group" aria-hidden />;
+  }
+  const peerPubkey = otherMembers[0];
+  const peerPerson = peerPubkey
+    ? overview.people.find((person) => person.pubkey === peerPubkey)
+    : undefined;
+  if (peerPerson?.bot === true) {
+    return <BotDmAvatar seed={peerPubkey ?? channel.groupId} />;
+  }
+  return <PersonDmAvatar name={label} seed={peerPubkey ?? channel.groupId} />;
+}
 
 /** Arrow keys move between conversations, Home and End jump to the ends. */
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
@@ -50,14 +146,19 @@ export function TeamRelayConversationList({
   environmentId,
   overview,
   selected,
+  searchQuery = "",
   onSelect,
   onDialog,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly selected: TeamRelayConversation | null;
+  readonly searchQuery?: string;
   readonly onSelect: (conversation: TeamRelayConversation) => void;
-  readonly onDialog: (dialog: Exclude<MessagingDialog, null>) => void;
+  readonly onDialog: (
+    dialog: Exclude<MessagingDialog, null>,
+    options?: { readonly initialQuery?: string },
+  ) => void;
 }) {
   const gt = useGT();
   const live = useEnvironmentQuery(
@@ -65,42 +166,43 @@ export function TeamRelayConversationList({
   );
   const selectedKey = selected ? teamRelayConversationKey(selected) : null;
   const pings = live.data?.pings ?? {};
-  const visible = overview.channels.filter((channel) => channel.member && !channel.archived);
+  const trimmedQuery = searchQuery.trim();
+  const needle = trimmedQuery.toLowerCase();
+  const matchesQuery = (text: string) => needle === "" || text.toLowerCase().includes(needle);
+  const visible = overview.channels.filter(
+    (channel) =>
+      channel.member && !channel.archived && matchesQuery(channelTitle(channel, overview)),
+  );
   const sections = [
     { title: gt`Channels`, kinds: ["public", "private"], add: "create" as const },
     { title: gt`Direct messages`, kinds: ["dm"], add: "dm" as const },
     { title: gt`Shared threads`, kinds: ["t3_thread"], add: null },
   ] as const;
+  const confidentialPeers = overview.confidentialPeers.filter((peer) =>
+    matchesQuery(displayName(peer.peer, overview.people)),
+  );
   const archivedOpen =
     selected?._tag === "group"
-      ? overview.channels.find((c) => c.groupId === selected.groupId && c.archived)
+      ? overview.channels.find(
+          (c) => c.groupId === selected.groupId && c.archived && matchesQuery(c.name),
+        )
       : undefined;
 
   return (
     <nav
-      className="flex w-full min-w-0 flex-col gap-4 px-2"
+      className="flex w-full min-w-0 flex-col gap-4"
       aria-label={gt`Conversations`}
       onKeyDown={moveFocus}
     >
-      <div className="grid grid-cols-2 gap-1">
-        <Button size="sm" variant="outline" onClick={() => onDialog("search")}>
-          <SearchIcon />
-          <T>Search</T>
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => onDialog("browse")}>
-          <CompassIcon />
-          <T>Browse</T>
-        </Button>
-      </div>
       {sections.map((section) => {
         const channels = visible.filter((channel) =>
           (section.kinds as ReadonlyArray<string>).includes(channel.kind),
         );
-        if (channels.length === 0 && section.add === null) return null;
+        if (channels.length === 0 && (section.add === null || needle !== "")) return null;
         return (
           <div key={section.title} className="grid gap-0.5">
             <div className="flex items-center justify-between px-2 pb-1">
-              <p className="font-medium text-muted-foreground text-xs">{section.title}</p>
+              <p className="font-medium text-sidebar-muted-foreground text-xs">{section.title}</p>
               {section.add ? (
                 <Button
                   size="icon-xs"
@@ -113,7 +215,7 @@ export function TeamRelayConversationList({
               ) : null}
             </div>
             {channels.length === 0 ? (
-              <p className="px-2 text-muted-foreground text-xs">
+              <p className="px-2 text-sidebar-muted-foreground text-xs">
                 {section.add === "dm"
                   ? gt`Start a conversation with a teammate or bot.`
                   : gt`You haven't joined any channels yet.`}
@@ -121,21 +223,23 @@ export function TeamRelayConversationList({
             ) : null}
             {channels.map((channel) => {
               const key = `g:${channel.groupId}`;
+              const label = channelTitle(channel, overview);
               return (
                 <ListButton
                   key={key}
+                  rowId={`conv:${key}`}
                   active={key === selectedKey}
                   unread={unreadOf(channel, pings[key], key === selectedKey)}
                   icon={
                     channel.kind === "dm" ? (
-                      <UsersIcon />
+                      dmIconForChannel(channel, overview, label)
                     ) : channel.kind === "private" ? (
-                      <LockIcon />
+                      <LockIcon aria-hidden />
                     ) : (
-                      <HashIcon />
+                      <HashIcon aria-hidden />
                     )
                   }
-                  label={channelTitle(channel, overview)}
+                  label={label}
                   onClick={() => onSelect({ _tag: "group", groupId: channel.groupId })}
                 />
               );
@@ -143,21 +247,25 @@ export function TeamRelayConversationList({
           </div>
         );
       })}
-      {overview.confidentialMode || overview.confidentialPeers.length > 0 ? (
+      {(overview.confidentialMode || confidentialPeers.length > 0) &&
+      (needle === "" || confidentialPeers.length > 0) ? (
         <div className="grid gap-0.5">
-          <p className="px-2 pb-1 font-medium text-muted-foreground text-xs">{gt`Confidential`}</p>
-          {overview.confidentialPeers.map((peer) => {
+          <p className="px-2 pb-1 font-medium text-sidebar-muted-foreground text-xs">
+            {gt`Confidential`}
+          </p>
+          {confidentialPeers.map((peer) => {
             const key = `c:${peer.peer}`;
             return (
               <ListButton
                 key={key}
+                rowId={`conv:${key}`}
                 active={key === selectedKey}
                 unread={unreadOf(
                   { lastActivityAt: peer.lastActivityAt },
                   pings[key],
                   key === selectedKey,
                 )}
-                icon={<LockIcon />}
+                icon={<LockIcon aria-hidden />}
                 label={displayName(peer.peer, overview.people)}
                 onClick={() => onSelect({ _tag: "confidential", peer: peer.peer })}
               />
@@ -167,14 +275,37 @@ export function TeamRelayConversationList({
       ) : null}
       {archivedOpen ? (
         <div className="grid gap-0.5">
-          <p className="px-2 pb-1 font-medium text-muted-foreground text-xs">{gt`Archived`}</p>
+          <p className="px-2 pb-1 font-medium text-sidebar-muted-foreground text-xs">
+            {gt`Archived`}
+          </p>
           <ListButton
+            rowId={`conv:g:${archivedOpen.groupId}`}
             active
             unread={{ count: 0, mentions: 0, dot: false }}
-            icon={<ArchiveIcon />}
+            icon={<ArchiveIcon aria-hidden />}
             label={archivedOpen.name}
             onClick={() => onSelect({ _tag: "group", groupId: archivedOpen.groupId })}
           />
+        </div>
+      ) : null}
+      {trimmedQuery !== "" ? (
+        <div className="border-t border-sidebar-border/60 pt-2">
+          <button
+            type="button"
+            data-conversation
+            data-sidebar-row="conv:search-all"
+            className="flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sidebar-foreground text-xs outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            onClick={() => onDialog("search", { initialQuery: trimmedQuery })}
+          >
+            <SearchIcon aria-hidden className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
+            <span className="min-w-0 flex-1 truncate">
+              {gt`Search all messages for "${{ query: trimmedQuery }}"`}
+            </span>
+            <CornerDownLeftIcon
+              aria-hidden
+              className="size-3 shrink-0 text-sidebar-muted-foreground"
+            />
+          </button>
         </div>
       ) : null}
     </nav>
@@ -182,12 +313,14 @@ export function TeamRelayConversationList({
 }
 
 function ListButton({
+  rowId,
   active,
   unread,
   icon,
   label,
   onClick,
 }: {
+  readonly rowId: string;
   readonly active: boolean;
   readonly unread: ReturnType<typeof unreadOf>;
   readonly icon: ReactNode;
@@ -200,14 +333,21 @@ function ListButton({
     <button
       type="button"
       data-conversation
+      data-sidebar-row={rowId}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:opacity-60",
-        active && "bg-accent",
+        "relative flex min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sidebar-foreground text-sm outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-(--sidebar-icon-color) hover:[&>svg]:text-sidebar-foreground",
+        active && "bg-sidebar-row-selected font-medium [&>svg]:text-sidebar-foreground",
         hasUnread && "font-semibold",
       )}
       onClick={onClick}
     >
+      {active ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute top-1 bottom-1 left-0 w-0.5 rounded-full bg-ring"
+        />
+      ) : null}
       {icon}
       <span className="flex-1 truncate">{label}</span>
       {unread.mentions > 0 ? (
