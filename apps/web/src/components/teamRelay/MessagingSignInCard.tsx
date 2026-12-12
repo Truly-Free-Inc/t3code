@@ -88,9 +88,7 @@ export function MessagingSignInCard({
       )}
     >
       {page ? (
-        <span className="mb-1 flex size-12 items-center justify-center rounded-xl border bg-messaging-elevated text-foreground shadow-xs">
-          <MessagesSquareIcon aria-hidden className="size-6" />
-        </span>
+        <MessagesSquareIcon aria-hidden className="mb-1 size-10 text-messaging-muted" />
       ) : null}
       {dismissible ? (
         <div className="absolute top-1.5 right-1.5">
@@ -112,18 +110,14 @@ export function MessagingSignInCard({
           card ? "text-xs" : page ? "font-semibold text-xl" : "text-sm",
         )}
       >
-        {prompt.kind === "sign-in" ? (
-          <T>Sign in with TruSphere</T>
-        ) : (
-          <T>Messaging isn't connected</T>
-        )}
+        {prompt.kind === "sign-in" ? <T>Sign in to Messaging</T> : <T>Messaging isn't connected</T>}
       </p>
       {prompt.kind === "sign-in" ? (
         <>
           <p>
             <T>
-              Message teammates and your org's team bots. Sign in once with your work Google
-              account.
+              Message teammates and your org's team bots. TruSphere signs you in with your work
+              Google account.
             </T>
           </p>
           {signIn}

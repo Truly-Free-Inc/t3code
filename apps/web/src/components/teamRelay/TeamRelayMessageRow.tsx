@@ -184,12 +184,13 @@ export function TeamRelayMessageRow({
       data-message-id={message.id}
       data-relay-row
       className={cn(
-        "group/message relative flex gap-2 px-3 hover:bg-accent/70 @md/pane:px-5",
+        // The row the toolbar or menu acts on stays filled while its menu or picker is open.
+        "group/message relative flex gap-2 px-3 hover:bg-messaging-row-hover has-[:focus-visible]:bg-messaging-row-hover has-[[data-popup-open]]:bg-messaging-row-hover @md/pane:px-5",
         compact ? "py-0.5" : "pt-2 pb-1",
         mentioned &&
-          "bg-messaging-mention before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-warning/70 hover:bg-messaging-mention-me/60",
+          "bg-messaging-mention hover:bg-messaging-mention-me/60 has-[:focus-visible]:bg-messaging-mention-me/60 has-[[data-popup-open]]:bg-messaging-mention-me/60",
         highlighted && "bg-warning-surface ring-1 ring-warning/40 ring-inset",
-        pressMenu && "bg-accent",
+        pressMenu && (mentioned ? "bg-messaging-mention-me/60" : "bg-messaging-row-hover"),
       )}
       onPointerDown={startPress}
       onPointerMove={(event) => {
@@ -235,8 +236,10 @@ export function TeamRelayMessageRow({
               {name}
             </span>
             {author?.bot ? (
-              <Badge variant="secondary" size="sm" className="self-center">
-                <T context="noun, an AI bot">Bot</T>
+              <Badge variant="outline" size="sm" className="self-center">
+                <span className="font-semibold text-messaging-muted uppercase tracking-wide">
+                  <T context="noun, an AI bot">Bot</T>
+                </span>
               </Badge>
             ) : null}
             <time className="shrink-0 text-messaging-muted text-xs" dateTime={time.toISOString()}>

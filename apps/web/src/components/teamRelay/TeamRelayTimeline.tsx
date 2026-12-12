@@ -171,9 +171,9 @@ export function TeamRelayTimeline({
                   <div className="relative my-3 flex items-center justify-center px-3 @md/pane:px-5">
                     <span
                       aria-hidden
-                      className="absolute inset-x-3 h-px bg-border @md/pane:inset-x-5"
+                      className="absolute inset-x-3 h-px bg-input @md/pane:inset-x-5"
                     />
-                    <span className="relative rounded-full border bg-messaging-elevated px-3 py-0.5 font-semibold text-foreground text-xs">
+                    <span className="relative rounded-full border border-input bg-messaging-elevated px-3 py-0.5 font-semibold text-foreground text-xs shadow-xs">
                       {dayLabel(date)}
                     </span>
                   </div>

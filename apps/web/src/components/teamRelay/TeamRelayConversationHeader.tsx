@@ -29,6 +29,7 @@ export function TeamRelayConversationHeader({
   onJoin,
   onSearch,
   onDetails,
+  threadOpen,
 }: {
   readonly overview: TeamRelayChatOverview;
   readonly conversation: TeamRelayConversation;
@@ -42,6 +43,8 @@ export function TeamRelayConversationHeader({
   readonly onJoin: () => void;
   readonly onSearch: () => void;
   readonly onDetails: () => void;
+  /** A thread pane sits to the right, so it owns the window's trailing edge. */
+  readonly threadOpen: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -72,7 +75,7 @@ export function TeamRelayConversationHeader({
   );
 
   return (
-    <MessagingHeader title={title} icon={icon}>
+    <MessagingHeader title={title} icon={icon} trailingEdge={!threadOpen}>
       {confidential ? (
         <Badge variant="outline" className="hidden @md/messaging:inline-flex">
           <T>End-to-end encrypted</T>

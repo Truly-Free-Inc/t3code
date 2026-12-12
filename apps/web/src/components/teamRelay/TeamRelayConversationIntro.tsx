@@ -4,14 +4,7 @@ import type {
   TeamRelayConversation,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import {
-  CompassIcon,
-  HashIcon,
-  LockIcon,
-  PencilIcon,
-  ShieldIcon,
-  UserPlusIcon,
-} from "lucide-react";
+import { HashIcon, LockIcon, PencilIcon, ShieldIcon, UserPlusIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { TeamRelayAvatar, TeamRelayAvatarStack } from "./TeamRelayAvatar";
@@ -28,7 +21,6 @@ export function TeamRelayConversationIntro({
   canEdit,
   onAddPeople,
   onEditDetails,
-  onBrowse,
 }: {
   readonly overview: TeamRelayChatOverview;
   readonly conversation: TeamRelayConversation;
@@ -38,7 +30,6 @@ export function TeamRelayConversationIntro({
   readonly canEdit: boolean;
   readonly onAddPeople: () => void;
   readonly onEditDetails: () => void;
-  readonly onBrowse: () => void;
 }) {
   const gt = useGT();
   const confidential = conversation._tag === "confidential";
@@ -92,32 +83,28 @@ export function TeamRelayConversationIntro({
     >
       <div className="grid gap-1">
         <h2 className="flex items-center gap-1.5 font-bold text-2xl">
-          <Icon aria-hidden className="size-6 shrink-0 text-messaging-muted" />
+          <Icon aria-hidden strokeWidth={2.5} className="size-6 shrink-0" />
           <span className="min-w-0 truncate">{channel.name}</span>
         </h2>
         {channel.about ? <p className="text-foreground text-relay">{channel.about}</p> : null}
         <p className="text-messaging-muted text-sm">
-          {gt`This is the start of #${{ channel: channel.name }}.`}
+          {channel.kind === "private"
+            ? gt`Only people added to this channel can see it.`
+            : gt`Anyone in your org can find and join this channel.`}
         </p>
       </div>
-      <div className="flex flex-wrap gap-2">
-        {canEdit ? (
-          <>
-            <Button size="sm" variant="outline" onClick={onAddPeople}>
-              <UserPlusIcon />
-              <T>Add people</T>
-            </Button>
-            <Button size="sm" variant="outline" onClick={onEditDetails}>
-              <PencilIcon />
-              <T>Edit details</T>
-            </Button>
-          </>
-        ) : null}
-        <Button size="sm" variant="outline" onClick={onBrowse}>
-          <CompassIcon />
-          <T>Browse channels</T>
-        </Button>
-      </div>
+      {canEdit ? (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={onAddPeople}>
+            <UserPlusIcon />
+            <T>Add people</T>
+          </Button>
+          <Button variant="outline" onClick={onEditDetails}>
+            <PencilIcon />
+            <T>Edit details</T>
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }

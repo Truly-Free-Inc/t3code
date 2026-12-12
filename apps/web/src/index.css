@@ -312,6 +312,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-messaging-elevated: var(--messaging-elevated);
   --color-messaging-mention: var(--messaging-mention);
   --color-messaging-mention-me: var(--messaging-mention-me);
+  --color-messaging-row-hover: var(--messaging-row-hover);
+  --color-messaging-selected: var(--messaging-selected);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -1380,6 +1382,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* A row that mentions me, and the chip on my own name: warm alpha washes for any theme. */
   --messaging-mention: color-mix(in srgb, var(--warning) 9%, transparent);
   --messaging-mention-me: color-mix(in srgb, var(--warning) 22%, transparent);
+  /* A message row under the pointer, or whose menu or picker is open: a faint foreground wash
+     that reads over any theme or wallpaper, where the theme's accent can be all but invisible. */
+  --messaging-row-hover: color-mix(in srgb, var(--contrast-foreground) 4%, transparent);
+  /* The one "selected" fill in Messaging (sidebar row, search result, autocomplete, emoji):
+     the theme's primary as a pale tint, with foreground text on top. */
+  --messaging-selected: color-mix(in srgb, var(--primary) 12%, transparent);
   --terminal-background: var(--background);
   --terminal-foreground: var(--foreground);
   --terminal-cursor: rgb(38 56 78);
@@ -1429,6 +1437,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --messaging-elevated: color-mix(in srgb, var(--popover) 93%, var(--foreground));
     --messaging-mention: color-mix(in srgb, var(--warning) 8%, transparent);
     --messaging-mention-me: color-mix(in srgb, var(--warning) 26%, transparent);
+    --messaging-row-hover: color-mix(in srgb, var(--contrast-foreground) 6%, transparent);
+    --messaging-selected: color-mix(in srgb, var(--primary) 24%, transparent);
     --terminal-cursor: rgb(180 203 255);
     --terminal-selection-background: rgb(180 203 255 / 25%);
   }

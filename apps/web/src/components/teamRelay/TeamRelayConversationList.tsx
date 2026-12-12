@@ -12,11 +12,13 @@ import {
   ArchiveIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CompassIcon,
   CornerDownLeftIcon,
   HashIcon,
   LockIcon,
   PlusIcon,
   SearchIcon,
+  SquarePenIcon,
 } from "lucide-react";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
@@ -172,10 +174,14 @@ export function TeamRelayConversationList({
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     data-conversation
-                    variant="tinted"
+                    variant="utility"
                     onClick={() => onDialog(section.add === "dm" ? "dm" : "browse")}
                   >
-                    <PlusIcon aria-hidden />
+                    {section.add === "dm" ? (
+                      <SquarePenIcon aria-hidden className="mx-px size-3.5" />
+                    ) : (
+                      <CompassIcon aria-hidden className="mx-px size-3.5" />
+                    )}
                     <span>{section.add === "dm" ? gt`New message` : gt`Browse channels`}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -367,7 +373,7 @@ function ConversationLink({
         render={<Link to="/messaging/chat" search={{ c: conversationKey }} onClick={onClick} />}
       >
         {icon}
-        <span className={cn("flex-1 truncate", bold && "font-bold text-sidebar-foreground")}>
+        <span className={cn("flex-1 truncate", bold && "font-semibold text-sidebar-foreground")}>
           {label}
         </span>
         {pill ? (

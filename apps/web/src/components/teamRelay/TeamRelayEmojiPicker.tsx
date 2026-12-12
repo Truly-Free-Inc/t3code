@@ -16,12 +16,7 @@ import { useId, useState } from "react";
 import { cn } from "~/lib/utils";
 import { Input } from "../ui/input";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  emojiByCategory,
-  emojiMatches,
-  type TeamRelayEmoji,
-  type TeamRelayEmojiCategory,
-} from "./teamRelayEmoji";
+import { emojiByCategory, emojiMatches, type TeamRelayEmojiCategory } from "./teamRelayEmoji";
 
 const CATEGORY_ICONS: ReadonlyArray<readonly [TeamRelayEmojiCategory, LucideIcon]> = [
   ["smileys", SmileIcon],
@@ -48,7 +43,7 @@ export function TeamRelayEmojiPicker({
   const gridId = useId();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<TeamRelayEmojiCategory>("smileys");
-  const [previewed, setPreviewed] = useState<TeamRelayEmoji | null>(null);
+  const [previewed, setPreviewed] = useState<string | null>(null);
   const names: Record<TeamRelayEmojiCategory, string> = {
     smileys: gt`Smileys & emotion`,
     people: gt`People & body`,
@@ -64,7 +59,8 @@ export function TeamRelayEmojiPicker({
   const shown = searching
     ? emojiMatches(query.trim(), 72)
     : (emojiByCategory().get(category) ?? []);
-  const preview = previewed ?? shown[0] ?? null;
+  // The hovered or focused emoji, else the first: tinted in the grid, shown in the footer, and what Enter picks.
+  const preview = shown.find((item) => item.alias === previewed) ?? shown[0] ?? null;
 
   return (
     <div className="grid gap-2">
@@ -78,9 +74,9 @@ export function TeamRelayEmojiPicker({
           setPreviewed(null);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && shown[0]) {
+          if (event.key === "Enter" && preview) {
             event.preventDefault();
-            onPick(shown[0].emoji);
+            onPick(preview.emoji);
           }
         }}
       />
@@ -138,9 +134,12 @@ export function TeamRelayEmojiPicker({
                 key={item.alias}
                 type="button"
                 aria-label={pickLabel(item.emoji)}
-                className="inline-flex size-8 items-center justify-center rounded-md text-xl leading-none outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                onPointerEnter={() => setPreviewed(item)}
-                onFocus={() => setPreviewed(item)}
+                className={cn(
+                  "inline-flex size-8 items-center justify-center rounded-md text-xl leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  item.alias === preview?.alias && "bg-messaging-selected",
+                )}
+                onPointerEnter={() => setPreviewed(item.alias)}
+                onFocus={() => setPreviewed(item.alias)}
                 onClick={() => onPick(item.emoji)}
               >
                 {item.emoji}

@@ -193,9 +193,10 @@ export function TeamRelaySearchDialog({
                     <button
                       type="button"
                       className={cn(
-                        "flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left hover:bg-accent",
-                        index === active && "bg-accent",
+                        "flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                        index === active && "bg-messaging-selected",
                       )}
+                      onPointerMove={() => setActive(index)}
                       onClick={() => jump(hit)}
                     >
                       <TeamRelayAvatar

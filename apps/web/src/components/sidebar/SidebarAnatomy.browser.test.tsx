@@ -88,7 +88,8 @@ function setup(overrides: SidebarTestRegistryOptions = {}) {
 
 describe("SidebarAnatomy (Stream S1)", () => {
   it("keeps Zone 2 switcher and Zone 3 search at identical top/height across Code, Messaging, and Bots (D-01, D-02, D-07)", async () => {
-    // Even when signed out (so MessagingSignInPrompt appears), fixed chrome must not jump.
+    // Even when signed out (so MessagingSignInPrompt appears), fixed chrome must not jump; signed-out
+    // Messaging has nothing to search, so its Zone 3 is gone rather than disabled.
     using env = setup({
       status: {
         url: "wss://relay.example/",
@@ -116,6 +117,14 @@ describe("SidebarAnatomy (Stream S1)", () => {
       { router: `/${TEST_ENV_ID}/${ThreadId.make("thread-1")}` },
     );
 
+    const switcherBox = () => {
+      const switcher = screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-zone="switcher"]',
+      );
+      expect(switcher).not.toBeNull();
+      const rect = switcher!.getBoundingClientRect();
+      return { switcherTop: Math.round(rect.top), switcherHeight: Math.round(rect.height) };
+    };
     const measure = () => {
       const switcher = screen.container.querySelector<HTMLElement>(
         '[data-sidebar-zone="switcher"]',
@@ -137,12 +146,19 @@ describe("SidebarAnatomy (Stream S1)", () => {
     const codeBox = measure();
 
     await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
-    const messagingBox = measure();
+    await expect
+      .element(screen.getByText("Sign in to see your channels and messages."))
+      .toBeVisible();
+    expect(screen.container.querySelector('[data-sidebar-zone="search"]')).toBeNull();
+    const messagingSwitcher = switcherBox();
 
     await userEvent.click(screen.getByRole("button", { name: /^Bots/ }));
     const botsBox = measure();
 
-    expect(messagingBox).toEqual(codeBox);
+    expect(messagingSwitcher).toEqual({
+      switcherTop: codeBox.switcherTop,
+      switcherHeight: codeBox.switcherHeight,
+    });
     expect(botsBox).toEqual(codeBox);
 
     // D-10: Sidebar landmark is "Workspace navigation", never hardcoded "Threads"
@@ -150,7 +166,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
     expect(nav?.getAttribute("aria-label")).toBe("Workspace navigation");
   });
 
-  it("pins Manage in Zone 5 outside ScrollArea above Footer with normal foreground contrast and hides unauthorized rows (D-03, D-04)", async () => {
+  it("pins Manage in Zone 5 outside ScrollArea above Footer as muted utility rows and hides unauthorized rows (D-03, D-04)", async () => {
     using env = setup({ status: makeTestStatus("admin", { complianceOfficer: true }) });
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     await page.viewport(1280, 800);
@@ -169,9 +185,18 @@ describe("SidebarAnatomy (Stream S1)", () => {
 
     // Code mode: Zone 5 Manage tray is unmounted (0px)
     expect(screen.container.querySelector('[data-sidebar-zone="manage"]')).toBeNull();
+    const searchBox = () => {
+      const rect = screen.container
+        .querySelector<HTMLElement>('[data-sidebar-zone="search"]')!
+        .getBoundingClientRect();
+      return { top: Math.round(rect.top), height: Math.round(rect.height) };
+    };
+    const codeSearch = searchBox();
 
     // Messaging mode: Manage tray is pinned outside ScrollArea and directly above Footer
     await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    // Signed in, Messaging's Zone 3 search sits exactly where Code's does (D-02).
+    expect(searchBox()).toEqual(codeSearch);
     const manageTray = screen.container.querySelector<HTMLElement>('[data-sidebar-zone="manage"]');
     const scrollViewport = screen.container.querySelector<HTMLElement>(
       '[data-slot="scroll-area-viewport"]',
@@ -195,9 +220,9 @@ describe("SidebarAnatomy (Stream S1)", () => {
     await expect.element(orgLink).toBeVisible();
     await expect.element(complianceLink).toBeVisible();
 
-    // D-04: Manage rows compute full text-sidebar-foreground, NOT muted
+    // D-04: Manage rows are utility rows: muted, so they never outweigh a read conversation
     const probe = document.createElement("span");
-    probe.className = "text-sidebar-foreground";
+    probe.className = "text-sidebar-muted-foreground";
     screen.container.append(probe);
     const expectedColor = getComputedStyle(probe).color;
     probe.remove();

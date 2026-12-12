@@ -93,6 +93,9 @@ export function SidebarMessagingHeader({
     openDialog("search", { initialQuery: trimmed });
   };
 
+  // Nothing to search or compose until sign-in; the list below says so instead.
+  if (signedOut) return null;
+
   return (
     <SidebarSearchRow
       value={searchQuery}
@@ -106,26 +109,23 @@ export function SidebarMessagingHeader({
       placeholder={gt({ context: "search messaging placeholder" })`Search messaging`}
       ariaLabel={gt`Search messaging`}
       clearAriaLabel={gt`Clear messaging search`}
-      inputProps={{ disabled: signedOut }}
       actions={
-        signedOut ? null : (
-          <>
-            <SidebarHeaderIconButton
-              label={gt`Browse channels`}
-              disabled={!connected}
-              onClick={() => openDialog("browse")}
-            >
-              <CompassIcon />
-            </SidebarHeaderIconButton>
-            <SidebarHeaderIconButton
-              label={gt`New message`}
-              disabled={!connected}
-              onClick={() => openDialog("dm")}
-            >
-              <SquarePenIcon />
-            </SidebarHeaderIconButton>
-          </>
-        )
+        <>
+          <SidebarHeaderIconButton
+            label={gt`Browse channels`}
+            disabled={!connected}
+            onClick={() => openDialog("browse")}
+          >
+            <CompassIcon />
+          </SidebarHeaderIconButton>
+          <SidebarHeaderIconButton
+            label={gt`New message`}
+            disabled={!connected}
+            onClick={() => openDialog("dm")}
+          >
+            <SquarePenIcon />
+          </SidebarHeaderIconButton>
+        </>
       }
     />
   );

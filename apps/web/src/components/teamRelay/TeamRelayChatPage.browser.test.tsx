@@ -467,7 +467,7 @@ describe("Messaging collaboration", () => {
     const area = document.querySelector('[data-workspace-area="conversation"]')!;
     const inset = area.closest('[data-slot="sidebar-inset"]')!;
     const verify = () => {
-      const panes = area.querySelectorAll(":scope > section,:scope > aside");
+      const panes = area.querySelectorAll(":scope > div > section,:scope > aside");
       expect(panes).toHaveLength(2);
       for (const pane of panes) {
         expect(getComputedStyle(pane).backgroundColor).toBe("rgba(0, 0, 0, 0)");
@@ -672,6 +672,32 @@ describe("Messaging collaboration", () => {
     await userEvent.keyboard("{Escape}");
     expect(page.getByRole("complementary", { name: "Thread" }).elements()).toHaveLength(0);
   });
+
+  it.each([
+    { width: 1280, threadStays: true },
+    { width: 600, threadStays: false },
+  ])(
+    "shows a thread's first message in the channel at $width px",
+    async ({ width, threadStays }) => {
+      setup({
+        history: {
+          messages: [mine("root", "topic"), mine("reply", "details", { rootId: "root" })],
+          activity: [],
+          hasMore: false,
+        },
+      });
+      await using _ = await renderAt("g:general", width);
+      await userEvent.click(page.getByRole("button", { name: "1 reply" }));
+      const thread = page.getByRole("complementary", { name: "Thread" });
+      await userEvent.click(thread.getByRole("button", { name: "View in channel" }));
+      expect(page.getByRole("complementary", { name: "Thread" }).elements()).toHaveLength(
+        threadStays ? 1 : 0,
+      );
+      await expect
+        .element(page.getByRole("region", { name: "general" }).getByText("topic"))
+        .toBeVisible();
+    },
+  );
 
   it("removes a message only after confirming, and marks removed ones", async () => {
     setup({

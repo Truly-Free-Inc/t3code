@@ -1,8 +1,10 @@
 import type { EnvironmentId, TeamRelayChatOverview } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, CornerLeftUpIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
+import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -32,6 +34,7 @@ export function TeamRelayThreadDrawer({
   canWrite,
   busy,
   onPost,
+  onShowSource,
   onClose,
 }: {
   readonly drafts: RelayDrafts;
@@ -48,6 +51,8 @@ export function TeamRelayThreadDrawer({
   readonly canWrite: boolean;
   readonly busy: boolean;
   readonly onPost: (submit: TeamRelayComposerSubmit, alsoToChannel: boolean) => Promise<boolean>;
+  /** Scrolls the channel to the thread's first message; undefined when it isn't loaded there. */
+  readonly onShowSource: (() => void) | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -66,33 +71,38 @@ export function TeamRelayThreadDrawer({
         }
       }}
     >
-      <div className="flex min-h-12 items-center gap-2 border-border border-b bg-messaging-elevated px-2 py-1.5 @3xl/messaging:ps-3 @3xl/messaging:pe-2 @md/pane:ps-5 @md/pane:pe-3">
+      <header
+        data-chat-header
+        className={cn(
+          "flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-border border-b bg-background ps-2 pe-(--workspace-gutter-end) @3xl/messaging:ps-5",
+          isElectron && "drag-region wco:pe-(--workspace-native-controls-inset)",
+        )}
+      >
         <Button
-          size="sm"
+          size="icon-sm"
           variant="ghost"
           className="@3xl/messaging:hidden"
           onClick={onClose}
           aria-label={gt`Back to ${{ channel: channelName }}`}
         >
           <ArrowLeftIcon />
-          <span className="truncate">{channelName}</span>
         </Button>
-        <h3 className="hidden min-w-0 flex-1 items-baseline gap-2 @3xl/messaging:flex">
+        <h2 className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="font-bold text-lg">
             <T>Thread</T>
           </span>
           <span className="truncate text-messaging-muted text-sm">{channelName}</span>
-        </h3>
+        </h2>
         <Button
           size="icon-sm"
           variant="ghost"
-          className="ml-auto hidden @3xl/messaging:inline-flex"
+          className="hidden @3xl/messaging:inline-flex"
           aria-label={gt`Close thread`}
           onClick={onClose}
         >
           <XIcon />
         </Button>
-      </div>
+      </header>
       <div className="messages-timeline-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain pt-4 pb-2">
         <div className="chat-content-lane">
           {root ? (
@@ -110,11 +120,17 @@ export function TeamRelayThreadDrawer({
               {gt`This thread's first message isn't loaded. Scroll the channel back to find it.`}
             </p>
           )}
-          <div className="my-2 flex items-center gap-2 px-3 text-messaging-muted text-xs @md/pane:px-5">
+          <div className="my-1 flex h-7 items-center gap-2 px-3 text-messaging-muted text-xs @md/pane:px-5">
             <span>
               {replies.length === 1 ? gt`1 reply` : gt`${{ count: replies.length }} replies`}
             </span>
-            <span className="h-px flex-1 bg-border" />
+            <span aria-hidden className="h-px flex-1 bg-border" />
+            {onShowSource ? (
+              <Button size="xs" variant="ghost-muted" onClick={onShowSource}>
+                <CornerLeftUpIcon />
+                <T context="jump to the thread's first message in its channel">View in channel</T>
+              </Button>
+            ) : null}
           </div>
           {replies.map((reply) => (
             <TeamRelayMessageRow
@@ -154,8 +170,8 @@ export function TeamRelayThreadDrawer({
                 return ok;
               }}
               onEscape={onClose}
-              extra={
-                <label className="me-1 flex min-w-0 cursor-pointer items-center gap-1.5 text-messaging-muted text-xs hover:text-foreground">
+              footer={
+                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
                   <Checkbox
                     checked={alsoToChannel}
                     onCheckedChange={(checked) => setAlsoToChannel(checked === true)}

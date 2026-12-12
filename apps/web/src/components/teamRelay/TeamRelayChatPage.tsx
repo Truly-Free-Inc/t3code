@@ -192,7 +192,7 @@ export function TeamRelayChat({ environmentId }: { readonly environmentId: Envir
     <div ref={root} className="@container/messaging flex min-h-0 flex-1 flex-col">
       {conversation === null ? (
         <>
-          <MessagingHeader />
+          <MessagingHeader hideTitle />
           <EmptyState overview={data} onDialog={setDialog} />
         </>
       ) : (
@@ -292,10 +292,8 @@ function EmptyState({
   return (
     <Empty className="flex-1">
       <EmptyHeader>
-        <EmptyMedia>
-          <span className="flex size-12 items-center justify-center rounded-xl border bg-messaging-elevated text-foreground shadow-xs">
-            <MessagesSquareIcon aria-hidden className="size-6" />
-          </span>
+        <EmptyMedia className="mb-4">
+          <MessagesSquareIcon aria-hidden className="size-10 text-messaging-muted" />
         </EmptyMedia>
         <EmptyTitle>
           {joined ? gt`Pick a channel or conversation` : gt`Welcome to Messaging`}

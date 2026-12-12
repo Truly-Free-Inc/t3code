@@ -56,6 +56,7 @@ export function MessagingSignInPrompt({
         prompt.kind === "sign-in" ? (
           <TruSphereSignIn
             environmentId={prompt.environmentId}
+            size={variant === "page" ? "default" : "sm"}
             onReturn={statusQuery.refresh}
             onSignedIn={statusQuery.refresh}
           />

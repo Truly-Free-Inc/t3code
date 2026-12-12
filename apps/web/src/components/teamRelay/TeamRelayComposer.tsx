@@ -54,7 +54,7 @@ import {
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
-// A field edge that reads at rest in every theme, and the focus colour while typing.
+// A field edge that reads at rest in every theme; only a focused field turns the ring colour.
 const RELAY_COMPOSER_OUTLINE =
   "[--chat-composer-contrast-outline:color-mix(in_srgb,var(--input),var(--foreground)_12%)] has-[textarea:focus-visible]:[--chat-composer-contrast-outline:var(--ring)]";
 
@@ -93,6 +93,7 @@ export function TeamRelayComposer({
   busy,
   banner,
   extra,
+  footer,
   autoFocus,
   onSubmit,
   onEditLast,
@@ -114,7 +115,10 @@ export function TeamRelayComposer({
   readonly allowMentions: boolean;
   readonly busy: boolean;
   readonly banner?: ReactNode;
+  /** Sits in the toolbar, just before Send. */
   readonly extra?: ReactNode;
+  /** A row under the box, for options that change who receives the message. */
+  readonly footer?: ReactNode;
   readonly autoFocus?: boolean;
   /** Resolves true once sent; false keeps the draft for another try. */
   readonly onSubmit: (submit: TeamRelayComposerSubmit) => Promise<boolean>;
@@ -304,7 +308,7 @@ export function TeamRelayComposer({
     }
   };
 
-  return (
+  const composer = (
     <ComposerSurface.Shell className={RELAY_COMPOSER_OUTLINE}>
       <ComposerSurface.Host>
         <form
@@ -322,7 +326,7 @@ export function TeamRelayComposer({
           <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
             <div
               data-chat-composer-surface="true"
-              className="relative grid rounded-2xl bg-messaging-elevated ring-ring/40 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-inset"
+              className="relative grid rounded-2xl bg-messaging-elevated"
               onDragOver={(event) => {
                 if (allowAttachments && event.dataTransfer.types.includes("Files"))
                   event.preventDefault();
@@ -357,8 +361,11 @@ export function TeamRelayComposer({
                           aria-selected={selected}
                           className={cn(
                             "flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm",
-                            selected ? "bg-primary text-primary-foreground" : "hover:bg-accent",
+                            selected && "bg-messaging-selected",
                           )}
+                          onPointerMove={() => {
+                            if (!selected) setActive(index);
+                          }}
                           onPointerDown={(event) => {
                             event.preventDefault();
                             pick(person);
@@ -384,12 +391,7 @@ export function TeamRelayComposer({
                                 <span
                                   // A bot's tag is visual only, so the option keeps the bot's name.
                                   aria-hidden={members.includes(person.pubkey) || undefined}
-                                  className={cn(
-                                    "ms-auto shrink-0 text-xs",
-                                    selected
-                                      ? "text-primary-foreground/80"
-                                      : "text-messaging-muted",
-                                  )}
+                                  className="ms-auto shrink-0 text-messaging-muted text-xs"
                                 >
                                   {members.includes(person.pubkey) ? gt`Bot` : gt`not in channel`}
                                 </span>
@@ -628,5 +630,12 @@ export function TeamRelayComposer({
         </AlertDialog>
       </ComposerSurface.Host>
     </ComposerSurface.Shell>
+  );
+  if (!footer) return composer;
+  return (
+    <div className="grid gap-1.5">
+      {composer}
+      <div className="flex min-w-0 items-center px-1 text-messaging-muted text-sm">{footer}</div>
+    </div>
   );
 }
