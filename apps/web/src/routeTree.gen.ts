@@ -69,6 +69,7 @@ import { Route as ChatBotsNewRouteImport } from './routes/_chat.bots.new'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatBotsEnvironmentIdBotIdRouteImport } from './routes/_chat.bots.$environmentId.$botId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
+import { Route as ChatBotsTrusphereBotIdComputerRouteImport } from './routes/_chat.bots.trusphere.$botId.computer'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
@@ -379,6 +380,12 @@ const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
       getParentRoute: () => ChatRoute,
     } as any,
   )
+const ChatBotsTrusphereBotIdComputerRoute =
+  ChatBotsTrusphereBotIdComputerRouteImport.update({
+    id: '/trusphere/$botId/computer',
+    path: '/trusphere/$botId/computer',
+    getParentRoute: () => ChatBotsRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
@@ -439,6 +446,7 @@ export interface FileRoutesByFullPath {
   '/bots/': typeof ChatBotsIndexRoute
   '/comms/': typeof ChatCommsIndexRoute
   '/bots/$environmentId/$botId': typeof ChatBotsEnvironmentIdBotIdRoute
+  '/bots/trusphere/$botId/computer': typeof ChatBotsTrusphereBotIdComputerRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -498,6 +506,7 @@ export interface FileRoutesByTo {
   '/bots': typeof ChatBotsIndexRoute
   '/comms': typeof ChatCommsIndexRoute
   '/bots/$environmentId/$botId': typeof ChatBotsEnvironmentIdBotIdRoute
+  '/bots/trusphere/$botId/computer': typeof ChatBotsTrusphereBotIdComputerRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -561,6 +570,7 @@ export interface FileRoutesById {
   '/_chat/bots/': typeof ChatBotsIndexRoute
   '/_chat/comms/': typeof ChatCommsIndexRoute
   '/_chat/bots/$environmentId/$botId': typeof ChatBotsEnvironmentIdBotIdRoute
+  '/_chat/bots/trusphere/$botId/computer': typeof ChatBotsTrusphereBotIdComputerRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -624,6 +634,7 @@ export interface FileRouteTypes {
     | '/bots/'
     | '/comms/'
     | '/bots/$environmentId/$botId'
+    | '/bots/trusphere/$botId/computer'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -683,6 +694,7 @@ export interface FileRouteTypes {
     | '/bots'
     | '/comms'
     | '/bots/$environmentId/$botId'
+    | '/bots/trusphere/$botId/computer'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -745,6 +757,7 @@ export interface FileRouteTypes {
     | '/_chat/bots/'
     | '/_chat/comms/'
     | '/_chat/bots/$environmentId/$botId'
+    | '/_chat/bots/trusphere/$botId/computer'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -1182,6 +1195,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/bots/trusphere/$botId/computer': {
+      id: '/_chat/bots/trusphere/$botId/computer'
+      path: '/trusphere/$botId/computer'
+      fullPath: '/bots/trusphere/$botId/computer'
+      preLoaderRoute: typeof ChatBotsTrusphereBotIdComputerRouteImport
+      parentRoute: typeof ChatBotsRoute
+    }
   }
 }
 
@@ -1189,12 +1209,14 @@ interface ChatBotsRouteChildren {
   ChatBotsNewRoute: typeof ChatBotsNewRoute
   ChatBotsIndexRoute: typeof ChatBotsIndexRoute
   ChatBotsEnvironmentIdBotIdRoute: typeof ChatBotsEnvironmentIdBotIdRoute
+  ChatBotsTrusphereBotIdComputerRoute: typeof ChatBotsTrusphereBotIdComputerRoute
 }
 
 const ChatBotsRouteChildren: ChatBotsRouteChildren = {
   ChatBotsNewRoute: ChatBotsNewRoute,
   ChatBotsIndexRoute: ChatBotsIndexRoute,
   ChatBotsEnvironmentIdBotIdRoute: ChatBotsEnvironmentIdBotIdRoute,
+  ChatBotsTrusphereBotIdComputerRoute: ChatBotsTrusphereBotIdComputerRoute,
 }
 
 const ChatBotsRouteWithChildren = ChatBotsRoute._addFileChildren(

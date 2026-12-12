@@ -194,3 +194,19 @@ export const BOT_COMPUTER_SCREEN_CLOSE = {
 } as const;
 export type BotComputerScreenCloseCode =
   (typeof BOT_COMPUTER_SCREEN_CLOSE)[keyof typeof BOT_COMPUTER_SCREEN_CLOSE];
+
+/** `GET /api/v1/bots/:id/computer`: the computer and what this viewer may do with it. */
+export const BotComputerStatusResponse = Schema.Struct({
+  /** The name a rebuild or delete must be confirmed with. */
+  botName: Schema.String,
+  status: BotComputerStatus,
+  rights: BotComputerRights,
+});
+export type BotComputerStatusResponse = typeof BotComputerStatusResponse.Type;
+
+/** `POST .../control/private-setup`: turn private setup on or off for the held lease. */
+export const BotComputerPrivateSetupRequest = Schema.Struct({
+  ...BotComputerLeaseRef.fields,
+  enabled: Schema.Boolean,
+});
+export type BotComputerPrivateSetupRequest = typeof BotComputerPrivateSetupRequest.Type;
