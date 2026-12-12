@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { CompassIcon, MessagesSquareIcon, SearchIcon, UsersIcon } from "lucide-react";
+import { CompassIcon, MessagesSquareIcon, SquarePenIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { resolveShortcutCommand } from "~/keybindings";
@@ -292,8 +292,10 @@ function EmptyState({
   return (
     <Empty className="flex-1">
       <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <MessagesSquareIcon />
+        <EmptyMedia>
+          <span className="flex size-12 items-center justify-center rounded-xl border bg-card text-foreground shadow-xs">
+            <MessagesSquareIcon aria-hidden className="size-6" />
+          </span>
         </EmptyMedia>
         <EmptyTitle>
           {joined ? gt`Pick a channel or conversation` : gt`Welcome to Messaging`}
@@ -301,22 +303,18 @@ function EmptyState({
         <EmptyDescription>
           {joined
             ? gt`Or start something new. Everything here is kept forever.`
-            : gt`Join a channel to see what your team is talking about, or start a conversation with a teammate or bot.`}
+            : gt`Message a teammate or a bot, or join a channel.`}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <div className="flex flex-wrap justify-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => onDialog("browse")}>
-            <CompassIcon />
-            <T>Browse channels</T>
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => onDialog("dm")}>
-            <UsersIcon />
+          <Button onClick={() => onDialog("dm")}>
+            <SquarePenIcon />
             <T>New message</T>
           </Button>
-          <Button size="sm" variant="outline" onClick={() => onDialog("search")}>
-            <SearchIcon />
-            <T>Search</T>
+          <Button variant="outline" onClick={() => onDialog("browse")}>
+            <CompassIcon />
+            <T>Browse channels</T>
           </Button>
         </div>
       </EmptyContent>

@@ -5,7 +5,15 @@ import type {
   TeamRelayChatPerson,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { BotIcon, LoaderIcon, PaperclipIcon, XIcon } from "lucide-react";
+import {
+  AtSignIcon,
+  BotIcon,
+  CaseSensitiveIcon,
+  LoaderIcon,
+  PaperclipIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 
 import { ComposerSurface, composerMainSurfaceClassName } from "../chat/ComposerSurface";
@@ -22,7 +30,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
+import { Toggle } from "../ui/toggle";
 import {
   applyMention,
   fileTooLarge,
@@ -33,6 +41,15 @@ import {
   operationIdFor,
   readFileAsBase64,
 } from "./teamRelayChat.logic";
+import { applyFormat, FORMAT_SHORTCUT_KEYS, type TeamRelayFormat } from "./teamRelayComposerFormat";
+import {
+  ComposerTool,
+  keepComposerFocus,
+  TeamRelayComposerEmoji,
+  TeamRelayFormattingBar,
+  TeamRelaySendButton,
+} from "./TeamRelayComposerToolbar";
+import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
 interface RelayDraft {
@@ -41,11 +58,6 @@ interface RelayDraft {
   attachments: ReadonlyArray<TeamRelayAttachment>;
 }
 export type RelayDrafts = Map<string, RelayDraft>;
-const FORMAT_MARKERS = new Map([
-  ["b", "**"],
-  ["i", "*"],
-  ["e", "`"],
-]);
 
 export interface TeamRelayComposerSubmit {
   readonly content: string;
@@ -126,6 +138,7 @@ export function TeamRelayComposer({
   const [operation, setOperation] = useState<{ key: string; id: string } | null>(null);
   const [botsToAdd, setBotsToAdd] = useState<ReadonlyArray<TeamRelayChatPerson>>([]);
   const [sending, setSending] = useState(false);
+  const [formatting, setFormatting] = useState(false);
 
   const mention = allowMentions && dismissedAt !== caret ? mentionAt(draft, caret) : null;
   const inDm = overview.channels.some(
@@ -185,6 +198,33 @@ export function TeamRelayComposer({
       textarea.current?.focus();
       textarea.current?.setSelectionRange(next.caret, next.caret);
     });
+  };
+
+  const select = (start: number, end = start) => {
+    setCaret(end);
+    requestAnimationFrame(() => {
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(start, end);
+    });
+  };
+
+  const format = (kind: TeamRelayFormat) => {
+    const box = textarea.current;
+    if (!box || sending) return;
+    const next = applyFormat(draft, box.selectionStart, box.selectionEnd, kind);
+    changeDraft({ text: next.text });
+    select(next.start, next.end);
+  };
+
+  const insert = (text: string) => {
+    const box = textarea.current;
+    if (sending) return;
+    const start = box?.selectionStart ?? draft.length;
+    const end = box?.selectionEnd ?? draft.length;
+    changeDraft({ text: draft.slice(0, start) + text + draft.slice(end) });
+    setDismissedAt(null);
+    setActive(0);
+    select(start + text.length);
   };
 
   const send = async (skipBotCheck = false) => {
@@ -276,7 +316,7 @@ export function TeamRelayComposer({
           <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
             <div
               data-chat-composer-surface="true"
-              className="relative grid gap-2 rounded-2xl p-2"
+              className="relative grid rounded-2xl ring-ring/48 has-[textarea:focus-visible]:ring-1 has-[textarea:focus-visible]:ring-inset"
               onDragOver={(event) => {
                 if (allowAttachments && event.dataTransfer.types.includes("Files"))
                   event.preventDefault();
@@ -301,8 +341,8 @@ export function TeamRelayComposer({
                       role="option"
                       aria-selected={index === activeIndex}
                       className={cn(
-                        "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm",
-                        index === activeIndex && "bg-accent",
+                        "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm",
+                        index === activeIndex && "bg-accent text-accent-foreground",
                       )}
                       onPointerDown={(event) => {
                         event.preventDefault();
@@ -315,9 +355,11 @@ export function TeamRelayComposer({
                         </span>
                       ) : (
                         <>
-                          {person.bot ? (
-                            <BotIcon aria-hidden className="size-3.5 opacity-70" />
-                          ) : null}
+                          <TeamRelayAvatar
+                            pubkey={person.pubkey}
+                            people={overview.people}
+                            size={20}
+                          />
                           <span className="truncate">{person.displayName}</span>
                           {members.includes(person.pubkey) ? null : (
                             <span className="ml-auto text-muted-foreground text-xs">{gt`not in channel`}</span>
@@ -328,8 +370,9 @@ export function TeamRelayComposer({
                   ))}
                 </ul>
               ) : null}
+              {formatting ? <TeamRelayFormattingBar onFormat={format} /> : null}
               {attachments.length > 0 || uploadingNames.length > 0 ? (
-                <div className="flex flex-wrap gap-1" aria-label={gt`Files to send`}>
+                <div className="flex flex-wrap gap-1 px-3 pt-2" aria-label={gt`Files to send`}>
                   {attachments.map((attachment) => (
                     <span
                       key={attachment.sha256}
@@ -364,128 +407,151 @@ export function TeamRelayComposer({
                 </div>
               ) : null}
               {botsNotified.length > 0 ? (
-                <p className="flex flex-wrap items-center gap-1 text-muted-foreground text-xs">
+                <p className="flex flex-wrap items-center gap-1 px-3 pt-2 text-muted-foreground text-xs">
                   <BotIcon aria-hidden className="size-3.5" />
                   {gt`Will notify: ${{ bots: botsNotified.map((bot) => `@${bot.displayName}`).join(", ") }}`}
                 </p>
               ) : null}
-              <div className="flex flex-col gap-2 @md/pane:flex-row @md/pane:items-end">
-                <Textarea
-                  unstyled
-                  rows={1}
-                  data-messaging-composer=""
-                  ref={textarea}
-                  aria-label={label}
-                  placeholder={placeholder}
-                  className="flex min-h-9 min-w-0 flex-1 items-center"
-                  value={draft}
-                  readOnly={sending}
-                  autoFocus={autoFocus}
-                  aria-controls={open ? listId : undefined}
-                  aria-autocomplete="list"
-                  aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
-                  onChange={(event) => {
-                    changeDraft({ text: event.currentTarget.value });
-                    setActive(0);
-                    setCaret(event.currentTarget.selectionStart);
-                    setDismissedAt(null);
-                  }}
-                  onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-                  onPaste={(event) => {
-                    if (!allowAttachments || event.clipboardData.files.length === 0) return;
+              <textarea
+                rows={1}
+                data-messaging-composer=""
+                ref={textarea}
+                aria-label={label}
+                placeholder={placeholder}
+                className="field-sizing-content max-h-64 min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground sm:text-sm"
+                value={draft}
+                readOnly={sending}
+                autoFocus={autoFocus}
+                aria-controls={open ? listId : undefined}
+                aria-autocomplete="list"
+                aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
+                onChange={(event) => {
+                  changeDraft({ text: event.currentTarget.value });
+                  setActive(0);
+                  setCaret(event.currentTarget.selectionStart);
+                  setDismissedAt(null);
+                }}
+                onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+                onPaste={(event) => {
+                  if (!allowAttachments || event.clipboardData.files.length === 0) return;
+                  event.preventDefault();
+                  void upload([...event.clipboardData.files]);
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || sending || event.altKey) return;
+                  if ((event.metaKey || event.ctrlKey) && !event.shiftKey) {
+                    const kind = FORMAT_SHORTCUT_KEYS.get(event.key.toLowerCase());
+                    if (!kind) return;
                     event.preventDefault();
-                    void upload([...event.clipboardData.files]);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || sending || event.altKey) return;
-                    if ((event.metaKey || event.ctrlKey) && !event.shiftKey) {
-                      const marker = FORMAT_MARKERS.get(event.key.toLowerCase());
-                      if (!marker) return;
+                    event.stopPropagation();
+                    format(kind);
+                    return;
+                  }
+                  if (open) {
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                       event.preventDefault();
-                      event.stopPropagation();
-                      const { selectionStart: start, selectionEnd: end } = event.currentTarget;
-                      changeDraft({
-                        text:
-                          draft.slice(0, start) +
-                          marker +
-                          draft.slice(start, end) +
-                          marker +
-                          draft.slice(end),
-                      });
-                      requestAnimationFrame(() =>
-                        textarea.current?.setSelectionRange(
-                          start + marker.length,
-                          end + marker.length,
-                        ),
-                      );
+                      const step = event.key === "ArrowDown" ? 1 : -1;
+                      setActive((activeIndex + step + candidates.length) % candidates.length);
                       return;
                     }
-                    if (open) {
-                      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                        event.preventDefault();
-                        const step = event.key === "ArrowDown" ? 1 : -1;
-                        setActive((activeIndex + step + candidates.length) % candidates.length);
-                        return;
-                      }
-                      if (!event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
-                        event.preventDefault();
-                        pick(candidates[activeIndex]!);
-                        return;
-                      }
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setDismissedAt(caret);
-                        return;
-                      }
+                    if (!event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
+                      event.preventDefault();
+                      pick(candidates[activeIndex]!);
+                      return;
                     }
-                    if (event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      void send();
-                    } else if (event.key === "ArrowUp" && draft === "" && onEditLast) {
-                      event.preventDefault();
-                      onEditLast();
-                    } else if (event.key === "Escape" && onEscape) {
+                    if (event.key === "Escape") {
                       event.preventDefault();
                       event.stopPropagation();
-                      onEscape();
+                      setDismissedAt(caret);
+                      return;
                     }
-                  }}
-                />
-                <div className="flex items-center justify-end gap-2">
-                  {allowAttachments && groupId !== null ? (
-                    <>
-                      <input
-                        ref={fileInput}
-                        type="file"
-                        multiple
-                        hidden
-                        onChange={(event) => {
-                          const files = [...(event.currentTarget.files ?? [])];
-                          event.currentTarget.value = "";
-                          void upload(files);
-                        }}
-                      />
+                  }
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void send();
+                  } else if (event.key === "ArrowUp" && draft === "" && onEditLast) {
+                    event.preventDefault();
+                    onEditLast();
+                  } else if (event.key === "Escape" && onEscape) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onEscape();
+                  }
+                }}
+              />
+              <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
+                {allowAttachments && groupId !== null ? (
+                  <>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      multiple
+                      hidden
+                      onChange={(event) => {
+                        const files = [...(event.currentTarget.files ?? [])];
+                        event.currentTarget.value = "";
+                        void upload(files);
+                      }}
+                    />
+                    <ComposerTool
+                      label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                      render={
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost-muted"
+                          aria-label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                          disabled={uploading}
+                          onClick={() => fileInput.current?.click()}
+                        />
+                      }
+                    >
+                      <PlusIcon />
+                    </ComposerTool>
+                  </>
+                ) : null}
+                <ComposerTool
+                  label={formatting ? gt`Hide formatting` : gt`Show formatting`}
+                  render={
+                    <Toggle
+                      size="sm"
+                      aria-label={gt`Formatting`}
+                      pressed={formatting}
+                      onPressedChange={setFormatting}
+                      onMouseDown={keepComposerFocus}
+                    />
+                  }
+                >
+                  <CaseSensitiveIcon className="text-muted-foreground in-data-pressed:text-foreground" />
+                </ComposerTool>
+                <TeamRelayComposerEmoji onPick={(emoji) => insert(emoji)} returnFocus={textarea} />
+                {allowMentions ? (
+                  <ComposerTool
+                    label={gt`Mention someone`}
+                    render={
                       <Button
                         type="button"
                         size="icon-sm"
-                        variant="outline"
-                        aria-label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
-                        disabled={uploading}
-                        onClick={() => fileInput.current?.click()}
-                      >
-                        <PaperclipIcon />
-                      </Button>
-                    </>
-                  ) : null}
+                        variant="ghost-muted"
+                        aria-label={gt`Mention someone`}
+                        onMouseDown={keepComposerFocus}
+                        onClick={() => {
+                          const at = textarea.current?.selectionStart ?? draft.length;
+                          insert(at === 0 || /\s/.test(draft[at - 1]!) ? "@" : " @");
+                        }}
+                      />
+                    }
+                  >
+                    <AtSignIcon />
+                  </ComposerTool>
+                ) : null}
+                <div className="ms-auto flex items-center gap-2">
                   {extra}
-                  <Button type="submit" size="sm" disabled={!canSend}>
-                    {submitLabel}
-                  </Button>
+                  <TeamRelaySendButton label={submitLabel} ready={canSend} />
                 </div>
               </div>
               {failure ? (
-                <p className="text-destructive text-xs" role="alert">
+                <p className="px-3 pb-2 text-destructive text-xs" role="alert">
                   {failure}
                 </p>
               ) : null}

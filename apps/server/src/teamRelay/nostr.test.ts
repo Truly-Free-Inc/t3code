@@ -26,6 +26,7 @@ import {
   archiveChannelTags,
   channelPinsTags,
   operationTag,
+  profilePicture,
   removeUserTags,
   searchFilter,
   signEvent,
@@ -304,5 +305,21 @@ describe("wakeFreshness", () => {
     expect(at(now - WAKE_MAX_AGE_SECONDS - 1)).toBe("stale");
     expect(at(now + WAKE_MAX_FUTURE_SECONDS)).toBe("fresh");
     expect(at(now + WAKE_MAX_FUTURE_SECONDS + 1)).toBe("future");
+  });
+});
+
+describe("profilePicture", () => {
+  it("reads only an absolute http(s) picture URL from a kind 0 profile", () => {
+    const picture = (value: unknown) =>
+      profilePicture(JSON.stringify({ name: "Ada", picture: value }));
+    expect(picture("https://cdn.example.com/ada.png")).toBe("https://cdn.example.com/ada.png");
+    expect(picture(" http://cdn.example.com/a b.png ")).toBe("http://cdn.example.com/a%20b.png");
+    expect(picture("javascript:alert(1)")).toBeUndefined();
+    expect(picture("data:image/png;base64,AAAA")).toBeUndefined();
+    expect(picture("/relative.png")).toBeUndefined();
+    expect(picture(42)).toBeUndefined();
+    expect(picture(`https://cdn.example.com/${"a".repeat(2048)}`)).toBeUndefined();
+    expect(profilePicture(JSON.stringify({ name: "Ada" }))).toBeUndefined();
+    expect(profilePicture("not json")).toBeUndefined();
   });
 });

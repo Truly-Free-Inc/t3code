@@ -416,11 +416,12 @@ export const ThreadActionPayload = Schema.fromJsonString(
   }),
 );
 
-/** A kind 0 profile's content; only the name is read. */
+/** A kind 0 profile's content; only the name, picture and bot flag are read. */
 export const ProfileContent = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.optionalKey(Schema.Unknown),
     display_name: Schema.optionalKey(Schema.Unknown),
+    picture: Schema.optionalKey(Schema.Unknown),
     /** NIP-24: the key is a bot's. Team Relay requires it on a bot's profile. */
     bot: Schema.optionalKey(Schema.Unknown),
   }),
@@ -433,6 +434,18 @@ export const profileName = (content: string) => {
   if (decoded._tag === "None") return undefined;
   const name = decoded.value.display_name ?? decoded.value.name;
   return typeof name === "string" && name.trim() ? name.trim() : undefined;
+};
+
+const MAX_PICTURE_URL = 2048;
+
+/** A kind 0's `picture`, only as an absolute http(s) URL; clients load it in an `<img>`. */
+export const profilePicture = (content: string) => {
+  const decoded = decodeProfile(content);
+  if (decoded._tag === "None") return undefined;
+  const picture = decoded.value.picture;
+  if (typeof picture !== "string" || picture.length > MAX_PICTURE_URL) return undefined;
+  const url = URL.parse(picture.trim());
+  return url && (url.protocol === "https:" || url.protocol === "http:") ? url.href : undefined;
 };
 
 /** A kind 0 that says `"bot": true` (NIP-24). */

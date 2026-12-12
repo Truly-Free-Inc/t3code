@@ -137,8 +137,8 @@ const noop = () => {};
 
 function SignInEmptyState() {
   return (
-    <div className="flex flex-1 items-start justify-center overflow-y-auto scrollbar-gutter-both p-6 pt-12">
-      <MessagingSignInPrompt variant="panel" />
+    <div className="flex flex-1 items-center justify-center overflow-y-auto scrollbar-gutter-both p-6">
+      <MessagingSignInPrompt variant="page" />
     </div>
   );
 }

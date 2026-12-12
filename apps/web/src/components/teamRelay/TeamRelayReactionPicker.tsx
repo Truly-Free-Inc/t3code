@@ -6,7 +6,16 @@ import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { emojiMatches } from "./teamRelayEmoji";
 
-export function TeamRelayReactionPicker({ onPick }: { readonly onPick: (emoji: string) => void }) {
+/** `toolbar` sits in a message's hover toolbar; `pill` ends the row of reaction pills. */
+export function TeamRelayReactionPicker({
+  onPick,
+  variant = "toolbar",
+  disabled = false,
+}: {
+  readonly onPick: (emoji: string) => void;
+  readonly variant?: "toolbar" | "pill";
+  readonly disabled?: boolean;
+}) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -23,12 +32,27 @@ export function TeamRelayReactionPicker({ onPick }: { readonly onPick: (emoji: s
         setQuery("");
       }}
     >
-      <PopoverTrigger
-        render={<Button size="icon-xs" variant="ghost-muted" aria-label={gt`Emoji`} />}
-      >
-        <SmilePlusIcon />
-      </PopoverTrigger>
-      <PopoverPopup width="sm" align="end" padding="compact">
+      {variant === "pill" ? (
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={gt`Add reaction`}
+              className="inline-flex h-6 items-center rounded-full border border-transparent bg-accent px-2 text-muted-foreground outline-none hover:border-input hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-50"
+            />
+          }
+        >
+          <SmilePlusIcon aria-hidden className="size-3.5" />
+        </PopoverTrigger>
+      ) : (
+        <PopoverTrigger
+          render={<Button size="icon-xs" variant="ghost-muted" aria-label={gt`Emoji`} />}
+        >
+          <SmilePlusIcon />
+        </PopoverTrigger>
+      )}
+      <PopoverPopup width="sm" align={variant === "pill" ? "start" : "end"} padding="compact">
         <Input
           size="sm"
           aria-label={gt`Search emoji`}

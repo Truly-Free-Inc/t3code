@@ -20,7 +20,7 @@ export function MessagingSignInPrompt({
   className,
   onNavigate,
 }: {
-  readonly variant: "card" | "panel";
+  readonly variant: "card" | "panel" | "page" | "status";
   readonly dismissible?: boolean;
   readonly className?: string;
   readonly onNavigate?: () => void;

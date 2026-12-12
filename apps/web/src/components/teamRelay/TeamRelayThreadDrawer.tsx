@@ -58,7 +58,7 @@ export function TeamRelayThreadDrawer({
   return (
     <aside
       aria-label={gt`Thread`}
-      className="flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-96 @3xl/messaging:flex-none @3xl/messaging:border-s"
+      className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-[26rem] @3xl/messaging:flex-none @3xl/messaging:border-border/60 @3xl/messaging:border-s"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.preventDefault();
@@ -66,7 +66,7 @@ export function TeamRelayThreadDrawer({
         }
       }}
     >
-      <div className="flex min-h-11 items-center gap-2 border-b px-2 py-2">
+      <div className="flex min-h-12 items-center gap-2 border-border/60 border-b px-2 py-1.5 @3xl/messaging:ps-5 @3xl/messaging:pe-3">
         <Button
           size="sm"
           variant="ghost"
@@ -77,8 +77,11 @@ export function TeamRelayThreadDrawer({
           <ArrowLeftIcon />
           <span className="truncate">{channelName}</span>
         </Button>
-        <h3 className="hidden flex-1 px-2 font-medium text-sm @3xl/messaging:block">
-          <T>Thread</T>
+        <h3 className="hidden min-w-0 flex-1 items-baseline gap-2 @3xl/messaging:flex">
+          <span className="font-bold text-lg">
+            <T>Thread</T>
+          </span>
+          <span className="truncate text-muted-foreground text-sm">{channelName}</span>
         </h3>
         <Button
           size="icon-sm"
@@ -90,24 +93,24 @@ export function TeamRelayThreadDrawer({
           <XIcon />
         </Button>
       </div>
-      <div className="messages-timeline-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-2">
+      <div className="messages-timeline-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain pt-4 pb-2">
         <div className="chat-content-lane">
           {root ? (
             <TeamRelayMessageRow
               item={root}
               overview={overview}
-              replyCount={null}
+              thread={null}
               can={threadCan}
               handlers={handlers}
               highlighted={false}
               busy={busy}
             />
           ) : (
-            <p className="px-4 py-2 text-muted-foreground text-sm">
+            <p className="px-3 py-2 text-muted-foreground text-sm @md/pane:px-5">
               {gt`This thread's first message isn't loaded. Scroll the channel back to find it.`}
             </p>
           )}
-          <div className="my-2 flex items-center gap-2 px-4 text-muted-foreground text-xs">
+          <div className="my-2 flex items-center gap-2 px-3 text-muted-foreground text-xs @md/pane:px-5">
             <span>
               {replies.length === 1 ? gt`1 reply` : gt`${{ count: replies.length }} replies`}
             </span>
@@ -118,7 +121,7 @@ export function TeamRelayThreadDrawer({
               key={reply.id}
               item={reply}
               overview={overview}
-              replyCount={null}
+              thread={null}
               can={threadCan}
               handlers={handlers}
               highlighted={reply.id === highlightedId}
@@ -128,7 +131,7 @@ export function TeamRelayThreadDrawer({
         </div>
       </div>
       {canWrite ? (
-        <div className="@container/pane chat-composer-lane pt-2 pb-3">
+        <div className="px-3 pt-2 pb-3 @md/pane:px-5">
           <div className="chat-content-lane">
             <TeamRelayComposer
               drafts={drafts}

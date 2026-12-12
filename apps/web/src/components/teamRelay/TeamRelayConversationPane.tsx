@@ -1,4 +1,4 @@
-import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import type { LegendListRef } from "@legendapp/list/react";
 import {
   teamRelayConversationKey,
   teamRelayThreadActionAllowed,
@@ -11,18 +11,8 @@ import {
   type TeamRelayConversation,
 } from "@t3tools/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
-import {
-  ArrowDownIcon,
-  ArchiveIcon,
-  ArrowLeftIcon,
-  HashIcon,
-  InfoIcon,
-  LockIcon,
-  PinIcon,
-  SearchIcon,
-  UsersIcon,
-} from "lucide-react";
+import { T, useGT } from "gt-react";
+import { ArchiveIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -30,7 +20,6 @@ import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { SHARE_LEVEL_LABELS } from "../settings/teamRelayCommon";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -40,24 +29,18 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Skeleton } from "../ui/skeleton";
-import { MessagingHeader } from "./MessagingHeader";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import {
   TeamRelayComposer,
   type RelayDrafts,
   type TeamRelayComposerSubmit,
 } from "./TeamRelayComposer";
-import {
-  TeamRelayActivityRow,
-  TeamRelayMessageRow,
-  type TeamRelayMessageCapabilities,
-  type TeamRelayMessageHandlers,
-} from "./TeamRelayMessageRow";
+import { TeamRelayConversationHeader } from "./TeamRelayConversationHeader";
+import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
+import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
+import { TeamRelayTimeline } from "./TeamRelayTimeline";
 import {
   channelTimeline,
   cursorBefore,
@@ -66,7 +49,6 @@ import {
   mergeConversation,
   nextReadCursor,
   pendingRequests,
-  createdAt,
   saveBase64File,
 } from "./teamRelayChat.logic";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
@@ -102,7 +84,6 @@ export function TeamRelayConversationPane({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
   const newest = useEnvironmentQuery(
@@ -349,127 +330,22 @@ export function TeamRelayConversationPane({
   const requests = thread ? pendingRequests(items) : [];
 
   const header = (
-    <MessagingHeader
+    <TeamRelayConversationHeader
+      overview={overview}
+      conversation={conversation}
+      channel={channel}
       title={title}
-      icon={
-        <>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            className="md:hidden"
-            aria-label={gt`Back to conversations`}
-            onClick={onBack}
-          >
-            <ArrowLeftIcon />
-          </Button>
-          {confidential ? (
-            <LockIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
-          ) : channel?.kind === "dm" ? (
-            <UsersIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
-          ) : (
-            <HashIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
-          )}
-        </>
+      level={level}
+      pinned={pinned}
+      busy={busy}
+      canInterrupt={thread !== undefined && canThread("interrupt")}
+      onInterrupt={() =>
+        thread && void act({ _tag: "threadAction", groupId: thread.groupId, action: "interrupt" })
       }
-    >
-      {confidential ? (
-        <Badge variant="outline" className="hidden @md/messaging:inline-flex">
-          <T>End-to-end encrypted</T>
-        </Badge>
-      ) : (
-        <Badge variant="outline" className="hidden @md/messaging:inline-flex">
-          <T>Keep forever</T>
-        </Badge>
-      )}
-      {archived ? (
-        <Badge variant="outline">
-          <ArchiveIcon aria-hidden />
-          <T context="channel state">Archived</T>
-        </Badge>
-      ) : null}
-      {level ? <Badge variant="outline">{messages(SHARE_LEVEL_LABELS[level])}</Badge> : null}
-      {channel?.about ? (
-        <span className="hidden min-w-0 truncate text-muted-foreground text-xs @2xl/messaging:inline">
-          {channel.about}
-        </span>
-      ) : null}
-      <div className="flex-1" />
-      {thread && canThread("interrupt") ? (
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            void act({ _tag: "threadAction", groupId: thread.groupId, action: "interrupt" })
-          }
-        >
-          <T context="stop the running agent">Stop</T>
-        </Button>
-      ) : null}
-      {channel && channel.kind === "public" && !channel.member && !archived ? (
-        <Button
-          size="xs"
-          disabled={busy}
-          onClick={() => void refreshing({ _tag: "join", groupId: channel.groupId })}
-        >
-          <T context="join a chat channel">Join</T>
-        </Button>
-      ) : null}
-      {!confidential ? (
-        <Button size="icon-sm" variant="ghost" aria-label={gt`Search Messaging`} onClick={onSearch}>
-          <SearchIcon />
-        </Button>
-      ) : null}
-      {channel && channel.kind !== "t3_thread" && (channel.pins?.length ?? 0) > 0 ? (
-        <Popover>
-          <PopoverTrigger
-            render={
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={gt`Pinned messages (${{ count: channel.pins?.length ?? 0 }})`}
-              />
-            }
-          >
-            <PinIcon />
-            <span aria-hidden>{channel.pins?.length ?? 0}</span>
-          </PopoverTrigger>
-          <PopoverPopup align="end" className="w-80">
-            <div className="grid gap-2">
-              <p className="font-medium text-sm">
-                <T>Pinned messages</T>
-              </p>
-              {pinned.length === 0 ? (
-                <p className="text-muted-foreground text-xs">
-                  {gt`The pinned messages aren't loaded yet. Scroll back to find them.`}
-                </p>
-              ) : (
-                pinned.map((item) => (
-                  <div key={item.id} className="grid gap-0.5 rounded-md border px-2 py-1.5">
-                    <span className="text-muted-foreground text-xs">
-                      {displayName(item.message.author, overview.people)}
-                    </span>
-                    <span className="line-clamp-3 text-sm">
-                      {item.removed ? gt`This message was removed.` : item.message.content}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </PopoverPopup>
-        </Popover>
-      ) : null}
-      {channel ? (
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={gt`Channel details`}
-          onClick={() => setInfoOpen(true)}
-        >
-          <InfoIcon />
-        </Button>
-      ) : null}
-    </MessagingHeader>
+      onJoin={() => channel && void refreshing({ _tag: "join", groupId: channel.groupId })}
+      onSearch={onSearch}
+      onDetails={() => setInfoOpen(true)}
+    />
   );
 
   const [today, setToday] = useState(() => new Date());
@@ -483,8 +359,6 @@ export function TeamRelayConversationPane({
     );
     return () => clearTimeout(timer);
   }, [today]);
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
   const escape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
     if (
@@ -512,8 +386,7 @@ export function TeamRelayConversationPane({
   const body = (
     <div
       {...workspaceAreaProps("conversation", 1)}
-      data-chat-canvas
-      className="relative flex min-h-0 min-w-0 flex-1"
+      className="relative flex min-h-0 min-w-0 flex-1 [--chat-content-max-width:100%]"
     >
       <section
         aria-label={title}
@@ -522,164 +395,57 @@ export function TeamRelayConversationPane({
           threadRoot && "invisible absolute inset-0 @3xl/messaging:visible @3xl/messaging:static",
         )}
       >
-        {channel?.kind === "dm" ? (
-          <p className="border-b bg-muted/40 px-4 py-1.5 text-muted-foreground text-xs">
-            {gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
-          </p>
-        ) : null}
         {jump && jumpIndex === -1 ? (
           <p
-            className="border-b bg-muted/40 px-4 py-1.5 text-muted-foreground text-xs"
+            className="border-b bg-muted/40 px-3 py-1.5 text-muted-foreground text-xs @md/pane:px-5"
             role="status"
           >
             {gt`That message is further back. Scroll up to find it.`}
           </p>
         ) : null}
-        <div className="relative min-h-0 flex-1">
-          {newest.isPending && newest.data === null ? (
-            <div className="grid gap-4 p-4" aria-busy="true" aria-label={gt`Loading messages`}>
-              {[0, 1, 2, 3].map((index) => (
-                <div key={index} className="grid gap-1.5">
-                  <Skeleton className="h-3 w-24" />
-                  <Skeleton className="h-4 w-3/4" />
-                </div>
-              ))}
-            </div>
-          ) : newest.error && newest.data === null ? (
-            <div className="grid justify-items-start gap-2 p-4" role="alert">
-              <p className="text-destructive text-sm">{newest.error}</p>
-              <Button size="xs" variant="outline" onClick={() => newest.refresh()}>
-                <T>Try again</T>
-              </Button>
-            </div>
-          ) : stream.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
-              <p className="font-medium text-sm">
-                {channel && channel.kind !== "dm"
-                  ? gt`This is the start of ${{ channel: channelLabel }}.`
-                  : gt`No messages yet.`}
-              </p>
-              <p className="text-muted-foreground text-sm">
-                {canPost ? gt`Say hello. Type @ to mention someone or a bot.` : null}
-              </p>
-            </div>
-          ) : (
-            <>
-              <LegendList
-                ref={list}
-                onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-                  const away = contentSize.height - contentOffset.y - layoutMeasurement.height > 64;
-                  if (away !== (awayFromEnd !== null))
-                    setAwayFromEnd(away ? stream.at(-1)!.id : null);
-                }}
-                data={stream}
-                keyExtractor={(item) => item.id}
-                estimatedItemSize={56}
-                alignItemsAtEnd
-                maintainScrollAtEnd
-                maintainVisibleContentPosition
-                initialScrollIndex={jumpIndex >= 0 ? jumpIndex : stream.length - 1}
-                onStartReached={() => void loadOlder()}
-                tabIndex={-1}
-                data-workspace-focus-default
-                showsHorizontalScrollIndicator={false}
-                className="messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overscroll-y-contain [overflow-anchor:none]"
-                aria-label={gt`Messages`}
-                ListHeaderComponent={
-                  loadingOlder ? (
-                    <p
-                      className="px-4 py-2 text-center text-muted-foreground text-xs"
-                      role="status"
-                    >
-                      {gt`Loading older messages…`}
-                    </p>
-                  ) : null
+        <TeamRelayTimeline
+          listRef={list}
+          status={
+            newest.isPending && newest.data === null
+              ? "loading"
+              : newest.error && newest.data === null
+                ? "error"
+                : "ready"
+          }
+          error={newest.error}
+          onRetry={() => newest.refresh()}
+          stream={stream}
+          replies={replies}
+          overview={overview}
+          intro={
+            hasMore ? null : (
+              <TeamRelayConversationIntro
+                overview={overview}
+                conversation={conversation}
+                channel={channel}
+                title={title}
+                canAddPeople={
+                  channel !== undefined && member && !archived && channel.kind !== "t3_thread"
                 }
-                renderItem={({ item, index }) => {
-                  const previous = stream[index - 1];
-                  const date = new Date(createdAt(item) * 1000);
-                  const day = date.toDateString();
-                  const divider =
-                    !previous || day !== new Date(createdAt(previous) * 1000).toDateString();
-                  const unread = index === firstUnread;
-                  const compact =
-                    !divider &&
-                    !unread &&
-                    previous?.kind === "message" &&
-                    item.kind === "message" &&
-                    !previous.removed &&
-                    !item.removed &&
-                    previous.message.author === item.message.author &&
-                    item.message.createdAt - previous.message.createdAt <= 300;
-                  const responses = replies.get(item.id);
-                  return (
-                    <div className="messages-timeline-row-frame" data-timeline-row-kind={item.kind}>
-                      <div className="chat-content-lane">
-                        {divider && (
-                          <div className="my-2 flex items-center gap-3 px-4 font-medium text-muted-foreground text-xs">
-                            <span className="h-px flex-1 bg-border" />
-                            {day === today.toDateString()
-                              ? gt`Today`
-                              : day === yesterday.toDateString()
-                                ? gt`Yesterday`
-                                : date.toLocaleDateString(undefined, { dateStyle: "long" })}
-                            <span className="h-px flex-1 bg-border" />
-                          </div>
-                        )}
-                        {unread && (
-                          <div className="flex items-center gap-2 px-4 py-1 font-medium text-primary text-xs">
-                            <span className="h-px flex-1 bg-primary/50" />
-                            {gt`New messages`}
-                          </div>
-                        )}
-                        {item.kind === "activity" ? (
-                          <TeamRelayActivityRow entry={item.entry} />
-                        ) : (
-                          <TeamRelayMessageRow
-                            item={item}
-                            compact={compact}
-                            overview={overview}
-                            recentReplies={responses?.slice(-3)}
-                            replyCount={
-                              item.message.rootId
-                                ? null
-                                : Math.max(item.message.replyCount ?? 0, responses?.length ?? 0)
-                            }
-                            can={can}
-                            handlers={handlers}
-                            highlighted={jump?.messageId === item.id}
-                            busy={busy}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  );
-                }}
+                onAddPeople={() => setInfoOpen(true)}
               />
-              {awayFromEnd && (
-                <div className="absolute inset-x-0 bottom-3 z-20 mx-auto w-fit">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => void list.current?.scrollToEnd({ animated: false })}
-                  >
-                    <ArrowDownIcon />
-                    {newCount > 0 ? (
-                      <>
-                        <Badge size="sm">{newCount}</Badge>
-                        {gt`New messages`}
-                      </>
-                    ) : (
-                      gt`Jump to latest`
-                    )}
-                  </Button>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+            )
+          }
+          firstUnread={firstUnread}
+          jumpIndex={jumpIndex}
+          highlightedId={jump?.messageId}
+          today={today}
+          loadingOlder={loadingOlder}
+          awayFromEnd={awayFromEnd !== null}
+          newCount={newCount}
+          can={can}
+          handlers={handlers}
+          busy={busy}
+          onAwayChange={(away) => setAwayFromEnd(away ? stream.at(-1)!.id : null)}
+          onStartReached={() => void loadOlder()}
+        />
         {requests.length > 0 && canThread("answer_approval") ? (
-          <div className="grid gap-1 border-t px-4 py-2">
+          <div className="grid gap-1 border-t px-3 py-2 @md/pane:px-5">
             {requests.map((request) => (
               <div key={request.requestId} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="flex-1">{gt`The agent is waiting for approval (${{ kind: request.kind }}).`}</span>
@@ -706,7 +472,7 @@ export function TeamRelayConversationPane({
             ))}
           </div>
         ) : null}
-        <div className="chat-composer-lane w-full pt-2 pb-3">
+        <div className="w-full px-3 pt-2 pb-3 @md/pane:px-5">
           <div className="chat-content-lane">
             {archived ? (
               <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-sm">
