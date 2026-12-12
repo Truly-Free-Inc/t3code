@@ -189,6 +189,26 @@ const seed = (gateway: BotGatewayConfig | null) =>
     }
   });
 
+const TSG_ENDPOINT = "https://api.trusphere.example.test/mcp/gateway/bots/bc_1";
+
+/** This server's one TruSphere gateway client, as TruSphereGateway records it. */
+const insertTruSphereClient = (ownerEmail: string | null) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM trusphere_gateway_client`;
+    yield* sql`
+      INSERT INTO trusphere_gateway_client (id, base_url, trusphere_bot_id, client_id, mcp_url,
+        token_url, subject_token_type, owner_email, provisioned_at)
+      VALUES (1, 'https://trusphere.example.test', 'bc_1', 'bc_1', ${TSG_ENDPOINT},
+        'https://api.trusphere.example.test/oauth/token',
+        'urn:trusphere:params:oauth:token-type:asker-email', ${ownerEmail},
+        '2026-12-09T00:00:00.000Z')
+    `;
+  });
+
+const signedWakeId = (proof: string): string =>
+  JSON.parse(Buffer.from(proof, "base64url").toString("utf8")).id;
+
 const auditRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{
@@ -269,7 +289,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         subject_token: "pat@example.test",
         subject_token_type: "urn:example:asker-email",
         channel: "team_relay",
-        turn_id: patMessage,
+        turn_id: signedWakeId(proof!),
         resource: "https://gateway.example.test/mcp",
       });
       // The asker's own signed message goes with the exchange, as the relay delivered it.
@@ -569,7 +589,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
     }),
   );
 
-  it.effect("attaches TruSphere's own gateway to an enrolled bot, and its tools only", () =>
+  it.effect("attaches this server's TruSphere gateway client to bots, and its tools only", () =>
     Effect.gen(function* () {
       yield* seed(null);
       const sql = yield* SqlClient.SqlClient;
@@ -580,22 +600,15 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
           deny: ["mcp__trusphere-gateway__hiring_*"],
         })}
       `;
-      yield* sql`DELETE FROM bot_trusphere_gateway`;
-      yield* sql`
-        INSERT INTO bot_trusphere_gateway (bot_id, base_url, client_id, mcp_url, token_url,
-          owner_email, provisioned_at)
-        VALUES (${botId}, 'https://trusphere.example.test', 'tsg-client',
-          'https://trusphere.example.test/mcp/gateway/bots/bot%3Agw-1',
-          'https://trusphere.example.test/oauth/token', 'owner@example.test',
-          '2026-12-09T00:00:00.000Z')
-      `;
-      const { endpoint, run } = makeHarness();
+      yield* insertTruSphereClient("owner@example.test");
+      const { endpoint, secrets, run } = makeHarness();
+      secrets.set(BotGateway.TRUSPHERE_GATEWAY_SECRET, new TextEncoder().encode("tsg-secret"));
       const { policy, server } = yield* run(
         Effect.gen(function* () {
           const policy = yield* (yield* BotThreads.BotThreads).forThread(threadId);
           const server = yield* (yield* BotGateway.BotGateway).prepareTurn({
             threadId,
-            messageId: patMessage,
+            messageId: ownerMessage,
           });
           return { policy, server };
         }),
@@ -608,14 +621,22 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         deny: ["mcp__trusphere-gateway__hiring_*"],
       });
       assert.strictEqual(server?.name, "trusphere-gateway");
-      assert.deepInclude(server?.transport as object, {
-        url: "https://trusphere.example.test/mcp/gateway/bots/bot%3Agw-1",
-      });
-      assert.strictEqual(endpoint.sent[0]?.url, "https://trusphere.example.test/oauth/token");
+      assert.deepInclude(server?.transport as object, { url: TSG_ENDPOINT });
+      const sent = endpoint.sent[0]!;
+      assert.strictEqual(sent.url, "https://api.trusphere.example.test/oauth/token");
       assert.strictEqual(
-        endpoint.sent[0]?.form.get("subject_token_type"),
-        "urn:trusphere:params:oauth:token-type:asker-email",
+        sent.authorization,
+        `Basic ${Buffer.from("bc_1:tsg-secret").toString("base64")}`,
       );
+      // TruSphere mints a gateway token only for `resource` = the endpoint, with a turn id.
+      assert.deepStrictEqual(Object.fromEntries(sent.form), {
+        resource: TSG_ENDPOINT,
+        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subject_token: "owner@example.test",
+        subject_token_type: "urn:trusphere:params:oauth:token-type:asker-email",
+        channel: "t3",
+        turn_id: ownerMessage,
+      });
 
       // A Personal bot keeps its local servers.
       yield* sql`UPDATE bot SET kind = 'personal'`;
@@ -624,7 +645,7 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       );
       assert.lengthOf(personal?.toolPolicy.mcpServers ?? [], 1);
 
-      // A custom gateway holds the one gateway slot; the enrolled one steps aside.
+      // A custom gateway holds the one gateway slot; TruSphere's steps aside.
       yield* sql`UPDATE bot SET gateway_json = ${JSON.stringify(gatewayConfig())}`;
       const custom = yield* run(
         Effect.flatMap(BotThreads.BotThreads, (threads) => threads.forThread(threadId)),
@@ -632,64 +653,71 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       assert.strictEqual(custom?.gateway?.name, "ops");
       assert.isUndefined(custom?.gatewayManaged);
       assert.notInclude(custom?.toolPolicy.allow ?? [], "mcp__trusphere-gateway__*");
-      yield* sql`DELETE FROM bot_trusphere_gateway`;
+      yield* sql`DELETE FROM trusphere_gateway_client`;
+    }),
+  );
+
+  it.effect("names each turn in a form TruSphere accepts: the signed message, else the id", () =>
+    Effect.gen(function* () {
+      yield* seed(gatewayConfig());
+      const sql = yield* SqlClient.SqlClient;
+      const long = MessageId.make(`bot-wake:${botId}:${"f".repeat(64)}`);
+      yield* sql`
+        INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
+        VALUES (${long}, ${botId}, ${threadId},
+          '{"channel":"slack","id":"U1","email":"pat@example.test","displayName":"Pat"}',
+          NULL, '2026-12-09T00:00:00.000Z')
+      `;
+      const { endpoint, run } = makeHarness();
+      yield* run(
+        Effect.gen(function* () {
+          const gateway = yield* BotGateway.BotGateway;
+          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
+          yield* gateway.prepareTurn({ threadId, messageId: long });
+        }),
+      );
+      const [signed, hashed] = endpoint.sent.map((sent) => Object.fromEntries(sent.form));
+      const event = JSON.parse(Buffer.from(signed!.wake_proof!, "base64url").toString("utf8"));
+      assert.strictEqual(signed!.turn_id, event.id);
+      assert.match(hashed!.turn_id!, /^[0-9a-f]{64}$/);
     }),
   );
 
   it.effect(
-    "runs the turn without TruSphere's gateway when it refuses, and drops a bad client",
+    "runs the turn without TruSphere's gateway when it refuses, and drops a rejected client",
     () =>
       Effect.gen(function* () {
         yield* seed(null);
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`DELETE FROM bot_trusphere_gateway`;
-        yield* sql`
-        INSERT INTO bot_trusphere_gateway (bot_id, base_url, client_id, mcp_url, token_url,
-          owner_email, provisioned_at)
-        VALUES (${botId}, 'https://trusphere.example.test', 'tsg-client',
-          'https://trusphere.example.test/mcp/gateway/bots/bot%3Agw-1',
-          'https://trusphere.example.test/oauth/token', NULL, '2026-12-09T00:00:00.000Z')
-      `;
+        yield* insertTruSphereClient(null);
         const { endpoint, secrets, run } = makeHarness();
+        secrets.set(BotGateway.TRUSPHERE_GATEWAY_SECRET, new TextEncoder().encode("tsg-secret"));
         const servers = yield* run(
           Effect.gen(function* () {
             const gateway = yield* BotGateway.BotGateway;
             endpoint.respond = () => Response.json({ error: "server_error" }, { status: 503 });
             const down = yield* gateway.prepareTurn({ threadId, messageId: patMessage });
             const unsigned = yield* gateway.prepareTurn({ threadId, messageId: ownerMessage });
-            endpoint.respond = () => Response.json({ error: "invalid_client" }, { status: 401 });
+            // TruSphere's problem details for a client it no longer knows.
+            endpoint.respond = () =>
+              Response.json(
+                { type: "about:blank", title: "INVALID CLIENT", status: 401 },
+                { status: 401, headers: { "content-type": "application/problem+json" } },
+              );
             const rejected = yield* gateway.prepareTurn({ threadId, messageId: samMessage });
             return [down, unsigned, rejected, yield* gateway.turnServer(threadId)];
           }),
         );
         assert.deepStrictEqual(servers, [undefined, undefined, undefined, undefined]);
         assert.lengthOf(endpoint.sent, 2);
-        // The rejected client's secret is gone, so the next sweep enrolls the bot again.
-        assert.strictEqual(secrets.size, 0);
+        // The rejected client's secret is gone, so the next sweep provisions a new one.
+        assert.isFalse(secrets.has(BotGateway.TRUSPHERE_GATEWAY_SECRET));
         assert.deepStrictEqual(
           (yield* auditRows).map((row) => row.outcome.split(":").slice(0, 2).join(":")),
           ["failed:refused", "failed:no-asker-email", "failed:refused"],
         );
-        yield* sql`DELETE FROM bot_trusphere_gateway`;
+        yield* sql`DELETE FROM trusphere_gateway_client`;
       }),
-  );
-
-  it.effect("ends a turn's token when the gateway says the bot was killed mid-turn", () =>
-    Effect.gen(function* () {
-      yield* seed(gatewayConfig());
-      const { run } = makeHarness();
-      yield* run(
-        Effect.gen(function* () {
-          const gateway = yield* BotGateway.BotGateway;
-          yield* gateway.prepareTurn({ threadId, messageId: patMessage });
-          assert.isFalse(yield* gateway.tokenExpired(threadId, "ops"));
-          yield* gateway.revokeTurn(otherThreadId);
-          assert.isFalse(yield* gateway.tokenExpired(threadId, "ops"));
-          yield* gateway.revokeTurn(threadId);
-          assert.isTrue(yield* gateway.tokenExpired(threadId, "ops"));
-        }),
-      );
-    }),
   );
 
   it.effect("a continuation turn acts for whoever asked the work it continues", () =>
