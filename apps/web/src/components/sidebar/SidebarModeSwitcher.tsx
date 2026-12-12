@@ -265,7 +265,7 @@ export function SidebarModeSwitcher({
       >
         <Toggle
           value="code"
-          className="min-w-0 flex-auto"
+          className="flex-auto shrink-0"
           onMouseDown={preserveMainFocus}
           aria-description={showCodeBar ? openInWorkspaceLabel : undefined}
           data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
@@ -295,7 +295,7 @@ export function SidebarModeSwitcher({
         </Toggle>
         <Toggle
           value="bots"
-          className="min-w-0 flex-auto"
+          className="flex-auto shrink-0"
           onMouseDown={preserveMainFocus}
           aria-description={showBotsBar ? openInWorkspaceLabel : undefined}
           data-open-in-workspace={openWorkspaceSections.has("bots") ? "true" : undefined}
