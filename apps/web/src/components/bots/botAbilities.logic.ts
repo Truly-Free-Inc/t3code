@@ -161,20 +161,8 @@ const PRESET_LEVELS: Record<BotAbilityPreset, BotAbilityLevels> = {
   blank: { files: "act", browser: "off", botOps: "off" },
 };
 
-const PROFILE_LEVELS: Record<WorkspaceProfile, BotAbilityLevels> = {
-  engineer: { files: "act", browser: "act", botOps: "act" },
-  bot_builder: { files: "act", browser: "act", botOps: "act" },
-  org_admin: { files: "act", browser: "act", botOps: "act" },
-  employee: { files: "act", browser: "off", botOps: "off" },
-  compliance_officer: { files: "read", browser: "off", botOps: "off" },
-};
-
 export const botPresetLevels = (preset: BotAbilityPreset): BotAbilityLevels =>
   PRESET_LEVELS[preset];
-
-/** A new bot's local abilities for the person's focus; no focus yet means everything. */
-export const botProfileLevels = (profile: WorkspaceProfile | null): BotAbilityLevels =>
-  profile === null ? PROFILE_LEVELS.engineer : PROFILE_LEVELS[profile];
 
 /** Applies every level at once, keeping lines no ability owns. */
 export function applyBotAbilityLevels(

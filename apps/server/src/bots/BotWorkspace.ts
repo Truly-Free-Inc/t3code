@@ -94,6 +94,9 @@ const slug = (name: string) =>
 const brainFolderName = (botId: BotId, name: string) =>
   [slug(name), botIdSuffix(botId)].filter(Boolean).join("-");
 
+const MEMORY_GUIDE =
+  "Keep `MEMORY.md` short. Summarize who you are, current priorities and what matters now. For lasting facts, use `t3_bot_remember` with a stable key and a fact when available. Search by keyword with `t3_bot_recall` before asking again. Reuse a key to correct a fact or use `t3_bot_forget` to remove it.";
+
 const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
   [
     ["BRAIN.md"],
@@ -103,22 +106,19 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
       "This folder is your own workspace, not a code repository. It persists between conversations.",
       "",
       "- `AGENTS.md`: your operating manual: role, workflows, and rules. Shown to you every turn.",
-      "- `MEMORY.md`: durable facts, your owner's preferences, and standing learnings. Read it when prior context matters; keep it short and link to `notes/` for detail.",
+      `- ${MEMORY_GUIDE}`,
       "- `notes/`: working notes, research, and drafts.",
       "- `journal/`: dated logs (`YYYY-MM-DD.md`) of what happened and what you'd do differently.",
       "- `scratch/`: throwaway working files and oversized tool output; pruned after about an hour.",
       "",
-      "Never write secrets, tokens, or credentials into brain files.",
+      "Never store secrets, tokens, or credentials in files or memory.",
       "",
     ].join("\n"),
   ],
-  [
-    ["MEMORY.md"],
-    "# Memory\n\n## Owner & preferences\n\n## Key facts & context\n\n## Standing learnings\n",
-  ],
+  [["MEMORY.md"], "# Memory\n\n## Who I am\n\n## What matters now\n"],
   [
     ["notes", "README.md"],
-    "# Notes\n\nWorking notes, research, scratchpads, and drafts.\nOne file per topic; promote anything durable to `MEMORY.md`.\n",
+    "# Notes\n\nResearch and drafts worth keeping. Use one file per topic.\n",
   ],
   [
     ["journal", "README.md"],
@@ -126,9 +126,12 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
   ],
   [
     ["scratch", "README.md"],
-    "# Scratch\n\nEphemeral working notes and oversized tool output you want off the conversation.\nFiles here are deleted after about 60 minutes; move anything worth keeping to `notes/` or `MEMORY.md`.\n",
+    "# Scratch\n\nUse this scratch pad for working notes, calculations and large tool outputs. Files expire after about an hour. Move drafts worth keeping to `notes/`.\n",
   ],
 ];
+
+export const SETUP_QUESTIONS =
+  "In your owner's chat, use the provider's structured question tool (AskUserQuestion or its equivalent) for setup. Offer concrete choices and let the owner type their own answer. Ask in plain text only if the tool is unavailable. Never ask for credentials this way.";
 
 /** `AGENTS.md` seeded from the bot as first created; afterwards it is the bot's own to rewrite. */
 const agentsTemplate = (input: {
@@ -151,17 +154,18 @@ const agentsTemplate = (input: {
     "",
     "## First-Time Onboarding",
     "",
-    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, acknowledge the purpose you were created for, and ask 3–5 concise, high-value questions about their workflow, priorities, preferences, the channels and tools they use, and any boundaries you should respect, so you can configure yourself.`,
-    "As they answer, update this `AGENTS.md` with your operating rules and workflows, and `MEMORY.md` with facts about your owner and their preferences.",
+    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, acknowledge the purpose you were created for, and ask up to three concise, high-value questions about their workflow, priorities, preferences, the channels and tools they use, and any boundaries you should respect, so you can configure yourself.`,
+    SETUP_QUESTIONS,
+    "As they answer, update this `AGENTS.md` with your operating rules and workflows, and `MEMORY.md` with your role and current priorities.",
     "",
     "## How to Keep Your Brain Updated",
     "",
     "- Update `AGENTS.md` when your role or workflows evolve.",
-    "- Keep `MEMORY.md` short and current with owner facts and preferences.",
+    `- ${MEMORY_GUIDE}`,
     "- Store detailed topic docs in `notes/`.",
     "- Log daily reflections in `journal/YYYY-MM-DD.md`.",
-    "- Use `scratch/` for temporary working notes.",
-    "- Never store secrets or credentials in brain files.",
+    "- Use `scratch/` as a working pad. Files expire after about an hour.",
+    "- Never store secrets or credentials in files or memory.",
     "",
   ].join("\n");
 };

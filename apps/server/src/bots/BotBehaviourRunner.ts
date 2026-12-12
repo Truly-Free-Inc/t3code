@@ -1,4 +1,10 @@
-import { BOT_T3_CHANNEL, BotAsker, BotBehaviours, type BotId } from "@t3tools/contracts";
+import {
+  BOT_T3_CHANNEL,
+  BotAsker,
+  BotBehaviours,
+  DEFAULT_BOT_BEHAVIOURS,
+  type BotId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -38,13 +44,24 @@ const checkInText = (days: number) =>
 export const DEFAULT_PROACTIVE_INSTRUCTION =
   "Review your brain files (AGENTS.md, MEMORY.md, notes/, journal/) and any recent context. Check if anything is ready or needs your owner's attention. If something is worth surfacing, use t3_bot_message_owner to brief your owner in your main chat; otherwise reply NO_ACTION.";
 
+// Only seed new bots. Missing settings on older bots must still decode to off.
+export const NEW_BOT_BEHAVIOURS = {
+  proactive: {
+    ...DEFAULT_BOT_BEHAVIOURS.proactive,
+    enabled: true,
+    instruction: DEFAULT_PROACTIVE_INSTRUCTION,
+  },
+  intro: { enabled: true },
+  checkIn: { ...DEFAULT_BOT_BEHAVIOURS.checkIn, enabled: true },
+} satisfies BotBehaviours;
+
 /** The text a proactive run's turn gets, its `{{bot}}` and `{{date}}` filled in. */
 export const proactiveWakeText = (instruction: string, bot: string, now: DateTime.Utc) =>
   [
     instruction
       .replaceAll("{{bot}}", bot)
       .replaceAll("{{date}}", DateTime.formatIso(now).slice(0, 10)),
-    `[Built-in proactive check (${DateTime.formatIso(now).slice(0, 10)}): inspect what needs attention. If you have a brain folder, log what you observed to \`journal/YYYY-MM-DD.md\` and update \`MEMORY.md\` if something durable changed. This run is not your main chat with your owner, so your reply here is not shown to them. When something is ready or worth interrupting your owner about, call \`t3_bot_message_owner\` with a clear, concise summary or the action to take in your main chat with them. When nothing warrants interrupting your owner, reply only \`NO_ACTION: <short reason>\` and stay silent.]`,
+    `[Built-in proactive check (${DateTime.formatIso(now).slice(0, 10)}): inspect what needs attention. If you have a brain folder, log what you observed to \`journal/YYYY-MM-DD.md\` and update \`MEMORY.md\` if your current priorities changed. This run is not your main chat with your owner, so your reply here is not shown to them. When something is ready or worth interrupting your owner about, call \`t3_bot_message_owner\` with a clear, concise summary or the action to take in your main chat with them. When nothing warrants interrupting your owner, reply only \`NO_ACTION: <short reason>\` and stay silent.]`,
   ].join("\n\n");
 
 /** The behaviour's own conversation, so proactive work keeps one thread per bot. */

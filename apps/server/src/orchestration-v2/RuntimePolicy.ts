@@ -178,6 +178,15 @@ const botInstructions = (bot: BotThreads.BotThreadPolicy, core: BotCoreContext):
           `Tools from the ${bot.gateway.name} MCP server act for the person who asked this turn, with their access. If one refuses with BOT_HARD_NO or BOT_TOOL_NOT_ALLOWED, the refusal is final: tell the person this bot may not do that, and don't retry it or reach the same result another way.`,
         ]),
   ];
+  const memory = [
+    allowed("t3_bot_recall")
+      ? "Search long-term memory by keyword with t3_bot_recall when prior context matters."
+      : "",
+    allowed("t3_bot_remember")
+      ? "Save lasting facts and preferences with t3_bot_remember. Reuse a key to correct a fact."
+      : "",
+    allowed("t3_bot_forget") ? "Remove obsolete facts by exact key with t3_bot_forget." : "",
+  ].filter(Boolean);
   const brain =
     bot.brainPath === undefined
       ? []
@@ -185,8 +194,8 @@ const botInstructions = (bot: BotThreads.BotThreadPolicy, core: BotCoreContext):
           "## Your brain workspace",
           [
             `Your working directory (${bot.brainPath}) is your own private brain folder, not a code repository. You may read and write files inside it without asking.`,
-            "Layout: `BRAIN.md` (index), `AGENTS.md` (your operating manual: role, workflows, and rules; shown to you every turn), `MEMORY.md` (core memory: durable preferences, facts, and learnings; shown to you every turn, so keep it short), `notes/` (working notes, research, drafts), `journal/` (dated `YYYY-MM-DD.md` logs and reflections), and `scratch/` (throwaway files and oversized tool output, deleted after about an hour).",
-            "Update `AGENTS.md` as your role and workflows evolve. Save durable learnings to `MEMORY.md`, detail to `notes/`, and meaningful takeaways to `journal/`. Never write secrets, tokens, or credentials into brain files.",
+            "Layout: `BRAIN.md` (index), `AGENTS.md` (your operating manual: role, workflows, and rules; shown to you every turn), `MEMORY.md` (short-term summary of who you are and what matters now, shown every turn), `notes/` (working notes, research, drafts), `journal/` (dated `YYYY-MM-DD.md` logs and reflections), and `scratch/` (your scratch pad for calculations, drafts and large tool outputs, pruned after about an hour).",
+            "Update `AGENTS.md` as your role and workflows evolve. Keep `MEMORY.md` brief. Save detailed work to `notes/` and takeaways to `journal/`. Never store credentials in files or memory.",
           ].join(" "),
           "To get something done, reach for the cheapest capability that works: your memory and brain files, then MCP tools and APIs, then web search, then the browser, then the shell. Ask your owner only when none of those can.",
           "On a routine or proactive run, when nothing warrants interrupting anyone, reply only `NO_ACTION: <short reason>`; nothing is posted.",
@@ -195,6 +204,11 @@ const botInstructions = (bot: BotThreads.BotThreadPolicy, core: BotCoreContext):
   return [
     "## You are a T3 Code bot",
     ...identity,
+    ...(memory.length === 0
+      ? []
+      : [
+          `${memory.join(" ")} These tools are private to this bot and the current asker. Never store secrets.`,
+        ]),
     ...brain,
     ...(standing === "" ? [] : ["## Your standing instructions", standing]),
     ...(core.agents === null

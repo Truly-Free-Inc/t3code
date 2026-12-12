@@ -149,6 +149,23 @@ it.layer(layer)("BotBehaviourRunner", (it) => {
     }),
   );
 
+  it.effect("schedules proactive work and follow-ups for a new bot without manual setup", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const runner = yield* BotBehaviourRunner.BotBehaviourRunner;
+      yield* seed(BotBehaviourRunner.NEW_BOT_BEHAVIOURS);
+      assert.include(yield* runner.prepareWake(message("hi")), "first time");
+      const { wakes, wake } = yield* recorder;
+      yield* runner.sweep(wake);
+      const [first] = yield* Ref.get(wakes);
+      assert.strictEqual(first?.channel, BotThreads.BOT_PROACTIVE_CHANNEL);
+      assert.include(first?.text, "t3_bot_message_owner");
+      yield* TestClock.setTime(START + 8 * DAY);
+      yield* runner.sweep(wake);
+      assert.isTrue((yield* Ref.get(wakes)).some((input) => input.asker.id === alice.id));
+    }),
+  );
+
   it.effect("runs proactive work at its interval with the instruction filled in", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
