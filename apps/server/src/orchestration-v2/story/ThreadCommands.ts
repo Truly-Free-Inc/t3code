@@ -181,18 +181,25 @@ export const Thread = {
       ),
   }),
 
-  continue: (threadId: ThreadId): CommandBuilder => ({
+  continue: (
+    threadId: ThreadId,
+    options: Pick<SendOptions, "modelSelection" | "stopBackgroundWork"> & {
+      readonly from?: "interrupted" | "failed";
+    } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: "resume last interrupted run",
+    label: `resume last ${options.from ?? "interrupted"} run`,
     threadId,
     build: Effect.fn("Story.Thread.continue")(function* (ctx, tid) {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+      const from = options.from ?? "interrupted";
       const source = yield* orFail(
-        runs.findLast((run) => run.status === "interrupted"),
-        `Thread.continue: ${tid} has no interrupted run`,
+        runs.findLast((run) => run.status === from),
+        `Thread.continue: ${tid} has no ${from} run`,
       );
+      const { from: _from, ...sendOptions } = options;
       return {
-        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
+        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, sendOptions),
         manualContinuationOfRunId: source.id,
       };
     }),

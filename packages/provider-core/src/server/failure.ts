@@ -12,6 +12,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { BACKGROUND_WORK_BLOCKS_SWITCH_CODE } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -328,9 +329,6 @@ function boundedText(value: string, maxLength: number): string {
 }
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);
-
-/** Failure code of a turn refused because replacing the session would end its background work. */
-export const BACKGROUND_WORK_BLOCKS_SWITCH_CODE = "background_work_blocks_switch";
 
 function causeHasTag(cause: unknown, tag: string): boolean {
   const seen = new Set<unknown>();

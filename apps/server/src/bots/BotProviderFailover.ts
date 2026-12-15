@@ -223,7 +223,7 @@ export function formatResetTime(ms: number, timeZone?: string): string {
   });
 }
 
-export function describeLimit(limit: ProviderLimit, timeZone?: string): string {
+function describeLimit(limit: ProviderLimit, timeZone?: string): string {
   const resetMs = limit.resetAt === null ? Number.NaN : Date.parse(limit.resetAt);
   return Number.isFinite(resetMs)
     ? `${REASON_TEXT[limit.reason]} until ${formatResetTime(resetMs, timeZone)}`

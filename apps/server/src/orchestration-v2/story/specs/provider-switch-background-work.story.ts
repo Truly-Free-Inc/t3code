@@ -94,8 +94,13 @@ describe("Spec: Provider switch with running background work", () => {
           );
         }),
 
+        // "Stop and switch" resends the refused turn; the provider never received it.
         Story.when(
-          Thread.send(t1, "proceed", { modelSelection: claudeOpus, stopBackgroundWork: true }),
+          Thread.continue(t1, {
+            from: "failed",
+            modelSelection: claudeOpus,
+            stopBackgroundWork: true,
+          }),
         ),
         Story.turnStarts(t1, new RegExp(`${stoppedNote.source}[\\s\\S]*proceed`), {
           provider: claude,

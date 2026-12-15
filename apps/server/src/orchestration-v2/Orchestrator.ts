@@ -181,6 +181,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   ACTIVE_WORK_ITEM_STATUSES,
+  BACKGROUND_WORK_BLOCKS_SWITCH_CODE,
   BACKGROUND_WORK_ITEM_TYPES,
   stoppedBackgroundWork,
 } from "./providerSwitchStoppedWork.ts";
@@ -8228,7 +8229,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
-          !(source.status === "failed" && limited?.class === "usage_limit")) ||
+          !(source.status === "failed" && limited?.class === "usage_limit") &&
+          !(
+            source.status === "failed" &&
+            command.stopBackgroundWork === true &&
+            limited?.code === BACKGROUND_WORK_BLOCKS_SWITCH_CODE
+          )) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
