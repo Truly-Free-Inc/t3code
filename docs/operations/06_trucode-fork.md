@@ -12,17 +12,23 @@ Telemetry stays off unless `T3CODE_TELEMETRY_KEY` is set. Upstream's key would s
 
 These are shared on purpose: provider CLI logins and settings (`~/.claude`, `~/.codex` and so on, which T3 reads but never writes), and repo-local files such as `t3.json` and `.t3/`.
 
-## The product name
+## Branding
 
-Upstream's copy says "T3 Code". Don't edit it: every edited string conflicts with the daily sync and needs new translations. The name is swapped when the app is built or shown instead, by `brandText` in the identity module:
+[TRADEMARK.md](../../TRADEMARK.md) asks a public fork to use its own names and marks, say plainly that it is unofficial, and name T3 Code only as factual attribution. The fork does that without editing upstream's copy, because every edited string conflicts with the daily sync:
 
-- The web app (and the desktop window, which runs it) is rewritten at build time by `apps/web/vite/installIdentityBranding.ts`. It runs after GT has hashed each message, so every language keeps its translations.
-- The desktop's own menus and dialogs go through `m` in `apps/desktop/src/i18n/messages.ts`, which renames what it returns. Plain strings in the desktop main process that skip `m`, mostly error text, still say T3 Code.
-- Server messages, the CLI and the mobile app's in-app copy are not renamed. The mobile app's store identity (name, bundle and package IDs, App Groups, Apple team, version) comes from the TruCode block in `apps/mobile/app.config.ts`.
+- **Names and links.** `brandText` in the identity module renames T3 Code to TruCode and T3 Connect to TruConnect, and points links to upstream's site (download, install scripts, docs, terms) at this repository. A build transform (`scripts/lib/install-identity-branding.ts`) runs it over every first-party module of the web app, the server and the desktop app, after GT has hashed each message so translations still match. The desktop's own menus and dialogs also go through it at runtime, in `m` (`apps/desktop/src/i18n/messages.ts`).
+- **Links with no TruCode equivalent are hidden**: the privacy policy, and the phone app's store listings (`FORK_LINKS` in the identity module). TruCode has no hosted web app, so pairing links point at the server itself and prompt links open the desktop app (`forkHostedAppUrl`), unless a build sets `VITE_HOSTED_APP_URL`.
+- **The attribution line**, `FORK_ATTRIBUTION`, shows in Settings → App and is the only place the app names T3 Code.
+- **Marks.** The fork has no wordmark: the sidebar and standalone pages spell TruCode in the interface font, and `T3Wordmark` (web and mobile) draws the Truly Free mark. The DMG backgrounds use the same mark.
+- **The phone app** is TruHub. Its store identity comes from the TruCode block in `apps/mobile/app.config.ts`, which also renames the permission prompts and widget text. The in-app copy is not renamed yet.
+
+`vp run brand:check` fails when T3 Code, T3 Connect or a link to upstream's site reaches the built web app, server or desktop app; CI runs it after the desktop build. When it fails after a sync, route the copy through `brandText`, hide the link, or, for a functional endpoint, allow it in `findUpstreamBrandLeaks` with a reason. The check allows upstream's hosted app (`app.t3.codes`): copied thread links, outside MCP clients' thread links and T3 Connect sign-in still use it until TruCode hosts its own web app and builds set `VITE_HOSTED_APP_URL` and `T3CODE_HOSTED_APP_URL`.
+
+Files this fork replaces outright (README, the wordmark components, DMG backgrounds, icons) are marked `merge=ours` in `.gitattributes`; the sync workflow turns that driver on, so upstream's changes to them never conflict. Add a file there only when the fork owns all of it.
 
 ## App icon
 
-The production icons in `assets/prod/` (and the web copies in `apps/web/public/`) are the Truly Free mark on a blue tile, rendered from `apps/web/public/truly-free-mark.svg` and committed as files. The file names still say `t3-black` so the build scripts need no change. Don't run `vp run icons:export`: it rebuilds those files from upstream's Icon Composer project (`assets/prod/app-icon.icon`) and brings the T3 icon back. If the daily sync changes an icon file, keep ours.
+The production icons in `assets/prod/` (and the web copies in `apps/web/public/`) are the Truly Free mark on a blue tile, rendered from `apps/web/public/truly-free-mark.svg` and committed as files. The file names still say `t3-black` so the build scripts need no change. Don't run `vp run icons:export`: it rebuilds those files from upstream's Icon Composer project (`assets/prod/app-icon.icon`) and brings the T3 icon back. The daily sync keeps ours (see Branding).
 
 ## Bots by default
 

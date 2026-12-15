@@ -1,6 +1,6 @@
 import type { ExpoConfig } from "expo/config";
 
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { brandText, INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -172,10 +172,34 @@ function withTruCodeVariant(upstream: (typeof VARIANT_CONFIG)[AppVariant]) {
   };
 }
 
+/**
+ * Copy the OS shows from the config (permission prompts, widget descriptions): the app asking is
+ * TruHub, and the servers it reaches are TruCode.
+ */
+function brandNativeCopy<T>(value: T): T {
+  if (typeof value === "string") {
+    return brandText(value).replaceAll(
+      `Allow ${INSTALL_IDENTITY.productName} `,
+      `Allow ${INSTALL_IDENTITY.mobileProductName} `,
+    ) as T;
+  }
+  if (Array.isArray(value)) return value.map(brandNativeCopy) as T;
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, brandNativeCopy(entry)]),
+    ) as T;
+  }
+  return value;
+}
+
 function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
   const { owner: _upstreamOwner, ...rest } = upstream;
   const { projectId: _upstreamProjectId, ...eas } = upstream.extra?.eas ?? {};
-  return {
+  return brandNativeCopy({
     ...rest,
     version: TRUCODE_APP_VERSION ?? upstream.version,
     updates: { enabled: false },
@@ -189,7 +213,7 @@ function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
       ...(TRUCODE_BUILD_NUMBER ? { versionCode: Number(TRUCODE_BUILD_NUMBER) } : {}),
     },
     extra: { ...upstream.extra, eas },
-  };
+  });
 }
 // ── end TruCode identity ────────────────────────────────────────────────────────────────────
 

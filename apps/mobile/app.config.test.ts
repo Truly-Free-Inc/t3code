@@ -123,3 +123,13 @@ it.each([
   expect(config.scheme).toEqual(schemes);
   expect(config.extra?.truCode?.scheme).toBe(schemes[1]);
 });
+
+// TruHub's OS-facing copy names itself and the TruCode servers it reaches, never upstream.
+it("brands permission prompts and widget descriptions", async () => {
+  const config = await loadConfig("production");
+  const upstreamName = ["T3", "Code"].join(" ");
+  expect(JSON.stringify(config)).not.toContain(upstreamName);
+  expect(config.ios?.infoPlist?.NSLocalNetworkUsageDescription).toBe(
+    "Allow TruHub to connect to TruCode servers on your local network or tailnet.",
+  );
+});
