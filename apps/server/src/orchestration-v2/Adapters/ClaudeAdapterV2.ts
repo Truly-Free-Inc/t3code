@@ -14137,7 +14137,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? { ...resultFailure, resetAt }
                 : resultFailure !== null &&
                     context.authenticationFailureMessage !== undefined &&
-                    !permissionDenied
+                    !permissionDenied &&
+                    // An HTTP 401 already carries its own auth code (api_error_401); keep it.
+                    resultFailure.code !== "api_error_401"
                   ? { ...resultFailure, code: "authentication_failed" }
                   : resultFailure;
             const status = interrupted
