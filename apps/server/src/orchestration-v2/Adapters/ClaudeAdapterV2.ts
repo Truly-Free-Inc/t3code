@@ -14131,10 +14131,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               resetTimes.length > 0 && resetTimes.every((time) => time !== null)
                 ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
                 : null;
+            // The assistant frame's error type is the structured sign of a signed-out CLI.
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
-                : resultFailure;
+                : resultFailure !== null &&
+                    context.authenticationFailureMessage !== undefined &&
+                    !permissionDenied
+                  ? { ...resultFailure, code: "authentication_failed" }
+                  : resultFailure;
             const status = interrupted
               ? "interrupted"
               : limitedCompaction !== null
