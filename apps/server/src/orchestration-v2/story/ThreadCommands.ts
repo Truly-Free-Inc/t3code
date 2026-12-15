@@ -101,6 +101,7 @@ interface SendOptions {
   readonly creationSource?: "web" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
   readonly freshContext?: boolean;
+  readonly stopBackgroundWork?: true;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
 }
@@ -125,6 +126,7 @@ const dispatchMessage = (
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
+  ...(options.stopBackgroundWork === undefined ? {} : { stopBackgroundWork: true }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   dispatchMode,
