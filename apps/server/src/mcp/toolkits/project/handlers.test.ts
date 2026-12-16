@@ -1085,6 +1085,52 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
   }),
 );
 
+it.effect("a title-only create retried with the same clientRequestId makes one project", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const created = new Map<ProjectId, ProjectRecord>();
+    const requested: Array<ProjectId | undefined> = [];
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          createNamedProject: (input) =>
+            Effect.sync(() => {
+              requested.push(input.projectId);
+              const projectId = input.projectId ?? ProjectId.make(`project:${requested.length}`);
+              created.set(projectId, {
+                ...deletedProject(projectId),
+                title: input.name,
+                deletedAt: null,
+              } as unknown as ProjectRecord);
+              return { projectId, workspaceRoot: `/projects/${requested.length}` };
+            }),
+        }),
+        Layer.mock(Project.ProjectService)({
+          getById: (id) => Effect.succeed(Option.fromNullishOr(created.get(id))),
+        }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const create = toolkit
+      .handle("t3_project_create", { title: "Notes", clientRequestId: "notes-1" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    const first = yield* create;
+    const retried = yield* create;
+
+    expect(requested).toHaveLength(1);
+    expect(created.size).toBe(1);
+    expect(retried.at(-1)?.result).toMatchObject({ id: [...created.keys()][0], title: "Notes" });
+    expect(first.at(-1)?.result).toMatchObject({ id: [...created.keys()][0] });
+  }),
+);
+
 it.effect("a project read reports the automatic pull that Settings applies", () =>
   Effect.gen(function* () {
     const harness = clientLaunchHarness({

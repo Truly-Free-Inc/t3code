@@ -221,6 +221,18 @@ const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
   return CommandId.make(`mcp:launch:${Hex.encode(digest)}`);
 });
 
+/** The project a create with this `clientRequestId` makes, so its retry finds it. */
+const projectRequestId = Effect.fn("mcp.projectRequestId")(function* (
+  namespace: string,
+  key: string,
+) {
+  const crypto = yield* Digest.Digest;
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- a JSON pair keeps the caller apart from the key.
+  const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
+  const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
+  return ProjectId.make(`mcp:project:${Hex.encode(digest)}`);
+});
+
 const sanitizeBotProject = ({
   id,
   title,
@@ -994,9 +1006,23 @@ export const layer = McpToolAccess.toLayer(
         (_input, _environmentId, project) => botProjectRead(project, true),
       ),
       t3_project_create: McpToolAccess.writesEnvironment(
-        ({ workspaceRoot, ...input }) =>
+        ({ workspaceRoot, clientRequestId, ...input }) =>
           Effect.gen(function* () {
             const projects = yield* Project.ProjectService;
+            const requestedId =
+              clientRequestId === undefined
+                ? undefined
+                : yield* projectRequestId(
+                    (yield* McpInvocationContext.McpInvocationContext).requestNamespace,
+                    clientRequestId,
+                  );
+            if (requestedId !== undefined) {
+              const existing = yield* projects
+                .getById(requestedId)
+                .pipe(Effect.mapError(unavailable));
+              if (Option.isSome(existing))
+                return (yield* withSavedProjectSettingsAfterCreate)(existing.value);
+            }
             if (workspaceRoot === undefined) {
               // Only updates record model defaults; reject defaults that creation would silently drop.
               if (
@@ -1015,6 +1041,7 @@ export const layer = McpToolAccess.toLayer(
                 .createNamedProject({
                   name: input.title,
                   ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+                  ...(requestedId === undefined ? {} : { projectId: requestedId }),
                 })
                 .pipe(
                   Effect.mapError(
@@ -1045,7 +1072,8 @@ export const layer = McpToolAccess.toLayer(
                 message:
                   "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
               });
-            const commandId = yield* newCommandId();
+            const commandId =
+              requestedId === undefined ? yield* newCommandId() : CommandId.make(requestedId);
             const created = yield* projects
               .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
               .pipe(Effect.mapError(projectFailure));

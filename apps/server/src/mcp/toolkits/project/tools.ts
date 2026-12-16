@@ -95,9 +95,18 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
     ...ProjectCreatePayload.fields,
     workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
+    clientRequestId: Schema.optional(
+      OrchestratorMcpClientRequestId.annotate({
+        description: "On error or lost reply, retry with the same value to get the same project.",
+      }),
+    ),
   }),
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
-  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
+  dependencies: [
+    ...shared.dependencies,
+    ManagedProjectFolders.ManagedProjectFolders,
+    Digest.Digest,
+  ],
 })
   .annotate(Tool.Title, "Create a project")
   .annotate(Tool.Destructive, true)
