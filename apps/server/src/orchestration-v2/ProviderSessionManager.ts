@@ -75,6 +75,8 @@ import {
   endBotSecretChunks,
   redactBotSecretChunk,
 } from "../bots/botSecretRedaction.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { botBrowserAllowed } from "../preview/BotBrowserAccess.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { agentTools, resolveAgentTools, resolveBotAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -512,6 +514,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
       const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
       const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
       const botSecretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
@@ -582,11 +585,13 @@ export const layerWithOptions = (
        */
       const botTurnToolPolicies = new Map<ThreadId, BotToolPolicy>();
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
+          const botTurn = botTurnToolPolicies.has(threadId);
           if (Option.isNone(serverSettings))
             return {
-              browser: true,
+              browser: !botTurn && Option.isNone(botThreads),
               device: false,
+              bot: botTurn,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
           let settingsRead: ServerSettingsValue | undefined;
@@ -597,6 +602,17 @@ export const layerWithOptions = (
             const bot = Option.isSome(botThreads)
               ? yield* botThreads.value.forThread(threadId)
               : undefined;
+            if (
+              bot === undefined &&
+              (botTurn || (yield* mcpSessions.read(threadId))?.capabilities?.has("bot"))
+            ) {
+              return {
+                browser: false,
+                device: false,
+                bot: true,
+                tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+              };
+            }
             if (bot !== undefined) {
               const isHelper = thread.lineage.relationshipToParent === "subagent";
               const turnPolicy = botTurnToolPolicies.get(threadId) ?? bot.toolPolicy;
@@ -609,8 +625,25 @@ export const layerWithOptions = (
                     ),
                   }
                 : turnPolicy;
+              const browser =
+                botTurn &&
+                !isHelper &&
+                Option.isSome(botThreads) &&
+                Option.isSome(sql) &&
+                (yield* botBrowserAllowed({
+                  thread,
+                  bot,
+                  policy: effectivePolicy,
+                  providerInstanceId,
+                  projections: projectionStore,
+                  bots: botThreads.value,
+                  sql: sql.value,
+                  tool: "preview_open",
+                  settings,
+                  projects: projectService,
+                }));
               return {
-                browser: false,
+                browser,
                 device: false,
                 bot: true,
                 tools: yield* withEnvironmentReferences(
@@ -671,7 +704,8 @@ export const layerWithOptions = (
                 );
                 // Servers can be withheld, but skills and the agent's own servers belong to the
                 // provider: every one still known to be off stays off.
-                const lastTools = (yield* mcpSessions.read(threadId))?.tools;
+                const lastSession = yield* mcpSessions.read(threadId);
+                const lastTools = lastSession?.tools;
                 const lastKnown = lastTools?.disabledSkills ?? [];
                 // The agent's own servers turned off don't depend on the project or thread.
                 const serversOff =
@@ -689,6 +723,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
+                  bot: botTurn || lastSession?.capabilities?.has("bot") === true,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
@@ -821,30 +856,6 @@ export const layerWithOptions = (
       const botSecretsFor = (threadId: ThreadId) =>
         Option.isNone(botSecretUse) ? {} : { botSecrets: botSecretUse.value.turnSecrets(threadId) };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
-      /**
-       * A live bot session re-reads its tools every turn: a server added to the owner's gateway
-       * since the session started reaches it, and one this turn's asker may not use leaves it.
-       */
-      const refreshBotSessionTools = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
-        mcpPrepareLock.withLock(
-          threadId,
-          Effect.gen(function* () {
-            const live = yield* mcpSessions.read(threadId);
-            if (live === undefined) return;
-            const access = yield* agentAccessSettings(threadId);
-            if (!("bot" in access) || access.bot !== true) return;
-            yield* mcpSessions.set({
-              ...live,
-              tools: yield* routeThroughGateway(
-                threadId,
-                providerInstanceId,
-                live,
-                access.tools,
-                access.botTurnServer,
-              ),
-            });
-          }),
-        );
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -854,7 +865,7 @@ export const layerWithOptions = (
           threadId,
           Effect.gen(function* () {
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
-            const access = yield* agentAccessSettings(threadId);
+            const access = yield* agentAccessSettings(threadId, providerInstanceId);
             const { browser: browserToolsAvailable, device: deviceToolsAvailable, tools } = access;
             const botTurnServer = "botTurnServer" in access ? access.botTurnServer : undefined;
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
@@ -2239,6 +2250,7 @@ export const layerWithOptions = (
         });
 
       const ensureThreadAttached = (input: {
+        readonly refreshBot?: boolean;
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerInstanceId: ProviderInstanceId;
@@ -2260,7 +2272,7 @@ export const layerWithOptions = (
               Effect.tap((runtime) => Effect.sync(() => (attachedTo = runtime))),
               Effect.uninterruptible,
             );
-            if (attached !== undefined) {
+            if (attached !== undefined || input.refreshBot) {
               const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
@@ -2282,6 +2294,7 @@ export const layerWithOptions = (
                   yield* mcpGateway.value.revokeCredential(mcpCredentialId);
                 }
               }
+              if (attached === undefined) return;
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry !== undefined) {
                 yield* withActivityError(
@@ -3617,6 +3630,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const wasBot = botTurnToolPolicies.has(input.threadId);
               if (input.runtimePolicy.bot === undefined) botTurnToolPolicies.delete(input.threadId);
               else botTurnToolPolicies.set(input.threadId, input.runtimePolicy.bot.toolPolicy);
               const cwd = input.runtimePolicy.cwd;
@@ -3654,10 +3668,8 @@ export const layerWithOptions = (
                   providerSessionId: input.providerSessionId,
                   threadId: input.threadId,
                   providerInstanceId: existing.runtime.instanceId,
+                  refreshBot: attached && (wasBot || input.runtimePolicy.bot !== undefined),
                 });
-                if (attached && input.runtimePolicy.bot !== undefined) {
-                  yield* refreshBotSessionTools(input.threadId, existing.runtime.instanceId);
-                }
                 yield* touchActivity(input.providerSessionId);
                 return existing.exposedRuntime;
               }
