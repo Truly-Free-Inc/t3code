@@ -68,7 +68,7 @@ const listeners = new Set<() => void>();
 export const webExtension = (): WebExtension | null => current;
 
 /** Calls `listener` when the web extension changes; returns the unsubscribe. */
-function subscribeWebExtension(listener: () => void): () => void {
+export function subscribeWebExtension(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

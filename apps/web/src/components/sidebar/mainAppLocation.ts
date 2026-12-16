@@ -1,6 +1,10 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
-import { extensionHomePath, webExtension } from "../../extensions/webExtension";
+import {
+  extensionHomePath,
+  subscribeWebExtension,
+  webExtension,
+} from "../../extensions/webExtension";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
@@ -48,12 +52,14 @@ export function isAppSectionAvailable(section: AppSection): boolean {
 
 const LAST_SECTION_STORAGE_KEY = "trucode:last-app-section:v1";
 
-/** The section the last session ended in; Code when unknown or storage is off. */
+/**
+ * The section the last session ended in; Code when unknown or storage is off. The extension's may
+ * not be available yet: a runtime add-on loads after startup.
+ */
 function readLastAppSection(): AppSection {
   try {
     const stored = localStorage.getItem(LAST_SECTION_STORAGE_KEY);
-    const section = APP_SECTIONS.find((candidate) => candidate === stored);
-    return section !== undefined && isAppSectionAvailable(section) ? section : "code";
+    return APP_SECTIONS.find((candidate) => candidate === stored) ?? "code";
   } catch {
     return "code";
   }
@@ -133,11 +139,24 @@ function dismissAppModalEntries(keys: readonly string[]) {
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(
   router: AnyRouter,
-  options?: { readonly onInitialSection?: (section: AppSection) => void },
+  options?: {
+    readonly onInitialSection?: (section: AppSection) => void;
+    /** Tells when the extension's section may become available; tests pass their own. */
+    readonly subscribeExtension?: (listener: () => void) => () => void;
+    readonly isExtensionAvailable?: () => boolean;
+  },
 ): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
+  const isExtensionAvailable =
+    options?.isExtensionAvailable ?? (() => isAppSectionAvailable("extension"));
+  // A saved extension section waits for the add-on, unless the person goes elsewhere first.
+  let awaitingExtension = false;
   const record = () => {
     const { pathname } = router.state.location;
+    if (awaitingExtension) {
+      if (pathname === "/") return;
+      awaitingExtension = false;
+    }
     if (isAppModalPage(pathname)) {
       const key = router.state.location.state.__TSR_key;
       if (key) appModalEntryKeys.push(key);
@@ -167,9 +186,21 @@ export function startMainAppLocationTracking(
   // URL is a deep link and wins.
   const restored = readLastAppSection();
   const initialPathname = router.state.location.pathname;
-  if (initialPathname === "/" && restored !== "code") {
-    options?.onInitialSection?.(restored);
-    void router.navigate({ href: sectionHomeHref(restored), replace: true });
+  const restore = (section: AppSection) => {
+    options?.onInitialSection?.(section);
+    void router.navigate({ href: sectionHomeHref(section), replace: true });
+  };
+  let unsubscribeExtension = () => {};
+  if (initialPathname === "/" && restored === "extension" && !isExtensionAvailable()) {
+    awaitingExtension = true;
+    unsubscribeExtension = (options?.subscribeExtension ?? subscribeWebExtension)(() => {
+      if (!awaitingExtension || !isExtensionAvailable()) return;
+      awaitingExtension = false;
+      unsubscribeExtension();
+      if (router.state.location.pathname === "/") restore("extension");
+    });
+  } else if (initialPathname === "/" && restored !== "code") {
+    restore(restored);
   } else {
     record();
     if (
@@ -190,6 +221,7 @@ export function startMainAppLocationTracking(
   });
   const unsubscribeResolved = router.subscribe("onResolved", record);
   return () => {
+    unsubscribeExtension();
     unsubscribeLoad();
     unsubscribeResolved();
   };
