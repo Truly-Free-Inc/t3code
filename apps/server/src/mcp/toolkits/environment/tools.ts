@@ -1,16 +1,18 @@
 import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
+  EnvironmentId,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
-  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
   ServerSettings,
   SecretRef,
-  ServerSettingsPatch,
+  SourceControlWritingStyleMode,
+  ThreadEnvMode,
   TrimmedNonEmptyString,
+  TrimmedString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -23,6 +25,12 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { describedField } from "../../advertisedJsonSchema.ts";
+
+/** `OrchestratorMcpEnvironmentTarget`, with the description the model would otherwise not see. */
+export const EnvironmentTargetField = Schema.optional(
+  describedField(EnvironmentId, "Linked environment to act in. Omit for this one."),
+);
 
 const PreferenceFields = {
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
@@ -69,7 +77,7 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
     "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  parameters: Schema.Struct({ environmentId: EnvironmentTargetField }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
@@ -81,24 +89,46 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
   }),
 })
   .annotate(Tool.Title, "Read this environment")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false);
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.",
+    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it. Returns all preferences after the change; read them first with `t3_environment_read`.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
-    newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
-    enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
-    backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
-    sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
+    environmentId: EnvironmentTargetField,
+    defaultThreadEnvMode: Schema.optionalKey(
+      Schema.NullOr(ThreadEnvMode).annotate({
+        description: "Where new threads run: the project checkout or a new worktree. null: unset.",
+      }),
+    ).annotateKey({ advertiseNull: true }),
+    newWorktreesStartFromOrigin: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "New worktrees branch from the remote default branch, not the local one.",
+      }),
+    ),
+    enableProviderUpdateChecks: Schema.optionalKey(
+      Schema.Boolean.annotate({ description: "Check provider CLIs for updates." }),
+    ),
+    backgroundActivity: Schema.optionalKey(
+      Schema.Struct({ profile: BackgroundActivityProfile }).annotate({
+        description: "How hard background work may use this machine.",
+      }),
+    ),
+    sourceControlWritingStyle: Schema.optionalKey(
+      Schema.Struct({
+        mode: Schema.optionalKey(SourceControlWritingStyleMode),
+        customInstructions: Schema.optionalKey(TrimmedString),
+        followChangeRequestTemplates: Schema.optionalKey(Schema.Boolean),
+      }).annotate({ description: "How agents write commit messages and pull requests." }),
+    ),
   }),
   success: Schema.Struct(PreferenceFields),
 })
   .annotate(Tool.Title, "Update environment preferences")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
@@ -111,17 +141,29 @@ const McpValueWrite = Schema.Union([
 ]);
 const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
   Schema.Struct({
-    enabled: Schema.optionalKey(Schema.Boolean),
-    command: Schema.optionalKey(TrimmedNonEmptyString),
-    args: Schema.optionalKey(Schema.Array(Schema.String)),
-    env: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
-    url: Schema.optionalKey(TrimmedNonEmptyString),
-    headers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
+    enabled: Schema.optionalKey(Schema.Boolean.annotate({ description: "false: keep, but off." })),
+    command: Schema.optionalKey(
+      describedField(TrimmedNonEmptyString, "Local server: the program to run."),
+    ),
+    args: Schema.optionalKey(
+      Schema.Array(Schema.String).annotate({ description: "Its arguments." }),
+    ),
+    env: Schema.optionalKey(
+      Schema.Record(TrimmedNonEmptyString, value).annotate({ description: "Its environment." }),
+    ),
+    url: Schema.optionalKey(
+      describedField(TrimmedNonEmptyString, "Remote server: its http(s) URL. May hold `${VAR}`."),
+    ),
+    headers: Schema.optionalKey(
+      Schema.Record(TrimmedNonEmptyString, value).annotate({
+        description: "Sent on each request.",
+      }),
+    ),
     oauth: Schema.optionalKey(
       Schema.Struct({
         clientId: TrimmedNonEmptyString,
         clientSecret: Schema.optionalKey(value),
-      }),
+      }).annotate({ description: "The user's own OAuth client for this server." }),
     ),
   });
 const mcpShared = {
@@ -131,16 +173,19 @@ const mcpShared = {
 const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   ...mcpShared,
   description:
-    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries. A secret shows as `{ stored }`.",
+    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries. A secret shows as `{ stored }`. Call before `t3_mcp_server_update` to see the names in use.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: Schema.optional(ProjectId),
+    environmentId: EnvironmentTargetField,
+    projectId: Schema.optional(
+      describedField(ProjectId, "Read this project's entries. Ids: `t3_project_list`."),
+    ),
   }),
   success: Schema.Struct({
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 })
   .annotate(Tool.Title, "Read MCP servers")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false);
@@ -149,16 +194,19 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   description:
     "Add, replace or remove (`server: null`) an MCP server this environment gives agents. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered with a server that needs one, such as Google's). Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project only; there `{ enabled }` alone switches the environment's server.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: Schema.optional(ProjectId),
-    name: McpServerName,
-    server: Schema.NullOr(mcpServerFields(McpValueWrite)),
+    environmentId: EnvironmentTargetField,
+    projectId: Schema.optional(describedField(ProjectId, "Change this project's entry only.")),
+    name: describedField(McpServerName, "The server's name, as agents see it."),
+    server: Schema.NullOr(mcpServerFields(McpValueWrite)).annotate({
+      description: "The entry to save under `name`. null removes it.",
+    }),
   }),
   success: Schema.Struct({
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 })
   .annotate(Tool.Title, "Add, change or remove an MCP server")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,

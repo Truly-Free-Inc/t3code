@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
+import { advertisedJsonSchema } from "../advertisedJsonSchema.ts";
 import { MCP_SERVER_INSTRUCTIONS } from "../McpHttpServer.ts";
 import { EnvironmentToolkit } from "./environment/tools.ts";
 import { ProjectToolkit } from "./project/tools.ts";
@@ -64,7 +66,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
   expect(advertised).toMatchInlineSnapshot(`
     {
       "t3_environment_preferences_update": {
-        "description": "597a22e8",
+        "description": "d31da548",
         "destructive": true,
         "idempotent": true,
         "openWorld": false,
@@ -88,7 +90,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Add, change or remove an MCP server",
       },
       "t3_mcp_servers_read": {
-        "description": "4b942090",
+        "description": "12eb24ac",
         "destructive": false,
         "idempotent": false,
         "openWorld": false,
@@ -112,7 +114,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Create a project",
       },
       "t3_project_delete": {
-        "description": "91832c19",
+        "description": "fe54c304",
         "destructive": true,
         "idempotent": false,
         "openWorld": false,
@@ -120,7 +122,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Delete a project",
       },
       "t3_project_list": {
-        "description": "77cd4f97",
+        "description": "247e2fc0",
         "destructive": false,
         "idempotent": false,
         "openWorld": false,
@@ -128,7 +130,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "List projects",
       },
       "t3_project_read": {
-        "description": "3ff29d29",
+        "description": "49eb2e09",
         "destructive": false,
         "idempotent": false,
         "openWorld": false,
@@ -136,7 +138,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Read a project",
       },
       "t3_project_update": {
-        "description": "5e051a18",
+        "description": "4a4392bd",
         "destructive": true,
         "idempotent": true,
         "openWorld": false,
@@ -179,4 +181,37 @@ it("the server tells every client what it is for, where to start and that result
   for (const tool of MCP_SERVER_INSTRUCTIONS.match(/\bt3_[a-z_]+/g) ?? []) {
     expect(Object.keys(tools).concat("t3_thread_list"), tool).toContain(tool);
   }
+});
+
+it("config tools reject unknown keys and describe every argument the model sees", () => {
+  const undescribed: Array<string> = [];
+  for (const name of CONFIG_TOOLS) {
+    const tool = tools[name]!;
+    expect(Tool.getStrictMode(tool), name).toBe(true);
+    const schema = advertisedJsonSchema(tool) as {
+      additionalProperties?: unknown;
+      properties?: Record<string, { description?: string }>;
+    };
+    expect(schema.additionalProperties, name).toBe(false);
+    for (const [key, property] of Object.entries(schema.properties ?? {})) {
+      if (typeof property.description !== "string") undescribed.push(`${name}.${key}`);
+    }
+  }
+  expect(undescribed).toEqual([]);
+});
+
+it("a config tool names an unknown key instead of ignoring it, and still takes the legacy model shape", () => {
+  const decodeCreate = Schema.decodeUnknownSync(
+    Schema.toCodecJson(ProjectToolkit.tools.t3_project_create.parametersSchema),
+  );
+  const strict = { onExcessProperty: "error" } as const;
+  expect(() => decodeCreate({ title: "Notes", workspaceRot: "/home/user/notes" }, strict)).toThrow(
+    /workspaceRot/,
+  );
+  expect(
+    decodeCreate(
+      { title: "Notes", defaultModelSelection: { provider: "codex", model: "m" } },
+      strict,
+    ),
+  ).toMatchObject({ defaultModelSelection: { instanceId: "codex", model: "m" } });
 });

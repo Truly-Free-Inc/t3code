@@ -21,6 +21,7 @@ import {
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
   SourceControlCloneRepositoryInput,
+  SourceControlProviderKind,
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
@@ -44,6 +45,16 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { describedField } from "../../advertisedJsonSchema.ts";
+import { EnvironmentTargetField } from "../environment/tools.ts";
+
+const ProjectIdField = describedField(ProjectId, "Project id, from `t3_project_list`.");
+const ModelSelectionField = Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)).annotate({
+  description: "Model its new threads start with; values from `orchestrator_capabilities`.",
+});
+const ScriptsField = ProjectCreatePayload.fields.scripts.annotate({
+  description: "Saved commands, shaped as `t3_project_read` returns them. Replaces the list.",
+});
 
 const shared = {
   success: Project,
@@ -59,11 +70,16 @@ const shared = {
 };
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
-  description: "List projects. Pages can shift.",
+  description:
+    "List this environment's projects with their ids, folders and scripts. Start here to find a `projectId`. Pages can shift while projects change.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    cursor: Schema.optional(NonNegativeInt),
-    limit: Schema.optional(clampedPositiveInt(100)),
+    environmentId: EnvironmentTargetField,
+    cursor: Schema.optional(
+      describedField(NonNegativeInt, "Where to resume: the last page's `nextCursor`."),
+    ),
+    limit: Schema.optional(
+      describedField(clampedPositiveInt(100), "Projects per page, up to 100."),
+    ),
   }),
   success: Schema.Struct({
     projects: Schema.Array(Project),
@@ -71,18 +87,21 @@ const ProjectListTool = Tool.make("t3_project_list", {
   }),
 })
   .annotate(Tool.Title, "List projects")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
-  description: "Read one project: workspace and saved scripts.",
+  description:
+    "Read one project: its folder, default model and saved scripts. Use `t3_project_list` to find the id.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
+    environmentId: EnvironmentTargetField,
+    projectId: ProjectIdField,
   }),
 })
   .annotate(Tool.Title, "Read a project")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false);
@@ -91,14 +110,25 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
   description:
     "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t3_project_clone` if needed.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    ...ProjectCreatePayload.fields,
-    workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
-    defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
+    environmentId: EnvironmentTargetField,
+    title: describedField(ProjectCreatePayload.fields.title, "Name shown in T3 Code."),
+    workspaceRoot: Schema.optional(
+      describedField(
+        TrimmedNonEmptyString,
+        "Absolute path of the folder. Omit for a new repo named after `title`.",
+      ),
+    ),
+    createWorkspaceRootIfMissing: Schema.optional(
+      Schema.Boolean.annotate({ description: "Create `workspaceRoot` when it does not exist." }),
+    ),
+    defaultModelSelection: ModelSelectionField,
+    scripts: ScriptsField,
+    trackedFolders: ProjectUpdatePayload.fields.trackedFolders,
     clientRequestId: Schema.optional(
-      OrchestratorMcpClientRequestId.annotate({
-        description: "On error or lost reply, retry with the same value to get the same project.",
-      }),
+      describedField(
+        OrchestratorMcpClientRequestId,
+        "On error or lost reply, retry with the same value to get the same project.",
+      ),
     ),
   }),
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
@@ -109,29 +139,53 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
   ],
 })
   .annotate(Tool.Title, "Create a project")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, false);
 const ProjectUpdateTool = Tool.make("t3_project_update", {
   ...shared,
-  description: "Update one project's settings. Omitted fields are unchanged.",
+  description:
+    "Update one project's settings. Omitted fields are unchanged; a list you pass replaces the whole list. Returns the project after the change.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
+    environmentId: EnvironmentTargetField,
+    projectId: ProjectIdField,
     ...ProjectUpdatePayload.fields,
-    defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
+    title: Schema.optional(describedField(TrimmedNonEmptyString, "New name.")),
+    workspaceRoot: Schema.optional(
+      describedField(TrimmedNonEmptyString, "New absolute folder path."),
+    ),
+    defaultModelSelection: ModelSelectionField,
+    autoPull: Schema.optional(
+      Schema.Boolean.annotate({ description: "Pull its default branch when T3 Code starts." }),
+    ),
+    projectIcon: ProjectUpdatePayload.fields.projectIcon
+      .annotate({ description: "Sidebar icon. null restores the default." })
+      .annotateKey({ advertiseNull: true }),
+    faviconPath: ProjectUpdatePayload.fields.faviconPath
+      .annotate({ description: "Icon image path inside the project. null clears it." })
+      .annotateKey({ advertiseNull: true }),
+    defaultThreadEnvMode: ProjectUpdatePayload.fields.defaultThreadEnvMode
+      .annotate({ description: "Where its new threads run. null follows the environment." })
+      .annotateKey({ advertiseNull: true }),
+    scripts: ScriptsField,
+    pinned: Schema.optional(Schema.Boolean.annotate({ description: "Pin it in the sidebar." })),
   }),
 })
   .annotate(Tool.Title, "Update a project")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {
   ...shared,
-  description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
+  description:
+    "Delete one project from T3 Code. Nonempty needs `force: true`. Folder on disk stays. To hide it but keep it, use `t3_project_update` with `archived: true`.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
-    force: Schema.optionalKey(Schema.Boolean),
+    environmentId: EnvironmentTargetField,
+    projectId: ProjectIdField,
+    force: Schema.optionalKey(
+      Schema.Boolean.annotate({ description: "Delete it even when it is not empty." }),
+    ),
   }),
   dependencies: [
     ...shared.dependencies,
@@ -140,6 +194,7 @@ const ProjectDeleteTool = Tool.make("t3_project_delete", {
   ],
 })
   .annotate(Tool.Title, "Delete a project")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, false);
 const ProjectCloneTool = Tool.make("t3_project_clone", {
@@ -147,8 +202,21 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
   description:
     "Clone a repository (`destinationPath` new or empty). Register after with `t3_project_create`, with the same `environmentId`.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    ...SourceControlCloneRepositoryInput.fields,
+    environmentId: EnvironmentTargetField,
+    provider: Schema.optional(
+      describedField(SourceControlProviderKind, "Host kind, e.g. `github`. With `repository`."),
+    ),
+    repository: Schema.optional(
+      describedField(TrimmedNonEmptyString, "`owner/name` on `provider`. Or give `remoteUrl`."),
+    ),
+    remoteUrl: Schema.optional(describedField(TrimmedNonEmptyString, "Git URL to clone.")),
+    destinationPath: describedField(
+      TrimmedNonEmptyString,
+      "Absolute path to clone into; new or empty.",
+    ),
+    protocol: SourceControlCloneRepositoryInput.fields.protocol.annotate({
+      description: "Clone over ssh or https; `auto` picks one.",
+    }),
   }),
   success: SourceControlCloneRepositoryResult,
   dependencies: [
@@ -157,6 +225,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
   ],
 })
   .annotate(Tool.Title, "Clone a repository")
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
