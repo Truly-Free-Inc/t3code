@@ -83,7 +83,7 @@ function projectFailure(error: Project.ProjectServiceError) {
     error._tag === "ProjectInvalidError"
       ? error.detail
       : error._tag === "ProjectNotFoundError"
-        ? "The project was not found."
+        ? "The project was not found. Call t3_project_list to see project ids."
         : error._tag === "ProjectConflictError"
           ? "The workspace is already registered to a project."
           : "The project is not empty; force=true is required to delete it.";

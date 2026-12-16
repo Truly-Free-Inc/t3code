@@ -159,7 +159,9 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   for (const [name, value] of entries) {
     if (typeof value === "string") continue;
     if ("stored" in value && !stored.has(name)) {
-      return yield* invalid(`No secret is stored for ${name}.`);
+      return yield* invalid(
+        `No secret is stored for ${name}. Give a value, or a \`secretRef\` from request_secret.`,
+      );
     }
     if ("secretRef" in value && projectId === undefined) {
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
@@ -172,7 +174,9 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     transport.oauth.clientSecret.value !== "";
   if (oauthSecret !== undefined && typeof oauthSecret !== "string") {
     if ("stored" in oauthSecret && !storedOAuthSecret) {
-      return yield* invalid("No OAuth client secret is stored for this server.");
+      return yield* invalid(
+        "No OAuth client secret is stored for this server. Give one, or a `secretRef` from request_secret.",
+      );
     }
     if ("secretRef" in oauthSecret && projectId === undefined) {
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
@@ -250,7 +254,9 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
     );
   }
   if (inherited === undefined) {
-    return yield* invalid("The environment has no server by that name to switch.");
+    return yield* invalid(
+      "The environment has no server by that name to switch. Call t3_mcp_servers_read without `projectId` to see its servers.",
+    );
   }
   return { enabled: server.enabled ?? true } satisfies McpServerProjectOverride;
 });
@@ -260,7 +266,8 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
 ) {
   const projects = yield* Project.ProjectService;
   const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
-  if (Option.isNone(project)) return yield* invalid("The project was not found.");
+  if (Option.isNone(project))
+    return yield* invalid("The project was not found. Call t3_project_list to see project ids.");
 });
 
 const GB = 1e9;

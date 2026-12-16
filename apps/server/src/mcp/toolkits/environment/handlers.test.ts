@@ -343,3 +343,46 @@ it.effect("a config change leaves one audit log line without its arguments", () 
     ),
   );
 });
+
+it.effect("a config refusal names the tool that shows what exists", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const missingProject = yield* toolkit
+      .handle("t3_mcp_servers_read", { projectId: ProjectId.make("project:missing") })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    const missingServer = yield* toolkit
+      .handle("t3_mcp_server_update", { projectId, name: "nope", server: { enabled: false } })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    const missingSecret = yield* toolkit
+      .handle("t3_mcp_server_update", {
+        name: "docs",
+        server: { url: "https://docs.example/mcp", headers: { Authorization: { stored: true } } },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+
+    expect(missingProject.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("t3_project_list"),
+    });
+    expect(missingServer.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("t3_mcp_servers_read"),
+    });
+    expect(missingSecret.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("request_secret"),
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            updateSettings: () => Effect.die("must not save"),
+            updateProjectMcpServer: () => Effect.die("must not save"),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
