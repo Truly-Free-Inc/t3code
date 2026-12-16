@@ -8,7 +8,7 @@ import { openTargetBeside } from "../components/split/openInSplit";
 import { hrefToPaneTarget } from "../components/split/paneTargets";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { loadWebAddon } from "./addon/webAddon";
+import { loadedWebAddonDigest, loadWebAddon } from "./addon/webAddon";
 import { createExtensionHost } from "./extensionHost";
 import { useWebExtension, type WebExtension } from "./webExtension";
 
@@ -47,8 +47,9 @@ function hostFor(
 }
 
 /**
- * Whether the app has the extension and the primary environment's server runs it too. When that
- * server runs an add-on this app does not have yet, this loads the add-on's web module from it.
+ * Whether the app has the extension and the primary environment's server runs and allows it now.
+ * When that server runs an add-on, this loads the exact generation it advertises, and reloads the
+ * renderer if the server moves to another one.
  */
 export function useExtensionAvailable(): boolean {
   const extension = useWebExtension();
@@ -57,15 +58,25 @@ export function useExtensionAvailable(): boolean {
     const environment =
       environmentId === null ? undefined : configs.get(environmentId)?.environment;
     const id = environment?.capabilities.extensions?.[0];
-    return id === undefined ? null : `${id}\u0000${environment?.serverVersion ?? ""}`;
+    if (id === undefined || environment === undefined) return null;
+    const addon = environment.capabilities.addon;
+    // A primitive key: the selector re-runs on every config change.
+    return [
+      id,
+      environment.serverVersion,
+      addon?.id === id ? addon.manifestSha256 : "",
+      addon?.id === id ? addon.truhubVersion : "",
+    ].join("\u0000");
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches the add-on from the server, an external system, when the server starts advertising one.
+  const [id = "", serverVersion = "", manifestSha256 = "", truhubVersion = ""] =
+    advertised?.split("\u0000") ?? [];
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches the add-on from the server, an external system, when the server advertises a generation.
   useEffect(() => {
-    if (advertised === null || extension !== null) return;
-    const [id = "", serverVersion = ""] = advertised.split("\u0000");
-    void loadWebAddon(id, serverVersion);
-  }, [advertised, extension]);
-  return extension !== null && advertised?.split("\u0000")[0] === extension.id;
+    if (manifestSha256 === "") return;
+    void loadWebAddon({ id, manifestSha256, truhubVersion }, serverVersion);
+  }, [id, manifestSha256, truhubVersion, serverVersion]);
+  if (extension === null || id !== extension.id) return false;
+  return manifestSha256 === "" || loadedWebAddonDigest() === manifestSha256;
 }
 
 /** Gives extension components the app's side of their hooks. */

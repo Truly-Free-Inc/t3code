@@ -6,6 +6,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -325,5 +326,39 @@ it.effect("keeps why relay trust failed: the relay's code, TruSphere's code, or 
       });
       assert.strictEqual((yield* binding.status).state, "not-bound");
     }).pipe(Effect.provide(harness(sent, bound, () => relayReply())));
+  }),
+);
+
+const idToken = (sub: string) =>
+  `h.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.s`;
+
+it.effect("fingerprints the bound account: another Google person binding changes it", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const settings = yield* ServerSettingsService.ServerSettingsService;
+      assert.isTrue(Option.isNone(yield* binding.account));
+
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const first = yield* binding.account;
+      assert.isTrue(Option.isSome(first));
+      yield* binding.bind(idToken("person-a"));
+      assert.deepStrictEqual(yield* binding.account, first);
+
+      yield* binding.bind(idToken("person-b"));
+      const second = yield* binding.account;
+      assert.isTrue(Option.isSome(second));
+      assert.notDeepEqual(second, first);
+
+      // Another TruSphere makes the binding unusable, so there is no account.
+      yield* settings.updateSettings({ teamRelayTruSphereUrl: "https://other.example.test" });
+      assert.isTrue(Option.isNone(yield* binding.account));
+      yield* settings.updateSettings({ teamRelayTruSphereUrl: BASE });
+      yield* binding.forget;
+      assert.isTrue(Option.isNone(yield* binding.account));
+    }).pipe(Effect.provide(harness(sent)));
   }),
 );

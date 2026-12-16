@@ -28,13 +28,17 @@ const TruSphereGrant = Schema.Struct({
   }),
 });
 
-/** The feed must be https (http only on this machine, for development) and a directory URL. */
-const isUsableFeedUrl = (value: string) => {
-  if (!URL.canParse(value)) return false;
+/**
+ * The feed must be https (http only on this machine, for development), a directory URL, and on the
+ * TruSphere that issued the grant: the token is a bearer credential and goes nowhere else.
+ */
+const isUsableFeedUrl = (value: string, issuer: string) => {
+  if (!URL.canParse(value) || !URL.canParse(issuer)) return false;
   const url = new URL(value);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   return (
     (url.protocol === "https:" || (url.protocol === "http:" && local)) &&
+    url.origin === new URL(issuer).origin &&
     url.username === "" &&
     url.password === "" &&
     url.search === "" &&
@@ -43,22 +47,41 @@ const isUsableFeedUrl = (value: string) => {
   );
 };
 
+/**
+ * A token answer with the HTTP status of TruSphere's refusal, when there was one: the add-on loader
+ * tells a refused person (403), a stale credential (401) and an outage apart by it.
+ */
+export type WorkUpdateTokenOutcome =
+  | Extract<WorkUpdateTokenResult, { readonly _tag: "Granted" }>
+  | (Extract<WorkUpdateTokenResult, { readonly _tag: "Refused" }> & {
+      readonly status?: number;
+    });
+
 const refused = (
   problem: Exclude<WorkUpdateFeedProblem, "not-published">,
   detail: string,
-): WorkUpdateTokenResult => ({ _tag: "Refused", problem, detail });
+  status?: number,
+): WorkUpdateTokenOutcome => ({
+  _tag: "Refused",
+  problem,
+  detail,
+  ...(status === undefined ? {} : { status }),
+});
 
-const fromSignedHttpError = (error: SignedHttpError): WorkUpdateTokenResult => {
+const fromSignedHttpError = (error: SignedHttpError): WorkUpdateTokenOutcome => {
   switch (error.reason) {
     case "not-configured":
-    case "sign-in-required":
       return refused("not-connected", error.code ?? error.reason);
+    case "sign-in-required":
+      return refused("not-connected", error.code ?? error.reason, error.status);
     // Work auth refusals carry their code in the problem's `title`, which this client does not
     // read; a 401 already arrives as sign-in-required.
     case "refused":
-      if (error.code === "WORK_UPDATES_DISABLED") return refused("disabled", error.code);
-      if (error.status === 429) return refused("error", "TruSphere is limiting update checks.");
-      return refused("error", error.code ?? `HTTP ${error.status ?? "error"}`);
+      if (error.status === 403) return refused("disabled", error.code ?? "HTTP 403", 403);
+      if (error.status === 429) {
+        return refused("error", "TruSphere is limiting update checks.", 429);
+      }
+      return refused("error", error.code ?? `HTTP ${error.status ?? "error"}`, error.status);
     case "unreachable":
       return refused("error", "TruSphere could not be reached.");
     case "invalid-response":
@@ -70,7 +93,7 @@ export class WorkUpdateToken extends Context.Service<
   WorkUpdateToken,
   {
     /** A feed token for the Work channel; every failure is an answer, never an error. */
-    readonly issue: (request: WorkUpdateTokenRequest) => Effect.Effect<WorkUpdateTokenResult>;
+    readonly issue: (request: WorkUpdateTokenRequest) => Effect.Effect<WorkUpdateTokenOutcome>;
   }
 >()("t3/workUpdates/WorkUpdateToken") {}
 
@@ -88,8 +111,8 @@ const make = Effect.gen(function* () {
         TruSphereGrant,
       )
       .pipe(
-        Effect.map(({ data }): WorkUpdateTokenResult =>
-          isUsableFeedUrl(data.feedUrl)
+        Effect.zipWith(http.baseUrl, ({ data }, issuer): WorkUpdateTokenOutcome =>
+          Option.isSome(issuer) && isUsableFeedUrl(data.feedUrl, issuer.value)
             ? { _tag: "Granted", ...data }
             : refused("error", "TruSphere returned an unusable feed URL."),
         ),
@@ -132,7 +155,11 @@ const handle = Effect.fn("WorkUpdateToken.handleRequest")(function* (
   }
   const body = yield* request.json.pipe(Effect.flatMap(decodeRequest), Effect.option);
   if (Option.isNone(body)) return refusal(400, "invalid_request");
-  const result = yield* tokens.issue(body.value);
+  const outcome = yield* tokens.issue(body.value);
+  const result: WorkUpdateTokenResult =
+    outcome._tag === "Granted"
+      ? outcome
+      : { _tag: "Refused", problem: outcome.problem, detail: outcome.detail };
   return HttpServerResponse.jsonUnsafe(encodeResult(result), { headers: NO_STORE });
 });
 

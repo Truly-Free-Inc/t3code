@@ -5,6 +5,7 @@ import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { addonPublicKeyFromEnv } from "../../scripts/lib/addon-public-key.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults.ts";
 import { extensionSlotPlugin } from "../../scripts/lib/extension-slot.ts";
@@ -23,16 +24,7 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
-// The runtime add-on's Ed25519 public key (docs/internals/19_runtime-addon.md): base64 of its 32
-// raw bytes. Unset, the build loads no add-on.
-const addonPublicKey = (
-  process.env.TRUHUB_ADDON_PUBLIC_KEY ??
-  repoEnv.TRUHUB_ADDON_PUBLIC_KEY ??
-  ""
-).trim();
-if (addonPublicKey !== "" && atob(addonPublicKey).length !== 32) {
-  throw new Error("TRUHUB_ADDON_PUBLIC_KEY must be base64 of a 32-byte Ed25519 public key.");
-}
+const addonPublicKey = addonPublicKeyFromEnv({ ...repoEnv, ...process.env });
 // The build-time extension, when TRUCODE_EXTENSION_DIR names one; tests resolve it the same way.
 const extensionSlot = extensionSlotPlugin({
   hostImporter: NodePath.join(import.meta.dirname, "src/bin.ts"),

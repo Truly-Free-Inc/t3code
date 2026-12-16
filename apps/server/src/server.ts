@@ -739,7 +739,9 @@ const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
 
 // The runtime add-on: downloaded with a Work feed token, verified, then installed in the host.
 const layerAddonRoute = AddonLoader.routeLayer.pipe(
-  Layer.provide(AddonLoader.layer.pipe(Layer.provide(layerWorkUpdateToken))),
+  Layer.provide(
+    AddonLoader.layer.pipe(Layer.provide(Layer.merge(layerWorkUpdateToken, KevBinding.layerLive))),
+  ),
 );
 
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.

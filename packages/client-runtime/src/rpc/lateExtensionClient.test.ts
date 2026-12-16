@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
+import { installedExtension } from "@t3tools/contracts";
 import {
-  installedExtension,
-  installExtension,
+  installExtensionForTest,
   resetInstalledExtensionForTest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/testing/extension";
 import * as Effect from "effect/Effect";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 
@@ -26,7 +26,9 @@ describe.runIf(installedExtension() === null)("withLateExtensionRpcs", () => {
         const methods = client as unknown as Record<string, unknown>;
         expect(methods["ext.example.ping"]).toBeUndefined();
 
-        installExtension(extensionContracts as unknown as Parameters<typeof installExtension>[0]);
+        installExtensionForTest(
+          extensionContracts as unknown as Parameters<typeof installExtensionForTest>[0],
+        );
         try {
           expect(yield* builtIn["server.getConfig"]()).toBe("config");
           const ping = () =>

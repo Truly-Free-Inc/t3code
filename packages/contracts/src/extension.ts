@@ -1,75 +1,48 @@
 import { extensionContracts } from "@t3tools/extension/contracts";
-import {
-  extensionContractProblems,
-  extensionRpcPrefix,
-  type ExtensionAccess,
-  type ExtensionContracts,
-} from "@t3tools/extension-api";
+import { extensionRpcPrefix, type ExtensionContracts } from "@t3tools/extension-api";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type AuthEnvironmentScope,
-} from "./auth.ts";
+  EXTENSION_RPC_SCOPES,
+  installContracts,
+  registry,
+  type InstalledAddon,
+} from "./extensionRegistry.ts";
 
 /**
- * The extension this process runs (docs/internals/18_extension-slot.md and 19_runtime-addon.md).
- * It is installed at most once: at import, by the build-time slot, or later, by the add-on loader
- * once it has verified and registered a downloaded add-on. Everything keyed by extension RPC reads
- * this registry when it runs, never a copy taken at import.
+ * The extension this process runs (docs/internals/19_runtime-addon.md): installed once, by the
+ * build-time slot or by the add-on host (`@t3tools/contracts/extensionHost`, the only writer).
+ * Readers consult it when they run, never a copy taken at import.
  */
-let installed: ExtensionContracts | null = null;
-let installedAtBuild = false;
-
-const scopeFor = (access: ExtensionAccess): AuthEnvironmentScope =>
-  access === "write" ? AuthOrchestrationOperateScope : AuthOrchestrationReadScope;
-
-/** The scope each extension RPC needs, by tag; filled when an extension is installed. */
-export const EXTENSION_RPC_SCOPES: Readonly<Record<string, AuthEnvironmentScope>> = {};
-
-/** The installed extension's contracts, or null when this process runs none. */
-export const installedExtension = (): ExtensionContracts | null => installed;
-
-/** Whether the installed extension came with the build rather than as a downloaded add-on. */
-export const isBuildExtension = (): boolean => installedAtBuild;
-
-/**
- * Installs `contracts` as this process's extension. Throws when they are invalid or another
- * extension is already installed; installing the same contracts again does nothing.
- */
-export const installExtension = (contracts: ExtensionContracts): void => {
-  if (installed === contracts) return;
-  if (installed !== null) {
-    throw new Error(`The ${installed.id} extension is already installed.`);
-  }
-  const problems = extensionContractProblems(contracts);
-  if (problems.length > 0) {
-    throw new Error(`The extension is invalid: ${problems.join("; ")}.`);
-  }
-  Object.assign(
-    EXTENSION_RPC_SCOPES,
-    Object.fromEntries(
-      Object.entries(contracts.access as Record<string, ExtensionAccess>).map(([tag, access]) => [
-        tag,
-        scopeFor(access),
-      ]),
-    ),
-  );
-  installed = contracts;
-};
+export { EXTENSION_RPC_SCOPES, type InstalledAddon };
 
 // The build-time slot. Invalid contracts throw here, at import, so a broken extension fails the
 // build's first test rather than a user's session.
 if (extensionContracts !== null) {
-  installExtension(extensionContracts);
-  installedAtBuild = true;
+  installContracts(extensionContracts, null);
+  registry.installedAtBuild = true;
 }
+
+/** The installed extension's contracts, or null when this process runs none. */
+export const installedExtension = (): ExtensionContracts | null => registry.installed;
+
+/** Whether the installed extension came with the build rather than as a downloaded add-on. */
+export const isBuildExtension = (): boolean => registry.installedAtBuild;
+
+/** The runtime add-on's manifest digest and app version, when the extension is one. */
+export const installedAddon = (): InstalledAddon | null => registry.addon;
+
+/**
+ * Whether the installed extension may be used now. A runtime add-on whose person lost access stays
+ * loaded (modules cannot be unloaded) but is unavailable: its entry points refuse and clients hide it.
+ */
+export const isExtensionAvailable = (): boolean =>
+  registry.installed !== null && registry.available;
 
 /** Whether `method` is one of the installed extension's RPCs. */
 export const isExtensionRpcMethod = (method: string) =>
-  installed !== null &&
-  method.startsWith(extensionRpcPrefix(installed.id)) &&
+  registry.installed !== null &&
+  method.startsWith(extensionRpcPrefix(registry.installed.id)) &&
   Object.hasOwn(EXTENSION_RPC_SCOPES, method);
 
 /**
@@ -78,10 +51,10 @@ export const isExtensionRpcMethod = (method: string) =>
  * runtime add-on's RPCs arrive later through `lateExtensionRpcGroup`.
  */
 export const withExtensionRpcs = <G extends RpcGroup.Any>(group: G): G =>
-  installed === null
+  registry.installed === null
     ? group
     : ((group as unknown as RpcGroup.RpcGroup<never>).merge(
-        installed.rpcs as unknown as RpcGroup.RpcGroup<never>,
+        registry.installed.rpcs as unknown as RpcGroup.RpcGroup<never>,
       ) as unknown as G);
 
 /**
@@ -91,17 +64,9 @@ export const withExtensionRpcs = <G extends RpcGroup.Any>(group: G): G =>
 export const lateExtensionRpcGroup = (group: {
   readonly requests: ReadonlyMap<string, unknown>;
 }): RpcGroup.RpcGroup<never> | null => {
+  const installed = registry.installed;
   if (installed === null) return null;
   const tags = [...installed.rpcs.requests.keys()];
   if (tags.every((tag) => group.requests.has(tag))) return null;
   return installed.rpcs as unknown as RpcGroup.RpcGroup<never>;
-};
-
-/** Empties the registry. For tests that install a runtime add-on in one process. */
-export const resetInstalledExtensionForTest = (): void => {
-  if (installedAtBuild) throw new Error("A build-time extension cannot be uninstalled.");
-  installed = null;
-  for (const tag of Object.keys(EXTENSION_RPC_SCOPES)) {
-    delete (EXTENSION_RPC_SCOPES as Record<string, AuthEnvironmentScope>)[tag];
-  }
 };

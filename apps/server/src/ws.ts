@@ -143,7 +143,6 @@ import {
   WS_METHODS,
   WsRpcGroup,
   isExtensionRpcMethod,
-  lateExtensionRpcGroup,
   requiredScopesForServerSettingsPatch,
 } from "@t3tools/contracts";
 import {
@@ -1355,12 +1354,19 @@ const BuildExtensionWsRpcGroup = RpcGroup.make(
 ) as unknown as RpcGroup.RpcGroup<never>;
 
 /**
- * The socket groups for a connection starting now. A runtime add-on installs after the static
- * groups were built, so its RPCs join each connection that starts after it, with the same
- * middleware as the built-in RPCs (docs/internals/19_runtime-addon.md).
+ * The socket groups for a connection that sees `running`, the host's snapshot when it opened, so the
+ * group and its handlers agree even when an add-on installs meanwhile. A late add-on's RPCs get the
+ * same middleware as the built-in RPCs (docs/internals/19_runtime-addon.md).
  */
-const connectionWsRpcGroups = () => {
-  const late = lateExtensionRpcGroup(ServerWsRpcGroup);
+const connectionWsRpcGroups = (running: ServerExtensionHost.RunningExtension) => {
+  const late =
+    Option.isNone(running.activeId) || running.contracts === null
+      ? null
+      : [...running.contracts.rpcs.requests.keys()].every((tag) =>
+            ServerWsRpcGroup.requests.has(tag),
+          )
+        ? null
+        : (running.contracts.rpcs as unknown as RpcGroup.RpcGroup<never>);
   if (late === null) return { all: ServerWsRpcGroup, extension: BuildExtensionWsRpcGroup };
   const extension = late
     .middleware(RpcScopeAuthorization)
@@ -3355,8 +3361,9 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   directFileAttachments: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined,
-  /** The extension's RPCs as this connection serves them. */
+  /** The extension's RPCs as this connection serves them, and their handlers. */
   extensionWsRpcGroup: RpcGroup.RpcGroup<never> = BuildExtensionWsRpcGroup,
+  extensionRpcHandlers: Readonly<Record<string, unknown>> = {},
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
@@ -3658,11 +3665,6 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
-        // Absent in tests that build the socket layer alone: then no extension RPC is served.
-        const extensionHost = yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost);
-        const extensionRpcHandlers = Option.isNone(extensionHost)
-          ? {}
-          : (yield* extensionHost.value.current).rpcHandlers;
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
@@ -5164,13 +5166,18 @@ export interface WsConnectionContext {
 export const makeWsRoute = <E, R>(
   startRpcServer: (
     connection: WsConnectionContext,
+    extension: ServerExtensionHost.RunningExtension,
   ) => Effect.Effect<
     unknown,
     E,
     R | RpcServer.Protocol | RpcSerialization.RpcSerialization | Scope.Scope
   >,
-  /** Closes the socket when it completes; the client reconnects. */
-  endConnectionWhen: Effect.Effect<void> = Effect.never,
+  /**
+   * The extension each connection serves, taken once when it opens; the socket closes when that
+   * snapshot goes stale and the client reconnects to the new one.
+   */
+  extensionSnapshot: Effect.Effect<ServerExtensionHost.ExtensionSnapshot> = ServerExtensionHost
+    .noExtensionHost.snapshot,
 ) =>
   HttpRouter.add(
     "GET",
@@ -5233,6 +5240,7 @@ export const makeWsRoute = <E, R>(
           surface: clientAnalyticsProps.surface,
         }),
       );
+      const extension = yield* extensionSnapshot;
       const connection: WsConnectionContext = {
         session,
         clientAnalyticsProps,
@@ -5247,7 +5255,7 @@ export const makeWsRoute = <E, R>(
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
         const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-        yield* startRpcServer(connection).pipe(
+        yield* startRpcServer(connection, extension.running).pipe(
           Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
           Effect.forkScoped,
         );
@@ -5274,7 +5282,12 @@ export const makeWsRoute = <E, R>(
           Effect.raceFirst(
             Effect.raceFirst(
               framedRpcWebSocketHttpEffect,
-              endConnectionWhen.pipe(Effect.as(HttpServerResponse.empty())),
+              extension.changed.pipe(
+                Effect.tap(() =>
+                  Effect.logInfo("closing a socket opened before the extension changed"),
+                ),
+                Effect.as(HttpServerResponse.empty()),
+              ),
             ),
             sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint).pipe(
               Effect.as(HttpServerResponse.empty()),
@@ -5293,20 +5306,6 @@ export const makeWsRoute = <E, R>(
       }),
     ),
   );
-
-/**
- * A socket opened before a runtime add-on installed has neither the add-on's RPCs nor a config
- * that names it, so it ends once the add-on runs and the client reconnects to both.
- */
-const endWhenAddonInstalls = Effect.fn("ws.endWhenAddonInstalls")(function* (
-  extensionHost: ServerExtensionHost.ServerExtensionHost["Service"],
-) {
-  if (Option.isSome((yield* extensionHost.current).activeId)) return yield* Effect.never;
-  const running = yield* extensionHost.installedLater;
-  yield* Effect.logInfo("closing a socket opened before the add-on installed", {
-    extension: Option.getOrUndefined(running.activeId),
-  });
-});
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -5340,8 +5339,8 @@ export const layer = Layer.unwrap(
       () => ServerExtensionHost.noExtensionHost,
     );
     const sql = yield* SqlClient.SqlClient;
-    return makeWsRoute((connection) => {
-      const groups = connectionWsRpcGroups();
+    return makeWsRoute((connection, extension) => {
+      const groups = connectionWsRpcGroups(extension);
       return RpcServer.make(groups.all, WS_RPC_SERVER_OPTIONS).pipe(
         Effect.provide(
           Layer.merge(
@@ -5356,6 +5355,7 @@ export const layer = Layer.unwrap(
                   connection.settingsClient,
                   connection.directFileAttachments,
                   groups.extension,
+                  extension.rpcHandlers,
                 ),
               ),
             ).pipe(
@@ -5423,6 +5423,6 @@ export const layer = Layer.unwrap(
           ),
         ),
       );
-    }, endWhenAddonInstalls(extensionHost));
+    }, extensionHost.snapshot);
   }),
 ).pipe(Layer.provide(NpmRelease.layer));

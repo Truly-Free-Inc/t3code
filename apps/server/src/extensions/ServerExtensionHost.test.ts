@@ -1,10 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  installedAddon,
+  installedExtension,
+  isExtensionAvailable,
+} from "@t3tools/contracts";
+import { resetInstalledExtensionForTest } from "@t3tools/contracts/testing/extension";
 import { registerServerExtension as noExtension } from "@t3tools/extension/server";
 import type { ExtensionContracts, ExtensionError } from "@t3tools/extension-api";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -114,3 +121,73 @@ it.effect("disables an extension whose registration is incomplete, and keeps goi
     }
   }),
 );
+
+const ADDON = { manifestSha256: "a".repeat(64), truhubVersion: "0.0.0-test" };
+
+describe.runIf(installedExtension() === null)("a runtime add-on in the host", () => {
+  it.effect("closes what a failed registration started, and keeps nothing of it", () =>
+    Effect.gen(function* () {
+      const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension);
+      const started = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const leaky: RegisterServerExtension = () =>
+        Effect.forkScoped(
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          ),
+        ).pipe(Effect.andThen(Deferred.await(started)), Effect.andThen(Effect.fail("boom")));
+      assert.isFalse(yield* extensionHost.install(contracts, leaky, ADDON));
+      yield* Deferred.await(interrupted);
+      assert.isNull(installedExtension());
+      assert.isTrue(Option.isNone((yield* extensionHost.current).activeId));
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.effect("tells sockets opened before an install or an access change to reconnect", () =>
+    Effect.gen(function* () {
+      const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension);
+      const before = yield* extensionHost.snapshot;
+      assert.isTrue(Option.isNone(before.running.activeId));
+      assert.isTrue(yield* extensionHost.install(contracts, example, ADDON));
+      // Already completed when awaited: a socket that opened just before still reconnects.
+      yield* before.changed;
+      assert.deepStrictEqual(installedAddon(), ADDON);
+
+      const installed = yield* extensionHost.snapshot;
+      assert.deepStrictEqual(installed.running.activeId, Option.some("example"));
+      const ping = installed.running.rpcHandlers;
+      const tool = installed.running.tools[0]!;
+      assert.deepStrictEqual(yield* tool.handle({ name: "Lin" }), { greeting: "Hello, Lin" });
+
+      // Access lost: what an open socket or agent session holds refuses, and sockets reconnect.
+      yield* extensionHost.setAvailable(false);
+      yield* installed.changed;
+      assert.isFalse(isExtensionAvailable());
+      assert.isTrue(
+        Exit.hasDies(yield* Effect.exit(call(ping, "ext.example.ping", { name: "x" }))),
+      );
+      assert.strictEqual(
+        yield* tool
+          .handle({ name: "Lin" })
+          .pipe(Effect.match({ onFailure: (error) => error.code, onSuccess: () => "succeeded" })),
+        "capability_denied",
+      );
+      const off = yield* extensionHost.snapshot;
+      assert.isTrue(Option.isNone(off.running.activeId));
+      assert.lengthOf(off.running.tools, 0);
+
+      yield* extensionHost.setAvailable(true);
+      yield* off.changed;
+      assert.isTrue(isExtensionAvailable());
+      assert.deepStrictEqual(yield* call(ping, "ext.example.ping", { name: "Ada" }), {
+        greeting: "Hello, Ada",
+        environmentId: "environment-extension",
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(services),
+      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+    ),
+  );
+});

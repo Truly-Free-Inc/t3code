@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import type { WorkUpdateFeedProblem } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -98,12 +99,33 @@ it.effect("maps TruSphere's refusals to what the app shows", () =>
   }),
 );
 
+it.effect("keeps TruSphere's status, so any 403 is a refusal and a 401 a stale credential", () =>
+  Effect.gen(function* () {
+    const cases: ReadonlyArray<[() => Response, WorkUpdateFeedProblem, number]> = [
+      [() => Response.json({ code: "WORK_UPDATES_DISABLED" }, { status: 403 }), "disabled", 403],
+      [() => Response.json({ code: "NOT_IN_GROUP" }, { status: 403 }), "disabled", 403],
+      [() => Response.json({}, { status: 403 }), "disabled", 403],
+      [() => Response.json({ title: "NIP98_REFUSED" }, { status: 401 }), "not-connected", 401],
+      [() => Response.json({}, { status: 502 }), "error", 502],
+    ];
+    for (const [reply, problem, status] of cases) {
+      const { result } = yield* issue(reply);
+      assert.deepInclude(result, { _tag: "Refused", problem, status });
+    }
+    const unbound = (yield* issue(() => Response.json({}), { bound: false })).result;
+    assert.isFalse("status" in unbound);
+  }),
+);
+
 it.effect("refuses a feed URL that isn't an https directory", () =>
   Effect.gen(function* () {
     for (const feedUrl of [
       "http://trusphere.example.test/api/v1/trucode/updates/work/",
       `${TRUSPHERE}/api/v1/trucode/updates/work`,
       "https://user:pass@trusphere.example.test/work/",
+      // Another host, even TruSphere-looking: the token would leave TruSphere.
+      "https://storage.example.test/api/v1/trucode/updates/work/",
+      "https://trusphere.example.test:8443/api/v1/trucode/updates/work/",
       "not a url",
     ]) {
       const { result } = yield* issue(() =>

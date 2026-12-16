@@ -63,9 +63,25 @@ export type AddonFile = (typeof ADDON_FILES)[number];
 export const ADDON_MANIFEST_FILE = "manifest.json";
 export const ADDON_SIGNATURE_FILE = "manifest.sig";
 
-/** The local route that serves the verified add-on's web files to this server's own clients. */
+/**
+ * The files a client fetches to load the add-on's web module: the signed manifest, so it can check
+ * the signature itself, and the two web files it lists.
+ */
+export const ADDON_WEB_FILES = [
+  ADDON_MANIFEST_FILE,
+  ADDON_SIGNATURE_FILE,
+  "web.js",
+  "web.css",
+] as const;
+export type AddonWebFile = (typeof ADDON_WEB_FILES)[number];
+
+/**
+ * The local route that serves the running add-on's files to this server's own clients, addressed
+ * by the manifest's SHA-256 so every file a client fetches comes from one generation.
+ */
 export const ADDON_WEB_ROUTE_PREFIX = "/api/trucode/addon/";
-export const addonWebRoute = (file: "web.js" | "web.css") => `${ADDON_WEB_ROUTE_PREFIX}${file}`;
+export const addonWebRoute = (manifestSha256: string, file: AddonWebFile) =>
+  `${ADDON_WEB_ROUTE_PREFIX}${manifestSha256}/${file}`;
 
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/u;
@@ -104,7 +120,8 @@ export type AddonRefusalReason =
   | "wrong-api-version"
   | "missing-file"
   | "extra-file"
-  | "hash-mismatch";
+  | "hash-mismatch"
+  | "wrong-digest";
 
 export interface AddonRefusal {
   readonly ok: false;
@@ -235,4 +252,29 @@ export const addonFileUrl = (feedUrl: string, truhubVersion: string, file: strin
     `/api/v1/trucode/updates/work-addon/${encodeURIComponent(truhubVersion)}/${file}`,
     feedUrl,
   ).href;
+};
+
+/**
+ * The add-on's web half as a client receives it: the manifest must be the one the server
+ * advertised (`manifestSha256`), signed by the pinned key for this app, and `web.js` and `web.css`
+ * must be the files it lists. A client runs nothing it has not checked here.
+ */
+export const verifyAddonWebFiles = async (input: {
+  readonly manifestSha256: string;
+  readonly manifest: Uint8Array;
+  readonly signature: Uint8Array;
+  readonly webJs: Uint8Array;
+  readonly webCss: Uint8Array;
+  readonly expected: AddonExpectation;
+}): Promise<{ readonly ok: true; readonly manifest: AddonManifest } | AddonRefusal> => {
+  if ((await addonFileHash(input.manifest)) !== input.manifestSha256) return refuse("wrong-digest");
+  const checked = await verifyAddonManifest(input);
+  if (!checked.ok) return checked;
+  if ((await addonFileHash(input.webJs)) !== checked.manifest.files["web.js"]) {
+    return refuse("hash-mismatch", "web.js");
+  }
+  if ((await addonFileHash(input.webCss)) !== checked.manifest.files["web.css"]) {
+    return refuse("hash-mismatch", "web.css");
+  }
+  return checked;
 };

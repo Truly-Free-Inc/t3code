@@ -192,9 +192,11 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
+  // The extension acts as the TruSphere person bound to this server, so only a session that could
+  // bind that person itself (settings:write) may use it: never a narrowed or shared client.
   if (isExtensionRpcMethod(method)) {
     const scope = EXTENSION_RPC_SCOPES[method];
-    return scope === AuthOrchestrationOperateScope ? [scope] : [];
+    return scope === undefined ? [AuthSettingsWriteScope] : [scope, AuthSettingsWriteScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]
