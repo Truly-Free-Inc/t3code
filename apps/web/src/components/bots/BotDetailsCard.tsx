@@ -236,7 +236,7 @@ export function BotDetailsCard({
     <aside
       {...detailsArea}
       data-thread-details-panel="inline"
-      className="absolute top-3 right-3 z-20 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))] max-h-[calc(100%-1.5rem)]"
+      className="order-first mx-3 mt-3 min-h-0 max-h-[35%] shrink-0 @[46rem]/bot-pane:order-last @[46rem]/bot-pane:mb-3 @[46rem]/bot-pane:ml-0 @[46rem]/bot-pane:w-(--thread-details-panel-width) @[46rem]/bot-pane:max-h-none"
     >
       <div
         data-thread-details-card
