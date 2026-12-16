@@ -309,19 +309,21 @@ const access = Effect.gen(function* () {
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
-  t3_environment_read: McpToolAccess.reads(() =>
-    Effect.gen(function* () {
-      const { descriptor, settings } = yield* access;
-      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        serverVersion: descriptor.serverVersion,
-        platform: descriptor.platform,
-        preferences: preferences(current),
-        machine: yield* machine,
-      };
-    }),
+  t3_environment_read: McpToolAccess.audited(
+    McpToolAccess.reads(() =>
+      Effect.gen(function* () {
+        const { descriptor, settings } = yield* access;
+        const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        return {
+          environmentId: descriptor.environmentId,
+          label: descriptor.label,
+          serverVersion: descriptor.serverVersion,
+          platform: descriptor.platform,
+          preferences: preferences(current),
+          machine: yield* machine,
+        };
+      }),
+    ),
   ),
   t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
     Effect.gen(function* () {
@@ -340,14 +342,16 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         : executor.withLock(scope.thread.threadId, update);
     }),
   ),
-  t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
-    Effect.gen(function* () {
-      const { settings } = yield* access;
-      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      if (projectId === undefined) return mcpServersView(current.mcpServers);
-      yield* requireProject(projectId);
-      return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
-    }),
+  t3_mcp_servers_read: McpToolAccess.audited(
+    McpToolAccess.reads(({ projectId }) =>
+      Effect.gen(function* () {
+        const { settings } = yield* access;
+        const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        if (projectId === undefined) return mcpServersView(current.mcpServers);
+        yield* requireProject(projectId);
+        return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+      }),
+    ),
   ),
   t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
     Effect.gen(function* () {

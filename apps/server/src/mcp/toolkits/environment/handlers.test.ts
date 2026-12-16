@@ -11,10 +11,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
@@ -24,6 +26,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Projects from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import * as McpCallBudget from "../../McpCallBudget.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -293,7 +296,7 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
   });
 });
 
-it.effect("a config change leaves one audit log line without its arguments", () => {
+it.effect("every config call leaves one audit log line without its arguments", () => {
   const lines: Array<{ message: unknown; annotations: Record<string, unknown> }> = [];
   const logger = Logger.make(({ message, fiber }) => {
     lines.push({ message, annotations: { ...fiber.getRef(References.CurrentLogAnnotations) } });
@@ -313,11 +316,12 @@ it.effect("a config change leaves one audit log line without its arguments", () 
       .pipe(Stream.unwrap, Stream.runCollect);
     yield* toolkit.handle("t3_environment_read", {}).pipe(Stream.unwrap, Stream.runCollect);
 
-    const audits = lines.filter(({ message }) => JSON.stringify(message).includes("config change"));
+    const audits = lines.filter(({ message }) => JSON.stringify(message).includes("audited call"));
     expect(audits.map(({ annotations }) => annotations)).toEqual([
       expect.objectContaining({
         "mcp.tool": "t3_environment_preferences_update",
         "mcp.caller": "thread",
+        "mcp.environmentId": environmentId,
         "mcp.threadId": threadId,
         "mcp.outcome": "ok",
       }),
@@ -326,6 +330,7 @@ it.effect("a config change leaves one audit log line without its arguments", () 
         "mcp.outcome": "error",
         "mcp.errorCode": "invalid_request",
       }),
+      expect.objectContaining({ "mcp.tool": "t3_environment_read", "mcp.outcome": "ok" }),
     ]);
     expect(typeof audits[0]?.annotations["mcp.durationMs"]).toBe("number");
     expect(JSON.stringify(audits)).not.toContain("private-instructions");
@@ -343,6 +348,54 @@ it.effect("a config change leaves one audit log line without its arguments", () 
     ),
   );
 });
+
+it.effect("a caller over its call budget is refused and told when to retry", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const read = toolkit.handle("t3_environment_read", {}).pipe(Stream.unwrap, Stream.runCollect);
+    expect((yield* read).at(-1)?.isFailure).toBe(false);
+    expect((yield* read).at(-1)?.isFailure).toBe(false);
+    expect((yield* read).at(-1)?.result).toMatchObject({
+      code: "rate_limited",
+      message: expect.stringContaining("Wait a minute"),
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({ getThreadShell: () => Effect.succeed(liveThreadShell(threadId)) }),
+        ),
+        Layer.merge(Layer.succeed(McpCallBudget.McpCallBudget, McpCallBudget.makeCallBudget(2))),
+      ),
+    ),
+  ),
+);
+
+it.effect("a config write that hangs is stopped and says to read before retrying", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const call = yield* toolkit
+      .handle("t3_environment_preferences_update", { enableProviderUpdateChecks: false })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+    yield* TestClock.adjust("2 minutes");
+    const result = yield* Fiber.join(call);
+    expect(result.at(-1)?.result).toMatchObject({
+      code: "timed_out",
+      message: expect.stringContaining("Read the current state"),
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            updateSettings: () => Effect.never,
+          }),
+        ),
+      ),
+    ),
+  ),
+);
 
 it.effect("a config refusal names the tool that shows what exists", () =>
   Effect.gen(function* () {

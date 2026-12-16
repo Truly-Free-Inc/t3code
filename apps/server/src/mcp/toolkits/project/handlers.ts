@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -962,48 +963,52 @@ export const layer = McpToolAccess.toLayer(
         // A moved thread carries the link that moved it, like a launch.
         "stamped",
       ),
-      t3_project_list: McpToolAccess.afterForwarding(
-        McpToolAccess.reads((input) =>
-          Effect.gen(function* () {
-            const scope = yield* McpInvocationContext.McpInvocationContext;
-            yield* assertBotPersonalOwnerAccess(scope);
-            const projects = yield* access;
-            // Identities are resolved: linked environments find this side's project by repository.
-            const page = yield* projects
-              .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
-              .pipe(Effect.mapError(unavailable));
-            return yield* withCapturedLocalFs(
-              botProjectPage(
-                { ...page, projects: page.projects.map(yield* withSavedProjectSettings) },
-                false,
-              ),
-              capturedLocalFs,
-            );
-          }),
+      t3_project_list: McpToolAccess.audited(
+        McpToolAccess.afterForwarding(
+          McpToolAccess.reads((input) =>
+            Effect.gen(function* () {
+              const scope = yield* McpInvocationContext.McpInvocationContext;
+              yield* assertBotPersonalOwnerAccess(scope);
+              const projects = yield* access;
+              // Identities are resolved: linked environments find this side's project by repository.
+              const page = yield* projects
+                .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
+                .pipe(Effect.mapError(unavailable));
+              return yield* withCapturedLocalFs(
+                botProjectPage(
+                  { ...page, projects: page.projects.map(yield* withSavedProjectSettings) },
+                  false,
+                ),
+                capturedLocalFs,
+              );
+            }),
+          ),
+          (_input, _environmentId, page) => botProjectPage(page, true),
         ),
-        (_input, _environmentId, page) => botProjectPage(page, true),
       ),
-      t3_project_read: McpToolAccess.afterForwarding(
-        McpToolAccess.reads((input) =>
-          Effect.gen(function* () {
-            const scope = yield* McpInvocationContext.McpInvocationContext;
-            yield* assertBotPersonalOwnerAccess(scope);
-            const projects = yield* access;
-            const result = yield* projects
-              .getById(input.projectId)
-              .pipe(Effect.mapError(unavailable));
-            if (Option.isNone(result))
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: "The project was not found.",
-              });
-            return yield* withCapturedLocalFs(
-              botProjectRead((yield* withSavedProjectSettings)(result.value), false),
-              capturedLocalFs,
-            );
-          }),
+      t3_project_read: McpToolAccess.audited(
+        McpToolAccess.afterForwarding(
+          McpToolAccess.reads((input) =>
+            Effect.gen(function* () {
+              const scope = yield* McpInvocationContext.McpInvocationContext;
+              yield* assertBotPersonalOwnerAccess(scope);
+              const projects = yield* access;
+              const result = yield* projects
+                .getById(input.projectId)
+                .pipe(Effect.mapError(unavailable));
+              if (Option.isNone(result))
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found. Call t3_project_list to see project ids.",
+                });
+              return yield* withCapturedLocalFs(
+                botProjectRead((yield* withSavedProjectSettings)(result.value), false),
+                capturedLocalFs,
+              );
+            }),
+          ),
+          (_input, _environmentId, project) => botProjectRead(project, true),
         ),
-        (_input, _environmentId, project) => botProjectRead(project, true),
       ),
       t3_project_create: McpToolAccess.writesEnvironment(
         ({ workspaceRoot, clientRequestId, ...input }) =>
@@ -1110,23 +1115,26 @@ export const layer = McpToolAccess.toLayer(
           }).pipe(Effect.mapError(projectFailure));
         }),
       ),
-      t3_project_clone: McpToolAccess.writesEnvironment(
-        (input) =>
-          Effect.gen(function* () {
-            const repositories = yield* Repositories.SourceControlRepositoryService;
-            // Agents' MCP calls have their own long budget, and an aborted call interrupts git.
-            return yield* repositories.cloneRepository(input, { timeoutMs: null }).pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: error.detail,
-                  }),
-              ),
-            );
-          }),
-        // An existing destination is never adopted.
-        { linkedCallers: "allowed" },
+      t3_project_clone: McpToolAccess.audited(
+        McpToolAccess.writesEnvironment(
+          (input) =>
+            Effect.gen(function* () {
+              const repositories = yield* Repositories.SourceControlRepositoryService;
+              // The audit timeout bounds the call, and an aborted call interrupts git.
+              return yield* repositories.cloneRepository(input, { timeoutMs: null }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: error.detail,
+                    }),
+                ),
+              );
+            }),
+          // An existing destination is never adopted.
+          { linkedCallers: "allowed" },
+        ),
+        Duration.hours(1),
       ),
     };
   }),
