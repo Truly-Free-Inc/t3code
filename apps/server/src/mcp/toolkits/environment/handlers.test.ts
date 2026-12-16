@@ -139,6 +139,7 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
       oauth: { clientId: "lin-client", clientSecret: { value: "client-secret", sensitive: true } },
     });
     expect(result.at(-1)?.result).toEqual({
+      revisions: expect.any(Object),
       servers: {
         linear: {
           enabled: true,
@@ -232,6 +233,7 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
 
     expect(saved).toEqual([projectId, "docs", { enabled: false }]);
     expect(result.at(-1)?.result).toEqual({
+      revisions: expect.any(Object),
       servers: {
         linear: {
           enabled: true,
@@ -396,6 +398,53 @@ it.effect("a config write that hangs is stopped and says to read before retrying
     ),
   ),
 );
+
+it.effect("a stale expectedRevision saves nothing and returns the current revision", () => {
+  let saves = 0;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const read = yield* toolkit
+      .handle("t3_environment_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    const { revision } = (read.at(-1)!.result as { preferences: { revision: string } }).preferences;
+    const stale = yield* toolkit
+      .handle("t3_environment_preferences_update", {
+        enableProviderUpdateChecks: false,
+        expectedRevision: "00000000",
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(stale.at(-1)?.result).toMatchObject({
+      code: "revision_conflict",
+      message: expect.stringContaining(`expectedRevision ${revision}`),
+    });
+    expect(saves).toBe(0);
+    const fresh = yield* toolkit
+      .handle("t3_environment_preferences_update", {
+        enableProviderUpdateChecks: false,
+        expectedRevision: revision,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(fresh.at(-1)?.isFailure).toBe(false);
+    expect(saves).toBe(1);
+
+    const staleServer = yield* toolkit
+      .handle("t3_mcp_server_update", { name: "linear", server: null, expectedRevision: "x" })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(staleServer.at(-1)?.result).toMatchObject({ code: "revision_conflict" });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            updateSettings: () =>
+              Effect.sync(() => (saves += 1)).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 it.effect("a config refusal names the tool that shows what exists", () =>
   Effect.gen(function* () {

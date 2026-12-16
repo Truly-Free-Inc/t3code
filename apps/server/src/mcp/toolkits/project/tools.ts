@@ -168,6 +168,11 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
       .annotateKey({ advertiseNull: true }),
     scripts: ScriptsField,
     pinned: Schema.optional(Schema.Boolean.annotate({ description: "Pin it in the sidebar." })),
+    expectedRevision: Schema.optional(
+      Schema.String.annotate({
+        description: "Its `updatedAt` from your read. If it changed since, nothing is saved.",
+      }),
+    ),
   }),
 })
   .annotate(Tool.Title, "Update a project")

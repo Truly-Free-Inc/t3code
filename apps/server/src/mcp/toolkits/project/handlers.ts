@@ -1088,9 +1088,19 @@ export const layer = McpToolAccess.toLayer(
         // registered workspace is still refused.
         { linkedCallers: "allowed" },
       ),
-      t3_project_update: McpToolAccess.writesEnvironment((input) =>
+      t3_project_update: McpToolAccess.writesEnvironment(({ expectedRevision, ...input }) =>
         Effect.gen(function* () {
           const projects = yield* Project.ProjectService;
+          if (expectedRevision !== undefined) {
+            const current = yield* projects
+              .getById(input.projectId)
+              .pipe(Effect.mapError(unavailable));
+            if (Option.isSome(current) && current.value.updatedAt !== expectedRevision)
+              return yield* new OrchestratorMcpFailure({
+                code: "revision_conflict",
+                message: `The project changed since you read it; its updatedAt is now ${current.value.updatedAt}. Read it again, reapply your change, and retry with that as expectedRevision.`,
+              });
+          }
           const updated = yield* projects
             .update({ ...input, commandId: yield* newCommandId() })
             .pipe(Effect.mapError(projectFailure));

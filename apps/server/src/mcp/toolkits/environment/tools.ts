@@ -38,7 +38,13 @@ const PreferenceFields = {
     customInstructions: Schema.String,
     truncated: Schema.Boolean,
   }),
+  revision: Schema.String,
 };
+const ExpectedRevision = Schema.optionalKey(
+  Schema.String.annotate({
+    description: "The `revision` your read returned. If it changed since, nothing is saved.",
+  }),
+);
 const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -119,6 +125,7 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
         followChangeRequestTemplates: Schema.optionalKey(Schema.Boolean),
       }).annotate({ description: "How agents write commit messages and pull requests." }),
     ),
+    expectedRevision: ExpectedRevision,
   }),
   success: Schema.Struct(PreferenceFields),
 })
@@ -177,6 +184,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   }),
   success: Schema.Struct({
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
+    revisions: Schema.Record(McpServerName, Schema.String),
   }),
 })
   .annotate(Tool.Title, "Read MCP servers")
@@ -192,12 +200,19 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(describedField(ProjectId, "Change this project's entry only.")),
     name: describedField(McpServerName, "The server's name, as agents see it."),
+    expectedRevision: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "This server's entry in `revisions` from your read. If it changed since, nothing is saved.",
+      }),
+    ),
     server: Schema.NullOr(mcpServerFields(McpValueWrite)).annotate({
       description: "The entry to save under `name`. null removes it.",
     }),
   }),
   success: Schema.Struct({
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
+    revisions: Schema.Record(McpServerName, Schema.String),
   }),
 })
   .annotate(Tool.Title, "Add, change or remove an MCP server")

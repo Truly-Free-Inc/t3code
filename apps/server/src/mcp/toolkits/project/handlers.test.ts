@@ -1131,6 +1131,40 @@ it.effect("a title-only create retried with the same clientRequestId makes one p
   }),
 );
 
+it.effect("a project update with a stale expectedRevision saves nothing", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const projectId = ProjectId.make("project:notes");
+    const record = { ...deletedProject(projectId), deletedAt: null } as unknown as ProjectRecord;
+    const updates: Array<unknown> = [];
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mock(Project.ProjectService)({
+        getById: () => Effect.succeedSome(record),
+        update: (input) => Effect.sync(() => updates.push(input)).pipe(Effect.as(record)),
+      }),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const update = (expectedRevision: string) =>
+      toolkit
+        .handle("t3_project_update", { projectId, title: "Renamed", expectedRevision })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    const stale = yield* update("2025-12-31T00:00:00.000Z");
+    expect(stale.at(-1)?.result).toMatchObject({
+      code: "revision_conflict",
+      message: expect.stringContaining(record.updatedAt),
+    });
+    expect(updates).toHaveLength(0);
+    yield* update(record.updatedAt);
+    expect(updates).toEqual([expect.not.objectContaining({ expectedRevision: expect.anything() })]);
+  }),
+);
+
 it.effect("a project read reports the automatic pull that Settings applies", () =>
   Effect.gen(function* () {
     const harness = clientLaunchHarness({
