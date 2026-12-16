@@ -446,6 +446,41 @@ it.effect("a stale expectedRevision saves nothing and returns the current revisi
   );
 });
 
+it.effect("an MCP server url must be http(s), with ${VAR} parts left to expand later", () => {
+  const saved: Array<string> = [];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const save = (url: string) =>
+      toolkit
+        .handle("t3_mcp_server_update", { name: "docs", server: { url } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+    for (const url of ["docs.example/mcp", "ftp://docs.example/mcp", "https://exa mple.com"]) {
+      expect((yield* save(url)).at(-1)?.result, url).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("http"),
+      });
+    }
+    for (const url of ["https://${DOCS_HOST}/mcp", "${DOCS_URL}", "http://localhost:3845/mcp"]) {
+      expect((yield* save(url)).at(-1)?.isFailure, url).toBe(false);
+    }
+    expect(saved).toHaveLength(3);
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            updateSettings: (patch) =>
+              Effect.sync(() => saved.push(JSON.stringify(patch))).pipe(
+                Effect.as(DEFAULT_SERVER_SETTINGS),
+              ),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("a config refusal names the tool that shows what exists", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;

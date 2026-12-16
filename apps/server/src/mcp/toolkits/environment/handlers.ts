@@ -18,6 +18,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { REFERENCE } from "../../mcpEnvironmentReferences.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
@@ -149,6 +150,10 @@ interface McpServerInput {
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
+/** `${VAR}` parts expand when an agent starts, so only the literal parts are checked here. */
+const isHttpUrl = (url: string) =>
+  url.startsWith("${") || (/^https?:\/\//i.test(url) && URL.canParse(url.replace(REFERENCE, "x")));
+
 const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
   server: McpServerInput,
   existing: McpServerEntry | undefined,
@@ -165,6 +170,11 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   }
   if (server.command !== undefined && server.oauth !== undefined) {
     return yield* invalid("`oauth` goes with `url`.");
+  }
+  if (server.url !== undefined && !isHttpUrl(server.url)) {
+    return yield* invalid(
+      "`url` must be an http(s) URL, such as https://example.com/mcp. A `${VAR}` may stand for any part.",
+    );
   }
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
