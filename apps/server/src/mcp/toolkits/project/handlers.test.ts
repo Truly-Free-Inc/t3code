@@ -1131,6 +1131,45 @@ it.effect("a title-only create retried with the same clientRequestId makes one p
   }),
 );
 
+it.effect("a create retried after its project was deleted claims no folder and says why", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const claimed: Array<unknown> = [];
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          createNamedProject: (input) =>
+            Effect.sync(() => claimed.push(input)).pipe(Effect.andThen(Effect.die("claimed"))),
+        }),
+        Layer.mock(Project.ProjectService)({
+          getById: (id, options) =>
+            Effect.succeed(
+              options?.includeDeleted === true
+                ? Option.some(deletedProject(id) as unknown as ProjectRecord)
+                : Option.none(),
+            ),
+        }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const retried = yield* toolkit
+      .handle("t3_project_create", { title: "Notes", clientRequestId: "notes-1" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(claimed).toHaveLength(0);
+    expect(retried.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("new clientRequestId"),
+    });
+  }),
+);
+
 it.effect("a project update with a stale expectedRevision saves nothing", () =>
   Effect.gen(function* () {
     const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });

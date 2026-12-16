@@ -1027,6 +1027,16 @@ export const layer = McpToolAccess.toLayer(
                 .pipe(Effect.mapError(unavailable));
               if (Option.isSome(existing))
                 return (yield* withSavedProjectSettingsAfterCreate)(existing.value);
+              // Its id is spent, so a create now would claim a folder and then conflict.
+              const deleted = yield* projects
+                .getById(requestedId, { includeDeleted: true })
+                .pipe(Effect.mapError(unavailable));
+              if (Option.isSome(deleted))
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "The project this clientRequestId made has been deleted. Use a new clientRequestId to make another.",
+                });
             }
             if (workspaceRoot === undefined) {
               // Only updates record model defaults; reject defaults that creation would silently drop.
