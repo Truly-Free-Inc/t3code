@@ -7,8 +7,11 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -58,6 +61,7 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   forwarded?: Forwarded<P, A, E, R>,
+  audited?: boolean,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -79,6 +83,7 @@ type Forwarded<P, A, E, R> = (
 let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
+let auditedOf: <Handler>(declaration: Declaration<Handler>) => boolean;
 
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
@@ -97,28 +102,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #audited: boolean;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    audited: boolean,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#forwarded = forwarded;
+    this.#audited = audited;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, forwarded, audited = false) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        audited,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     forwardedOf = (declaration) => declaration.#forwarded;
+    auditedOf = (declaration) => declaration.#audited;
   }
 }
 
@@ -336,6 +346,8 @@ export const either = <P, A, E, R, A2, E2, R2>(
           message: "This action acts as the calling thread, which is here. Omit environmentId.",
         }),
       ),
+    undefined,
+    auditedOf(first) || auditedOf(second),
   );
 };
 
@@ -351,6 +363,7 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
     checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
     forwarded,
+    auditedOf(declaration),
   );
 
 const fullAccessRequired =
@@ -388,6 +401,8 @@ export const writesEnvironment = <P, A, E, R>(
       orchestratingCaller.pipe(
         Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
       ),
+    undefined,
+    true,
   );
 };
 
@@ -452,6 +467,48 @@ const THREAD_ONLY = new Set<unknown>([
 ]);
 
 /**
+ * One log line per call that changes projects or environment settings, refused calls included.
+ * Arguments stay out: they carry prompts, paths and secrets.
+ */
+const audited =
+  <A, E, R>(tool: string, handle: (params: unknown) => Effect.Effect<A, E, R>) =>
+  (params: unknown) =>
+    Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const environmentId =
+        Predicate.hasProperty(params, "environmentId") && typeof params.environmentId === "string"
+          ? params.environmentId
+          : undefined;
+      return yield* handle(params).pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            const durationMs = (yield* Clock.currentTimeMillis) - startedAt;
+            const failed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause);
+            const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
+            const errorCode = Option.isSome(error)
+              ? ToolFailures.declaredFailureCode(error.value)
+              : undefined;
+            yield* Effect.logInfo("MCP config change").pipe(
+              Effect.annotateLogs({
+                "mcp.tool": tool,
+                "mcp.caller": scope.thread !== undefined ? "thread" : "client",
+                ...(scope.thread === undefined ? {} : { "mcp.threadId": scope.thread.threadId }),
+                ...(scope.client === undefined ? {} : { "mcp.client": scope.client.label }),
+                ...(environmentId === undefined
+                  ? {}
+                  : { "mcp.targetEnvironmentId": environmentId }),
+                "mcp.outcome": Exit.isSuccess(exit) ? "ok" : failed ? "error" : "cancelled",
+                ...(errorCode === undefined ? {} : { "mcp.errorCode": errorCode }),
+                "mcp.durationMs": durationMs,
+              }),
+            );
+          }),
+        ),
+      );
+    });
+
+/**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
  * environment, which checks the rest. The handler here never sees
@@ -502,6 +559,13 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
+  }
+  for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
+    if (!auditedOf(declaration) || handlers[name] === undefined) continue;
+    handlers[name] = audited(
+      name,
+      handlers[name] as (params: unknown) => Effect.Effect<unknown, unknown>,
+    );
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
   for (const [name, handle] of Object.entries(handlers)) {

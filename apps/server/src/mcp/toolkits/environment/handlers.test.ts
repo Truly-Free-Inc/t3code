@@ -12,6 +12,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
@@ -289,4 +291,55 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     customInstructions: "a".repeat(3999),
     truncated: true,
   });
+});
+
+it.effect("a config change leaves one audit log line without its arguments", () => {
+  const lines: Array<{ message: unknown; annotations: Record<string, unknown> }> = [];
+  const logger = Logger.make(({ message, fiber }) => {
+    lines.push({ message, annotations: { ...fiber.getRef(References.CurrentLogAnnotations) } });
+  });
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    yield* toolkit
+      .handle("t3_environment_preferences_update", {
+        sourceControlWritingStyle: {
+          ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+          customInstructions: "private-instructions",
+        },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    yield* toolkit
+      .handle("t3_mcp_server_update", { name: "docs", server: { url: "https://x", command: "y" } })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    yield* toolkit.handle("t3_environment_read", {}).pipe(Stream.unwrap, Stream.runCollect);
+
+    const audits = lines.filter(({ message }) => JSON.stringify(message).includes("config change"));
+    expect(audits.map(({ annotations }) => annotations)).toEqual([
+      expect.objectContaining({
+        "mcp.tool": "t3_environment_preferences_update",
+        "mcp.caller": "thread",
+        "mcp.threadId": threadId,
+        "mcp.outcome": "ok",
+      }),
+      expect.objectContaining({
+        "mcp.tool": "t3_mcp_server_update",
+        "mcp.outcome": "error",
+        "mcp.errorCode": "invalid_request",
+      }),
+    ]);
+    expect(typeof audits[0]?.annotations["mcp.durationMs"]).toBe("number");
+    expect(JSON.stringify(audits)).not.toContain("private-instructions");
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            updateSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+          }),
+        ),
+        Layer.merge(Logger.layer([logger], { mergeWithExisting: false })),
+      ),
+    ),
+  );
 });
