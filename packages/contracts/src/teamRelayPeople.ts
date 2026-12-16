@@ -11,9 +11,10 @@ const OptionalText = (max: number) => Schema.NullOr(Text(max));
 
 /** The most cards one call asks TruSphere for; the server splits longer lists. */
 export const TEAM_RELAY_PEOPLE_CARDS_BATCH = 100;
-export const TEAM_RELAY_PROFILE_LINKS_MAX = 5;
+/** TruSphere's limits (profileValidation.ts LIMITS): a longer value is refused there. */
+const TEAM_RELAY_PROFILE_LINKS_MAX = 5;
 export const TEAM_RELAY_STATUS_TEXT_MAX = 100;
-export const TEAM_RELAY_ABOUT_ME_MAX = 1000;
+const TEAM_RELAY_ABOUT_ME_MAX = 500;
 
 /** A custom status. `expiresAt` is an ISO time; a status past it reads as none. */
 export const TeamRelayPersonStatus = Schema.Struct({
@@ -25,7 +26,7 @@ export const TeamRelayPersonStatus = Schema.Struct({
 export type TeamRelayPersonStatus = typeof TeamRelayPersonStatus.Type;
 
 export const TeamRelayProfileLink = Schema.Struct({
-  label: Text(60),
+  label: Text(40),
   /** https only; TruSphere validates, clients still check before linking. */
   url: Text(500),
 });

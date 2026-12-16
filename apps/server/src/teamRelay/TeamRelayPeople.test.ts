@@ -60,7 +60,8 @@ const myProfile = {
   aboutMe: null,
   links: [],
   timeZone: "America/Detroit",
-  showMobile: false,
+  showMobile: true,
+  mobilePhoneOnFile: true,
   status: null,
 };
 
@@ -210,7 +211,14 @@ it.effect("saves own profile edits and publishes a status change on the relay", 
       if (path === "/api/v1/trucode/people/me/profile" && method === "PATCH")
         stored = { ...stored, ...(body as object) };
       if (path === "/api/v1/trucode/people/me/profile")
-        return Response.json({ success: true, data: { profile: stored } });
+        // As TruSphere answers: the card coworkers see, plus the editable settings.
+        return Response.json({
+          success: true,
+          data: {
+            profile: { pubkey: ADA, name: "Ada", pronouns: stored.pronouns },
+            settings: stored,
+          },
+        });
       return Response.json({ success: false }, { status: 500 });
     });
     const status = {
@@ -233,6 +241,9 @@ it.effect("saves own profile edits and publishes a status change on the relay", 
       }),
     );
     assert.strictEqual(result.before.source, "trusphere");
+    // showMobile lives only in the settings: reading the card would lose it.
+    assert.strictEqual(result.before.profile?.showMobile, true);
+    assert.strictEqual(result.edited.showMobile, true);
     assert.strictEqual(result.edited.aboutMe, "Hello");
     assert.deepStrictEqual(result.withStatus.status, status);
     assert.strictEqual(result.cleared.status, null);

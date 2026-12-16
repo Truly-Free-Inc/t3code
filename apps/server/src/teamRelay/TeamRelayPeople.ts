@@ -110,7 +110,17 @@ const CardsReply = Schema.Struct({
   data: Schema.Struct({ cards: Schema.Array(WireCard) }),
 });
 const ProfileReply = Schema.Struct({ data: Schema.Struct({ profile: WireProfile }) });
-const MyProfileReply = Schema.Struct({ data: Schema.Struct({ profile: WireMyProfile }) });
+/**
+ * `/me/profile` answers `{ profile, settings }`: the card coworkers see, plus the editable
+ * settings. Only `settings` carries `showMobile`, so read it, and the card only as a fallback.
+ */
+const MyProfileReply = Schema.Struct({
+  data: Schema.Struct({
+    profile: Schema.optionalKey(WireMyProfile),
+    settings: Schema.optionalKey(WireMyProfile),
+  }),
+});
+const mySettings = (data: typeof MyProfileReply.Type.data) => data.settings ?? data.profile ?? {};
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const httpsUrl = (url: string) => {
@@ -318,7 +328,7 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     return reply._tag === "Failure"
       ? { source: "relay-only" as const, profile: null }
-      : { source: "trusphere" as const, profile: toMyProfile(reply.success.data.profile, now) };
+      : { source: "trusphere" as const, profile: toMyProfile(mySettings(reply.success.data), now) };
   }).pipe(Effect.withSpan("TeamRelayPeople.myProfile"));
 
   const updateMyProfile: TeamRelayPeople["Service"]["updateMyProfile"] = Effect.fn(
@@ -353,7 +363,7 @@ const make = Effect.gen(function* () {
     // Someone's own card changed; which key is theirs is the relay's to say, so start over.
     cache.clear();
     if ("status" in patch) yield* chat.publishStatus(patch.status ?? null);
-    return toMyProfile(reply.data.profile, now);
+    return toMyProfile(mySettings(reply.data), now);
   });
 
   return TeamRelayPeople.of({ cards, profile, myProfile, updateMyProfile });

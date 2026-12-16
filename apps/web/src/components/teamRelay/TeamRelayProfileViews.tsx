@@ -59,7 +59,7 @@ import { TeamRelayAvatar } from "./TeamRelayAvatar";
  * `TeamRelayProfile.tsx`; these stay pure so tests render them directly.
  */
 
-export function usePresenceLabel() {
+function usePresenceLabel() {
   const gt = useGT();
   return (status: TeamRelayPresenceStatus) =>
     status === "online"
@@ -731,7 +731,7 @@ export function ProfileEditDialog({
                 <Textarea
                   {...control}
                   value={aboutMe}
-                  maxLength={1000}
+                  maxLength={500}
                   onChange={(event) => setAboutMe(event.target.value)}
                 />
               )}
@@ -768,7 +768,7 @@ export function ProfileEditDialog({
                     aria-label={gt`Link label`}
                     className="w-36"
                     value={link.label}
-                    maxLength={60}
+                    maxLength={40}
                     placeholder={gt`Zoom`}
                     onChange={(event) =>
                       setLinks(
@@ -846,7 +846,7 @@ export function ProfileEditDialog({
   );
 }
 
-export const STATUS_PRESETS = [
+const STATUS_PRESETS = [
   { emoji: "🗓️", clear: "1h" },
   { emoji: "🚌", clear: "30m" },
   { emoji: "🤒", clear: "today" },
