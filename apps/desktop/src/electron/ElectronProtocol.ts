@@ -79,6 +79,9 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
     "'self'",
     "'unsafe-inline'",
     "'wasm-unsafe-eval'",
+    // The runtime add-on's web module, fetched from this app's own server after the server
+    // verified its signature (docs/internals/19_runtime-addon.md).
+    "blob:",
     ...(clerkOrigin ? [clerkOrigin] : []),
     "https://challenges.cloudflare.com",
   ];

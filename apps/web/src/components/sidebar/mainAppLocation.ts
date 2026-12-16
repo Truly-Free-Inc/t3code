@@ -1,6 +1,6 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
-import { extensionHomePath, WEB_EXTENSION } from "../../extensions/webExtension";
+import { extensionHomePath, webExtension } from "../../extensions/webExtension";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
@@ -27,16 +27,23 @@ export function appSectionForPath(pathname: string): AppSection {
   return "code";
 }
 
-const SECTION_HOME_HREFS = {
-  code: "/",
-  messaging: "/messaging/chat",
-  bots: "/bots",
-  extension: extensionHomePath(WEB_EXTENSION) ?? "/",
-} as const satisfies Record<AppSection, string>;
+// The extension's home is read when asked: a runtime add-on arrives after startup.
+const sectionHomeHref = (section: AppSection): string => {
+  switch (section) {
+    case "code":
+      return "/";
+    case "messaging":
+      return "/messaging/chat";
+    case "bots":
+      return "/bots";
+    case "extension":
+      return extensionHomePath(webExtension()) ?? "/";
+  }
+};
 
-/** Whether `section` can be shown: the extension's only in a build whose extension has a mode. */
+/** Whether `section` can be shown: the extension's only while an extension with a mode is loaded. */
 export function isAppSectionAvailable(section: AppSection): boolean {
-  return section !== "extension" || extensionHomePath(WEB_EXTENSION) !== null;
+  return section !== "extension" || extensionHomePath(webExtension()) !== null;
 }
 
 const LAST_SECTION_STORAGE_KEY = "trucode:last-app-section:v1";
@@ -162,7 +169,7 @@ export function startMainAppLocationTracking(
   const initialPathname = router.state.location.pathname;
   if (initialPathname === "/" && restored !== "code") {
     options?.onInitialSection?.(restored);
-    void router.navigate({ href: SECTION_HOME_HREFS[restored], replace: true });
+    void router.navigate({ href: sectionHomeHref(restored), replace: true });
   } else {
     record();
     if (
@@ -206,7 +213,7 @@ export function useNavigateToMainApp() {
 
 /** Where a section opens: where it was left this session, else its home. */
 export function appSectionHref(section: AppSection): string {
-  return lastSectionHrefs[section] ?? SECTION_HOME_HREFS[section];
+  return lastSectionHrefs[section] ?? sectionHomeHref(section);
 }
 
 /** Leaves Settings or Usage for the page that opened it. */

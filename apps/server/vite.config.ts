@@ -23,6 +23,16 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
+// The runtime add-on's Ed25519 public key (docs/internals/19_runtime-addon.md): base64 of its 32
+// raw bytes. Unset, the build loads no add-on.
+const addonPublicKey = (
+  process.env.TRUHUB_ADDON_PUBLIC_KEY ??
+  repoEnv.TRUHUB_ADDON_PUBLIC_KEY ??
+  ""
+).trim();
+if (addonPublicKey !== "" && atob(addonPublicKey).length !== 32) {
+  throw new Error("TRUHUB_ADDON_PUBLIC_KEY must be base64 of a 32-byte Ed25519 public key.");
+}
 // The build-time extension, when TRUCODE_EXTENSION_DIR names one; tests resolve it the same way.
 const extensionSlot = extensionSlotPlugin({
   hostImporter: NodePath.join(import.meta.dirname, "src/bin.ts"),
@@ -160,6 +170,7 @@ export default mergeConfig(
       },
       define: {
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
+        __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(addonPublicKey),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         ...teamRelayBuildDefines(repoEnv),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),

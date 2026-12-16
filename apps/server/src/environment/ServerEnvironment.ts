@@ -3,7 +3,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
-  BUILD_EXTENSION,
+  installedExtension,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
@@ -258,7 +258,6 @@ export const make = Effect.gen(function* () {
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
       ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
-      ...(BUILD_EXTENSION === null ? {} : { extensions: [BUILD_EXTENSION.id] }),
       threadAutoSettlementScope: true,
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
@@ -390,6 +389,7 @@ export const make = Effect.gen(function* () {
         yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
           concurrency: "unbounded",
         });
+      const extension = installedExtension();
       return {
         ...baseDescriptor,
         label: name || machineLabel,
@@ -399,7 +399,12 @@ export const make = Effect.gen(function* () {
           ...(machine === null ? {} : { machine }),
         },
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
-        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
+        capabilities: {
+          ...baseDescriptor.capabilities,
+          agentActivityPublishing,
+          // Read per call: a runtime add-on is installed after startup.
+          ...(extension === null ? {} : { extensions: [extension.id] }),
+        },
       };
     }),
   });
