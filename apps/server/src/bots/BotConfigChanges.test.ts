@@ -24,7 +24,6 @@ const harness = () => {
   const layer = BotConfigChanges.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        NodeCrypto.layer,
         ServerSettings.layerTest({ fastWorktreeCheckout: false }),
         IdAllocator.layer,
         // Only the calls a settings change and its notice make; the rest have their own suites.
@@ -52,6 +51,7 @@ const harness = () => {
       ),
     ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(NodeCrypto.layer),
   );
   return { written, layer };
 };

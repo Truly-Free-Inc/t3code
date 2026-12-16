@@ -467,7 +467,7 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
       switch (params.kind) {
         case "mcp": {
           const mcpSignIn = yield* McpSignIn.McpSignIn;
-          const listed = yield* mcpSignIn.gatewayServers.pipe(Effect.mapError(unavailable));
+          const listed = yield* mcpSignIn.gatewayServers({}).pipe(Effect.mapError(unavailable));
           const server = listed.servers.find((entry) => entry.name === params.server);
           if (server === undefined) {
             return yield* invalid(
@@ -622,9 +622,9 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
   t3_connection_status: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       yield* configuringBot();
-      const servers = yield* (yield* McpSignIn.McpSignIn).gatewayServers.pipe(
-        Effect.mapError(unavailable),
-      );
+      const servers = yield* (yield* McpSignIn.McpSignIn)
+        .gatewayServers({})
+        .pipe(Effect.mapError(unavailable));
       const relay = yield* (yield* TeamRelay.TeamRelay).status.pipe(
         Effect.orElseSucceed(() => ({ state: "unreachable" as const, identity: null })),
       );
