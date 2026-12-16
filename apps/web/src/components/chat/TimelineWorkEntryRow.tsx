@@ -8,6 +8,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
+  BotId,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type ThreadId,
@@ -40,6 +41,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
+import { BotConfigUndoAction } from "./BotConfigUndoAction";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
@@ -591,6 +593,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
       />
     ) : null;
+  const botConfigUndo =
+    payload?.type === "system_notice" && payload.botConfigChange !== undefined ? (
+      <BotConfigUndoAction
+        environmentId={ctx.activeThreadEnvironmentId}
+        botId={BotId.make(payload.botConfigChange.botId)}
+        changeId={payload.botConfigChange.changeId}
+      />
+    ) : null;
   const skill =
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
@@ -777,6 +787,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               </span>
             ) : null}
             {mcpSignIn}
+            {botConfigUndo}
           </p>
         </div>
       }

@@ -1,4 +1,5 @@
 import {
+  type MessageId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -62,6 +63,17 @@ export const liveThreadShell = (
 export const liveThreadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
   getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
 });
+
+/** A thread whose running turn answers the given user message, as an owner check reads it. */
+export const ownerTurnThreadsLayer = (userMessageId: MessageId) =>
+  Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+    getThreadRecords: (threadId) =>
+      Effect.succeed({
+        thread: idleThreadProjection(liveThreadShell(threadId)).thread,
+        runs: [{ id: RunId.make("run:mcp-test"), userMessageId }],
+      } as never),
+  });
 
 export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,

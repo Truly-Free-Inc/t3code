@@ -1,6 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as BotRoutines from "../bots/BotRoutines.ts";
+import * as BotConfigChanges from "../bots/BotConfigChanges.ts";
 import * as BotSafety from "../bots/BotSafety.ts";
+import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
+import * as Keybindings from "../keybindings.ts";
+import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as SourceControlSignIn from "../sourceControl/SourceControlSignIn.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as BotSecretRequests from "../bots/BotSecretRequests.ts";
 import * as BotSecretUse from "../bots/BotSecretUse.ts";
 import * as BotBundles from "../bots/BotBundles.ts";
@@ -80,6 +86,12 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
   Layer.mock(BotRoutines.BotRoutines)({ hooks: noRoutineHooks }),
   Layer.mock(BotSafety.BotSafety)({}),
+  Layer.mock(BotConfigChanges.BotConfigChanges)({}),
+  Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
+  Layer.mock(Keybindings.Keybindings)({}),
+  Layer.mock(ProviderAuthService.ProviderAuthService)({}),
+  Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
+  Layer.mock(TeamRelay.TeamRelay)({}),
   Layer.mock(BotSecretRequests.BotSecretRequests)({}),
   Layer.mock(BotSecretUse.BotSecretUse)({}),
   Layer.mock(BotBundles.BotBundles)({}),

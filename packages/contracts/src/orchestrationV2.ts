@@ -1970,6 +1970,12 @@ const OrchestrationV2McpSignIn = Schema.Struct({
   requested: Schema.optionalKey(Schema.Literal(true)),
 });
 
+/** A change a bot made in TruHub for its owner, which the owner can undo from the notice. */
+const OrchestrationV2BotConfigChange = Schema.Struct({
+  botId: Schema.String,
+  changeId: Schema.String,
+});
+
 /** A same-harness model or effort change that took effect with this message. */
 export const OrchestrationV2ModelSwitch = Schema.Struct({
   from: ModelSelection,
@@ -2287,6 +2293,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+    botConfigChange: Schema.optional(OrchestrationV2BotConfigChange),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3343,6 +3350,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+    botConfigChange: Schema.optional(OrchestrationV2BotConfigChange),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
