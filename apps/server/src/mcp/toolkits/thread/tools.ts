@@ -33,7 +33,6 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { describedField } from "../../advertisedJsonSchema.ts";
-import { EnvironmentTargetField } from "../environment/tools.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -179,7 +178,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   description:
     "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
-    environmentId: EnvironmentTargetField,
+    environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(
       describedField(ThreadId, "Thread to read or change. Omit for yours."),
     ),

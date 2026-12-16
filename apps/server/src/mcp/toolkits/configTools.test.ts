@@ -1,5 +1,7 @@
 import { expect, it } from "@effect/vitest";
+import { OrchestratorMcpEnvironmentTarget } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
@@ -193,8 +195,16 @@ it("config tools reject unknown keys and describe every argument the model sees"
       properties?: Record<string, { description?: string }>;
     };
     expect(schema.additionalProperties, name).toBe(false);
+    // Routing knows a linked-environment tool by this exact schema, so it stays the shared one.
+    const parameters: unknown = tool.parametersSchema;
+    if (
+      Predicate.hasProperty(parameters, "fields") &&
+      Predicate.hasProperty(parameters.fields, "environmentId")
+    )
+      expect(parameters.fields.environmentId, name).toBe(OrchestratorMcpEnvironmentTarget);
     for (const [key, property] of Object.entries(schema.properties ?? {})) {
-      if (typeof property.description !== "string") undescribed.push(`${name}.${key}`);
+      if (key !== "environmentId" && typeof property.description !== "string")
+        undescribed.push(`${name}.${key}`);
     }
   }
   expect(undescribed).toEqual([]);
