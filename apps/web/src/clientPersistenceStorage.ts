@@ -1,4 +1,9 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
+import {
+  ClientSettingsSchema,
+  migrateClientSettingsDefaults,
+  type ClientSettings,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
@@ -13,8 +18,13 @@ export function readBrowserClientSettings(): ClientSettings | null {
     return null;
   }
 
-  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+  // Decoded in two steps so settings saved before a defaults change pick up the new defaults.
+  const stored = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettings);
+  return stored === null ? null : decodeClientSettings(migrateClientSettingsDefaults(stored));
 }
+
+const StoredClientSettings = Schema.Record(Schema.String, Schema.Unknown);
+const decodeClientSettings = Schema.decodeSync(ClientSettingsSchema);
 
 export function writeBrowserClientSettings(settings: ClientSettings): void {
   if (!hasWindow()) {
