@@ -49,8 +49,10 @@ const ThemeReadTool = Tool.make("t3_theme_read", {
     guide: Schema.String,
   }),
 })
+  .annotate(Tool.Title, "Read themes")
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
 
 const ThemeSetTool = Tool.make("t3_theme_set", {
   ...shared,
@@ -66,6 +68,10 @@ const ThemeSetTool = Tool.make("t3_theme_set", {
     appearance: Schema.optionalKey(Appearance),
     published: Schema.Boolean,
   }),
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Set the theme")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
 
 export const ThemeToolkit = Toolkit.make(ThemeReadTool, ThemeSetTool);

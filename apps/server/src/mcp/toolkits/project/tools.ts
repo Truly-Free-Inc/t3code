@@ -70,8 +70,10 @@ const ProjectListTool = Tool.make("t3_project_list", {
     nextCursor: Schema.NullOr(NonNegativeInt),
   }),
 })
+  .annotate(Tool.Title, "List projects")
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
   description: "Read one project: workspace and saved scripts.",
@@ -80,8 +82,10 @@ const ProjectReadTool = Tool.make("t3_project_read", {
     projectId: ProjectId,
   }),
 })
+  .annotate(Tool.Title, "Read a project")
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
 const ProjectCreateTool = Tool.make("t3_project_create", {
   ...shared,
   description:
@@ -94,7 +98,10 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
   }),
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
   dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Create a project")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, false);
 const ProjectUpdateTool = Tool.make("t3_project_update", {
   ...shared,
   description: "Update one project's settings. Omitted fields are unchanged.",
@@ -104,7 +111,11 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     ...ProjectUpdatePayload.fields,
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Update a project")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {
   ...shared,
   description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
@@ -118,7 +129,10 @@ const ProjectDeleteTool = Tool.make("t3_project_delete", {
     ProjectCloneTracker.ProjectCloneTracker,
     ManagedProjectFolders.ManagedProjectFolders,
   ],
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Delete a project")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, false);
 const ProjectCloneTool = Tool.make("t3_project_clone", {
   ...shared,
   description:
@@ -133,6 +147,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
     SourceControlRepositoryService.SourceControlRepositoryService,
   ],
 })
+  .annotate(Tool.Title, "Clone a repository")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {

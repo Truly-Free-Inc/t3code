@@ -183,7 +183,10 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Read or change a thread's model")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, false);
 
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,

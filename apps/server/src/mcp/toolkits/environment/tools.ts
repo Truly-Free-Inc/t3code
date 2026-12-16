@@ -80,8 +80,10 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
     machine: Schema.optionalKey(Machine),
   }),
 })
+  .annotate(Tool.Title, "Read this environment")
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
@@ -95,7 +97,11 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
   }),
   success: Schema.Struct(PreferenceFields),
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Update environment preferences")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
 // A secret is never a plain value: settings.json holds plain values as written.
 const McpValueRead = Schema.Union([Schema.String, Schema.Struct({ stored: Schema.Boolean })]);
 const McpValueWrite = Schema.Union([
@@ -134,8 +140,10 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 })
+  .annotate(Tool.Title, "Read MCP servers")
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
@@ -149,7 +157,9 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   success: Schema.Struct({
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Add, change or remove an MCP server")
+  .annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
