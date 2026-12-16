@@ -40,6 +40,9 @@ export const botBrowserAllowed = Effect.fn("BotBrowserAccess.allowed")(function*
     !bot.enabled ||
     bot.kind !== "personal" ||
     thread.lineage.relationshipToParent !== null ||
+    thread.lineage.rootThreadId !== thread.id ||
+    thread.lineage.parentThreadId != null ||
+    thread.forkedFrom != null ||
     thread.delegatedFrom != null ||
     thread.guestShare != null ||
     thread.deletedAt != null ||
@@ -90,6 +93,8 @@ export const botBrowserAllowed = Effect.fn("BotBrowserAccess.allowed")(function*
     SELECT 1 FROM bot_conversation c
     WHERE c.thread_id = ${thread.id} AND c.bot_id = ${bot.botId}
       AND c.channel = ${BOT_T3_CHANNEL} AND c.conversation_key NOT LIKE 'routine:%'
+      AND c.conversation_key != 'behaviour:proactive'
+      AND NOT EXISTS (SELECT 1 FROM team_relay_bot_thread WHERE thread_id = c.thread_id)
       AND NOT EXISTS (SELECT 1 FROM team_relay_bot_share WHERE thread_id = c.thread_id)
       AND (${message.creationSource} != 'server' OR EXISTS (
         SELECT 1 FROM bot_turn WHERE thread_id = c.thread_id AND bot_id = c.bot_id
@@ -100,6 +105,8 @@ export const botBrowserAllowed = Effect.fn("BotBrowserAccess.allowed")(function*
   return (
     asker?.channel === BOT_T3_CHANNEL &&
     asker.id === BotThreads.T3_OWNER_ASKER.id &&
+    asker.guest !== true &&
+    asker.operator !== true &&
     asker.automated !== true
   );
 });

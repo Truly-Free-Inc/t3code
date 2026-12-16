@@ -364,7 +364,10 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
-  readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
+  readonly loadedProviderThreadKeyByThread: ReadonlyMap<
+    ThreadId,
+    { readonly key: string; readonly mcpCredentialId: string | undefined }
+  >;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -2198,18 +2201,21 @@ export const layerWithOptions = (
           return updated;
         });
 
-      const isProviderThreadLoaded = (input: {
+      const providerThreadLoadState = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
+        readonly providerThread: Parameters<typeof providerThreadRuntimeKey>[0];
       }) =>
         Ref.get(sessions).pipe(
-          Effect.map(
-            (current) =>
-              current
-                .get(sessionKey(input.providerSessionId))
-                ?.loadedProviderThreadKeyByThread.get(input.threadId) === input.providerThreadKey,
-          ),
+          Effect.map((current) => {
+            const entry = current.get(sessionKey(input.providerSessionId));
+            const loaded = entry?.loadedProviderThreadKeyByThread.get(input.threadId);
+            if (!loaded) return "resume";
+            if (loaded.mcpCredentialId !== entry?.mcpCredentialIdByThread.get(input.threadId))
+              return isLoadKeyFor(loaded.key, input.providerThread) ? "reload" : "resume";
+            return loaded.key === input.providerThreadKey ? "loaded" : "resume";
+          }),
         );
 
       const forgetProviderThreadLoaded = (input: {
@@ -2243,7 +2249,10 @@ export const layerWithOptions = (
             return current;
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
-          loadedProviderThreadKeyByThread.set(input.threadId, input.providerThreadKey);
+          loadedProviderThreadKeyByThread.set(input.threadId, {
+            key: input.providerThreadKey,
+            mcpCredentialId: entry.mcpCredentialIdByThread.get(input.threadId),
+          });
           const updated = new Map(current);
           updated.set(key, { ...entry, loadedProviderThreadKeyByThread });
           return updated;
@@ -2668,7 +2677,7 @@ export const layerWithOptions = (
                   idleThreadUnloads.delete(input.providerThreadId);
                   // A native thread a fresh session replaced is not what the app thread has loaded.
                   const isCurrent = isLoadKeyFor(
-                    latest.loadedProviderThreadKeyByThread.get(input.threadId),
+                    latest.loadedProviderThreadKeyByThread.get(input.threadId)?.key,
                     pending.providerThread,
                   );
                   const loadedProviderThreadKeyByThread = new Map(
@@ -2991,11 +3000,28 @@ export const layerWithOptions = (
                 }),
               ),
               Effect.andThen(
-                isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
+                providerThreadLoadState({
+                  providerSessionId,
+                  threadId,
+                  providerThreadKey,
+                  providerThread: input.providerThread,
+                }),
               ),
-              Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
-              ),
+              Effect.flatMap((state) => {
+                if (state === "loaded") return Effect.succeed(input.providerThread);
+                // Codex keeps MCP overrides on an in-place resume. Drop just this native
+                // thread before reloading it with the replacement bearer.
+                if (
+                  state === "reload" &&
+                  runtime.unloadThread !== undefined &&
+                  input.providerThread.nativeThreadRef != null
+                ) {
+                  return runtime
+                    .unloadThread({ providerThread: input.providerThread, awaitClosed: true })
+                    .pipe(Effect.andThen(() => runtime.resumeThread(input)));
+                }
+                return runtime.resumeThread(input);
+              }),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -4144,7 +4170,7 @@ export const layerWithOptions = (
             // Only the matching load: a different key belongs to a later load of this thread.
             if (
               entry === undefined ||
-              entry.loadedProviderThreadKeyByThread.get(input.threadId) !==
+              entry.loadedProviderThreadKeyByThread.get(input.threadId)?.key !==
                 providerThreadLoadKey({ ...input, runtime: entry.runtime })
             ) {
               return current;

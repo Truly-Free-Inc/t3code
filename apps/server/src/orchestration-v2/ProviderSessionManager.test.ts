@@ -2289,13 +2289,20 @@ it.effect(
           (message_id,bot_id,thread_id,asker_json,created_at) VALUES (${messageId},${botId},${threadId},${json},CURRENT_TIMESTAMP)`;
         yield* sql`INSERT INTO bot_conversation (bot_id,channel,conversation_key,thread_id,asker_json,created_at)
         VALUES (${botId},'t3','direct',${threadId},'{}','2026-01-01')`;
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
         const open = Effect.gen(function* () {
-          yield* manager.open({
+          const runtime = yield* manager.open({
             threadId,
             providerSessionId,
             modelSelection,
             runtimePolicy: { ...runtimePolicy, bot: { instructions: "", toolPolicy } },
           });
+          yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
           const session = yield* sessions.read(threadId);
           assert.isDefined(session);
           const token = session.authorizationHeader.slice(7);
@@ -2356,6 +2363,9 @@ it.effect(
         const guard = yield* makeBotBrowserGuard();
         const owner = yield* open;
         assert.isTrue(owner.browser);
+        assert.equal((yield* open).token, owner.token);
+        assert.equal((yield* Ref.get(state)).resumeCount, 2);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
         const session = yield* sessions.read(threadId);
         assert.isDefined(session);
         const caller = [session.environmentId, session.providerSessionId, threadId].join("\0");
@@ -2365,6 +2375,7 @@ it.effect(
         assert.isFalse(yield* guard(threadId, caller));
         assert.isFalse((yield* open).browser);
         assert.isUndefined(yield* registry.resolve(owner.token));
+        assert.equal((yield* Ref.get(state)).resumeCount, 3);
         yield* setAsker(JSON.stringify({ ...BotThreads.T3_OWNER_ASKER, id: "guest" }));
         assert.isFalse((yield* open).browser);
         yield* setAsker(JSON.stringify(BotThreads.T3_OWNER_ASKER));
