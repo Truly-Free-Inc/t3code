@@ -148,7 +148,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Update a project",
       },
       "t3_theme_read": {
-        "description": "06d75e70",
+        "description": "fc93a438",
         "destructive": false,
         "idempotent": false,
         "openWorld": false,
@@ -156,7 +156,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Read themes",
       },
       "t3_theme_set": {
-        "description": "78ad9cb6",
+        "description": "7610dca3",
         "destructive": true,
         "idempotent": true,
         "openWorld": false,

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { settingsChange, settingsView } from "../../../bots/BotConfigChanges.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -20,6 +21,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { REFERENCE } from "../../mcpEnvironmentReferences.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
+import { configuringBot, plaintextSecrets, recordForBot } from "../botConfigure/handlers.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -70,7 +72,7 @@ type McpServerEntry = McpServerConfig | McpServerProjectOverride;
  * An opaque revision of what a read showed, for `expectedRevision` (house rule REVIEW-08). It
  * hashes the view, never stored secrets, so a rotated secret leaves it unchanged.
  */
-export const revisionOf = (view: unknown) => {
+const revisionOf = (view: unknown) => {
   let hash = 0x811c9dc5;
   for (const char of JSON.stringify(view) ?? "null") {
     hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
@@ -410,6 +412,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const who = yield* configuringBot();
         const update = Effect.gen(function* () {
           const { caller } = yield* check;
           const { settings } = yield* access;
@@ -437,6 +440,15 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             const saved = yield* settings
               .updateProjectMcpServer(projectId, name, entry)
               .pipe(Effect.mapError(unavailable));
+            const change = settingsChange(current, saved);
+            yield* recordForBot(who, {
+              area: "mcp-server",
+              summary: `MCP server ${name} in project ${projectId}`,
+              before: change.before,
+              after: change.after,
+              undo: change.undo,
+              notRestored: change.notRestored,
+            });
             return serversResult(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
           }
           const config =
@@ -455,6 +467,22 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   : unavailable(),
               ),
             );
+          const was = (settingsView(current)["mcpServers"] ?? {}) as Record<string, unknown>;
+          const now = (settingsView(saved)["mcpServers"] ?? {}) as Record<string, unknown>;
+          const slot = `mcp/${name}/`;
+          const secretsOf = (settings: typeof current) =>
+            [...plaintextSecrets(settings)].filter(([key]) => key.startsWith(slot));
+          const lostSecrets = secretsOf(current).some(
+            ([key, value]) => plaintextSecrets(saved).get(key) !== value,
+          );
+          yield* recordForBot(who, {
+            area: "mcp-server",
+            summary: `MCP server ${name}`,
+            before: was[name] ?? null,
+            after: now[name] ?? null,
+            undo: { kind: "mcp-server", name, config: was[name] ?? null },
+            ...(lostSecrets ? { notRestored: [`mcpServers.${name}: secrets`] } : {}),
+          });
           return serversResult(saved.mcpServers);
         });
         return yield* scope.thread === undefined
