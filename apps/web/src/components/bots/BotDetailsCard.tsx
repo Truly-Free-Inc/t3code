@@ -23,7 +23,6 @@ import {
   ChevronRightIcon,
   Clock3Icon,
   CloudIcon,
-  CpuIcon,
   ExternalLinkIcon,
   FolderIcon,
   GitForkIcon,
@@ -65,6 +64,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { useBotApprovalPolicyCopy } from "./BotCapabilitySummary";
+import { BotDetailsModelPicker } from "./BotDetailsModelPicker";
 import { BotAvatar, type BotDrawerSection, type BotSpriteState } from "./botPresentation";
 
 /**
@@ -271,21 +271,14 @@ export function BotDetailsCard({
                   />
                 </div>
 
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onOpenSection("settings")}
-                >
-                  <CpuIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate font-mono text-xs",
-                      THREAD_DETAILS_PANEL_LABEL_CLASS,
-                    )}
-                  >
-                    {bot.modelSelection.model}
-                  </span>
-                </ThreadDetailsControl>
+                <BotDetailsModelPicker
+                  environmentId={environmentId}
+                  bot={bot}
+                  activeThreadRef={activeThreadRef}
+                  activeThreadModelSelection={activeThreadShell?.modelSelection ?? null}
+                  canOperate={canOperate}
+                  onError={setToggleError}
+                />
 
                 {brainPath !== null ? (
                   <SharedTooltipTrigger
