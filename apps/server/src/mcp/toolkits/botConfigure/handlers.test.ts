@@ -22,6 +22,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { ownerTurnThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import {
   BOT_ACCESS_KEYS_NEED_OWNER_TAP,
+  botUpdateNeedsOwnerTap,
   configuringBot,
   prepareSettingsPatch,
   SECRET_VALUE_REFUSAL,
@@ -246,6 +247,16 @@ describe("what a bot may write", () => {
       if (result._tag === "Failure") assert.strictEqual(result.failure.code, "invalid_request");
     }).pipe(Effect.provide(unusedSecretRequests)),
   );
+
+  it("puts a bot's access and owner-gateway changes behind the same owner tap as the access keys", () => {
+    // Who may talk to a bot, and sharing the owner's gateway, open things to other people too.
+    assert.isTrue(botUpdateNeedsOwnerTap({ access: { mode: "owner" } }));
+    assert.isTrue(
+      botUpdateNeedsOwnerTap({ ownerGateway: { enabled: true, shareWithOthers: true } }),
+    );
+    assert.isFalse(botUpdateNeedsOwnerTap({ name: "Renamed", instructions: "Be brief." }));
+    assert.isFalse(botUpdateNeedsOwnerTap({}));
+  });
 
   it.effect("lets a bot change an access key while the owner tap is off", () =>
     Effect.gen(function* () {

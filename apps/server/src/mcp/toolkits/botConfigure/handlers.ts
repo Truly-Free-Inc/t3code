@@ -110,6 +110,13 @@ export const refuseOwnerTapForBot = (who: ConfiguringBot | undefined) =>
     ? Effect.fail(denied(OWNER_TAP_REFUSAL))
     : Effect.void;
 
+/**
+ * Who may talk to a bot (`access`) and sharing the owner's gateway (`ownerGateway`) open things to
+ * other people, as the access keys do, so a bot's change to them waits for the same owner tap.
+ */
+export const botUpdateNeedsOwnerTap = (params: Readonly<Record<string, unknown>>): boolean =>
+  params["access"] !== undefined || params["ownerGateway"] !== undefined;
+
 const askerRef = (asker: BotAsker) => `${asker.channel}:${asker.id}`;
 
 /** Logs a bot's change and tells its owner; a change by anyone else is theirs already. */
@@ -643,6 +650,7 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
     Effect.gen(function* () {
       yield* check;
       const who = yield* configuringBot();
+      if (botUpdateNeedsOwnerTap(params)) yield* refuseOwnerTapForBot(who);
       if (params.enabled !== undefined) {
         return yield* denied(
           "Only the owner turns a bot on or off, so the kill switch stays theirs.",
