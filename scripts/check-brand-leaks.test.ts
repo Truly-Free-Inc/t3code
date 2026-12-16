@@ -9,6 +9,7 @@ import { FORK_ATTRIBUTION } from "@t3tools/shared/installIdentity";
 import { scanBrandLeaks } from "./check-brand-leaks.ts";
 
 const UPSTREAM = ["T3", "Code"].join(" ");
+const FORMER = ["Tru", "Code"].join("");
 
 function outputDir(files: Record<string, string>) {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "brand-leaks-"));
@@ -23,10 +24,12 @@ describe("scanBrandLeaks", () => {
   it("reports upstream names in shipped code with file and line", () => {
     const dir = outputDir({
       "assets/main.js": `a();\nb("${UPSTREAM} updates.");`,
-      "index.html": "<title>TruCode</title>",
+      "index.html": "<title>TruHub</title>",
+      "settings.json": `{"home":"~/.trucode","scheme":"trucode://","label":"${FORMER} (Beta)"}`,
     });
     expect(scanBrandLeaks([dir])).toEqual([
       { file: NodePath.join(dir, "assets/main.js"), line: 2, match: UPSTREAM },
+      { file: NodePath.join(dir, "settings.json"), line: 1, match: FORMER },
     ]);
   });
 

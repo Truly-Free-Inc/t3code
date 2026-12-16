@@ -6,9 +6,10 @@ import * as NodePath from "node:path";
 import { findUpstreamBrandLeaks } from "@t3tools/shared/installIdentity";
 
 /**
- * Fails when built output still names T3 Code or T3 Connect or links to upstream's site, so a
- * nightly upstream sync cannot bring the branding back unnoticed. The fork's builds rename both
- * through `brandText`; a hit here means a string reached the bundle another way.
+ * Fails when built output still names T3 Code or T3 Connect, links to upstream's site, or shows
+ * this fork's former name, so neither a nightly upstream sync nor old copy brings them back
+ * unnoticed. The fork's builds rename upstream's names through `brandText`; a hit here means a
+ * string reached the bundle another way.
  */
 
 const DEFAULT_OUTPUTS = ["apps/web/dist", "apps/server/dist", "apps/desktop/dist-electron"];
@@ -57,9 +58,9 @@ if (import.meta.main) {
   }
   if (leaks.length > 0) {
     console.error(
-      `\n${leaks.length} upstream brand references reached the build. Route the copy through brandText (packages/shared/src/installIdentity.ts), hide the link, or, for a functional endpoint, allow it there with a reason.`,
+      `\n${leaks.length} upstream or former brand references reached the build. Write TruHub in this fork's copy, route upstream's copy through brandText (packages/shared/src/installIdentity.ts), hide the link, or, for a functional endpoint, allow it there with a reason.`,
     );
     process.exit(1);
   }
-  console.log("No upstream branding in the build output.");
+  console.log("No upstream or former branding in the build output.");
 }

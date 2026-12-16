@@ -18,6 +18,8 @@ export function installIdentityBrandingPlugin(): Plugin {
   return {
     name: "t3code:install-identity-branding",
     enforce: "post",
+    // Tests check upstream's source as written, including the links and names it handles as data.
+    apply: (_config, env) => env.mode !== "test",
     configResolved(config) {
       outDir = NodePath.resolve(config.root, config.build.outDir);
     },
