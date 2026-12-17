@@ -580,3 +580,19 @@ export class TeamRelayError extends Schema.TaggedError<TeamRelayError>()(
     return `Team Relay: ${this.detail}`;
   }
 }
+
+export const PersonalSlackAction = Schema.Struct({
+  action: Schema.Literals(["status", "connect", "disconnect"]),
+});
+export type PersonalSlackAction = typeof PersonalSlackAction.Type;
+
+export const PersonalSlackStatus = Schema.Struct({
+  connected: Schema.Boolean,
+  slackTeamId: Schema.NullOr(Schema.String),
+  slackUserId: Schema.NullOr(Schema.String),
+});
+export const PersonalSlackResult = Schema.Union([
+  PersonalSlackStatus,
+  Schema.Struct({ authorizeUrl: Schema.String }),
+]);
+export type PersonalSlackResult = typeof PersonalSlackResult.Type;
