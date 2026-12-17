@@ -663,9 +663,18 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
       ? Option.none<VerifiedAddon>()
       : yield* fromCache(options.expected, layout);
   if (Option.isNone(cached)) return { _tag: "None" } as const;
-  const refusal = floorRefusal(floor, cached.value);
-  if (refusal !== null) {
-    yield* Effect.logError("the cached add-on was refused", { reason: "replay", detail: refusal });
+  // The cache runs only as exactly the add-on the floor records. A new add-on becomes current
+  // only after its floor is saved, so a cached copy above the floor means the state was rolled
+  // back: running it would leave a floor that lets an older add-on replace it.
+  if (
+    floor === undefined ||
+    floor.addonVersion !== cached.value.manifest.addonVersion ||
+    floor.manifestSha256 !== cached.value.manifestSha256
+  ) {
+    yield* Effect.logError("the cached add-on was refused", {
+      reason: "replay",
+      detail: `cached ${cached.value.manifest.addonVersion}, floor ${floor?.addonVersion ?? "none"}`,
+    });
     return { _tag: "None" } as const;
   }
   return {
@@ -924,6 +933,10 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
   }>({ account: Option.none(), at: 0 });
   // A refusal whose cache cleanup failed: retried at every check until it succeeds.
   const revokePending = yield* Ref.make(false);
+  // TruSphere refused access in this process. Only a fresh grant from TruSphere (an add-on from
+  // the channel) lifts it: an outage falling back to a cache the cleanup could not remove must
+  // never bring back what was refused.
+  const revoked = yield* Ref.make(false);
 
   const setAvailable = Effect.fn("AddonLoader.setAvailable")(function* (available: boolean) {
     const current = yield* Ref.get(running);
@@ -976,6 +989,7 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
         switch (resolution._tag) {
           case "Denied":
             // Off first, in memory, whatever the disk does next.
+            yield* Ref.set(revoked, true);
             yield* setAvailable(false);
             yield* revoke;
             return;
@@ -988,6 +1002,13 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
             break;
         }
         const { addon, source } = resolution;
+        if (source === "cache" && (yield* Ref.get(revoked))) {
+          yield* Effect.logInfo(
+            "access was refused; the cached add-on stays off until TruSphere grants it",
+          );
+          return;
+        }
+        yield* Ref.set(revoked, false);
         const current = yield* Ref.get(running);
         if (Option.isSome(current)) {
           yield* setAvailable(true);

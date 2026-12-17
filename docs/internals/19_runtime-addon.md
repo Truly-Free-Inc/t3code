@@ -134,7 +134,13 @@ Not defended: anyone who can write files in the user's data directory or run cod
 can roll back `state.json` or `localStorage`, plant files and race the `lstat` checks, but they
 already hold the user's privileges, so the add-on keeps no OS-keychain floor. The add-on itself runs
 with the server's and web app's full privileges; its signature is the only gate. Modules cannot be
-unloaded: revoked code stays in memory, inert, until restart.
+unloaded: revoked code stays in memory, inert, until restart. A refusal holds for the life of the
+process: only a fresh add-on from TruSphere lifts it, never a cached copy after an outage. If the disk
+refuses the revocation's own writes (cache removal and the account in `state.json`) and the app then
+restarts offline, the old cache can load again until the next check reaches TruSphere.
+
+The cache runs only as exactly the add-on the replay floor records (same version and manifest
+digest); a cached copy above the floor is treated as a rolled-back state file and not loaded.
 
 ## Building one
 

@@ -309,6 +309,35 @@ describe("resolveAddon", () => {
     }).pipe(Effect.provide(testServices)),
   );
 
+  it.effect("loads no cached add-on above the saved floor, as after a rolled-back state file", () =>
+    Effect.gen(function* () {
+      const first = yield* Effect.promise(() => makeSignedAddon());
+      const root = yield* addonRoot;
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const stateFile = path.join(root, "state.json");
+      yield* resolve(first.expected, root, Effect.succeed(serve(first.channelFiles)));
+      const atFirst = yield* fs.readFileString(stateFile);
+
+      const second = yield* Effect.promise(() =>
+        makeSignedAddon({ addonVersion: "0.4.0+2" }, { keys: first.keys, content: "2" }),
+      );
+      assert.strictEqual(
+        loaded(yield* resolve(second.expected, root, Effect.succeed(serve(second.channelFiles))))
+          .addon.manifest.addonVersion,
+        "0.4.0+2",
+      );
+      // The floor goes back to +1 while +2 stays cached: +2 must not run offline with the floor
+      // left at +1, or +1 could later replace it.
+      yield* fs.writeFileString(stateFile, atFirst);
+      assert.strictEqual((yield* resolve(second.expected, root, offline))._tag, "None");
+      assert.strictEqual(
+        JSON.parse(yield* fs.readFileString(stateFile)).accepted["0.4.0"].addonVersion,
+        "0.4.0+1",
+      );
+    }).pipe(Effect.provide(testServices)),
+  );
+
   it.effect("runs no new download whose replay floor could not be saved", () =>
     Effect.gen(function* () {
       const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
@@ -1105,6 +1134,13 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         answer = refusedWith("disabled", 403);
         yield* fs.chmod(root, 0o500);
         yield* loader.recheck;
+        // A second refusal whose cleanup fails again, then an outage: the cached copy is still on
+        // disk, but an outage never brings back what TruSphere refused.
+        yield* loader.recheck;
+        answer = refusedWith("error", 502);
+        yield* loader.recheck;
+        assert.isFalse(isExtensionAvailable());
+        assert.strictEqual((yield* get("web.js", owner.token)).status, 404);
         yield* fs.chmod(root, 0o700);
         // (A superuser ignores the mode, so the cleanup only fails for anyone else.)
         if (process.getuid?.() !== 0) assert.isTrue(yield* fs.exists(path.join(root, VERSION)));
