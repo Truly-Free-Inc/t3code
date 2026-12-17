@@ -28,6 +28,7 @@ const thread = { threadId: ThreadId.make("thread-a") };
 
 const setup = (options: {
   readonly enabled?: boolean;
+  readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
   /** What the click finder answers, in turn; unset means none is set up. */
@@ -72,6 +73,7 @@ const setup = (options: {
   });
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
+    Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
     Layer.provide(Layer.succeed(ClickFinder.ClickFinder, finder)),
     Layer.provide(
@@ -214,7 +216,7 @@ describe("DesktopControl", () => {
 
   it.effect("refuses while turned off in Settings, or off macOS", () => {
     const off = setup({ enabled: false });
-    const linux = setup({});
+    const linux = setup({ platform: "linux" });
     return Effect.gen(function* () {
       const turnedOff = yield* Effect.flip(
         DesktopControl.DesktopControl.pipe(
@@ -227,7 +229,6 @@ describe("DesktopControl", () => {
         DesktopControl.DesktopControl.pipe(
           Effect.flatMap((desktop) => desktop.act({ commands: "click 1 1" }, thread)),
           Effect.provide(linux.layer),
-          Effect.provideService(HostProcess.Platform, "linux"),
         ),
       );
       expect(notMac.message).toContain("only when the TruHub server runs on macOS");
