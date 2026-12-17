@@ -7,7 +7,7 @@ import {
   installedExtension,
   isExtensionAvailable,
 } from "@t3tools/contracts";
-import { resetInstalledExtensionForTest } from "@t3tools/contracts/testing/extension";
+import { resetInstalledExtensionForTest } from "../../../../packages/contracts/src/testing/extension.ts";
 import { registerServerExtension as noExtension } from "@t3tools/extension/server";
 import type { ExtensionContracts, ExtensionError } from "@t3tools/extension-api";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";

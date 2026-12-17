@@ -3,7 +3,7 @@ import { installedExtension } from "@t3tools/contracts";
 import {
   installExtensionForTest,
   resetInstalledExtensionForTest,
-} from "@t3tools/contracts/testing/extension";
+} from "../../../../packages/contracts/src/testing/extension.ts";
 import { defineExtensionContracts, ExtensionError } from "@t3tools/extension-api";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

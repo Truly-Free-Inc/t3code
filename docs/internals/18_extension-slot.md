@@ -30,7 +30,7 @@ that a public build installs after it starts; see [19_runtime-addon.md](19_runti
 - **The RPC group's static type does not include extension RPCs.** `withExtensionRpcs` merges
   them at runtime only: the built-in group is near TypeScript's instantiation limit, and an
   extension's types are checked in its own build. Anything keyed by static tag (scopes, metric
-  labels, handler groups) must treat `ext.*` as its own case; see `EXTENSION_RPC_SCOPES`,
+  labels, handler groups) must treat `ext.*` as its own case; see `extensionRpcScope`,
   `RpcInstrumentation` and the extension group in `ws.ts`.
 - **The extension's `contracts` module is imported by `@t3tools/contracts`.** It may import
   `effect` and `@t3tools/extension-api` only; importing contracts back is a cycle.

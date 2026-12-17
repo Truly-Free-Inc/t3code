@@ -63,6 +63,14 @@ export type AddonFile = (typeof ADDON_FILES)[number];
 export const ADDON_MANIFEST_FILE = "manifest.json";
 export const ADDON_SIGNATURE_FILE = "manifest.sig";
 
+/** The most bytes an add-on file may have, downloaded or cached, by the server or a client. */
+export const addonFileCap = (file: string): number =>
+  file === ADDON_MANIFEST_FILE
+    ? 64 * 1024
+    : file === ADDON_SIGNATURE_FILE
+      ? 1024
+      : 32 * 1024 * 1024;
+
 /**
  * The files a client fetches to load the add-on's web module: the signed manifest, so it can check
  * the signature itself, and the two web files it lists.

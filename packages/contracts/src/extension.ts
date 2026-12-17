@@ -3,7 +3,7 @@ import { extensionRpcPrefix, type ExtensionContracts } from "@t3tools/extension-
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
-  EXTENSION_RPC_SCOPES,
+  extensionRpcScope,
   installContracts,
   registry,
   type InstalledAddon,
@@ -14,7 +14,7 @@ import {
  * build-time slot or by the add-on host (`@t3tools/contracts/extensionHost`, the only writer).
  * Readers consult it when they run, never a copy taken at import.
  */
-export { EXTENSION_RPC_SCOPES, type InstalledAddon };
+export { extensionRpcScope, type InstalledAddon };
 
 // The build-time slot. Invalid contracts throw here, at import, so a broken extension fails the
 // build's first test rather than a user's session.
@@ -43,7 +43,7 @@ export const isExtensionAvailable = (): boolean =>
 export const isExtensionRpcMethod = (method: string) =>
   registry.installed !== null &&
   method.startsWith(extensionRpcPrefix(registry.installed.id)) &&
-  Object.hasOwn(EXTENSION_RPC_SCOPES, method);
+  extensionRpcScope(method) !== undefined;
 
 /**
  * Adds the installed extension's RPCs to a group without changing its static type: the built-in

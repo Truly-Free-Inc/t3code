@@ -12,7 +12,8 @@ import {
 
 /**
  * The registry's state. Only `extension.ts` (readers), `extensionHost.ts` (the host's install
- * code) and `testing/extension.ts` import this module; the package index never exports it.
+ * code) and `testing/extension.ts` import this module; no package entry exports it, and tests
+ * reach `testing/extension.ts` by path, so no app bundle can.
  */
 
 /** Where a runtime add-on's files came from: its signed manifest's digest and app version. */
@@ -37,7 +38,11 @@ export const registry: RegistryState = {
 };
 
 /** The scope each extension RPC needs, by tag; filled when an extension is installed. */
-export const EXTENSION_RPC_SCOPES: Readonly<Record<string, AuthEnvironmentScope>> = {};
+const rpcScopes = new Map<string, AuthEnvironmentScope>();
+
+/** The scope extension RPC `method` needs, or undefined when it is not one. */
+export const extensionRpcScope = (method: string): AuthEnvironmentScope | undefined =>
+  rpcScopes.get(method);
 
 const scopeFor = (access: ExtensionAccess): AuthEnvironmentScope =>
   access === "write" ? AuthOrchestrationOperateScope : AuthOrchestrationReadScope;
@@ -54,15 +59,9 @@ export const installContracts = (
   if (problems.length > 0) {
     throw new Error(`The extension is invalid: ${problems.join("; ")}.`);
   }
-  Object.assign(
-    EXTENSION_RPC_SCOPES,
-    Object.fromEntries(
-      Object.entries(contracts.access as Record<string, ExtensionAccess>).map(([tag, access]) => [
-        tag,
-        scopeFor(access),
-      ]),
-    ),
-  );
+  for (const [tag, access] of Object.entries(contracts.access as Record<string, ExtensionAccess>)) {
+    rpcScopes.set(tag, scopeFor(access));
+  }
   registry.installed = contracts;
   registry.addon = addon;
   registry.available = true;
@@ -73,7 +72,5 @@ export const resetRegistry = (): void => {
   registry.installed = null;
   registry.addon = null;
   registry.available = true;
-  for (const tag of Object.keys(EXTENSION_RPC_SCOPES)) {
-    delete (EXTENSION_RPC_SCOPES as Record<string, AuthEnvironmentScope>)[tag];
-  }
+  rpcScopes.clear();
 };

@@ -3,7 +3,7 @@ import { installedExtension } from "@t3tools/contracts";
 import {
   installExtensionForTest,
   resetInstalledExtensionForTest,
-} from "@t3tools/contracts/testing/extension";
+} from "../../../contracts/src/testing/extension.ts";
 import * as Effect from "effect/Effect";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 

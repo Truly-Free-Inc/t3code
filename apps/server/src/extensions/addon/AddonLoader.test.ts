@@ -20,7 +20,7 @@ import {
   type AddonExpectation,
   type AddonManifest,
 } from "@t3tools/contracts";
-import { resetInstalledExtensionForTest } from "@t3tools/contracts/testing/extension";
+import { resetInstalledExtensionForTest } from "../../../../../packages/contracts/src/testing/extension.ts";
 import { EXTENSION_API_VERSION } from "@t3tools/extension-api";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
 import { compareAddonVersions } from "@t3tools/shared/semver";

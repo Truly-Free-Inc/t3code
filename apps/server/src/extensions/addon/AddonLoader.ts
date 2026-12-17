@@ -11,6 +11,7 @@ import {
   ADDON_WEB_ROUTE_PREFIX,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
+  addonFileCap,
   addonFileHash,
   addonFileUrl,
   type AddonExpectation,
@@ -66,14 +67,6 @@ const ADDON_ID = "work";
 /** The Ed25519 public key compiled into this build, or "" when the build has none. */
 const BUILD_ADDON_PUBLIC_KEY =
   typeof __TRUHUB_ADDON_PUBLIC_KEY__ === "string" ? __TRUHUB_ADDON_PUBLIC_KEY__.trim() : "";
-
-/** The most bytes each file may have, downloaded or cached. */
-const addonFileCap = (file: string): number =>
-  file === ADDON_MANIFEST_FILE
-    ? 64 * 1024
-    : file === ADDON_SIGNATURE_FILE
-      ? 1024
-      : 32 * 1024 * 1024;
 
 /** One deadline for a whole download: the token, every file's headers and body. */
 const DOWNLOAD_DEADLINE = Duration.minutes(3);

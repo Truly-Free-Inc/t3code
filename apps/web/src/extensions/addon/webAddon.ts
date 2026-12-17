@@ -1,18 +1,20 @@
 /**
- * Loads the runtime add-on's web module (docs/internals/19_runtime-addon.md) once the primary
- * environment's server reports it runs the add-on. The renderer runs nothing it has not checked
- * itself: the signed manifest the server advertised by digest, its signature with the key compiled
- * into this build, and the hashes of `web.js` and `web.css`.
+ * Loads the runtime add-on's web module (docs/internals/19_runtime-addon.md) when the primary
+ * server advertises it. The renderer runs nothing it has not checked itself: the advertised signed
+ * manifest, the pinned id and key, the files' hashes, and its own replay floor.
  */
 import {
+  addonFileCap,
   addonWebRoute,
   installedExtension,
   verifyAddonWebFiles,
+  type AddonManifest,
   type AddonWebFile,
 } from "@t3tools/contracts";
 import { installAddonExtension } from "@t3tools/contracts/extensionHost";
 import { EXTENSION_API_VERSION, type ExtensionContracts } from "@t3tools/extension-api";
 import type { RegisterWebExtension } from "@t3tools/extension-api/web";
+import { compareAddonVersions } from "@t3tools/shared/semver";
 
 import { APP_VERSION } from "../../branding";
 import { readDesktopPrimaryBearerToken } from "../../environments/primary/desktopAuth";
@@ -31,6 +33,12 @@ declare const __TRUHUB_ADDON_PUBLIC_KEY__: string | undefined;
 const ADDON_PUBLIC_KEY =
   typeof __TRUHUB_ADDON_PUBLIC_KEY__ === "string" ? __TRUHUB_ADDON_PUBLIC_KEY__.trim() : "";
 
+/** The one add-on this build loads, pinned here: a server's advertisement cannot name another. */
+const WEB_ADDON_ID = "work";
+
+/** One deadline for fetching a whole generation. */
+const DOWNLOAD_DEADLINE_MS = 3 * 60_000;
+
 /** The add-on a server reports in its capabilities. */
 export interface AdvertisedAddon {
   readonly id: string;
@@ -45,7 +53,7 @@ export interface WebAddonFiles {
   readonly webCss: Uint8Array;
 }
 
-/** The add-on's web module checked against the id the server reports; throws otherwise. */
+/** The add-on's web module checked against the pinned id; throws otherwise. */
 export function webAddonExtension(
   id: string,
   module: Readonly<Record<string, unknown>>,
@@ -70,7 +78,7 @@ export async function verifyWebAddon(
   files: WebAddonFiles,
   publicKey: string = ADDON_PUBLIC_KEY,
   appVersion: string = APP_VERSION,
-): Promise<void> {
+): Promise<AddonManifest> {
   if (publicKey === "") throw new Error("This build has no add-on key.");
   if (advertised.truhubVersion !== appVersion) {
     throw new Error(`The add-on is for TruHub ${advertised.truhubVersion}, not ${appVersion}.`);
@@ -88,11 +96,89 @@ export async function verifyWebAddon(
   if (!checked.ok) {
     throw new Error(`The add-on's web files were refused: ${checked.reason} ${checked.detail}`);
   }
+  return checked.manifest;
+}
+
+// ── Replay floor ────────────────────────────────────────────────────────────────────────────────
+
+/** The highest generation this renderer accepted for one app version, kept across reloads. */
+interface WebAddonFloor {
+  readonly addonVersion: string;
+  readonly manifestSha256: string;
+}
+
+const floorKey = (id: string, appVersion: string) => `truhub.addon.floor.v1.${id}.${appVersion}`;
+
+const readFloor = (storage: Storage, key: string): WebAddonFloor | null => {
+  const raw = storage.getItem(key);
+  if (raw === null) return null;
+  const parsed: unknown = JSON.parse(raw);
+  const floor = parsed as Partial<WebAddonFloor> | null;
+  if (typeof floor?.addonVersion !== "string" || typeof floor.manifestSha256 !== "string") {
+    throw new Error("The add-on's saved floor is damaged.");
+  }
+  return { addonVersion: floor.addonVersion, manifestSha256: floor.manifestSha256 };
+};
+
+/**
+ * Refuses a generation older than the floor, or other bytes at the floor's version, then raises
+ * the floor to it. A floor that cannot be read or saved refuses: the check fails closed.
+ */
+function enforceWebAddonFloor(
+  storage: Storage,
+  appVersion: string,
+  manifest: AddonManifest,
+  manifestSha256: string,
+): void {
+  const key = floorKey(manifest.id, appVersion);
+  const floor = readFloor(storage, key);
+  if (floor !== null) {
+    const order = compareAddonVersions(manifest.addonVersion, floor.addonVersion);
+    if (order < 0) throw new Error(`The add-on is older than ${floor.addonVersion}.`);
+    if (order === 0 && manifestSha256 !== floor.manifestSha256) {
+      throw new Error(`The add-on is another build of ${floor.addonVersion}.`);
+    }
+    if (order === 0) return;
+  }
+  storage.setItem(
+    key,
+    JSON.stringify({ addonVersion: manifest.addonVersion, manifestSha256 } satisfies WebAddonFloor),
+  );
+}
+
+// ── Fetching ────────────────────────────────────────────────────────────────────────────────────
+
+/** Reads at most `cap` bytes of `response`, cancelling the body past that. */
+async function readCapped(response: Response, cap: number, file: string): Promise<Uint8Array> {
+  const tooLarge = () => new Error(`The add-on's ${file} is too large.`);
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > cap) throw tooLarge();
+  if (response.body === null) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > cap) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
 }
 
 /**
  * Fetches one file of the advertised generation from `baseUrl`, the primary backend: never through
- * a redirect, and never from another origin.
+ * a redirect, never from another origin, and never more than the file's cap.
  */
 export async function fetchAddonFile(
   baseUrl: string,
@@ -108,15 +194,19 @@ export async function fetchAddonFile(
   if (response.url !== "" && new URL(response.url).origin !== origin) {
     throw new Error(`The add-on's ${file} came from another origin.`);
   }
-  return new Uint8Array(await response.arrayBuffer());
+  return readCapped(response, addonFileCap(file), file);
 }
 
-async function fetchAddonFiles(manifestSha256: string): Promise<WebAddonFiles> {
+async function fetchPrimaryAddonFiles(
+  manifestSha256: string,
+  signal: AbortSignal,
+): Promise<WebAddonFiles> {
   const baseUrl = resolvePrimaryEnvironmentHttpUrl("/");
   const sameOrigin = isSameOriginBrowserPrimary();
   const bearer = sameOrigin ? null : await readDesktopPrimaryBearerToken();
   const init: RequestInit = {
     credentials: sameOrigin ? "include" : "omit",
+    signal,
     ...(bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {}),
   };
   const get = (file: AddonWebFile) => fetchAddonFile(baseUrl, manifestSha256, file, init);
@@ -148,50 +238,161 @@ function addStyles(id: string, css: Uint8Array) {
   document.head.append(style);
 }
 
-let loaded: string | null = null;
-let loading: { readonly manifestSha256: string; readonly done: Promise<void> } | null = null;
+// ── Loading ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The digest of the add-on generation this renderer runs, or null. */
-export const loadedWebAddonDigest = (): string | null => loaded;
+/** What a loader needs from the app; tests pass their own. */
+export interface WebAddonLoaderOptions {
+  readonly id: string;
+  readonly publicKey: string;
+  readonly appVersion: string;
+  /** Where the replay floor is kept; null refuses every load. */
+  readonly storage: () => Storage | null;
+  readonly fetchFiles: (manifestSha256: string, signal: AbortSignal) => Promise<WebAddonFiles>;
+  readonly importModule: (code: Uint8Array) => Promise<Readonly<Record<string, unknown>>>;
+  /** Installs the checked module; false when another extension is already there. */
+  readonly install: (
+    advertised: AdvertisedAddon,
+    module: Readonly<Record<string, unknown>>,
+  ) => boolean;
+  readonly addStyles: (id: string, css: Uint8Array) => void;
+  readonly hasExtension: () => boolean;
+  readonly reload: () => void;
+  readonly deadlineMs?: number;
+}
 
-/**
- * Loads `advertised` from the primary environment's server, once per generation. Only for a server
- * of this app's exact version. Another generation than the one running needs a fresh renderer:
- * modules cannot be unloaded, so the page reloads.
- */
-export function loadWebAddon(advertised: AdvertisedAddon, serverVersion: string): Promise<void> {
-  if (serverVersion !== APP_VERSION || advertised.truhubVersion !== APP_VERSION) {
-    return Promise.resolve();
-  }
-  if (loaded === advertised.manifestSha256) return Promise.resolve();
-  if (loaded !== null) {
-    window.location.reload();
-    return Promise.resolve();
-  }
-  if (webExtension() !== null) return Promise.resolve();
-  if (loading?.manifestSha256 === advertised.manifestSha256) return loading.done;
-  const done = (async () => {
-    const files = await fetchAddonFiles(advertised.manifestSha256);
-    await verifyWebAddon(advertised, files);
-    publishWebHostModules();
-    const { contracts, extension } = webAddonExtension(
-      advertised.id,
-      await importModuleBytes(files.webJs),
+export interface WebAddonLoader {
+  /** The digest of the add-on generation this renderer runs, or null. */
+  readonly loaded: () => string | null;
+  /**
+   * Loads `advertised`, once per generation, one load at a time. A newer advertisement aborts the
+   * one still downloading. Another generation than the one running needs a fresh renderer: modules
+   * cannot be unloaded, so the page reloads.
+   */
+  readonly load: (advertised: AdvertisedAddon, serverVersion: string) => Promise<void>;
+}
+
+export function makeWebAddonLoader(options: WebAddonLoaderOptions): WebAddonLoader {
+  let loaded: string | null = null;
+  let token = 0;
+  let queue: Promise<void> = Promise.resolve();
+  let pending: {
+    readonly manifestSha256: string;
+    readonly token: number;
+    readonly controller: AbortController;
+    readonly done: Promise<void>;
+  } | null = null;
+
+  const run = async (advertised: AdvertisedAddon, mine: number, controller: AbortController) => {
+    const current = () => {
+      if (mine !== token) controller.abort();
+      controller.signal.throwIfAborted();
+    };
+    current();
+    const deadline = setTimeout(
+      () => controller.abort(),
+      options.deadlineMs ?? DOWNLOAD_DEADLINE_MS,
     );
+    try {
+      const files = await options.fetchFiles(advertised.manifestSha256, controller.signal);
+      current();
+      const manifest = await verifyWebAddon(
+        advertised,
+        files,
+        options.publicKey,
+        options.appVersion,
+      );
+      const storage = options.storage();
+      if (storage === null) throw new Error("There is nowhere to keep the add-on's replay floor.");
+      enforceWebAddonFloor(storage, options.appVersion, manifest, advertised.manifestSha256);
+      current();
+      const module = await options.importModule(files.webJs);
+      current();
+      if (!options.install(advertised, module)) {
+        throw new Error(`Another extension is already installed.`);
+      }
+      // Styles and the loaded digest only once it is installed: a refused install leaves neither.
+      options.addStyles(advertised.id, files.webCss);
+      loaded = advertised.manifestSha256;
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
+
+  const load = (advertised: AdvertisedAddon, serverVersion: string): Promise<void> => {
+    if (serverVersion !== options.appVersion || advertised.truhubVersion !== options.appVersion) {
+      return Promise.resolve();
+    }
+    // Checked before anything is fetched: a build without a key, or another add-on, loads nothing.
+    if (options.publicKey === "" || advertised.id !== options.id) return Promise.resolve();
+    if (loaded === advertised.manifestSha256) return Promise.resolve();
+    if (loaded !== null) {
+      options.reload();
+      return Promise.resolve();
+    }
+    if (options.hasExtension()) return Promise.resolve();
+    if (pending?.manifestSha256 === advertised.manifestSha256) return pending.done;
+    pending?.controller.abort();
+    token += 1;
+    const mine = token;
+    const controller = new AbortController();
+    const done = queue
+      .then(() => run(advertised, mine, controller))
+      .catch((error: unknown) => {
+        // Superseded by a newer advertisement: that load runs next.
+        if (mine !== token) return;
+        console.error(
+          `The ${advertised.id} add-on could not be loaded; continuing without it.`,
+          error,
+        );
+      })
+      .finally(() => {
+        // A failed load is forgotten, so a later advertisement tries again.
+        if (pending?.token === mine) pending = null;
+      });
+    queue = done;
+    pending = { manifestSha256: advertised.manifestSha256, token: mine, controller, done };
+    return done;
+  };
+
+  return { loaded: () => loaded, load };
+}
+
+const localStorageOrNull = (): Storage | null => {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+};
+
+const appLoader = makeWebAddonLoader({
+  id: WEB_ADDON_ID,
+  publicKey: ADDON_PUBLIC_KEY,
+  appVersion: APP_VERSION,
+  storage: localStorageOrNull,
+  fetchFiles: fetchPrimaryAddonFiles,
+  importModule: (code) => {
+    publishWebHostModules();
+    return importModuleBytes(code);
+  },
+  install: (advertised, module) => {
+    const { contracts, extension } = webAddonExtension(advertised.id, module);
     if (installedExtension() === null) {
       installAddonExtension(contracts, {
         manifestSha256: advertised.manifestSha256,
         truhubVersion: advertised.truhubVersion,
       });
     }
-    addStyles(advertised.id, files.webCss);
-    loaded = advertised.manifestSha256;
-    installWebExtension(extension);
-  })().catch((error: unknown) => {
-    console.error(`The ${advertised.id} add-on could not be loaded; continuing without it.`, error);
-    // A later reconnect may try again.
-    loading = null;
-  });
-  loading = { manifestSha256: advertised.manifestSha256, done };
-  return done;
-}
+    return installWebExtension(extension);
+  },
+  addStyles,
+  hasExtension: () => webExtension() !== null,
+  reload: () => window.location.reload(),
+});
+
+/** The digest of the add-on generation this renderer runs, or null. */
+export const loadedWebAddonDigest = (): string | null => appLoader.loaded();
+
+/** Loads the add-on the primary environment's server advertises; see `WebAddonLoader.load`. */
+export const loadWebAddon = (advertised: AdvertisedAddon, serverVersion: string): Promise<void> =>
+  appLoader.load(advertised, serverVersion);

@@ -13,7 +13,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
-import { EXTENSION_RPC_SCOPES, isExtensionRpcMethod } from "./extension.ts";
+import { extensionRpcScope, isExtensionRpcMethod } from "./extension.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -195,7 +195,7 @@ export function clientRpcRequiredScopes(
   // The extension acts as the TruSphere person bound to this server, so only a session that could
   // bind that person itself (settings:write) may use it: never a narrowed or shared client.
   if (isExtensionRpcMethod(method)) {
-    const scope = EXTENSION_RPC_SCOPES[method];
+    const scope = extensionRpcScope(method);
     return scope === undefined ? [AuthSettingsWriteScope] : [scope, AuthSettingsWriteScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
