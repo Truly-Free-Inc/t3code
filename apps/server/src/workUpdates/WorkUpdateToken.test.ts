@@ -1,10 +1,25 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { WorkUpdateFeedProblem } from "@t3tools/contracts";
+import {
+  AuthEnvironmentMaintainScope,
+  AuthSettingsWriteScope,
+  WORK_UPDATE_TOKEN_ROUTE,
+  type WorkUpdateFeedProblem,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter } from "effect/http";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as WorkUpdateToken from "./WorkUpdateToken.ts";
 
@@ -138,4 +153,63 @@ it.effect("refuses a feed URL that isn't an https directory", () =>
       });
     }
   }),
+);
+
+it.effect("gives a token only to an owner session, never one narrowed to maintenance", () =>
+  Effect.gen(function* () {
+    const services = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3code-work-token-test-" });
+    const auth = yield* Layer.build(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(ServerEnvironment.layerIdentity),
+        Layer.provide(config),
+        Layer.provide(services),
+      ),
+    ).pipe(Effect.map((context) => Context.get(context, EnvironmentAuth.EnvironmentAuth)));
+    const asked: Array<unknown> = [];
+    const server = yield* Layer.build(
+      HttpRouter.serve(WorkUpdateToken.routeLayer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
+            Layer.succeed(
+              WorkUpdateToken.WorkUpdateToken,
+              WorkUpdateToken.WorkUpdateToken.of({
+                issue: (request) =>
+                  Effect.sync(() => asked.push(request)).pipe(
+                    Effect.as({ _tag: "Granted", feedUrl: FEED, token: "t", expiresIn: 900 }),
+                  ),
+              }),
+            ),
+          ),
+        ),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const client = Context.get(server, HttpClient.HttpClient);
+    const post = (token: string) =>
+      client
+        .execute(
+          HttpClientRequest.post(WORK_UPDATE_TOKEN_ROUTE).pipe(
+            HttpClientRequest.bearerToken(token),
+            HttpClientRequest.bodyJsonUnsafe(REQUEST),
+          ),
+        )
+        .pipe(Effect.map((response) => response.status));
+
+    const maintainOnly = yield* auth.issueSession({ scopes: [AuthEnvironmentMaintainScope] });
+    assert.strictEqual(yield* post(maintainOnly.token), 403);
+    assert.deepStrictEqual(asked, []);
+    const owner = yield* auth.issueSession({
+      scopes: [AuthEnvironmentMaintainScope, AuthSettingsWriteScope],
+    });
+    assert.strictEqual(yield* post(owner.token), 200);
+    assert.strictEqual(asked.length, 1);
+  }).pipe(Effect.scoped),
 );

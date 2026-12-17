@@ -78,9 +78,10 @@ export class ServerExtensionHost extends Context.Service<
     ) => Effect.Effect<boolean>;
     /**
      * Turns a runtime add-on's entry points off (access lost) or back on (access regained). Off,
-     * its RPCs and tools refuse and clients stop seeing it; the code stays loaded until restart.
+     * its RPCs and tools refuse, clients stop seeing it and what it started is interrupted; the
+     * code stays loaded until restart. On registers it again. Whether it is available after.
      */
-    readonly setAvailable: (available: boolean) => Effect.Effect<void>;
+    readonly setAvailable: (available: boolean) => Effect.Effect<boolean>;
     /** Completes when an extension starts running after startup; never without one. */
     readonly installedLater: Effect.Effect<RunningExtension>;
   }
@@ -128,44 +129,51 @@ const isStreamRpc = (rpc: unknown) =>
   RpcSchema.isStreamSchema((rpc as { readonly successSchema: Schema.Top }).successSchema);
 
 /**
- * `running` with every entry point checking `isAvailable` first: a socket or agent session that
- * started before access was lost refuses from then on, whatever it holds.
+ * `running`'s entry points, each resolving the live registration when called: `live()` gives it
+ * while the add-on is available, else null. A socket or agent session that started before access
+ * was lost refuses from then on, and one that outlived a re-registration reaches the new one.
  */
-const gated = (running: RunningExtension, isAvailable: () => boolean): RunningExtension => {
+const gated = (
+  running: RunningExtension,
+  live: () => RunningExtension | null,
+): RunningExtension => {
   const id = Option.getOrUndefined(running.activeId);
   if (id === undefined || running.contracts === null) return running;
   const message = `The ${id} extension is not available to this server's account.`;
+  const handlerFor = (tag: string) =>
+    live()?.rpcHandlers[tag] as ((payload: unknown, options: unknown) => unknown) | undefined;
   const rpcHandlers: Record<string, RpcHandler> = {};
   for (const [tag, rpc] of running.contracts.rpcs.requests) {
-    const handler = running.rpcHandlers[tag];
-    if (handler === undefined) continue;
-    const call = handler as (payload: unknown, options: unknown) => unknown;
+    if (running.rpcHandlers[tag] === undefined) continue;
     rpcHandlers[tag] = (
       isStreamRpc(rpc)
         ? (payload: unknown, options: unknown) =>
             Stream.unwrap(
-              Effect.sync(() =>
-                isAvailable()
-                  ? (call(payload, options) as Stream.Stream<unknown, unknown>)
-                  : Stream.die(new Error(message)),
-              ),
+              Effect.sync(() => {
+                const call = handlerFor(tag);
+                return call === undefined
+                  ? Stream.die(new Error(message))
+                  : (call(payload, options) as Stream.Stream<unknown, unknown>);
+              }),
             )
         : (payload: unknown, options: unknown) =>
-            Effect.suspend(() =>
-              isAvailable()
-                ? (call(payload, options) as Effect.Effect<unknown, never>)
-                : Effect.die(new Error(message)),
-            )
+            Effect.suspend(() => {
+              const call = handlerFor(tag);
+              return call === undefined
+                ? Effect.die(new Error(message))
+                : (call(payload, options) as Effect.Effect<unknown, never>);
+            })
     ) as RpcHandler;
   }
   const tools = running.tools.map((tool): ExtensionTool => ({
     ...tool,
     handle: (params) =>
-      Effect.suspend(() =>
-        isAvailable()
-          ? tool.handle(params)
-          : Effect.fail({ code: "capability_denied" as const, message }),
-      ),
+      Effect.suspend(() => {
+        const current = live()?.tools.find((candidate) => candidate.name === tool.name);
+        return current === undefined
+          ? Effect.fail({ code: "capability_denied" as const, message })
+          : current.handle(params);
+      }),
   }));
   return { ...running, rpcHandlers, tools };
 };
@@ -329,12 +337,17 @@ export const makeHost = Effect.fnUntraced(function* (
   buildRegister: RegisterServerExtension,
 ) {
   const services = yield* Effect.context<HostServices>();
-  // Registrations may fork fibers; a runtime add-on's live as long as the host does.
   const scope = yield* Effect.scope;
-  let available = true;
-  const isAvailable = () => available;
   const initial = yield* make(buildContracts, buildRegister);
-  // The registered add-on, before availability: restored when access comes back.
+  /** The runtime add-on, once installed: what to register again when access comes back. */
+  let addonSource: {
+    readonly contracts: ExtensionContracts;
+    readonly register: RegisterServerExtension;
+  } | null = null;
+  /** The add-on's registration while it is available, with the scope its fibers run in. */
+  let registration: { readonly running: RunningExtension; readonly scope: Scope.Closeable } | null =
+    null;
+  /** The add-on's entry points as sockets and agent tools hold them; see `gated`. */
   let installedRunning: RunningExtension | null = null;
   const state = yield* Ref.make<HostState>({
     running: initial,
@@ -349,9 +362,33 @@ export const makeHost = Effect.fnUntraced(function* (
     yield* Deferred.succeed(previous.changed, undefined);
   });
 
+  /**
+   * Registers the add-on in a scope of its own: closed if registration fails, and closed when
+   * access is lost, interrupting whatever the add-on started. None when it does not run.
+   */
+  const register = Effect.fnUntraced(function* (
+    contracts: ExtensionContracts,
+    registerAddon: RegisterServerExtension,
+  ) {
+    const own = yield* Scope.fork(scope);
+    // The registration's scope goes innermost: `services` carries the host's own scope.
+    const running = yield* make(contracts, registerAddon).pipe(
+      Scope.provide(own),
+      Effect.provideContext(services),
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && Option.isSome(exit.value.activeId)
+          ? Effect.void
+          : Scope.close(own, Exit.void),
+      ),
+    );
+    return Option.isSome(running.activeId)
+      ? Option.some({ running, scope: own })
+      : Option.none<{ readonly running: RunningExtension; readonly scope: Scope.Closeable }>();
+  });
+
   const install = (
     contracts: ExtensionContracts,
-    register: RegisterServerExtension,
+    registerAddon: RegisterServerExtension,
     addon: InstalledAddon,
   ) =>
     lock.withPermit(
@@ -372,22 +409,12 @@ export const makeHost = Effect.fnUntraced(function* (
           });
           return false;
         }
-        // One scope per attempt: whatever a failed registration started is closed with it.
-        const attempt = yield* Scope.fork(scope);
-        // The attempt's scope goes innermost: `services` carries the host's own scope.
-        const running = yield* make(contracts, register).pipe(
-          Scope.provide(attempt),
-          Effect.provideContext(services),
-          Effect.onExit((exit) =>
-            Exit.isSuccess(exit) && Option.isSome(exit.value.activeId)
-              ? Effect.void
-              : Scope.close(attempt, Exit.void),
-          ),
-        );
-        if (Option.isNone(running.activeId)) return false;
+        const registered = yield* register(contracts, registerAddon);
+        if (Option.isNone(registered)) return false;
         installAddonExtension(contracts, addon);
-        installedRunning = gated(running, isAvailable);
-        available = true;
+        addonSource = { contracts, register: registerAddon };
+        registration = registered.value;
+        installedRunning = gated(registered.value.running, () => registration?.running ?? null);
         setExtensionAvailable(true);
         yield* publish(installedRunning);
         yield* Deferred.succeed(later, installedRunning);
@@ -398,23 +425,34 @@ export const makeHost = Effect.fnUntraced(function* (
   const setAvailable = (next: boolean) =>
     lock.withPermit(
       Effect.gen(function* () {
-        if (installedRunning === null || available === next) return;
-        available = next;
-        setExtensionAvailable(next);
-        yield* publish(
-          next
-            ? installedRunning
-            : {
-                activeId: Option.none(),
-                contracts: installedRunning.contracts,
-                rpcHandlers: installedRunning.rpcHandlers,
-                tools: [],
-              },
-        );
-        yield* Effect.logInfo(
-          next ? "the add-on is available again" : "the add-on is off: access was lost",
-          { extension: installedRunning.contracts?.id },
-        );
+        if (addonSource === null || installedRunning === null) return false;
+        if ((registration !== null) === next) return next;
+        const extension = addonSource.contracts.id;
+        if (!next) {
+          const closing = registration;
+          registration = null;
+          setExtensionAvailable(false);
+          yield* publish({
+            activeId: Option.none(),
+            contracts: installedRunning.contracts,
+            rpcHandlers: installedRunning.rpcHandlers,
+            tools: [],
+          });
+          // Whatever the add-on started stops with its access.
+          if (closing !== null) yield* Scope.close(closing.scope, Exit.void);
+          yield* Effect.logInfo("the add-on is off: access was lost", { extension });
+          return false;
+        }
+        const registered = yield* register(addonSource.contracts, addonSource.register);
+        if (Option.isNone(registered)) {
+          yield* Effect.logError("the add-on did not register again; it stays off", { extension });
+          return false;
+        }
+        registration = registered.value;
+        setExtensionAvailable(true);
+        yield* publish(installedRunning);
+        yield* Effect.logInfo("the add-on is available again", { extension });
+        return true;
       }),
     );
 
@@ -436,7 +474,7 @@ const staticHost = (running: RunningExtension) =>
     current: Effect.succeed(running),
     snapshot: Effect.succeed({ running, changed: Effect.never }),
     install: Effect.fn("ServerExtensionHost.install")(() => Effect.succeed(false)),
-    setAvailable: Effect.fn("ServerExtensionHost.setAvailable")(() => Effect.void),
+    setAvailable: Effect.fn("ServerExtensionHost.setAvailable")(() => Effect.succeed(false)),
     installedLater: Effect.never,
   });
 

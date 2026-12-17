@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 
 import { extensionContracts } from "../../../../packages/extension-api/fixtures/example/contracts.ts";
 import { registerServerExtension } from "../../../../packages/extension-api/fixtures/example/server.ts";
@@ -142,6 +143,46 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
       assert.isNull(installedExtension());
       assert.isTrue(Option.isNone((yield* extensionHost.current).activeId));
     }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.effect(
+    "stops what the add-on started when access is lost, and registers it afresh after",
+    () =>
+      Effect.gen(function* () {
+        const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension);
+        let registrations = 0;
+        const started = yield* Queue.unbounded<number>();
+        const interrupted = yield* Queue.unbounded<number>();
+        const background: RegisterServerExtension = (ctx) => {
+          registrations += 1;
+          const mine = registrations;
+          return Effect.forkScoped(
+            Queue.offer(started, mine).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Queue.offer(interrupted, mine)),
+            ),
+          ).pipe(
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+            Effect.andThen(example(ctx)),
+          );
+        };
+        assert.isTrue(yield* extensionHost.install(contracts, background, ADDON));
+        assert.strictEqual(yield* Queue.take(started), 1);
+
+        assert.isFalse(yield* extensionHost.setAvailable(false));
+        assert.strictEqual(yield* Queue.take(interrupted), 1);
+
+        assert.isTrue(yield* extensionHost.setAvailable(true));
+        assert.strictEqual(registrations, 2);
+        assert.strictEqual(yield* Queue.take(started), 2);
+        // What sockets and agent sessions already hold reaches the new registration.
+        const tool = (yield* extensionHost.current).tools[0]!;
+        assert.deepStrictEqual(yield* tool.handle({ name: "Lin" }), { greeting: "Hello, Lin" });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(services),
+        Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+      ),
   );
 
   it.effect("tells sockets opened before an install or an access change to reconnect", () =>

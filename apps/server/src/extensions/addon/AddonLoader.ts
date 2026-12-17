@@ -23,7 +23,7 @@ import {
 import { EXTENSION_API_VERSION, type ExtensionContracts } from "@t3tools/extension-api";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { compareAddonVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -33,6 +33,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -145,34 +146,6 @@ const verify = Effect.fn("AddonLoader.verify")(function* (
 
 // ── Replay floor ────────────────────────────────────────────────────────────────────────────────
 
-const compareIdentifiers = (left: string, right: string) => {
-  const numeric = /^\d+$/u;
-  if (numeric.test(left) && numeric.test(right)) return Number(left) - Number(right);
-  if (numeric.test(left)) return -1;
-  if (numeric.test(right)) return 1;
-  return left < right ? -1 : left > right ? 1 : 0;
-};
-
-/**
- * Orders add-on versions by semver, then by build metadata (`0.4.0+2` follows `0.4.0+1`), since
- * add-ons for one app version usually differ only there.
- */
-export const compareAddonVersions = (left: string, right: string): number => {
-  const bySemver = compareSemverVersions(left, right);
-  if (bySemver !== 0) return Math.sign(bySemver);
-  const leftBuild = left.split("+")[1]?.split(".") ?? [];
-  const rightBuild = right.split("+")[1]?.split(".") ?? [];
-  for (let index = 0; index < Math.max(leftBuild.length, rightBuild.length); index += 1) {
-    const l = leftBuild[index];
-    const r = rightBuild[index];
-    if (l === undefined) return -1;
-    if (r === undefined) return 1;
-    const order = compareIdentifiers(l, r);
-    if (order !== 0) return Math.sign(order);
-  }
-  return 0;
-};
-
 const AcceptedAddon = Schema.Struct({ addonVersion: Schema.String, manifestSha256: Schema.String });
 type AcceptedAddon = typeof AcceptedAddon.Type;
 
@@ -187,7 +160,16 @@ const AddonState = Schema.Struct({
 type AddonState = typeof AddonState.Type;
 const decodeState = Schema.decodeUnknownOption(Schema.fromJsonString(AddonState));
 const encodeState = Schema.encodeSync(Schema.fromJsonString(AddonState));
-const EMPTY_STATE: AddonState = { accepted: {} };
+
+/**
+ * The state file as found. `Absent` is a first install; `Damaged` (unreadable, a link, too large,
+ * malformed) means the floor is unknown, so nothing loads from the cache until a fresh, verified
+ * download rewrites it.
+ */
+type StateRead =
+  | { readonly _tag: "Absent" }
+  | { readonly _tag: "Present"; readonly state: AddonState }
+  | { readonly _tag: "Damaged"; readonly detail: string };
 
 /** Why `addon` may not replace the floor: an older version, or other bytes at the same version. */
 const floorRefusal = (
@@ -203,15 +185,80 @@ const floorRefusal = (
   return null;
 };
 
-// ── Cache: <root>/<truhubVersion>/<manifestSha256>/ generations, named by <root>/<version>/current ─
+// ── Cache: <root>/<truhubVersion>/<generation>/, named by <root>/<truhubVersion>/current ─────────
+//
+// Every directory from `<state dir>/addons` down is checked with lstat before anything is read,
+// written or removed: a link or a non-directory anywhere on that path turns the cache off. Only
+// names this code creates are ever removed; anything else is left alone.
 
 const CACHE_FILES = new Set<string>([...ADDON_FILES, ADDON_MANIFEST_FILE, ADDON_SIGNATURE_FILE]);
 const POINTER_FILE = "current";
 const STATE_FILE = "state.json";
-const SHA256_HEX = /^[0-9a-f]{64}$/u;
+/** `<manifest sha256>`, or `<manifest sha256>-<random>` when a damaged copy holds the plain name. */
+const GENERATION_NAME = /^([0-9a-f]{64})(?:-[0-9a-f]{16})?$/u;
+/** Staging directories and temporary files, made with exclusive creation. */
+const SCRATCH_NAME = /^\.(?:staging|tmp)-[0-9a-f]{16}$/u;
+const VERSION_NAME = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.+-]{1,64})?$/u;
 
-const cacheFailure = (detail: string, cause?: unknown) =>
-  new AddonFetchFailure({ kind: "not-published", detail: `cache: ${detail}`, cause });
+export class AddonCacheError extends Schema.TaggedError<AddonCacheError>()("AddonCacheError", {
+  detail: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+const cacheError = (detail: string, cause?: unknown) => new AddonCacheError({ detail, cause });
+const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
+const randomName = (prefix: "staging" | "tmp") =>
+  `.${prefix}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("")}`;
+
+/** The cache's directories: `<state dir>/addons`, then `<id>`, then one per app version. */
+interface CacheLayout {
+  readonly addons: string;
+  readonly root: string;
+  readonly version: (truhubVersion: string) => string;
+}
+
+const cacheLayout = (path: Path.Path, root: string): CacheLayout => ({
+  addons: path.dirname(root),
+  root,
+  version: (truhubVersion) => path.join(root, truhubVersion),
+});
+
+/**
+ * lstat each of `dirs`, outermost first: `missing` at the first that does not exist, `unsafe` when
+ * one is a link, not a directory, or cannot be read.
+ */
+const checkDirectories = Effect.fn("AddonLoader.checkDirectories")(function* (
+  dirs: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  for (const dir of dirs) {
+    const info = yield* fs.lstat(dir).pipe(Effect.result);
+    if (info._tag === "Failure") return isNotFound(info.failure) ? "missing" : "unsafe";
+    if (info.success.type !== "Directory") return "unsafe";
+  }
+  return "ok" as const;
+});
+
+/** `checkDirectories`, creating each missing one (never through a link); fails when unsafe. */
+const ensureDirectories = Effect.fn("AddonLoader.ensureDirectories")(function* (
+  dirs: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  for (const dir of dirs) {
+    const info = yield* fs.lstat(dir).pipe(Effect.result);
+    if (info._tag === "Failure") {
+      if (!isNotFound(info.failure))
+        return yield* cacheError(`${dir} cannot be read`, info.failure);
+      yield* fs.makeDirectory(dir).pipe(Effect.ignore);
+    }
+    const after = yield* fs
+      .lstat(dir)
+      .pipe(Effect.mapError((cause) => cacheError(`${dir} cannot be read`, cause)));
+    if (after.type !== "Directory") return yield* cacheError(`${dir} is not a directory`);
+  }
+});
 
 /** Reads a cached file only if it is a regular file (not a link) within its cap. */
 const readRegularFile = Effect.fn("AddonLoader.readRegularFile")(function* (
@@ -219,14 +266,41 @@ const readRegularFile = Effect.fn("AddonLoader.readRegularFile")(function* (
   cap: number,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const info = yield* fs.lstat(file).pipe(Effect.mapError((cause) => cacheFailure(file, cause)));
-  if (info.type !== "File") return yield* cacheFailure(`${file} is not a regular file`);
-  if (Number(info.size) > cap) return yield* cacheFailure(`${file} is too large`);
-  const bytes = yield* fs
-    .readFile(file)
-    .pipe(Effect.mapError((cause) => cacheFailure(file, cause)));
-  if (bytes.byteLength > cap) return yield* cacheFailure(`${file} is too large`);
+  const info = yield* fs.lstat(file).pipe(Effect.mapError((cause) => cacheError(file, cause)));
+  if (info.type !== "File") return yield* cacheError(`${file} is not a regular file`);
+  if (Number(info.size) > cap) return yield* cacheError(`${file} is too large`);
+  const bytes = yield* fs.readFile(file).pipe(Effect.mapError((cause) => cacheError(file, cause)));
+  if (bytes.byteLength > cap) return yield* cacheError(`${file} is too large`);
   return bytes;
+});
+
+/**
+ * Writes `bytes` to `dir/name` durably: a new temporary file, flushed to disk, renamed over the old
+ * one, then the directory flushed. A reader sees the old content or the new, even after a crash.
+ */
+const writeDurably = Effect.fn("AddonLoader.writeDurably")(function* (
+  dir: string,
+  name: string,
+  bytes: Uint8Array,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const temp = path.join(dir, randomName("tmp"));
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const file = yield* fs.open(temp, { flag: "wx" });
+      yield* file.writeAll(bytes);
+      yield* file.sync;
+    }),
+  ).pipe(
+    Effect.andThen(fs.rename(temp, path.join(dir, name))),
+    Effect.tapError(() => fs.remove(temp).pipe(Effect.ignore)),
+    Effect.mapError((cause) => cacheError(`${name} could not be written`, cause)),
+  );
+  // Not every platform can flush a directory; the rename has happened either way.
+  yield* Effect.scoped(
+    fs.open(dir, { flag: "r" }).pipe(Effect.flatMap((handle) => handle.sync)),
+  ).pipe(Effect.ignore);
 });
 
 /** The generation `<version dir>/current` names, if it is a well-formed pointer. */
@@ -236,35 +310,34 @@ const readPointer = Effect.fn("AddonLoader.readPointer")(function* (versionDir: 
     Effect.option,
   );
   if (Option.isNone(bytes)) return Option.none<string>();
-  const digest = new TextDecoder().decode(bytes.value).trim();
-  return SHA256_HEX.test(digest) ? Option.some(digest) : Option.none<string>();
+  const name = new TextDecoder().decode(bytes.value).trim();
+  return GENERATION_NAME.test(name) ? Option.some(name) : Option.none<string>();
 });
 
-/** The cached add-on for this version, verified again; None when absent or refused. */
-const fromCache = Effect.fn("AddonLoader.fromCache")(function* (
+/** The add-on in one generation directory, verified again; why not when it is refused. */
+const readGeneration = Effect.fn("AddonLoader.readGeneration")(function* (
   expected: AddonExpectation,
-  versionDir: string,
+  dir: string,
+  digest: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const refused = (reason: string, detail: string) =>
-    Effect.logError("the cached add-on was refused", { reason, detail }).pipe(
-      Effect.as(Option.none<VerifiedAddon>()),
-    );
-  const digest = yield* readPointer(versionDir);
-  if (Option.isNone(digest)) return Option.none<VerifiedAddon>();
-  const dir = path.join(versionDir, digest.value);
+    Effect.succeed({ ok: false as const, reason, detail });
   const dirInfo = yield* fs.lstat(dir).pipe(Effect.option);
   if (Option.isNone(dirInfo) || dirInfo.value.type !== "Directory") {
-    return yield* refused("not-a-directory", digest.value);
+    return yield* refused("not-a-directory", digest);
   }
   const entries = yield* fs.readDirectory(dir).pipe(Effect.option);
-  if (Option.isNone(entries)) return Option.none<VerifiedAddon>();
+  if (Option.isNone(entries)) return yield* refused("unreadable", digest);
   const unexpected = entries.value.filter((name) => !CACHE_FILES.has(name));
   if (unexpected.length > 0) return yield* refused("extra-file", unexpected.join(", "));
   const read = (name: string) =>
     readRegularFile(path.join(dir, name), addonFileCap(name)).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.mapError(
+        (error) => new AddonFetchFailure({ kind: "not-published", detail: error.detail }),
+      ),
     );
   const result = yield* Effect.gen(function* () {
     return yield* verify(
@@ -276,117 +349,200 @@ const fromCache = Effect.fn("AddonLoader.fromCache")(function* (
   }).pipe(Effect.result);
   if (result._tag === "Failure") return yield* refused("unreadable", result.failure.detail);
   if (!result.success.ok) return yield* refused(result.success.reason, result.success.detail);
-  if (result.success.addon.manifestSha256 !== digest.value) {
-    return yield* refused("wrong-digest", digest.value);
-  }
-  return Option.some(result.success.addon);
+  if (result.success.addon.manifestSha256 !== digest) return yield* refused("wrong-digest", digest);
+  return { ok: true as const, addon: result.success.addon };
 });
 
-/** Writes `bytes` to `file` all at once: a reader sees the old content or the new. */
-const writeAtomically = Effect.fn("AddonLoader.writeAtomically")(function* (
-  file: string,
-  bytes: Uint8Array,
+/** The cached add-on for this version, verified again; None when absent, unsafe or refused. */
+const fromCache = Effect.fn("AddonLoader.fromCache")(function* (
+  expected: AddonExpectation,
+  layout: CacheLayout,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const staging = yield* fs.makeTempDirectory({
-    directory: path.dirname(file),
-    prefix: `.${path.basename(file)}-`,
-  });
-  const temp = path.join(staging, path.basename(file));
-  yield* fs.writeFile(temp, bytes);
-  yield* fs
-    .rename(temp, file)
-    .pipe(Effect.ensuring(fs.remove(staging, { recursive: true }).pipe(Effect.ignore)));
+  const versionDir = layout.version(expected.truhubVersion);
+  const dirs = yield* checkDirectories([layout.addons, layout.root, versionDir]);
+  if (dirs !== "ok") {
+    if (dirs === "unsafe") yield* Effect.logError("the add-on cache is not a plain directory");
+    return Option.none<VerifiedAddon>();
+  }
+  const name = yield* readPointer(versionDir);
+  if (Option.isNone(name)) return Option.none<VerifiedAddon>();
+  const digest = GENERATION_NAME.exec(name.value)?.[1] ?? "";
+  const result = yield* readGeneration(expected, path.join(versionDir, name.value), digest);
+  if (!result.ok) {
+    yield* Effect.logError("the cached add-on was refused", {
+      reason: result.reason,
+      detail: result.detail,
+    });
+    return Option.none<VerifiedAddon>();
+  }
+  return Option.some(result.addon);
 });
 
 /**
- * Adds `addon` as an immutable generation and points the version at it. A crash at any step leaves
- * the previous pointer, and its generation, intact.
+ * Removes `dir/name` when `name` is one this code creates (`allowed`) and it is not a link to
+ * follow: a link is unlinked, a file removed, a directory removed with what it holds.
+ */
+const removeOwnEntry = Effect.fn("AddonLoader.removeOwnEntry")(function* (
+  dir: string,
+  name: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const entry = path.join(dir, name);
+  const info = yield* fs.lstat(entry).pipe(Effect.option);
+  if (Option.isNone(info)) return;
+  yield* fs
+    .remove(entry, { recursive: info.value.type === "Directory" })
+    .pipe(Effect.mapError((cause) => cacheError(`${entry} could not be removed`, cause)));
+});
+
+/** Removes staging, and every generation the pointer does not name, from one version's cache. */
+const pruneVersion = Effect.fn("AddonLoader.pruneVersion")(function* (
+  layout: CacheLayout,
+  truhubVersion: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const versionDir = layout.version(truhubVersion);
+  if ((yield* checkDirectories([layout.addons, layout.root, versionDir])) !== "ok") {
+    return yield* cacheError(`${versionDir} is not a plain directory`);
+  }
+  const current = yield* readPointer(versionDir);
+  const entries = yield* fs
+    .readDirectory(versionDir)
+    .pipe(Effect.mapError((cause) => cacheError(`${versionDir} cannot be listed`, cause)));
+  for (const name of entries) {
+    if (Option.isSome(current) && name === current.value) continue;
+    if (GENERATION_NAME.test(name) || SCRATCH_NAME.test(name)) {
+      yield* removeOwnEntry(versionDir, name);
+    }
+  }
+});
+
+const readState = Effect.fn("AddonLoader.readState")(function* (layout: CacheLayout) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dirs = yield* checkDirectories([layout.addons, layout.root]);
+  if (dirs === "missing") return { _tag: "Absent" } as StateRead;
+  if (dirs === "unsafe") return { _tag: "Damaged", detail: "not a plain directory" } as StateRead;
+  const file = path.join(layout.root, STATE_FILE);
+  const info = yield* fs.lstat(file).pipe(Effect.result);
+  if (info._tag === "Failure") {
+    return (
+      isNotFound(info.failure) ? { _tag: "Absent" } : { _tag: "Damaged", detail: "unreadable" }
+    ) as StateRead;
+  }
+  const bytes = yield* readRegularFile(file, 64 * 1024).pipe(Effect.result);
+  if (bytes._tag === "Failure") {
+    return { _tag: "Damaged", detail: bytes.failure.detail } as StateRead;
+  }
+  return Option.match(decodeState(new TextDecoder().decode(bytes.success)), {
+    onNone: (): StateRead => ({ _tag: "Damaged", detail: "malformed" }),
+    onSome: (state): StateRead => ({ _tag: "Present", state }),
+  });
+});
+
+const writeState = Effect.fn("AddonLoader.writeState")(function* (
+  layout: CacheLayout,
+  state: AddonState,
+) {
+  yield* ensureDirectories([layout.addons, layout.root]);
+  yield* writeDurably(layout.root, STATE_FILE, new TextEncoder().encode(encodeState(state)));
+});
+
+/**
+ * Adds `addon` as an immutable generation and points the version at it. The generation `current`
+ * names is never touched before the new pointer is written: a crash at any step leaves a pointer
+ * and the generation it names intact.
  */
 const writeGeneration = Effect.fn("AddonLoader.writeGeneration")(function* (
-  versionDir: string,
+  expected: AddonExpectation,
+  layout: CacheLayout,
   addon: VerifiedAddon,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  yield* fs.makeDirectory(versionDir, { recursive: true });
-  const generation = path.join(versionDir, addon.manifestSha256);
-  const staging = yield* fs.makeTempDirectory({ directory: versionDir, prefix: ".staging-" });
-  yield* fs.writeFile(path.join(staging, ADDON_MANIFEST_FILE), addon.manifestBytes);
-  yield* fs.writeFile(path.join(staging, ADDON_SIGNATURE_FILE), addon.signature);
-  for (const [name, bytes] of addon.files) yield* fs.writeFile(path.join(staging, name), bytes);
-  // Same digest, same verified bytes: whatever is there was a copy that may have been changed.
-  yield* fs.remove(generation, { recursive: true }).pipe(Effect.ignore);
-  yield* fs.rename(staging, generation);
-  yield* writeAtomically(
-    path.join(versionDir, POINTER_FILE),
-    new TextEncoder().encode(`${addon.manifestSha256}\n`),
-  );
-  yield* pruneVersion(versionDir);
-});
-
-/** Removes staging left by a crash and every generation the pointer does not name. */
-const pruneVersion = Effect.fn("AddonLoader.pruneVersion")(function* (versionDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const current = yield* readPointer(versionDir);
-  const entries = yield* fs
-    .readDirectory(versionDir)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  for (const name of entries) {
-    if (name === POINTER_FILE || (Option.isSome(current) && name === current.value)) continue;
-    yield* fs.remove(path.join(versionDir, name), { recursive: true }).pipe(Effect.ignore);
+  const versionDir = layout.version(expected.truhubVersion);
+  yield* ensureDirectories([layout.addons, layout.root, versionDir]);
+  const write = (to: string, bytes: Uint8Array) =>
+    fs
+      .writeFile(to, bytes, { flag: "wx" })
+      .pipe(Effect.mapError((cause) => cacheError(`${to} could not be written`, cause)));
+  let name = addon.manifestSha256;
+  const existing = yield* fs.lstat(path.join(versionDir, name)).pipe(Effect.option);
+  // The same digest already here and still valid: reuse it rather than replace what may be running.
+  const reusable =
+    Option.isSome(existing) &&
+    (yield* readGeneration(expected, path.join(versionDir, name), addon.manifestSha256)).ok;
+  if (!reusable) {
+    if (Option.isSome(existing)) name = `${addon.manifestSha256}-${randomName("tmp").slice(5)}`;
+    const staging = path.join(versionDir, randomName("staging"));
+    yield* fs
+      .makeDirectory(staging)
+      .pipe(Effect.mapError((cause) => cacheError("staging could not be made", cause)));
+    yield* write(path.join(staging, ADDON_MANIFEST_FILE), addon.manifestBytes);
+    yield* write(path.join(staging, ADDON_SIGNATURE_FILE), addon.signature);
+    for (const [file, bytes] of addon.files) yield* write(path.join(staging, file), bytes);
+    yield* fs
+      .rename(staging, path.join(versionDir, name))
+      .pipe(Effect.mapError((cause) => cacheError("generation could not be placed", cause)));
   }
-});
-
-const readState = Effect.fn("AddonLoader.readState")(function* (root: string) {
-  const path = yield* Path.Path;
-  const bytes = yield* readRegularFile(path.join(root, STATE_FILE), 64 * 1024).pipe(Effect.option);
-  if (Option.isNone(bytes)) return EMPTY_STATE;
-  return Option.getOrElse(decodeState(new TextDecoder().decode(bytes.value)), () => EMPTY_STATE);
-});
-
-const writeState = Effect.fn("AddonLoader.writeState")(function* (root: string, state: AddonState) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  yield* fs.makeDirectory(root, { recursive: true });
-  yield* writeAtomically(path.join(root, STATE_FILE), new TextEncoder().encode(encodeState(state)));
+  yield* writeDurably(versionDir, POINTER_FILE, new TextEncoder().encode(`${name}\n`));
+  yield* pruneVersion(layout, expected.truhubVersion);
 });
 
 /**
- * Access refused: every app version's cached add-on goes, and the cache is no longer authorized for
- * any account. The replay floor stays, so a later grant cannot be served an older add-on.
+ * Access refused: the cache is no longer authorized for any account, and every app version's
+ * cached add-on goes. The replay floor stays, so a later grant cannot be served an older add-on.
+ * Fails when either step fails; the caller keeps the add-on off and tries again later.
  */
-const purgeCache = Effect.fn("AddonLoader.purgeCache")(function* (root: string) {
+export const revokeAddonCache = Effect.fn("AddonLoader.revokeAddonCache")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const state = yield* readState(root);
-  const entries = yield* fs
-    .readDirectory(root)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  for (const name of entries) {
-    if (name === STATE_FILE) continue;
-    yield* fs.remove(path.join(root, name), { recursive: true }).pipe(Effect.ignore);
+  const layout = cacheLayout(path, root);
+  const state = yield* readState(layout);
+  const failures: Array<string> = [];
+  // A damaged state file already authorizes nothing; it is left for the next download to replace.
+  if (state._tag === "Present" && state.state.account !== undefined) {
+    yield* writeState(layout, { accepted: state.state.accepted }).pipe(
+      Effect.catch((error) => Effect.sync(() => failures.push(error.detail))),
+    );
   }
-  if (entries.includes(STATE_FILE)) yield* writeState(root, { accepted: state.accepted });
+  const dirs = yield* checkDirectories([layout.addons, layout.root]);
+  if (dirs === "unsafe") failures.push("the add-on cache is not a plain directory");
+  if (dirs === "ok") {
+    const entries = yield* fs.readDirectory(root).pipe(Effect.result);
+    if (entries._tag === "Failure") failures.push("the add-on cache cannot be listed");
+    for (const name of entries._tag === "Success" ? entries.success : []) {
+      if (!VERSION_NAME.test(name) && !SCRATCH_NAME.test(name)) continue;
+      yield* removeOwnEntry(root, name).pipe(
+        Effect.catch((error) => Effect.sync(() => failures.push(error.detail))),
+      );
+    }
+  }
+  if (failures.length > 0) return yield* cacheError(failures.join("; "));
 });
 
-/** Startup tidying: what a crash or an older layout left beside each version's generation. */
+/** Startup tidying: what a crash left beside each version's generation. */
 const pruneCache = Effect.fn("AddonLoader.pruneCache")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const entries = yield* fs
-    .readDirectory(root)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const layout = cacheLayout(path, root);
+  const dirs = yield* checkDirectories([layout.addons, layout.root]);
+  if (dirs === "unsafe") {
+    return yield* Effect.logError("the add-on cache is not a plain directory; leaving it alone");
+  }
+  if (dirs === "missing") return;
+  const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
   for (const name of entries) {
-    if (name === STATE_FILE) continue;
-    const entry = path.join(root, name);
-    const info = yield* fs.lstat(entry).pipe(Effect.option);
-    if (Option.isSome(info) && info.value.type === "Directory" && !name.startsWith(".")) {
-      yield* pruneVersion(entry);
-    } else {
-      yield* fs.remove(entry, { recursive: true }).pipe(Effect.ignore);
+    if (SCRATCH_NAME.test(name)) {
+      yield* removeOwnEntry(root, name).pipe(Effect.ignore);
+      continue;
+    }
+    if (!VERSION_NAME.test(name)) continue;
+    const info = yield* fs.lstat(path.join(root, name)).pipe(Effect.option);
+    if (Option.isSome(info) && info.value.type === "Directory") {
+      yield* pruneVersion(layout, name).pipe(Effect.ignore);
     }
   }
 });
@@ -397,11 +553,11 @@ export type AddonSource = "channel" | "cache";
 
 export type AddonResolution =
   | { readonly _tag: "Loaded"; readonly addon: VerifiedAddon; readonly source: AddonSource }
-  /** TruSphere refused this person: nothing loads and the cache is gone. */
+  /** TruSphere refused this person: nothing loads; the caller revokes the cache. */
   | { readonly _tag: "Denied" }
   /** No bound account, or not the one the cache was authorized for: nothing loads. */
   | { readonly _tag: "Unbound" }
-  /** No valid copy, from the channel or the cache. */
+  /** No valid copy, from the channel or the cache, or the new floor could not be saved. */
   | { readonly _tag: "None" };
 
 /**
@@ -412,13 +568,13 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
   readonly expected: AddonExpectation;
   /** `<state dir>/addons/<id>`. */
   readonly root: string;
-  /** The bound account's fingerprint now; None without a binding. */
+  /** The bound account's fingerprint now; None without a usable binding. */
   readonly account: Option.Option<string>;
   readonly channel: Effect.Effect<AddonFetch, AddonFetchFailure>;
 }) {
   const path = yield* Path.Path;
   const version = options.expected.truhubVersion;
-  const versionDir = path.join(options.root, version);
+  const layout = cacheLayout(path, options.root);
   if (Option.isNone(options.account)) {
     yield* Effect.logInfo("no add-on: this server is not bound to a TruSphere account");
     return { _tag: "Unbound" } as const;
@@ -442,8 +598,6 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
     const { kind, detail, status, origin } = remote.failure;
     if (kind === "denied") {
       yield* Effect.logInfo("no add-on: this person has no access to it", { detail, status });
-      // Code for a person who has lost access does not stay on their disk.
-      yield* purgeCache(options.root);
       return { _tag: "Denied" } as const;
     }
     if (kind === "unbound") {
@@ -457,8 +611,14 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
       origin,
     });
   }
-  const state = yield* readState(options.root);
-  const floor = state.accepted[version];
+  const stateRead = yield* readState(layout);
+  const state = stateRead._tag === "Present" ? stateRead.state : undefined;
+  if (stateRead._tag === "Damaged") {
+    yield* Effect.logError("the add-on's state is damaged; only a fresh download may load", {
+      detail: stateRead.detail,
+    });
+  }
+  const floor = state?.accepted[version];
   if (remote._tag === "Success") {
     if (!remote.success.ok) {
       yield* Effect.logError("the channel's add-on was refused", {
@@ -474,27 +634,33 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
           detail: refusal,
         });
       } else {
-        yield* writeGeneration(versionDir, addon).pipe(
-          Effect.andThen(
-            writeState(options.root, {
-              account,
-              accepted: {
-                ...state.accepted,
-                [version]: {
-                  addonVersion: addon.manifest.addonVersion,
-                  manifestSha256: addon.manifestSha256,
-                },
-              },
-            }),
-          ),
+        yield* writeGeneration(options.expected, layout, addon).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("the add-on could not be cached; it runs from memory", { cause }),
           ),
         );
+        // The floor is on disk before the new add-on runs, or the new add-on does not run.
+        const saved = yield* writeState(layout, {
+          account,
+          accepted: {
+            ...state?.accepted,
+            [version]: {
+              addonVersion: addon.manifest.addonVersion,
+              manifestSha256: addon.manifestSha256,
+            },
+          },
+        }).pipe(Effect.result);
+        if (saved._tag === "Failure") {
+          yield* Effect.logError("the add-on's replay floor could not be saved; not running it", {
+            detail: saved.failure.detail,
+          });
+          return { _tag: "None" } as const;
+        }
         return { _tag: "Loaded", addon, source: "channel" } as const;
       }
     }
   }
+  if (state === undefined) return { _tag: "None" } as const;
   if (state.account !== undefined && state.account !== account) {
     yield* Effect.logInfo("the cached add-on was authorized for another account; not loading it");
     return { _tag: "Unbound" } as const;
@@ -502,7 +668,7 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
   const cached =
     state.account === undefined
       ? Option.none<VerifiedAddon>()
-      : yield* fromCache(options.expected, versionDir);
+      : yield* fromCache(options.expected, layout);
   if (Option.isNone(cached)) return { _tag: "None" } as const;
   const refusal = floorRefusal(floor, cached.value);
   if (refusal !== null) {
@@ -763,13 +929,29 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
     readonly account: Option.Option<string>;
     readonly at: number;
   }>({ account: Option.none(), at: 0 });
+  // A refusal whose cache cleanup failed: retried at every check until it succeeds.
+  const revokePending = yield* Ref.make(false);
 
   const setAvailable = Effect.fn("AddonLoader.setAvailable")(function* (available: boolean) {
     const current = yield* Ref.get(running);
     if (Option.isNone(current) || current.value.available === available) return;
-    yield* host.setAvailable(available);
-    yield* Ref.set(running, Option.some({ ...current.value, available }));
+    const now = yield* host.setAvailable(available);
+    yield* Ref.set(running, Option.some({ ...current.value, available: now }));
   });
+
+  const revoke = revokeAddonCache(root).pipe(
+    Effect.andThen(Ref.set(revokePending, false)),
+    Effect.catchCause((cause) =>
+      Ref.set(revokePending, true).pipe(
+        Effect.andThen(
+          Effect.logError("the add-on's cache could not be removed; it stays off", { cause }),
+        ),
+      ),
+    ),
+  );
+
+  const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
+    Option.getOrNull(left) === Option.getOrNull(right);
 
   const check = lock
     .withPermit(
@@ -780,21 +962,32 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
           return;
         }
         const account = yield* binding.account;
+        const previous = yield* Ref.get(lastCheck);
         yield* Ref.set(lastCheck, { account, at: yield* Clock.currentTimeMillis });
+        // Another person, or none: off before asking again, so nothing runs for the wrong person.
+        if (!sameAccount(account, previous.account)) yield* setAvailable(false);
+        if (yield* Ref.get(revokePending)) yield* revoke;
         const resolution = yield* resolveAddon({
           expected,
           root,
           account,
           channel: liveChannel(expected.truhubVersion).pipe(Effect.provideContext(services)),
         });
-        const current = yield* Ref.get(running);
+        // An answer is for the binding it was asked with; a change meanwhile voids it.
+        const stillBound = Effect.map(binding.account, (now) => sameAccount(now, account));
+        if (!(yield* stillBound)) {
+          yield* setAvailable(false);
+          yield* Effect.logInfo("the binding changed during the add-on check; it stays off");
+          return;
+        }
         switch (resolution._tag) {
           case "Denied":
+            // Off first, in memory, whatever the disk does next.
+            yield* setAvailable(false);
+            yield* revoke;
+            return;
           case "Unbound":
-            if (Option.isSome(current) && current.value.available) {
-              yield* setAvailable(false);
-              yield* Effect.logInfo("the add-on is off until its access is confirmed again");
-            }
+            yield* setAvailable(false);
             return;
           case "None":
             return;
@@ -802,6 +995,7 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
             break;
         }
         const { addon, source } = resolution;
+        const current = yield* Ref.get(running);
         if (Option.isSome(current)) {
           yield* setAvailable(true);
           if (current.value.manifestSha256 !== addon.manifestSha256) {
@@ -828,6 +1022,11 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
             },
           }),
         );
+        if (!(yield* stillBound)) {
+          yield* setAvailable(false);
+          yield* Effect.logInfo("the binding changed while the add-on installed; it stays off");
+          return;
+        }
         yield* Effect.logInfo("the add-on is running", {
           extension: addon.manifest.id,
           addonVersion: addon.manifest.addonVersion,
@@ -847,12 +1046,12 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
     .pipe(Effect.andThen(check));
   const fiber = yield* Effect.forkScoped(first);
 
-  // Access is checked again every RECHECK_EVERY, and as soon as another account binds.
+  // Access is checked again every RECHECK_EVERY, and as soon as the binding changes or expires.
   const tick = Effect.gen(function* () {
     const previous = yield* Ref.get(lastCheck);
     const account = yield* binding.account;
     const now = yield* Clock.currentTimeMillis;
-    const changed = Option.getOrNull(account) !== Option.getOrNull(previous.account);
+    const changed = !sameAccount(account, previous.account);
     if (changed || now - previous.at >= Duration.toMillis(RECHECK_EVERY)) yield* check;
   });
   yield* Fiber.await(fiber).pipe(

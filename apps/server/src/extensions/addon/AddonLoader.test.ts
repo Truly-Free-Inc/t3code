@@ -23,6 +23,7 @@ import {
 import { resetInstalledExtensionForTest } from "@t3tools/contracts/testing/extension";
 import { EXTENSION_API_VERSION } from "@t3tools/extension-api";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
+import { compareAddonVersions } from "@t3tools/shared/semver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,6 +33,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -67,10 +69,10 @@ import {
   AddonLoader,
   type AddonFetch,
   type AddonResolution,
-  compareAddonVersions,
   liveChannel,
   makeLoader,
   resolveAddon,
+  revokeAddonCache,
   routeLayer,
 } from "./AddonLoader.ts";
 
@@ -242,6 +244,169 @@ describe("resolveAddon", () => {
       }).pipe(Effect.provide(testServices)),
   );
 
+  it.effect("reinstalling the same generation reuses it; a damaged one is replaced beside it", () =>
+    Effect.gen(function* () {
+      const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
+      const root = yield* addonRoot;
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const versionDir = path.join(root, "0.4.0");
+      const first = loaded(yield* resolve(expected, root, Effect.succeed(serve(channelFiles))));
+      const digest = first.addon.manifestSha256;
+      const generation = path.join(versionDir, digest);
+      const inode = (yield* fs.stat(generation)).ino;
+
+      // The same bytes again: the generation the pointer names is left exactly as it is.
+      loaded(yield* resolve(expected, root, Effect.succeed(serve(channelFiles))));
+      assert.deepStrictEqual((yield* fs.stat(generation)).ino, inode);
+
+      // Damaged on disk: a new generation is written under a fresh name and the pointer moves to
+      // it; the damaged one goes only once the pointer no longer names it.
+      yield* fs.writeFileString(path.join(generation, "web.js"), "// changed\n");
+      loaded(yield* resolve(expected, root, Effect.succeed(serve(channelFiles))));
+      const pointer = (yield* fs.readFileString(path.join(versionDir, "current"))).trim();
+      assert.match(pointer, new RegExp(`^${digest}-[0-9a-f]{16}$`, "u"));
+      assert.deepStrictEqual((yield* fs.readDirectory(versionDir)).toSorted(), [
+        pointer,
+        "current",
+      ]);
+      const cached = loaded(yield* resolve(expected, root, offline));
+      assert.strictEqual(cached.source, "cache");
+      assert.strictEqual(cached.addon.manifestSha256, digest);
+    }).pipe(Effect.provide(testServices)),
+  );
+
+  it.effect("a damaged state file loads nothing from the cache; a fresh download replaces it", () =>
+    Effect.gen(function* () {
+      const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
+      const root = yield* addonRoot;
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const stateFile = path.join(root, "state.json");
+      yield* resolve(expected, root, Effect.succeed(serve(channelFiles)));
+      const good = yield* fs.readFileString(stateFile);
+      assert.strictEqual(loaded(yield* resolve(expected, root, offline)).source, "cache");
+
+      const outside = path.join(root, "..", "outside-state.json");
+      yield* fs.writeFileString(outside, good);
+      for (const damage of [
+        fs.writeFileString(stateFile, "{not json"),
+        fs.writeFileString(stateFile, `${good}${" ".repeat(64 * 1024)}`),
+        fs.remove(stateFile).pipe(Effect.andThen(fs.symlink(outside, stateFile))),
+      ]) {
+        yield* damage;
+        assert.strictEqual((yield* resolve(expected, root, offline))._tag, "None");
+        yield* fs.remove(stateFile);
+        yield* fs.writeFileString(stateFile, good);
+      }
+
+      yield* fs.writeFileString(stateFile, "{not json");
+      assert.strictEqual(
+        loaded(yield* resolve(expected, root, Effect.succeed(serve(channelFiles)))).source,
+        "channel",
+      );
+      assert.strictEqual(loaded(yield* resolve(expected, root, offline)).source, "cache");
+    }).pipe(Effect.provide(testServices)),
+  );
+
+  it.effect("runs no new download whose replay floor could not be saved", () =>
+    Effect.gen(function* () {
+      const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
+      const root = yield* addonRoot;
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      // A directory where the state file goes: it cannot be read, nor replaced.
+      yield* fs.makeDirectory(path.join(root, "state.json"), { recursive: true });
+      assert.strictEqual(
+        (yield* resolve(expected, root, Effect.succeed(serve(channelFiles))))._tag,
+        "None",
+      );
+    }).pipe(Effect.provide(testServices)),
+  );
+
+  it.effect(
+    "never reads, writes or removes through a linked cache directory or a linked ancestor",
+    () =>
+      Effect.gen(function* () {
+        const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* addonRoot;
+        const addons = path.dirname(root);
+        // A real cache, then moved aside and linked back, with an unrelated file beside it.
+        yield* resolve(expected, root, Effect.succeed(serve(channelFiles)));
+        const elsewhere = path.join(config.stateDir, "elsewhere");
+        yield* fs.makeDirectory(elsewhere);
+        const snapshot = Effect.gen(function* () {
+          const listing: Array<string> = [];
+          const walk = (
+            dir: string,
+            prefix: string,
+          ): Effect.Effect<void, PlatformError.PlatformError> =>
+            Effect.gen(function* () {
+              for (const name of (yield* fs.readDirectory(dir)).toSorted()) {
+                listing.push(`${prefix}${name}`);
+                const info = yield* fs.lstat(path.join(dir, name));
+                if (info.type === "Directory") {
+                  yield* walk(path.join(dir, name), `${prefix}${name}/`);
+                }
+              }
+            });
+          yield* walk(elsewhere, "");
+          return listing;
+        });
+
+        for (const linked of ["root", "ancestor"] as const) {
+          const target = path.join(elsewhere, linked);
+          if (linked === "root") {
+            yield* fs.rename(root, target);
+            yield* fs.symlink(target, root);
+          } else {
+            yield* fs.rename(addons, target);
+            yield* fs.symlink(target, addons);
+          }
+          const strayDir = linked === "root" ? target : path.join(target, "work");
+          yield* fs.writeFileString(path.join(strayDir, "unrelated.txt"), "keep me");
+          const staging =
+            linked === "root" ? ".staging-0123456789abcdef" : ".staging-fedcba9876543210";
+          yield* fs.makeDirectory(path.join(strayDir, "0.4.0", staging));
+          const before = yield* snapshot;
+
+          assert.strictEqual((yield* resolve(expected, root, offline))._tag, "None");
+          const loader = yield* makeLoader({ ...expected, publicKey: "" }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.succeed(
+                  ServerExtensionHost.ServerExtensionHost,
+                  ServerExtensionHost.noExtensionHost,
+                ),
+                tokens([refusedWith("error")], ""),
+                binding(yield* Ref.make(Option.none<string>())),
+                FetchHttpClient.layer,
+              ),
+            ),
+          );
+          yield* loader.settled;
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(revokeAddonCache(root))));
+          assert.strictEqual(
+            (yield* resolve(expected, root, Effect.succeed(serve(channelFiles))))._tag,
+            "None",
+          );
+          assert.deepStrictEqual(yield* snapshot, before);
+
+          // Put the real cache back for the next case.
+          if (linked === "root") {
+            yield* fs.remove(root);
+            yield* fs.rename(target, root);
+          } else {
+            yield* fs.remove(addons);
+            yield* fs.rename(target, addons);
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(testServices)),
+  );
+
   it.effect("loads nothing for another app version, even from its own cache", () =>
     Effect.gen(function* () {
       const { channelFiles, expected } = yield* Effect.promise(() =>
@@ -268,6 +433,7 @@ describe("resolveAddon", () => {
         Effect.fail(new AddonFetchFailure({ kind: "denied", detail: "HTTP 403", status: 403 })),
       );
       assert.strictEqual(result._tag, "Denied");
+      yield* revokeAddonCache(root);
       assert.deepStrictEqual(yield* fs.readDirectory(root), ["state.json"]);
       const state = JSON.parse(yield* fs.readFileString(path.join(root, "state.json")));
       assert.strictEqual(state.accepted["0.4.0"].addonVersion, "0.4.0+1");
@@ -491,6 +657,8 @@ const tokens = (
   answers: ReadonlyArray<(feedUrl: string) => TokenAnswer>,
   feedUrl: string,
   asked?: Ref.Ref<number>,
+  /** Runs as TruSphere is asked, before it answers. */
+  meanwhile: () => Effect.Effect<void> = () => Effect.void,
 ) => {
   let index = 0;
   return Layer.succeed(
@@ -501,6 +669,7 @@ const tokens = (
           const answer = answers[Math.min(index, answers.length - 1)]!;
           index += 1;
           return (asked === undefined ? Effect.void : Ref.update(asked, (n) => n + 1)).pipe(
+            Effect.andThen(meanwhile()),
             Effect.as(answer(feedUrl)),
           );
         }),
@@ -747,10 +916,14 @@ describe("the loader", () => {
       const current = "b".repeat(64);
       yield* fs.makeDirectory(path.join(versionDir, current), { recursive: true });
       yield* fs.makeDirectory(path.join(versionDir, "a".repeat(64)), { recursive: true });
-      yield* fs.makeDirectory(path.join(versionDir, ".staging-abc"), { recursive: true });
-      yield* fs.writeFileString(path.join(versionDir, ".current-x.tmp"), current);
+      yield* fs.makeDirectory(path.join(versionDir, `${"c".repeat(64)}-0123456789abcdef`));
+      yield* fs.makeDirectory(path.join(versionDir, ".staging-0123456789abcdef"));
+      yield* fs.writeFileString(path.join(versionDir, ".tmp-0123456789abcdef"), current);
       yield* fs.writeFileString(path.join(versionDir, "current"), `${current}\n`);
-      yield* fs.writeFileString(path.join(root, ".state.json-x.tmp"), "{}");
+      yield* fs.writeFileString(path.join(root, ".tmp-fedcba9876543210"), "{}");
+      // Names this code never makes are not its to remove.
+      yield* fs.writeFileString(path.join(versionDir, "notes.txt"), "mine");
+      yield* fs.makeDirectory(path.join(root, "backup"));
 
       const loader = yield* makeLoader({
         id: "work",
@@ -774,8 +947,9 @@ describe("the loader", () => {
       assert.deepStrictEqual((yield* fs.readDirectory(versionDir)).toSorted(), [
         current,
         "current",
+        "notes.txt",
       ]);
-      assert.deepStrictEqual(yield* fs.readDirectory(root), ["0.4.0"]);
+      assert.deepStrictEqual((yield* fs.readDirectory(root)).toSorted(), ["0.4.0", "backup"]);
     }).pipe(Effect.scoped, Effect.provide(testServices)),
   );
 });
@@ -832,12 +1006,13 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
 
         // With access: the add-on comes from the channel and runs. Access is then refused.
         let answer: (feedUrl: string) => TokenAnswer = granted;
+        let meanwhile: Effect.Effect<void> = Effect.void;
         const host = yield* ServerExtensionHost.makeHost(null, noop);
         const loader = yield* makeLoader(expected).pipe(
           Effect.provide(
             Layer.mergeAll(
               Layer.succeed(ServerExtensionHost.ServerExtensionHost, host),
-              tokens([(url) => answer(url)], feedUrl),
+              tokens([(url) => answer(url)], feedUrl, undefined, () => meanwhile),
               binding(account),
               FetchHttpClient.layer,
             ),
@@ -922,17 +1097,28 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         assert.strictEqual((yield* get("web.js", narrowed.token)).status, 403);
         assert.strictEqual((yield* get("web.js", owner.token, "0".repeat(64))).status, 404);
 
-        // Access refused on a recheck: entry points refuse, clients hide it, the cache is gone.
+        // Access refused on a recheck while the disk refuses every change: entry points refuse
+        // and clients hide it all the same, before and whatever the cleanup does.
         const config = yield* ServerConfig.ServerConfig;
         const root = path.join(config.stateDir, "addons", "example");
         assert.isTrue(yield* fs.exists(path.join(root, VERSION)));
         answer = refusedWith("disabled", 403);
+        yield* fs.chmod(root, 0o500);
         yield* loader.recheck;
+        yield* fs.chmod(root, 0o700);
+        // (A superuser ignores the mode, so the cleanup only fails for anyone else.)
+        if (process.getuid?.() !== 0) assert.isTrue(yield* fs.exists(path.join(root, VERSION)));
         assert.isFalse(isExtensionAvailable());
         assert.isFalse(Option.getOrThrow(yield* loader.running).available);
         assert.isTrue(Option.isNone((yield* host.current).activeId));
-        assert.isFalse(yield* fs.exists(path.join(root, VERSION)));
         assert.strictEqual((yield* get("web.js", owner.token)).status, 404);
+        // The cleanup that failed is tried again at the next check, and the cache is gone.
+        yield* loader.recheck;
+        assert.isFalse(yield* fs.exists(path.join(root, VERSION)));
+        assert.isUndefined(
+          JSON.parse(yield* fs.readFileString(path.join(root, "state.json"))).account,
+        );
+        assert.isFalse(isExtensionAvailable());
 
         // A new grant brings it back without a restart.
         answer = granted;
@@ -943,6 +1129,26 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           greeting: "Hello, Ada",
           environmentId: "environment-addon",
         });
+
+        // Another person binds while TruSphere is answering: that answer was for the first one,
+        // so the add-on goes off and stays off until the new person's own check.
+        meanwhile = Ref.set(account, Option.some("account-b"));
+        yield* loader.recheck;
+        meanwhile = Effect.void;
+        assert.isFalse(isExtensionAvailable());
+        assert.strictEqual((yield* get("web.js", owner.token)).status, 404);
+        // Their check, with TruSphere unreachable, cannot use a cache granted to someone else.
+        answer = refusedWith("error", 502);
+        yield* loader.recheck;
+        assert.isFalse(isExtensionAvailable());
+        answer = granted;
+        yield* loader.recheck;
+        assert.isTrue(isExtensionAvailable());
+        // An expired or dropped binding names no one: off at once, even with TruSphere offline.
+        answer = refusedWith("error", 502);
+        yield* Ref.set(account, Option.none());
+        yield* loader.recheck;
+        assert.isFalse(isExtensionAvailable());
       }).pipe(Effect.scoped, Effect.provide(hostServices)),
   );
 });

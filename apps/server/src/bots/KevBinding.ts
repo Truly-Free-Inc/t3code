@@ -77,9 +77,9 @@ export class KevBinding extends Context.Service<
     /** Drops the binding TruSphere no longer accepts; the next sign-in binds again. */
     readonly forget: Effect.Effect<void>;
     /**
-     * A fingerprint of the account this server is bound as, while the binding is usable: SHA-256
-     * of the TruSphere, the relay key and the Google account a sign-in bound. Changes when another
-     * person binds. None without a usable binding.
+     * A fingerprint of the account this server is bound as, while the binding is usable (not
+     * expired): SHA-256 of the TruSphere, the relay key, and the Google account or relay-attested
+     * email that was bound. Changes when another person binds. None without a usable binding.
      */
     readonly account: Effect.Effect<Option.Option<string>>;
   }
@@ -106,7 +106,10 @@ const StoredBinding = Schema.Struct({
   base: Schema.String,
   /** Absent on bindings stored before relay trust: those came from a Google sign-in. */
   source: Schema.optionalKey(Schema.Literals(["google", "relay"])),
-  /** The Google account (`sub`) a Google sign-in bound; absent for relay bindings and older ones. */
+  /**
+   * Who was bound: the Google account (`sub`) of a Google sign-in, or `email:<address>` the relay
+   * attested. Absent on older bindings, whose account is then known by the bound key alone.
+   */
   subject: Schema.optionalKey(Schema.String),
 });
 const decodeStored = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredBinding));
@@ -184,6 +187,17 @@ const googleSubject = (idToken: string): string | undefined => {
   } catch {
     return undefined;
   }
+};
+
+/** The verified email a relay attestation names (its `email` tag); undefined without one. */
+const attestedSubject = (attestation: unknown): string | undefined => {
+  const tags = (attestation as { readonly tags?: unknown } | null)?.tags;
+  if (!Array.isArray(tags)) return undefined;
+  const email = tags.find(
+    (tag): tag is [string, string] =>
+      Array.isArray(tag) && tag[0] === "email" && typeof tag[1] === "string" && tag[1] !== "",
+  );
+  return email === undefined ? undefined : `email:${email[1].toLowerCase()}`;
 };
 
 /** A bot's `X-Kev-Bot` label: TruSphere's own rate bucket per bot, `[A-Za-z0-9._:-]{1,64}`. */
@@ -373,6 +387,7 @@ const make = Effect.gen(function* () {
         key: key.value,
         body: encoder.encode(body),
         source: "relay",
+        subject: attestedSubject(attestation.success),
       });
       if (result._tag === "failed") return result;
       yield* store(result.binding);
@@ -493,8 +508,8 @@ const make = Effect.gen(function* () {
 
   const account: KevBinding["Service"]["account"] = current.pipe(
     Effect.map(({ binding }) =>
-      // An expired binding still names its person: the next signed call renews it.
-      binding === null || (binding.state !== "bound" && binding.state !== "expired")
+      // An expired binding authorizes nothing, so it names no one until it is bound again.
+      binding === null || binding.state !== "bound"
         ? Option.none<string>()
         : Option.some(
             bytesToHex(

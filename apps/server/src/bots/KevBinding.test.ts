@@ -353,12 +353,41 @@ it.effect("fingerprints the bound account: another Google person binding changes
       assert.isTrue(Option.isSome(second));
       assert.notDeepEqual(second, first);
 
+      // An expired binding authorizes nothing, so it names no one: the add-on must ask again.
+      yield* TestClock.adjust("31 days");
+      assert.isTrue(Option.isNone(yield* binding.account));
+      yield* binding.bind(idToken("person-a"));
+      assert.deepStrictEqual(yield* binding.account, first);
+
       // Another TruSphere makes the binding unusable, so there is no account.
       yield* settings.updateSettings({ teamRelayTruSphereUrl: "https://other.example.test" });
       assert.isTrue(Option.isNone(yield* binding.account));
       yield* settings.updateSettings({ teamRelayTruSphereUrl: BASE });
       yield* binding.forget;
       assert.isTrue(Option.isNone(yield* binding.account));
+    }).pipe(Effect.provide(harness(sent)));
+  }),
+);
+
+it.effect("fingerprints a relay binding by the email the relay attested", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      const attested = (email: string) => ({
+        ...ATTESTATION,
+        tags: [...ATTESTATION.tags, ["email", email]],
+      });
+      yield* binding.bindRelay(() => Effect.succeed(attested("a@example.test")));
+      const first = yield* binding.account;
+      assert.isTrue(Option.isSome(first));
+      yield* binding.bindRelay(() => Effect.succeed(attested("A@example.test")));
+      assert.deepStrictEqual(yield* binding.account, first);
+      // The same key handed to another person is another account.
+      yield* binding.bindRelay(() => Effect.succeed(attested("b@example.test")));
+      assert.notDeepEqual(yield* binding.account, first);
     }).pipe(Effect.provide(harness(sent)));
   }),
 );

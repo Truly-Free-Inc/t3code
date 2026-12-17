@@ -1,5 +1,6 @@
 import {
   AuthEnvironmentMaintainScope,
+  AuthSettingsWriteScope,
   type WorkUpdateFeedProblem,
   WORK_UPDATE_TOKEN_ROUTE,
   WorkUpdateTokenRequest,
@@ -142,6 +143,13 @@ const decodeRequest = Schema.decodeUnknownEffect(WorkUpdateTokenRequest);
 const refusal = (status: number, error: string) =>
   HttpServerResponse.jsonUnsafe({ error }, { status, headers: NO_STORE });
 
+/**
+ * The token reaches the private Work channel as the server's bound person, so only an owner-level
+ * session gets one, as for the add-on's RPCs and files: installing an update is maintenance of
+ * this machine, and the add-on is the owner's.
+ */
+const REQUIRED_SCOPES = [AuthEnvironmentMaintainScope, AuthSettingsWriteScope] as const;
+
 const handle = Effect.fn("WorkUpdateToken.handleRequest")(function* (
   tokens: WorkUpdateToken["Service"],
 ) {
@@ -150,7 +158,7 @@ const handle = Effect.fn("WorkUpdateToken.handleRequest")(function* (
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
   if (Option.isNone(session)) return refusal(401, "unauthorized");
-  if (!session.value.scopes.includes(AuthEnvironmentMaintainScope)) {
+  if (!REQUIRED_SCOPES.every((scope) => session.value.scopes.includes(scope))) {
     return refusal(403, "scope_required");
   }
   const body = yield* request.json.pipe(Effect.flatMap(decodeRequest), Effect.option);
@@ -164,8 +172,8 @@ const handle = Effect.fn("WorkUpdateToken.handleRequest")(function* (
 });
 
 /**
- * For the desktop app's main process only: it has no browser origin, and its session holds
- * `environment:maintain`, as installing an app update is maintenance of this machine.
+ * For the desktop app's main process only: it has no browser origin, and its desktop-bootstrap
+ * session holds the owner's scopes. The add-on loader asks TruSphere itself, never through here.
  */
 export const routeLayer = Layer.unwrap(
   Effect.gen(function* () {
