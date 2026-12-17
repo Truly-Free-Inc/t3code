@@ -92,7 +92,8 @@ export const addonWebRoute = (manifestSha256: string, file: AddonWebFile) =>
   `${ADDON_WEB_ROUTE_PREFIX}${manifestSha256}/${file}`;
 
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
-const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/u;
+// Semver with at most one build suffix, so add-on versions always order by `compareAddonVersions`.
+const VERSION_PATTERN = /^(?=.{5,64}$)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
 
 export const AddonManifest = Schema.Struct({
   id: Schema.String,

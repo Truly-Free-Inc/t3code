@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { installedAddon } from "@t3tools/contracts";
 import { ExtensionHostContext, type ExtensionHost } from "@t3tools/extension-api/web";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useLocale } from "gt-react";
@@ -8,7 +9,7 @@ import { openTargetBeside } from "../components/split/openInSplit";
 import { hrefToPaneTarget } from "../components/split/paneTargets";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { loadedWebAddonDigest, loadWebAddon } from "./addon/webAddon";
+import { loadWebAddon } from "./addon/webAddon";
 import { createExtensionHost } from "./extensionHost";
 import { useWebExtension, type WebExtension } from "./webExtension";
 
@@ -76,7 +77,8 @@ export function useExtensionAvailable(): boolean {
     void loadWebAddon({ id, manifestSha256, truhubVersion }, serverVersion);
   }, [id, manifestSha256, truhubVersion, serverVersion]);
   if (extension === null || id !== extension.id) return false;
-  return manifestSha256 === "" || loadedWebAddonDigest() === manifestSha256;
+  // The registry records the add-on before the install notifies subscribers, so this render sees it.
+  return manifestSha256 === "" || installedAddon()?.manifestSha256 === manifestSha256;
 }
 
 /** Gives extension components the app's side of their hooks. */

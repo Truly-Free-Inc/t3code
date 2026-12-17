@@ -324,6 +324,8 @@ export function makeWebAddonLoader(options: WebAddonLoaderOptions): WebAddonLoad
     }
     // Checked before anything is fetched: a build without a key, or another add-on, loads nothing.
     if (options.publicKey === "" || advertised.id !== options.id) return Promise.resolve();
+    // A digest is 64 hex characters; anything else would put backend-chosen text in the fetch path.
+    if (!/^[0-9a-f]{64}$/u.test(advertised.manifestSha256)) return Promise.resolve();
     if (loaded === advertised.manifestSha256) return Promise.resolve();
     if (loaded !== null) {
       options.reload();
@@ -389,9 +391,6 @@ const appLoader = makeWebAddonLoader({
   hasExtension: () => webExtension() !== null,
   reload: () => window.location.reload(),
 });
-
-/** The digest of the add-on generation this renderer runs, or null. */
-export const loadedWebAddonDigest = (): string | null => appLoader.loaded();
 
 /** Loads the add-on the primary environment's server advertises; see `WebAddonLoader.load`. */
 export const loadWebAddon = (advertised: AdvertisedAddon, serverVersion: string): Promise<void> =>

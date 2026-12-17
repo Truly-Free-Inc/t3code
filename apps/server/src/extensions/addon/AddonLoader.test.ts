@@ -338,6 +338,55 @@ describe("resolveAddon", () => {
     }).pipe(Effect.provide(testServices)),
   );
 
+  it.effect("writes nothing for an answer that came after the binding changed", () =>
+    Effect.gen(function* () {
+      const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
+      const root = yield* addonRoot;
+      const fs = yield* FileSystem.FileSystem;
+      const result = yield* resolveAddon({
+        expected,
+        root,
+        account: ACCOUNT,
+        channel: Effect.succeed(serve(channelFiles)),
+        stillBound: Effect.succeed(false),
+      });
+      assert.strictEqual(result._tag, "None");
+      assert.isFalse(yield* fs.exists(root));
+    }).pipe(Effect.provide(testServices)),
+  );
+
+  it.effect("keeps the previous add-on current when the new floor cannot be saved", () =>
+    Effect.gen(function* () {
+      const first = yield* Effect.promise(() => makeSignedAddon());
+      const root = yield* addonRoot;
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const firstDigest = loaded(
+        yield* resolve(first.expected, root, Effect.succeed(serve(first.channelFiles))),
+      ).addon.manifestSha256;
+      const second = yield* Effect.promise(() =>
+        makeSignedAddon({ addonVersion: "0.4.0+2" }, { keys: first.keys, content: "2" }),
+      );
+      // The state file cannot be replaced (its directory is read-only); the version dir can.
+      yield* fs.chmod(root, 0o500);
+      const result = yield* resolve(
+        second.expected,
+        root,
+        Effect.succeed(serve(second.channelFiles)),
+      );
+      yield* fs.chmod(root, 0o700);
+      if (process.getuid?.() === 0) return; // a superuser ignores the mode
+      assert.strictEqual(result._tag, "None");
+      const versionDir = path.join(root, "0.4.0");
+      assert.strictEqual(
+        (yield* fs.readFileString(path.join(versionDir, "current"))).trim(),
+        firstDigest,
+      );
+      const offlineCopy = loaded(yield* resolve(first.expected, root, offline));
+      assert.strictEqual(offlineCopy.addon.manifest.addonVersion, "0.4.0+1");
+    }).pipe(Effect.provide(testServices)),
+  );
+
   it.effect("runs no new download whose replay floor could not be saved", () =>
     Effect.gen(function* () {
       const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
@@ -1185,6 +1234,20 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         yield* Ref.set(account, Option.none());
         yield* loader.recheck;
         assert.isFalse(isExtensionAvailable());
+        // A refusal that arrives while another person binds still removes the refused cache.
+        yield* Ref.set(account, Option.some("account-a"));
+        answer = granted;
+        yield* loader.recheck;
+        assert.isTrue(isExtensionAvailable());
+        answer = refusedWith("disabled", 403);
+        meanwhile = Ref.set(account, Option.some("account-b"));
+        yield* loader.recheck;
+        meanwhile = Effect.void;
+        assert.isFalse(isExtensionAvailable());
+        assert.isFalse(yield* fs.exists(path.join(root, VERSION)));
+        assert.isUndefined(
+          JSON.parse(yield* fs.readFileString(path.join(root, "state.json"))).account,
+        );
       }).pipe(Effect.scoped, Effect.provide(hostServices)),
   );
 });

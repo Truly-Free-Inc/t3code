@@ -444,11 +444,12 @@ const writeState = Effect.fn("AddonLoader.writeState")(function* (
 });
 
 /**
- * Adds `addon` as an immutable generation and points the version at it. The generation `current`
- * names is never touched before the new pointer is written: a crash at any step leaves a pointer
- * and the generation it names intact.
+ * Adds `addon` as an immutable generation beside the others and returns its name. Nothing points at
+ * it yet: `publishGeneration` does that only after the replay floor is saved, so a crash or a failed
+ * floor write leaves `current` and the generation it names untouched (an unreferenced generation is
+ * pruned at the next start).
  */
-const writeGeneration = Effect.fn("AddonLoader.writeGeneration")(function* (
+const placeGeneration = Effect.fn("AddonLoader.placeGeneration")(function* (
   expected: AddonExpectation,
   layout: CacheLayout,
   addon: VerifiedAddon,
@@ -480,6 +481,16 @@ const writeGeneration = Effect.fn("AddonLoader.writeGeneration")(function* (
       .rename(staging, path.join(versionDir, name))
       .pipe(Effect.mapError((cause) => cacheError("generation could not be placed", cause)));
   }
+  return name;
+});
+
+/** Points the version at a placed generation, then prunes the generations nothing names. */
+const publishGeneration = Effect.fn("AddonLoader.publishGeneration")(function* (
+  expected: AddonExpectation,
+  layout: CacheLayout,
+  name: string,
+) {
+  const versionDir = layout.version(expected.truhubVersion);
   yield* writeDurably(versionDir, POINTER_FILE, new TextEncoder().encode(`${name}\n`));
   yield* pruneVersion(layout, expected.truhubVersion);
 });
@@ -564,8 +575,15 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
   /** The bound account's fingerprint now; None without a usable binding. */
   readonly account: Option.Option<string>;
   readonly channel: Effect.Effect<AddonFetch, AddonFetchFailure>;
+  /**
+   * Whether `account` is still the bound one. Checked before anything is written: an answer that
+   * arrived after another person bound (and may have been signed with their binding) must not be
+   * recorded as this account's.
+   */
+  readonly stillBound?: Effect.Effect<boolean>;
 }) {
   const path = yield* Path.Path;
+  const stillBound = options.stillBound ?? Effect.succeed(true);
   const version = options.expected.truhubVersion;
   const layout = cacheLayout(path, options.root);
   if (Option.isNone(options.account)) {
@@ -627,12 +645,19 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
           detail: refusal,
         });
       } else {
-        yield* writeGeneration(options.expected, layout, addon).pipe(
+        if (!(yield* stillBound)) {
+          yield* Effect.logInfo("the binding changed during the download; nothing is recorded");
+          return { _tag: "None" } as const;
+        }
+        const placed = yield* placeGeneration(options.expected, layout, addon).pipe(
+          Effect.asSome,
           Effect.catchCause((cause) =>
-            Effect.logWarning("the add-on could not be cached; it runs from memory", { cause }),
+            Effect.logWarning("the add-on could not be cached; it runs from memory", {
+              cause,
+            }).pipe(Effect.as(Option.none<string>())),
           ),
         );
-        // The floor is on disk before the new add-on runs, or the new add-on does not run.
+        // The floor is on disk before the new add-on runs or becomes current, or neither happens.
         const saved = yield* writeState(layout, {
           account,
           accepted: {
@@ -648,6 +673,13 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
             detail: saved.failure.detail,
           });
           return { _tag: "None" } as const;
+        }
+        if (Option.isSome(placed)) {
+          yield* publishGeneration(options.expected, layout, placed.value).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("the cached add-on could not be made current", { cause }),
+            ),
+          );
         }
         return { _tag: "Loaded", addon, source: "channel" } as const;
       }
@@ -973,26 +1005,29 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
         // Another person, or none: off before asking again, so nothing runs for the wrong person.
         if (!sameAccount(account, previous.account)) yield* setAvailable(false);
         if (yield* Ref.get(revokePending)) yield* revoke;
+        // An answer is for the binding it was asked with; a change meanwhile voids a grant.
+        const stillBound = Effect.map(binding.account, (now) => sameAccount(now, account));
         const resolution = yield* resolveAddon({
           expected,
           root,
           account,
           channel: liveChannel(expected.truhubVersion).pipe(Effect.provideContext(services)),
+          stillBound,
         });
-        // An answer is for the binding it was asked with; a change meanwhile voids it.
-        const stillBound = Effect.map(binding.account, (now) => sameAccount(now, account));
+        if (resolution._tag === "Denied") {
+          // A refusal counts even if another person bound meanwhile: the refused account's cache
+          // goes. Off first, in memory, whatever the disk does next.
+          yield* Ref.set(revoked, true);
+          yield* setAvailable(false);
+          yield* revoke;
+          return;
+        }
         if (!(yield* stillBound)) {
           yield* setAvailable(false);
           yield* Effect.logInfo("the binding changed during the add-on check; it stays off");
           return;
         }
         switch (resolution._tag) {
-          case "Denied":
-            // Off first, in memory, whatever the disk does next.
-            yield* Ref.set(revoked, true);
-            yield* setAvailable(false);
-            yield* revoke;
-            return;
           case "Unbound":
             yield* setAvailable(false);
             return;
@@ -1008,10 +1043,19 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
           );
           return;
         }
-        yield* Ref.set(revoked, false);
+        if (source === "channel") {
+          // A fresh grant: what an earlier refusal left to clean up no longer applies.
+          yield* Ref.set(revoked, false);
+          yield* Ref.set(revokePending, false);
+        }
         const current = yield* Ref.get(running);
         if (Option.isSome(current)) {
           yield* setAvailable(true);
+          if (!(yield* stillBound)) {
+            yield* setAvailable(false);
+            yield* Effect.logInfo("the binding changed while the add-on came back; it stays off");
+            return;
+          }
           if (current.value.manifestSha256 !== addon.manifestSha256) {
             yield* Effect.logInfo("a newer add-on is cached; it runs from the next start", {
               addonVersion: addon.manifest.addonVersion,

@@ -38,7 +38,9 @@ const publicConfigDefine = {
   // A build with an extension carries private code: it updates only from the Work channel.
   __TRUCODE_WORK_UPDATES__: JSON.stringify(resolveExtensionSlot() !== null),
   // The renderer's CSP allows the add-on's verified blob module only in builds that can load one.
-  __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(addonPublicKeyFromEnv(process.env)),
+  __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(
+    addonPublicKeyFromEnv({ ...repoEnv, ...process.env }),
+  ),
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
