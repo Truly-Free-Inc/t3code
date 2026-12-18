@@ -78,9 +78,9 @@ export interface RelayBotGroup {
   readonly ownerName: (ownerId: string) => string | null;
 }
 
-export const localBotTargetId = (environmentId: EnvironmentId, botId: BotId) =>
+const localBotTargetId = (environmentId: EnvironmentId, botId: BotId) =>
   `local:${environmentId}:${botId}`;
-export const relayBotTargetId = (environmentId: EnvironmentId, pubkey: string) =>
+const relayBotTargetId = (environmentId: EnvironmentId, pubkey: string) =>
   `relay:${environmentId}:${pubkey}`;
 
 function relayIneligible(

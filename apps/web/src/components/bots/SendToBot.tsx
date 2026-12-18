@@ -579,7 +579,7 @@ export function SendToBotPortProvider({
 }
 
 /** The app-wired dialog. Mounts its directory queries only while open. */
-export function SendToBotDialog(props: {
+function SendToBotDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly handoff: BotHandoff;
@@ -660,7 +660,7 @@ function captureSelection(view: Window, container: HTMLElement): CapturedSelecti
 }
 
 /** The sections a range touches, in order, from `data-bot-handoff-section` ancestors. */
-export function selectionSections(range: Range, container: HTMLElement): string | null {
+function selectionSections(range: Range, container: HTMLElement): string | null {
   const sectionOf = (node: Node) => {
     const element = node instanceof Element ? node : node.parentElement;
     const section = element?.closest(`[${SECTION_ATTRIBUTE}]`);
