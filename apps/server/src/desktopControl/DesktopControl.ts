@@ -325,6 +325,8 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           modelSelection,
           runtimeMode: model?.runtimeMode ?? "full-access",
           interactionMode: "default",
+          // Kept together in the sidebar, apart from the user's own threads.
+          group: { id: "tandem", name: "Tandem" },
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`desktop-pill:${id}`),
