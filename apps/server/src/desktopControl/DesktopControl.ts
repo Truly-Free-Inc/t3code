@@ -390,7 +390,7 @@ const HELPER_RESTART = Duration.seconds(1);
 const ANSWER_BATCH = Duration.millis(120);
 
 /** An answer as the pill shows it: plain text, without Markdown's marks. */
-export const plainAnswer = (markdown: string) =>
+const plainAnswer = (markdown: string) =>
   markdown
     .replace(/^ {0,3}(```|~~~).*$/gm, "")
     .replace(/^ {0,3}#{1,6}\s+/gm, "")
