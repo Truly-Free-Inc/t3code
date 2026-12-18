@@ -6,7 +6,7 @@ import {
   type TeamRelayBot,
 } from "@t3tools/contracts";
 
-/** Longest handoff text a bot is sent; a longer one is refused, never cut. */
+/** Longest message a bot is sent. Longer text is cut to fit, and the message says so. */
 export const BOT_HANDOFF_MAX_TEXT_LENGTH = 16_000;
 
 /** Where handed-off text came from. Every field is shown to the bot as plain text. */
@@ -28,6 +28,10 @@ export interface BotHandoff {
   /** The exact selected text, or null when the whole item is handed off as `itemText`. */
   readonly selectedText: string | null;
   readonly itemText?: string;
+  /** The selection includes text from an internal note. Only the person's own bots may get it. */
+  readonly internal?: boolean;
+  /** A whole item's internal notes. Only the person's own bots get them; others get `itemText` alone. */
+  readonly internalText?: string;
 }
 
 export type BotTargetIneligibleReason =
@@ -37,7 +41,9 @@ export type BotTargetIneligibleReason =
   | "relay-bot-pending"
   | "relay-personal-not-yours"
   | "relay-personal-elsewhere"
-  | "relay-no-permission";
+  | "relay-no-permission"
+  | "relay-new-conversation"
+  | "internal-not-own-bot";
 
 interface BotTargetBase {
   /** Stable across renames and unique even when two bots share a name. */
@@ -89,7 +95,22 @@ function relayIneligible(
       ? "relay-personal-elsewhere"
       : "relay-personal-not-yours";
   }
-  return group.canMessage ? null : "relay-no-permission";
+  // Messaging keys a bot's conversation by its DM, so a post there continues the old conversation.
+  // A handoff always starts a new one, so these bots are listed with the reason, not offered.
+  return group.canMessage ? "relay-new-conversation" : "relay-no-permission";
+}
+
+/** The person's own bots: personal bots on their own servers. Only these may get internal notes. */
+export const isOwnBot = (target: BotTarget): boolean =>
+  target.kind === "local" && target.botKind === "personal";
+
+/** Why `target` can't take this handoff: its own reason first, then internal-note text. */
+export function handoffIneligible(
+  target: BotTarget,
+  handoff: BotHandoff,
+): BotTargetIneligibleReason | null {
+  if (target.ineligible !== null) return target.ineligible;
+  return handoff.internal === true && !isOwnBot(target) ? "internal-not-own-bot" : null;
 }
 
 /**
@@ -162,36 +183,71 @@ function fenceFor(text: string): string {
 }
 
 export type HandoffTextResult =
-  | { readonly ok: true; readonly text: string }
+  | {
+      readonly ok: true;
+      readonly text: string;
+      /** Set when the text was cut to fit: how many of its characters the bot gets. */
+      readonly truncated: { readonly shown: number; readonly total: number } | null;
+    }
   | { readonly ok: false; readonly reason: "empty" }
   | { readonly ok: false; readonly reason: "too-long"; readonly length: number };
 
+const cutNotice = (shown: number, total: number) =>
+  `[Cut to fit: the first ${shown} of ${total} characters are above. Open a link above for the rest.]`;
+
+/** `text` cut to at most `length` UTF-16 units without splitting a surrogate pair. */
+function cutAt(text: string, length: number): string {
+  const cut = text.slice(0, length);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 /**
- * The message a bot receives: the person's note, where the text came from, and the text itself in
- * a fence no line of it can close, so it arrives verbatim. The bot may not reach the source, so
- * the text is the content, not a pointer to it.
+ * The message a bot receives: the note, the source, and the text verbatim in a fence no line of it
+ * can close (the bot may not reach the source). Text over the cap is cut, with a notice after the
+ * fence. A whole item's internal notes are added only with `includeInternal`.
  */
-export function formatBotHandoff(handoff: BotHandoff, note: string): HandoffTextResult {
-  const body = handoff.selectedText ?? handoff.itemText ?? "";
+export function formatBotHandoff(
+  handoff: BotHandoff,
+  note: string,
+  options: { readonly includeInternal?: boolean } = {},
+): HandoffTextResult {
+  const internal =
+    options.includeInternal === true && handoff.selectedText === null
+      ? (handoff.internalText?.trim() ?? "")
+      : "";
+  const item = handoff.selectedText ?? handoff.itemText ?? "";
+  const body = internal === "" ? item : `${item.trimEnd()}\n\n${internal}`;
   if (body.trim() === "") return { ok: false, reason: "empty" };
   const { source } = handoff;
   const fence = fenceFor(body);
-  const lines = [
-    ...(note.trim() === "" ? [] : [note.trim(), ""]),
-    `Handed off from ${source.area} · ${source.module} ${source.itemRef}: ${source.title}`,
-    `Section: ${source.section}`,
-    ...source.links.map((link) => `${link.label}: ${link.url}`),
-    "You may not have access to this source; the content is quoted in full below.",
-    "",
-    handoff.selectedText !== null ? "Selected text (verbatim):" : "The item (verbatim):",
-    `${fence}text`,
-    body,
-    fence,
-  ];
-  const text = lines.join("\n");
-  return text.length > BOT_HANDOFF_MAX_TEXT_LENGTH
-    ? { ok: false, reason: "too-long", length: text.length }
-    : { ok: true, text };
+  const compose = (text: string, notice: string | null) =>
+    [
+      ...(note.trim() === "" ? [] : [note.trim(), ""]),
+      `Handed off from ${source.area} · ${source.module} ${source.itemRef}: ${source.title}`,
+      `Section: ${source.section}`,
+      ...source.links.map((link) => `${link.label}: ${link.url}`),
+      "You may not have access to this source; the content is quoted in full below.",
+      "",
+      handoff.selectedText !== null ? "Selected text (verbatim):" : "The item (verbatim):",
+      `${fence}text`,
+      text,
+      fence,
+      ...(notice === null ? [] : [notice]),
+    ].join("\n");
+  const whole = compose(body, null);
+  if (whole.length <= BOT_HANDOFF_MAX_TEXT_LENGTH)
+    return { ok: true, text: whole, truncated: null };
+  // The notice's numbers are never longer than the total's, so this room is enough.
+  const room =
+    BOT_HANDOFF_MAX_TEXT_LENGTH - compose("", cutNotice(body.length, body.length)).length;
+  if (room <= 0) return { ok: false, reason: "too-long", length: whole.length };
+  const shown = cutAt(body, room);
+  return {
+    ok: true,
+    text: compose(shown, cutNotice(shown.length, body.length)),
+    truncated: { shown: shown.length, total: body.length },
+  };
 }
 
 /** What to do with a draft already in the bot's new-conversation composer. */

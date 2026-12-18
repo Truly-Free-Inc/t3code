@@ -7,6 +7,7 @@ import {
   buildBotTargets,
   duplicateBotNames,
   formatBotHandoff,
+  handoffIneligible,
   planHandoff,
   type BotHandoff,
   type RelayBotGroup,
@@ -94,12 +95,12 @@ describe("buildBotTargets", () => {
       ]),
     );
     expect(targets.map((target) => [target.name, target.ineligible])).toEqual([
-      ["Zed", null],
       ["Atlas", "bot-disabled"],
       ["Mine", "relay-personal-elsewhere"],
       ["New", "relay-bot-pending"],
       ["Off", "relay-bot-disabled"],
       ["Theirs", "relay-personal-not-yours"],
+      ["Zed", "relay-new-conversation"],
     ]);
   });
 
@@ -150,22 +151,81 @@ describe("formatBotHandoff", () => {
     expect(result.text).toContain("You may not have access to this source");
   });
 
-  it("refuses empty and overlong text instead of trimming it", () => {
+  it("refuses empty text", () => {
     expect(formatBotHandoff({ ...handoff, selectedText: " \n " }, "")).toEqual({
       ok: false,
       reason: "empty",
     });
-    const long = formatBotHandoff(
-      { ...handoff, selectedText: "x".repeat(BOT_HANDOFF_MAX_TEXT_LENGTH) },
-      "",
+  });
+
+  it("cuts overlong text to the cap and says so in the message", () => {
+    const body = `${"x".repeat(BOT_HANDOFF_MAX_TEXT_LENGTH)}TAIL`;
+    const long = formatBotHandoff({ ...handoff, selectedText: body }, "Summarize");
+    expect(long.ok).toBe(true);
+    if (!long.ok) return;
+    expect(long.text.length).toBeLessThanOrEqual(BOT_HANDOFF_MAX_TEXT_LENGTH);
+    expect(long.text).not.toContain("TAIL");
+    expect(long.truncated).toMatchObject({ total: body.length });
+    expect(long.truncated!.shown).toBeLessThan(body.length);
+    expect(long.text).toContain(
+      `[Cut to fit: the first ${long.truncated!.shown} of ${body.length} characters are above.`,
     );
-    expect(long.ok).toBe(false);
-    expect(long.ok ? null : long.reason).toBe("too-long");
+    expect(long.text.startsWith("Summarize\n")).toBe(true);
+    expect(formatBotHandoff(handoff, "").ok && formatBotHandoff(handoff, "")).toMatchObject({
+      truncated: null,
+    });
+  });
+
+  it("refuses only when the person's own note leaves no room for the text", () => {
+    const result = formatBotHandoff(handoff, "n".repeat(BOT_HANDOFF_MAX_TEXT_LENGTH));
+    expect(result.ok ? null : result.reason).toBe("too-long");
+  });
+
+  it("adds a whole item's internal notes only when asked", () => {
+    const item: BotHandoff = {
+      ...handoff,
+      selectedText: null,
+      itemText: "Public part",
+      internalText: "Internal notes (staff only):\nSecret",
+    };
+    const without = formatBotHandoff(item, "");
+    const withNotes = formatBotHandoff(item, "", { includeInternal: true });
+    expect(without.ok && without.text).not.toContain("Secret");
+    expect(withNotes.ok && withNotes.text).toContain(
+      "Public part\n\nInternal notes (staff only):\nSecret",
+    );
   });
 
   it("hands off a whole item from its text when nothing is selected", () => {
     const result = formatBotHandoff({ ...handoff, selectedText: null, itemText: "Whole item" }, "");
     expect(result.ok && result.text).toContain("The item (verbatim):\n```text\nWhole item\n```");
+  });
+});
+
+describe("handoffIneligible", () => {
+  const targets = buildBotTargets(
+    [
+      {
+        environmentId: HOME,
+        label: "Home",
+        canMessage: true,
+        bots: [makeTestLocalBot(1, "Mine"), { ...makeTestLocalBot(2, "Shared"), kind: "team" }],
+      },
+    ],
+    null,
+  );
+  const byName = (name: string) => targets.find((target) => target.name === name)!;
+
+  it("keeps text from internal notes away from team bots and allows the person's own bots", () => {
+    const internal: BotHandoff = { ...handoff, internal: true };
+    expect(handoffIneligible(byName("Mine"), internal)).toBeNull();
+    expect(handoffIneligible(byName("Shared"), internal)).toBe("internal-not-own-bot");
+    expect(handoffIneligible(byName("Shared"), handoff)).toBeNull();
+  });
+
+  it("keeps a target's own reason first", () => {
+    const off = { ...byName("Shared"), ineligible: "bot-disabled" as const };
+    expect(handoffIneligible(off, { ...handoff, internal: true })).toBe("bot-disabled");
   });
 });
 

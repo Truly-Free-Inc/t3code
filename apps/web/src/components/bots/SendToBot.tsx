@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
-import { teamRelayConversationKey, type EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
@@ -58,6 +57,8 @@ import {
   buildBotTargets,
   duplicateBotNames,
   formatBotHandoff,
+  handoffIneligible,
+  isOwnBot,
   planHandoff,
   type BotHandoff,
   type BotHandoffSource,
@@ -198,11 +199,6 @@ function useSendToBotPort(): SendToBotPort {
     label: "send a handoff to a bot",
     reportFailure: false,
   });
-  const chatAction = useAtomCommand(teamRelayEnvironment.chatAction, {
-    label: "send a handoff to an org team bot",
-    reportFailure: false,
-  });
-
   const deliverLocal = async (
     target: Extract<BotTarget, { kind: "local" }>,
     plan: HandoffPlan,
@@ -233,60 +229,18 @@ function useSendToBotPort(): SendToBotPort {
     return { ok: true, sent: true };
   };
 
-  const deliverRelay = async (
-    target: Extract<BotTarget, { kind: "relay" }>,
-    plan: HandoffPlan,
-    operationId: string,
-  ): Promise<HandoffDelivery> => {
-    if (plan.send === null) {
-      return { ok: false, message: gt`Org team bots take a handoff only as a sent message.` };
-    }
-    const dm = await chatAction({
-      environmentId: target.environmentId,
-      input: { _tag: "startDm", people: [target.pubkey] },
-    });
-    const groupId = dm._tag === "Success" ? dm.value.groupId : undefined;
-    if (dm._tag !== "Success" || !groupId) {
-      const reason =
-        dm._tag === "Success"
-          ? gt`Messaging returned no conversation.`
-          : (teamRelayFailure(squashAtomCommandFailure(dm)) ?? gt`The request failed.`);
-      return {
-        ok: false,
-        message: gt`Could not open a conversation with ${{ name: target.name }}: ${{ reason }}`,
-      };
-    }
-    const conversationKey = teamRelayConversationKey({ _tag: "group", groupId });
-    const posted = await chatAction({
-      environmentId: target.environmentId,
-      input: {
-        _tag: "post",
-        groupId,
-        content: plan.send,
-        clientOperationId: operationId,
-      },
-    });
-    openBeside({ kind: "messaging-chat", environmentId: target.environmentId, conversationKey });
-    if (posted._tag !== "Success") {
-      const reason = teamRelayFailure(squashAtomCommandFailure(posted)) ?? gt`The request failed.`;
-      return {
-        ok: false,
-        message: gt`Your conversation with ${{ name: target.name }} is open, but the message was not posted: ${{ reason }}`,
-      };
-    }
-    return { ok: true, sent: true };
-  };
-
   return {
     targets,
     loading,
     loadErrors,
     readDraft: (target) =>
       target.kind === "local" ? readBotComposerDraft(target.environmentId, target.botId) : null,
-    deliver: (target, plan, operationId) =>
+    // Messaging bots are never offered (`relay-new-conversation`): a post there would continue
+    // the old conversation, and a handoff always starts a new one.
+    deliver: async (target, plan) =>
       target.kind === "local"
         ? deliverLocal(target, plan)
-        : deliverRelay(target, plan, operationId),
+        : { ok: false, message: gt`A handoff can't start a new conversation over Messaging.` },
   };
 }
 
@@ -308,6 +262,10 @@ function useIneligibleLabel() {
         return gt`Your personal bot on another computer. Send from there.`;
       case "relay-no-permission":
         return gt`You can't start Messaging conversations.`;
+      case "relay-new-conversation":
+        return gt`Over Messaging this would continue your old conversation. A handoff always starts a new one; message it from Messaging instead.`;
+      case "internal-not-own-bot":
+        return gt`Has internal-note text. Only your own bots can get it.`;
     }
   };
 }
@@ -339,11 +297,7 @@ export function SendToBotDialogView({
   const [choice, setChoice] = useState<DraftChoice>("keep-separate");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [done, setDone] = useState<{
-    readonly name: string;
-    readonly sent: boolean;
-    readonly relay: boolean;
-  } | null>(null);
+  const [done, setDone] = useState<{ readonly name: string; readonly sent: boolean } | null>(null);
   const [operation, setOperation] = useState<{ readonly key: string; readonly id: string } | null>(
     null,
   );
@@ -352,11 +306,17 @@ export function SendToBotDialogView({
   const target = port.targets.find((entry) => entry.id === targetId) ?? null;
   const draft = target !== null ? port.readDraft(target) : null;
   const hasDraft = draft !== null && draft.trim() !== "";
-  const formatted = formatBotHandoff(handoff, note);
+  const ineligibleOf = (entry: BotTarget) => handoffIneligible(entry, handoff);
+  const hasInternalText = (handoff.internalText?.trim() ?? "") !== "";
+  // Internal notes go only to the person's own bots, and the dialog says so before sending.
+  const includeInternal = target !== null && isOwnBot(target) && hasInternalText;
+  const sendsInternal =
+    target !== null && isOwnBot(target) && (handoff.internal === true || includeInternal);
+  const formatted = formatBotHandoff(handoff, note, { includeInternal });
   const effectiveChoice: DraftChoice = hasDraft ? choice : "keep-separate";
 
   const send = async () => {
-    if (target === null || target.ineligible !== null || !formatted.ok) return;
+    if (target === null || ineligibleOf(target) !== null || !formatted.ok) return;
     const plan = planHandoff(draft ?? "", formatted.text, effectiveChoice);
     const op = operationIdFor(operation, `${target.id}\u0000${plan.send ?? ""}`);
     setOperation(op);
@@ -368,7 +328,7 @@ export function SendToBotDialogView({
       setFailure(result.message);
       return;
     }
-    setDone({ name: target.name, sent: result.sent, relay: target.kind === "relay" });
+    setDone({ name: target.name, sent: result.sent });
   };
 
   const selectionPreview = handoff.selectedText ?? handoff.itemText ?? "";
@@ -393,11 +353,9 @@ export function SendToBotDialogView({
           <div className="flex flex-col gap-4">
             {done !== null ? (
               <p role="status" className="text-sm">
-                {done.sent && done.relay
-                  ? gt`Posted to ${{ name: done.name }} over Messaging. The conversation is open beside Work; the bot answers when its computer is online.`
-                  : done.sent
-                    ? gt`Sent to ${{ name: done.name }}. It's open beside Work and starts on it now.`
-                    : gt`Added to your draft for ${{ name: done.name }}. Nothing was sent; review it beside Work and send when ready.`}
+                {done.sent
+                  ? gt`Sent to ${{ name: done.name }}. It's open beside Work and starts on it now.`
+                  : gt`Added to your draft for ${{ name: done.name }}. Nothing was sent; review it beside Work and send when ready.`}
               </p>
             ) : (
               <>
@@ -407,11 +365,17 @@ export function SendToBotDialogView({
                 >
                   {selectionPreview}
                 </blockquote>
-                {formatted.ok ? null : (
+                {formatted.ok ? (
+                  formatted.truncated !== null ? (
+                    <p className="text-xs text-muted-foreground">
+                      {gt`Too long for one message: the bot gets the first ${{ shown: formatted.truncated.shown }} of ${{ total: formatted.truncated.total }} characters, with a note saying the rest was cut.`}
+                    </p>
+                  ) : null
+                ) : (
                   <p role="alert" className="text-sm text-destructive">
                     {formatted.reason === "empty"
                       ? gt`There is no text to send.`
-                      : gt`This is too long to send (${{ length: formatted.length }} characters). Select a shorter passage.`}
+                      : gt`Your note is too long to send with the text (${{ length: formatted.length }} characters). Shorten it.`}
                   </p>
                 )}
                 <fieldset className="space-y-2">
@@ -440,45 +404,48 @@ export function SendToBotDialogView({
                       }}
                       className="max-h-56 overflow-y-auto"
                     >
-                      {port.targets.map((entry) => (
-                        <label
-                          key={entry.id}
-                          data-bot-target={entry.id}
-                          className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-1.5 hover:bg-accent/40 has-data-disabled:cursor-not-allowed"
-                        >
-                          <Radio
-                            value={entry.id}
-                            disabled={entry.ineligible !== null}
-                            className="mt-0.5"
-                          />
-                          <span className="min-w-0 text-sm">
-                            <span className="flex items-center gap-1.5 font-medium">
-                              <BotIcon aria-hidden className="size-3.5" />
-                              {entry.name}
-                              <Badge variant="outline">
-                                {entry.botKind === "team" ? gt`Team` : gt`Personal`}
-                              </Badge>
-                              {entry.kind === "relay" ? (
-                                <Badge variant="outline">{gt`via Messaging`}</Badge>
+                      {port.targets.map((entry) => {
+                        const ineligible = ineligibleOf(entry);
+                        return (
+                          <label
+                            key={entry.id}
+                            data-bot-target={entry.id}
+                            className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-1.5 hover:bg-accent/40 has-data-disabled:cursor-not-allowed"
+                          >
+                            <Radio
+                              value={entry.id}
+                              disabled={ineligible !== null}
+                              className="mt-0.5"
+                            />
+                            <span className="min-w-0 text-sm">
+                              <span className="flex items-center gap-1.5 font-medium">
+                                <BotIcon aria-hidden className="size-3.5" />
+                                {entry.name}
+                                <Badge variant="outline">
+                                  {entry.botKind === "team" ? gt`Team` : gt`Personal`}
+                                </Badge>
+                                {entry.kind === "relay" ? (
+                                  <Badge variant="outline">{gt`via Messaging`}</Badge>
+                                ) : null}
+                              </span>
+                              <span
+                                className={
+                                  duplicates.has(entry.name.trim().toLowerCase())
+                                    ? "block text-xs text-foreground"
+                                    : "block text-xs text-muted-foreground"
+                                }
+                              >
+                                {describeTarget(entry)}
+                              </span>
+                              {ineligible !== null ? (
+                                <span className="block text-xs text-muted-foreground">
+                                  {ineligibleLabel(ineligible)}
+                                </span>
                               ) : null}
                             </span>
-                            <span
-                              className={
-                                duplicates.has(entry.name.trim().toLowerCase())
-                                  ? "block text-xs text-foreground"
-                                  : "block text-xs text-muted-foreground"
-                              }
-                            >
-                              {describeTarget(entry)}
-                            </span>
-                            {entry.ineligible !== null ? (
-                              <span className="block text-xs text-muted-foreground">
-                                {ineligibleLabel(entry.ineligible)}
-                              </span>
-                            ) : null}
-                          </span>
-                        </label>
-                      ))}
+                          </label>
+                        );
+                      })}
                     </RadioGroup>
                   )}
                   {port.loadErrors.map((error) => (
@@ -536,15 +503,19 @@ export function SendToBotDialogView({
                     </RadioGroup>
                   </fieldset>
                 ) : null}
-                {target?.kind === "relay" ? (
-                  <p className="text-xs text-muted-foreground">
-                    <T>
-                      Posted as a direct message over Messaging. A draft you have in that
-                      conversation stays as it is. If the bot's computer is offline, it answers when
-                      it's back, and it may decline if its owner hasn't given you access.
-                    </T>
+                {sendsInternal && target !== null ? (
+                  <p
+                    role="note"
+                    className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs"
+                  >
+                    {gt`This includes internal notes. They'll stay in ${{ name: target.name }}'s conversation history.`}
                   </p>
-                ) : target?.kind === "local" ? (
+                ) : hasInternalText && target !== null ? (
+                  <p className="text-xs text-muted-foreground">
+                    <T>Internal notes are left out: only your own bots can get them.</T>
+                  </p>
+                ) : null}
+                {target?.kind === "local" ? (
                   <p className="text-xs text-muted-foreground">
                     <T>
                       Starts a new conversation. The bot works with its own tools and access; this
@@ -572,7 +543,7 @@ export function SendToBotDialogView({
                 <T>Cancel</T>
               </DialogClose>
               <Button
-                disabled={busy || target === null || target.ineligible !== null || !formatted.ok}
+                disabled={busy || target === null || ineligibleOf(target) !== null || !formatted.ok}
                 onClick={() => void send()}
               >
                 {busy ? (
@@ -659,9 +630,12 @@ export function SendToBotButton({
 }
 
 const SECTION_ATTRIBUTE = "data-bot-handoff-section";
+const INTERNAL_ATTRIBUTE = "data-bot-handoff-internal";
 
 interface CapturedSelection {
   readonly text: string;
+  /** The selection touches an element marked `data-bot-handoff-internal`. */
+  readonly internal: boolean;
   /** Null when the selection is outside every marked section. */
   readonly section: string | null;
   readonly rect: DOMRect;
@@ -677,6 +651,9 @@ function captureSelection(view: Window, container: HTMLElement): CapturedSelecti
   if (text.trim() === "") return null;
   return {
     text,
+    internal: [...container.querySelectorAll(`[${INTERNAL_ATTRIBUTE}]`)].some((element) =>
+      range.intersectsNode(element),
+    ),
     section: selectionSections(range, container),
     rect: range.getBoundingClientRect(),
   };
@@ -699,7 +676,8 @@ export function selectionSections(range: Range, container: HTMLElement): string 
 /**
  * Wraps rendered text so selecting part of it offers "Send to a bot", next to the selection and in
  * the right-click menu. The selected text is sent exactly as selected. Mark parts with
- * `data-bot-handoff-section="…"` to name where a passage came from.
+ * `data-bot-handoff-section="…"` to name where a passage came from, and internal notes with
+ * `data-bot-handoff-internal`: a selection touching one goes only to the person's own bots.
  */
 export function SendToBotSelectionArea({
   source,
@@ -725,6 +703,7 @@ export function SendToBotSelectionArea({
   const toHandoff = (captured: CapturedSelection): BotHandoff => ({
     source: { ...source, section: captured.section ?? defaultSection },
     selectedText: captured.text,
+    ...(captured.internal ? { internal: true } : {}),
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the document's text selection inside this area

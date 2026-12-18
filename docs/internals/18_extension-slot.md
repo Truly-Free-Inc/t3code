@@ -41,7 +41,10 @@ that a public build installs after it starts; see [19_runtime-addon.md](19_runti
 - **Handing text to a bot.** `SendToBotButton` and `SendToBotSelectionArea` give an extension the
   text and its source only. The host lists bots, checks the person's access, and asks before
   sending to one. The bot keeps its own tool fences, so the message must hold the content: a
-  bot can't be counted on to reach the extension's data.
+  bot can't be counted on to reach the extension's data. Each handoff starts a new conversation,
+  so Messaging bots, whose DM continues one conversation, are listed but not offered. Internal
+  text (`internal`, `internalText`, `data-bot-handoff-internal`) goes only to the person's own
+  bots, with a warning.
 - **A failing extension never takes the server down.** A registration that fails, leaves an RPC
   without a handler or names a tool wrongly disables the extension and logs why; its RPCs then
   fail. The server advertises the installed extension's id in its capabilities, and the web
