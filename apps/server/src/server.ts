@@ -721,7 +721,12 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 // Turn identity and sign-in share the relay that holds this environment's account binding.
-const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
+const layerTeamRelay = TeamRelay.layer.pipe(
+  Layer.provide(
+    SignedHttpClient.layerLive.pipe(Layer.provide(KevBinding.layerSignedHttpCredential)),
+  ),
+  Layer.provide(KevBinding.layerLive),
+);
 
 const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
   Layer.provide(KevBinding.layerLive),

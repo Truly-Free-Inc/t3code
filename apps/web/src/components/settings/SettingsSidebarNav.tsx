@@ -14,6 +14,7 @@ import {
   FlaskConicalIcon,
   BotIcon,
   PlugIcon,
+  PuzzleIcon,
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
@@ -106,6 +107,7 @@ const T3ConnectSidebarAvatar = lazy(() =>
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
+  "/settings/integrations": PuzzleIcon,
   "/settings/messaging": MessageCircleIcon,
   "/settings/general": Settings2Icon,
   "/settings/diagnostics": WrenchIcon,

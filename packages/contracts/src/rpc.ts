@@ -256,6 +256,8 @@ import {
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
+  PersonalSlackAction,
+  PersonalSlackResult,
   TeamRelayAdminAction,
   TeamRelayTruSphereSignIn,
   TeamRelayTruSphereSignInCancel,
@@ -928,6 +930,7 @@ export const WS_METHODS = {
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
+  teamRelayPersonalSlack: "teamRelay.personalSlack",
   teamRelayStatus: "teamRelay.status",
   teamRelayPeople: "teamRelay.people",
   teamRelayBots: "teamRelay.bots",
@@ -1878,6 +1881,12 @@ const WsIssueTrackersConnectRpc = Rpc.make(WS_METHODS.issueTrackersConnect, {
 const TeamRelayRpcError = Schema.Union([TeamRelayError, EnvironmentAuthorizationError]);
 
 /** This server's key for the Team Relay and who the relay says it belongs to (Labs). */
+const WsTeamRelayPersonalSlackRpc = Rpc.make(WS_METHODS.teamRelayPersonalSlack, {
+  payload: PersonalSlackAction,
+  success: PersonalSlackResult,
+  error: TeamRelayRpcError,
+});
+
 const WsTeamRelayStatusRpc = Rpc.make(WS_METHODS.teamRelayStatus, {
   payload: Schema.Struct({}),
   success: TeamRelayStatus,
@@ -3343,6 +3352,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
+  WsTeamRelayPersonalSlackRpc,
   WsTeamRelayStatusRpc,
   WsTeamRelayPeopleRpc,
   WsTeamRelayBotsRpc,

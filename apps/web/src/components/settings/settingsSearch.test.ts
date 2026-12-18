@@ -5,6 +5,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
+  movedSettingsPath,
   searchSettings,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
@@ -100,6 +101,17 @@ describe("searchSettings", () => {
       expect(navPaths.includes("/settings/tools")).toBe(enabled);
       expect(searchPaths.includes("/settings/tools")).toBe(enabled);
     }
+  });
+
+  it("opens Slack in Integrations while preserving old Browser links", () => {
+    expect(settingsNavGroups(false, false).flatMap((group) => group.paths)).toContain(
+      "/settings/integrations",
+    );
+    expect(movedSettingsPath("/settings/integrations", "")).toBeNull();
+    expect(movedSettingsPath("/settings/integrations", "slack")).toBeNull();
+    expect(movedSettingsPath("/settings/integrations", "agent-browser-access")).toBe(
+      "/settings/browser",
+    );
   });
 
   it("always lists Messaging, and finds it and Comms admin by search", () => {

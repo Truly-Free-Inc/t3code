@@ -3701,6 +3701,7 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
+          [WS_METHODS.teamRelayPersonalSlack]: (input) => teamRelay.personalSlack(input),
           [WS_METHODS.teamRelayStatus]: () => teamRelay.status,
           [WS_METHODS.teamRelayPeople]: () => teamRelay.people,
           [WS_METHODS.teamRelayBots]: () => teamRelay.bots,
