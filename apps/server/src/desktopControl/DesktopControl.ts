@@ -12,6 +12,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
@@ -235,6 +236,10 @@ export class Turns extends Context.Service<
   }
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
+// The agent sees only the text, so it says where the request came from and what to reach for.
+const fromPill = (text: string) =>
+  `[Said or typed in the TruHub pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act; your reply is shown under the pill, so keep it short and plain.]\n\n${text}`;
+
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
@@ -246,6 +251,24 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
     unavailable(`TruHub could not ${what} the request from the pill.`);
+  // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
+  const snooze = Effect.fn("Turns.snooze")(function* (threadId: ThreadId) {
+    yield* threads
+      .dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`desktop-pill:snooze:${yield* random.uuidV4()}`),
+        threadId,
+        snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Desktop control could not snooze the pill's thread", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
+  });
   return Turns.of({
     current: Effect.fn("Turns.current")(function* (threadId) {
       const shell = yield* shellOf(threadId);
@@ -263,13 +286,14 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`desktop-pill:${id}`),
-          text,
+          text: fromPill(text),
           attachments: [],
           mode: "auto",
           createdBy: "user",
           creationSource: "server",
         })
         .pipe(Effect.mapError(couldNot("send")));
+      yield* snooze(threadId);
     }),
     launch: Effect.fn("Turns.launch")(function* (text, like) {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
@@ -302,13 +326,14 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`desktop-pill:${id}`),
-            text,
+            text: fromPill(text),
             attachments: [],
           },
           createdBy: "user",
           creationSource: "server",
         })
         .pipe(Effect.mapError(couldNot("start a thread for")));
+      yield* snooze(launched.threadId);
       return launched.threadId;
     }),
     runs: orchestrator.streamDomainEvents.pipe(
