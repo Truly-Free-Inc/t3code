@@ -689,10 +689,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "bots-proactive-gate",
-    title: msg("Ask Kev before proactive checks"),
+    title: msg("Ask the decision engine before proactive checks"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("bot proactive kev gate decision model wake threshold engage trusphere")],
+    searchTerms: [
+      msg("bot proactive kev decision engine gate model wake threshold engage trusphere"),
+    ],
   },
   {
     id: "background-compaction-beta",
@@ -738,6 +740,52 @@ const SETTINGS_SEARCH_ITEMS = [
         "tandem desktop control computer use screen mouse keyboard click type agents mac pill screenshot",
       ),
     ],
+  },
+  {
+    id: "tandem-answer-on-screen",
+    title: msg("Answers on screen"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem answers on screen ink label arrow pill reply readable")],
+  },
+  {
+    id: "desktop-control-careful-voice",
+    title: msg("Wait for finished sentences"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [
+      msg(
+        "tandem pill voice speech dictation fragments pause silence partial sentence endpointing",
+      ),
+    ],
+  },
+  {
+    id: "tandem-memory",
+    title: msg("Tandem memory"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem memory remember learn notes mac apps shortcuts agents")],
+  },
+  {
+    id: "tandem-actor-model",
+    title: msg("Actor model"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [
+      msg("tandem actor model vision click type screenshot fast model api desktop control"),
+    ],
+  },
+  {
+    id: "tandem-planner-model",
+    title: msg("Planner model"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem planner model pill requests default model desktop control")],
   },
   {
     id: "voice-transcription-destination",

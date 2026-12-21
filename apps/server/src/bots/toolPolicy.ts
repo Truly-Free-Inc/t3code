@@ -54,7 +54,7 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What a Personal bot with `configureTruHub` may use to change TruHub for its owner, and only on
+ * What a Personal bot with `configureTruHub` may use to change The Hub for its owner, and only on
  * the owner's own turns and routines: another person's turn drops the ability
  * (`botTurnToolPolicy`), and each handler and the MCP fence check the owner's turn again.
  */
@@ -100,6 +100,12 @@ export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_r
  * server checks the bot, asker and target again when it is called.
  */
 export const BOT_THREAD_SEND_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_send");
+
+/** Every bot may read its own current standing instructions, unless denied. */
+export const BOT_INSTRUCTIONS_READ_TOOL = mcpToolName(
+  T3_MCP_SERVER_NAME,
+  "t3_bot_instructions_read",
+);
 
 /** Every bot may list the names of the secrets its owner saved for it, unless denied. */
 export const BOT_SECRETS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_secrets");
@@ -224,7 +230,8 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
     toolName === BOT_MESSAGE_OWNER_TOOL ||
     toolName === BOT_THREAD_SEND_TOOL ||
     toolName === BOT_REQUEST_SECRET_TOOL ||
-    toolName === BOT_SECRETS_TOOL
+    toolName === BOT_SECRETS_TOOL ||
+    toolName === BOT_INSTRUCTIONS_READ_TOOL
   ) {
     return true;
   }
@@ -270,7 +277,7 @@ function turnPolicyFor(
   input: { readonly ownerTurn: boolean; readonly operator?: boolean },
 ): BotToolPolicy {
   if (input.ownerTurn) return policy;
-  // Configuring TruHub is for the owner alone, whatever the bot's allow list says.
+  // Configuring The Hub is for the owner alone, whatever the bot's allow list says.
   const { configureTruHub: _ownerOnly, ...rest } = policy;
   const shared = policy.configureTruHub === undefined ? policy : rest;
   if (!policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return shared;
