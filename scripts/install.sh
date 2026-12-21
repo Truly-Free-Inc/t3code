@@ -22,6 +22,11 @@ repo="Truly-Free-Inc/t3code"
 cli_name="thehub"
 legacy_cli_name="trucode"
 base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
+# A machine set up before the rename keeps its data: ~/.thehub links to ~/.trucode.
+if [ -z "${T3CODE_HOME:-}" ] && [ ! -e "$HOME/.thehub" ] && [ ! -L "$HOME/.thehub" ] &&
+  [ -d "$HOME/.trucode" ] && [ ! -L "$HOME/.trucode" ]; then
+  ln -s .trucode "$HOME/.thehub" 2>/dev/null || :
+fi
 t3_home="${T3CODE_HOME:-$HOME/.thehub}"
 case "$t3_home" in
   /*) ;;
