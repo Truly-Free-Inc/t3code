@@ -72,7 +72,7 @@ const disconnected = Schema.Struct({ connected: Schema.Literal(false), message: 
 export const PersonalSlackToolkit = Toolkit.make(
   Tool.make("bot_slack_status", {
     ...options,
-    description: "Check whether the owner connected personal Slack DMs in TruHub.",
+    description: "Check whether the owner connected personal Slack DMs in The Hub.",
     success: Status,
   })
     .annotate(Tool.Readonly, true)

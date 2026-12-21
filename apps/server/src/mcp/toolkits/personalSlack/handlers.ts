@@ -143,7 +143,7 @@ const dms = Effect.fn("PersonalSlack.read")(function* <A>(
 ) {
   const { before, connected } = yield* status;
   if (!connected)
-    return { connected: false, message: "Connect personal Slack in TruHub first." } as const;
+    return { connected: false, message: "Connect personal Slack in The Hub first." } as const;
   const client = yield* SignedHttpClient;
   const result = yield* client
     .json(
