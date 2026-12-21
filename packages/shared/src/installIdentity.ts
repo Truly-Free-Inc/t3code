@@ -97,7 +97,9 @@ function patterns() {
   const siteUrl = `https?://(?:www\\.)?${escapeRegExp(["t3", "codes"].join("."))}(?![\\w.-]*\\w)`;
   // This fork's former names. Legacy install ids keep TruCode in lower case (~/.trucode,
   // trucode://, com.trulyfree.trucode); identifiers such as configureTruHub follow a letter.
-  const formerName = `(?<![\\w.])(?:${["Tru", "Code"].join("")}|${["Tru", "Hub"].join("")})(?!\\w)`;
+  // The old app's prompt to move to The Hub (DesktopTheHubBridge) names it on purpose; it never
+  // runs in The Hub, whose app id differs.
+  const formerName = `(?<![\\w.])(?:${["Tru", "Code"].join("")}|${["Tru", "Hub"].join("")}(?! is now The Hub\\b))(?!\\w)`;
   brandPatterns = {
     rename: new RegExp(
       [

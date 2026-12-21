@@ -42,6 +42,19 @@ describe("findUpstreamBrandLeaks for TruHub", () => {
     );
     expect(leaks.map((leak) => leak.match)).toEqual([TRUHUB, TRUHUB]);
   });
+
+  it("allows only the old app's prompt to move to The Hub", () => {
+    expect(
+      findUpstreamBrandLeaks(
+        `a("${TRUHUB} is now The Hub");b("${TRUHUB} is now The Hub. Install The Hub now?")`,
+      ),
+    ).toEqual([]);
+    expect(
+      findUpstreamBrandLeaks(`a("${TRUHUB} is now The Hubble");b("${TRUHUB} is now ready")`).map(
+        (leak) => leak.match,
+      ),
+    ).toEqual([TRUHUB, TRUHUB]);
+  });
 });
 
 describe("brandText", () => {
