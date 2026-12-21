@@ -928,7 +928,19 @@ export const AntigravityDriver: ProviderDriver<
           ),
           Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)),
         );
-      // The private home starts signed out, so `agy login` always asks for the plan.
+      if (unified) {
+        // A new sign-in replaces the profile's account and plan, and `agy login` only asks for a
+        // plan on a fresh sign-in, so the old sign-in goes first.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const logout = yield* runCli(["logout"]);
+            yield* Effect.all(
+              [Stream.runDrain(logout.stdout), Stream.runDrain(logout.stderr), logout.exitCode],
+              { concurrency: "unbounded", discard: true },
+            );
+          }),
+        ).pipe(Effect.timeoutOption("60 seconds"), Effect.ignore);
+      }
       const child = yield* runCli(unified ? ["login", "--no-browser"] : [...spawn.args, "--login"]);
       // Stays open after the code: `agy login` then reads the plan number.
       const lines = yield* Queue.unbounded<string>();

@@ -1659,6 +1659,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           );
           expect(finished.message).toBe("Signed in with Google.");
           expect((yield* h.fs.readFileString(cliLog)).trim().split("\n")).toEqual([
+            "logout",
             "login --no-browser",
             "code:4/0Ab-code",
             "plan:2",
