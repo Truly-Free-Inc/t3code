@@ -7,9 +7,13 @@ import {
   DesktopControlUnavailableError,
   type DesktopInk,
   type DesktopObserveResult,
+  MessageId,
+  type OrchestrationV2RunStatus,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Clock from "effect/Clock";
@@ -27,15 +31,27 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { type DesktopCommand, type Ink, parseCommands, type Point } from "./Commands.ts";
+import {
+  type DesktopCommand,
+  type Ink,
+  type MouseButton,
+  type MoveSpeedPreset,
+  parseCommands,
+  type Point,
+  type RasterTool,
+} from "./Commands.ts";
 
 /** Claude downscales images past this long edge, so larger frames only cost bytes. */
 const MAX_IMAGE_EDGE = 1568;
@@ -50,11 +66,33 @@ const HelperMark = Schema.Struct({
   height: Schema.optional(Schema.Number),
   text: Schema.optional(Schema.String),
   color: Schema.optional(Schema.String),
+  fill: Schema.optional(Schema.String),
   background: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  start: Schema.optional(Schema.Number),
+  end: Schema.optional(Schema.Number),
+  stroke: Schema.optional(Schema.Number),
+  size: Schema.optional(Schema.Number),
+  textStyle: Schema.optional(Schema.String),
+  font: Schema.optional(Schema.String),
+  bold: Schema.optional(Schema.Boolean),
+  wrap: Schema.optional(Schema.Number),
+  corner: Schema.optional(Schema.Number),
 });
 const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
-const HelperEvent = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
+const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
+const HelperPrompt = Schema.Struct({ event: Schema.Literal("prompt"), text: Schema.String });
+const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
+const HelperOpened = Schema.Struct({ event: Schema.Literal("opened") });
+/** From the pill: the user opening it, a request they typed or said, or closing it, which ends its session. */
+export type PillEvent =
+  | { readonly kind: "opened" }
+  | { readonly kind: "prompt"; readonly text: string }
+  | { readonly kind: "closed" };
+/** Why a batch ended early: a stop, steering, or the user taking back the pointer. */
+const BatchStop = Schema.Literals(["escape", "button", "shortcut", "steer", "user-input"]);
+type BatchStop = typeof BatchStop.Type;
 
 const HelperInfo = Schema.Struct({
   displays: Schema.Array(
@@ -72,6 +110,8 @@ const HelperInfo = Schema.Struct({
   accessibility: Schema.Boolean,
   screenRecording: Schema.Boolean,
   ink: Schema.Array(HelperMark),
+  heldModifiers: Schema.optional(Schema.Array(Schema.String)),
+  monotonicSeconds: Schema.optional(Schema.Number),
 });
 export type HelperInfo = typeof HelperInfo.Type;
 type HelperDisplay = HelperInfo["displays"][number];
@@ -84,25 +124,53 @@ const HelperActOutput = Schema.Struct({
       ms: Schema.optional(Schema.Number),
     }),
   ),
-  stopped: Schema.optional(StopReason),
+  stopped: Schema.optional(BatchStop),
 });
 export type HelperActOutput = typeof HelperActOutput.Type;
 
 /** One step as the helper runs it: everything in global display points. */
 export type HelperStep =
-  | Exclude<DesktopCommand, { readonly kind: "ink" | "scroll" | "click" | "move" }>
+  | Exclude<
+      DesktopCommand,
+      { readonly kind: "ink" | "raster" | "scroll" | "click" | "move" | "confirm" }
+    >
   | {
       readonly kind: "click";
-      readonly at: Point;
-      readonly button: "left" | "right";
+      readonly at: Point | undefined;
+      readonly button: MouseButton;
       readonly count: 1 | 2;
     }
-  | { readonly kind: "move"; readonly at: Point }
+  | {
+      readonly kind: "move";
+      readonly at: Point;
+      readonly ms?: number;
+      readonly preset?: MoveSpeedPreset;
+      readonly speed?: number;
+      readonly relativeX?: boolean;
+      readonly relativeY?: boolean;
+    }
+  | {
+      readonly kind: "confirm";
+      readonly cancel?: boolean;
+      readonly seconds: number;
+      readonly at: Point;
+      readonly label: string;
+    }
   | {
       readonly kind: "scroll";
       readonly at: Point | undefined;
       readonly dx: number;
       readonly dy: number;
+      readonly pixels?: boolean;
+    }
+  | {
+      readonly kind: "raster";
+      readonly tool: RasterTool;
+      readonly phase: "stroke" | "continue" | "up";
+      readonly points: ReadonlyArray<Point>;
+      readonly color?: string;
+      readonly size?: number;
+      readonly speed?: number;
     }
   | {
       readonly kind: "ink";
@@ -113,7 +181,18 @@ export type HelperStep =
       readonly height?: number;
       readonly text?: string;
       readonly color?: string;
+      readonly fill?: string;
       readonly background?: string;
+      readonly name?: string;
+      readonly start?: number;
+      readonly end?: number;
+      readonly stroke?: number;
+      readonly size?: number;
+      readonly textStyle?: string;
+      readonly font?: string;
+      readonly bold?: boolean;
+      readonly wrap?: number;
+      readonly corner?: number;
     };
 
 export interface CaptureOptions {
@@ -145,6 +224,18 @@ export class MacHelper extends Context.Service<
     readonly stop: Effect.Effect<void>;
     /** The user stopping the agent from the Mac: Escape twice, the pill's Stop, or the shortcut. */
     readonly stops: Stream.Stream<StopReason>;
+    readonly prompts: Stream.Stream<PillEvent>;
+    /** The helper ended without being asked to, as on a crash. */
+    readonly exits: Stream.Stream<void>;
+    /** Opens the pill's composer. */
+    readonly openLauncher: Effect.Effect<void, DesktopControlUnavailableError>;
+    /** The agent's turn, for the pill: working, or over with a last word. */
+    readonly status: (
+      working: boolean,
+      text: string,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** The agent's answer so far, shown on screen under the pill; empty clears it. */
+    readonly reply: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
 
@@ -153,20 +244,144 @@ export class Turns extends Context.Service<
   Turns,
   {
     /** The thread's active run, else its latest; null when the thread is gone or unreadable. */
-    readonly current: (threadId: ThreadId) => Effect.Effect<{ readonly run: RunId | null } | null>;
+    readonly current: (
+      threadId: ThreadId,
+    ) => Effect.Effect<{ readonly run: RunId | null; readonly running: boolean } | null>;
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /** The user's words to a thread: they steer its running turn, or start its next one. */
+    readonly send: (
+      threadId: ThreadId,
+      text: string,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** A new thread in the scratch project for the user's request, with `like`'s model if set. */
+    readonly launch: (
+      text: string,
+      like: ThreadId | undefined,
+    ) => Effect.Effect<ThreadId, DesktopControlUnavailableError>;
+    /** Every change of every run's status. */
+    readonly runs: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly status: OrchestrationV2RunStatus;
+    }>;
+    /** Every assistant message as it streams: the whole text so far. */
+    readonly answers: Stream.Stream<{ readonly threadId: ThreadId; readonly text: string }>;
   }
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
+// The agent sees only the text, so it says where the request came from and what to reach for.
+const fromPill = (text: string) =>
+  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act. Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.]\n\n${text}`;
+
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const launches = yield* ThreadLaunchService.ThreadLaunchService;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const settings = yield* ServerSettingsService;
+  const random = yield* SecureRandom.SecureRandom;
   const shellOf = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  const couldNot = (what: string) => () =>
+    unavailable(`TruHub could not ${what} the request from the pill.`);
+  // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
+  const snooze = Effect.fn("Turns.snooze")(function* (threadId: ThreadId) {
+    yield* threads
+      .dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`desktop-pill:snooze:${yield* random.uuidV4()}`),
+        threadId,
+        snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Desktop control could not snooze the pill's thread", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
+  });
   return Turns.of({
     current: Effect.fn("Turns.current")(function* (threadId) {
       const shell = yield* shellOf(threadId);
-      return shell === null ? null : { run: shell.activeRunId ?? shell.latestRunId };
+      return shell === null
+        ? null
+        : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
     }),
+    send: Effect.fn("Turns.send")(function* (threadId, text) {
+      const shell = yield* shellOf(threadId);
+      if (shell === null) return yield* couldNot("send")();
+      const id = yield* random.uuidV4();
+      yield* threads
+        .sendToThread({
+          projectId: shell.projectId,
+          commandId: CommandId.make(`desktop-pill:${id}`),
+          threadId,
+          messageId: MessageId.make(`desktop-pill:${id}`),
+          text: fromPill(text),
+          attachments: [],
+          mode: "auto",
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.mapError(couldNot("send")));
+      yield* snooze(threadId);
+    }),
+    launch: Effect.fn("Turns.launch")(function* (text, like) {
+      const { projectId } = yield* folders.ensureScratchProject.pipe(
+        Effect.mapError(couldNot("start a thread for")),
+      );
+      const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const latest =
+        like ??
+        (yield* threads.listProjectThreads({ includeSubagents: false }).pipe(
+          Effect.map((all) => all[0]?.id),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      const model = latest === undefined ? null : yield* shellOf(latest);
+      const modelSelection = current?.defaultModelSelection ?? model?.modelSelection;
+      if (modelSelection === undefined) {
+        return yield* unavailable(
+          "Start a thread in TruHub once so the pill knows which model to use.",
+        );
+      }
+      const id = yield* random.uuidV4();
+      const launched = yield* launches
+        .launch({
+          commandId: CommandId.make(`desktop-pill:${id}`),
+          projectId,
+          title: text.slice(0, 80),
+          generateTitle: true,
+          modelSelection,
+          runtimeMode: model?.runtimeMode ?? "full-access",
+          interactionMode: "default",
+          // Kept together in the sidebar, apart from the user's own threads.
+          group: { id: "tandem", name: "Tandem" },
+          workspaceStrategy: { type: "root" },
+          initialMessage: {
+            messageId: MessageId.make(`desktop-pill:${id}`),
+            text: fromPill(text),
+            attachments: [],
+          },
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.mapError(couldNot("start a thread for")));
+      yield* snooze(launched.threadId);
+      return launched.threadId;
+    }),
+    runs: orchestrator.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "run.created" || event.type === "run.updated"),
+      Stream.map((event) => ({ threadId: event.payload.threadId, status: event.payload.status })),
+      Stream.catchCause(() => Stream.empty),
+    ),
+    answers: orchestrator.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "message.updated"),
+      Stream.map((event) => event.payload),
+      Stream.filter((message) => message.role === "assistant"),
+      Stream.map((message) => ({ threadId: message.threadId, text: message.text })),
+      Stream.catchCause(() => Stream.empty),
+    ),
     interrupt: Effect.fn("Turns.interrupt")(function* (threadId, reason) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return;
@@ -204,6 +419,8 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
     ) => Effect.Effect<DesktopActResult, DesktopControlError>;
+    /** Opens the pill's composer on the Mac, for TruHub's own button. */
+    readonly openLauncher: Effect.Effect<void, DesktopControlError>;
   }
 >()("t3/desktopControl/DesktopControl") {}
 
@@ -220,20 +437,31 @@ const imageSize = (display: { readonly width: number; readonly height: number })
 
 const DETAILS: Readonly<Record<string, string>> = {
   "no-such-app": "No app by that name. Use the name shown in the Dock or the Applications folder.",
-  "no-such-mark": "No mark with that id is on screen.",
+  "no-such-mark": "No mark with that id or name is on screen.",
+  "hotkey-off":
+    "That system shortcut is turned off or has no keys. The user can set it in System Settings > Keyboard > Keyboard Shortcuts; press its keys directly instead.",
 };
 
-const usesInput = (command: DesktopCommand) => command.kind !== "ink" && command.kind !== "clear";
+const usesInput = (command: DesktopCommand) =>
+  command.kind !== "ink" &&
+  command.kind !== "raster" &&
+  command.kind !== "clear" &&
+  command.kind !== "pill" &&
+  command.kind !== "confirm" &&
+  command.kind !== "speed" &&
+  command.kind !== "angle";
 
 const describedOf = (command: DesktopCommand) =>
-  (command.kind === "click" || command.kind === "move") && "description" in command.at
+  (command.kind === "click" || command.kind === "move") &&
+  command.at !== undefined &&
+  "description" in command.at
     ? command.at.description
     : undefined;
 
 const FRAME_INTERVAL = Duration.seconds(1);
 /** A frame this new, with nothing done since, is the screen as it is. */
 const FRESH_FRAME_MS = 1200;
-/** Frames stop this long after the agent's last desktop call. */
+/** Frames run while the pill is open, and stop this long after the agent's last desktop call. */
 const STREAM_IDLE_MS = 20_000;
 /** Above this shrink, as on an ultrawide, a description is found again on a closer look. */
 const ZOOM_ABOVE_SHRINK = 1.6;
@@ -241,8 +469,40 @@ const ZOOM_ABOVE_SHRINK = 1.6;
 const STOPPED: Readonly<Record<StopReason, string>> = {
   escape: "The user pressed Escape twice",
   button: "The user pressed Stop",
-  shortcut: "The user pressed Control-Option-Space",
+  shortcut: "The user pressed Control-Option-Escape",
 };
+
+/** A pill request stopped the batch; it is the thread's next message. */
+const STEERED =
+  "The user sent you a new request from the Tandem pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
+const USER_INTERRUPTED =
+  "Blocked or interrupted by user input. Earlier commands may already have taken effect; check a fresh screenshot before continuing.";
+
+/** The pill's last word for a run that ended. */
+const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
+  completed: "Done",
+  interrupted: "Stopped",
+  cancelled: "Stopped",
+  rolled_back: "Stopped",
+  failed: "Failed",
+};
+/** Restart a helper that ended on its own after this long. */
+const HELPER_RESTART = Duration.seconds(1);
+const ANSWER_BATCH = Duration.millis(120);
+const QUIET_REPLY_WORDS = 3;
+const wordCount = (text: string) => text.split(/\s+/).filter((word) => word !== "").length;
+
+/** An answer as the pill shows it: plain text, without Markdown's marks. */
+const plainAnswer = (markdown: string) =>
+  markdown
+    .replace(/^ {0,3}(```|~~~).*$/gm, "")
+    .replace(/^ {0,3}#{1,6}\s+/gm, "")
+    .replace(/^(\s*)[-*+]\s+/gm, "$1• ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
@@ -269,9 +529,88 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const current = yield* turns.current(threadId);
     if (current === null) return;
     yield* Ref.update(stopped, (map) => new Map(map).set(threadId, current.run));
-    yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops desktop control`);
+    yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
+
+  // While desktop control is on, the helper runs, so the pill and its shortcuts are always there.
+  const wanted = settings.getSettings.pipe(
+    Effect.map((current) => platform === "darwin" && current.enableDesktopControl),
+    Effect.orElseSucceed(() => false),
+  );
+  const keep = Effect.gen(function* () {
+    if (yield* wanted) yield* helper.info.pipe(Effect.ignore);
+    else yield* helper.stop;
+  });
+  yield* keep.pipe(Effect.forkScoped);
+  yield* settings.streamChanges.pipe(
+    Stream.map((current) => current.enableDesktopControl),
+    Stream.changes,
+    Stream.runForEach(() => keep),
+    Effect.forkScoped,
+  );
+  yield* helper.exits.pipe(
+    Stream.runForEach(() => Effect.sleep(HELPER_RESTART).pipe(Effect.andThen(keep))),
+    Effect.forkScoped,
+  );
+
+  // The pill shows the owner's turn. Only changes reach the helper, which queues behind a batch.
+  const shown = yield* Ref.make<string | undefined>(undefined);
+  const show = Effect.fn("DesktopControl.show")(function* (working: boolean, text: string) {
+    const key = `${working}:${text}`;
+    if ((yield* Ref.getAndSet(shown, key)) === key || !(yield* wanted)) return;
+    yield* helper.status(working, text).pipe(Effect.ignore);
+  });
+  yield* turns.runs.pipe(
+    Stream.runForEach(({ threadId, status }) =>
+      Effect.gen(function* () {
+        if (threadId !== (yield* Ref.get(owner))) return;
+        const word = FINISHED[status];
+        yield* word === undefined ? show(true, "Thinking") : show(false, word);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+
+  // While the pill is open, its requests go to one thread: the one using the desktop if it is
+  // running, else the session's. Closing the pill ends the session; the next request starts a thread.
+  const session = yield* Ref.make<ThreadId | undefined>(undefined);
+  // The session's answers show on screen under the pill, as they stream. Updates come in bursts;
+  // only the latest of each short window reaches the helper, which waits behind a running batch.
+  const answered = yield* Ref.make("");
+  yield* turns.answers.pipe(
+    Stream.filterEffect(({ threadId }) =>
+      Ref.get(session).pipe(Effect.map((current) => current === threadId)),
+    ),
+    Stream.groupedWithin(256, ANSWER_BATCH),
+    Stream.runForEach((batch) =>
+      Effect.gen(function* () {
+        const text = plainAnswer(batch.at(-1)?.text ?? "");
+        // "Done." and the like say nothing the pill's status doesn't; only words worth reading show.
+        if (wordCount(text) <= QUIET_REPLY_WORDS) return;
+        if ((yield* Ref.getAndSet(answered, text)) === text) return;
+        yield* helper.reply(text).pipe(Effect.ignore);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* (text: string) {
+    yield* Ref.set(answered, "");
+    const using = yield* Ref.get(owner);
+    const running = using !== undefined && (yield* turns.current(using))?.running === true;
+    const target = running ? using : yield* Ref.get(session);
+    const sent =
+      target === undefined
+        ? false
+        : yield* turns.send(target, text).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+    const threadId = sent && target !== undefined ? target : yield* turns.launch(text, using);
+    yield* Ref.set(session, threadId);
+    yield* Ref.set(owner, threadId);
+    yield* show(true, "Thinking");
+  });
 
   const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
     const threadId = caller.threadId;
@@ -281,7 +620,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       const current = yield* turns.current(threadId);
       if (current !== null && current.run === map.get(threadId)) {
         return yield* unavailable(
-          "The user stopped desktop control for this turn. Don't use it again until they send a new message.",
+          "The user stopped Tandem for this turn. Don't use it again until they send a new message.",
         );
       }
       yield* Ref.update(stopped, (all) => {
@@ -303,7 +642,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (!current.enableDesktopControl) {
       yield* helper.stop;
       return yield* unavailable(
-        "Desktop control is turned off in TruHub Settings > Labs. Ask the user to turn it on.",
+        "Tandem is turned off in TruHub Settings > Labs. Ask the user to turn it on.",
       );
     }
     return yield* helper.info;
@@ -314,19 +653,25 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       `macOS has not given ${permissionHolder} Screen Recording access. Ask the user to allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then restart it.`,
     );
 
-  const pickDisplay = (info: HelperInfo, index: number | undefined) => {
-    const chosen = info.displays[index ?? 0];
-    return chosen === undefined
-      ? Effect.fail(
-          unavailable(`No display ${index}. There are ${info.displays.length}, from 0 (main).`),
-        )
-      : Effect.succeed(chosen);
-  };
-
   const displayOf = (displays: ReadonlyArray<HelperDisplay>, p: Point) =>
     displays.findIndex(
       (d) => p.x >= d.x && p.y >= d.y && p.x < d.x + d.width && p.y < d.y + d.height,
     );
+
+  const pickDisplay = (info: HelperInfo, index: number | undefined) => {
+    const resolved =
+      index ??
+      (() => {
+        const underPointer = displayOf(info.displays, info.pointer);
+        return underPointer === -1 ? 0 : underPointer;
+      })();
+    const chosen = info.displays[resolved];
+    return chosen === undefined
+      ? Effect.fail(
+          unavailable(`No display ${index}. There are ${info.displays.length}, from 0 (main).`),
+        )
+      : Effect.succeed({ index: resolved, display: chosen });
+  };
 
   // Marks are stored in global points; the agent reads them in the pixels of the display they're on.
   const inkInPixels = (info: HelperInfo): ReadonlyArray<DesktopInk> =>
@@ -350,7 +695,19 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           ...(mark.height === undefined ? {} : { height: Math.round(mark.height * scale) }),
           ...(mark.text === undefined ? {} : { text: mark.text }),
           ...(mark.color === undefined ? {} : { color: mark.color }),
+          ...(mark.fill === undefined ? {} : { fill: mark.fill }),
           ...(mark.background === undefined ? {} : { background: mark.background }),
+          ...(mark.name === undefined ? {} : { name: mark.name }),
+          ...(mark.start === undefined ? {} : { start: mark.start }),
+          ...(mark.end === undefined ? {} : { end: mark.end }),
+          ...(mark.textStyle === undefined ? {} : { textStyle: mark.textStyle }),
+          ...(mark.font === undefined ? {} : { font: mark.font }),
+          ...(mark.bold === undefined ? {} : { bold: mark.bold }),
+          ...Object.fromEntries(
+            (["stroke", "size", "wrap", "corner"] as const).flatMap((key) =>
+              mark[key] === undefined ? [] : [[key, Math.round(mark[key] * scale)]],
+            ),
+          ),
         },
       ];
     });
@@ -367,6 +724,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const lastCall = yield* Ref.make(0);
   const streamed = yield* Ref.make<HelperDisplay | undefined>(undefined);
   const streaming = yield* Ref.make(false);
+  const pillOpen = yield* Ref.make(false);
 
   const shoot = Effect.fn("DesktopControl.shoot")(function* (
     display: HelperDisplay,
@@ -407,7 +765,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* Effect.sleep(FRAME_INTERVAL);
       const idle = (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastCall));
       const display = yield* Ref.get(streamed);
-      if (idle > STREAM_IDLE_MS || display === undefined) return;
+      if ((idle > STREAM_IDLE_MS && !(yield* Ref.get(pillOpen))) || display === undefined) return;
       yield* shoot(display, true);
     }
   }).pipe(Effect.ignore, Effect.ensuring(Ref.set(streaming, false)));
@@ -418,6 +776,40 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (!(yield* finder.configured)) return;
     if (!(yield* Ref.getAndSet(streaming, true))) yield* Effect.forkIn(stream, layerScope);
   });
+
+  // An open pill means a request about the screen is coming: frames start now, of the display
+  // the pointer is on, so the agent's first look and the click finder's first read are ready.
+  const watchScreen = Effect.fn("DesktopControl.watchScreen")(function* () {
+    yield* Ref.set(pillOpen, true);
+    const info = yield* ready;
+    if (!info.screenRecording) return;
+    const index = displayOf(info.displays, info.pointer);
+    const display = info.displays[index === -1 ? 0 : index];
+    if (display === undefined) return;
+    yield* Ref.set(streamed, display);
+    yield* shoot(display, true);
+    if (!(yield* Ref.getAndSet(streaming, true))) yield* Effect.forkIn(stream, layerScope);
+  });
+  yield* helper.prompts.pipe(
+    Stream.runForEach((event) =>
+      (event.kind === "opened"
+        ? watchScreen().pipe(Effect.ignore)
+        : event.kind === "closed"
+          ? Ref.set(pillOpen, false).pipe(
+              Effect.andThen(Ref.set(session, undefined)),
+              Effect.andThen(Ref.set(answered, "")),
+            )
+          : onPrompt(event.text)
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Desktop control could not take the pill's request", {
+            reason: error.reason,
+          }).pipe(Effect.andThen(show(false, "Couldn't send"))),
+        ),
+      ),
+    ),
+    Effect.forkScoped,
+  );
 
   /** A description to global points: once on the frame, then zoomed in when it was shrunk a lot. */
   const locate = Effect.fn("DesktopControl.locate")(function* (
@@ -450,7 +842,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* admit(caller);
     const info = yield* ready;
     if (!info.screenRecording) return yield* noScreenRecording();
-    const display = yield* pickDisplay(info, input.display);
+    const { index: displayIndex, display } = yield* pickDisplay(info, input.display);
     yield* touch(display);
     const size = imageSize(display);
     const shot = yield* frameOf(display);
@@ -458,7 +850,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
     return {
-      display: input.display ?? 0,
+      display: displayIndex,
       displays: info.displays.map((d, index) => ({
         index,
         width: imageSize(d).width,
@@ -468,6 +860,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       frontApp: info.front?.name ?? null,
       pointer: onDisplay ? { x: Math.floor(px), y: Math.floor(py) } : null,
       ink: inkInPixels(info),
+      ...(info.heldModifiers === undefined ? {} : { heldModifiers: info.heldModifiers }),
+      ...(info.monotonicSeconds === undefined ? {} : { monotonicSeconds: info.monotonicSeconds }),
       screenshot: {
         mimeType: "image/jpeg" as const,
         data: shot.data,
@@ -483,7 +877,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   ) {
     yield* admit(caller);
     const info = yield* ready;
-    const display = yield* pickDisplay(info, input.display);
+    const { display } = yield* pickDisplay(info, input.display);
     const size = imageSize(display);
     const parsed = parseCommands(input.commands, size);
     if (!parsed.ok) {
@@ -507,13 +901,83 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       y: Math.floor((p.y - display.y) * size.scale),
     });
     const toPoints = (pixels: number) => pixels / size.scale;
+    const inkStep = (ink: Ink): HelperStep => {
+      const sized = (value: number | undefined) =>
+        value === undefined ? undefined : toPoints(value);
+      const options = Object.fromEntries(
+        Object.entries({
+          color: ink.color,
+          fill: ink.fill,
+          background: ink.background,
+          name: ink.name,
+          textStyle: ink.textStyle,
+          font: ink.font,
+          bold: ink.bold,
+          stroke: sized(ink.stroke),
+          size: sized(ink.size),
+          wrap: sized(ink.wrap),
+          corner: sized(ink.corner),
+        }).filter(([, value]) => value !== undefined),
+      );
+      const step = { kind: "ink" as const, shape: ink.shape, ...options };
+      switch (ink.shape) {
+        case "point":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            ...(ink.text === undefined ? {} : { text: ink.text }),
+          };
+        case "text":
+        case "label":
+          return { ...step, points: [toGlobal(ink.at)], text: ink.text };
+        case "circle":
+          return { ...step, points: [toGlobal(ink.at)], radius: toPoints(ink.radius) };
+        case "arc":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            radius: toPoints(ink.radius),
+            start: ink.start,
+            end: ink.end,
+          };
+        case "arrow":
+        case "line":
+          return { ...step, points: [toGlobal(ink.from), toGlobal(ink.to)] };
+        case "polyline":
+          return { ...step, points: ink.points.map(toGlobal) };
+        case "highlight":
+        case "rect":
+        case "platter":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            width: toPoints(ink.width),
+            height: toPoints(ink.height),
+          };
+      }
+    };
     const stepOf = (command: DesktopCommand, found: Point | undefined): HelperStep => {
       switch (command.kind) {
         case "click":
-        case "move":
-          return { ...command, at: found ?? toGlobal(command.at as Point) };
+          return {
+            ...command,
+            at: found ?? (command.at === undefined ? undefined : toGlobal(command.at as Point)),
+          };
+        case "move": {
+          if (found !== undefined) return { ...command, at: found };
+          const raw = command.at as Point;
+          return {
+            ...command,
+            at: {
+              x: command.relativeX ? raw.x / size.scale : display.x + (raw.x + 0.5) / size.scale,
+              y: command.relativeY ? raw.y / size.scale : display.y + (raw.y + 0.5) / size.scale,
+            },
+          };
+        }
         case "drag":
           return { ...command, from: toGlobal(command.from), to: toGlobal(command.to) };
+        case "pill":
+          return { kind: "pill", at: command.at && toGlobal(command.at) };
         case "scroll": {
           const sign = command.direction === "up" || command.direction === "left" ? 1 : -1;
           const vertical = command.direction === "up" || command.direction === "down";
@@ -522,58 +986,19 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             at: command.at && toGlobal(command.at),
             dx: vertical ? 0 : sign * command.amount,
             dy: vertical ? sign * command.amount : 0,
+            ...(command.pixels ? { pixels: true } : {}),
           };
         }
-        case "ink": {
-          const ink = command.ink;
-          const paint = {
-            ...(ink.color === undefined ? {} : { color: ink.color }),
-            ...(ink.background === undefined ? {} : { background: ink.background }),
+        case "confirm":
+          return command.cancel ? command : { ...command, at: toGlobal(command.at) };
+        case "ink":
+          return inkStep(command.ink);
+        case "raster":
+          return {
+            ...command,
+            points: command.points.map(toGlobal),
+            ...(command.size === undefined ? {} : { size: toPoints(command.size) }),
           };
-          switch (ink.shape) {
-            case "point":
-              return {
-                kind: "ink",
-                shape: "point",
-                points: [toGlobal(ink.at)],
-                ...(ink.text === undefined ? {} : { text: ink.text }),
-                ...paint,
-              };
-            case "text":
-              return {
-                kind: "ink",
-                shape: "text",
-                points: [toGlobal(ink.at)],
-                text: ink.text,
-                ...paint,
-              };
-            case "circle":
-              return {
-                kind: "ink",
-                shape: "circle",
-                points: [toGlobal(ink.at)],
-                radius: toPoints(ink.radius),
-                ...paint,
-              };
-            case "arrow":
-              return {
-                kind: "ink",
-                shape: "arrow",
-                points: [toGlobal(ink.from), toGlobal(ink.to)],
-                ...paint,
-              };
-            case "highlight":
-              return {
-                kind: "ink",
-                shape: "highlight",
-                points: [toGlobal(ink.at)],
-                width: toPoints(ink.width),
-                height: toPoints(ink.height),
-                ...paint,
-              };
-          }
-        }
-        // falls through: every ink shape returns above
         default:
           return command;
       }
@@ -584,7 +1009,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const results: Array<DesktopActLineResult> = [];
     const found = new Map<number, { readonly at: Point; readonly ms: number }>();
     let pending: Array<{ readonly index: number; readonly step: HelperStep }> = [];
-    let stopped: StopReason | undefined;
+    let stopped: BatchStop | undefined;
     const flush = Effect.gen(function* () {
       if (pending.length === 0) return true;
       const run = pending;
@@ -650,11 +1075,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? { results: all }
       : {
           results: all,
-          stopped: `${STOPPED[stopped]}, which stops desktop control and ends this turn.`,
+          stopped:
+            stopped === "steer"
+              ? STEERED
+              : stopped === "user-input"
+                ? USER_INTERRUPTED
+                : `${STOPPED[stopped]}, which stops Tandem and ends this turn.`,
         };
   });
 
-  return DesktopControl.of({ observe, act });
+  const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
+
+  return DesktopControl.of({ observe, act, openLauncher });
 });
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
@@ -666,7 +1098,10 @@ const Reply = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 const decodeReply = Schema.decodeUnknownEffect(Reply);
-const isHelperEvent = Schema.is(HelperEvent);
+const isHelperStop = Schema.is(HelperStop);
+const isHelperPrompt = Schema.is(HelperPrompt);
+const isHelperClosed = Schema.is(HelperClosed);
+const isHelperOpened = Schema.is(HelperOpened);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const HELPER_NAME = "t3-desktop-control";
@@ -688,6 +1123,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const lock = yield* Semaphore.make(1);
   const current = yield* Ref.make(Option.none<Running>());
   const stops = yield* PubSub.unbounded<StopReason>();
+  const prompts = yield* PubSub.unbounded<PillEvent>();
+  const exits = yield* PubSub.unbounded<void>();
   let nextId = 1;
 
   // An override, the path the desktop app passes, then a build in this checkout (dev servers).
@@ -736,12 +1173,30 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
       // Lines with no id are the helper's own events; the rest answer requests in order.
       Stream.runForEach((value) =>
-        isHelperEvent(value)
+        isHelperStop(value)
           ? PubSub.publish(stops, value.reason)
-          : Queue.offer(replies, Option.some(value)),
+          : isHelperPrompt(value)
+            ? PubSub.publish(prompts, { kind: "prompt", text: value.text })
+            : isHelperClosed(value)
+              ? PubSub.publish(prompts, { kind: "closed" })
+              : isHelperOpened(value)
+                ? PubSub.publish(prompts, { kind: "opened" })
+                : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
+      // An exit we didn't ask for: the running helper is still current.
+      Effect.ensuring(
+        Ref.get(current).pipe(
+          Effect.flatMap((now) =>
+            Option.isSome(now) && now.value.scope === scope
+              ? Ref.set(current, Option.none()).pipe(
+                  Effect.andThen(PubSub.publish(exits, undefined)),
+                )
+              : Effect.void,
+          ),
+        ),
+      ),
       Effect.forkIn(scope),
     );
     yield* handle.stderr.pipe(Stream.runDrain, Effect.ignore, Effect.forkIn(scope));
@@ -828,11 +1283,68 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     Ref.get(current).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: end }))),
   );
 
-  return MacHelper.of({ info, capture, act, stop, stops: Stream.fromPubSub(stops) });
+  const done = (value: unknown) =>
+    decodeReply(value).pipe(Effect.mapError(unreadable), Effect.asVoid);
+  const openLauncher = request({ op: "launcher" }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const status = (working: boolean, text: string) =>
+    request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
+  const reply = (text: string) =>
+    request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
+
+  return MacHelper.of({
+    info,
+    capture,
+    act,
+    stop,
+    stops: Stream.fromPubSub(stops),
+    prompts: Stream.fromPubSub(prompts),
+    exits: Stream.fromPubSub(exits),
+    openLauncher,
+    status,
+    reply,
+  });
 });
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(Layer.effect(MacHelper, makeMacHelper())),
   Layer.provide(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
+);
+
+/** Opens the pill from TruHub's own interface; refuses while the `desktop_control` flag is off. */
+export class DesktopLauncher extends Context.Service<
+  DesktopLauncher,
+  { readonly open: Effect.Effect<void, DesktopControlUnavailableError> }
+>()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
+
+const toUnavailable = (error: DesktopControlError) =>
+  error._tag === "DesktopControlUnavailableError" ? error : unavailable(error.message);
+
+const launcherOff = () =>
+  unavailable("Desktop control is off. Start TruHub with the desktop_control flag.");
+
+/** Opens the pill; servers built without the launcher layer (tests, the CLI) answer as if it were off. */
+export const openLauncher = (launcher: Option.Option<DesktopLauncher["Service"]>) =>
+  Option.match(launcher, {
+    onNone: () => Effect.fail(launcherOff()),
+    onSome: (found) => found.open,
+  });
+
+/** Built at startup, so the helper and its pill are up whenever desktop control is on. */
+export const layerLauncher = Layer.unwrap(
+  Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
+    Option.isSome(flags) && flags.value.desktopControl
+      ? Layer.effect(
+          DesktopLauncher,
+          Effect.map(DesktopControl, (desktop) =>
+            DesktopLauncher.of({ open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)) }),
+          ),
+        ).pipe(Layer.provide(layer))
+      : Layer.succeed(
+          DesktopLauncher,
+          DesktopLauncher.of({
+            open: Effect.fail(launcherOff()),
+          }),
+        ),
+  ),
 );
