@@ -1,6 +1,6 @@
 import type { ExpoConfig } from "expo/config";
 
-import { brandText, MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
+import { brandText, INSTALL_IDENTITY, MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -174,7 +174,12 @@ function withTruCodeVariant(upstream: (typeof VARIANT_CONFIG)[AppVariant]) {
 
 /** Copy the OS shows from the config (permission prompts, widget descriptions). */
 function brandNativeCopy<T>(value: T): T {
-  if (typeof value === "string") return brandText(value) as T;
+  // The phone app keeps its store name, so its prompts name it rather than the desktop app.
+  if (typeof value === "string")
+    return brandText(value).replaceAll(
+      INSTALL_IDENTITY.productName,
+      MOBILE_IDENTITY.productName,
+    ) as T;
   if (Array.isArray(value)) return value.map(brandNativeCopy) as T;
   if (
     value !== null &&
