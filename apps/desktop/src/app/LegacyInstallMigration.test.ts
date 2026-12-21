@@ -16,12 +16,18 @@ function fakeHost(input: {
   readonly failRename?: (from: string) => boolean;
   readonly bundleIds?: Record<string, string>;
   readonly alivePolls?: number;
+  readonly files?: Record<string, string>;
+  readonly links?: Record<string, string>;
+  /** Pids alive until osascript asks the old app to quit (or forever, with `stubborn`). */
+  readonly running?: readonly number[];
+  readonly stubborn?: boolean;
 }) {
   const entries = new Map(Object.entries(input.entries));
   const commands: string[] = [];
   const logs = new Map<string, string>();
   let clock = 0;
   let alivePolls = input.alivePolls ?? 0;
+  const running = new Set(input.running ?? []);
   const under = (root: string) =>
     [...entries.keys()].filter((path) => path === root || path.startsWith(`${root}/`));
   const host: MigrationHost = {
@@ -38,6 +44,13 @@ function fakeHost(input: {
       }
     },
     symlink: (_target, path) => void entries.set(path, "symlink"),
+    readFile: (path) => input.files?.[path],
+    readLink: (path) => input.links?.[path],
+    writeFile: (path) => {
+      const parent = path.slice(0, path.lastIndexOf("/"));
+      if (!entries.has(parent)) entries.set(parent, "directory");
+      entries.set(path, "file");
+    },
     remove: (path) => under(path).forEach((entry) => entries.delete(entry)),
     appendLog: (path, text) => {
       logs.set(path, (logs.get(path) ?? "") + text);
@@ -45,6 +58,7 @@ function fakeHost(input: {
     },
     run: (file, args) => {
       commands.push([file, ...args].join(" "));
+      if (file === "/usr/bin/osascript" && !input.stubborn) running.clear();
       if (file === "/usr/bin/plutil") {
         const id = input.bundleIds?.[args.at(-1)!];
         if (id === undefined) throw new Error("no such plist");
@@ -52,7 +66,7 @@ function fakeHost(input: {
       }
       return "";
     },
-    isProcessAlive: () => alivePolls-- > 0,
+    isProcessAlive: (pid) => running.has(pid) || (pid === 4242 && alivePolls-- > 0),
     sleep: (ms) => void (clock += ms),
     now: () => clock,
   };
@@ -115,6 +129,8 @@ describe("migrateLegacyInstall", () => {
     expect(entries.has(PLIST)).toBe(false);
     expect(entries.has(OLD_APP)).toBe(false);
     expect(commands[0]).toBe("/bin/launchctl bootout gui/501/com.trulyfree.trucode.service");
+    expect(result.restoreService).toBe(true);
+    expect(entries.get(`${HOME}/.thehub/restore-background-service`)).toBe("file");
     expect(
       logLines(logs, `${HOME}/.thehub/logs/migration.ndjson`).map(
         ({ step, outcome }) => `${step}:${outcome}`,
@@ -201,6 +217,65 @@ describe("migrateLegacyInstall", () => {
     });
     migrateLegacyInstall(foreign.host, {});
     expect(foreign.entries.has(OLD_APP)).toBe(true);
+  });
+
+  const RUNNING_STATE = {
+    files: { [`${HOME}/.trucode/userdata/server-runtime.json`]: JSON.stringify({ pid: 700 }) },
+    links: { [`${APP_DATA}/trucode/SingletonLock`]: "TF-MAC-71787" },
+    running: [700, 71787],
+  };
+
+  it("asks a running old app to quit, then migrates once it has", () => {
+    const { host, entries, commands } = fakeHost({ entries: LEGACY_INSTALL, ...RUNNING_STATE });
+    const result = migrateLegacyInstall(host, {});
+    expect(commands).toContain(
+      '/usr/bin/osascript -e tell application id "com.trulyfree.trucode" to quit',
+    );
+    expect(result.homeOverride).toBeUndefined();
+    expect(entries.get(`${HOME}/.thehub/userdata/statev2.sqlite`)).toBe("file");
+    expect(entries.get(`${APP_DATA}/thehub/Local Storage`)).toBe("directory");
+  });
+
+  it("leaves everything in place while the old app keeps running, and moves it next launch", () => {
+    const first = fakeHost({ entries: LEGACY_INSTALL, ...RUNNING_STATE, stubborn: true });
+    const result = migrateLegacyInstall(first.host, {});
+
+    expect(result.homeOverride).toBe(`${HOME}/.trucode`);
+    expect(first.host.now()).toBe(30_000);
+    expect(first.entries.get(`${HOME}/.trucode/userdata/statev2.sqlite`)).toBe("file");
+    expect(first.entries.has(`${HOME}/.thehub`)).toBe(false);
+    expect(first.entries.get(`${APP_DATA}/trucode/Local Storage`)).toBe("directory");
+    expect(first.entries.has(OLD_APP)).toBe(true);
+    // The service is still restored once the home has moved.
+    expect(first.entries.get(`${HOME}/.trucode/restore-background-service`)).toBe("file");
+    const deferred = logLines(first.logs, `${HOME}/.trucode/logs/migration.ndjson`).find(
+      (entry) => entry.step === "legacy-running",
+    );
+    expect(deferred?.outcome).toBe("deferred");
+
+    // This run's Electron profile is a placeholder; the next launch replaces it with the old one.
+    const placeholder = `${APP_DATA}/thehub/.legacy-profile-pending`;
+    expect(first.entries.get(placeholder)).toBe("file");
+    const next = fakeHost({
+      entries: Object.fromEntries(first.entries) as Record<string, "directory" | "file">,
+    });
+    const again = migrateLegacyInstall(next.host, {});
+    expect(again.homeOverride).toBeUndefined();
+    expect(next.entries.get(`${HOME}/.thehub/restore-background-service`)).toBe("file");
+    expect(next.entries.get(`${APP_DATA}/thehub/Local Storage`)).toBe("directory");
+    expect(next.entries.has(placeholder)).toBe(false);
+    expect(next.entries.has(`${APP_DATA}/trucode`)).toBe(false);
+  });
+
+  it("ignores pids the old install recorded that are no longer running", () => {
+    const { host, entries, commands } = fakeHost({
+      entries: LEGACY_INSTALL,
+      ...RUNNING_STATE,
+      running: [],
+    });
+    migrateLegacyInstall(host, {});
+    expect(commands.some((command) => command.startsWith("/usr/bin/osascript"))).toBe(false);
+    expect(entries.get(`${HOME}/.thehub/userdata/statev2.sqlite`)).toBe("file");
   });
 
   it("stops waiting for the old app after a minute", () => {

@@ -21,10 +21,11 @@ The product was TruCode, then TruHub; both used the `trucode` install ids (`LEGA
 
 macOS's updater rejects an update with a different bundle id, so a TruHub install can't update to The Hub. TruHub's last release (0.3.20) installs The Hub and launches it with `--legacy-pid=<its pid>` and `--remove-legacy-app=<its own path>`. On every packaged launch without `T3CODE_HOME`, The Hub runs [`LegacyInstallMigration.ts`](../../apps/desktop/src/app/LegacyInstallMigration.ts) in the main process before anything reads the home or profile. It waits up to 60 seconds for that process to exit, then:
 
-1. Stops and removes the old launchd service (macOS), before moving the folder it writes to.
-2. Renames `~/.trucode` to `~/.thehub` when only the old one exists, and links `~/.trucode` to it. If the rename fails, this run uses `~/.trucode` as its home.
-3. Renames the Electron profile (`trucode` to `thehub` under Application Support or `~/.config`) when only the old one exists.
-4. Removes the old app: the path the bridge passed, if it is named `TruHub…` or `TruCode…` `.app`/`.AppImage`; otherwise, on macOS, `/Applications/TruHub (Beta).app` and `/Applications/TruCode (Beta).app` when their bundle id is `com.trulyfree.trucode`.
+1. Stops and removes the old launchd service (macOS), before moving the folder it writes to, and leaves a `restore-background-service` marker in the home. Once the home has moved, the desktop runs `thehub service install` through its own launcher and removes the marker; a failed install retries next launch.
+2. Checks the pids the old install recorded (`userdata/server-runtime.json` and the old profile's `SingletonLock`). If one is alive, it asks the old app to quit (`osascript`, macOS) and waits up to 30 seconds. If it still runs, steps 3 to 5 wait for a later launch, and this run uses `~/.trucode` and a placeholder profile.
+3. Renames `~/.trucode` to `~/.thehub` when only the old one exists, and links `~/.trucode` to it. If the rename fails, this run uses `~/.trucode` as its home.
+4. Renames the Electron profile (`trucode` to `thehub` under Application Support or `~/.config`) when only the old one exists, or replaces the placeholder.
+5. Removes the old app: the path the bridge passed, if it is named `TruHub…` or `TruCode…` `.app`/`.AppImage`; otherwise, on macOS, `/Applications/TruHub (Beta).app` and `/Applications/TruCode (Beta).app` when their bundle id is `com.trulyfree.trucode`.
 
 Each step checks its end state first, so a later launch repeats only what is left. A run that changed or failed anything appends one JSON line per step to `~/.thehub/logs/migration.ndjson` (or `~/.trucode/logs/` after a failed rename). Linux's systemd unit and Windows' task are named after `serviceName`, so they don't change. Windows had no installs before the rename, so it never migrates.
 

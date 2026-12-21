@@ -20,6 +20,11 @@ export interface MigrationHost {
   readonly rename: (from: string, to: string) => void;
   readonly symlink: (target: string, path: string) => void;
   readonly remove: (path: string) => void;
+  /** File contents, or undefined when it can't be read. */
+  readonly readFile: (path: string) => string | undefined;
+  /** A symlink's target, or undefined when the path is not one. */
+  readonly readLink: (path: string) => string | undefined;
+  readonly writeFile: (path: string, text: string) => void;
   readonly appendLog: (path: string, text: string) => void;
   /** Runs a program and returns its stdout; throws when it can't start or exits non-zero. */
   readonly run: (file: string, args: readonly string[]) => string;
@@ -43,11 +48,17 @@ export interface MigrationLogEntry {
 export interface MigrationResult {
   /** Set when the home could not move: use the legacy home for this run. */
   readonly homeOverride: string | undefined;
+  /** The old background service was removed: reinstall it under The Hub's label. */
+  readonly restoreService: boolean;
   readonly entries: readonly MigrationLogEntry[];
 }
 
 const LEGACY_PID_WAIT_MS = 60_000;
 const LEGACY_PID_POLL_MS = 250;
+const LEGACY_QUIT_WAIT_MS = 30_000;
+/** Under the home: the desktop reinstalls the background service while this file exists. */
+export const RESTORE_SERVICE_MARKER = "restore-background-service";
+const PROFILE_PLACEHOLDER = ".legacy-profile-pending";
 // The old apps' names, joined so the brand check, which flags them in built copy, passes.
 const LEGACY_PRODUCT_NAMES = [["Tru", "Hub"].join(""), ["Tru", "Code"].join("")];
 const LEGACY_APP_NAME = new RegExp(
@@ -88,13 +99,16 @@ export function migrateLegacyInstall(
   const home = join(host.homeDirectory, INSTALL_IDENTITY.homeDirName);
   const legacyHome = join(host.homeDirectory, LEGACY_INSTALL_IDENTITY.homeDirName);
   let homeOverride: string | undefined;
+  let restoreService = false;
+  const waitForExit = (pids: readonly number[], ms: number) => {
+    const deadline = host.now() + ms;
+    while (pids.some(host.isProcessAlive) && host.now() < deadline) host.sleep(LEGACY_PID_POLL_MS);
+    return pids.filter(host.isProcessAlive);
+  };
 
   if (options.legacyPid !== undefined) {
-    const deadline = host.now() + LEGACY_PID_WAIT_MS;
-    while (host.isProcessAlive(options.legacyPid) && host.now() < deadline) {
-      host.sleep(LEGACY_PID_POLL_MS);
-    }
-    log("wait-legacy-app", host.isProcessAlive(options.legacyPid) ? "timed-out" : "exited");
+    const alive = waitForExit([options.legacyPid], LEGACY_PID_WAIT_MS);
+    log("wait-legacy-app", alive.length > 0 ? "timed-out" : "exited");
   }
 
   // Before the home moves: the old service would go on writing to the moved folder.
@@ -118,6 +132,7 @@ export function migrateLegacyInstall(
       }
       try {
         host.remove(plist);
+        restoreService = true;
         log("legacy-service", "removed");
       } catch (cause) {
         log("legacy-service", "failed", cause);
@@ -125,7 +140,47 @@ export function migrateLegacyInstall(
     }
   }
 
-  if (host.kind(home) !== "missing" || host.kind(legacyHome) !== "directory") {
+  const userData = join(host.appDataDirectory, INSTALL_IDENTITY.userDataDirName);
+  const legacyUserData = join(host.appDataDirectory, LEGACY_INSTALL_IDENTITY.userDataDirName);
+  const homePending = host.kind(home) === "missing" && host.kind(legacyHome) === "directory";
+  // A profile made while the old app still ran is a placeholder the old one replaces.
+  const placeholder = join(userData, PROFILE_PLACEHOLDER);
+  const profilePending =
+    (host.kind(userData) === "missing" || host.kind(placeholder) === "file") &&
+    host.kind(legacyUserData) === "directory";
+
+  // The old app or its server still has the folders open: ask it to quit, else wait a launch.
+  let legacyRunning = false;
+  if (homePending || profilePending) {
+    let alive = legacyPids(host, join(legacyHome, "userdata", "server-runtime.json"), [
+      join(legacyUserData, "SingletonLock"),
+    ]).filter(host.isProcessAlive);
+    if (alive.length > 0 && host.platform === "darwin") {
+      try {
+        host.run("/usr/bin/osascript", [
+          "-e",
+          `tell application id "${LEGACY_INSTALL_IDENTITY.appId}" to quit`,
+        ]);
+      } catch {
+        // Not running as an app (a server on its own): the wait below decides.
+      }
+      alive = waitForExit(alive, LEGACY_QUIT_WAIT_MS);
+    }
+    if (alive.length > 0) {
+      legacyRunning = true;
+      if (homePending) homeOverride = legacyHome;
+      if (profilePending) {
+        try {
+          host.writeFile(placeholder, "");
+        } catch (cause) {
+          log("profile-placeholder", "failed", cause);
+        }
+      }
+      log("legacy-running", "deferred", new Error(`still running: pid ${alive.join(", ")}`));
+    }
+  }
+
+  if (!homePending || legacyRunning) {
     log("home", "skipped");
   } else {
     try {
@@ -143,12 +198,11 @@ export function migrateLegacyInstall(
     }
   }
 
-  const userData = join(host.appDataDirectory, INSTALL_IDENTITY.userDataDirName);
-  const legacyUserData = join(host.appDataDirectory, LEGACY_INSTALL_IDENTITY.userDataDirName);
-  if (host.kind(userData) !== "missing" || host.kind(legacyUserData) !== "directory") {
+  if (!profilePending || legacyRunning) {
     log("profile", "skipped");
   } else {
     try {
+      if (host.kind(userData) !== "missing") host.remove(userData);
       host.rename(legacyUserData, userData);
       log("profile", "moved");
     } catch (cause) {
@@ -165,7 +219,9 @@ export function migrateLegacyInstall(
       log("legacy-app", "failed", cause);
     }
   };
-  if (options.removeLegacyApp !== undefined) {
+  if (legacyRunning) {
+    log("legacy-app", "skipped");
+  } else if (options.removeLegacyApp !== undefined) {
     const path = options.removeLegacyApp;
     if (!NodePath.isAbsolute(path) || !LEGACY_APP_NAME.test(NodePath.basename(path))) {
       log(
@@ -203,16 +259,41 @@ export function migrateLegacyInstall(
     }
   }
 
+  const finalHome = homeOverride ?? home;
+  if (restoreService) {
+    try {
+      host.writeFile(join(finalHome, RESTORE_SERVICE_MARKER), "");
+    } catch (cause) {
+      log("restore-service-marker", "failed", cause);
+    }
+  }
   // Only runs that did something are logged, so every later launch doesn't add lines.
   if (changed) {
     const lines = entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
     try {
-      host.appendLog(join(homeOverride ?? home, "logs", "migration.ndjson"), lines);
+      host.appendLog(join(finalHome, "logs", "migration.ndjson"), lines);
     } catch {
       // The log is a record only; a run that can't write it still migrated.
     }
   }
-  return { homeOverride, entries };
+  return { homeOverride, restoreService, entries };
+}
+
+/** Pids the old install recorded: its server's runtime file and the desktop's Chromium profile lock. */
+function legacyPids(host: MigrationHost, runtimeFile: string, profileLocks: readonly string[]) {
+  const pids: number[] = [];
+  try {
+    const pid: unknown = JSON.parse(host.readFile(runtimeFile) ?? "null")?.pid;
+    if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0) pids.push(pid);
+  } catch {
+    // Unreadable: nothing recorded.
+  }
+  for (const lock of profileLocks) {
+    // Chromium's SingletonLock links to `<hostname>-<pid>`.
+    const pid = Number(/-(\d+)$/u.exec(host.readLink(lock) ?? "")?.[1]);
+    if (Number.isSafeInteger(pid) && pid > 0) pids.push(pid);
+  }
+  return pids;
 }
 
 export function makeNodeMigrationHost(input: {
@@ -232,6 +313,24 @@ export function makeNodeMigrationHost(input: {
       } catch {
         return "missing";
       }
+    },
+    readFile: (path) => {
+      try {
+        return NodeFS.readFileSync(path, "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    readLink: (path) => {
+      try {
+        return NodeFS.readlinkSync(path);
+      } catch {
+        return undefined;
+      }
+    },
+    writeFile: (path, text) => {
+      NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+      NodeFS.writeFileSync(path, text);
     },
     rename: (from, to) => NodeFS.renameSync(from, to),
     symlink: (target, path) => NodeFS.symlinkSync(target, path, "dir"),
