@@ -160,14 +160,17 @@ function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
+  // The Studio window titles itself, and never navigates elsewhere.
+  const onStudioWindow = () => router.state.matches.some((match) => match.routeId === "/studio");
   const write = async () => {
+    if (onStudioWindow()) return;
     if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
       if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
       return;
     }
     const m = await getMessages();
     // GuestPage titles the tab after the shared thread.
-    if (onGuestPage || getClientSettings().broadcastMode) return;
+    if (onGuestPage || onStudioWindow() || getClientSettings().broadcastMode) return;
     const thread =
       openThreadRef === null
         ? null
