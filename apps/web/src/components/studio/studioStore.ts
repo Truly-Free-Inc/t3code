@@ -18,8 +18,14 @@ export interface StudioSession {
   readonly openRequestId: number;
 }
 
-/** A thread's panel uses its scoped thread key; the dedicated Studio window uses this one. */
+/** A thread's panel uses its scoped thread key; each dedicated Studio window has its own scope. */
 export const STUDIO_WINDOW_SCOPE = "studio-window";
+
+/** The scope of one dedicated Studio window, by the window id in its URL. */
+export const studioWindowScope = (windowId: string) => `${STUDIO_WINDOW_SCOPE}:${windowId}`;
+
+export const isStudioWindowScope = (scope: string) =>
+  scope === STUDIO_WINDOW_SCOPE || scope.startsWith(`${STUDIO_WINDOW_SCOPE}:`);
 
 const DEFAULT_SESSION: StudioSession = {
   appId: STUDIO_APPS[0]!.id,
