@@ -681,6 +681,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "studio",
+    title: msg("Studio"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "beta studio craft photocraft vectorcraft figcraft filmcraft soundcraft design image editor video editor audio vector",
+      ),
+    ],
+  },
+  {
     id: "bots-beta",
     title: msg("Bots"),
     to: "/settings/labs",
