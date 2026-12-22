@@ -557,8 +557,7 @@ describe("rightPanelStore", () => {
     const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
     const [diff, renamed, kept, ...rest] = panel.surfaces;
     expect(diff).toEqual({ id: "diff", kind: "diff" });
-    expect(renamed?.id).toMatch(/^studio:.+/);
-    expect(renamed?.id).not.toBe("studio:kept");
+    expect(renamed).toEqual({ id: "studio:env-1:thread-A", kind: "studio" });
     expect(kept).toEqual({ id: "studio:kept", kind: "studio" });
     expect(rest).toEqual([]);
     expect(panel.activeSurfaceId).toBe(renamed?.id);

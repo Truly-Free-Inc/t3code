@@ -128,7 +128,14 @@ export const useStudioStore = create<StudioStore>()(
         const sessions: Record<string, StudioSession> = {};
         for (const [scope, value] of Object.entries(saved)) {
           const appId = (value as { readonly appId?: unknown } | null)?.appId;
-          if (isStudioAppId(appId)) sessions[scope] = { ...DEFAULT_SESSION, appId };
+          if (!isStudioAppId(appId)) continue;
+          // Before multi-tab a thread had one session, under its bare key; the right-panel
+          // migration gives that thread's tab the id `studio:<thread key>`.
+          const tabScope =
+            scope === STUDIO_WINDOW_SCOPE || scope.includes(TAB_SCOPE_SEPARATOR)
+              ? scope
+              : `${scope}${TAB_SCOPE_SEPARATOR}studio:${scope}`;
+          sessions[tabScope] = { ...DEFAULT_SESSION, appId };
         }
         return { ...current, sessions };
       },

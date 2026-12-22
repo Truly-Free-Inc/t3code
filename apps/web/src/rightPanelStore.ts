@@ -899,7 +899,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     if (surface.kind === "studio") {
                       if (isStudioSurfaceId(surface.id)) return [surface];
                       if ((surface.id as string) !== "studio") return [];
-                      const migrated = newStudioSurface();
+                      // studioStore moves the thread's saved app to this same id.
+                      const migrated: StudioSurface = { id: `studio:${threadKey}`, kind: "studio" };
                       renamedSurfaceIds.set(surface.id, migrated.id);
                       return [migrated];
                     }

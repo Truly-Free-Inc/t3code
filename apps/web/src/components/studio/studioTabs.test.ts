@@ -2,11 +2,12 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { confirmDialogsFor } from "~/confirmDialog";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
 import { closedStudioHostStatus } from "./studioAutomationDispatch";
 import { registerStudioConnection } from "./studioConnections";
-import { studioSession, studioTabScope, useStudioStore } from "./studioStore";
+import { studioSession, studioTabAppId, studioTabScope, useStudioStore } from "./studioStore";
 import {
   chooseStudioTab,
   markStudioTabUsed,
@@ -68,7 +69,9 @@ describe("openStudioTab", () => {
     });
   });
 
-  it("doesn't ask about unsaved work it would keep", async () => {
+  it("asks before discarding unsaved work, and keeps it when declined", async () => {
+    const dialogs = confirmDialogsFor(globalThis.window);
+    const unsubscribe = dialogs.subscribe(() => {});
     const tab = useRightPanelStore.getState().openStudio(ref);
     const scope = scopeOf(tab);
     useStudioStore.getState().selectApp(scope, "vectorcraft");
@@ -76,11 +79,52 @@ describe("openStudioTab", () => {
       connection: { open() {}, saved() {}, signIn() {}, request: async () => null, dispose() {} },
       status: { ...closedStudioHostStatus(true), open: true, appId: "vectorcraft", dirty: true },
     });
-    expect(studioScopeIsDirty(scope)).toBe(true);
-    // Showing the app the tab already has discards nothing, so it opens without a dialog.
+    const appOf = () => studioSession(useStudioStore.getState().sessions, scope).appId;
+    const answer = async (opening: Promise<boolean>, confirmed: boolean) => {
+      // The dialog opens once its copy has loaded.
+      if (dialogs.read().status !== "confirming") {
+        await new Promise<void>((resolve) => {
+          const stop = dialogs.subscribe(() => {
+            if (dialogs.read().status !== "confirming") return;
+            stop();
+            resolve();
+          });
+        });
+      }
+      const shown = dialogs.read();
+      expect(shown).toMatchObject({ message: "VectorCraft has unsaved changes. Discard them?" });
+      dialogs.respond(shown, confirmed);
+      dialogs.completeClose(dialogs.read());
+      return opening;
+    };
+
+    // The app the tab already shows discards nothing, so nothing is asked.
     await expect(openStudioTab(ref, { appId: "vectorcraft" })).resolves.toBe(true);
-    expect(studioSession(useStudioStore.getState().sessions, scope).appId).toBe("vectorcraft");
+    expect(dialogs.read().status).toBe("idle");
+
+    await expect(answer(openStudioTab(ref, { appId: "photocraft" }), false)).resolves.toBe(false);
+    expect(appOf()).toBe("vectorcraft");
+    await expect(answer(openStudioTab(ref, { appId: "photocraft" }), true)).resolves.toBe(true);
+    expect(appOf()).toBe("photocraft");
+    expect(panel().surfaces).toHaveLength(1);
+
     unregister();
     expect(studioScopeIsDirty(scope)).toBe(false);
+    unsubscribe();
+  });
+});
+
+describe("studioStore", () => {
+  it("moves a thread's app saved before multi-tab to its migrated tab", async () => {
+    const { storage, name } = useStudioStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: { sessions: { "env-1:thread-A": { appId: "vectorcraft" } } },
+      version: 1,
+    });
+    await useStudioStore.persist.rehydrate();
+    // rightPanelStore migrates that thread's old `studio` tab to this id.
+    const { sessions } = useStudioStore.getState();
+    expect(studioTabAppId(sessions, "studio:env-1:thread-A")).toBe("vectorcraft");
+    expect(studioTabAppId(sessions, "studio:other")).toBe("photocraft");
   });
 });

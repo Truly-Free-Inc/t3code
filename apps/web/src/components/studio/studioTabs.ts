@@ -97,7 +97,12 @@ export async function openStudioTab(
         studioSession(useStudioStore.getState().sessions, scope).appId !== request.appId);
     if (replaces && !(await confirmDiscardStudioChanges(scope))) return false;
   }
-  applyStudioTab(host, surfaceId, request);
+  // The confirmed tab may have closed while the dialog was up.
+  const stillOpen = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    host,
+  ).surfaces.some((surface) => surface.id === surfaceId);
+  applyStudioTab(host, stillOpen ? surfaceId : chooseStudioTab(host, request.appId), request);
   return true;
 }
 
