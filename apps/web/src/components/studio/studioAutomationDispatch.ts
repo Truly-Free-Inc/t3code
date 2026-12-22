@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
+import { studioAgentCursorKey, type StudioAgentCursorSignal } from "./studioAgentCursorEvents";
 import type { StudioConnectionEntry } from "./studioConnections";
 import { isStudioWindowScope, type StudioDocument } from "./studioStore";
 
@@ -40,6 +41,8 @@ export interface StudioAutomationWindow {
   readonly newStudioTabScope: (thread: ScopedThreadRef) => string;
   /** Shows `scope`'s Studio tab beside the thread, adding it if needed; nothing for the Studio window. */
   readonly showStudio: (thread: ScopedThreadRef | null, scope: string) => void;
+  /** Tells `scope`'s agent cursor that a request started or ended. Purely visual. */
+  readonly agentCursor: (scope: string, signal: StudioAgentCursorSignal) => void;
 }
 
 export type StudioAutomationResponse =
@@ -248,19 +251,29 @@ async function callApp(
       ? requestedScope
       : representativeStudioScope(win);
   const entry = scope === null ? undefined : win.entries().get(scope);
-  if (!entry) {
+  if (!entry || scope === null) {
     return { ok: false, error: "Studio isn't open in this Hub window. Open it first." };
   }
+  win.agentCursor(scope, {
+    type: "start",
+    key: studioAgentCursorKey(request.method, request.params),
+  });
+  let response: StudioAutomationResponse;
   try {
     const result = await entry.connection.request(
       request.method,
       request.params,
       request.timeoutMs,
     );
-    return { ok: true, result };
+    response = { ok: true, result };
   } catch (error) {
-    return { ok: false, error: errorMessage(error, "The app refused the request.") };
+    response = { ok: false, error: errorMessage(error, "The app refused the request.") };
   }
+  win.agentCursor(scope, {
+    type: "end",
+    click: response.ok && request.method === "engine.execute",
+  });
+  return response;
 }
 
 /** Runs one broker request against this window's Studio. Never rejects. */

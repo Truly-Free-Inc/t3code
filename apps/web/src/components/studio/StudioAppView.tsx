@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { StudioAgentCursor } from "./StudioAgentCursor";
 import { StudioAppSwitcher } from "./StudioAppSwitcher";
 import { studioCapabilityGaps, studioFramePhase, studioFrameUrl } from "./studioPanelModel";
 import { studioSession, useStudioStore } from "./studioStore";
@@ -155,6 +156,7 @@ export function StudioAppView(props: {
             className="absolute inset-0 size-full border-0"
           />
         ) : null}
+        <StudioAgentCursor scope={scope} />
         {install.state.status === "installing" ? (
           <StudioOverlay>
             <EmptyState
