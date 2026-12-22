@@ -41,7 +41,9 @@ export function resolveStudioSaveTarget(input: {
   const { document, file } = input;
   const name = studioBasename(file.name);
   if (document !== null) {
-    if (!file.saveAs && !file.export)
+    // A Save under another name (an app saving an opened SVG in its own format) is a new file;
+    // only a Save under the document's own name may replace it.
+    if (!file.saveAs && !file.export && name === studioBasename(document.relativePath))
       return { cwd: document.cwd, relativePath: document.relativePath, becomesDocument: false };
     if (name === "") return null;
     const folder = studioDirname(document.relativePath);

@@ -36,6 +36,18 @@ describe("resolveStudioSaveTarget", () => {
     });
   });
 
+  // VectorCraft saves an opened SVG as `logo.vectorcraft` without marking it Save As; writing it
+  // over `logo.svg` replaced the user's SVG with the app's own format.
+  it("never writes a Save named differently over the open document", () => {
+    expect(
+      resolveStudioSaveTarget({
+        document,
+        workspaceRoot: null,
+        file: { name: "logo.vectorcraft", saveAs: false, export: false },
+      }),
+    ).toEqual({ cwd: "/repo", relativePath: "art/logo.vectorcraft", becomesDocument: true });
+  });
+
   it("writes Save As beside the document and adopts it", () => {
     expect(
       resolveStudioSaveTarget({
