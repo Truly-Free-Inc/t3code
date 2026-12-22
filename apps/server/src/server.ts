@@ -79,6 +79,7 @@ import * as PreviewHttp from "./preview/http.ts";
 import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
 import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
+import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioHttp from "./studio/StudioHttp.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
@@ -1054,6 +1055,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // One Studio cache for its routes, its RPCs and its agent tools.
   Layer.provideMerge(StudioBundles.layer),
+  // FigCraft's sign-in, minted by TruSphere with this server's binding.
+  Layer.provideMerge(StudioFigcraftSession.layerLive.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.

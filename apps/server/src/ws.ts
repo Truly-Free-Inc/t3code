@@ -164,6 +164,7 @@ import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
+import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -3453,6 +3454,7 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const studioBundles = yield* StudioBundles.StudioBundles;
+        const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
         const bots = yield* Bots.BotService;
         const routineImport = yield* RoutineImportService.RoutineImportService;
         const botRoutines = yield* BotRoutines.BotRoutines;
@@ -4173,6 +4175,7 @@ const layerWsRpc = (
               Effect.andThen(studioBundles.prepare(input.appId)),
             ),
           [WS_METHODS.studioCreateSaveUrl]: (input) => StudioSave.issueStudioSaveUrl(input),
+          [WS_METHODS.studioFigcraftSession]: (_input) => studioFigcraft.session,
           // Placeholders until the Studio automation broker lands (agent control).
           [WS_METHODS.studioAutomationConnect]: (_input) =>
             Stream.fail(new StudioError({ message: "Studio agent control is not available yet." })),
@@ -5433,6 +5436,7 @@ export const layer = Layer.unwrap(
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const botBundles = yield* BotBundles.BotBundles;
     const studioBundles = yield* StudioBundles.StudioBundles;
+    const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
     // server.ts provides it; tests that serve this layer alone run without an extension.
     const extensionHost = Option.getOrElse(
       yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
@@ -5485,6 +5489,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelay.TeamRelay, teamRelay),
                   Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                   Layer.succeed(TeamRelayPeople.TeamRelayPeople, teamRelayPeople),
+                  Layer.succeed(StudioFigcraftSession.StudioFigcraftSession, studioFigcraft),
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
                   Layer.succeed(TeamRelayThreadInvites.TeamRelayThreadInvites, teamRelayInvites),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),

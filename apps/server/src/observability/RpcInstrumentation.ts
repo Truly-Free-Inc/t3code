@@ -174,6 +174,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.studioAutomationConnect]: "studio",
   [WS_METHODS.studioAutomationReport]: "studio",
   [WS_METHODS.studioAutomationRespond]: "studio",
+  [WS_METHODS.studioFigcraftSession]: "studio",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
   [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",
