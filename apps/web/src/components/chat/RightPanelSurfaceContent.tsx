@@ -39,6 +39,7 @@ import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKep
 import {
   IssueDetailPanel,
   loadPullRequestDetailPanel,
+  StudioPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
@@ -118,8 +119,8 @@ const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
 
 /**
  * The selected tab's content, and behind it the file panels of recently selected Office
- * documents. Their viewer parses and lays out the whole file, so a document that unmounted on
- * every tab switch would start over each time the reader came back to it.
+ * documents and the open Studio tab. Their viewers parse and lay out the whole file or boot a
+ * WASM app, so one that unmounted on every tab switch would start over each time.
  */
 export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const { surface, files } = props;
@@ -166,9 +167,33 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
       };
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+  const studioOpen = props.surfaces.some((candidate) => candidate.kind === "studio");
+  const studioShown = surface?.kind === "studio";
   return (
     <>
       <SelectedSurface key="selected" {...props} />
+      {studioOpen ? (
+        <div
+          key={`studio:${scope}`}
+          data-right-panel-kept-surface
+          inert={!studioShown}
+          className={
+            studioShown
+              ? "contents"
+              : "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
+          }
+        >
+          <Suspense fallback={null}>
+            <StudioPanel
+              environmentId={props.environmentId}
+              scope={scope}
+              workspaceRoot={files.workspaceRoot || null}
+              threadId={props.threadRef.threadId}
+              shown={studioShown && props.visible}
+            />
+          </Suspense>
+        </div>
+      ) : null}
       {panels.map(({ panel, attachment, key }) => {
         const shown = panel.id === surface?.id;
         return (
@@ -457,6 +482,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       );
     case "files":
     case "file":
+    case "studio":
       return null;
   }
 }
