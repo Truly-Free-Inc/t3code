@@ -103,6 +103,7 @@ export function useStudioFrame(input: {
       unregister: registerStudioConnection(scope, {
         connection,
         status: studioHostStatus({ focused, threadId, appId, documentPath, frame: state }),
+        apiSettled: state.api !== null,
       }),
     };
   }, [connection, scope, focused, threadId, appId, documentPath, state]);

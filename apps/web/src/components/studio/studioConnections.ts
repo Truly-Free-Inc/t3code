@@ -10,6 +10,8 @@ import type { StudioHostConnection } from "./studioHost";
 export interface StudioConnectionEntry {
   readonly connection: StudioHostConnection;
   readonly status: StudioHostStatus;
+  /** False while the app may still start its page API, so `status.api` false isn't final yet. */
+  readonly apiSettled?: boolean;
 }
 
 const entries = new Map<string, StudioConnectionEntry>();

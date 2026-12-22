@@ -19,6 +19,12 @@ export const STUDIO_RELAY_SCRIPT = `(() => {
   post({ type: "studio:hello" });
   const TO_HUB = ["ready", "save", "dirty", "failed", "handoff", "signed-in"];
   const TO_APP = ["host", "open", "saved", "handoff-done", "fonts", "sign-in"];
+  // The page API appears while the app starts; an app that has none says so soon after its bridge.
+  let waited = 0;
+  let deadline = 60000;
+  canvas.addEventListener(app + ":ready", () => {
+    deadline = Math.min(deadline, waited + 10000);
+  });
   for (const kind of TO_HUB) {
     canvas.addEventListener(app + ":" + kind, (event) => {
       const detail = event.detail || {};
@@ -47,12 +53,10 @@ export const STUDIO_RELAY_SCRIPT = `(() => {
         (error) => post({ type: "studio:response", id: message.id, ok: false, error: String((error && error.message) || error) }),
       );
   });
-  // The page API appears while the app starts; tell the Hub once it can take requests.
-  let waited = 0;
   const watch = setInterval(() => {
     waited += 250;
     const ready = !!(window[app] && typeof window[app].request === "function");
-    if (ready || waited >= 60000) {
+    if (ready || waited >= deadline) {
       clearInterval(watch);
       post({ type: "studio:api", detail: { available: ready } });
     }

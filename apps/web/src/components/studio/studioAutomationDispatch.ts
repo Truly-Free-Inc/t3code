@@ -211,7 +211,11 @@ async function open(
     win,
     () => {
       const entry = win.entries().get(target.scope);
-      return entry && matchesApp(entry.status) && (entry.status.files || entry.status.api)
+      const { status } = entry ?? {};
+      return entry &&
+        status &&
+        matchesApp(status) &&
+        (status.api || (status.files && entry.apiSettled !== false))
         ? entry
         : null;
     },

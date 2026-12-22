@@ -153,6 +153,22 @@ describe("dispatchStudioAutomationRequest", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("waits for the page API that starts after the app's file bridge", async () => {
+    const shown = ref("t1");
+    const { win, register } = fakeWindow({ shown });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", threadId: "t1", appId: "vectorcraft" }),
+    );
+    const bridged = status({ appId: "vectorcraft" });
+    register(tabScope(shown), { connection: connection(), status: bridged, apiSettled: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    const started = { ...bridged, api: true };
+    register(tabScope(shown), { connection: connection(), status: started, apiSettled: true });
+    await expect(pending).resolves.toEqual({ ok: true, result: { ...started, focused: true } });
+  });
+
   it("never replaces a document with unsaved changes", async () => {
     const shown = ref("t1");
     const { win, register, calls } = fakeWindow({ shown });
