@@ -80,6 +80,7 @@ import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
 import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
+import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioHttp from "./studio/StudioHttp.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
@@ -1224,6 +1225,8 @@ const layerMakeRoutes = Layer.mergeAll(
                 Layer.mergeAll(
                   TeamRelayPeople.layerLive.pipe(Layer.provideMerge(TeamRelayChat.layer)),
                   TeamRelayHost.layer,
+                  // FigCraft's sign-in, minted by TruSphere with the same binding.
+                  StudioFigcraftSession.layerLive,
                 ),
               ),
             ),

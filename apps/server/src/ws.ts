@@ -164,6 +164,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
+import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -3454,6 +3455,7 @@ const layerWsRpc = (
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const studioBundles = yield* StudioBundles.StudioBundles;
         const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
+        const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
         const bots = yield* Bots.BotService;
         const routineImport = yield* RoutineImportService.RoutineImportService;
         const botRoutines = yield* BotRoutines.BotRoutines;
@@ -4177,6 +4179,7 @@ const layerWsRpc = (
           [WS_METHODS.studioAutomationConnect]: (input) => studioAutomation.connect(input),
           [WS_METHODS.studioAutomationReport]: (input) => studioAutomation.report(input),
           [WS_METHODS.studioAutomationRespond]: (input) => studioAutomation.respond(input),
+          [WS_METHODS.studioFigcraftSession]: (_input) => studioFigcraft.session,
           [WS_METHODS.homeWidgetsDelete]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),
@@ -5433,6 +5436,7 @@ export const layer = Layer.unwrap(
     const botBundles = yield* BotBundles.BotBundles;
     const studioBundles = yield* StudioBundles.StudioBundles;
     const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
+    const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
     // server.ts provides it; tests that serve this layer alone run without an extension.
     const extensionHost = Option.getOrElse(
       yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
@@ -5490,6 +5494,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelay.TeamRelay, teamRelay),
                   Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                   Layer.succeed(TeamRelayPeople.TeamRelayPeople, teamRelayPeople),
+                  Layer.succeed(StudioFigcraftSession.StudioFigcraftSession, studioFigcraft),
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
                   Layer.succeed(TeamRelayThreadInvites.TeamRelayThreadInvites, teamRelayInvites),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),

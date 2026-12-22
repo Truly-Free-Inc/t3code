@@ -137,6 +137,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.studioInstallApp]: AuthOrchestrationOperateScope,
   // The URL it returns writes one workspace file.
   [WS_METHODS.studioCreateSaveUrl]: AuthFilesystemWriteScope,
+  // Hands out a FigCraft server token signed in as this server's TruSphere person.
+  [WS_METHODS.studioFigcraftSession]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeWidgetsApplyEdits]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,

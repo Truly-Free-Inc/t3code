@@ -2102,6 +2102,12 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    getStudioFigcraftSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:studio:figcraft-session",
+      tag: WS_METHODS.studioFigcraftSession,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     createStudioSaveUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:studio:create-save-url",
       tag: WS_METHODS.studioCreateSaveUrl,

@@ -621,6 +621,8 @@ import {
   StudioCreateSaveUrlInput,
   StudioCreateSaveUrlResult,
   StudioError,
+  StudioFigcraftSessionInput,
+  StudioFigcraftSessionResult,
   StudioInstallAppInput,
   StudioInstallAppResult,
 } from "./studio.ts";
@@ -884,6 +886,7 @@ export const WS_METHODS = {
   studioAutomationConnect: "studio.automationConnect",
   studioAutomationReport: "studio.automationReport",
   studioAutomationRespond: "studio.automationRespond",
+  studioFigcraftSession: "studio.figcraftSession",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -3337,6 +3340,12 @@ const WsStudioAutomationRespondRpc = Rpc.make(WS_METHODS.studioAutomationRespond
   error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
 });
 
+const WsStudioFigcraftSessionRpc = Rpc.make(WS_METHODS.studioFigcraftSession, {
+  payload: StudioFigcraftSessionInput,
+  success: StudioFigcraftSessionResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
 const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   payload: HomeWidgetApplyEditsInput,
   success: HomeWidgetApplyEditsResult,
@@ -3536,6 +3545,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsStudioAutomationConnectRpc,
   WsStudioAutomationReportRpc,
   WsStudioAutomationRespondRpc,
+  WsStudioFigcraftSessionRpc,
   WsScheduledTasksUpsertRpc,
   WsBotsListRpc,
   WsBotsUpsertRpc,

@@ -205,3 +205,32 @@ export const StudioAutomationRespondInput = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 export type StudioAutomationRespondInput = typeof StudioAutomationRespondInput.Type;
+
+export const StudioFigcraftSessionInput = Schema.Struct({});
+export type StudioFigcraftSessionInput = typeof StudioFigcraftSessionInput.Type;
+
+/**
+ * FigCraft's sign-in to the company FigCraft server, minted by TruSphere for the person this
+ * server is bound to. `ready` carries a bearer token for `server`; ask again before `expiresIn`
+ * (seconds from now) runs out, as there is no refresh token.
+ */
+export const StudioFigcraftSessionReady = Schema.Struct({
+  status: Schema.Literal("ready"),
+  /** The FigCraft server's websocket URL, such as `wss://figcraft.trulyfree.com/`. */
+  server: Schema.String,
+  token: Schema.String,
+  expiresIn: Schema.Number,
+});
+/** TruSphere has FigCraft turned off. */
+export const StudioFigcraftSessionDisabled = Schema.Struct({ status: Schema.Literal("disabled") });
+/** The Hub isn't connected to TruSphere; `message` says how to connect it. */
+export const StudioFigcraftSessionUnbound = Schema.Struct({
+  status: Schema.Literal("unbound"),
+  message: Schema.String,
+});
+export const StudioFigcraftSessionResult = Schema.Union([
+  StudioFigcraftSessionReady,
+  StudioFigcraftSessionDisabled,
+  StudioFigcraftSessionUnbound,
+]);
+export type StudioFigcraftSessionResult = typeof StudioFigcraftSessionResult.Type;
