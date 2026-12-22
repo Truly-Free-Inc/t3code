@@ -1166,6 +1166,8 @@ export interface DesktopBridge {
    * `window.open`, so this lets the next `window.open("about:blank", name)` through.
    */
   allowThreadPopout: (name: string) => Promise<void>;
+  /** Lets the next `window.open` of this app's `/studio` page under `name` through. */
+  allowStudioWindow: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
