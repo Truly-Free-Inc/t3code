@@ -1,5 +1,6 @@
 import type { StudioHostStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -74,6 +75,9 @@ describe("studio tool handlers", () => {
       expect(yield* messageOf(inspectApp(failing("timeout"), "t", { aspect: "ui" }))).toBe(
         "Studio did not answer in time. Call studio_get_status, then retry.",
       );
+      expect(yield* messageOf(runCommand(failing("busy"), "t", { command: "x" }))).toBe(
+        "Studio has too many requests waiting in that window; nothing was sent. Wait a moment and retry.",
+      );
       expect(
         yield* messageOf(runCommand(failing("disconnected"), "t", { command: "x" })),
       ).toContain("may have run");
@@ -138,6 +142,15 @@ describe("studio tool handlers", () => {
       expect(page.next).toContain("more specific query");
       const byMenu = yield* listCommands(broker, "t", { query: "object > shape" });
       expect(byMenu.commands).toHaveLength(40);
+      // An id is passed back to studio_run_command, so a long one stays whole; only hints are cut.
+      const longId = `plugin.${"x".repeat(200)}`;
+      const long = yield* listCommands(
+        fakeBroker(() => Effect.succeed([{ id: longId, params: "y".repeat(400) }])).broker,
+        "t",
+        { query: "plugin" },
+      );
+      expect(long.commands[0]?.id).toBe(longId);
+      expect(long.commands[0]?.params).toHaveLength(160);
     }),
   );
 
@@ -184,6 +197,17 @@ describe("studio tool handlers", () => {
         aspect: "screenshot",
       }).pipe(Effect.flip);
       expect(none.reason).toBe("unsupported");
+      const huge = png.toString("base64") + "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH);
+      const tooLarge = yield* inspectApp(
+        fakeBroker(() => Effect.succeed({ png: huge })).broker,
+        "t",
+        {
+          aspect: "screenshot",
+        },
+      ).pipe(Effect.flip);
+      expect(tooLarge.reason).toBe("too-large");
+      expect(tooLarge.message).toContain("640x480");
+      expect(tooLarge.message).toContain("aspect document");
     }),
   );
 

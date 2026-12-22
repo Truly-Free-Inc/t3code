@@ -14,9 +14,11 @@ export class StudioToolError extends Schema.TaggedError<StudioToolError>()("Stud
     "not-open",
     "unsupported",
     "timeout",
+    "busy",
     "disconnected",
     "app-error",
     "invalid-input",
+    "too-large",
   ]),
   message: Schema.String,
 }) {}
@@ -44,7 +46,7 @@ const StudioOpenAppInput = Schema.Struct({
   path: Schema.optional(
     Schema.String.annotate({
       description:
-        "A file to open, relative to the thread's workspace root, e.g. assets/logo.svg. Omit for a new document.",
+        "A file to open, relative to the thread's workspace root, e.g. assets/logo.svg. Omit to show the app as it is: its current document, or a new one if none is open.",
     }),
   ),
 });
@@ -56,7 +58,7 @@ const StudioOpenAppResult = Schema.Struct({
 
 const StudioOpenAppTool = Tool.make("studio_open_app", {
   description:
-    "Open Studio beside this thread with an app, optionally on a workspace file. Use for design work: editing images, vector art, interface mockups, video or audio in the user's Studio, which the user watches live; a document saves to the project. Prefer this to writing design files by hand or to provider-side design or artifact tools when the user wants such media made or edited. Returns the window's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
+    "Open Studio beside this thread with an app, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. A path, or a different app, replaces the document open in that Studio; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the window's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
   parameters: StudioOpenAppInput,
   success: StudioOpenAppResult,
   failure: StudioToolFailure,
@@ -64,8 +66,8 @@ const StudioOpenAppTool = Tool.make("studio_open_app", {
 })
   .annotate(Tool.Title, "Open Studio app")
   .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(Tool.Strict, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
@@ -196,7 +198,13 @@ const StudioInspectAppInput = Schema.Struct({
   }),
 });
 
-const StudioInspectAppResult = Schema.Struct({
+const StudioScreenshotMetadata = Schema.Struct({
+  mimeType: Schema.Literal("image/png"),
+  width: Schema.Number,
+  height: Schema.Number,
+});
+
+const studioInspectAppFields = {
   aspect: Schema.Literals(["document", "ui", "screenshot"]),
   data: Schema.optional(
     Schema.Unknown.annotate({
@@ -205,13 +213,22 @@ const StudioInspectAppResult = Schema.Struct({
   ),
   truncated: Truncated,
   next: Next,
+};
+
+/** What studio_inspect_app's structured content holds: the PNG itself goes in an image block. */
+export const StudioInspectAppMetadata = Schema.Struct({
+  ...studioInspectAppFields,
   screenshot: Schema.optional(
-    Schema.Struct({
-      mimeType: Schema.Literal("image/png"),
-      data: Schema.String,
-      width: Schema.Number,
-      height: Schema.Number,
+    StudioScreenshotMetadata.annotate({
+      description: "screenshot: the PNG's size; the image is the result's image content.",
     }),
+  ),
+});
+
+const StudioInspectAppResult = Schema.Struct({
+  ...studioInspectAppFields,
+  screenshot: Schema.optional(
+    Schema.Struct({ ...StudioScreenshotMetadata.fields, data: Schema.String }),
   ),
 });
 export type StudioInspectAppResult = typeof StudioInspectAppResult.Type;

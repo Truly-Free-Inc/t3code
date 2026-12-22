@@ -6,6 +6,7 @@ import {
   studioAppForPath,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -75,6 +76,11 @@ export const toStudioToolError = (
         kind === "run"
           ? "Studio did not answer in time. The command may still have run: call studio_inspect_app before you retry."
           : "Studio did not answer in time. Call studio_get_status, then retry.",
+      );
+    case "busy":
+      return studioError(
+        "busy",
+        "Studio has too many requests waiting in that window; nothing was sent. Wait a moment and retry.",
       );
     case "disconnected":
       return studioError(
@@ -163,7 +169,7 @@ export const normalizeCommands = (raw: unknown): ReadonlyArray<StudioCommandSumm
     const enabled = typeof record.enabled === "boolean" ? record.enabled : undefined;
     return [
       {
-        id: cut(id, MAX_FIELD_CHARS),
+        id,
         ...(label === undefined || label === id ? {} : { label: cut(label, MAX_FIELD_CHARS) }),
         ...(menu === undefined ? {} : { menu: cut(menu, MAX_FIELD_CHARS) }),
         ...(params === undefined ? {} : { params: cut(params, MAX_FIELD_CHARS) }),
@@ -224,8 +230,8 @@ export const screenshotOf = (
   const key = PNG_KEYS.find((candidate) => typeof record[candidate] === "string");
   if (key === undefined) return undefined;
   const data = (record[key] as string).replace(/^data:image\/png;base64,/, "");
-  const bytes = Buffer.from(data, "base64");
-  const header = pngSize(bytes);
+  // The size is in the first 24 bytes; 32 base64 characters decode to exactly 24.
+  const header = pngSize(Buffer.from(data.slice(0, 32), "base64"));
   const width = typeof record.width === "number" ? record.width : header.width;
   const height = typeof record.height === "number" ? record.height : header.height;
   return { mimeType: "image/png", data, width, height };
@@ -385,6 +391,13 @@ export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
       return yield* studioError(
         "unsupported",
         "The app returned no PNG. Use aspect document or ui instead.",
+      );
+    }
+    // The Hub drops tool images past this size when it records or recovers a tool result.
+    if (screenshot.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH) {
+      return yield* studioError(
+        "too-large",
+        `The screenshot (${screenshot.width}x${screenshot.height}) is too large to return. Zoom the app in on the part you need (find a zoom command with studio_list_commands), then retry, or use aspect document.`,
       );
     }
     return { aspect: input.aspect, truncated: false, screenshot };

@@ -154,6 +154,7 @@ import {
 } from "./toolkits/device/tools.ts";
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import {
+  StudioInspectAppMetadata,
   StudioInspectAppTool,
   StudioInspectToolkit,
   StudioStandardToolkit,
@@ -1065,13 +1066,19 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   >,
   operation: string,
   failureText: string | ((error: E) => string),
+  /** The structured content without the image bytes; a tool that declares it fails without structured content. */
+  metadataSchema?: Schema.Top,
 ) {
   const server = yield* McpServer.McpServer;
+  const onFailure = imageToolFailure(tool.name, operation, failureText);
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: tool.name,
       description: Tool.getDescription(tool),
       inputSchema: advertisedJsonSchema(tool),
+      ...(metadataSchema === undefined
+        ? {}
+        : { outputSchema: Tool.getJsonSchemaFromSchema(metadataSchema) }),
       annotations: {
         ...Context.getOption(tool.annotations, Tool.Title).pipe(
           Option.map((title) => ({ title })),
@@ -1093,7 +1100,15 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
         return provide(handle(payload)).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
-            onFailure: imageToolFailure(tool.name, operation, failureText),
+            onFailure:
+              metadataSchema === undefined
+                ? onFailure
+                : (cause: Cause.Cause<E>) =>
+                    Effect.map(
+                      onFailure(cause),
+                      ({ structuredContent: _omitted, ...result }) =>
+                        new McpSchema.CallToolResult(result),
+                    ),
             onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
               if (screenshot === undefined) {
@@ -1182,6 +1197,7 @@ const registerStudioInspect = Effect.fn("McpHttpServer.registerStudioInspect")(f
         ? error.message
         : (parameterValidationMessage(error) ??
           "Studio inspect failed. Call studio_get_status, then retry."),
+    StudioInspectAppMetadata,
   );
 });
 const isDesktopControlError = Schema.is(DesktopControlError);

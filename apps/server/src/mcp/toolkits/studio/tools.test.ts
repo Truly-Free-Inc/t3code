@@ -49,9 +49,9 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
   expect(definitions).toMatchInlineSnapshot(`
     [
       {
-        "descriptionSha256": "eada29d3d4a2c25d5265317f0ee6f22afa5cc6f7274971679674871c44bc0ecb",
-        "destructive": false,
-        "idempotent": true,
+        "descriptionSha256": "3970364c372a8791e62f2e013d6c15d57ea363147a4e2df9a3c69f2d4e250f83",
+        "destructive": true,
+        "idempotent": false,
         "name": "studio_open_app",
         "openWorld": false,
         "readOnly": false,
