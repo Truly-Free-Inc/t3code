@@ -1,6 +1,7 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
@@ -13,6 +14,7 @@ import {
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { StudioInspectAppMetadata } from "./tools.ts";
 
 const threadId = ThreadId.make("thread-studio-test");
 const scope = (studio: boolean): McpInvocationContext.McpInvocationScope => ({
@@ -104,6 +106,13 @@ describe("studio tools through the MCP server", () => {
         expect(ran.isError).toBe(true);
         expect(textOf(ran)).toContain("studio_open_app");
 
+        const inspect = server.tools.find(({ tool }) => tool.name === "studio_inspect_app")?.tool;
+        expect(inspect?.outputSchema).toMatchObject({
+          type: "object",
+          properties: { aspect: {}, data: {}, truncated: {}, next: {}, screenshot: {} },
+        });
+        const isMetadata = Schema.is(StudioInspectAppMetadata);
+
         const document = yield* call("studio_inspect_app", { aspect: "document" });
         expect(document.isError).toBe(false);
         expect(document.content.map((block) => block.type)).toEqual(["text"]);
@@ -112,6 +121,7 @@ describe("studio tools through the MCP server", () => {
           data: { layers: [{ name: "Background" }] },
           truncated: false,
         });
+        expect(isMetadata(document.structuredContent)).toBe(true);
 
         const shot = yield* call("studio_inspect_app", { aspect: "screenshot" });
         expect(shot.isError).toBe(false);
@@ -119,6 +129,14 @@ describe("studio tools through the MCP server", () => {
         expect(shot.structuredContent).toMatchObject({
           screenshot: { mimeType: "image/png", width: 320, height: 200 },
         });
+        expect(isMetadata(shot.structuredContent)).toBe(true);
+        expect(shot.structuredContent).not.toHaveProperty("screenshot.data");
+
+        // A failure has no structured content, which would not match the output schema.
+        const failed = yield* call("studio_inspect_app", { aspect: "ui" });
+        expect(failed.isError).toBe(true);
+        expect(failed.structuredContent).toBeUndefined();
+        expect(textOf(failed)).toBe("Studio has no app open. Call studio_open_app first.");
 
         // While Studio is off the tools are hidden, so a call cannot reach them.
         const off = yield* call("studio_get_status", {}, false).pipe(Effect.flip);

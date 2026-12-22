@@ -28,6 +28,7 @@ export class StudioAutomationError extends Schema.TaggedError<StudioAutomationEr
       "not-open",
       "unsupported",
       "timeout",
+      "busy",
       "disconnected",
       "app-error",
     ]),
@@ -291,9 +292,9 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
         }
         if (hostPending >= MAX_PENDING_PER_HOST) {
           return yield* new StudioAutomationError({
-            reason: "timeout",
+            reason: "busy",
             message:
-              "Studio is still busy with earlier requests. Wait for them to finish and try again.",
+              "Studio has too many requests waiting in that window; nothing was sent. Wait a moment and retry.",
           });
         }
         const requestId = `studio-${current.requestSequence}`;

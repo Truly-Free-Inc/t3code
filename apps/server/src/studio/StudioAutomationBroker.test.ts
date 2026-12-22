@@ -188,6 +188,28 @@ it.effect("passes the host's failure sentence to the agent", () =>
   }),
 );
 
+it.effect("refuses a request past the window's pending limit without sending it", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const delivered = yield* Queue.unbounded<Delivered>();
+    yield* connectHost(broker, "client-1", status({ open: true }), delivered);
+
+    for (let index = 0; index < 32; index += 1) {
+      yield* broker.invoke({ threadId: null, operation: "status" }).pipe(Effect.forkScoped);
+      yield* Queue.take(delivered);
+    }
+    const busy = yield* broker
+      .invoke({ threadId: null, operation: "status" })
+      .pipe(Effect.asVoid, Effect.flip);
+    expect(busy).toMatchObject({
+      reason: "busy",
+      message:
+        "Studio has too many requests waiting in that window; nothing was sent. Wait a moment and retry.",
+    });
+    expect(yield* Queue.size(delivered)).toBe(0);
+  }),
+);
+
 it.effect("times out after the request's timeout plus grace", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
