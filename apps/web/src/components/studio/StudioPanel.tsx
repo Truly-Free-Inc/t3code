@@ -3,7 +3,6 @@ import { T } from "gt-react";
 import { PlugZapIcon, PowerOffIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { cn } from "~/lib/utils";
 import { useEnvironmentConnectedWithConfig, useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { EmptyState } from "../ui/empty-state";
 import { StudioAppView } from "./StudioAppView";
@@ -53,7 +52,8 @@ export function StudioPanel(props: {
   return (
     <div
       data-studio-panel={props.scope}
-      className={cn("flex min-h-0 flex-1 flex-col", !props.shown && "hidden")}
+      // Never display:none: a hidden tab keeps running and laying out in the keep-alive layer.
+      className="flex min-h-0 flex-1 flex-col"
     >
       {knownOff ? (
         <div className="flex flex-1 items-center justify-center">

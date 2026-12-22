@@ -145,7 +145,7 @@ thread's workspace, also when the tab is shared from another thread.
 
 Capabilities differ by app and version: some builds take the files bridge (open and save project
 files), some expose the page API (`window.<app>`, which agents drive), some both. Hosts report what
-the open app actually answered (`files`, `api` in `StudioHostStatus`), and what agents are told
+the open app actually answered (`files`, `api` in `StudioTabStatus`), and what agents are told
 should come from that report. Never assume a capability from the app's name.
 
 `studio_run_command` is an exception to the MCP house standard's REVIEW-08: it has no

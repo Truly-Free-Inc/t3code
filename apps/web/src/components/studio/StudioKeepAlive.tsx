@@ -13,6 +13,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useProject, useThreadWorkspace } from "~/state/entities";
 import { useReturnToMainWindow } from "~/threadPopoutActions";
 import { StudioPanel } from "../chat/rightPanelSurfacePreload";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../ui/empty";
 import {
@@ -94,16 +95,19 @@ function StudioKeepAliveTab(props: { readonly scope: string; readonly owner: Sco
       className="fixed top-0 left-0 flex flex-col overflow-hidden bg-background"
       style={{ visibility: shown ? "visible" : "hidden" }}
     >
-      <Suspense fallback={null}>
-        <StudioPanel
-          environmentId={owner.environmentId}
-          scope={scope}
-          workspaceRoot={workspaceRoot}
-          threadId={owner.threadId}
-          shown={shown}
-          viewer={slot?.viewer ?? null}
-        />
-      </Suspense>
+      {/* The layer sits outside the router, so a failing app must not take the window down. */}
+      <RenderErrorBoundary fallback={null} resetKeys={[scope]}>
+        <Suspense fallback={null}>
+          <StudioPanel
+            environmentId={owner.environmentId}
+            scope={scope}
+            workspaceRoot={workspaceRoot}
+            threadId={owner.threadId}
+            shown={shown}
+            viewer={slot?.viewer ?? null}
+          />
+        </Suspense>
+      </RenderErrorBoundary>
     </div>
   );
 }
@@ -193,6 +197,11 @@ function MainWindowStudioTabSlot(props: {
       data-studio-tab-slot={scope}
       // A modal sheet aria-hides the layer, so the slot adopts the tab in the accessibility tree.
       aria-owns={claimed?.element ? studioKeepAliveElementId(scope) : undefined}
-    />
+    >
+      {/* Covered by the app while this slot shows it; seen when another pane shows the tab. */}
+      <p className="m-auto text-muted-foreground text-xs">
+        <T>This Studio tab is showing in another pane</T>
+      </p>
+    </div>
   );
 }
