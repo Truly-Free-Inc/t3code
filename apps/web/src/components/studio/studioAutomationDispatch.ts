@@ -9,10 +9,13 @@ import {
   type StudioAppId,
   type StudioAutomationRequest,
   type StudioHostStatus,
+  type StudioSaveToOutcome,
+  type StudioSaveToReply,
   type ThreadId,
 } from "@t3tools/contracts";
 
 import type { StudioConnectionEntry } from "./studioConnections";
+import type { StudioWrite } from "./studioDocumentLogic";
 import { isStudioWindowScope, type StudioDocument } from "./studioStore";
 
 /** What one environment's host can see and do in this window. Everything is injected for tests. */
@@ -40,11 +43,45 @@ export interface StudioAutomationWindow {
   readonly newStudioTabScope: (thread: ScopedThreadRef) => string;
   /** Shows `scope`'s Studio tab beside the thread, adding it if needed; nothing for the Studio window. */
   readonly showStudio: (thread: ScopedThreadRef | null, scope: string) => void;
+  /**
+   * Writes a file through `scope`'s save flow, asking the user first, as an app's export does.
+   * Nothing is written once `signal` aborts, even if the user confirms after.
+   */
+  readonly saveFile: (
+    scope: string,
+    file: {
+      readonly cwd: string;
+      readonly relativePath: string;
+      readonly bytes: ArrayBuffer;
+      readonly signal?: AbortSignal;
+    },
+  ) => Promise<StudioFileWriteOutcome>;
 }
+
+export type StudioFileWriteOutcome =
+  | { readonly status: "saved" }
+  | { readonly status: "declined" }
+  | { readonly status: "failed"; readonly reason: string };
 
 export type StudioAutomationResponse =
   | { readonly ok: true; readonly result: unknown }
   | { readonly ok: false; readonly error: string };
+
+/** A failed write as a sentence for an agent; the panel shows its own translated notices. */
+export function studioWriteFailureReason(
+  failure: Extract<StudioWrite, { status: "failed" }>,
+): string {
+  switch (failure.cause) {
+    case "late":
+      return "The call timed out before the user answered, so nothing was written.";
+    case "offline":
+      return "The environment is not connected.";
+    case "bad-url":
+      return "The environment returned an invalid save URL.";
+    case "server":
+      return failure.detail ? `${failure.detail}.` : "The save failed.";
+  }
+}
 
 export const closedStudioHostStatus = (focused: boolean): StudioHostStatus => ({
   open: false,
@@ -234,11 +271,77 @@ async function open(
   };
 }
 
+interface ReturnedFile {
+  readonly key: "dataBase64" | "data";
+  readonly bytes: ArrayBuffer | null;
+}
+
+/** The file a command returned: base64 `dataBase64`, else text `data`. `bytes` null when unreadable. */
+function returnedFile(result: unknown): ReturnedFile | null {
+  if (typeof result !== "object" || result === null) return null;
+  const record = result as Record<string, unknown>;
+  if (typeof record.dataBase64 === "string") {
+    try {
+      const binary = atob(record.dataBase64.replace(/^data:[^,]*;base64,/u, ""));
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1)
+        bytes[index] = binary.charCodeAt(index);
+      return { key: "dataBase64", bytes: bytes.buffer };
+    } catch {
+      return { key: "dataBase64", bytes: null };
+    }
+  }
+  if (typeof record.data === "string") {
+    return { key: "data", bytes: new TextEncoder().encode(record.data).buffer as ArrayBuffer };
+  }
+  return null;
+}
+
+async function saveReturnedFile(
+  win: StudioAutomationWindow,
+  scope: string,
+  cwd: string,
+  path: string,
+  result: unknown,
+  signal: AbortSignal,
+): Promise<StudioSaveToReply> {
+  const file = returnedFile(result);
+  if (file === null) return { result, saveTo: { status: "no-data" } };
+  let saveTo: StudioSaveToOutcome;
+  if (file.bytes === null) {
+    saveTo = { status: "failed", path, reason: `${file.key} isn't valid base64.` };
+  } else {
+    const written = await win.saveFile(scope, {
+      cwd,
+      relativePath: path,
+      bytes: file.bytes,
+      signal,
+    });
+    saveTo =
+      written.status === "saved"
+        ? { status: "saved", path, bytes: file.bytes.byteLength }
+        : written.status === "declined"
+          ? { status: "declined", path }
+          : { status: "failed", path, reason: written.reason };
+  }
+  // The agent can't use the bytes, and they would flood its context.
+  const size = file.bytes === null ? "" : `${file.bytes.byteLength} bytes, `;
+  const marker = saveTo.status === "saved" ? `[${size}saved to ${path}]` : `[${size}not saved]`;
+  return { result: { ...(result as object), [file.key]: marker }, saveTo };
+}
+
 async function callApp(
   win: StudioAutomationWindow,
   request: StudioAutomationRequest,
 ): Promise<StudioAutomationResponse> {
   if (!request.method) return { ok: false, error: "Name the app method to call." };
+  const saveTo = request.saveTo;
+  if (saveTo !== undefined && !isStudioWorkspaceRelativePath(saveTo)) {
+    return {
+      ok: false,
+      error: "saveTo takes a path relative to the project, such as assets/logo.svg.",
+    };
+  }
   const requestedScope =
     request.threadId === null
       ? null
@@ -248,18 +351,41 @@ async function callApp(
       ? requestedScope
       : representativeStudioScope(win);
   const entry = scope === null ? undefined : win.entries().get(scope);
-  if (!entry) {
+  if (!entry || scope === null) {
     return { ok: false, error: "Studio isn't open in this Hub window. Open it first." };
   }
+  const shown = win.shownThread();
+  const workspaceThread =
+    request.threadId !== null
+      ? threadRef(win.environmentId, request.threadId)
+      : shown?.environmentId === win.environmentId
+        ? shown
+        : null;
+  const cwd = workspaceThread === null ? null : win.workspaceRoot(workspaceThread);
+  // Checked before the command runs: commands are not idempotent, so a bad saveTo must not run one.
+  if (saveTo !== undefined && cwd === null) {
+    return {
+      ok: false,
+      error: `This Hub window can't find the thread's workspace to save ${saveTo}. Nothing ran.`,
+    };
+  }
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), Math.max(0, request.timeoutMs));
   try {
     const result = await entry.connection.request(
       request.method,
       request.params,
       request.timeoutMs,
     );
-    return { ok: true, result };
+    if (saveTo === undefined || cwd === null) return { ok: true, result };
+    return {
+      ok: true,
+      result: await saveReturnedFile(win, scope, cwd, saveTo, result, deadline.signal),
+    };
   } catch (error) {
     return { ok: false, error: errorMessage(error, "The app refused the request.") };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

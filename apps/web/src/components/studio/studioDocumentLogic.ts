@@ -86,6 +86,17 @@ export function studioHandoffDocument(input: {
   };
 }
 
+/** How one write through a scope's save flow ended. */
+export type StudioWrite =
+  | { readonly status: "saved" }
+  | { readonly status: "declined" }
+  | {
+      readonly status: "failed";
+      /** late: the agent's call timed out before the user confirmed, so nothing was written. */
+      readonly cause: "late" | "offline" | "bad-url" | "server";
+      readonly detail?: string;
+    };
+
 export type StudioPostResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number; readonly detail: string };

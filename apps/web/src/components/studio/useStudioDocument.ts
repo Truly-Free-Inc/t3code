@@ -24,7 +24,10 @@ import {
   studioReason,
   studioSaveNeedsConfirmation,
   type StudioSaveTarget,
+  type StudioWrite,
 } from "./studioDocumentLogic";
+import { studioWriteFailureReason } from "./studioAutomationDispatch";
+import { registerStudioFileWriter } from "./studioConnections";
 import { studioSession, useStudioStore, type StudioDocument } from "./studioStore";
 
 interface PendingHandoff {
@@ -178,6 +181,58 @@ export function useStudioDocument(input: {
     return (await requestConfirmDialog(message, options)) ?? window.confirm(message);
   };
 
+  /** Confirms when asked to, then writes through a signed save URL. Never rejects. */
+  const write = useStableCallback(
+    async (
+      target: StudioSaveTarget,
+      bytes: ArrayBuffer,
+      confirm: boolean,
+      signal?: AbortSignal,
+    ): Promise<StudioWrite> => {
+      if (confirm && !(await confirmSave(target))) return { status: "declined" };
+      if (signal?.aborted) return { status: "failed", cause: "late" };
+      if (httpBaseUrl === null) return { status: "failed", cause: "offline" };
+      const issued = await createSaveUrl({
+        environmentId,
+        input: { cwd: target.cwd, relativePath: target.relativePath, sizeBytes: bytes.byteLength },
+      });
+      if (issued._tag !== "Success") {
+        return {
+          status: "failed",
+          cause: "server",
+          detail: studioReason(atomCommandFailureMessage(issued)),
+        };
+      }
+      const url = resolveAssetUrl(httpBaseUrl, issued.value.relativeUrl);
+      if (url === null) return { status: "failed", cause: "bad-url" };
+      const posted = await postStudioSave({ url, bytes, fetch }).catch((error: unknown) => ({
+        ok: false as const,
+        status: 0,
+        detail: errorText(error),
+      }));
+      if (!posted.ok) {
+        return {
+          status: "failed",
+          cause: "server",
+          detail: studioReason(posted.detail || `HTTP ${posted.status}`),
+        };
+      }
+      return { status: "saved" };
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets agent control write files through this scope's confirm-and-save flow
+  useEffect(
+    () =>
+      registerStudioFileWriter(scope, async (target, bytes, signal) => {
+        const written = await write(target, bytes, true, signal);
+        return written.status === "failed"
+          ? { status: "failed", reason: studioWriteFailureReason(written) }
+          : written;
+      }),
+    [scope, write],
+  );
+
   const save = useStableCallback(async (file: StudioSaveFile) => {
     const current = studioSession(useStudioStore.getState().sessions, scope);
     const target = resolveStudioSaveTarget({ document: current.document, workspaceRoot, file });
@@ -186,41 +241,23 @@ export function useStudioDocument(input: {
       setNotice(gt`There is no project folder to save ${{ fileName }} in.`);
       return;
     }
-    // Declined: nothing is written and the app is not told `saved`, so it keeps its unsaved state.
-    if (
-      studioSaveNeedsConfirmation({ document: current.document, file }) &&
-      !(await confirmSave(target))
-    )
-      return;
     const name = studioBasename(target.relativePath);
-    const failed = (reason: string) =>
-      setNotice(gt`Couldn't save ${{ name }} to the project: ${{ reason }}.`);
-    if (httpBaseUrl === null) {
-      setNotice(gt`Couldn't save ${{ name }}: the environment is not connected.`);
-      return;
-    }
-    const issued = await createSaveUrl({
-      environmentId,
-      input: {
-        cwd: target.cwd,
-        relativePath: target.relativePath,
-        sizeBytes: file.bytes.byteLength,
-      },
-    });
-    if (issued._tag !== "Success") {
-      failed(studioReason(atomCommandFailureMessage(issued)));
-      return;
-    }
-    const url = resolveAssetUrl(httpBaseUrl, issued.value.relativeUrl);
-    if (url === null) {
-      setNotice(gt`Couldn't save ${{ name }}: the environment returned an invalid save URL.`);
-      return;
-    }
-    const posted = await postStudioSave({ url, bytes: file.bytes, fetch }).catch(
-      (error: unknown) => ({ ok: false as const, status: 0, detail: errorText(error) }),
+    const written = await write(
+      target,
+      file.bytes,
+      studioSaveNeedsConfirmation({ document: current.document, file }),
     );
-    if (!posted.ok) {
-      failed(studioReason(posted.detail || `HTTP ${posted.status}`));
+    // Declined: nothing is written and the app is not told `saved`, so it keeps its unsaved state.
+    if (written.status === "declined") return;
+    if (written.status === "failed") {
+      if (written.cause === "offline") {
+        setNotice(gt`Couldn't save ${{ name }}: the environment is not connected.`);
+      } else if (written.cause === "bad-url") {
+        setNotice(gt`Couldn't save ${{ name }}: the environment returned an invalid save URL.`);
+      } else {
+        const reason = written.detail ?? "";
+        setNotice(gt`Couldn't save ${{ name }} to the project: ${{ reason }}.`);
+      }
       return;
     }
     setNotice(null);

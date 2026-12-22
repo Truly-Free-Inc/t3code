@@ -169,9 +169,31 @@ export const StudioAutomationRequest = Schema.Struct({
   /** `request`: a control method of the open app's page API, such as `engine.execute`. */
   method: Schema.optional(Schema.String),
   params: Schema.optional(Schema.Unknown),
+  /**
+   * `request`: a workspace-relative path to write the file the command returns (`dataBase64`, or
+   * text `data`) to, after the user confirms. The host then answers with a StudioSaveToReply.
+   */
+  saveTo: Schema.optional(Schema.String),
   timeoutMs: Schema.Number,
 });
 export type StudioAutomationRequest = typeof StudioAutomationRequest.Type;
+
+/** What became of a `saveTo` write; `bytes` is the file's size. */
+export const StudioSaveToOutcome = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("saved"), path: Schema.String, bytes: Schema.Number }),
+  Schema.Struct({ status: Schema.Literal("declined"), path: Schema.String }),
+  /** The command's result held no file to write. */
+  Schema.Struct({ status: Schema.Literal("no-data") }),
+  Schema.Struct({ status: Schema.Literal("failed"), path: Schema.String, reason: Schema.String }),
+]);
+export type StudioSaveToOutcome = typeof StudioSaveToOutcome.Type;
+
+/** A `request` with `saveTo`: the method's result, file data replaced by a marker, and the write. */
+export const StudioSaveToReply = Schema.Struct({
+  result: Schema.optional(Schema.Unknown),
+  saveTo: StudioSaveToOutcome,
+});
+export type StudioSaveToReply = typeof StudioSaveToReply.Type;
 
 /** What one host shows; reported on every change so the broker can route without asking. */
 export const StudioHostStatus = Schema.Struct({

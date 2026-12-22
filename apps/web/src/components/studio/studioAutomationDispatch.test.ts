@@ -52,6 +52,7 @@ function fakeWindow(
     studioWindowEnvironmentId?: string | null;
     /** Threads (by id) that have a Studio tab; every thread when absent. */
     tabs?: readonly string[];
+    saveFile?: StudioAutomationWindow["saveFile"];
   } = {},
 ) {
   const entries = new Map<string, StudioConnectionEntry>();
@@ -79,6 +80,7 @@ function fakeWindow(
         : null,
     newStudioTabScope: (thread) => `${scopedThreadKey(thread)}::studio:new`,
     showStudio: (...args) => calls.push(["showStudio", ...args]),
+    saveFile: options.saveFile ?? (async () => ({ status: "saved" })),
   };
   const register = (scope: string, entry: StudioConnectionEntry) => {
     entries.set(scope, entry);
@@ -342,6 +344,86 @@ describe("dispatchStudioAutomationRequest", () => {
     await expect(dispatchStudioAutomationRequest(throwing, request({}))).resolves.toEqual({
       ok: false,
       error: "boom",
+    });
+  });
+
+  describe("saveTo", () => {
+    const run = (win: StudioAutomationWindow, saveTo: string) =>
+      dispatchStudioAutomationRequest(
+        win,
+        request({
+          operation: "request",
+          threadId: "t1",
+          method: "engine.execute",
+          params: { command: "document.export" },
+          saveTo,
+        }),
+      );
+    const exported = { dataBase64: btoa("<svg/>"), bytes: 6, warnings: [] };
+
+    it("writes the returned file into the calling thread's project once the user confirms", async () => {
+      const saveFile = vi.fn<StudioAutomationWindow["saveFile"]>(async () => ({
+        status: "saved",
+      }));
+      const { win, register } = fakeWindow({ shown: ref("t1"), saveFile });
+      register(tabScope(ref("t1")), {
+        connection: connection(async () => exported),
+        status: status(),
+      });
+      await expect(run(win, "art/logo.svg")).resolves.toEqual({
+        ok: true,
+        result: {
+          result: { dataBase64: "[6 bytes, saved to art/logo.svg]", bytes: 6, warnings: [] },
+          saveTo: { status: "saved", path: "art/logo.svg", bytes: 6 },
+        },
+      });
+      expect(saveFile).toHaveBeenCalledOnce();
+      const [scope, file] = saveFile.mock.calls[0]!;
+      expect(scope).toBe(tabScope(ref("t1")));
+      expect(file.cwd).toBe("/ws/t1");
+      expect(file.relativePath).toBe("art/logo.svg");
+      expect(new TextDecoder().decode(file.bytes)).toBe("<svg/>");
+    });
+
+    it("reports a declined save and keeps the data out of the result", async () => {
+      const { win, register } = fakeWindow({
+        shown: ref("t1"),
+        saveFile: async () => ({ status: "declined" }),
+      });
+      register(tabScope(ref("t1")), {
+        connection: connection(async () => exported),
+        status: status(),
+      });
+      await expect(run(win, "logo.svg")).resolves.toEqual({
+        ok: true,
+        result: {
+          result: { dataBase64: "[6 bytes, not saved]", bytes: 6, warnings: [] },
+          saveTo: { status: "declined", path: "logo.svg" },
+        },
+      });
+    });
+
+    it("reports a command that returned no file, without asking the user", async () => {
+      const saveFile = vi.fn<StudioAutomationWindow["saveFile"]>();
+      const { win, register } = fakeWindow({ shown: ref("t1"), saveFile });
+      register(tabScope(ref("t1")), {
+        connection: connection(async () => ({ saved: false })),
+        status: status(),
+      });
+      await expect(run(win, "logo.svg")).resolves.toEqual({
+        ok: true,
+        result: { result: { saved: false }, saveTo: { status: "no-data" } },
+      });
+      expect(saveFile).not.toHaveBeenCalled();
+    });
+
+    it("refuses a path outside the project before running the command", async () => {
+      const call = vi.fn(async () => exported);
+      const { win, register } = fakeWindow({ shown: ref("t1") });
+      register(tabScope(ref("t1")), { connection: connection(call), status: status() });
+      const result = await run(win, "../logo.svg");
+      expect(result.ok).toBe(false);
+      expect(call).not.toHaveBeenCalled();
     });
   });
 });

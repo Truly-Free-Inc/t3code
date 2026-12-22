@@ -2,6 +2,8 @@ import {
   isStudioWorkspaceRelativePath,
   type StudioAppId,
   StudioHostStatus,
+  StudioSaveToReply,
+  type StudioSaveToOutcome,
   studioApp,
   studioAppForPath,
 } from "@t3tools/contracts";
@@ -44,8 +46,11 @@ const READ_TIMEOUT_MS = 20_000;
 // A first open can download and unpack the app's build.
 const OPEN_TIMEOUT_MS = 60_000;
 const RUN_TIMEOUT_MS = 60_000;
+/** With `saveTo` the window waits for the user to answer its save prompt. */
+const SAVE_TO_TIMEOUT_MS = 300_000;
 const READ_AUDIT_TIMEOUT = Duration.seconds(30);
 const WRITE_AUDIT_TIMEOUT = Duration.seconds(75);
+const RUN_AUDIT_TIMEOUT = Duration.seconds(330);
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : text.slice(0, splitsSurrogatePair(text, max) ? max - 1 : max);
@@ -109,6 +114,20 @@ const invoke = (
 ) => broker.invoke(input).pipe(Effect.mapError((error) => toStudioToolError(error, kind)));
 
 const decodeHostStatus = Schema.decodeUnknownOption(StudioHostStatus);
+const decodeSaveToReply = Schema.decodeUnknownOption(StudioSaveToReply);
+
+const nextAfterSaveTo = (outcome: StudioSaveToOutcome): string | undefined => {
+  switch (outcome.status) {
+    case "saved":
+      return undefined;
+    case "declined":
+      return "The user declined the save; nothing was written. Ask them before you try again.";
+    case "no-data":
+      return "The command returned no file. Run the app's Save without a path and without saveTo (The Hub asks the user where it goes), or find an export command with studio_list_commands.";
+    case "failed":
+      return `Nothing was written: ${cut(outcome.reason, MAX_APP_MESSAGE_CHARS)}`;
+  }
+};
 
 /** JSON as the result; past the budget, the start of its text and `truncated`. */
 const boundJson = (value: unknown): { readonly value: unknown; readonly truncated: boolean } => {
@@ -346,8 +365,16 @@ export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
     readonly command: string;
     readonly params?: Readonly<Record<string, unknown>> | undefined;
     readonly look?: boolean | undefined;
+    readonly saveTo?: string | undefined;
   },
 ) {
+  const { saveTo } = input;
+  if (saveTo !== undefined && !isStudioWorkspaceRelativePath(saveTo)) {
+    return yield* studioError(
+      "invalid-input",
+      "saveTo takes a path relative to the project, such as assets/logo.svg. Nothing ran.",
+    );
+  }
   const raw = yield* invoke(
     broker,
     {
@@ -355,17 +382,32 @@ export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
       operation: "request",
       method: "engine.execute",
       params: { command: input.command, params: input.params ?? {} },
-      timeoutMs: RUN_TIMEOUT_MS,
+      ...(saveTo === undefined ? {} : { saveTo }),
+      timeoutMs: saveTo === undefined ? RUN_TIMEOUT_MS : SAVE_TO_TIMEOUT_MS,
     },
     "run",
   );
-  const bounded = boundJson(raw);
+  const reply = saveTo === undefined ? Option.none() : decodeSaveToReply(raw);
+  const appResult = Option.isSome(reply) ? reply.value.result : raw;
+  const bounded = boundJson(appResult);
+  const saveNext = Option.isSome(reply)
+    ? nextAfterSaveTo(reply.value.saveTo)
+    : saveTo === undefined
+      ? undefined
+      : "This Hub window can't save a command's file yet, so nothing was written. Ask the user to update The Hub.";
+  const next = [
+    bounded.truncated
+      ? "The result was long. Call studio_inspect_app to read the document instead."
+      : undefined,
+    saveNext,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const result = {
     ...(bounded.value === undefined ? {} : { result: bounded.value }),
+    ...(Option.isSome(reply) ? { saveTo: reply.value.saveTo } : {}),
     truncated: bounded.truncated,
-    ...(bounded.truncated
-      ? { next: "The result was long. Call studio_inspect_app to read the document instead." }
-      : {}),
+    ...(next === "" ? {} : { next }),
   };
   if (input.look !== true) return result;
   // The command already ran, so a missing picture is a note, never the call's failure.
@@ -495,7 +537,7 @@ const handlersWith = (broker: Option.Option<Broker>) =>
           runCommand(caller.broker, caller.threadId, input),
         ),
       ),
-      WRITE_AUDIT_TIMEOUT,
+      RUN_AUDIT_TIMEOUT,
     ),
     studio_inspect_app: McpToolAccess.audited(
       McpToolAccess.readsAsCaller((input) =>

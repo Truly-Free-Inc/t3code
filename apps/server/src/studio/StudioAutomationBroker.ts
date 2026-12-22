@@ -47,6 +47,7 @@ export interface StudioAutomationInvokeInput {
   readonly path?: string;
   readonly method?: string;
   readonly params?: unknown;
+  readonly saveTo?: string;
   readonly timeoutMs?: number;
 }
 
@@ -323,6 +324,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
             ...(input.path === undefined ? {} : { path: input.path }),
             ...(input.method === undefined ? {} : { method: input.method }),
             ...(input.params === undefined ? {} : { params: input.params }),
+            ...(input.saveTo === undefined ? {} : { saveTo: input.saveTo }),
             timeoutMs,
           },
         });

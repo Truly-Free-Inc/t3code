@@ -251,6 +251,59 @@ describe("studio tool handlers", () => {
     }),
   );
 
+  it.effect("passes saveTo to the window and reports what became of the file", () =>
+    Effect.gen(function* () {
+      const reply = {
+        result: { dataBase64: "[6 bytes, saved to art/logo.svg]", bytes: 6 },
+        saveTo: { status: "saved", path: "art/logo.svg", bytes: 6 },
+      };
+      const { broker, calls } = fakeBroker(() => Effect.succeed(reply));
+      const saved = yield* runCommand(broker, "t", {
+        command: "document.export",
+        params: { format: "svg" },
+        saveTo: "art/logo.svg",
+      });
+      expect(calls[0]).toMatchObject({
+        method: "engine.execute",
+        params: { command: "document.export", params: { format: "svg" } },
+        saveTo: "art/logo.svg",
+      });
+      expect(saved).toEqual({ ...reply, truncated: false });
+
+      const declined = yield* runCommand(
+        fakeBroker(() =>
+          Effect.succeed({ result: {}, saveTo: { status: "declined", path: "a.svg" } }),
+        ).broker,
+        "t",
+        { command: "document.export", saveTo: "a.svg" },
+      );
+      expect(declined.next).toContain("declined");
+
+      const noData = yield* runCommand(
+        fakeBroker(() => Effect.succeed({ result: { ok: true }, saveTo: { status: "no-data" } }))
+          .broker,
+        "t",
+        { command: "file.save", saveTo: "a.svg" },
+      );
+      expect(noData.saveTo).toEqual({ status: "no-data" });
+      expect(noData.next).toContain("without saveTo");
+
+      // A window without saveTo answers with the plain result: never claim a save.
+      const old = yield* runCommand(fakeBroker(() => Effect.succeed({ ok: true })).broker, "t", {
+        command: "document.export",
+        saveTo: "a.svg",
+      });
+      expect(old.saveTo).toBeUndefined();
+      expect(old.next).toContain("update The Hub");
+
+      const outside = yield* runCommand(broker, "t", { command: "x", saveTo: "/etc/a.svg" }).pipe(
+        Effect.flip,
+      );
+      expect(outside.reason).toBe("invalid-input");
+      expect(calls).toHaveLength(1);
+    }),
+  );
+
   it.effect("reads status from the hosts' last reports", () =>
     Effect.gen(function* () {
       const status = yield* getStatus(fakeBroker(() => Effect.die("unused")).broker, {});
