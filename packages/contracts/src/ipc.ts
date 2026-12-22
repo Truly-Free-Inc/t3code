@@ -1180,7 +1180,7 @@ export interface DesktopBridge {
   getPreferredSystemLanguages: () => readonly string[];
   /** False when the OS turned off middle-click PRIMARY paste (`gtk-enable-primary-paste`). */
   getPrimaryPasteEnabled?: () => boolean;
-  /** Stable per-window slot identifier ("main" for the primary window) for split layout persistence. */
+  /** Stable per-window slot for split layout persistence: "main", or "studio" for a Studio window. */
   getWindowSlotId?: () => string;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
   getLocalEnvironmentEnabled: () => boolean;

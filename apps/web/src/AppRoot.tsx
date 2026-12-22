@@ -43,13 +43,20 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
 }
 
 // Keep webviews outside the router but inside its atom registry so route changes preserve them.
-export function AppRoot({ router }: { readonly router: AppRouter }) {
+export function AppRoot({
+  router,
+  studioWindow = false,
+}: {
+  readonly router: AppRouter;
+  /** The dedicated Studio window, whose main window already runs the app-wide hosts. */
+  readonly studioWindow?: boolean;
+}) {
   return (
     <I18nProvider>
       <AppAtomRegistryProvider>
-        <AppNotifications router={router} />
+        {studioWindow ? null : <AppNotifications router={router} />}
         <RouterProvider router={router} />
-        <ElectronBrowserHost />
+        {studioWindow ? null : <ElectronBrowserHost />}
         <StudioAutomationHosts router={router} />
         <QuitHoldOverlay />
       </AppAtomRegistryProvider>

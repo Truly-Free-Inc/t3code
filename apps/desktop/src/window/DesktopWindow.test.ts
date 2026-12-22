@@ -38,6 +38,7 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import { windowSlotIdForUrl } from "./studioWindowUrl.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
@@ -1045,6 +1046,16 @@ describe("DesktopWindow", () => {
             frameName: "t3-studio:3",
           } as Electron.HandlerDetails),
           { action: "deny" },
+        );
+        // The admitted page's preload reports its own split-layout slot, apart from the main window.
+        assert.deepEqual(
+          [
+            studioUrl,
+            hashRequest.url,
+            applicationUrl,
+            new URL("/#/studios", applicationUrl).href,
+          ].map(windowSlotIdForUrl),
+          ["studio", "studio", "main", "main"],
         );
 
         const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
