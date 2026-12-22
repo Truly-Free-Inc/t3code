@@ -6,10 +6,18 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
+
+describe("T3 Studio routing", () => {
+  it("reaches only agents of a server with Studio on", () => {
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "studio_open_app");
+    assert.include(t3CodeOrchestrationInstructions({ studioRouting: true }), "studio_open_app");
+  });
+});
 
 describe("T3 device instructions", () => {
   it.each([
