@@ -471,9 +471,11 @@ const wholeResult = (appResult: unknown) => {
   return {
     ...(bounded.value === undefined ? {} : { result: bounded.value }),
     truncated: bounded.truncated,
-    note: bounded.truncated
-      ? `The result was long. Pass resultPath to read part of it (offset and limit page a list; ${PAGING_NOTE}).${describeKeys(appResult)}`
-      : undefined,
+    note: !bounded.truncated
+      ? undefined
+      : Array.isArray(appResult)
+        ? `The result is a list of ${appResult.length}. Pass offset and limit to read it in pages; ${PAGING_NOTE}.`
+        : `The result was long. Pass resultPath to read part of it (offset and limit page a list; ${PAGING_NOTE}).${describeKeys(appResult)}`,
   };
 };
 
@@ -565,7 +567,12 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
   const deadline = (yield* Clock.currentTimeMillis) + BATCH_TIMEOUT_MS;
   const results: Array<unknown> = [];
   let failure:
-    | { readonly index: number; readonly error: string; readonly ran: boolean }
+    | {
+        readonly index: number;
+        readonly ran: boolean;
+        readonly reason?: StudioToolError["reason"];
+        readonly error: string;
+      }
     | undefined;
   let saved: ReturnType<typeof unwrapSaveTo> | undefined;
   for (const [index, step] of commands.entries()) {
@@ -580,7 +587,9 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
     }
     const params = resolveReferences(step.params ?? {}, results);
     if (params instanceof UnresolvedReference) {
-      if (index === 0) return yield* studioError("invalid-input", `${params.message} Nothing ran.`);
+      if (index === 0) {
+        return yield* studioError("invalid-input", `Item 0: ${params.message} Nothing ran.`);
+      }
       failure = { index, ran: false, error: `Item ${index} did not run: ${params.message}` };
       break;
     }
@@ -597,8 +606,13 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
     ).pipe(Effect.result);
     if (ran._tag === "Failure") {
       // Nothing ran yet, so the call fails as one command would.
-      if (index === 0) return yield* ran.failure;
-      failure = { index, ran: true, error: ran.failure.message };
+      if (index === 0) {
+        return yield* studioError(
+          ran.failure.reason,
+          `${ran.failure.message} (Item 0 of ${commands.length}; no later item ran.)`,
+        );
+      }
+      failure = { index, ran: true, reason: ran.failure.reason, error: ran.failure.message };
       break;
     }
     if (saveTo === undefined) {
@@ -622,9 +636,15 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
     ...joinNext(
       failure === undefined
         ? undefined
-        : `${results.length} ran${failure.ran ? `, item ${failure.index} failed` : ""}${notRun > 0 ? `, and ${notRun} did not run` : ""}. Send the items from ${failure.index} on in a new call once fixed.`,
+        : `${results.length} ran${failure.ran ? `, item ${failure.index} failed` : ""}${notRun > 0 ? `, and ${notRun} did not run` : ""}. ${
+            failure.reason === "timeout" || failure.reason === "disconnected"
+              ? `Check with studio_inspect_app whether item ${failure.index} ran before you send the rest.`
+              : `Send the items from ${failure.index} on in a new call once fixed.`
+          }`,
       failure !== undefined && input.saveTo !== undefined
-        ? "saveTo was not tried: the last item did not run."
+        ? failure.ran && failure.index === commands.length - 1
+          ? "saveTo went with the last item, which failed."
+          : "saveTo was not tried: the last item did not run."
         : undefined,
       fitted.cut.length > 0
         ? `The results of ${describeIndexes(fitted.cut)} were cut to fit. Run one command with resultPath to read a whole result.`

@@ -228,12 +228,12 @@ const StudioRunCommandInput = Schema.Struct({
   offset: Schema.optional(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
       description:
-        "When resultPath names a list: the first item to return, from 0. Each page runs the command again, so page only commands that read.",
+        "When the result, or the value at resultPath, is a list: the first item to return, from 0. Each page runs the command again, so page only commands that read.",
     }),
   ),
   limit: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: STUDIO_RESULT_PAGE_MAX })).annotate({
-      description: `When resultPath names a list: most items to return, 1-${STUDIO_RESULT_PAGE_MAX}. Default ${STUDIO_RESULT_PAGE_DEFAULT}.`,
+      description: `When paging a list: most items to return, 1-${STUDIO_RESULT_PAGE_MAX}. Default ${STUDIO_RESULT_PAGE_DEFAULT}.`,
     }),
   ),
 });

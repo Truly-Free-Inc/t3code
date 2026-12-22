@@ -347,6 +347,18 @@ describe("studio tool handlers", () => {
       );
       expect(outside.reason).toBe("invalid-input");
       expect(calls).toHaveLength(1);
+
+      // A batch's saveTo goes with its last item only.
+      const batch = fakeBroker((input) =>
+        Effect.succeed(input.saveTo === undefined ? "ok" : reply),
+      );
+      const batchSaved = yield* runCommand(batch.broker, "t", {
+        commands: [{ command: "clip.add" }, { command: "document.export" }],
+        saveTo: "art/logo.svg",
+      });
+      expect(batch.calls.map((call) => call.saveTo)).toEqual([undefined, "art/logo.svg"]);
+      expect(batchSaved.saveTo).toEqual(reply.saveTo);
+      expect(batchSaved.results).toEqual(["ok", reply.result]);
     }),
   );
 
@@ -407,6 +419,20 @@ describe("studio tool handlers", () => {
         commands: [{ command: "bad" }, { command: "a" }],
       }).pipe(Effect.flip);
       expect(first.message).toContain("The app refused: No clip.");
+      expect(first.message).toContain("(Item 0 of 2; no later item ran.)");
+
+      // An item that timed out may have run, so the next step is to look, not to resend it.
+      const slow = yield* runCommand(
+        fakeBroker((input) =>
+          (input.params as { command: string }).command === "slow"
+            ? Effect.fail(new StudioAutomationError({ reason: "timeout", message: "Slow." }))
+            : Effect.succeed("ok"),
+        ).broker,
+        "t",
+        { commands: [{ command: "a" }, { command: "slow" }] },
+      );
+      expect(slow.error).toContain("may still have run");
+      expect(slow.next).toContain("studio_inspect_app");
     }),
   );
 
@@ -485,25 +511,6 @@ describe("studio tool handlers", () => {
         "engine.execute",
         "ui.screenshot",
       ]);
-    }),
-  );
-
-  it.effect("passes saveTo with the last item only", () =>
-    Effect.gen(function* () {
-      const { broker, calls } = fakeBroker((input) =>
-        Effect.succeed(
-          input.saveTo === undefined
-            ? "ok"
-            : { result: { bytes: 6 }, saveTo: { status: "saved", path: "a.wav", bytes: 6 } },
-        ),
-      );
-      const saved = yield* runCommand(broker, "t", {
-        commands: [{ command: "a" }, { command: "export" }],
-        saveTo: "a.wav",
-      });
-      expect(calls.map((call) => call.saveTo)).toEqual([undefined, "a.wav"]);
-      expect(saved.saveTo).toEqual({ status: "saved", path: "a.wav", bytes: 6 });
-      expect(saved.results).toEqual(["ok", { bytes: 6 }]);
     }),
   );
 
@@ -598,6 +605,14 @@ describe("studio tool handlers", () => {
       expect(cut.truncated).toBe(true);
       expect(cut.next).toContain("resultPath");
       expect(cut.next).toContain("plugins");
+
+      // A result that is itself a long list pages without resultPath.
+      const list = fakeBroker(() => Effect.succeed(huge.plugins)).broker;
+      const listCut = yield* runCommand(list, "t", { command: "engine.plugins" });
+      expect(listCut.next).toContain("list of 5000");
+      const listPage = yield* runCommand(list, "t", { command: "engine.plugins", limit: 10 });
+      expect(listPage.result).toEqual(huge.plugins.slice(0, 10));
+      expect(listPage.total).toBe(5_000);
     }),
   );
 
