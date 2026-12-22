@@ -1,16 +1,23 @@
-import type {
-  StudioAppId,
-  StudioAutomationConnectInput,
-  StudioAutomationReportInput,
-  StudioAutomationRespondInput,
-  StudioAutomationStreamEvent,
-  StudioError,
-  StudioHostStatus,
+import {
+  studioApp,
+  type StudioAppId,
+  type StudioAutomationConnectInput,
+  type StudioAutomationReportInput,
+  type StudioAutomationRespondInput,
+  type StudioAutomationStreamEvent,
+  type StudioError,
+  type StudioHostStatus,
 } from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 
 /** Why an agent's Studio request did not run; each message says what to do next. */
 export class StudioAutomationError extends Schema.TaggedError<StudioAutomationError>()(
@@ -60,3 +67,291 @@ export class StudioAutomationBroker extends Context.Service<
     readonly hosts: Effect.Effect<ReadonlyArray<StudioHostStatus>>;
   }
 >()("t3/studio/StudioAutomationBroker") {}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+/** `open` may download and unpack the app before it answers. */
+const OPEN_TIMEOUT_MS = 120_000;
+/** The host's own timer starts on delivery; give its timeout answer time to arrive. */
+const HOST_RESPONSE_GRACE_MS = 1_000;
+const MAX_PENDING_PER_HOST = 32;
+
+interface Host {
+  readonly clientId: string;
+  readonly connectionId: string;
+  readonly queue: Queue.Queue<StudioAutomationStreamEvent, Cause.Done>;
+  readonly connectOrder: number;
+  readonly status: StudioHostStatus | null;
+}
+
+interface PendingRequest {
+  readonly clientId: string;
+  readonly connectionId: string;
+  readonly deferred: Deferred.Deferred<unknown, StudioAutomationError>;
+}
+
+interface BrokerState {
+  readonly hosts: ReadonlyMap<string, Host>;
+  readonly pending: ReadonlyMap<string, PendingRequest>;
+  readonly connectSequence: number;
+  readonly requestSequence: number;
+}
+
+const NO_REQUESTS: ReadonlyArray<PendingRequest> = [];
+
+const disconnectedError = () =>
+  new StudioAutomationError({
+    reason: "disconnected",
+    message: "The Hub window closed before Studio answered. Try again.",
+  });
+
+/** Routing keys in preference order; the first that differs decides. */
+const routingKeys = (host: Host, threadId: string | null) => {
+  const status = host.status;
+  return [
+    status?.open && threadId !== null && status.threadId === threadId ? 1 : 0,
+    status?.open ? 1 : 0,
+    status?.focused ? 1 : 0,
+    host.connectOrder,
+  ];
+};
+
+const prefers = (host: Host, best: Host, threadId: string | null) => {
+  const a = routingKeys(host, threadId);
+  const b = routingKeys(best, threadId);
+  const index = a.findIndex((key, i) => key !== b[i]);
+  return index !== -1 && a[index]! > b[index]!;
+};
+
+/** The routing rule in the service's doc comment. */
+const pickHost = (
+  hosts: Iterable<Host>,
+  input: Pick<StudioAutomationInvokeInput, "operation" | "threadId">,
+): Effect.Effect<Host, StudioAutomationError> => {
+  const all = [...hosts];
+  if (all.length === 0) {
+    return Effect.fail(
+      new StudioAutomationError({
+        reason: "no-host",
+        message: "No Hub window is connected to this environment. Ask the user to open The Hub.",
+      }),
+    );
+  }
+  const candidates =
+    input.operation === "open" ? all : all.filter((host) => host.status?.open === true);
+  if (candidates.length === 0) {
+    return Effect.fail(
+      new StudioAutomationError({
+        reason: "not-open",
+        message: "Studio isn't open in any Hub window. Call studio_open_app first.",
+      }),
+    );
+  }
+  return Effect.succeed(
+    candidates.reduce((best, host) => (prefers(host, best, input.threadId) ? host : best)),
+  );
+};
+
+const withoutHost = (state: BrokerState, host: Host) => {
+  const hosts = new Map(state.hosts);
+  hosts.delete(host.clientId);
+  const pending = new Map(state.pending);
+  const failed: Array<PendingRequest> = [];
+  for (const [requestId, request] of state.pending) {
+    if (request.clientId === host.clientId && request.connectionId === host.connectionId) {
+      pending.delete(requestId);
+      failed.push(request);
+    }
+  }
+  return { state: { ...state, hosts, pending }, failed };
+};
+
+const failAll = (requests: ReadonlyArray<PendingRequest>) =>
+  Effect.forEach(requests, (request) => Deferred.fail(request.deferred, disconnectedError()), {
+    discard: true,
+  });
+
+export const make = Effect.gen(function* StudioAutomationBrokerMake() {
+  const random = yield* SecureRandom.SecureRandom;
+  const state = yield* SynchronizedRef.make<BrokerState>({
+    hosts: new Map(),
+    pending: new Map(),
+    connectSequence: 0,
+    requestSequence: 0,
+  });
+
+  const acquire = Effect.fn("StudioAutomationBroker.acquire")(function* (clientId: string) {
+    const queue = yield* Queue.unbounded<StudioAutomationStreamEvent, Cause.Done>();
+    const connectionId = yield* random.uuidV4();
+    yield* Queue.offer(queue, { type: "connected", connectionId });
+    const { host, replaced, failed } = yield* SynchronizedRef.modify(state, (current) => {
+      const previous = current.hosts.get(clientId);
+      const removed = previous
+        ? withoutHost(current, previous)
+        : { state: current, failed: NO_REQUESTS };
+      const connectSequence = removed.state.connectSequence + 1;
+      const host: Host = {
+        clientId,
+        connectionId,
+        queue,
+        connectOrder: connectSequence,
+        status: null,
+      };
+      const hosts = new Map(removed.state.hosts);
+      hosts.set(clientId, host);
+      return [
+        { host, replaced: previous, failed: removed.failed },
+        { ...removed.state, hosts, connectSequence },
+      ] as const;
+    });
+    if (replaced) yield* Queue.shutdown(replaced.queue);
+    yield* failAll(failed);
+    return host;
+  });
+
+  const release = Effect.fn("StudioAutomationBroker.release")(function* (host: Host) {
+    const failed = yield* SynchronizedRef.modify(state, (current) => {
+      if (current.hosts.get(host.clientId)?.connectionId !== host.connectionId) {
+        return [NO_REQUESTS, current] as const;
+      }
+      const removed = withoutHost(current, host);
+      return [removed.failed, removed.state] as const;
+    });
+    yield* Queue.shutdown(host.queue);
+    yield* failAll(failed);
+  });
+
+  const connect: StudioAutomationBroker["Service"]["connect"] = (input) =>
+    Stream.unwrap(
+      Effect.acquireRelease(acquire(input.clientId), release).pipe(
+        Effect.map((host) => Stream.fromQueue(host.queue)),
+      ),
+    );
+
+  const report: StudioAutomationBroker["Service"]["report"] = Effect.fn(
+    "StudioAutomationBroker.report",
+  )(function* (input) {
+    yield* SynchronizedRef.update(state, (current) => {
+      const host = current.hosts.get(input.clientId);
+      if (!host || host.connectionId !== input.connectionId) return current;
+      const hosts = new Map(current.hosts);
+      hosts.set(host.clientId, { ...host, status: input.status });
+      return { ...current, hosts };
+    });
+  });
+
+  const respond: StudioAutomationBroker["Service"]["respond"] = Effect.fn(
+    "StudioAutomationBroker.respond",
+  )(function* (input) {
+    const request = yield* SynchronizedRef.modify(state, (current) => {
+      const entry = current.pending.get(input.requestId);
+      if (
+        !entry ||
+        entry.clientId !== input.clientId ||
+        entry.connectionId !== input.connectionId
+      ) {
+        return [undefined, current] as const;
+      }
+      const pending = new Map(current.pending);
+      pending.delete(input.requestId);
+      return [entry, { ...current, pending }] as const;
+    });
+    if (!request) return;
+    if (input.ok) {
+      yield* Deferred.succeed(request.deferred, input.result);
+    } else {
+      yield* Deferred.fail(
+        request.deferred,
+        new StudioAutomationError({
+          reason: "app-error",
+          message: input.error ?? "Studio couldn't do that, and didn't say why.",
+        }),
+      );
+    }
+  });
+
+  const invoke: StudioAutomationBroker["Service"]["invoke"] = Effect.fn(
+    "StudioAutomationBroker.invoke",
+  )(function* (input) {
+    const timeoutMs =
+      input.timeoutMs ?? (input.operation === "open" ? OPEN_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+    const deferred = yield* Deferred.make<unknown, StudioAutomationError>();
+    const requestId = yield* SynchronizedRef.modifyEffect(state, (current) =>
+      Effect.gen(function* () {
+        const host = yield* pickHost(current.hosts.values(), input);
+        if (input.operation === "request" && host.status?.api !== true) {
+          const name = host.status?.appId ? studioApp(host.status.appId).name : "Studio";
+          return yield* new StudioAutomationError({
+            reason: "unsupported",
+            message: `${name} in this Hub can't take agent commands yet (its version has no command API).`,
+          });
+        }
+        let hostPending = 0;
+        for (const request of current.pending.values()) {
+          if (request.connectionId === host.connectionId) hostPending += 1;
+        }
+        if (hostPending >= MAX_PENDING_PER_HOST) {
+          return yield* new StudioAutomationError({
+            reason: "timeout",
+            message:
+              "Studio is still busy with earlier requests. Wait for them to finish and try again.",
+          });
+        }
+        const requestId = `studio-${current.requestSequence}`;
+        const offered = yield* Queue.offer(host.queue, {
+          type: "request",
+          connectionId: host.connectionId,
+          request: {
+            requestId,
+            operation: input.operation,
+            threadId: input.threadId,
+            ...(input.appId === undefined ? {} : { appId: input.appId }),
+            ...(input.path === undefined ? {} : { path: input.path }),
+            ...(input.method === undefined ? {} : { method: input.method }),
+            ...(input.params === undefined ? {} : { params: input.params }),
+            timeoutMs,
+          },
+        });
+        if (!offered) return yield* disconnectedError();
+        const pending = new Map(current.pending);
+        pending.set(requestId, {
+          clientId: host.clientId,
+          connectionId: host.connectionId,
+          deferred,
+        });
+        return [
+          requestId,
+          { ...current, pending, requestSequence: current.requestSequence + 1 },
+        ] as const;
+      }),
+    );
+    const removePending = SynchronizedRef.update(state, (current) => {
+      if (!current.pending.has(requestId)) return current;
+      const pending = new Map(current.pending);
+      pending.delete(requestId);
+      return { ...current, pending };
+    });
+    return yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOrElse({
+        duration: timeoutMs + HOST_RESPONSE_GRACE_MS,
+        orElse: () =>
+          Effect.fail(
+            new StudioAutomationError({
+              reason: "timeout",
+              message: `Studio didn't answer within ${Math.round(timeoutMs / 1000)} seconds.`,
+            }),
+          ),
+      }),
+      Effect.ensuring(removePending),
+    );
+  });
+
+  const hosts: StudioAutomationBroker["Service"]["hosts"] = SynchronizedRef.get(state).pipe(
+    Effect.map((current) =>
+      [...current.hosts.values()].flatMap((host) => (host.status ? [host.status] : [])),
+    ),
+  );
+
+  return StudioAutomationBroker.of({ connect, report, respond, invoke, hosts });
+}).pipe(Effect.withSpan("StudioAutomationBroker.make"));
+
+export const layer = Layer.effect(StudioAutomationBroker, make);

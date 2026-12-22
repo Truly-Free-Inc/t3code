@@ -8,7 +8,6 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
-import { StudioError } from "@t3tools/contracts";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
@@ -163,6 +162,7 @@ import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
 import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -3453,6 +3453,7 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const studioBundles = yield* StudioBundles.StudioBundles;
+        const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
         const bots = yield* Bots.BotService;
         const routineImport = yield* RoutineImportService.RoutineImportService;
         const botRoutines = yield* BotRoutines.BotRoutines;
@@ -4173,11 +4174,9 @@ const layerWsRpc = (
               Effect.andThen(studioBundles.prepare(input.appId)),
             ),
           [WS_METHODS.studioCreateSaveUrl]: (input) => StudioSave.issueStudioSaveUrl(input),
-          // Placeholders until the Studio automation broker lands (agent control).
-          [WS_METHODS.studioAutomationConnect]: (_input) =>
-            Stream.fail(new StudioError({ message: "Studio agent control is not available yet." })),
-          [WS_METHODS.studioAutomationReport]: (_input) => Effect.void,
-          [WS_METHODS.studioAutomationRespond]: (_input) => Effect.void,
+          [WS_METHODS.studioAutomationConnect]: (input) => studioAutomation.connect(input),
+          [WS_METHODS.studioAutomationReport]: (input) => studioAutomation.report(input),
+          [WS_METHODS.studioAutomationRespond]: (input) => studioAutomation.respond(input),
           [WS_METHODS.homeWidgetsDelete]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),
@@ -5433,6 +5432,7 @@ export const layer = Layer.unwrap(
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const botBundles = yield* BotBundles.BotBundles;
     const studioBundles = yield* StudioBundles.StudioBundles;
+    const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
     // server.ts provides it; tests that serve this layer alone run without an extension.
     const extensionHost = Option.getOrElse(
       yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
@@ -5471,7 +5471,12 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-              Layer.provide(Layer.succeed(StudioBundles.StudioBundles, studioBundles)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(StudioBundles.StudioBundles, studioBundles),
+                  Layer.succeed(StudioAutomationBroker.StudioAutomationBroker, studioAutomation),
+                ),
+              ),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
