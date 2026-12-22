@@ -25,6 +25,7 @@ const RIGHT_PANEL_KINDS = [
   "file",
   "preview",
   "device",
+  "studio",
   "terminal",
   "pull-request",
   "pull-requests",
@@ -51,6 +52,8 @@ export type RightPanelSurface =
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
+  /** One tab for every Craft app; which app and document it shows lives in `studioStore`. */
+  | { id: "studio"; kind: "studio" }
   | {
       id: `terminal:${string}`;
       kind: "terminal";
@@ -363,6 +366,8 @@ const singletonSurface = (
       return { id: "subagents", kind };
     case "device":
       return { id: "device", kind };
+    case "studio":
+      return { id: "studio", kind };
   }
 };
 

@@ -174,6 +174,17 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    /** Replaces a file with bytes, under the same checks and lock as `writeFile`. */
+    readonly writeBinaryFile: (input: {
+      readonly cwd: string;
+      readonly relativePath: string;
+      readonly bytes: Uint8Array;
+    }) => Effect.Effect<
+      ProjectWriteFileResult,
+      | WorkspaceFileSystemError
+      | WorkspacePaths.WorkspacePathOutsideRootError
+      | KnownWorkspaces.UnknownWorkspaceError
+    >;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
@@ -592,7 +603,7 @@ export const make = Effect.gen(function* () {
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
-    input: ProjectWriteFileInput,
+    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
   ) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
@@ -776,7 +787,48 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  const writeBinaryFile: WorkspaceFileSystem["Service"]["writeBinaryFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeBinaryFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const target = yield* resolveWriteTarget(input);
+    const realTargetPath = target.realTargetPath;
+    const operationError =
+      (operation: "make-directory" | "write-file", operationPath: string) => (cause: unknown) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realTargetPath,
+          operationPath,
+          operation,
+          cause,
+        });
+    const replacesFile = yield* fileSystem
+      .exists(realTargetPath)
+      .pipe(Effect.orElseSucceed(() => false));
+    const write = Effect.gen(function* () {
+      yield* fileSystem
+        .makeDirectory(path.dirname(realTargetPath), { recursive: true })
+        .pipe(Effect.mapError(operationError("make-directory", path.dirname(realTargetPath))));
+      yield* Effect.tryPromise({
+        // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
+        try: () =>
+          NodeFSP.writeFile(realTargetPath, input.bytes, {
+            flag:
+              NodeFS.constants.O_WRONLY |
+              NodeFS.constants.O_CREAT |
+              NodeFS.constants.O_TRUNC |
+              (NodeFS.constants.O_NOFOLLOW ?? 0),
+          }),
+        catch: operationError("write-file", realTargetPath),
+      }).pipe(Effect.uninterruptible);
+    });
+    yield* writeLocks.withLock(realTargetPath, write);
+    if (!replacesFile) yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: target.relativePath };
+  });
+
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, writeBinaryFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

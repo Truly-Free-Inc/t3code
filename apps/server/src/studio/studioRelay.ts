@@ -1,0 +1,70 @@
+import type { StudioAppId } from "@t3tools/contracts";
+
+export const STUDIO_RELAY_PATH = "/api/studio/relay.js";
+
+/**
+ * Runs inside a Studio app's sandboxed page (opaque origin), beside the app in page-host mode.
+ * It turns the app's canvas events into messages for the Hub page that framed it, and the Hub's
+ * messages into canvas events or `window.<app>` calls. Only the framing parent is heard, and only
+ * from the origin it named in `?hub=`.
+ */
+export const STUDIO_RELAY_SCRIPT = `(() => {
+  "use strict";
+  const app = document.currentScript && document.currentScript.dataset.app;
+  const hub = new URLSearchParams(location.search).get("hub");
+  const canvas = app && document.getElementById(app + "_canvas");
+  if (!canvas || !hub || window.parent === window) return;
+  const post = (message, transfer) => window.parent.postMessage(message, hub, transfer || []);
+  const TO_HUB = ["ready", "save", "dirty", "failed", "handoff", "signed-in"];
+  const TO_APP = ["host", "open", "saved", "handoff-done", "fonts", "sign-in"];
+  for (const kind of TO_HUB) {
+    canvas.addEventListener(app + ":" + kind, (event) => {
+      const detail = event.detail || {};
+      post({ type: "studio:" + kind, detail }, detail.bytes instanceof ArrayBuffer ? [detail.bytes] : []);
+    });
+  }
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent || event.origin !== hub) return;
+    const message = event.data;
+    if (!message || typeof message.type !== "string" || !message.type.startsWith("studio:")) return;
+    const kind = message.type.slice(7);
+    if (TO_APP.includes(kind)) {
+      canvas.dispatchEvent(new CustomEvent(app + ":" + kind, { detail: message.detail }));
+      return;
+    }
+    if (kind !== "request") return;
+    const api = window[app];
+    if (!api || typeof api.request !== "function") {
+      post({ type: "studio:response", id: message.id, ok: false, error: "unsupported" });
+      return;
+    }
+    Promise.resolve()
+      .then(() => api.request(String(message.method), message.params || {}))
+      .then(
+        (result) => post({ type: "studio:response", id: message.id, ok: true, result }),
+        (error) => post({ type: "studio:response", id: message.id, ok: false, error: String((error && error.message) || error) }),
+      );
+  });
+  // The page API appears while the app starts; tell the Hub once it can take requests.
+  let waited = 0;
+  const watch = setInterval(() => {
+    waited += 250;
+    const ready = !!(window[app] && typeof window[app].request === "function");
+    if (ready || waited >= 60000) {
+      clearInterval(watch);
+      post({ type: "studio:api", detail: { available: ready } });
+    }
+  }, 250);
+})();
+`;
+
+/** Puts the app's canvas in page-host mode and adds the relay, which must run before the app starts. */
+export function rewriteStudioIndexHtml(html: string, appId: StudioAppId): string | undefined {
+  const canvas = `<canvas id="${appId}_canvas"`;
+  if (!html.includes(canvas) || !html.includes("</body>")) return undefined;
+  return html.replace(canvas, `${canvas} data-host="page"`).replace(
+    "</body>",
+    // A classic script at the end of <body> runs before Trunk's deferred module script.
+    `<script src="${STUDIO_RELAY_PATH}" data-app="${appId}"></script></body>`,
+  );
+}

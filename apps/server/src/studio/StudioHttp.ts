@@ -1,0 +1,92 @@
+import { isStudioAppId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as Mime from "effect/http/Mime";
+import * as Layer from "effect/Layer";
+
+import { requestUrl } from "../requestUrl.ts";
+import { StudioBundles } from "./StudioBundles.ts";
+import { layerStudioSaveRoute } from "./StudioSave.ts";
+import { rewriteStudioIndexHtml, STUDIO_RELAY_PATH, STUDIO_RELAY_SCRIPT } from "./studioRelay.ts";
+
+const APPS_PREFIX = "/api/studio/apps/";
+
+// Craft code and the documents it opens are untrusted: every page gets an opaque origin, so it
+// cannot reach this origin's session or the app that framed it (SECURITY.md).
+const SANDBOX_POLICY = "sandbox allow-scripts allow-downloads allow-popups allow-forms";
+
+// The sandboxed page has origin `null`, so its module, wasm and worker fetches are cross-origin.
+// These are public builds of open-source apps; the route serves no session-bound data.
+const commonHeaders = {
+  "access-control-allow-origin": "*",
+  "x-content-type-options": "nosniff",
+} as const;
+
+const contentType = (filePath: string) => {
+  if (filePath.endsWith(".wasm")) return "application/wasm";
+  if (filePath.endsWith(".js") || filePath.endsWith(".mjs")) return "text/javascript";
+  return Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
+};
+
+const notFound = HttpServerResponse.text("Not Found", { status: 404, headers: commonHeaders });
+
+export const layerStudioRelayRoute = HttpRouter.add(
+  "GET",
+  STUDIO_RELAY_PATH,
+  Effect.succeed(
+    HttpServerResponse.text(STUDIO_RELAY_SCRIPT, {
+      contentType: "text/javascript",
+      headers: { ...commonHeaders, "cache-control": "no-cache" },
+    }),
+  ),
+);
+
+export const layerStudioAppRoute = HttpRouter.add(
+  "GET",
+  `${APPS_PREFIX}*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) return notFound;
+    // `/api/studio/apps/<app>/<version>/<path>`
+    const [appId, version, ...rest] = url.value.pathname.slice(APPS_PREFIX.length).split("/");
+    if (!isStudioAppId(appId) || !version) return notFound;
+    const relativePath = decodeURIComponent(rest.join("/")) || "index.html";
+    const bundles = yield* StudioBundles;
+    const file = yield* bundles.resolveFile({ appId, version, relativePath });
+    if (!file) return notFound;
+
+    if (file.endsWith(".html")) {
+      const fs = yield* FileSystem.FileSystem;
+      const html = yield* fs.readFileString(file).pipe(Effect.option);
+      if (Option.isNone(html)) return notFound;
+      const page =
+        relativePath === "index.html" ? rewriteStudioIndexHtml(html.value, appId) : html.value;
+      if (page === undefined) return notFound;
+      return HttpServerResponse.text(page, {
+        contentType: "text/html",
+        headers: {
+          ...commonHeaders,
+          "cache-control": "no-cache",
+          "content-security-policy": SANDBOX_POLICY,
+        },
+      });
+    }
+    // The path carries the pinned version, so a file never changes under its URL.
+    return yield* HttpServerResponse.file(file, {
+      headers: {
+        ...commonHeaders,
+        "content-type": contentType(file),
+        "cache-control": "public, max-age=31536000, immutable",
+      },
+    });
+  }).pipe(Effect.orElseSucceed(() => notFound)),
+);
+
+export const layerStudioRoutes = Layer.mergeAll(
+  layerStudioRelayRoute,
+  layerStudioAppRoute,
+  layerStudioSaveRoute,
+);

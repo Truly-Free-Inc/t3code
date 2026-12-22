@@ -5,6 +5,7 @@ import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
+  StudioPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -47,6 +48,7 @@ import {
   Bot,
   CircleDotIcon,
   Smartphone,
+  Palette,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -189,6 +191,8 @@ export interface RightPanelTabsProps {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where Studio is off (the `studio` server flag). */
+  onAddStudio?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -229,6 +233,7 @@ const SURFACE_DISABLED_REASONS = {
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
+  studio: msg("Studio is not turned on for this server."),
 } as const;
 
 // Closed keepMounted popups must stop blocking shortcuts once their exit transition ends.
@@ -256,6 +261,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
+  studio: msg("Not turned on for this server."),
 } as const;
 
 type TabContextMenuAction =
@@ -383,6 +389,7 @@ function RightPanelEmptyState(props: {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  onAddStudio?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -458,6 +465,20 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddStudio
+      ? [
+          {
+            label: msg("Studio"),
+            description: msg("Edit images, vector art, designs, video and audio."),
+            icon: Palette,
+            shortcut: "C",
+            available: true,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.studio),
+            onPreload: StudioPanel.preload,
+            onClick: props.onAddStudio,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -690,6 +711,8 @@ function surfaceTitle(
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
+    case "studio":
+      return resolve(msg("Studio"));
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -818,6 +841,8 @@ function SurfaceIcon({
       ) : (
         <Smartphone className="size-3 shrink-0" />
       );
+    case "studio":
+      return <Palette className="size-3 shrink-0" />;
   }
 }
 
@@ -1432,6 +1457,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddStudio
+      ? [
+          {
+            label: msg("Studio"),
+            icon: Palette,
+            shortcut: "C",
+            available: true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.studio),
+            onClick: props.onAddStudio,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -2010,6 +2047,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
+            onAddStudio={props.onAddStudio}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

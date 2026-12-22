@@ -614,6 +614,17 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  StudioAutomationConnectInput,
+  StudioAutomationReportInput,
+  StudioAutomationRespondInput,
+  StudioAutomationStreamEvent,
+  StudioCreateSaveUrlInput,
+  StudioCreateSaveUrlResult,
+  StudioError,
+  StudioInstallAppInput,
+  StudioInstallAppResult,
+} from "./studio.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -868,6 +879,11 @@ export const WS_METHODS = {
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
+  studioInstallApp: "studio.installApp",
+  studioCreateSaveUrl: "studio.createSaveUrl",
+  studioAutomationConnect: "studio.automationConnect",
+  studioAutomationReport: "studio.automationReport",
+  studioAutomationRespond: "studio.automationRespond",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -3292,6 +3308,35 @@ const WsHomeWidgetsDeleteRpc = Rpc.make(WS_METHODS.homeWidgetsDelete, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsStudioInstallAppRpc = Rpc.make(WS_METHODS.studioInstallApp, {
+  payload: StudioInstallAppInput,
+  success: StudioInstallAppResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioCreateSaveUrlRpc = Rpc.make(WS_METHODS.studioCreateSaveUrl, {
+  payload: StudioCreateSaveUrlInput,
+  success: StudioCreateSaveUrlResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioAutomationConnectRpc = Rpc.make(WS_METHODS.studioAutomationConnect, {
+  payload: StudioAutomationConnectInput,
+  success: StudioAutomationStreamEvent,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsStudioAutomationReportRpc = Rpc.make(WS_METHODS.studioAutomationReport, {
+  payload: StudioAutomationReportInput,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioAutomationRespondRpc = Rpc.make(WS_METHODS.studioAutomationRespond, {
+  payload: StudioAutomationRespondInput,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
 const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   payload: HomeWidgetApplyEditsInput,
   success: HomeWidgetApplyEditsResult,
@@ -3486,6 +3531,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsStudioInstallAppRpc,
+  WsStudioCreateSaveUrlRpc,
+  WsStudioAutomationConnectRpc,
+  WsStudioAutomationReportRpc,
+  WsStudioAutomationRespondRpc,
   WsScheduledTasksUpsertRpc,
   WsBotsListRpc,
   WsBotsUpsertRpc,

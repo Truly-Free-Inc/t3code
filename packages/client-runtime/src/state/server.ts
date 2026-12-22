@@ -2096,6 +2096,18 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    installStudioApp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:studio:install-app",
+      tag: WS_METHODS.studioInstallApp,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    createStudioSaveUrl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:studio:create-save-url",
+      tag: WS_METHODS.studioCreateSaveUrl,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",
       tag: WS_METHODS.homeWidgetsDelete,

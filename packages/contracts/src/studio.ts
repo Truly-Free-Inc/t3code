@@ -1,0 +1,206 @@
+import * as Schema from "effect/Schema";
+
+/**
+ * Studio hosts the web builds of storytold's Craft apps (Apache-2.0 / MIT). The Hub serves each
+ * build from its own origin, so the app's same-origin host bridge (`<app>:open`, `<app>:save`)
+ * and page API (`window.<app>`) reach it over a relay or tunnel too.
+ */
+export const STUDIO_APP_IDS = [
+  "photocraft",
+  "vectorcraft",
+  "figcraft",
+  "filmcraft",
+  "soundcraft",
+] as const;
+
+export const StudioAppId = Schema.Literals(STUDIO_APP_IDS);
+export type StudioAppId = typeof StudioAppId.Type;
+
+export interface StudioApp {
+  readonly id: StudioAppId;
+  readonly name: string;
+  readonly summary: string;
+  /** The upstream release mirrored as `<id>-web-<version>.zip`. */
+  readonly version: string;
+  /** Lowercase, without the dot. The first is the app's own document format. */
+  readonly extensions: ReadonlyArray<string>;
+  /** Query flags the build needs, such as FigCraft's `control`, which turns on its page API. */
+  readonly urlFlags?: ReadonlyArray<string>;
+}
+
+export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
+  {
+    id: "photocraft",
+    name: "PhotoCraft",
+    summary: "Photo editing and raster art",
+    version: "0.24.6",
+    extensions: [
+      "pcraft",
+      "psd",
+      "psb",
+      "png",
+      "jpg",
+      "jpeg",
+      "webp",
+      "gif",
+      "bmp",
+      "tif",
+      "tiff",
+      "ora",
+      "pdn",
+    ],
+  },
+  {
+    id: "vectorcraft",
+    name: "VectorCraft",
+    summary: "Vector illustration",
+    version: "0.27.0",
+    extensions: ["vectorcraft", "svg", "ai", "eps", "dxf", "emf", "wmf"],
+  },
+  {
+    id: "figcraft",
+    name: "FigCraft",
+    summary: "Interface design and prototyping",
+    // Upstream 0.21.0 until the company fork (0.18.1-tf), which signs in to our FigCraft server, is mirrored.
+    version: "0.21.0",
+    extensions: ["figcraft", "fig"],
+    urlFlags: ["control"],
+  },
+  {
+    id: "filmcraft",
+    name: "FilmCraft",
+    summary: "Video editing",
+    version: "0.21.1",
+    extensions: ["filmcraft", "mp4", "mov", "webm", "mkv"],
+  },
+  {
+    id: "soundcraft",
+    name: "SoundCraft",
+    summary: "Audio recording and mixing",
+    version: "0.21.0",
+    extensions: ["soundcraft", "wav", "mp3", "flac", "ogg", "aif", "aiff"],
+  },
+];
+
+export const studioApp = (id: StudioAppId): StudioApp =>
+  STUDIO_APPS.find((app) => app.id === id) ?? STUDIO_APPS[0]!;
+
+export const isStudioAppId = (value: unknown): value is StudioAppId =>
+  typeof value === "string" && (STUDIO_APP_IDS as ReadonlyArray<string>).includes(value);
+
+/** The app that opens a workspace file, by extension; `null` when no Studio app takes it. */
+export function studioAppForPath(path: string): StudioApp | null {
+  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return STUDIO_APPS.find((app) => app.extensions.includes(extension)) ?? null;
+}
+
+export const studioBundleAssetName = (app: StudioApp) => `${app.id}-web-${app.version}.zip`;
+
+/** Where the server serves an installed build; the version keeps cached assets honest. */
+export const studioAppBasePath = (app: StudioApp) => `/api/studio/apps/${app.id}/${app.version}/`;
+
+export const StudioInstallAppInput = Schema.Struct({ appId: StudioAppId });
+export type StudioInstallAppInput = typeof StudioInstallAppInput.Type;
+
+export const StudioInstallAppResult = Schema.Struct({
+  /** Page URL path of the installed build, relative to the environment's HTTP origin. */
+  basePath: Schema.String,
+});
+export type StudioInstallAppResult = typeof StudioInstallAppResult.Type;
+
+export const StudioCreateSaveUrlInput = Schema.Struct({
+  /** A workspace root the server knows; the save is refused anywhere else. */
+  cwd: Schema.String,
+  relativePath: Schema.String,
+  sizeBytes: Schema.Number,
+});
+export type StudioCreateSaveUrlInput = typeof StudioCreateSaveUrlInput.Type;
+
+export const StudioCreateSaveUrlResult = Schema.Struct({
+  /** POST the file's bytes here, relative to the environment's HTTP origin. */
+  relativeUrl: Schema.String,
+  expiresAt: Schema.Number,
+});
+export type StudioCreateSaveUrlResult = typeof StudioCreateSaveUrlResult.Type;
+
+export class StudioError extends Schema.TaggedError<StudioError>()("StudioError", {
+  message: Schema.String,
+}) {}
+
+/**
+ * Agent control runs in a client: the server's Studio broker sends a request to a connected Hub
+ * window (web or desktop), which answers through the app's relay. Every window with Studio on
+ * connects as a host, whether or not it shows Studio, so an agent can ask one to open it.
+ */
+export const StudioAutomationOperation = Schema.Literals(["status", "open", "request"]);
+export type StudioAutomationOperation = typeof StudioAutomationOperation.Type;
+
+export const StudioAutomationRequest = Schema.Struct({
+  requestId: Schema.String,
+  operation: StudioAutomationOperation,
+  /** The calling agent's thread; a host opens Studio beside it when it shows that thread. */
+  threadId: Schema.NullOr(Schema.String),
+  /** `open`: the app to show. */
+  appId: Schema.optional(StudioAppId),
+  /** `open`: a workspace file, relative to the thread's workspace root, to open in the app. */
+  path: Schema.optional(Schema.String),
+  /** `request`: a control method of the open app's page API, such as `engine.execute`. */
+  method: Schema.optional(Schema.String),
+  params: Schema.optional(Schema.Unknown),
+  timeoutMs: Schema.Number,
+});
+export type StudioAutomationRequest = typeof StudioAutomationRequest.Type;
+
+/** What one host shows; reported on every change so the broker can route without asking. */
+export const StudioHostStatus = Schema.Struct({
+  /** A Studio surface or window is mounted in this host. */
+  open: Schema.Boolean,
+  /** The host's window has focus. */
+  focused: Schema.Boolean,
+  /** The thread whose panel shows Studio, or null for the dedicated Studio window. */
+  threadId: Schema.NullOr(Schema.String),
+  appId: Schema.NullOr(StudioAppId),
+  /** Workspace-relative path of the open document, if it came from the workspace. */
+  documentPath: Schema.NullOr(Schema.String),
+  dirty: Schema.Boolean,
+  /** The open app took the host bridge (`<app>:ready`): it can open and save workspace files. */
+  files: Schema.Boolean,
+  /** The open app has its page API (`window.<app>`): agents can run commands in it. */
+  api: Schema.Boolean,
+});
+export type StudioHostStatus = typeof StudioHostStatus.Type;
+
+export const StudioAutomationConnectInput = Schema.Struct({ clientId: Schema.String });
+export type StudioAutomationConnectInput = typeof StudioAutomationConnectInput.Type;
+
+export const StudioAutomationStreamEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("connected"), connectionId: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("request"),
+    connectionId: Schema.String,
+    request: StudioAutomationRequest,
+  }),
+]);
+export type StudioAutomationStreamEvent = typeof StudioAutomationStreamEvent.Type;
+
+export const StudioAutomationReportInput = Schema.Struct({
+  clientId: Schema.String,
+  connectionId: Schema.String,
+  status: StudioHostStatus,
+});
+export type StudioAutomationReportInput = typeof StudioAutomationReportInput.Type;
+
+export const StudioAutomationRespondInput = Schema.Struct({
+  clientId: Schema.String,
+  connectionId: Schema.String,
+  requestId: Schema.String,
+  ok: Schema.Boolean,
+  /** `status`: a StudioHostStatus. `open`: a StudioHostStatus after opening. `request`: the method's result. */
+  result: Schema.optional(Schema.Unknown),
+  /** A sentence for the agent when `ok` is false. */
+  error: Schema.optional(Schema.String),
+});
+export type StudioAutomationRespondInput = typeof StudioAutomationRespondInput.Type;
