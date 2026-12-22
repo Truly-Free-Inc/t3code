@@ -95,6 +95,7 @@ const SHELL_LESS_PATHS = new Set([
   "/connect",
   "/connect-agent",
   "/approve-agent",
+  "/studio",
   GUEST_PAGE_PATH,
 ]);
 
