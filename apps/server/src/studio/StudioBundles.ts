@@ -207,13 +207,16 @@ const make = Effect.gen(function* () {
     if (running) return yield* Deferred.await(running);
     const done = yield* Deferred.make<void, StudioInstallError>();
     installing.set(appId, done);
-    const exit = yield* installOnce(appId).pipe(
+    // On interruption too, or every later install of this app would wait forever.
+    return yield* installOnce(appId).pipe(
       Effect.tapError((error) => Effect.logWarning("Studio app install failed.", error)),
-      Effect.exit,
+      Effect.onExit((exit) =>
+        Effect.suspend(() => {
+          installing.delete(appId);
+          return Deferred.done(done, exit);
+        }),
+      ),
     );
-    installing.delete(appId);
-    yield* Deferred.done(done, exit);
-    return yield* exit;
   });
 
   const resolveFile = Effect.fn("StudioBundles.resolveFile")(function* (input: {
