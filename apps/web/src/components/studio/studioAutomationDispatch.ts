@@ -14,7 +14,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
-import type { StudioAgentCursorCommand, StudioAppRequest } from "./studioAgentCursorCapture";
+import type { StudioAgentCursorCommand, StudioAppConnection } from "./studioAgentCursorCapture";
 import type { StudioConnectionEntry } from "./studioConnections";
 import type { StudioWrite } from "./studioDocumentLogic";
 import { isStudioWindowScope, type StudioDocument } from "./studioStore";
@@ -44,10 +44,10 @@ export interface StudioAutomationWindow {
   readonly newStudioTabScope: (thread: ScopedThreadRef) => string;
   /** Shows `scope`'s Studio tab beside the thread, adding it if needed; nothing for the Studio window. */
   readonly showStudio: (thread: ScopedThreadRef | null, scope: string) => void;
-  /** Starts the agent cursor's capture for a command in `scope`, or null when nothing shows it. */
+  /** The agent cursor's captures for a request in `scope`, or null when nothing shows it. */
   readonly agentCursor: (
     scope: string,
-    request: StudioAppRequest,
+    connection: StudioAppConnection,
   ) => StudioAgentCursorCommand | null;
   /**
    * Writes a file through `scope`'s save flow, asking the user first, as an app's export does.
@@ -264,7 +264,10 @@ async function open(
     },
     request.timeoutMs,
   );
-  if (ready) return { ok: true, result: statusOf(win, target.scope) };
+  if (ready) {
+    primeAgentCursor(win, target.scope);
+    return { ok: true, result: statusOf(win, target.scope) };
+  }
   // The app loaded but has neither bridge nor page API yet: report what it shows.
   const loaded = win.entries().get(target.scope);
   if (loaded && matchesApp(loaded.status)) {
@@ -328,6 +331,13 @@ async function saveReturnedFile(
   return { result: { ...(result as object), dataBase64: marker }, saveTo };
 }
 
+/** Takes the cursor's baseline frame of `scope` in the background, if it has none yet. */
+function primeAgentCursor(win: StudioAutomationWindow, scope: string | null): void {
+  const entry = scope === null ? undefined : win.entries().get(scope);
+  if (scope !== null && entry?.status.api === true)
+    win.agentCursor(scope, entry.connection)?.prime();
+}
+
 async function callApp(
   win: StudioAutomationWindow,
   request: StudioAutomationRequest,
@@ -367,14 +377,12 @@ async function callApp(
       error: `This Hub window can't find the thread's workspace to save ${saveTo}. Nothing ran.`,
     };
   }
-  // Only commands move the cursor, to where the app visibly changed. Reads leave it alone.
-  const cursor =
-    request.method === "engine.execute"
-      ? win.agentCursor(scope, (method, params, timeoutMs) =>
-          entry.connection.request(method, params, timeoutMs),
-        )
-      : null;
-  const before = cursor === null ? null : await cursor.before();
+  // Only commands move the cursor, to where the app visibly changed. Any request takes a
+  // baseline in the background, so a command rarely waits for its "before" frame.
+  const cursor = win.agentCursor(scope, entry.connection);
+  const isCommand = request.method === "engine.execute";
+  if (!isCommand) cursor?.prime();
+  const before = isCommand && cursor !== null ? await cursor.before() : null;
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), Math.max(0, request.timeoutMs));
   try {
@@ -385,7 +393,7 @@ async function callApp(
       return { ok: false, error: errorMessage(error, "The app refused the request.") };
     }
     // Compared after the response, never before it; not after a save prompt the user may sit on.
-    cursor?.after(before);
+    if (isCommand) cursor?.after(before);
     if (saveTo === undefined || cwd === null) return { ok: true, result };
     return {
       ok: true,
@@ -406,6 +414,7 @@ export async function dispatchStudioAutomationRequest(
   try {
     switch (request.operation) {
       case "status":
+        primeAgentCursor(win, representativeStudioScope(win));
         return { ok: true, result: windowStudioStatus(win) };
       case "open":
         return await open(win, request);

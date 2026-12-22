@@ -351,9 +351,8 @@ describe("dispatchStudioAutomationRequest", () => {
       const { win: fake, register } = fakeWindow({ shown: ref("t1") });
       const captures = createStudioAgentCursorCaptures({
         decode: async (png) => FRAMES[png] ?? null,
-        now: () => 0,
       });
-      const win = { ...fake, agentCursor: captures.command };
+      const win = { ...fake, agentCursor: captures.request };
       const clicks: Array<{ x: number; y: number }> = [];
       let visible = true;
       captures.register(tabScope(ref("t1")), {
@@ -376,7 +375,12 @@ describe("dispatchStudioAutomationRequest", () => {
         }
         return { done: method };
       });
-      register(tabScope(ref("t1")), { connection: connection(call), status: status() });
+      const load = () =>
+        register(tabScope(ref("t1")), {
+          connection: connection(call),
+          status: status({ api: true }),
+        });
+      load();
       const run = (method: string, command?: string) =>
         dispatchStudioAutomationRequest(
           win,
@@ -394,36 +398,53 @@ describe("dispatchStudioAutomationRequest", () => {
         pending,
 
         hide: () => (visible = false),
+        reload: load,
       };
     }
 
     it("leaves reads alone and clicks where a command changed the app, after its response", async () => {
-      const { run, clicks, log } = cursorSetup();
+      const { run, clicks, log, reload } = cursorSetup();
       for (const read of ["engine.commands", "document.inspect", "ui.inspect", "ui.screenshot"]) {
         await run(read);
       }
       await vi.runAllTimersAsync();
-      expect(log).toEqual(["engine.commands", "document.inspect", "ui.inspect", "ui.screenshot"]);
+      // The first request takes the baseline in the background; reads never move the cursor.
+      expect(log).toEqual([
+        "ui.screenshot",
+        "engine.commands",
+        "document.inspect",
+        "ui.inspect",
+        "ui.screenshot",
+      ]);
       expect(clicks).toEqual([]);
 
+      // The baseline is the "before", whatever its age: nothing runs ahead of the command.
       log.length = 0;
+      await vi.advanceTimersByTimeAsync(60_000);
       await expect(run("engine.execute", "draw")).resolves.toMatchObject({ ok: true });
       // The response is back before the "after" capture even starts.
-      expect(log).toEqual(["ui.screenshot", "engine.execute"]);
+      expect(log).toEqual(["engine.execute"]);
       expect(clicks).toEqual([]);
       await vi.runAllTimersAsync();
-      expect(log).toEqual(["ui.screenshot", "engine.execute", "ui.screenshot"]);
+      expect(log).toEqual(["engine.execute", "ui.screenshot"]);
       expect(clicks).toEqual([{ x: 200, y: 200 }]);
 
-      // A fresh frame is reused as the next "before"; a command that changes nothing never clicks.
+      // The last "after" is the next "before"; a command that changes nothing never clicks.
       log.length = 0;
       await run("engine.execute", "select");
       await vi.runAllTimersAsync();
       expect(log).toEqual(["engine.execute", "ui.screenshot"]);
       expect(clicks).toHaveLength(1);
+
+      // A reloaded app gets a new connection: its old frame no longer applies.
+      reload();
+      log.length = 0;
+      await run("engine.execute", "select");
+      await vi.runAllTimersAsync();
+      expect(log).toEqual(["ui.screenshot", "engine.execute", "ui.screenshot"]);
     });
 
-    it("holds a command up by at most the before-budget, and captures nothing while hidden", async () => {
+    it("holds a command with no frame yet up by at most the before-budget, and captures nothing while hidden", async () => {
       const { run, log, pending, hide } = cursorSetup({ slowScreenshots: true });
       const response = run("engine.execute", "draw");
       await vi.advanceTimersByTimeAsync(BEFORE_BUDGET_MS - 1);

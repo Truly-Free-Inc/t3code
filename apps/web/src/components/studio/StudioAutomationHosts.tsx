@@ -127,7 +127,7 @@ function createStudioAutomationWindow(
       const surfaceId = studioTabSurfaceId(scope);
       if (thread && surfaceId) useRightPanelStore.getState().openStudio(thread, surfaceId);
     },
-    agentCursor: (scope, request) => studioAgentCursorCaptures.command(scope, request),
+    agentCursor: (scope, connection) => studioAgentCursorCaptures.request(scope, connection),
     saveFile: async (scope, file) => {
       const write = studioFileWriter(scope);
       if (write === undefined) return { status: "failed", reason: "That Studio has closed." };

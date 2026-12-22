@@ -1,3 +1,4 @@
+import type { StudioHostConnection } from "./studioHost";
 import { changeClickPoint, changedRegion, type StudioFrameGrid } from "./studioAgentCursor.logic";
 
 /** The agent cursor over one Studio scope, as the capture side sees it. */
@@ -8,27 +9,26 @@ export interface StudioAgentCursorOverlay {
   readonly clickAt: (point: { readonly x: number; readonly y: number }) => void;
 }
 
-/** One command's capture: a "before" frame taken before it runs, compared after it returns. */
+/** The agent cursor's captures for one request in a scope. */
 export interface StudioAgentCursorCommand {
-  /** Resolves within the before-budget, so a slow capture never holds the command up long. */
+  /** Takes a baseline frame in the background if the scope has none; for any request. */
+  readonly prime: () => void;
+  /**
+   * The frame to compare a command against: the scope's last one at any age, else a fresh
+   * capture that may hold the command up by at most the before-budget.
+   */
   readonly before: () => Promise<StudioFrameGrid | null>;
   /** Runs after the command's response has gone back; never awaited by the response path. */
   readonly after: (before: StudioFrameGrid | null) => void;
 }
 
-export type StudioAppRequest = (
-  method: string,
-  params: unknown,
-  timeoutMs: number,
-) => Promise<unknown>;
+/** The app frame's connection; a new one means the app reloaded and old frames no longer apply. */
+export type StudioAppConnection = Pick<StudioHostConnection, "request">;
 
 export interface StudioAgentCursorCaptureDeps {
   readonly decode: (pngBase64: string) => Promise<StudioFrameGrid | null>;
-  readonly now: () => number;
 }
 
-/** A frame younger than this still shows the app as it is: reuse it as the next "before". */
-const FRESH_FRAME_MS = 3000;
 /** The most a "before" capture may hold a command up; past it the diff is skipped. */
 export const BEFORE_BUDGET_MS = 150;
 const SCREENSHOT_TIMEOUT_MS = 5000;
@@ -49,8 +49,9 @@ function screenshotPng(raw: unknown): string | undefined {
 
 interface ScopeState {
   readonly overlay: StudioAgentCursorOverlay;
-  frame: { readonly grid: StudioFrameGrid; readonly at: number } | null;
-  capturing: boolean;
+  frame: { readonly grid: StudioFrameGrid; readonly connection: StudioAppConnection } | null;
+  /** The one capture this scope may have running. */
+  inflight: Promise<StudioFrameGrid | null> | null;
 }
 
 const sleep = (ms: number) => new Promise<null>((resolve) => setTimeout(() => resolve(null), ms));
@@ -58,55 +59,73 @@ const sleep = (ms: number) => new Promise<null>((resolve) => setTimeout(() => re
 export function createStudioAgentCursorCaptures(deps: StudioAgentCursorCaptureDeps) {
   const scopes = new Map<string, ScopeState>();
 
-  /** One capture at a time per scope; null when busy, hidden or the app returns no PNG. */
-  const capture = async (state: ScopeState, request: StudioAppRequest) => {
-    if (state.capturing || state.overlay.visibleSize() === null) return null;
-    state.capturing = true;
-    try {
-      const png = screenshotPng(
-        await request("ui.screenshot", { data: true }, SCREENSHOT_TIMEOUT_MS),
-      );
-      return png === undefined ? null : await deps.decode(png);
-    } catch {
-      return null;
-    } finally {
-      state.capturing = false;
-    }
+  const capture = (state: ScopeState, connection: StudioAppConnection) => {
+    const run = (async () => {
+      try {
+        const raw = await connection.request(
+          "ui.screenshot",
+          { data: true },
+          SCREENSHOT_TIMEOUT_MS,
+        );
+        const png = screenshotPng(raw);
+        return png === undefined ? null : await deps.decode(png);
+      } catch {
+        return null;
+      }
+    })();
+    state.inflight = run;
+    void run.then(() => {
+      if (state.inflight === run) state.inflight = null;
+    });
+    return run;
   };
 
   return {
     /** Registers the overlay of `scope`; unregistering drops its frame. */
     register(scope: string, overlay: StudioAgentCursorOverlay): () => void {
-      const state: ScopeState = { overlay, frame: null, capturing: false };
+      const state: ScopeState = { overlay, frame: null, inflight: null };
       scopes.set(scope, state);
       return () => {
         if (scopes.get(scope) === state) scopes.delete(scope);
       };
     },
 
-    /** Starts a command's capture, or null when nothing would show it. */
-    command(scope: string, request: StudioAppRequest): StudioAgentCursorCommand | null {
+    /** The cursor's captures for a request in `scope`, or null when nothing would show it. */
+    request(scope: string, connection: StudioAppConnection): StudioAgentCursorCommand | null {
       const state = scopes.get(scope);
       if (state === undefined || state.overlay.visibleSize() === null) return null;
+      if (state.frame !== null && state.frame.connection !== connection) state.frame = null;
       const live = () => scopes.get(scope) === state;
+      const keep = (grid: StudioFrameGrid | null) => {
+        if (grid !== null && live()) state.frame = { grid, connection };
+      };
       return {
+        prime: () => {
+          if (state.frame === null && state.inflight === null) {
+            void capture(state, connection).then((grid) => {
+              if (state.frame === null) keep(grid);
+            });
+          }
+        },
         before: async () => {
-          const frame = state.frame;
-          if (frame !== null && deps.now() - frame.at < FRESH_FRAME_MS) return frame.grid;
-          // A capture that misses the budget is discarded: it may show the command's result.
-          return Promise.race([capture(state, request), sleep(BEFORE_BUDGET_MS)]);
+          if (state.frame !== null) return state.frame.grid;
+          const shot = state.inflight ?? capture(state, connection);
+          // A capture that misses the budget may show the command's result: not a "before".
+          return Promise.race([shot, sleep(BEFORE_BUDGET_MS)]);
         },
         after: (before) => {
-          void sleep(AFTER_DELAY_MS)
-            .then(() => (live() ? capture(state, request) : null))
-            .then((grid) => {
-              if (grid === null || !live()) return;
-              state.frame = { grid, at: deps.now() };
-              const size = state.overlay.visibleSize();
-              const region = before === null ? null : changedRegion(before, grid);
-              if (size === null || region === null) return;
-              state.overlay.clickAt(changeClickPoint(region, size.width, size.height));
-            });
+          void (async () => {
+            await sleep(AFTER_DELAY_MS);
+            await state.inflight;
+            if (!live() || state.overlay.visibleSize() === null) return;
+            const grid = await capture(state, connection);
+            if (grid === null || !live()) return;
+            keep(grid);
+            const size = state.overlay.visibleSize();
+            const region = before === null ? null : changedRegion(before, grid);
+            if (size === null || region === null) return;
+            state.overlay.clickAt(changeClickPoint(region, size.width, size.height));
+          })();
         },
       };
     },
@@ -132,5 +151,4 @@ async function decodeFrameGrid(pngBase64: string): Promise<StudioFrameGrid | nul
 
 export const studioAgentCursorCaptures = createStudioAgentCursorCaptures({
   decode: decodeFrameGrid,
-  now: () => Date.now(),
 });
