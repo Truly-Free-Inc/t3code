@@ -64,7 +64,7 @@ function StudioWindowRoute() {
       </header>
       {started && !connected ? (
         <p role="status" className="shrink-0 border-b px-4 py-1.5 text-xs text-muted-foreground">
-          {gt`Reconnecting to this environment. Saves wait until it is back.`}
+          {gt`Reconnecting to this environment. Saves fail until it is back.`}
         </p>
       ) : null}
       {started ? (
