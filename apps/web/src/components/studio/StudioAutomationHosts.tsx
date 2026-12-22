@@ -24,6 +24,7 @@ import {
   windowStudioStatus,
   type StudioAutomationWindow,
 } from "./studioAutomationDispatch";
+import { emitStudioAgentCursor } from "./studioAgentCursorEvents";
 import { studioConnections, subscribeStudioConnections } from "./studioConnections";
 import {
   isStudioWindowScope,
@@ -122,6 +123,7 @@ function createStudioAutomationWindow(
       const surfaceId = studioTabSurfaceId(scope);
       if (thread && surfaceId) useRightPanelStore.getState().openStudio(thread, surfaceId);
     },
+    agentCursor: emitStudioAgentCursor,
   };
 }
 

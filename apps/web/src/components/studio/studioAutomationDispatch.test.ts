@@ -14,6 +14,11 @@ import {
   representativeStudioScope,
   type StudioAutomationWindow,
 } from "./studioAutomationDispatch";
+import {
+  emitStudioAgentCursor,
+  subscribeStudioAgentCursor,
+  type StudioAgentCursorEvent,
+} from "./studioAgentCursorEvents";
 import type { StudioConnectionEntry } from "./studioConnections";
 import type { StudioHostConnection } from "./studioHost";
 import { STUDIO_WINDOW_SCOPE } from "./studioStore";
@@ -79,6 +84,7 @@ function fakeWindow(
         : null,
     newStudioTabScope: (thread) => `${scopedThreadKey(thread)}::studio:new`,
     showStudio: (...args) => calls.push(["showStudio", ...args]),
+    agentCursor: (...args) => calls.push(["agentCursor", ...args]),
   };
   const register = (scope: string, entry: StudioConnectionEntry) => {
     entries.set(scope, entry);
@@ -302,27 +308,61 @@ describe("dispatchStudioAutomationRequest", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("runs a request against the thread's Studio and reports the app's error", async () => {
-    const { win, register } = fakeWindow({ shown: ref("t2") });
-    const call = vi.fn(async (method: string) => {
+  it("runs a request against the thread's Studio, reports the app's error, and drives only that Studio's agent cursor", async () => {
+    const { win: fake, register } = fakeWindow({ shown: ref("t2") });
+    const win = { ...fake, agentCursor: emitStudioAgentCursor };
+    const call = vi.fn(async (method: string, params: unknown) => {
       if (method === "bad") throw new Error("Unknown method bad");
+      if (method === "engine.execute" && params === null) throw new Error("No command");
       return { done: method };
     });
     register(tabScope(ref("t1")), { connection: connection(call), status: status() });
     register(tabScope(ref("t2")), { connection: connection(), status: status() });
+    const cursor: StudioAgentCursorEvent[] = [];
+    const other: StudioAgentCursorEvent[] = [];
+    const stop = [
+      subscribeStudioAgentCursor(tabScope(ref("t1")), (event) => cursor.push(event)),
+      subscribeStudioAgentCursor(tabScope(ref("t2")), (event) => other.push(event)),
+    ];
+    const params = { command: "shape.rect", params: {} };
     await expect(
       dispatchStudioAutomationRequest(
         win,
-        request({ operation: "request", threadId: "t1", method: "engine.execute", params: [1] }),
+        request({ operation: "request", threadId: "t1", method: "engine.execute", params }),
       ),
     ).resolves.toEqual({ ok: true, result: { done: "engine.execute" } });
-    expect(call).toHaveBeenCalledWith("engine.execute", [1], 5_000);
+    expect(call).toHaveBeenCalledWith("engine.execute", params, 5_000);
     await expect(
       dispatchStudioAutomationRequest(
         win,
         request({ operation: "request", threadId: "t1", method: "bad" }),
       ),
     ).resolves.toEqual({ ok: false, error: "Unknown method bad" });
+    await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "request", threadId: "t1", method: "engine.execute", params: null }),
+    );
+    await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "request", threadId: "t1", method: "ui.inspect" }),
+    );
+    for (const unsubscribe of stop) unsubscribe();
+
+    // Only a command that ran clicks; reads and failures just move there.
+    expect(cursor.map(({ sequence: _, ...event }) => event)).toEqual([
+      { type: "start", key: "command:shape.rect" },
+      { type: "end", click: true },
+      { type: "start", key: "method:bad" },
+      { type: "end", click: false },
+      { type: "start", key: "method:engine.execute" },
+      { type: "end", click: false },
+      { type: "start", key: "method:ui.inspect" },
+      { type: "end", click: false },
+    ]);
+    expect(cursor.map((event) => event.sequence)).toEqual(
+      cursor.map((event) => event.sequence).toSorted((a, b) => a - b),
+    );
+    expect(other).toEqual([]);
   });
 
   it("answers rather than throws when nothing can take a request", async () => {
