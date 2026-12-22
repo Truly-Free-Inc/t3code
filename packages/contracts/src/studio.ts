@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
  * serves each build sandboxed (opaque origin), and a relay it injects carries the app's host
  * messages and page API to the Hub over postMessage (docs/internals/21_studio.md).
  */
-export const STUDIO_APP_IDS = [
+const STUDIO_APP_IDS = [
   "photocraft",
   "vectorcraft",
   "figcraft",

@@ -53,7 +53,7 @@ const studioError = (reason: StudioToolError["reason"], message: string) =>
   new StudioToolError({ reason, message });
 
 /** Every broker failure as a sentence with the next step; `run` calls may have had an effect. */
-export const toStudioToolError = (
+const toStudioToolError = (
   error: StudioAutomationError,
   kind: "read" | "open" | "run",
 ): StudioToolError => {
@@ -110,9 +110,7 @@ const invoke = (
 const decodeHostStatus = Schema.decodeUnknownOption(StudioHostStatus);
 
 /** JSON as the result; past the budget, the start of its text and `truncated`. */
-export const boundJson = (
-  value: unknown,
-): { readonly value: unknown; readonly truncated: boolean } => {
+const boundJson = (value: unknown): { readonly value: unknown; readonly truncated: boolean } => {
   if (value === undefined) return { value: undefined, truncated: false };
   let text: string;
   try {
@@ -141,7 +139,7 @@ const firstText = (record: Record<string, unknown>, keys: ReadonlyArray<string>)
 };
 
 /** `engine.commands` shapes differ by app; this takes an array or `{ commands }`, of ids or objects. */
-export const normalizeCommands = (raw: unknown): ReadonlyArray<StudioCommandSummary> => {
+const normalizeCommands = (raw: unknown): ReadonlyArray<StudioCommandSummary> => {
   const list = Array.isArray(raw)
     ? raw
     : Predicate.isObject(raw) && Array.isArray((raw as { commands?: unknown }).commands)
@@ -186,7 +184,7 @@ const isEmptyList = (raw: unknown) =>
       ? (raw as { commands: ReadonlyArray<unknown> }).commands.length === 0
       : Object.keys(raw).length === 0));
 
-export const filterCommands = (
+const filterCommands = (
   commands: ReadonlyArray<StudioCommandSummary>,
   query: string,
   limit: number,
@@ -222,7 +220,7 @@ export const filterCommands = (
 const PNG_KEYS = ["base64", "pngBase64", "png_base64", "png", "data"] as const;
 
 /** `ui.screenshot { data: true }` answers with base64 PNG under one of several keys. */
-export const screenshotOf = (
+const screenshotOf = (
   raw: unknown,
 ): NonNullable<StudioInspectAppResult["screenshot"]> | undefined => {
   if (!Predicate.isObject(raw)) return undefined;

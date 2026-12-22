@@ -8,7 +8,7 @@ import { randomUUID } from "../../lib/utils";
 import { toastManager } from "../ui/toast";
 import { isStudioWindowScope, studioWindowScope, useStudioStore } from "./studioStore";
 
-export const STUDIO_WINDOW_PATH = "/studio";
+const STUDIO_WINDOW_PATH = "/studio";
 const STUDIO_WINDOW_NAME_PREFIX = "thehub-studio:";
 const STUDIO_WINDOW_FEATURES = "popup,width=1400,height=900";
 /** Closed windows leave their app choice behind; keep only the most recent ones. */

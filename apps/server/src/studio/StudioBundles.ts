@@ -71,7 +71,7 @@ export class StudioBundles extends Context.Service<
 >()("t3/studio/StudioBundles") {}
 
 /** A path inside an archive or a URL, as segments, or undefined when it could escape its root. */
-export function safeRelativeSegments(relativePath: string): ReadonlyArray<string> | undefined {
+function safeRelativeSegments(relativePath: string): ReadonlyArray<string> | undefined {
   if (relativePath.includes("\\") || relativePath.includes("\0")) return undefined;
   const segments = relativePath.split("/").filter((segment) => segment !== "");
   if (segments.length === 0) return undefined;
