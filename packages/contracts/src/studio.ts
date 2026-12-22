@@ -71,7 +71,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     id: "filmcraft",
     name: "FilmCraft",
     summary: "Video editing",
-    version: "0.21.1",
+    version: "0.21.1-hub.1",
     extensions: ["filmcraft", "mp4", "mov", "webm", "mkv"],
   },
   {
