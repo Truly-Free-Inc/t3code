@@ -24,6 +24,7 @@ import {
   type ProjectId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
+  studioAppForPath,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts";
@@ -60,7 +61,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
-import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
+import { FolderTree, Globe2, Palette, WrapTextIcon } from "lucide-react";
+import { openWorkspaceFileInStudio } from "~/components/studio/openInStudio";
+import { useStudioEnabled } from "~/components/studio/useStudioEnabled";
 import * as Schema from "effect/Schema";
 import {
   lazy,
@@ -1595,6 +1598,7 @@ function FilePreviewPanelContent({
   );
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const previewAvailable = usePreviewAvailable(environmentId);
+  const studioEnabled = useStudioEnabled(environmentId);
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
@@ -1828,6 +1832,10 @@ function FilePreviewPanelContent({
     !isVideo &&
     previewAvailable &&
     isBrowserPreviewFile(previewPath);
+  const studioApp =
+    studioEnabled && cwd !== "" && previewPath !== null && !isHostFile
+      ? studioAppForPath(previewPath)
+      : null;
   // Navigating up preserves the file tab; retain the trail's path spelling to find its folder tab.
   const navigateToFolder = (crumbPath: string) => {
     const path =
@@ -2058,6 +2066,21 @@ function FilePreviewPanelContent({
               onPress={handleOpenInBrowser}
             >
               <Globe2 className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {studioApp && previewPath !== null ? (
+            <FileSurfaceAction
+              label={gt`Open in ${{ app: studioApp.name }}`}
+              onPress={() =>
+                openWorkspaceFileInStudio({
+                  threadRef,
+                  environmentId,
+                  cwd,
+                  relativePath: previewPath,
+                })
+              }
+            >
+              <Palette className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {handleSave ? (
@@ -2413,6 +2436,7 @@ function FilePreviewPanelContent({
                   onOpenFile(path);
                 }}
                 answersPanelFind={!previewPath}
+                threadRef={threadRef}
                 workspaceMutationId={workspaceMutationId}
                 {...(previewPath
                   ? {
