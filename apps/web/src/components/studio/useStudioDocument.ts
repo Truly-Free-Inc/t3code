@@ -26,7 +26,7 @@ import {
   type StudioSaveTarget,
   type StudioWrite,
 } from "./studioDocumentLogic";
-import { studioWriteFailureReason } from "./studioAutomationDispatch";
+import { studioWriteFailureReason, type StudioFileWriteOutcome } from "./studioAutomationDispatch";
 import { registerStudioFileWriter } from "./studioConnections";
 import { studioSession, useStudioStore, type StudioDocument } from "./studioStore";
 
@@ -221,17 +221,26 @@ export function useStudioDocument(input: {
     },
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets agent control write files through this scope's confirm-and-save flow
-  useEffect(
-    () =>
-      registerStudioFileWriter(scope, async (target, bytes, signal) => {
-        const written = await write(target, bytes, true, signal);
-        return written.status === "failed"
-          ? { status: "failed", reason: studioWriteFailureReason(written) }
-          : written;
-      }),
-    [scope, write],
+  const writeForAgent = useStableCallback(
+    async (
+      target: StudioSaveTarget,
+      bytes: ArrayBuffer,
+      signal?: AbortSignal,
+    ): Promise<StudioFileWriteOutcome> => {
+      const written: StudioWrite = signal?.aborted
+        ? { status: "failed", cause: "late" }
+        : await write(target, bytes, true, signal);
+      if (written.status !== "failed") return written;
+      if (written.cause === "late") {
+        const path = target.relativePath;
+        setNotice(gt`${{ path }} wasn't saved: the agent's request had already timed out.`);
+      }
+      return { status: "failed", reason: studioWriteFailureReason(written) };
+    },
   );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets agent control write files through this scope's confirm-and-save flow
+  useEffect(() => registerStudioFileWriter(scope, writeForAgent), [scope, writeForAgent]);
 
   const save = useStableCallback(async (file: StudioSaveFile) => {
     const current = studioSession(useStudioStore.getState().sessions, scope);

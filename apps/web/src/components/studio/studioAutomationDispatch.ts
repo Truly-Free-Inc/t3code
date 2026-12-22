@@ -271,30 +271,22 @@ async function open(
   };
 }
 
-interface ReturnedFile {
-  readonly key: "dataBase64" | "data";
-  readonly bytes: ArrayBuffer | null;
-}
-
-/** The file a command returned: base64 `dataBase64`, else text `data`. `bytes` null when unreadable. */
-function returnedFile(result: unknown): ReturnedFile | null {
+/**
+ * The file a command returned as base64 `dataBase64`, as exports do; `null` bytes when that isn't
+ * base64. Text `data` is left alone: some results carry base64 under it, and text reaches the agent.
+ */
+function returnedFile(result: unknown): { readonly bytes: ArrayBuffer | null } | null {
   if (typeof result !== "object" || result === null) return null;
-  const record = result as Record<string, unknown>;
-  if (typeof record.dataBase64 === "string") {
-    try {
-      const binary = atob(record.dataBase64.replace(/^data:[^,]*;base64,/u, ""));
-      const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index += 1)
-        bytes[index] = binary.charCodeAt(index);
-      return { key: "dataBase64", bytes: bytes.buffer };
-    } catch {
-      return { key: "dataBase64", bytes: null };
-    }
+  const data = (result as Record<string, unknown>).dataBase64;
+  if (typeof data !== "string") return null;
+  try {
+    const binary = atob(data.replace(/^data:[^,]*;base64,/u, ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return { bytes: bytes.buffer };
+  } catch {
+    return { bytes: null };
   }
-  if (typeof record.data === "string") {
-    return { key: "data", bytes: new TextEncoder().encode(record.data).buffer as ArrayBuffer };
-  }
-  return null;
 }
 
 async function saveReturnedFile(
@@ -309,7 +301,7 @@ async function saveReturnedFile(
   if (file === null) return { result, saveTo: { status: "no-data" } };
   let saveTo: StudioSaveToOutcome;
   if (file.bytes === null) {
-    saveTo = { status: "failed", path, reason: `${file.key} isn't valid base64.` };
+    saveTo = { status: "failed", path, reason: "dataBase64 isn't valid base64." };
   } else {
     const written = await win.saveFile(scope, {
       cwd,
@@ -327,7 +319,7 @@ async function saveReturnedFile(
   // The agent can't use the bytes, and they would flood its context.
   const size = file.bytes === null ? "" : `${file.bytes.byteLength} bytes, `;
   const marker = saveTo.status === "saved" ? `[${size}saved to ${path}]` : `[${size}not saved]`;
-  return { result: { ...(result as object), [file.key]: marker }, saveTo };
+  return { result: { ...(result as object), dataBase64: marker }, saveTo };
 }
 
 async function callApp(

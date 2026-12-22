@@ -114,7 +114,7 @@ a timed-out call says it may still have run. Decided by the product owner on 202
 Writes to the project are the exception to that exception: every Save As, export or write to a
 new name asks the user each time, including files an agent saves with `studio_run_command`'s
 `saveTo`. The apps have no file system, so `saveTo` takes the file a command returns
-(`dataBase64`, or text `data`) and the window that ran it writes it through the same
+as `dataBase64` and the window that ran it writes it through the same
 confirm-and-signed-save flow as the app's own exports (`registerStudioFileWriter` in
 [studioConnections.ts](../../apps/web/src/components/studio/studioConnections.ts)). The bytes stay
 in the window; the agent gets a marker and the outcome. If the call has timed out by the time the
