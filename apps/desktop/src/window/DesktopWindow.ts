@@ -58,6 +58,7 @@ import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
+import { isStudioPagePath } from "./studioWindowUrl.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
@@ -111,7 +112,6 @@ const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
 const STUDIO_WINDOW_SIZE = { width: 1400, height: 900 } as const;
-const STUDIO_PATHNAME = "/studio";
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -423,13 +423,7 @@ function isStudioPageUrl(input: {
     return false;
   }
   try {
-    const url = new URL(input.url);
-    // The renderer routes with hash history here, so the page is `#/studio?…`.
-    return (
-      url.pathname === STUDIO_PATHNAME ||
-      url.hash === `#${STUDIO_PATHNAME}` ||
-      url.hash.startsWith(`#${STUDIO_PATHNAME}?`)
-    );
+    return isStudioPagePath(new URL(input.url));
   } catch {
     return false;
   }

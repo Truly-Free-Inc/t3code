@@ -60,6 +60,11 @@ work. Popping out to the dedicated `/studio` window starts a fresh app instance 
 with its own client); nothing moves across, so save before popping out. The chosen app is
 remembered per thread; the open document is not
 ([studioStore.ts](../../apps/web/src/components/studio/studioStore.ts)).
+That page skips the services that must run once per app (hosted browsers, agent-opened previews,
+notifications, app-wide notices), decided once from its launch URL with `isStudioWindowPage`;
+gate any new one the same way in [appInit.tsx](../../apps/web/src/appInit.tsx) or
+[AppRoot.tsx](../../apps/web/src/AppRoot.tsx). On desktop its preload reports the `studio` window
+slot, so it keeps its own split layout.
 
 ## Saves
 
