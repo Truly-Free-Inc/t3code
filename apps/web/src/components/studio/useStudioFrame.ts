@@ -53,9 +53,8 @@ export function useStudioFrame(input: {
   readonly connection: StudioHostConnection | null;
   /** The frame's secret for its URL fragment; fixed for the frame's life, so reloads keep it. */
   readonly nonce: string;
-  /** Ref for the frame element: connects when it mounts and disposes when it goes. */
+  /** Ref for the frame element: connects when it mounts, follows its page loads, and disposes when it goes. */
   readonly frameRef: (frame: HTMLIFrameElement | null) => (() => void) | undefined;
-  readonly onLoad: () => void;
   /** Handlers the frame's events also go to; set with useStudioFrameForwarding. */
   readonly forwardedRef: RefObject<StudioFrameForwardedEvents>;
 } {
@@ -65,7 +64,6 @@ export function useStudioFrame(input: {
   const [connection, setConnection] = useState<StudioHostConnection | null>(null);
   const forwardedRef = useRef<StudioFrameForwardedEvents>({});
   const focused = useSyncExternalStore(subscribeFocus(view), () => view.document.hasFocus());
-  const sessionRef = useRef<ReturnType<typeof createStudioFrameSession>>(null);
   const registrationRef = useRef<{ readonly scope: string; readonly unregister: () => void }>(null);
 
   const frameRef = useStableCallback((frame: HTMLIFrameElement | null) => {
@@ -84,15 +82,13 @@ export function useStudioFrame(input: {
         setState(snapshot.state);
       },
     });
-    sessionRef.current = session;
+    frame.addEventListener("load", session.load);
     return () => {
+      frame.removeEventListener("load", session.load);
       session.dispose();
-      if (sessionRef.current === session) sessionRef.current = null;
       setConnection(null);
     };
   });
-
-  const onLoad = useStableCallback(() => sessionRef.current?.load());
 
   // Replaces the entry in place on every status change, so watchers never see the scope empty.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this frame's status to the window's Studio connections for agent control
@@ -124,7 +120,6 @@ export function useStudioFrame(input: {
     nonce,
     frameRef,
     forwardedRef,
-    onLoad,
   };
 }
 

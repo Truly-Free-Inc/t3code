@@ -36,24 +36,36 @@ export function StudioAppView(props: {
   const selectApp = useStudioStore((store) => store.selectApp);
   const install = useStudioInstall(environmentId, appId);
 
-  const frame = useStudioFrame({ scope, appId, threadId, documentPath, view });
+  const {
+    state: frameState,
+    connection,
+    nonce,
+    frameRef,
+    forwardedRef,
+  } = useStudioFrame({
+    scope,
+    appId,
+    threadId,
+    documentPath,
+    view,
+  });
   const studioDocument = useStudioDocument({
     scope,
     environmentId,
     threadId,
     workspaceRoot,
-    connection: frame.connection,
-    ready: frame.state.ready,
+    connection: connection,
+    ready: frameState.ready,
   });
   const signIn = useFigcraftSignIn({
     environmentId,
     appId,
-    connection: frame.connection,
-    ready: frame.state.ready,
+    connection: connection,
+    ready: frameState.ready,
   });
-  useStudioFrameForwarding(frame.forwardedRef, studioDocument.events);
+  useStudioFrameForwarding(forwardedRef, studioDocument.events);
 
-  const gaps = studioCapabilityGaps(frame.state);
+  const gaps = studioCapabilityGaps(frameState);
   const notices = [
     gaps.files
       ? gt`This ${{ app: app.name }} version opens and saves files with your browser, not in the project.`
@@ -64,7 +76,7 @@ export function StudioAppView(props: {
   ].filter((notice): notice is string => notice !== null);
 
   const switchApp = async (nextAppId: StudioAppId) => {
-    if (frame.state.dirty) {
+    if (frameState.dirty) {
       const message = gt`${{ app: app.name }} has unsaved changes. Discard them and open ${{ next: studioApp(nextAppId).name }}?`;
       const confirmed =
         (await requestConfirmDialog(message, { variant: "destructive" }, view)) ??
@@ -74,7 +86,7 @@ export function StudioAppView(props: {
     selectApp(scope, nextAppId);
   };
 
-  const phase = studioFramePhase(frame.state);
+  const phase = studioFramePhase(frameState);
   const frameUrl =
     install.state.status === "installed"
       ? studioFrameUrl({
@@ -83,7 +95,7 @@ export function StudioAppView(props: {
           // A pop-out is an about:blank page: its location says "null", its inherited origin does not.
           hubOrigin: view.origin,
           urlFlags: app.urlFlags,
-          nonce: frame.nonce,
+          nonce: nonce,
         })
       : null;
 
@@ -97,7 +109,7 @@ export function StudioAppView(props: {
               {studioDocument.documentName}
             </span>
           ) : null}
-          {frame.state.dirty ? (
+          {frameState.dirty ? (
             <span
               role="img"
               aria-label={gt`Unsaved changes`}
@@ -134,14 +146,13 @@ export function StudioAppView(props: {
         {frameUrl !== null ? (
           <iframe
             key={frameUrl}
-            ref={frame.frameRef}
+            ref={frameRef}
             src={frameUrl}
             // The server's CSP sandbox, repeated so any page the frame navigates to stays sandboxed.
             sandbox="allow-scripts allow-downloads allow-popups allow-forms"
             title={gt`${{ app: app.name }} in Studio`}
             allow="fullscreen; clipboard-read; clipboard-write"
             className="absolute inset-0 size-full border-0"
-            onLoad={frame.onLoad}
           />
         ) : null}
         {install.state.status === "installing" ? (
@@ -193,7 +204,7 @@ export function StudioAppView(props: {
                   <Var>{app.name}</Var> failed to start
                 </T>
               }
-              description={frame.state.failure ?? undefined}
+              description={frameState.failure ?? undefined}
             />
           </StudioOverlay>
         ) : null}
