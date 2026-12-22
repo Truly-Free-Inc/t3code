@@ -14,7 +14,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { randomUUID } from "~/lib/utils";
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
 import type { AppRouter } from "~/router";
 import { readProject, readThreadShell } from "~/state/entities";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "~/threadRoutes";
@@ -25,7 +25,14 @@ import {
   type StudioAutomationWindow,
 } from "./studioAutomationDispatch";
 import { studioConnections, subscribeStudioConnections } from "./studioConnections";
-import { STUDIO_WINDOW_SCOPE, studioSession, useStudioStore } from "./studioStore";
+import {
+  STUDIO_WINDOW_SCOPE,
+  studioSession,
+  studioTabScope,
+  studioTabSurfaceId,
+  useStudioStore,
+} from "./studioStore";
+import { chooseStudioTab } from "./studioTabs";
 import { parseStudioWindowSearch } from "./studioWindow";
 import { useStudioEnabledEnvironmentIds } from "./useStudioEnabled";
 
@@ -104,8 +111,16 @@ function createStudioAutomationWindow(
     selectApp: (scope, appId) => useStudioStore.getState().selectApp(scope, appId),
     openDocument: (scope, appId, document) =>
       useStudioStore.getState().openDocument(scope, appId, document),
-    showStudio: (thread) => {
-      if (thread) useRightPanelStore.getState().open(thread, "studio");
+    studioTabScope: (thread, appId) => {
+      const host = rightPanelHostRef(thread);
+      const surfaceId = chooseStudioTab(host, appId);
+      return surfaceId === null ? null : studioTabScope(host, surfaceId);
+    },
+    newStudioTabScope: (thread) =>
+      studioTabScope(rightPanelHostRef(thread), `studio:${randomUUID()}`),
+    showStudio: (thread, scope) => {
+      const surfaceId = studioTabSurfaceId(scope);
+      if (thread && surfaceId) useRightPanelStore.getState().openStudio(thread, surfaceId);
     },
   };
 }

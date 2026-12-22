@@ -5,7 +5,8 @@ import { getMessages, msg } from "gt-react";
 
 import { isElectron } from "../../env";
 import { toastManager } from "../ui/toast";
-import { STUDIO_WINDOW_SCOPE, useStudioStore } from "./studioStore";
+import { STUDIO_WINDOW_SCOPE, studioSession, useStudioStore } from "./studioStore";
+import { confirmDiscardStudioChanges } from "./studioTabs";
 
 export const STUDIO_WINDOW_PATH = "/studio";
 const STUDIO_WINDOW_NAME = "thehub-studio";
@@ -91,7 +92,12 @@ export function listenForStudioWindowAppSelection(): () => void {
     if (event.origin !== window.location.origin) return;
     const data = event.data as { readonly type?: unknown; readonly appId?: unknown } | null;
     if (data?.type !== SELECT_APP_MESSAGE || !isStudioAppId(data.appId)) return;
-    useStudioStore.getState().selectApp(STUDIO_WINDOW_SCOPE, data.appId);
+    const appId = data.appId;
+    const store = useStudioStore.getState();
+    if (studioSession(store.sessions, STUDIO_WINDOW_SCOPE).appId === appId) return;
+    void confirmDiscardStudioChanges(STUDIO_WINDOW_SCOPE).then((confirmed) => {
+      if (confirmed) useStudioStore.getState().selectApp(STUDIO_WINDOW_SCOPE, appId);
+    });
   };
   window.addEventListener("message", onMessage);
   return () => window.removeEventListener("message", onMessage);

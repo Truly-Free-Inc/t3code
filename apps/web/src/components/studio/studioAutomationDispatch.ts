@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Errors here go to the calling agent, not to a person. */
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isStudioWorkspaceRelativePath,
   studioApp,
@@ -32,8 +32,12 @@ export interface StudioAutomationWindow {
   readonly workspaceRoot: (ref: ScopedThreadRef) => string | null;
   readonly selectApp: (scope: string, appId: StudioAppId) => void;
   readonly openDocument: (scope: string, appId: StudioAppId, document: StudioDocument) => void;
-  /** Shows the Studio surface: the thread's Studio tab, or nothing to do for the Studio window. */
-  readonly showStudio: (thread: ScopedThreadRef | null) => void;
+  /** The thread's Studio tab to use: its selected one, else the most recent (showing `appId` first). */
+  readonly studioTabScope: (thread: ScopedThreadRef, appId?: StudioAppId) => string | null;
+  /** The scope a new Studio tab of the thread will have once `showStudio` adds it. */
+  readonly newStudioTabScope: (thread: ScopedThreadRef) => string;
+  /** Shows `scope`'s Studio tab beside the thread, adding it if needed; nothing for the Studio window. */
+  readonly showStudio: (thread: ScopedThreadRef | null, scope: string) => void;
 }
 
 export type StudioAutomationResponse =
@@ -72,8 +76,8 @@ export function representativeStudioScope(win: StudioAutomationWindow): string |
   );
   const shown = win.shownThread();
   if (shown && shown.environmentId === win.environmentId) {
-    const shownScope = scopedThreadKey(shown);
-    if (scopes.includes(shownScope)) return shownScope;
+    const shownScope = win.studioTabScope(shown);
+    if (shownScope !== null && scopes.includes(shownScope)) return shownScope;
   }
   if (scopes.includes(STUDIO_WINDOW_SCOPE)) return STUDIO_WINDOW_SCOPE;
   return scopes.at(-1) ?? null;
@@ -142,7 +146,10 @@ function resolveOpenTarget(
   if (shown === null || shown.environmentId !== win.environmentId) return null;
   // Another thread of the environment: Studio opens beside the chat the window shows, where the
   // user can see it, with the calling thread's files.
-  return { scope: scopedThreadKey(shown), thread: shown, workspaceThread: requested ?? shown };
+  const appId =
+    request.appId ?? (request.path === undefined ? undefined : studioAppForPath(request.path)?.id);
+  const scope = win.studioTabScope(shown, appId) ?? win.newStudioTabScope(shown);
+  return { scope, thread: shown, workspaceThread: requested ?? shown };
 }
 
 async function open(
@@ -182,7 +189,7 @@ async function open(
   } else if (appId !== undefined) {
     win.selectApp(target.scope, appId);
   }
-  win.showStudio(target.thread);
+  win.showStudio(target.thread, target.scope);
 
   const matchesApp = (status: StudioHostStatus) =>
     status.appId !== null && (appId === undefined || status.appId === appId);
@@ -217,7 +224,7 @@ async function callApp(
   const requestedScope =
     request.threadId === null
       ? null
-      : scopedThreadKey(threadRef(win.environmentId, request.threadId));
+      : win.studioTabScope(threadRef(win.environmentId, request.threadId));
   const scope =
     requestedScope !== null && win.entries().has(requestedScope)
       ? requestedScope

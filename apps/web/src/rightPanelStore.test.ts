@@ -520,6 +520,49 @@ describe("rightPanelStore", () => {
     expect(merged.activeSurfaceId).toBe(hosted.id);
   });
 
+  it("adds a Studio tab each time, and shows an open one by id", () => {
+    const store = useRightPanelStore.getState();
+    const first = store.openStudio(refA);
+    const second = store.openStudio(refA);
+    expect(first).toMatch(/^studio:.+/);
+    expect(second).not.toBe(first);
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel().surfaces).toEqual([
+      { id: first, kind: "studio" },
+      { id: second, kind: "studio" },
+    ]);
+    expect(panel().activeSurfaceId).toBe(second);
+    expect(store.openStudio(refA, first)).toBe(first);
+    expect(panel().surfaces).toHaveLength(2);
+    expect(panel().activeSurfaceId).toBe(first);
+  });
+
+  it("gives the single Studio tab of earlier builds an id of its own", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "studio",
+          surfaces: [
+            { id: "diff", kind: "diff" },
+            { id: "studio", kind: "studio" },
+            { id: "studio:kept", kind: "studio" },
+            { id: "studio:", kind: "studio" },
+            { id: "other", kind: "studio" },
+          ],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+    const [diff, renamed, kept, ...rest] = panel.surfaces;
+    expect(diff).toEqual({ id: "diff", kind: "diff" });
+    expect(renamed).toEqual({ id: "studio:env-1:thread-A", kind: "studio" });
+    expect(kept).toEqual({ id: "studio:kept", kind: "studio" });
+    expect(rest).toEqual([]);
+    expect(panel.activeSurfaceId).toBe(renamed?.id);
+  });
+
   it("keeps side chat tabs saved before they became thread surfaces", () => {
     const migrated = migratePersistedRightPanelState({
       byThreadKey: {

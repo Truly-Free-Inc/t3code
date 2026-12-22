@@ -180,7 +180,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addFilesSurfaceStable = useStableCallback(addFilesSurface);
   const addStudioSurface = () => {
     if (!activeThreadRef) return;
-    useRightPanelStore.getState().open(activeThreadRef, "studio");
+    useRightPanelStore.getState().openStudio(activeThreadRef);
   };
   const addStudioSurfaceStable = useStableCallback(addStudioSurface);
   const addPullRequestsSurface = () => {

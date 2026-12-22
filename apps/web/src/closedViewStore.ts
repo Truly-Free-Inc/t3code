@@ -19,7 +19,7 @@ import {
 } from "./components/split/paneTargets";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
-import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
+import { decodeThreadSurface, isStudioSurfaceId, type RightPanelSurface } from "./rightPanelStore";
 
 let closedViewIdCounter = 0;
 function nextClosedViewId(): string {
@@ -112,8 +112,9 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
     case "files":
     case "pull-requests":
     case "subagents":
-    case "studio":
       return surface.id === surface.kind;
+    case "studio":
+      return isStudioSurfaceId(surface.id);
     case "preview":
       return surface.resourceId === null || typeof surface.resourceId === "string";
     case "file":
@@ -216,7 +217,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 4,
+      version: 5,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;

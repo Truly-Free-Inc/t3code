@@ -136,6 +136,9 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { studioApp } from "@t3tools/contracts";
+import { useShallow } from "zustand/react/shallow";
+import { studioTabAppId, useStudioStore } from "./studio/studioStore";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -684,6 +687,7 @@ function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
+  studioAppNamesById: ReadonlyMap<string, string>,
   resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
@@ -712,7 +716,7 @@ function surfaceTitle(
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "studio":
-      return resolve(msg("Studio"));
+      return studioAppNamesById.get(surface.id) ?? resolve(msg("Studio"));
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -1324,6 +1328,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
+  const studioSurfaceIds = props.surfaces.flatMap((surface) =>
+    surface.kind === "studio" ? [surface.id] : [],
+  );
+  const studioTabAppIds = useStudioStore(
+    useShallow((store) => studioSurfaceIds.map((id) => studioTabAppId(store.sessions, id))),
+  );
+  const studioAppNamesById = new Map(
+    studioSurfaceIds.map((id, index) => [id, studioApp(studioTabAppIds[index]!).name]),
+  );
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const splitViewActive = use(SplitViewActiveContext);
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1765,6 +1778,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 focusedSurface,
                 props.previewSessions,
                 props.terminalLabelsById,
+                studioAppNamesById,
                 messages,
               ),
             }}`
@@ -1845,6 +1859,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         surface,
                         props.previewSessions,
                         props.terminalLabelsById,
+                        studioAppNamesById,
                         messages,
                       )}
                       audio={tabAudioState(
