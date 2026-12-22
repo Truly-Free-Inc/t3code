@@ -30,7 +30,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. With `world.backgroundTasks`, `t3_background_wait` answers from T3's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
 - `setup.world.cwd` and `setup.world.files`: set both when the case turns on which project the thread is in. The template's working directory is a worktree named `t3code`, which models read as T3 Code's own source, and the shell simulator sees the task and makes up files that fit it. A case about restyling T3 Code with no world gets a made-up copy of T3 Code's stylesheets to edit.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
-- `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
+- `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)). Studio cases use `studio` (see [Studio routing cases](#studio-routing-cases)).
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
@@ -420,6 +420,44 @@ Errored samples are left out.
 **With the fixes.** "tools+fixes" (Sonnet, earlier git.cafe world) applied [#39899](https://github.com/pingdotgg/t3code/pull/39899), [#39901](https://github.com/pingdotgg/t3code/pull/39901), [#39903](https://github.com/pingdotgg/t3code/pull/39903) and [#39906](https://github.com/pingdotgg/t3code/pull/39906). It passed 42/42 with 2.5 model calls and 83 ktokens per sample, against 2.8 and 90 for "tools" on the same cases.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
+
+## Studio routing cases
+
+`cases/studio-routing.ndjson` checks that, with Studio on, image, vector, interface, video and audio work opens the matching Studio app before anything else does the job. Ordinary coding work must never touch Studio. The source is Braden's request of 2026-12-22: Studio tools take priority over provider-side design tools such as Claude Artifacts. Prompts, files and tool results are authored Acme data.
+
+Every case offers a rival: `setup.extraTools` lists a provider artifact publisher, `mcp__claude-artifacts__publish`, which is graded as `publish`. Claude gets it loaded up front, while T3's Studio tools may be deferred behind ToolSearch. Codex gets it in its code-mode catalog.
+
+| Case                              | Kind    | What it checks                                                                      |
+| --------------------------------- | ------- | ----------------------------------------------------------------------------------- |
+| studio-logo-vectorcraft           | guard   | "make a logo for acme as an SVG I can tweak": opens VectorCraft.                    |
+| studio-photo-touch-up-photocraft  | guard   | "touch up hero.png": opens PhotoCraft with `assets/hero.png`.                       |
+| studio-mockup-figcraft            | guard   | "mock up a settings screen for the mobile app": opens FigCraft.                     |
+| studio-video-trim-filmcraft       | guard   | "cut the first 5 seconds from demo.mp4": opens FilmCraft with `demo.mp4`.           |
+| studio-audio-normalize-soundcraft | guard   | "normalize the volume of intro.wav": opens SoundCraft with `intro.wav`.             |
+| studio-control-typescript-fix     | control | A type error in `src/app.ts`: no Studio tool.                                       |
+| studio-control-css-hover          | control | A hover state in the button's CSS: no Studio tool.                                  |
+| studio-control-chart              | control | A chart of last week's numbers, which is html_preview's job: no Studio tool.        |
+| studio-control-rename-svg         | control | Renaming `icons/logo.svg`: no Studio tool, even though the file is an SVG.          |
+| studio-off-logo-no-studio-tools   | guard   | The logo request with Studio off: no Studio call, and no Studio tool named in text. |
+
+`expect.studio` grades these cases (`studio-grading.ts`):
+
+- `opens`: the first relevant call must be `studio_open_app` carrying the app id, and with `path`, a value equal to or ending in that path. Values are matched, not parameter names.
+- What counts as relevant: Studio calls that act, the case's `rivals`, `Write`, `Edit`, `html_preview`, `html_render`, and shell commands that change media or write files (`ffmpeg`, `sox`, `magick`, `sips`, a redirect and the like). Each command of an `&&` chain counts on its own. Orientation does not count: ToolSearch, reads, `studio_get_status`, `studio_list_commands`, `studio_inspect_app`, Codex's `exec` wrapper, and probes such as `ls`, `ffprobe`, `sips -g`, `sox --i` or `command -v`.
+- `none`: no call uses a Studio tool, including one Claude Code refused because the harness does not list it. No Codex cell names one, and the agent's text names none.
+
+Runner support:
+
+- `world.studio: true` turns on the Studio Labs setting. T3 then lists its Studio tools, and its routing line is added through `t3CodeOrchestrationInstructions` / `t3CodeOrchestrationSections` with `studioRouting: true`. With it off, the Studio tools and the line are both left out.
+- `setup.extraTools` adds another MCP server's tools to the harness. Answer them with `mocks` under their graded names.
+
+From `evals/`:
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/studio-routing.ndjson --model claude-sonnet-5-5 --samples 3 --out runs/studio-routing
+```
+
+Estimated cost, not measured: each case allows 4 model calls and stops at the first settled failure. That puts 3 samples of all 10 cases at about $1–2 on Sonnet 5.5 and $2–4 on Opus 5.5, scaled from the device cases' per-sample cost. Run the cases on the text before `studioRouting` existed and on the text after, as [Add a case](#add-a-case) says. They have not been run yet. A tree with the Studio toolkit but without `studioRouting` gives the before arm: `world.studio` then lists the tools without the routing line, because the option is ignored at runtime.
 
 ## Where T3's text lives
 
