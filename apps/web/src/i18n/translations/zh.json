@@ -22528,6 +22528,43 @@
   "c641e18bae73f231": "90 天",
   "ce090394867122c2": "不保存就离开？对此文件的更改将丢失。",
   "b2b0196ed100a298": "未保存的更改",
+  "251970aaab9d3e6a": "Open in new window",
+  "08e324dbe5ff7e1e": [["app"], " in Studio"],
+  "c822c8daaac1f955": "Open in new window",
+  "cbf34bfa7d06c9b4": [
+    "Downloading ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "0893904a8b7402ba": "First open only.",
+  "4b95804486cfa487": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not be installed"
+  ],
+  "0208f851369dd82c": [
+    "Starting ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "3e84414072ab44e3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " failed to start"
+  ],
+  "e8c3b6816bd9ebbb": "Studio needs a direct connection to this environment",
+  "eb915535d04327e3": ["Couldn't sign FigCraft in to the company server: ", ["reason"], "."],
+  "72cf0ab29a45c884": "unknown error",
   "e2c568e32501dd8e": "已保存并生效",
   "b02e4541d711fc02": "磁盘上的文件无法加载。上一个可加载的版本会继续运行。",
   "9bede76932d0f612": "已保存，但尚未运行。",
@@ -23083,7 +23120,26 @@
   "ecbe53bceb27028c": "团队机器人审批",
   "d558f87b315a1e6e": "私密私信",
   "bf7fcb472897ad3a": ["设置：", ["section"]],
+  "78fb33c4eeafd1ee": "Studio app",
+  "ed57b02cab35634b": [
+    "This ",
+    ["app"],
+    " version opens and saves files with your browser, not in the project."
+  ],
+  "724f3b42d28cb9c1": ["Agents can't control this ", ["app"], " version yet."],
+  "4ce76ad59c2557cc": [["app"], " has unsaved changes. Discard them and open ", ["next"], "?"],
   "99a925d9cf473ac7": "Allow pop-ups to open Studio in its own window.",
+  "4e8efeca12b93d36": ["Couldn't open ", ["name"], " from the project: ", ["reason"], "."],
+  "2665587aa845034e": ["There is no project folder to save ", ["fileName"], " in."],
+  "42e519efbb794ad7": ["Couldn't save ", ["name"], " to the project: ", ["reason"], "."],
+  "e84302ef646f47ff": ["Couldn't save ", ["name"], ": the environment is not connected."],
+  "b7bbe9cf6dd3837f": [
+    "Couldn't save ",
+    ["name"],
+    ": the environment returned an invalid save URL."
+  ],
+  "6bb22e50fcf5781e": ["No Studio app opens ", ["name"], "."],
+  "204b40c46348a8a1": ["The app couldn't save: ", ["reason"], "."],
   "8832fbf67f2146b1": "消息导航路径",
   "837e0e4d41c94621": "通知已静音",
   "ce41e4f6b3ee4e67": "通知我",
