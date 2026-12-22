@@ -834,4 +834,101 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
   });
+
+  describe("writeBinaryFile", () => {
+    it.effect("writes the exact bytes, creating parent folders and replacing a file", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const bytes = new Uint8Array([0, 0xff, 0, 0xef, 0xbb, 0xbf, 10, 0]);
+
+        const result = yield* workspaceFileSystem.writeBinaryFile({
+          cwd,
+          relativePath: "studio/deck/doc.bin",
+          bytes,
+        });
+        yield* workspaceFileSystem.writeBinaryFile({
+          cwd,
+          relativePath: "studio/short.bin",
+          bytes: new Uint8Array([1, 2, 3, 4]),
+        });
+        yield* workspaceFileSystem.writeBinaryFile({
+          cwd,
+          relativePath: "studio/short.bin",
+          bytes: new Uint8Array([9]),
+        });
+
+        expect(result).toEqual({ relativePath: "studio/deck/doc.bin" });
+        expect([...(yield* fileSystem.readFile(path.join(cwd, "studio/deck/doc.bin")))]).toEqual([
+          ...bytes,
+        ]);
+        expect([...(yield* fileSystem.readFile(path.join(cwd, "studio/short.bin")))]).toEqual([9]);
+      }),
+    );
+
+    it.effect("refuses unknown workspaces, escapes and git's folders", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parentDir = yield* makeTempDir;
+        const cwd = path.join(parentDir, "workspace");
+        yield* writeTextFile(cwd, ".git/config", "[core]\n");
+        const unknown = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: UNKNOWN_WORKSPACE_PREFIX,
+        });
+        const bytes = new Uint8Array([0, 1, 2]);
+        const write = (input: { cwd: string; relativePath: string }) =>
+          workspaceFileSystem.writeBinaryFile({ ...input, bytes }).pipe(Effect.flip);
+
+        expect(yield* write({ cwd: unknown, relativePath: "doc.bin" })).toBeInstanceOf(
+          KnownWorkspaces.UnknownWorkspaceError,
+        );
+        for (const relativePath of ["../escape.bin", "sub/../../escape.bin"]) {
+          expect(yield* write({ cwd, relativePath })).toBeInstanceOf(
+            WorkspacePaths.WorkspacePathOutsideRootError,
+          );
+        }
+        for (const relativePath of [".git/config", ".git/hooks/pre-commit", ".GIT/config"]) {
+          expect(yield* write({ cwd, relativePath })).toBeInstanceOf(
+            WorkspaceFileSystem.WorkspaceFilePathEscapeError,
+          );
+        }
+
+        expect(yield* fileSystem.readDirectory(unknown)).toEqual([]);
+        expect((yield* fileSystem.readDirectory(parentDir)).toSorted()).toEqual(["workspace"]);
+        expect(yield* fileSystem.readFileString(path.join(cwd, ".git/config"))).toBe("[core]\n");
+        expect(yield* fileSystem.exists(path.join(cwd, ".git/hooks"))).toBe(false);
+      }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)("refuses to write through a symlink out of the root", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        yield* writeTextFile(outsideDir, "existing.bin", "outside\n");
+        yield* fileSystem.symlink(outsideDir, path.join(cwd, "linked-dir"));
+        yield* fileSystem.symlink(
+          path.join(outsideDir, "existing.bin"),
+          path.join(cwd, "linked-file.bin"),
+        );
+
+        for (const relativePath of ["linked-dir/new.bin", "linked-file.bin"]) {
+          const error = yield* workspaceFileSystem
+            .writeBinaryFile({ cwd, relativePath, bytes: new Uint8Array([0]) })
+            .pipe(Effect.flip);
+          expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
+        }
+        expect((yield* fileSystem.readDirectory(outsideDir)).toSorted()).toEqual(["existing.bin"]);
+        expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.bin"))).toBe(
+          "outside\n",
+        );
+      }),
+    );
+  });
 });
