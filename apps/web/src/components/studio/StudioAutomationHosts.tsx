@@ -26,8 +26,9 @@ import {
 } from "./studioAutomationDispatch";
 import { studioConnections, subscribeStudioConnections } from "./studioConnections";
 import {
-  STUDIO_WINDOW_SCOPE,
+  isStudioWindowScope,
   studioSession,
+  studioWindowScope,
   studioTabScope,
   studioTabSurfaceId,
   useStudioStore,
@@ -86,14 +87,25 @@ function createStudioAutomationWindow(
     shownThread,
     isStudioWindow: () =>
       router.state.location.pathname.startsWith("/studio") ||
-      (shownThread() === null && studioConnections().has(STUDIO_WINDOW_SCOPE)),
+      (shownThread() === null && [...studioConnections().keys()].some(isStudioWindowScope)),
     studioWindowEnvironmentId: () => {
       const location = router.state.location;
       if (location.pathname.startsWith("/studio")) {
         return parseStudioWindowSearch(location.search)?.environmentId ?? null;
       }
       const sessions = useStudioStore.getState().sessions;
-      return studioSession(sessions, STUDIO_WINDOW_SCOPE).document?.environmentId ?? null;
+      const scope = [...studioConnections().keys()].find(isStudioWindowScope);
+      return scope === undefined
+        ? null
+        : (studioSession(sessions, scope).document?.environmentId ?? null);
+    },
+    studioWindowScope: () => {
+      const location = router.state.location;
+      if (location.pathname.startsWith("/studio")) {
+        const search = parseStudioWindowSearch(location.search);
+        return search === null ? null : studioWindowScope(search.windowId);
+      }
+      return [...studioConnections().keys()].find(isStudioWindowScope) ?? null;
     },
     workspaceRoot: readWorkspaceRoot,
     selectApp: (scope, appId) => useStudioStore.getState().selectApp(scope, appId),

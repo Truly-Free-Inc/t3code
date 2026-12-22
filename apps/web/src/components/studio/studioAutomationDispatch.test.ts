@@ -67,6 +67,7 @@ function fakeWindow(
     focused: () => true,
     shownThread: () => options.shown ?? null,
     isStudioWindow: () => options.studioWindow ?? false,
+    studioWindowScope: () => (options.studioWindow ? STUDIO_WINDOW_SCOPE : null),
     studioWindowEnvironmentId: () =>
       options.studioWindowEnvironmentId === undefined ? ENV : options.studioWindowEnvironmentId,
     workspaceRoot: (thread) => (thread.threadId === "t-root" ? null : `/ws/${thread.threadId}`),
@@ -150,6 +151,21 @@ describe("dispatchStudioAutomationRequest", () => {
     await expect(pending).resolves.toEqual({ ok: true, result: { ...ready, focused: true } });
     expect(listeners.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("never replaces a document with unsaved changes", async () => {
+    const shown = ref("t1");
+    const { win, register, calls } = fakeWindow({ shown });
+    register(tabScope(shown), {
+      connection: connection(),
+      status: status({ appId: "vectorcraft", documentPath: "art/a.svg", dirty: true }),
+    });
+    const answer = await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", threadId: "t1", path: "art/logo.svg" }),
+    );
+    expect(answer).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
   });
 
   it("adds a Studio tab when the shown thread has none", async () => {

@@ -111,7 +111,7 @@ export function StudioAppView(props: {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={gt`Open in new window`}
-                  onClick={() => openStudioWindow({ environmentId, appId })}
+                  onClick={() => openStudioWindow({ environmentId, appId, workspaceRoot })}
                 >
                   <ExternalLinkIcon />
                 </Button>

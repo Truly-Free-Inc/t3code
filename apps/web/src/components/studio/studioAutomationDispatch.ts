@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 
 import type { StudioConnectionEntry } from "./studioConnections";
-import { STUDIO_WINDOW_SCOPE, type StudioDocument } from "./studioStore";
+import { isStudioWindowScope, type StudioDocument } from "./studioStore";
 
 /** What one environment's host can see and do in this window. Everything is injected for tests. */
 export interface StudioAutomationWindow {
@@ -28,6 +28,8 @@ export interface StudioAutomationWindow {
   readonly isStudioWindow: () => boolean;
   /** The environment the dedicated Studio window was opened for, the only one it answers. */
   readonly studioWindowEnvironmentId: () => string | null;
+  /** This page's own dedicated-window scope (`studio-window:<id>`), or null outside one. */
+  readonly studioWindowScope: () => string | null;
   /** The thread's worktree, else its project's root; null while either is unknown. */
   readonly workspaceRoot: (ref: ScopedThreadRef) => string | null;
   readonly selectApp: (scope: string, appId: StudioAppId) => void;
@@ -70,7 +72,7 @@ const ownsStudioWindow = (win: StudioAutomationWindow) =>
  */
 export function representativeStudioScope(win: StudioAutomationWindow): string | null {
   const scopes = [...win.entries().keys()].filter((scope) =>
-    scope === STUDIO_WINDOW_SCOPE
+    isStudioWindowScope(scope)
       ? ownsStudioWindow(win)
       : parseScopedThreadKey(scope)?.environmentId === win.environmentId,
   );
@@ -79,7 +81,8 @@ export function representativeStudioScope(win: StudioAutomationWindow): string |
     const shownScope = win.studioTabScope(shown);
     if (shownScope !== null && scopes.includes(shownScope)) return shownScope;
   }
-  if (scopes.includes(STUDIO_WINDOW_SCOPE)) return STUDIO_WINDOW_SCOPE;
+  const windowScope = scopes.find(isStudioWindowScope);
+  if (windowScope !== undefined) return windowScope;
   return scopes.at(-1) ?? null;
 }
 
@@ -139,8 +142,9 @@ function resolveOpenTarget(
   const requested =
     request.threadId === null ? null : threadRef(win.environmentId, request.threadId);
   if (win.isStudioWindow()) {
-    if (!ownsStudioWindow(win)) return null;
-    return { scope: STUDIO_WINDOW_SCOPE, thread: null, workspaceThread: requested };
+    const scope = win.studioWindowScope();
+    if (!ownsStudioWindow(win) || scope === null) return null;
+    return { scope, thread: null, workspaceThread: requested };
   }
   const shown = win.shownThread();
   if (shown === null || shown.environmentId !== win.environmentId) return null;
@@ -171,6 +175,16 @@ async function open(
     };
   }
   const appId = request.appId ?? (path === undefined ? undefined : studioAppForPath(path)?.id);
+  const current = win.entries().get(target.scope)?.status;
+  const replaces = path !== undefined || (appId !== undefined && current?.appId !== appId);
+  // An agent never discards the user's unsaved work; the user saves or discards it first.
+  if (replaces && current?.dirty === true) {
+    return {
+      ok: false,
+      error:
+        "That Studio has unsaved changes. Ask the user to save or discard them, then call studio_open_app again.",
+    };
+  }
   if (path !== undefined) {
     if (appId === undefined) return { ok: false, error: `No Studio app opens ${path}.` };
     const cwd = target.workspaceThread ? win.workspaceRoot(target.workspaceThread) : null;
