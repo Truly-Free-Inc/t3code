@@ -34,6 +34,7 @@ export class StudioAutomationError extends Schema.TaggedError<StudioAutomationEr
       "busy",
       "disconnected",
       "app-error",
+      "wrong-app",
     ]),
     message: Schema.String,
   },
@@ -48,6 +49,8 @@ export interface StudioAutomationInvokeInput {
   readonly method?: string;
   readonly params?: unknown;
   readonly saveTo?: string;
+  /** Refuse, before sending, unless the window this goes to shows this app. Never forwarded. */
+  readonly expectAppId?: StudioAppId;
   readonly timeoutMs?: number;
 }
 
@@ -294,6 +297,21 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
     const requestId = yield* SynchronizedRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
         const host = yield* pickHost(current.hosts.values(), input);
+        const openAppId = host.status?.appId ?? null;
+        if (input.expectAppId !== undefined && openAppId !== input.expectAppId) {
+          const expected = studioApp(input.expectAppId).name;
+          return yield* new StudioAutomationError(
+            openAppId === null
+              ? {
+                  reason: "not-open",
+                  message: `Studio has no app open, not ${expected}. Call studio_open_app first.`,
+                }
+              : {
+                  reason: "wrong-app",
+                  message: `${studioApp(openAppId).name} is open, not ${expected}. Call studio_open_app first.`,
+                },
+          );
+        }
         if (input.operation === "request" && host.status?.api !== true) {
           const name = host.status?.appId ? studioApp(host.status.appId).name : "Studio";
           return yield* new StudioAutomationError({

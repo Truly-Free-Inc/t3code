@@ -76,7 +76,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Find Studio commands",
       },
       {
-        "descriptionSha256": "f8d5ce50799c3797c3c1a7bdd14641886929b5ddde292cf6f587c438b3dcad13",
+        "descriptionSha256": "fab15638bebd533e0dea34d260c11f9a56fadd6f640c001c2bf221a702fce85b",
         "destructive": true,
         "idempotent": false,
         "name": "studio_run_command",

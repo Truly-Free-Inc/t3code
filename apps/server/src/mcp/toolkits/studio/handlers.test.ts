@@ -2,7 +2,9 @@ import type { StudioHostStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   StudioAutomationError,
@@ -345,6 +347,257 @@ describe("studio tool handlers", () => {
       );
       expect(outside.reason).toBe("invalid-input");
       expect(calls).toHaveLength(1);
+    }),
+  );
+
+  it.effect("takes command or commands, never both or neither, before anything is sent", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() => Effect.succeed("ok"));
+      const neither = yield* runCommand(broker, "t", {}).pipe(Effect.flip);
+      expect(neither.reason).toBe("invalid-input");
+      expect(neither.message).toContain("Nothing ran");
+      const both = yield* runCommand(broker, "t", {
+        command: "a",
+        commands: [{ command: "b" }],
+      }).pipe(Effect.flip);
+      expect(both.message).toContain("not both");
+      const empty = yield* runCommand(broker, "t", { commands: [] }).pipe(Effect.flip);
+      expect(empty.reason).toBe("invalid-input");
+      const tooMany = yield* runCommand(broker, "t", {
+        commands: Array.from({ length: 201 }, () => ({ command: "a" })),
+      }).pipe(Effect.flip);
+      expect(tooMany.message).toContain("200");
+      const pagedBatch = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }],
+        resultPath: "items",
+      }).pipe(Effect.flip);
+      expect(pagedBatch.message).toContain("resultPath");
+      expect(calls).toEqual([]);
+    }),
+  );
+
+  it.effect("runs a batch in order and stops at the first failure with counts", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker((input) => {
+        const { command } = input.params as { command: string };
+        return command === "bad"
+          ? Effect.fail(new StudioAutomationError({ reason: "app-error", message: "No clip." }))
+          : Effect.succeed({ ran: command });
+      });
+      const ran = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }, { command: "b" }, { command: "bad" }, { command: "d" }],
+      });
+      expect(calls.map((call) => (call.params as { command: string }).command)).toEqual([
+        "a",
+        "b",
+        "bad",
+      ]);
+      expect(ran).toMatchObject({
+        completed: 2,
+        total: 4,
+        results: [{ ran: "a" }, { ran: "b" }],
+        failedIndex: 2,
+        truncated: false,
+      });
+      expect(ran.error).toContain("The app refused: No clip.");
+      expect(ran.next).toContain("1 did not run");
+
+      // Nothing ran yet, so a first item's failure is the call's failure, as for one command.
+      const first = yield* runCommand(broker, "t", {
+        commands: [{ command: "bad" }, { command: "a" }],
+      }).pipe(Effect.flip);
+      expect(first.message).toContain("The app refused: No clip.");
+    }),
+  );
+
+  it.effect("fills $<index>.<path> params from earlier results", () =>
+    Effect.gen(function* () {
+      const results: Record<string, unknown> = {
+        track: { id: "track-1" },
+        clip: { clip: { id: "clip-1", notes: [{ id: "note-1" }] } },
+      };
+      const { broker, calls } = fakeBroker((input) =>
+        Effect.succeed(results[(input.params as { command: string }).command] ?? "ok"),
+      );
+      const ran = yield* runCommand(broker, "t", {
+        commands: [
+          { command: "track" },
+          { command: "clip", params: { trackId: "$0.id" } },
+          {
+            command: "note",
+            params: { clipId: "$1.clip.id", where: { ids: ["$1.clip.notes.0.id", 3] }, price: "$" },
+          },
+          { command: "note", params: { clipId: "$1.clip.nope" } },
+        ],
+      });
+      expect(calls[1]?.params).toEqual({ command: "clip", params: { trackId: "track-1" } });
+      expect(calls[2]?.params).toEqual({
+        command: "note",
+        params: { clipId: "clip-1", where: { ids: ["note-1", 3] }, price: "$" },
+      });
+      expect(ran.completed).toBe(3);
+      expect(ran.failedIndex).toBe(3);
+      expect(ran.error).toContain('"$1.clip.nope"');
+      expect(calls).toHaveLength(3);
+
+      const forward = yield* runCommand(broker, "t", {
+        commands: [{ command: "track" }, { command: "clip", params: { id: "$1.id" } }],
+      });
+      expect(forward.failedIndex).toBe(1);
+      expect(forward.error).toContain("earlier");
+    }),
+  );
+
+  it.effect("takes one screenshot at the end of a batch, even after a failure", () =>
+    Effect.gen(function* () {
+      const png = Buffer.alloc(24);
+      png.writeUInt32BE(0x89504e47, 0);
+      png.writeUInt32BE(0x49484452, 12);
+      png.writeUInt32BE(320, 16);
+      png.writeUInt32BE(200, 20);
+      const { broker, calls } = fakeBroker((input) =>
+        input.method === "ui.screenshot"
+          ? Effect.succeed({ png: png.toString("base64") })
+          : (input.params as { command: string }).command === "bad"
+            ? Effect.fail(new StudioAutomationError({ reason: "app-error", message: "No." }))
+            : Effect.succeed("ok"),
+      );
+      const looked = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }, { command: "b" }, { command: "c" }],
+        look: true,
+      });
+      expect(calls.map((call) => call.method)).toEqual([
+        "engine.execute",
+        "engine.execute",
+        "engine.execute",
+        "ui.screenshot",
+      ]);
+      expect(looked.screenshot).toMatchObject({ width: 320, height: 200 });
+
+      const partial = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }, { command: "bad" }, { command: "c" }],
+        look: true,
+      });
+      expect(partial.failedIndex).toBe(1);
+      expect(partial.screenshot).toMatchObject({ width: 320 });
+      expect(calls.slice(4).map((call) => call.method)).toEqual([
+        "engine.execute",
+        "engine.execute",
+        "ui.screenshot",
+      ]);
+    }),
+  );
+
+  it.effect("passes saveTo with the last item only", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker((input) =>
+        Effect.succeed(
+          input.saveTo === undefined
+            ? "ok"
+            : { result: { bytes: 6 }, saveTo: { status: "saved", path: "a.wav", bytes: 6 } },
+        ),
+      );
+      const saved = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }, { command: "export" }],
+        saveTo: "a.wav",
+      });
+      expect(calls.map((call) => call.saveTo)).toEqual([undefined, "a.wav"]);
+      expect(saved.saveTo).toEqual({ status: "saved", path: "a.wav", bytes: 6 });
+      expect(saved.results).toEqual(["ok", { bytes: 6 }]);
+    }),
+  );
+
+  it.effect("keeps a batch's counts when its results are cut to the budget", () =>
+    Effect.gen(function* () {
+      const fat = { blob: "x".repeat(2_000) };
+      const { broker } = fakeBroker(() => Effect.succeed(fat));
+      const ran = yield* runCommand(broker, "t", {
+        commands: Array.from({ length: 200 }, () => ({ command: "a" })),
+      });
+      expect(ran.completed).toBe(200);
+      expect(ran.total).toBe(200);
+      expect(ran.truncated).toBe(true);
+      expect(ran.results).toHaveLength(200);
+      expect(JSON.stringify(ran.results).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    }),
+  );
+
+  it.effect("stops a batch at its deadline and says the rest did not run", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() => Effect.sleep("100 seconds").pipe(Effect.as("ok")));
+      const fiber = yield* runCommand(broker, "t", {
+        commands: Array.from({ length: 5 }, () => ({ command: "a" })),
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 minutes");
+      const ran = yield* Fiber.join(fiber);
+      expect(ran.completed).toBe(3);
+      expect(ran.total).toBe(5);
+      expect(ran.failedIndex).toBe(3);
+      expect(ran.error).toContain("did not run");
+      expect(calls).toHaveLength(3);
+      expect(calls.every((call) => (call.timeoutMs ?? 0) <= 60_000)).toBe(true);
+    }),
+  );
+
+  it.effect("refuses when the expected app is not the one open", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() =>
+        Effect.fail(
+          new StudioAutomationError({
+            reason: "wrong-app",
+            message: "VectorCraft is open, not SoundCraft. Call studio_open_app first.",
+          }),
+        ),
+      );
+      const run = yield* runCommand(broker, "t", { command: "a", appId: "soundcraft" }).pipe(
+        Effect.flip,
+      );
+      expect(run.reason).toBe("wrong-app");
+      expect(run.message).toBe("VectorCraft is open, not SoundCraft. Call studio_open_app first.");
+      const list = yield* listCommands(broker, "t", { appId: "soundcraft" }).pipe(Effect.flip);
+      expect(list.message).toContain("Call studio_open_app first");
+      expect(calls.map((call) => call.expectAppId)).toEqual(["soundcraft", "soundcraft"]);
+    }),
+  );
+
+  it.effect("reads part of a command's result with resultPath, paging arrays", () =>
+    Effect.gen(function* () {
+      const plugins = Array.from({ length: 150 }, (_, index) => ({ id: `plugin-${index}` }));
+      const { broker } = fakeBroker(() =>
+        Effect.succeed({ meta: { version: "2" }, plugins, effects: [] }),
+      );
+      const page = yield* runCommand(broker, "t", {
+        command: "engine.plugins",
+        resultPath: "plugins",
+        offset: 100,
+        limit: 30,
+      });
+      expect(page.result).toEqual(plugins.slice(100, 130));
+      expect(page.total).toBe(150);
+      expect(page.next).toContain("offset 130");
+      expect(page.next).toContain("runs the command again");
+
+      const version = yield* runCommand(broker, "t", {
+        command: "engine.plugins",
+        resultPath: "meta.version",
+      });
+      expect(version).toEqual({ result: "2", truncated: false });
+
+      const missing = yield* runCommand(broker, "t", {
+        command: "engine.plugins",
+        resultPath: "instruments",
+      });
+      expect(missing.result).toBeUndefined();
+      expect(missing.next).toContain("meta, plugins, effects");
+
+      // A whole result past the budget names its keys, so the next call can pick one.
+      const huge = { plugins: Array.from({ length: 5_000 }, (_, index) => ({ id: index })) };
+      const cut = yield* runCommand(fakeBroker(() => Effect.succeed(huge)).broker, "t", {
+        command: "engine.plugins",
+      });
+      expect(cut.truncated).toBe(true);
+      expect(cut.next).toContain("resultPath");
+      expect(cut.next).toContain("plugins");
     }),
   );
 
