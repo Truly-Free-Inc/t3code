@@ -153,6 +153,12 @@ const StudioListCommandsTool = Tool.make("studio_list_commands", {
   .annotate(Tool.Strict, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
 
+const StudioScreenshotMetadata = Schema.Struct({
+  mimeType: Schema.Literal("image/png"),
+  width: Schema.Number,
+  height: Schema.Number,
+});
+
 const StudioRunCommandInput = Schema.Struct({
   command: Schema.String.check(Schema.isMinLength(1)).annotate({
     description: "A command id from studio_list_commands, e.g. shape.rectangle.",
@@ -163,9 +169,15 @@ const StudioRunCommandInput = Schema.Struct({
         'The command\'s parameters as a JSON object, per its `params` hint, e.g. {"x": 10, "y": 10}.',
     }),
   ),
+  look: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "True to also return a screenshot of the app after the command, to see its effect. Default false.",
+    }),
+  ),
 });
 
-const StudioRunCommandResult = Schema.Struct({
+const studioRunCommandFields = {
   result: Schema.optional(
     Schema.Unknown.annotate({
       description: "What the app returned. When `truncated`, the start of its JSON text.",
@@ -173,11 +185,29 @@ const StudioRunCommandResult = Schema.Struct({
   ),
   truncated: Truncated,
   next: Next,
+};
+
+/** What studio_run_command's structured content holds: the PNG itself goes in an image block. */
+export const StudioRunCommandMetadata = Schema.Struct({
+  ...studioRunCommandFields,
+  screenshot: Schema.optional(
+    StudioScreenshotMetadata.annotate({
+      description: "The PNG's size; the image is the result's image content.",
+    }),
+  ),
 });
 
-const StudioRunCommandTool = Tool.make("studio_run_command", {
+const StudioRunCommandResult = Schema.Struct({
+  ...studioRunCommandFields,
+  screenshot: Schema.optional(
+    Schema.Struct({ ...StudioScreenshotMetadata.fields, data: Schema.String }),
+  ),
+});
+export type StudioRunCommandResult = typeof StudioRunCommandResult.Type;
+
+export const StudioRunCommandTool = Tool.make("studio_run_command", {
   description:
-    "Run one command in the app open in Studio, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Returns the app's result. A call that times out may still have run: check with studio_inspect_app before you retry.",
+    "Run one command in the app open in Studio, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Returns the app's result, and a screenshot of the app after the change when `look` is true. A call that times out may still have run: check with studio_inspect_app before you retry.",
   parameters: StudioRunCommandInput,
   success: StudioRunCommandResult,
   failure: StudioToolFailure,
@@ -196,12 +226,6 @@ const StudioInspectAppInput = Schema.Struct({
     description:
       "document: the open document's structure (layers, objects, tracks). ui: the app's panels, tools and selection. screenshot: a PNG of the app.",
   }),
-});
-
-const StudioScreenshotMetadata = Schema.Struct({
-  mimeType: Schema.Literal("image/png"),
-  width: Schema.Number,
-  height: Schema.Number,
 });
 
 const studioInspectAppFields = {
@@ -253,8 +277,9 @@ export const StudioStandardToolkit = Toolkit.make(
   StudioOpenAppTool,
   StudioGetStatusTool,
   StudioListCommandsTool,
-  StudioRunCommandTool,
 );
+
+export const StudioRunCommandToolkit = Toolkit.make(StudioRunCommandTool);
 
 export const StudioInspectToolkit = Toolkit.make(StudioInspectAppTool);
 

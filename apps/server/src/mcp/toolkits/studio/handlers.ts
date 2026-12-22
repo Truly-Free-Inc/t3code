@@ -24,6 +24,7 @@ import {
   STUDIO_COMMANDS_DEFAULT_LIMIT,
   type StudioCommandSummary,
   StudioInspectToolkit,
+  StudioRunCommandToolkit,
   type StudioInspectAppResult,
   StudioStandardToolkit,
   StudioToolError,
@@ -346,6 +347,7 @@ export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
   input: {
     readonly command: string;
     readonly params?: Readonly<Record<string, unknown>> | undefined;
+    readonly look?: boolean | undefined;
   },
 ) {
   const raw = yield* invoke(
@@ -360,13 +362,53 @@ export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
     "run",
   );
   const bounded = boundJson(raw);
-  return {
+  const result = {
     ...(bounded.value === undefined ? {} : { result: bounded.value }),
     truncated: bounded.truncated,
     ...(bounded.truncated
       ? { next: "The result was long. Call studio_inspect_app to read the document instead." }
       : {}),
   };
+  if (input.look !== true) return result;
+  // The command already ran, so a missing picture is a note, never the call's failure.
+  const look = yield* takeScreenshot(broker, threadId).pipe(Effect.result);
+  if (look._tag === "Success") return { ...result, screenshot: look.success };
+  return {
+    ...result,
+    next: [result.next, `No screenshot: ${look.failure.message}`].filter(Boolean).join(" "),
+  };
+});
+
+const takeScreenshot = Effect.fn("StudioTools.takeScreenshot")(function* (
+  broker: Broker,
+  threadId: string | null,
+) {
+  const raw = yield* invoke(
+    broker,
+    {
+      threadId,
+      operation: "request",
+      method: "ui.screenshot",
+      params: { data: true },
+      timeoutMs: READ_TIMEOUT_MS,
+    },
+    "read",
+  );
+  const screenshot = screenshotOf(raw);
+  if (screenshot === undefined) {
+    return yield* studioError(
+      "unsupported",
+      "The app returned no PNG. Use aspect document or ui instead.",
+    );
+  }
+  // The Hub drops tool images past this size when it records or recovers a tool result.
+  if (screenshot.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH) {
+    return yield* studioError(
+      "too-large",
+      `The screenshot (${screenshot.width}x${screenshot.height}) is too large to return. Zoom the app in on the part you need (find a zoom command with studio_list_commands), then retry, or use aspect document.`,
+    );
+  }
+  return screenshot;
 });
 
 export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
@@ -375,31 +417,7 @@ export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
   input: { readonly aspect: "document" | "ui" | "screenshot" },
 ) {
   if (input.aspect === "screenshot") {
-    const raw = yield* invoke(
-      broker,
-      {
-        threadId,
-        operation: "request",
-        method: "ui.screenshot",
-        params: { data: true },
-        timeoutMs: READ_TIMEOUT_MS,
-      },
-      "read",
-    );
-    const screenshot = screenshotOf(raw);
-    if (screenshot === undefined) {
-      return yield* studioError(
-        "unsupported",
-        "The app returned no PNG. Use aspect document or ui instead.",
-      );
-    }
-    // The Hub drops tool images past this size when it records or recovers a tool result.
-    if (screenshot.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH) {
-      return yield* studioError(
-        "too-large",
-        `The screenshot (${screenshot.width}x${screenshot.height}) is too large to return. Zoom the app in on the part you need (find a zoom command with studio_list_commands), then retry, or use aspect document.`,
-      );
-    }
+    const screenshot = yield* takeScreenshot(broker, threadId);
     return { aspect: input.aspect, truncated: false, screenshot };
   }
   const raw = yield* invoke(
@@ -497,9 +515,20 @@ const brokerOption = Effect.serviceOption(StudioAutomationBroker);
 export const layerStandard = McpToolAccess.toLayer(
   StudioStandardToolkit,
   Effect.map(brokerOption, (broker) => {
-    const { studio_inspect_app: _inspect, ...standard } = handlersWith(broker);
+    const {
+      studio_inspect_app: _inspect,
+      studio_run_command: _run,
+      ...standard
+    } = handlersWith(broker);
     return standard;
   }),
+);
+
+export const layerRunCommand = McpToolAccess.toLayer(
+  StudioRunCommandToolkit,
+  Effect.map(brokerOption, (broker) => ({
+    studio_run_command: handlersWith(broker).studio_run_command,
+  })),
 );
 
 export const layerInspect = McpToolAccess.toLayer(

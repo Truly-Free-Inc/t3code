@@ -211,6 +211,46 @@ describe("studio tool handlers", () => {
     }),
   );
 
+  it.effect("adds a screenshot to a command's result only when asked to look", () =>
+    Effect.gen(function* () {
+      const png = Buffer.alloc(24);
+      png.writeUInt32BE(0x89504e47, 0);
+      png.writeUInt32BE(0x49484452, 12);
+      png.writeUInt32BE(320, 16);
+      png.writeUInt32BE(200, 20);
+      const { broker, calls } = fakeBroker((input) =>
+        Effect.succeed(input.method === "ui.screenshot" ? { png: png.toString("base64") } : "ok"),
+      );
+      const plain = yield* runCommand(broker, "t", { command: "shape.ellipse" });
+      expect(plain).toEqual({ result: "ok", truncated: false });
+      expect(calls.map((call) => call.method)).toEqual(["engine.execute"]);
+
+      const looked = yield* runCommand(broker, "t", { command: "shape.ellipse", look: true });
+      expect(calls.map((call) => call.method)).toEqual([
+        "engine.execute",
+        "engine.execute",
+        "ui.screenshot",
+      ]);
+      expect(looked).toMatchObject({
+        screenshot: { mimeType: "image/png", width: 320, height: 200 },
+      });
+
+      // The command ran, so a failed screenshot is a note rather than the call's failure.
+      const blind = yield* runCommand(
+        fakeBroker((input) =>
+          input.method === "ui.screenshot"
+            ? Effect.fail(new StudioAutomationError({ reason: "timeout", message: "Slow." }))
+            : Effect.succeed("ok"),
+        ).broker,
+        "t",
+        { command: "shape.ellipse", look: true },
+      );
+      expect(blind.result).toBe("ok");
+      expect(blind).not.toHaveProperty("screenshot");
+      expect(blind.next).toMatch(/^No screenshot: /);
+    }),
+  );
+
   it.effect("reads status from the hosts' last reports", () =>
     Effect.gen(function* () {
       const status = yield* getStatus(fakeBroker(() => Effect.die("unused")).broker, {});

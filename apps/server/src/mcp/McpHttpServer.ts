@@ -157,6 +157,9 @@ import {
   StudioInspectAppMetadata,
   StudioInspectAppTool,
   StudioInspectToolkit,
+  StudioRunCommandMetadata,
+  StudioRunCommandTool,
+  StudioRunCommandToolkit,
   StudioStandardToolkit,
   StudioToolError,
 } from "./toolkits/studio/tools.ts";
@@ -1182,6 +1185,27 @@ const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
 const isStudioToolError = Schema.is(StudioToolError);
 
+const registerStudioRunCommand = Effect.fn("McpHttpServer.registerStudioRunCommand")(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(StudioRunCommandToolkit);
+  yield* registerImageTool(
+    StudioRunCommandTool,
+    (payload) =>
+      built
+        .handle("studio_run_command", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, threads)),
+    "run",
+    (error) =>
+      isStudioToolError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ??
+          "Studio command failed. Call studio_get_status, then retry."),
+    StudioRunCommandMetadata,
+  );
+});
+
 const registerStudioInspect = Effect.fn("McpHttpServer.registerStudioInspect")(function* () {
   const built = yield* decodeAsAdvertised(StudioInspectToolkit);
   yield* registerImageTool(
@@ -1490,6 +1514,7 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "device_screenshot",
   "html_preview",
   "studio_inspect_app",
+  "studio_run_command",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1870,6 +1895,7 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
 export const layerStudioToolkit = Layer.mergeAll(
   servedToolkitRegistration(StudioStandardToolkit, StudioHandlers.layerStandard),
   imageToolRegistration(registerStudioInspect(), StudioHandlers.layerInspect),
+  imageToolRegistration(registerStudioRunCommand(), StudioHandlers.layerRunCommand),
 );
 
 export const layerDeviceToolkit = Layer.mergeAll(
