@@ -31,7 +31,7 @@ export interface CursorFrame extends CursorPoint {
   readonly animating: boolean;
 }
 
-export const RIPPLE_DURATION = 0.4;
+const RIPPLE_DURATION = 0.4;
 const STEP = 0.001;
 const MAX_CATCH_UP = 0.12;
 const TRAIL_HISTORY = 0.18;
@@ -44,14 +44,13 @@ const smooth = (x: number) => {
 const hypot = Math.hypot;
 
 /** Skydive's critically damped spring easing. */
-export const springEase = (t: number) => {
+const springEase = (t: number) => {
   const u = clamp01(t);
   return u >= 1 ? 1 : (1 - (1 + 7 * u) * Math.exp(-7 * u)) / 0.99088;
 };
 
 /** How long a glide over `distance` px takes: quick, so it lands well before the next call. */
-export const glideDuration = (distance: number) =>
-  Math.max(0.16, Math.min(0.28, 0.13 + distance / 2400));
+const glideDuration = (distance: number) => Math.max(0.16, Math.min(0.28, 0.13 + distance / 2400));
 
 interface Glide {
   readonly start: CursorPoint;
