@@ -1,0 +1,490 @@
+import {
+  type StudioAppId,
+  StudioHostStatus,
+  studioApp,
+  studioAppForPath,
+} from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+
+import {
+  StudioAutomationBroker,
+  type StudioAutomationError,
+  type StudioAutomationInvokeInput,
+} from "../../../studio/StudioAutomationBroker.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import {
+  STUDIO_COMMANDS_DEFAULT_LIMIT,
+  type StudioCommandSummary,
+  StudioInspectToolkit,
+  type StudioInspectAppResult,
+  StudioStandardToolkit,
+  StudioToolError,
+  StudioToolkit,
+} from "./tools.ts";
+
+type Broker = StudioAutomationBroker["Service"];
+
+/** JSON text per result, with margin for the text mirror's escaping under the 10,000-token budget (CALL-05). */
+export const MAX_RESULT_CHARS = 20_000;
+const MAX_WINDOWS = 20;
+const MAX_FIELD_CHARS = 160;
+const MAX_APP_MESSAGE_CHARS = 500;
+
+/** The broker waits this long for the window; the audit timeout is longer so this message wins. */
+const READ_TIMEOUT_MS = 20_000;
+// A first open can download and unpack the app's build.
+const OPEN_TIMEOUT_MS = 60_000;
+const RUN_TIMEOUT_MS = 60_000;
+const READ_AUDIT_TIMEOUT = Duration.seconds(30);
+const WRITE_AUDIT_TIMEOUT = Duration.seconds(75);
+
+const cut = (text: string, max: number) =>
+  text.length <= max ? text : text.slice(0, splitsSurrogatePair(text, max) ? max - 1 : max);
+
+const studioError = (reason: StudioToolError["reason"], message: string) =>
+  new StudioToolError({ reason, message });
+
+/** Every broker failure as a sentence with the next step; `run` calls may have had an effect. */
+export const toStudioToolError = (
+  error: StudioAutomationError,
+  kind: "read" | "open" | "run",
+): StudioToolError => {
+  switch (error.reason) {
+    case "no-host":
+      return studioError(
+        "no-host",
+        "No Hub window with Studio on is connected. Ask the user to open The Hub (web or desktop), then retry.",
+      );
+    case "not-open":
+      return studioError("not-open", "Studio has no app open. Call studio_open_app first.");
+    case "unsupported":
+      return studioError(
+        "unsupported",
+        "The app open in Studio cannot do this. Call studio_get_status: `api` false means it takes no commands, `files` false means it cannot open or save workspace files.",
+      );
+    case "timeout":
+      return studioError(
+        "timeout",
+        kind === "run"
+          ? "Studio did not answer in time. The command may still have run: call studio_inspect_app before you retry."
+          : "Studio did not answer in time. Call studio_get_status, then retry.",
+      );
+    case "disconnected":
+      return studioError(
+        "disconnected",
+        kind === "run"
+          ? "The Studio window disconnected. The command may have run: call studio_get_status, then studio_inspect_app, before you retry."
+          : "The Studio window disconnected. Call studio_get_status, then retry.",
+      );
+    case "app-error":
+      return studioError(
+        "app-error",
+        `The app refused: ${cut(error.message, MAX_APP_MESSAGE_CHARS)} ${
+          kind === "run"
+            ? "Check the command id and params with studio_list_commands."
+            : "Call studio_get_status, then retry."
+        }`,
+      );
+  }
+};
+
+const invoke = (
+  broker: Broker,
+  input: StudioAutomationInvokeInput,
+  kind: "read" | "open" | "run",
+) => broker.invoke(input).pipe(Effect.mapError((error) => toStudioToolError(error, kind)));
+
+const decodeHostStatus = Schema.decodeUnknownOption(StudioHostStatus);
+
+/** JSON as the result; past the budget, the start of its text and `truncated`. */
+export const boundJson = (
+  value: unknown,
+): { readonly value: unknown; readonly truncated: boolean } => {
+  if (value === undefined) return { value: undefined, truncated: false };
+  let text: string;
+  try {
+    text = JSON.stringify(value) ?? "null";
+  } catch {
+    return { value: String(value), truncated: false };
+  }
+  return text.length <= MAX_RESULT_CHARS
+    ? { value, truncated: false }
+    : { value: cut(text, MAX_RESULT_CHARS), truncated: true };
+};
+
+const textOf = (value: unknown): string | undefined => {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && value.every((part) => typeof part === "string"))
+    return value.join(" > ");
+  return undefined;
+};
+
+const firstText = (record: Record<string, unknown>, keys: ReadonlyArray<string>) => {
+  for (const key of keys) {
+    const text = textOf(record[key]);
+    if (text !== undefined && text !== "") return text;
+  }
+  return undefined;
+};
+
+/** `engine.commands` shapes differ by app; this takes an array or `{ commands }`, of ids or objects. */
+export const normalizeCommands = (raw: unknown): ReadonlyArray<StudioCommandSummary> => {
+  const list = Array.isArray(raw)
+    ? raw
+    : Predicate.isObject(raw) && Array.isArray((raw as { commands?: unknown }).commands)
+      ? (raw as { commands: ReadonlyArray<unknown> }).commands
+      : Predicate.isObject(raw)
+        ? Object.entries(raw).map(([id, value]) =>
+            Predicate.isObject(value) ? { id, ...value } : { id },
+          )
+        : [];
+  return list.flatMap((entry): ReadonlyArray<StudioCommandSummary> => {
+    if (typeof entry === "string") return [{ id: entry }];
+    if (!Predicate.isObject(entry)) return [];
+    const record = entry as Record<string, unknown>;
+    const id = firstText(record, ["id", "command", "name"]);
+    if (id === undefined) return [];
+    const label = firstText(record, ["label", "title", "name"]);
+    const menu = firstText(record, ["menu", "menuPath", "category", "group"]);
+    const paramsValue = record.params ?? record.args ?? record.parameters ?? record.schema;
+    const params =
+      paramsValue === undefined
+        ? undefined
+        : typeof paramsValue === "string"
+          ? paramsValue
+          : JSON.stringify(paramsValue);
+    const enabled = typeof record.enabled === "boolean" ? record.enabled : undefined;
+    return [
+      {
+        id: cut(id, MAX_FIELD_CHARS),
+        ...(label === undefined || label === id ? {} : { label: cut(label, MAX_FIELD_CHARS) }),
+        ...(menu === undefined ? {} : { menu: cut(menu, MAX_FIELD_CHARS) }),
+        ...(params === undefined ? {} : { params: cut(params, MAX_FIELD_CHARS) }),
+        ...(enabled === undefined ? {} : { enabled }),
+      },
+    ];
+  });
+};
+
+const isEmptyList = (raw: unknown) =>
+  (Array.isArray(raw) && raw.length === 0) ||
+  (Predicate.isObject(raw) &&
+    (Array.isArray((raw as { commands?: unknown }).commands)
+      ? (raw as { commands: ReadonlyArray<unknown> }).commands.length === 0
+      : Object.keys(raw).length === 0));
+
+export const filterCommands = (
+  commands: ReadonlyArray<StudioCommandSummary>,
+  query: string,
+  limit: number,
+) => {
+  const needle = query.trim().toLowerCase();
+  const matches = commands.filter((command) =>
+    [command.id, command.label, command.menu].some(
+      (text) => text !== undefined && text.toLowerCase().includes(needle),
+    ),
+  );
+  const shown: Array<StudioCommandSummary> = [];
+  let size = 0;
+  for (const command of matches.slice(0, limit)) {
+    size += JSON.stringify(command).length + 1;
+    if (size > MAX_RESULT_CHARS) break;
+    shown.push(command);
+  }
+  const truncated = shown.length < matches.length;
+  return {
+    matched: matches.length,
+    commands: shown,
+    truncated,
+    ...(truncated
+      ? {
+          next: `Showing ${shown.length} of ${matches.length}. Search with a more specific query${shown.length < limit ? "" : ", or raise limit"}.`,
+        }
+      : matches.length === 0
+        ? { next: "Nothing matched. Try a shorter or different word for the action." }
+        : {}),
+  };
+};
+
+const PNG_KEYS = ["base64", "pngBase64", "png_base64", "png", "data"] as const;
+
+/** `ui.screenshot { data: true }` answers with base64 PNG under one of several keys. */
+export const screenshotOf = (
+  raw: unknown,
+): NonNullable<StudioInspectAppResult["screenshot"]> | undefined => {
+  if (!Predicate.isObject(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const key = PNG_KEYS.find((candidate) => typeof record[candidate] === "string");
+  if (key === undefined) return undefined;
+  const data = (record[key] as string).replace(/^data:image\/png;base64,/, "");
+  const bytes = Buffer.from(data, "base64");
+  const header = pngSize(bytes);
+  const width = typeof record.width === "number" ? record.width : header.width;
+  const height = typeof record.height === "number" ? record.height : header.height;
+  return { mimeType: "image/png", data, width, height };
+};
+
+function pngSize(png: Uint8Array): { width: number; height: number } {
+  if (png.length < 24) return { width: 0, height: 0 };
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452
+    ? { width: view.getUint32(16), height: view.getUint32(20) }
+    : { width: 0, height: 0 };
+}
+
+const nextAfterOpen = (host: StudioHostStatus): string =>
+  host.api
+    ? "Find commands with studio_list_commands; look with studio_inspect_app."
+    : "This app takes no commands from agents yet; look with studio_inspect_app or ask the user to edit.";
+
+export const openApp = Effect.fn("StudioTools.openApp")(function* (
+  broker: Broker,
+  threadId: string | null,
+  input: { readonly appId?: StudioAppId | undefined; readonly path?: string | undefined },
+) {
+  const appId =
+    input.appId ?? (input.path === undefined ? undefined : studioAppForPath(input.path)?.id);
+  if (appId === undefined) {
+    return yield* studioError(
+      "invalid-input",
+      input.path === undefined
+        ? "Pass appId, path, or both."
+        : `No Studio app opens ${cut(input.path, MAX_FIELD_CHARS)}. Pass appId to choose one.`,
+    );
+  }
+  const raw = yield* invoke(
+    broker,
+    {
+      threadId,
+      operation: "open",
+      appId,
+      ...(input.path === undefined ? {} : { path: input.path }),
+      timeoutMs: OPEN_TIMEOUT_MS,
+    },
+    "open",
+  );
+  const host = Option.getOrUndefined(decodeHostStatus(raw));
+  if (host === undefined) {
+    return yield* studioError(
+      "app-error",
+      `Studio opened ${studioApp(appId).name} but reported no status. Call studio_get_status.`,
+    );
+  }
+  return { host, next: nextAfterOpen(host) };
+});
+
+export const getStatus = Effect.fn("StudioTools.getStatus")(function* (
+  broker: Broker,
+  input: { readonly appId?: StudioAppId | undefined },
+) {
+  const hosts = yield* broker.hosts;
+  const matching = hosts.filter((host) => input.appId === undefined || host.appId === input.appId);
+  const truncated = matching.length > MAX_WINDOWS;
+  return {
+    windows: matching.slice(0, MAX_WINDOWS),
+    truncated,
+    ...(hosts.length === 0
+      ? {
+          next: "No Hub window with Studio on is connected. Ask the user to open The Hub, then retry.",
+        }
+      : matching.every((host) => !host.open)
+        ? { next: "Studio is not showing. Call studio_open_app." }
+        : truncated
+          ? { next: `Showing ${MAX_WINDOWS} of ${matching.length}; pass appId to narrow.` }
+          : {}),
+  };
+});
+
+export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
+  broker: Broker,
+  threadId: string | null,
+  input: { readonly query: string; readonly limit?: number | undefined },
+) {
+  const raw = yield* invoke(
+    broker,
+    {
+      threadId,
+      operation: "request",
+      method: "engine.commands",
+      params: {},
+      timeoutMs: READ_TIMEOUT_MS,
+    },
+    "read",
+  );
+  const commands = normalizeCommands(raw);
+  if (commands.length === 0 && !isEmptyList(raw)) {
+    return yield* studioError(
+      "app-error",
+      "The app listed its commands in a form this tool cannot read. Use studio_inspect_app with aspect ui to see its tools.",
+    );
+  }
+  return filterCommands(commands, input.query, input.limit ?? STUDIO_COMMANDS_DEFAULT_LIMIT);
+});
+
+export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
+  broker: Broker,
+  threadId: string | null,
+  input: {
+    readonly command: string;
+    readonly params?: Readonly<Record<string, unknown>> | undefined;
+  },
+) {
+  const raw = yield* invoke(
+    broker,
+    {
+      threadId,
+      operation: "request",
+      method: "engine.execute",
+      params: { command: input.command, params: input.params ?? {} },
+      timeoutMs: RUN_TIMEOUT_MS,
+    },
+    "run",
+  );
+  const bounded = boundJson(raw);
+  return {
+    ...(bounded.value === undefined ? {} : { result: bounded.value }),
+    truncated: bounded.truncated,
+    ...(bounded.truncated
+      ? { next: "The result was long. Call studio_inspect_app to read the document instead." }
+      : {}),
+  };
+});
+
+export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
+  broker: Broker,
+  threadId: string | null,
+  input: { readonly aspect: "document" | "ui" | "screenshot" },
+) {
+  if (input.aspect === "screenshot") {
+    const raw = yield* invoke(
+      broker,
+      {
+        threadId,
+        operation: "request",
+        method: "ui.screenshot",
+        params: { data: true },
+        timeoutMs: READ_TIMEOUT_MS,
+      },
+      "read",
+    );
+    const screenshot = screenshotOf(raw);
+    if (screenshot === undefined) {
+      return yield* studioError(
+        "unsupported",
+        "The app returned no PNG. Use aspect document or ui instead.",
+      );
+    }
+    return { aspect: input.aspect, truncated: false, screenshot };
+  }
+  const raw = yield* invoke(
+    broker,
+    {
+      threadId,
+      operation: "request",
+      method: input.aspect === "document" ? "document.inspect" : "ui.inspect",
+      params: {},
+      timeoutMs: READ_TIMEOUT_MS,
+    },
+    "read",
+  );
+  const bounded = boundJson(raw);
+  return {
+    aspect: input.aspect,
+    ...(bounded.value === undefined ? {} : { data: bounded.value }),
+    truncated: bounded.truncated,
+    ...(bounded.truncated
+      ? {
+          next:
+            input.aspect === "document"
+              ? "The document is large. Use aspect screenshot to see it, or studio_list_commands to act on the selection."
+              : "The interface state is large. Use aspect screenshot to see it.",
+        }
+      : {}),
+  };
+});
+
+const studioOff = studioError(
+  "studio-off",
+  "Studio is turned off here. Ask the user to turn on Studio in Settings, then retry.",
+);
+
+const unavailable = studioError(
+  "unavailable",
+  "This server cannot reach Studio windows. Ask the user to update The Hub.",
+);
+
+/** The calling thread, once Studio is on and a broker is running. */
+const studioCaller = Effect.fn("StudioTools.studioCaller")(function* (
+  broker: Option.Option<Broker>,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.studio !== true) return yield* studioOff;
+  if (Option.isNone(broker)) return yield* unavailable;
+  return { broker: broker.value, threadId: scope.thread?.threadId ?? null };
+});
+
+const handlersWith = (broker: Option.Option<Broker>) =>
+  ({
+    studio_open_app: McpToolAccess.audited(
+      McpToolAccess.actsAsCaller((input) =>
+        Effect.flatMap(studioCaller(broker), (caller) =>
+          openApp(caller.broker, caller.threadId, input),
+        ),
+      ),
+      WRITE_AUDIT_TIMEOUT,
+    ),
+    studio_get_status: McpToolAccess.audited(
+      McpToolAccess.readsAsCaller((input) =>
+        Effect.flatMap(studioCaller(broker), (caller) => getStatus(caller.broker, input)),
+      ),
+      READ_AUDIT_TIMEOUT,
+    ),
+    studio_list_commands: McpToolAccess.audited(
+      McpToolAccess.readsAsCaller((input) =>
+        Effect.flatMap(studioCaller(broker), (caller) =>
+          listCommands(caller.broker, caller.threadId, input),
+        ),
+      ),
+      READ_AUDIT_TIMEOUT,
+    ),
+    studio_run_command: McpToolAccess.audited(
+      McpToolAccess.actsAsCaller((input) =>
+        Effect.flatMap(studioCaller(broker), (caller) =>
+          runCommand(caller.broker, caller.threadId, input),
+        ),
+      ),
+      WRITE_AUDIT_TIMEOUT,
+    ),
+    studio_inspect_app: McpToolAccess.audited(
+      McpToolAccess.readsAsCaller((input) =>
+        Effect.flatMap(studioCaller(broker), (caller) =>
+          inspectApp(caller.broker, caller.threadId, input),
+        ),
+      ),
+      READ_AUDIT_TIMEOUT,
+    ),
+  }) satisfies McpToolAccess.Handlers<typeof StudioToolkit.tools>;
+
+// The broker is optional so the tools register, and say Studio is unavailable, in builds without it.
+const brokerOption = Effect.serviceOption(StudioAutomationBroker);
+
+export const layerStandard = McpToolAccess.toLayer(
+  StudioStandardToolkit,
+  Effect.map(brokerOption, (broker) => {
+    const { studio_inspect_app: _inspect, ...standard } = handlersWith(broker);
+    return standard;
+  }),
+);
+
+export const layerInspect = McpToolAccess.toLayer(
+  StudioInspectToolkit,
+  Effect.map(brokerOption, (broker) => ({
+    studio_inspect_app: handlersWith(broker).studio_inspect_app,
+  })),
+);

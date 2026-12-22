@@ -1671,6 +1671,26 @@
       }
     ]
   ],
+  "88ce43b22f469266": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used Studio ", ["count"], " time"],
+        "other": ["Used Studio ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9232e09982c08e5e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use Studio ", ["count"], " time"],
+        "other": ["Tried to use Studio ", ["count"], " times"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -5352,6 +5372,11 @@
   "e302d19ce54a659b": "在“设备”面板中打开设备",
   "23556f5bd5185c9e": "为设备截图",
   "0cc9f1ce3cd262ed": "关闭设备",
+  "44f288a1b9fda9b0": "Open an app in Studio",
+  "54ce80647d09a141": "Check Studio",
+  "fb37c32887da64b2": "Find Studio commands",
+  "ddceb22508393c75": "Run a Studio command",
+  "172ea073d6a4d158": "Inspect the Studio app",
   "db33e42cde6e999b": "运行定时任务",
   "98523561eba124b7": "管理排队消息",
   "d2979ed0d123c217": "处理待回答的问题",

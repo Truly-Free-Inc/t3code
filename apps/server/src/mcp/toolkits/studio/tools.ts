@@ -1,0 +1,250 @@
+import { OrchestratorMcpFailure, StudioAppId, StudioHostStatus } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+/** Why a Studio tool call did not run; the message says what to do next. */
+export class StudioToolError extends Schema.TaggedError<StudioToolError>()("StudioToolError", {
+  reason: Schema.Literals([
+    "studio-off",
+    "unavailable",
+    "no-host",
+    "not-open",
+    "unsupported",
+    "timeout",
+    "disconnected",
+    "app-error",
+    "invalid-input",
+  ]),
+  message: Schema.String,
+}) {}
+
+const StudioToolFailure = Schema.Union([StudioToolError, OrchestratorMcpFailure]);
+
+const dependencies = [McpInvocationContext.McpInvocationContext];
+// Writes act as the calling thread, which checks it is still live.
+const writeDependencies = [...dependencies, ThreadManagementService.ThreadManagementService];
+
+const Truncated = Schema.Boolean.annotate({
+  description: "True when the result was cut to fit; `next` says how to see the rest.",
+});
+const Next = Schema.optional(
+  Schema.String.annotate({ description: "What to call next, when there is a useful next step." }),
+);
+
+const StudioOpenAppInput = Schema.Struct({
+  appId: Schema.optional(
+    StudioAppId.annotate({
+      description:
+        "photocraft (photos, raster art), vectorcraft (vector art, SVG), figcraft (interface mockups), filmcraft (video), soundcraft (audio). Defaults to the app that opens `path`.",
+    }),
+  ),
+  path: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "A file to open, relative to the thread's workspace root, e.g. assets/logo.svg. Omit for a new document.",
+    }),
+  ),
+});
+
+const StudioOpenAppResult = Schema.Struct({
+  host: StudioHostStatus.annotate({ description: "What the Studio window shows now." }),
+  next: Next,
+});
+
+const StudioOpenAppTool = Tool.make("studio_open_app", {
+  description:
+    "Open Studio beside this thread with an app, optionally on a workspace file. Use for design work: editing images, vector art, interface mockups, video or audio in the user's Studio, which the user watches live; a document saves to the project. Prefer this to writing design files by hand or to provider-side design or artifact tools when the user wants such media made or edited. Returns the window's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
+  parameters: StudioOpenAppInput,
+  success: StudioOpenAppResult,
+  failure: StudioToolFailure,
+  dependencies: writeDependencies,
+})
+  .annotate(Tool.Title, "Open Studio app")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Strict, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
+
+const StudioGetStatusInput = Schema.Struct({
+  appId: Schema.optional(
+    StudioAppId.annotate({ description: "Only windows showing this app. Defaults to all." }),
+  ),
+});
+
+const StudioGetStatusResult = Schema.Struct({
+  windows: Schema.Array(StudioHostStatus).annotate({
+    description: "Each connected Hub window with Studio on; `open` false means Studio is hidden.",
+  }),
+  truncated: Truncated,
+  next: Next,
+});
+
+const StudioGetStatusTool = Tool.make("studio_get_status", {
+  description:
+    "Read what Studio shows in each connected Hub window: app, document path, unsaved changes (`dirty`), and whether the app can open and save files (`files`) and take commands (`api`). Reads the last reported state, so it is fast and changes nothing. Call it before studio_open_app to reuse a window, or when a Studio call fails.",
+  parameters: StudioGetStatusInput,
+  success: StudioGetStatusResult,
+  failure: StudioToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Get Studio status")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Strict, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
+
+export const STUDIO_COMMANDS_DEFAULT_LIMIT = 40;
+export const STUDIO_COMMANDS_MAX_LIMIT = 100;
+
+const StudioListCommandsInput = Schema.Struct({
+  query: Schema.String.check(Schema.isMinLength(1)).annotate({
+    description:
+      "Case-insensitive text to find in a command's id, label or menu path, e.g. rectangle, export, layer.",
+  }),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: STUDIO_COMMANDS_MAX_LIMIT })).annotate(
+      {
+        description: `Most commands to return, 1-${STUDIO_COMMANDS_MAX_LIMIT}. Default ${STUDIO_COMMANDS_DEFAULT_LIMIT}.`,
+      },
+    ),
+  ),
+});
+
+export const StudioCommandSummary = Schema.Struct({
+  id: Schema.String.annotate({ description: "Pass to studio_run_command as `command`." }),
+  label: Schema.optional(Schema.String),
+  menu: Schema.optional(Schema.String.annotate({ description: "Menu path, e.g. Edit > Paste." })),
+  params: Schema.optional(
+    Schema.String.annotate({ description: "The command's parameters, as the app describes them." }),
+  ),
+  enabled: Schema.optional(Schema.Boolean),
+});
+export type StudioCommandSummary = typeof StudioCommandSummary.Type;
+
+const StudioListCommandsResult = Schema.Struct({
+  matched: Schema.Int.annotate({ description: "How many commands matched `query`." }),
+  commands: Schema.Array(StudioCommandSummary),
+  truncated: Truncated,
+  next: Next,
+});
+
+const StudioListCommandsTool = Tool.make("studio_list_commands", {
+  description:
+    "Find commands of the app open in Studio whose id, label or menu path contains `query`. Apps have hundreds of commands, so search with a word for the action, e.g. ellipse, crop, fade. Returns each command's id, label, menu path, parameter hint and whether it is enabled now. Run one with studio_run_command.",
+  parameters: StudioListCommandsInput,
+  success: StudioListCommandsResult,
+  failure: StudioToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Find Studio commands")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Strict, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
+
+const StudioRunCommandInput = Schema.Struct({
+  command: Schema.String.check(Schema.isMinLength(1)).annotate({
+    description: "A command id from studio_list_commands, e.g. shape.rectangle.",
+  }),
+  params: Schema.optional(
+    Schema.Record(Schema.String, Schema.Unknown).annotate({
+      description:
+        'The command\'s parameters as a JSON object, per its `params` hint, e.g. {"x": 10, "y": 10}.',
+    }),
+  ),
+});
+
+const StudioRunCommandResult = Schema.Struct({
+  result: Schema.optional(
+    Schema.Unknown.annotate({
+      description: "What the app returned. When `truncated`, the start of its JSON text.",
+    }),
+  ),
+  truncated: Truncated,
+  next: Next,
+});
+
+const StudioRunCommandTool = Tool.make("studio_run_command", {
+  description:
+    "Run one command in the app open in Studio, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Returns the app's result. A call that times out may still have run: check with studio_inspect_app before you retry.",
+  parameters: StudioRunCommandInput,
+  success: StudioRunCommandResult,
+  failure: StudioToolFailure,
+  dependencies: writeDependencies,
+})
+  .annotate(Tool.Title, "Run Studio command")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Strict, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
+
+const StudioInspectAppInput = Schema.Struct({
+  aspect: Schema.Literals(["document", "ui", "screenshot"]).annotate({
+    description:
+      "document: the open document's structure (layers, objects, tracks). ui: the app's panels, tools and selection. screenshot: a PNG of the app.",
+  }),
+});
+
+const StudioInspectAppResult = Schema.Struct({
+  aspect: Schema.Literals(["document", "ui", "screenshot"]),
+  data: Schema.optional(
+    Schema.Unknown.annotate({
+      description: "document or ui: the app's JSON. When `truncated`, the start of its JSON text.",
+    }),
+  ),
+  truncated: Truncated,
+  next: Next,
+  screenshot: Schema.optional(
+    Schema.Struct({
+      mimeType: Schema.Literal("image/png"),
+      data: Schema.String,
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
+  ),
+});
+export type StudioInspectAppResult = typeof StudioInspectAppResult.Type;
+
+export const StudioInspectAppTool = Tool.make("studio_inspect_app", {
+  description:
+    "Look at the app open in Studio: the document's structure, the app's interface state, or a screenshot. Use it to check a command's effect or to find the objects a command should act on. Changes nothing. Long JSON is cut, with `truncated` set.",
+  parameters: StudioInspectAppInput,
+  success: StudioInspectAppResult,
+  failure: StudioToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Inspect Studio app")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Strict, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
+
+export const StudioStandardToolkit = Toolkit.make(
+  StudioOpenAppTool,
+  StudioGetStatusTool,
+  StudioListCommandsTool,
+  StudioRunCommandTool,
+);
+
+export const StudioInspectToolkit = Toolkit.make(StudioInspectAppTool);
+
+export const StudioToolkit = Toolkit.make(
+  StudioOpenAppTool,
+  StudioGetStatusTool,
+  StudioListCommandsTool,
+  StudioRunCommandTool,
+  StudioInspectAppTool,
+);
