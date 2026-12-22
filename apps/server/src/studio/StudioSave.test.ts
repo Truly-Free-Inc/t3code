@@ -20,11 +20,15 @@ import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as StudioSave from "./StudioSave.ts";
 
+const UNKNOWN_WORKSPACE_NAME = "not-a-workspace";
 const layerKnownWorkspacesTest = Layer.succeed(
   KnownWorkspaces.KnownWorkspaces,
   KnownWorkspaces.KnownWorkspaces.of({
-    contains: () => Effect.succeed(true),
-    assertContains: () => Effect.void,
+    contains: (realPath) => Effect.succeed(!realPath.includes(UNKNOWN_WORKSPACE_NAME)),
+    assertContains: (cwd) =>
+      cwd.includes(UNKNOWN_WORKSPACE_NAME)
+        ? Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd }))
+        : Effect.void,
   }),
 );
 
@@ -170,14 +174,16 @@ describe("StudioSave", () => {
     }),
   );
 
-  it.effect("answers 403 and writes nothing for a path outside the workspace", () =>
+  it.effect("answers 403 and writes nothing outside a known workspace", () =>
     Effect.gen(function* () {
       const { issue, post } = yield* serveSaveRoute;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const parentDir = yield* makeWorkspace;
       const cwd = path.join(parentDir, "workspace");
+      const unknown = path.join(parentDir, UNKNOWN_WORKSPACE_NAME);
       yield* fileSystem.makeDirectory(path.join(cwd, ".git"), { recursive: true });
+      yield* fileSystem.makeDirectory(unknown);
       const bytes = new Uint8Array([1, 2]);
 
       for (const relativePath of [
@@ -188,7 +194,14 @@ describe("StudioSave", () => {
         const { relativeUrl } = yield* issue({ cwd, relativePath, sizeBytes: 2 });
         expect((yield* post(relativeUrl, bytes)).status, relativePath).toBe(403);
       }
-      expect((yield* fileSystem.readDirectory(parentDir)).toSorted()).toEqual(["workspace"]);
+      // The URL is signed for any cwd; the workspace is only checked when the bytes arrive.
+      const { relativeUrl } = yield* issue({ cwd: unknown, relativePath: "a.bin", sizeBytes: 2 });
+      expect((yield* post(relativeUrl, bytes)).status).toBe(403);
+      expect(yield* fileSystem.readDirectory(unknown)).toEqual([]);
+      expect((yield* fileSystem.readDirectory(parentDir)).toSorted()).toEqual([
+        UNKNOWN_WORKSPACE_NAME,
+        "workspace",
+      ]);
       expect(yield* fileSystem.readDirectory(path.join(cwd, ".git"))).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
