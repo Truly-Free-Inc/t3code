@@ -32,6 +32,8 @@ interface StudioStore {
   readonly selectApp: (scope: string, appId: StudioAppId) => void;
   readonly openDocument: (scope: string, appId: StudioAppId, document: StudioDocument) => void;
   readonly clearDocument: (scope: string) => void;
+  /** Points the session at a file the app already shows (after Save As), without reopening it. */
+  readonly setDocument: (scope: string, document: StudioDocument) => void;
 }
 
 export const studioSession = (
@@ -67,6 +69,11 @@ export const useStudioStore = create<StudioStore>()(
           const current = studioSession(state.sessions, scope);
           if (current.document === null) return state;
           return { sessions: { ...state.sessions, [scope]: { ...current, document: null } } };
+        }),
+      setDocument: (scope, document) =>
+        set((state) => {
+          const current = studioSession(state.sessions, scope);
+          return { sessions: { ...state.sessions, [scope]: { ...current, document } } };
         }),
     }),
     {
