@@ -6,7 +6,7 @@ import {
   type StudioAutomationRespondInput,
   type StudioAutomationStreamEvent,
   type StudioError,
-  type StudioHostStatus,
+  StudioHostStatus,
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -14,10 +14,13 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
+
+const decodeHostStatus = Schema.decodeUnknownOption(StudioHostStatus);
 
 /** Why an agent's Studio request did not run; each message says what to do next. */
 export class StudioAutomationError extends Schema.TaggedError<StudioAutomationError>()(
@@ -88,6 +91,7 @@ interface PendingRequest {
   readonly clientId: string;
   readonly connectionId: string;
   readonly deferred: Deferred.Deferred<unknown, StudioAutomationError>;
+  readonly operation: "status" | "open" | "request";
 }
 
 interface BrokerState {
@@ -254,7 +258,17 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
       }
       const pending = new Map(current.pending);
       pending.delete(input.requestId);
-      return [entry, { ...current, pending }] as const;
+      // An open answers with the window's new status, which its throttled report sends later;
+      // record it now so a command right after the open finds the app.
+      const opened =
+        entry.operation === "open" && input.ok ? decodeHostStatus(input.result) : Option.none();
+      const host = current.hosts.get(entry.clientId);
+      if (Option.isNone(opened) || host?.connectionId !== entry.connectionId) {
+        return [entry, { ...current, pending }] as const;
+      }
+      const hosts = new Map(current.hosts);
+      hosts.set(host.clientId, { ...host, status: opened.value });
+      return [entry, { ...current, pending, hosts }] as const;
     });
     if (!request) return;
     if (input.ok) {
@@ -318,6 +332,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
           clientId: host.clientId,
           connectionId: host.connectionId,
           deferred,
+          operation: input.operation,
         });
         return [
           requestId,

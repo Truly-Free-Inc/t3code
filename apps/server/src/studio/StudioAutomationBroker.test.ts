@@ -123,9 +123,17 @@ it.effect("sends open to a host not showing Studio and returns its answer", () =
       path: "a.svg",
       timeoutMs: 120_000,
     });
-    const opened = status({ open: true, appId: "vectorcraft" });
+    const opened = status({ open: true, appId: "vectorcraft", api: true });
     yield* answer(broker, request, opened);
     expect(yield* Fiber.join(call)).toEqual(opened);
+
+    // The open's answer is the window's new status: a command can follow before its next report.
+    const run = yield* broker
+      .invoke({ threadId: "thread-1", operation: "request", method: "commands" })
+      .pipe(Effect.forkScoped);
+    const command = yield* Queue.take(delivered);
+    yield* answer(broker, command, ["shape.add"]);
+    expect(yield* Fiber.join(run)).toEqual(["shape.add"]);
   }),
 );
 
