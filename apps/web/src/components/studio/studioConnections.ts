@@ -1,0 +1,45 @@
+import type { StudioHostStatus } from "@t3tools/contracts";
+
+import type { StudioHostConnection } from "./studioHost";
+
+/**
+ * The Studio apps mounted in this window, by store scope (a thread key, or STUDIO_WINDOW_SCOPE).
+ * StudioPanel registers its live connection and status here; the agent-control host reads it to
+ * run requests and to report what this window shows.
+ */
+export interface StudioConnectionEntry {
+  readonly connection: StudioHostConnection;
+  readonly status: StudioHostStatus;
+}
+
+const entries = new Map<string, StudioConnectionEntry>();
+const listeners = new Set<() => void>();
+
+const notify = () => {
+  for (const listener of listeners) listener();
+};
+
+/** Sets or replaces a scope's entry; returns the unregister function. */
+export function registerStudioConnection(scope: string, entry: StudioConnectionEntry): () => void {
+  entries.set(scope, entry);
+  notify();
+  return () => {
+    if (entries.get(scope) === entry) {
+      entries.delete(scope);
+      notify();
+    }
+  };
+}
+
+export function studioConnection(scope: string): StudioConnectionEntry | undefined {
+  return entries.get(scope);
+}
+
+export function studioConnections(): ReadonlyMap<string, StudioConnectionEntry> {
+  return entries;
+}
+
+export function subscribeStudioConnections(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
