@@ -1,7 +1,7 @@
 /**
- * The Hub side of the relay the server injects into every Studio app page
- * (`apps/server/src/studio/studioRelay.ts`). The app runs sandboxed with an opaque origin, so its
- * messages arrive with origin "null"; they are trusted only because they come from this frame.
+ * The Hub side of the relay in every Studio app page (`apps/server/src/studio/studioRelay.ts`).
+ * Messages arrive with origin "null"; they are trusted only when they come from this frame and
+ * carry the nonce from its URL fragment, which a page navigated into the frame cannot know.
  */
 
 export interface StudioSaveFile {
@@ -16,6 +16,8 @@ export interface StudioSaveFile {
 }
 
 export interface StudioHostEvents {
+  /** A page with the relay started in the frame: everything said before it is stale. */
+  readonly hello?: () => void;
   /** The app took the host bridge and can open and save documents. */
   readonly ready?: (info: { readonly appVersion: string | null }) => void;
   readonly save?: (file: StudioSaveFile) => void;
@@ -47,6 +49,7 @@ type RelayMessage = {
   readonly ok?: boolean;
   readonly result?: unknown;
   readonly error?: string;
+  readonly nonce?: unknown;
 };
 
 const isRelayMessage = (value: unknown): value is RelayMessage =>
@@ -55,9 +58,17 @@ const isRelayMessage = (value: unknown): value is RelayMessage =>
   typeof (value as { type?: unknown }).type === "string" &&
   (value as { type: string }).type.startsWith("studio:");
 
+/** A fresh secret for one frame, sent to its relay as `#studio-nonce=` in the frame URL. */
+export function createStudioFrameNonce(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function connectStudioHost(input: {
   readonly frame: HTMLIFrameElement;
   readonly events: StudioHostEvents;
+  /** The nonce in the frame's URL; messages without it are ignored. */
+  readonly nonce: string;
   /** The window that hears the frame: the panel's own window, which may be a pop-out. */
   readonly view?: Window;
 }): StudioHostConnection {
@@ -80,8 +91,12 @@ export function connectStudioHost(input: {
   const onMessage = (event: MessageEvent) => {
     if (event.source !== input.frame.contentWindow || !isRelayMessage(event.data)) return;
     const message = event.data;
+    if (message.nonce !== input.nonce) return;
     const detail = message.detail ?? {};
     switch (message.type) {
+      case "studio:hello":
+        input.events.hello?.();
+        return;
       case "studio:ready":
         // Ask for exports and hand-offs as files rather than downloads; resent on every ready.
         post({ type: "studio:host", detail: { version: "1", export: true, handoff: true } });

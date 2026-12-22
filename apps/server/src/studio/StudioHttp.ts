@@ -13,15 +13,19 @@ import { rewriteStudioIndexHtml, STUDIO_RELAY_PATH, STUDIO_RELAY_SCRIPT } from "
 
 const APPS_PREFIX = "/api/studio/apps/";
 
-// Craft code and the documents it opens are untrusted: every page gets an opaque origin, so it
-// cannot reach this origin's session or the app that framed it (SECURITY.md).
-const SANDBOX_POLICY = "sandbox allow-scripts allow-downloads allow-popups allow-forms";
-
 // The sandboxed page has origin `null`, so its module, wasm and worker fetches are cross-origin.
 // These are public builds of open-source apps; the route serves no session-bound data.
 const commonHeaders = {
   "access-control-allow-origin": "*",
   "x-content-type-options": "nosniff",
+} as const;
+
+// Craft code and the documents it opens are untrusted: every response gets an opaque origin, so
+// no file the frame navigates to (an SVG, INDEX.HTML on a case-insensitive disk) can reach this
+// origin's session or the app that framed it (SECURITY.md). Subresource loads ignore the header.
+const appHeaders = {
+  ...commonHeaders,
+  "content-security-policy": "sandbox allow-scripts allow-downloads allow-popups allow-forms",
 } as const;
 
 const contentType = (filePath: string) => {
@@ -30,7 +34,9 @@ const contentType = (filePath: string) => {
   return Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
 };
 
-const notFound = HttpServerResponse.text("Not Found", { status: 404, headers: commonHeaders });
+const decodePath = Option.liftThrowable(decodeURIComponent);
+
+const notFound = HttpServerResponse.text("Not Found", { status: 404, headers: appHeaders });
 
 export const layerStudioRelayRoute = HttpRouter.add(
   "GET",
@@ -53,31 +59,31 @@ export const layerStudioAppRoute = HttpRouter.add(
     // `/api/studio/apps/<app>/<version>/<path>`
     const [appId, version, ...rest] = url.value.pathname.slice(APPS_PREFIX.length).split("/");
     if (!isStudioAppId(appId) || !version) return notFound;
-    const relativePath = decodeURIComponent(rest.join("/")) || "index.html";
+    const decoded = decodePath(rest.join("/"));
+    if (Option.isNone(decoded)) return notFound;
+    const relativePath = decoded.value || "index.html";
     const bundles = yield* StudioBundles;
     const file = yield* bundles.resolveFile({ appId, version, relativePath });
     if (!file) return notFound;
 
-    if (file.endsWith(".html")) {
+    if (file.toLowerCase().endsWith(".html")) {
       const fs = yield* FileSystem.FileSystem;
       const html = yield* fs.readFileString(file).pipe(Effect.option);
       if (Option.isNone(html)) return notFound;
       const page =
-        relativePath === "index.html" ? rewriteStudioIndexHtml(html.value, appId) : html.value;
+        relativePath.toLowerCase() === "index.html"
+          ? rewriteStudioIndexHtml(html.value, appId)
+          : html.value;
       if (page === undefined) return notFound;
       return HttpServerResponse.text(page, {
         contentType: "text/html",
-        headers: {
-          ...commonHeaders,
-          "cache-control": "no-cache",
-          "content-security-policy": SANDBOX_POLICY,
-        },
+        headers: { ...appHeaders, "cache-control": "no-cache" },
       });
     }
     // The path carries the pinned version, so a file never changes under its URL.
     return yield* HttpServerResponse.file(file, {
       headers: {
-        ...commonHeaders,
+        ...appHeaders,
         "content-type": contentType(file),
         "cache-control": "public, max-age=31536000, immutable",
       },

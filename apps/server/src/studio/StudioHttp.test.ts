@@ -7,10 +7,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { HttpRouter } from "effect/http";
+import * as NodeVM from "node:vm";
 
 import { StudioBundles } from "./StudioBundles.ts";
 import { layerStudioAppRoute, layerStudioRelayRoute } from "./StudioHttp.ts";
-import { STUDIO_RELAY_PATH } from "./studioRelay.ts";
+import { STUDIO_RELAY_PATH, STUDIO_RELAY_SCRIPT } from "./studioRelay.ts";
 
 const APP = studioApp("photocraft");
 const BASE = `https://hub.test/api/studio/apps/${APP.id}/${APP.version}`;
@@ -54,6 +55,8 @@ const serveBuild = Effect.fn("test.serveStudioBuild")(function* (
   return (url: string) => Effect.promise(() => handler(new Request(url)));
 });
 
+const SANDBOX = "sandbox allow-scripts allow-downloads allow-popups allow-forms";
+
 const indexHtml = `<html><body><canvas id="${APP.id}_canvas"></canvas><script type="module" src="app.js"></script></body></html>`;
 
 it.layer(NodeServices.layer)("Studio HTTP routes", (it) => {
@@ -90,6 +93,35 @@ it.layer(NodeServices.layer)("Studio HTTP routes", (it) => {
     }),
   );
 
+  it.effect("sandboxes the index page whatever its case, with the relay installed", () =>
+    Effect.gen(function* () {
+      // A case-insensitive file system resolves INDEX.HTML to the index page.
+      const get = yield* serveBuild({ "INDEX.HTML": indexHtml });
+
+      const response = yield* get(`${BASE}/INDEX.HTML`);
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-security-policy")).toBe(SANDBOX);
+      expect(yield* Effect.promise(() => response.text())).toContain(STUDIO_RELAY_PATH);
+    }),
+  );
+
+  it.effect.each([
+    { name: "an SVG", file: "art/logo.svg" },
+    { name: "a script", file: "app.js" },
+    { name: "a wasm module", file: "app.wasm" },
+    { name: "an XHTML page", file: "docs/page.xhtml" },
+  ])("sandboxes $name too", (testCase) =>
+    Effect.gen(function* () {
+      const get = yield* serveBuild({ [testCase.file]: '<svg onload="alert(1)"/>' });
+
+      const response = yield* get(`${BASE}/${testCase.file}`);
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-security-policy")).toBe(SANDBOX);
+    }),
+  );
+
   it.effect("serves assets as immutable with a wasm type", () =>
     Effect.gen(function* () {
       const get = yield* serveBuild({ "assets/app.wasm": "wasm" });
@@ -114,6 +146,15 @@ it.layer(NodeServices.layer)("Studio HTTP routes", (it) => {
       const response = yield* get(`https://hub.test${testCase.path}`);
 
       expect(response.status).toBe(404);
+      expect(response.headers.get("content-security-policy")).toBe(SANDBOX);
+    }),
+  );
+
+  it.effect("answers 404 for a path with a malformed escape", () =>
+    Effect.gen(function* () {
+      const get = yield* serveBuild({ "index.html": indexHtml });
+
+      expect((yield* get(`${BASE}/%E0%A4%A`)).status).toBe(404);
     }),
   );
 
@@ -136,4 +177,45 @@ it.layer(NodeServices.layer)("Studio HTTP routes", (it) => {
       expect(yield* Effect.promise(() => response.text())).toContain("studio:response");
     }),
   );
+
+  it("relay says hello first, and every message it posts carries the frame's nonce", () => {
+    const posted: Array<{ readonly message: { readonly type: string; readonly nonce?: unknown } }> =
+      [];
+    const canvas = new EventTarget();
+    const parent = {
+      postMessage: (message: { type: string }, target: string) => {
+        expect(target).toBe("https://hub.test");
+        posted.push({ message });
+      },
+    };
+    const run = (hash: string) => {
+      posted.length = 0;
+      NodeVM.runInNewContext(STUDIO_RELAY_SCRIPT, {
+        document: {
+          currentScript: { dataset: { app: APP.id } },
+          getElementById: (id: string) => (id === `${APP.id}_canvas` ? canvas : null),
+        },
+        location: { search: "?hub=https%3A%2F%2Fhub.test", hash },
+        window: { parent, addEventListener: () => {} },
+        setInterval: () => 0,
+        clearInterval: () => {},
+        URLSearchParams,
+        CustomEvent,
+        ArrayBuffer,
+        Promise,
+        String,
+      });
+    };
+
+    run("#studio-nonce=abc123");
+    canvas.dispatchEvent(new CustomEvent(`${APP.id}:ready`, { detail: {} }));
+    expect(posted.map((entry) => entry.message)).toEqual([
+      { type: "studio:hello", nonce: "abc123" },
+      { type: "studio:ready", detail: {}, nonce: "abc123" },
+    ]);
+
+    // A page loaded without the Hub's nonce stays silent.
+    run("");
+    expect(posted).toHaveLength(0);
+  });
 });

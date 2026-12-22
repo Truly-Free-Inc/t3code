@@ -3,18 +3,20 @@ import type { StudioAppId } from "@t3tools/contracts";
 export const STUDIO_RELAY_PATH = "/api/studio/relay.js";
 
 /**
- * Runs inside a Studio app's sandboxed page (opaque origin), beside the app in page-host mode.
- * It turns the app's canvas events into messages for the Hub page that framed it, and the Hub's
- * messages into canvas events or `window.<app>` calls. Only the framing parent is heard, and only
- * from the origin it named in `?hub=`.
+ * Runs in a Studio app's sandboxed page: bridges canvas events and `window.<app>` calls to the Hub
+ * that framed it, heard only from the parent at the `?hub=` origin. Every message carries the
+ * `#studio-nonce=` the Hub gave this frame, and `hello` goes first so the Hub resets before `ready`.
  */
 export const STUDIO_RELAY_SCRIPT = `(() => {
   "use strict";
   const app = document.currentScript && document.currentScript.dataset.app;
   const hub = new URLSearchParams(location.search).get("hub");
+  const nonce = new URLSearchParams(location.hash.slice(1)).get("studio-nonce");
   const canvas = app && document.getElementById(app + "_canvas");
-  if (!canvas || !hub || window.parent === window) return;
-  const post = (message, transfer) => window.parent.postMessage(message, hub, transfer || []);
+  if (!canvas || !hub || !nonce || window.parent === window) return;
+  const post = (message, transfer) =>
+    window.parent.postMessage({ ...message, nonce }, hub, transfer || []);
+  post({ type: "studio:hello" });
   const TO_HUB = ["ready", "save", "dirty", "failed", "handoff", "signed-in"];
   const TO_APP = ["host", "open", "saved", "handoff-done", "fonts", "sign-in"];
   for (const kind of TO_HUB) {
