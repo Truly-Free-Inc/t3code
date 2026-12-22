@@ -16,6 +16,7 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
+import { StudioAutomationHosts } from "./components/studio/StudioAutomationHosts";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import type { AppRouter } from "./router";
@@ -49,6 +50,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
         <AppNotifications router={router} />
         <RouterProvider router={router} />
         <ElectronBrowserHost />
+        <StudioAutomationHosts router={router} />
         <QuitHoldOverlay />
       </AppAtomRegistryProvider>
     </I18nProvider>

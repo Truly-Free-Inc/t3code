@@ -1,0 +1,245 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Errors here go to the calling agent, not to a person. */
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  studioApp,
+  studioAppForPath,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type StudioAppId,
+  type StudioAutomationRequest,
+  type StudioHostStatus,
+  type ThreadId,
+} from "@t3tools/contracts";
+
+import type { StudioConnectionEntry } from "./studioConnections";
+import { STUDIO_WINDOW_SCOPE, type StudioDocument } from "./studioStore";
+
+/** What one environment's host can see and do in this window. Everything is injected for tests. */
+export interface StudioAutomationWindow {
+  readonly environmentId: EnvironmentId;
+  readonly entries: () => ReadonlyMap<string, StudioConnectionEntry>;
+  readonly subscribe: (listener: () => void) => () => void;
+  /** The window has focus and is visible. */
+  readonly focused: () => boolean;
+  /** The thread whose chat this window's route shows, if any. */
+  readonly shownThread: () => ScopedThreadRef | null;
+  /** This is the dedicated Studio window. */
+  readonly isStudioWindow: () => boolean;
+  /** The thread's worktree, else its project's root; null while either is unknown. */
+  readonly workspaceRoot: (ref: ScopedThreadRef) => string | null;
+  readonly selectApp: (scope: string, appId: StudioAppId) => void;
+  readonly openDocument: (scope: string, appId: StudioAppId, document: StudioDocument) => void;
+  /** Shows the Studio surface: the thread's Studio tab, or nothing to do for the Studio window. */
+  readonly showStudio: (thread: ScopedThreadRef | null) => void;
+}
+
+export type StudioAutomationResponse =
+  | { readonly ok: true; readonly result: unknown }
+  | { readonly ok: false; readonly error: string };
+
+export const closedStudioHostStatus = (focused: boolean): StudioHostStatus => ({
+  open: false,
+  focused,
+  threadId: null,
+  appId: null,
+  documentPath: null,
+  dirty: false,
+  files: false,
+  api: false,
+});
+
+const threadRef = (environmentId: EnvironmentId, threadId: string): ScopedThreadRef => ({
+  environmentId,
+  threadId: threadId as ThreadId,
+});
+
+/**
+ * The Studio that best represents this window to one environment: the routed thread's, then the
+ * dedicated window's, then the most recently mounted. Thread scopes of other environments are
+ * not this host's; the dedicated window belongs to every environment's host.
+ */
+export function representativeStudioScope(win: StudioAutomationWindow): string | null {
+  const scopes = [...win.entries().keys()].filter(
+    (scope) =>
+      scope === STUDIO_WINDOW_SCOPE ||
+      parseScopedThreadKey(scope)?.environmentId === win.environmentId,
+  );
+  const shown = win.shownThread();
+  if (shown && shown.environmentId === win.environmentId) {
+    const shownScope = scopedThreadKey(shown);
+    if (scopes.includes(shownScope)) return shownScope;
+  }
+  if (scopes.includes(STUDIO_WINDOW_SCOPE)) return STUDIO_WINDOW_SCOPE;
+  return scopes.at(-1) ?? null;
+}
+
+const statusOf = (win: StudioAutomationWindow, scope: string | null): StudioHostStatus => {
+  const entry = scope === null ? undefined : win.entries().get(scope);
+  return entry
+    ? { ...entry.status, focused: win.focused() }
+    : closedStudioHostStatus(win.focused());
+};
+
+export const windowStudioStatus = (win: StudioAutomationWindow): StudioHostStatus =>
+  statusOf(win, representativeStudioScope(win));
+
+const errorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error && error.message
+    ? error.message
+    : typeof error === "string" && error
+      ? error
+      : fallback;
+
+/** Resolves with the first non-null `check()`, re-checked on registry changes, or null at the deadline. */
+function waitForEntry<T>(
+  win: StudioAutomationWindow,
+  check: () => T | null,
+  timeoutMs: number,
+): Promise<T | null> {
+  const now = check();
+  if (now !== null) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: T | null) => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const unsubscribe = win.subscribe(() => {
+      const value = check();
+      if (value !== null) finish(value);
+    });
+    const timer = setTimeout(() => finish(null), Math.max(0, timeoutMs));
+  });
+}
+
+interface OpenTarget {
+  readonly scope: string;
+  readonly thread: ScopedThreadRef | null;
+  /** The thread whose workspace `path` is relative to. */
+  readonly workspaceThread: ScopedThreadRef | null;
+}
+
+function resolveOpenTarget(
+  win: StudioAutomationWindow,
+  request: StudioAutomationRequest,
+): OpenTarget | null {
+  const requested =
+    request.threadId === null ? null : threadRef(win.environmentId, request.threadId);
+  if (win.isStudioWindow()) {
+    return { scope: STUDIO_WINDOW_SCOPE, thread: null, workspaceThread: requested };
+  }
+  const shown = win.shownThread();
+  if (shown === null || shown.environmentId !== win.environmentId) return null;
+  // Another thread of the environment: Studio opens beside the chat the window shows, where the
+  // user can see it, with the calling thread's files.
+  return { scope: scopedThreadKey(shown), thread: shown, workspaceThread: requested ?? shown };
+}
+
+async function open(
+  win: StudioAutomationWindow,
+  request: StudioAutomationRequest,
+): Promise<StudioAutomationResponse> {
+  const target = resolveOpenTarget(win, request);
+  if (target === null) {
+    return {
+      ok: false,
+      error: "This Hub window doesn't show a thread of this environment, so it can't open Studio.",
+    };
+  }
+  const path = request.path;
+  const appId = request.appId ?? (path === undefined ? undefined : studioAppForPath(path)?.id);
+  if (path !== undefined) {
+    if (appId === undefined) return { ok: false, error: `No Studio app opens ${path}.` };
+    const cwd = target.workspaceThread ? win.workspaceRoot(target.workspaceThread) : null;
+    if (cwd === null) {
+      return {
+        ok: false,
+        error: `This Hub window can't find the thread's workspace to open ${path}.`,
+      };
+    }
+    win.selectApp(target.scope, appId);
+    win.openDocument(target.scope, appId, {
+      environmentId: win.environmentId,
+      cwd,
+      relativePath: path,
+    });
+  } else if (appId !== undefined) {
+    win.selectApp(target.scope, appId);
+  }
+  win.showStudio(target.thread);
+
+  const matchesApp = (status: StudioHostStatus) =>
+    status.appId !== null && (appId === undefined || status.appId === appId);
+  const ready = await waitForEntry(
+    win,
+    () => {
+      const entry = win.entries().get(target.scope);
+      return entry && matchesApp(entry.status) && (entry.status.files || entry.status.api)
+        ? entry
+        : null;
+    },
+    request.timeoutMs,
+  );
+  if (ready) return { ok: true, result: statusOf(win, target.scope) };
+  // The app loaded but has neither bridge nor page API yet: report what it shows.
+  const loaded = win.entries().get(target.scope);
+  if (loaded && matchesApp(loaded.status)) {
+    return { ok: true, result: statusOf(win, target.scope) };
+  }
+  const name = appId === undefined ? "Studio" : studioApp(appId).name;
+  return {
+    ok: false,
+    error: `${name} didn't open in this Hub window within ${Math.round(request.timeoutMs / 1000)}s.`,
+  };
+}
+
+async function callApp(
+  win: StudioAutomationWindow,
+  request: StudioAutomationRequest,
+): Promise<StudioAutomationResponse> {
+  if (!request.method) return { ok: false, error: "Name the app method to call." };
+  const requestedScope =
+    request.threadId === null
+      ? null
+      : scopedThreadKey(threadRef(win.environmentId, request.threadId));
+  const scope =
+    requestedScope !== null && win.entries().has(requestedScope)
+      ? requestedScope
+      : representativeStudioScope(win);
+  const entry = scope === null ? undefined : win.entries().get(scope);
+  if (!entry) {
+    return { ok: false, error: "Studio isn't open in this Hub window. Open it first." };
+  }
+  try {
+    const result = await entry.connection.request(
+      request.method,
+      request.params,
+      request.timeoutMs,
+    );
+    return { ok: true, result };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error, "The app refused the request.") };
+  }
+}
+
+/** Runs one broker request against this window's Studio. Never rejects. */
+export async function dispatchStudioAutomationRequest(
+  win: StudioAutomationWindow,
+  request: StudioAutomationRequest,
+): Promise<StudioAutomationResponse> {
+  try {
+    switch (request.operation) {
+      case "status":
+        return { ok: true, result: windowStudioStatus(win) };
+      case "open":
+        return await open(win, request);
+      case "request":
+        return await callApp(win, request);
+    }
+  } catch (error) {
+    return { ok: false, error: errorMessage(error, "Studio couldn't run the request.") };
+  }
+}
