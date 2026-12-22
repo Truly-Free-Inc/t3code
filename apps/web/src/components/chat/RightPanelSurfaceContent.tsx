@@ -35,6 +35,7 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { studioTabScope } from "../studio/studioStore";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
@@ -167,33 +168,38 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
       };
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
-  const studioOpen = props.surfaces.some((candidate) => candidate.kind === "studio");
-  const studioShown = surface?.kind === "studio";
+  // Sorted by id, so reordering tabs never moves an app's frame, which would reload it.
+  const studioSurfaces = props.surfaces
+    .filter((candidate) => candidate.kind === "studio")
+    .toSorted((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   return (
     <>
       <SelectedSurface key="selected" {...props} />
-      {studioOpen ? (
-        <div
-          key={`studio:${scope}`}
-          data-right-panel-kept-surface
-          inert={!studioShown}
-          className={
-            studioShown
-              ? "contents"
-              : "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
-          }
-        >
-          <Suspense fallback={null}>
-            <StudioPanel
-              environmentId={props.environmentId}
-              scope={scope}
-              workspaceRoot={files.workspaceRoot || null}
-              threadId={props.threadRef.threadId}
-              shown={studioShown && props.visible}
-            />
-          </Suspense>
-        </div>
-      ) : null}
+      {studioSurfaces.map((studio) => {
+        const shown = studio.id === surface?.id;
+        return (
+          <div
+            key={studio.id}
+            data-right-panel-kept-surface
+            inert={!shown}
+            className={
+              shown
+                ? "contents"
+                : "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
+            }
+          >
+            <Suspense fallback={null}>
+              <StudioPanel
+                environmentId={props.environmentId}
+                scope={studioTabScope(props.threadRef, studio.id)}
+                workspaceRoot={files.workspaceRoot || null}
+                threadId={props.threadRef.threadId}
+                shown={shown && props.visible}
+              />
+            </Suspense>
+          </div>
+        );
+      })}
       {panels.map(({ panel, attachment, key }) => {
         const shown = panel.id === surface?.id;
         return (

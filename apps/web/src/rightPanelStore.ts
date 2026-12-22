@@ -9,6 +9,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
+import { randomUUID } from "./lib/utils";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -52,8 +53,8 @@ export type RightPanelSurface =
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
-  /** One tab for every Craft app; which app and document it shows lives in `studioStore`. */
-  | { id: "studio"; kind: "studio" }
+  /** A Craft app tab; which app and document it shows lives in `studioStore`, scoped by its id. */
+  | StudioSurface
   | {
       id: `terminal:${string}`;
       kind: "terminal";
@@ -129,6 +130,13 @@ export type RightPanelSurface =
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
+export type StudioSurface = { id: `studio:${string}`; kind: "studio" };
+
+const newStudioSurface = (): StudioSurface => ({ id: `studio:${randomUUID()}`, kind: "studio" });
+
+export const isStudioSurfaceId = (id: unknown): id is StudioSurface["id"] =>
+  typeof id === "string" && id.startsWith("studio:") && id.length > "studio:".length;
+
 const threadSurface = (threadId: ThreadId): ThreadSurface => ({
   id: `thread:${threadId}`,
   kind: "thread",
@@ -146,7 +154,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -216,9 +224,18 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "studio"
     >,
   ) => void;
+  /** Adds a new Studio tab, or shows `surfaceId` when that tab is already open; returns its id. */
+  openStudio: (ref: ScopedThreadRef, surfaceId?: StudioSurface["id"]) => StudioSurface["id"];
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -353,6 +370,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "studio"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -366,8 +384,6 @@ const singletonSurface = (
       return { id: "subagents", kind };
     case "device":
       return { id: "device", kind };
-    case "studio":
-      return { id: "studio", kind };
   }
 };
 
@@ -880,6 +896,13 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "studio") {
+                      if (isStudioSurfaceId(surface.id)) return [surface];
+                      if ((surface.id as string) !== "studio") return [];
+                      const migrated = newStudioSurface();
+                      renamedSurfaceIds.set(surface.id, migrated.id);
+                      return [migrated];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1133,6 +1156,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
+      openStudio: (ref, surfaceId) => {
+        const surface: StudioSurface = surfaceId
+          ? { id: surfaceId, kind: "studio" }
+          : newStudioSurface();
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => upsertSurface(current, surface)),
+        );
+        return surface.id;
+      },
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {

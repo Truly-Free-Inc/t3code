@@ -3,7 +3,7 @@ import type { StudioHostStatus } from "@t3tools/contracts";
 import type { StudioHostConnection } from "./studioHost";
 
 /**
- * The Studio apps mounted in this window, by store scope (a thread key, or STUDIO_WINDOW_SCOPE).
+ * The Studio apps mounted in this window, by store scope (a tab's, or STUDIO_WINDOW_SCOPE).
  * StudioPanel registers its live connection and status here; the agent-control host reads it to
  * run requests and to report what this window shows.
  */
@@ -42,4 +42,12 @@ export function studioConnections(): ReadonlyMap<string, StudioConnectionEntry> 
 export function subscribeStudioConnections(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+// A reload loses what an app has not saved. Not on desktop, where a prevented unload keeps the
+// window open without a word.
+if (typeof window !== "undefined" && window.desktopBridge === undefined) {
+  window.addEventListener?.("beforeunload", (event) => {
+    if ([...entries.values()].some((entry) => entry.status.dirty)) event.preventDefault();
+  });
 }

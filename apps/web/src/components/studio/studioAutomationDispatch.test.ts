@@ -42,7 +42,17 @@ const connection = (request: StudioHostConnection["request"] = async () => null)
     dispose: () => {},
   }) satisfies StudioHostConnection;
 
-function fakeWindow(options: { shown?: ScopedThreadRef | null; studioWindow?: boolean } = {}) {
+/** Each thread's one Studio tab in these fakes, unless `tabs` lists none for it. */
+const tabScope = (thread: ScopedThreadRef) => `${scopedThreadKey(thread)}::studio:tab`;
+
+function fakeWindow(
+  options: {
+    shown?: ScopedThreadRef | null;
+    studioWindow?: boolean;
+    /** Threads (by id) that have a Studio tab; every thread when absent. */
+    tabs?: readonly string[];
+  } = {},
+) {
   const entries = new Map<string, StudioConnectionEntry>();
   const listeners = new Set<() => void>();
   const calls: Array<[string, ...unknown[]]> = [];
@@ -59,6 +69,11 @@ function fakeWindow(options: { shown?: ScopedThreadRef | null; studioWindow?: bo
     workspaceRoot: (thread) => (thread.threadId === "t-root" ? null : `/ws/${thread.threadId}`),
     selectApp: (...args) => calls.push(["selectApp", ...args]),
     openDocument: (...args) => calls.push(["openDocument", ...args]),
+    studioTabScope: (thread) =>
+      options.tabs === undefined || options.tabs.includes(thread.threadId)
+        ? tabScope(thread)
+        : null,
+    newStudioTabScope: (thread) => `${scopedThreadKey(thread)}::studio:new`,
     showStudio: (...args) => calls.push(["showStudio", ...args]),
   };
   const register = (scope: string, entry: StudioConnectionEntry) => {
@@ -83,18 +98,18 @@ afterEach(() => {
 describe("representativeStudioScope", () => {
   it("prefers the routed thread, then the Studio window, then the latest, within the environment", () => {
     const { win, entries } = fakeWindow({ shown: ref("t2") });
-    entries.set(scopedThreadKey(ref("x", OTHER_ENV)), {
+    entries.set(tabScope(ref("x", OTHER_ENV)), {
       connection: connection(),
       status: status(),
     });
     expect(representativeStudioScope(win)).toBeNull();
-    entries.set(scopedThreadKey(ref("t1")), { connection: connection(), status: status() });
-    entries.set(scopedThreadKey(ref("t3")), { connection: connection(), status: status() });
-    expect(representativeStudioScope(win)).toBe(scopedThreadKey(ref("t3")));
+    entries.set(tabScope(ref("t1")), { connection: connection(), status: status() });
+    entries.set(tabScope(ref("t3")), { connection: connection(), status: status() });
+    expect(representativeStudioScope(win)).toBe(tabScope(ref("t3")));
     entries.set(STUDIO_WINDOW_SCOPE, { connection: connection(), status: status() });
     expect(representativeStudioScope(win)).toBe(STUDIO_WINDOW_SCOPE);
-    entries.set(scopedThreadKey(ref("t2")), { connection: connection(), status: status() });
-    expect(representativeStudioScope(win)).toBe(scopedThreadKey(ref("t2")));
+    entries.set(tabScope(ref("t2")), { connection: connection(), status: status() });
+    expect(representativeStudioScope(win)).toBe(tabScope(ref("t2")));
   });
 });
 
@@ -116,22 +131,39 @@ describe("dispatchStudioAutomationRequest", () => {
       request({ operation: "open", threadId: "t1", path: "art/logo.svg" }),
     );
     expect(calls).toEqual([
-      ["selectApp", scopedThreadKey(shown), "vectorcraft"],
+      ["selectApp", tabScope(shown), "vectorcraft"],
       [
         "openDocument",
-        scopedThreadKey(shown),
+        tabScope(shown),
         "vectorcraft",
         { environmentId: ENV, cwd: "/ws/t1", relativePath: "art/logo.svg" },
       ],
-      ["showStudio", shown],
+      ["showStudio", shown, tabScope(shown)],
     ]);
     // A stale app does not count; the requested one with its bridge does.
-    register(scopedThreadKey(shown), { connection: connection(), status: status() });
+    register(tabScope(shown), { connection: connection(), status: status() });
     const ready = status({ appId: "vectorcraft", documentPath: "art/logo.svg" });
-    register(scopedThreadKey(shown), { connection: connection(), status: ready });
+    register(tabScope(shown), { connection: connection(), status: ready });
     await expect(pending).resolves.toEqual({ ok: true, result: { ...ready, focused: true } });
     expect(listeners.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("adds a Studio tab when the shown thread has none", async () => {
+    vi.useFakeTimers();
+    const shown = ref("t1");
+    const { win, calls } = fakeWindow({ shown, tabs: [] });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", appId: "photocraft", timeoutMs: 1_000 }),
+    );
+    const added = `${scopedThreadKey(shown)}::studio:new`;
+    expect(calls).toEqual([
+      ["selectApp", added, "photocraft"],
+      ["showStudio", shown, added],
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await pending;
   });
 
   it("refuses a path when the thread's workspace is unknown", async () => {
@@ -157,7 +189,7 @@ describe("dispatchStudioAutomationRequest", () => {
     );
     expect(calls).toEqual([
       ["selectApp", STUDIO_WINDOW_SCOPE, "soundcraft"],
-      ["showStudio", null],
+      ["showStudio", null, STUDIO_WINDOW_SCOPE],
     ]);
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(pending).resolves.toEqual({
@@ -178,8 +210,8 @@ describe("dispatchStudioAutomationRequest", () => {
       if (method === "bad") throw new Error("Unknown method bad");
       return { done: method };
     });
-    register(scopedThreadKey(ref("t1")), { connection: connection(call), status: status() });
-    register(scopedThreadKey(ref("t2")), { connection: connection(), status: status() });
+    register(tabScope(ref("t1")), { connection: connection(call), status: status() });
+    register(tabScope(ref("t2")), { connection: connection(), status: status() });
     await expect(
       dispatchStudioAutomationRequest(
         win,

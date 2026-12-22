@@ -1,10 +1,8 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef, StudioAppId } from "@t3tools/contracts";
 
-import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
-import { useStudioStore } from "./studioStore";
+import { openStudioTab } from "./studioTabs";
 
 /** Studio's Labs setting for a thread's environment, read outside React (shortcuts). */
 export function isStudioEnabledForThread(threadRef: ScopedThreadRef): boolean {
@@ -14,8 +12,7 @@ export function isStudioEnabledForThread(threadRef: ScopedThreadRef): boolean {
   );
 }
 
-/** Opens the Studio surface beside a thread, first switching it to `appId` when given. */
+/** Shows a Studio tab beside a thread, switched to `appId` when given; see `openStudioTab`. */
 export function openStudioForThread(threadRef: ScopedThreadRef, appId?: StudioAppId): void {
-  if (appId !== undefined) useStudioStore.getState().selectApp(scopedThreadKey(threadRef), appId);
-  useRightPanelStore.getState().open(threadRef, "studio");
+  void openStudioTab(threadRef, appId === undefined ? {} : { appId });
 }

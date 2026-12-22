@@ -1,4 +1,10 @@
-import { isStudioAppId, STUDIO_APPS, type StudioAppId } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  isStudioAppId,
+  STUDIO_APPS,
+  type ScopedThreadRef,
+  type StudioAppId,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -18,8 +24,14 @@ export interface StudioSession {
   readonly openRequestId: number;
 }
 
-/** A thread's panel uses its scoped thread key; the dedicated Studio window uses this one. */
+/** Each Studio tab of a thread's panel has its own scope (`studioTabScope`); the dedicated Studio window uses this one. */
 export const STUDIO_WINDOW_SCOPE = "studio-window";
+
+const TAB_SCOPE_SEPARATOR = "::";
+
+/** A Studio tab's scope: its panel's thread key and its surface id. */
+export const studioTabScope = (threadRef: ScopedThreadRef, surfaceId: string): string =>
+  `${scopedThreadKey(threadRef)}${TAB_SCOPE_SEPARATOR}${surfaceId}`;
 
 const DEFAULT_SESSION: StudioSession = {
   appId: STUDIO_APPS[0]!.id,
@@ -40,6 +52,25 @@ export const studioSession = (
   sessions: Readonly<Record<string, StudioSession>>,
   scope: string,
 ): StudioSession => sessions[scope] ?? DEFAULT_SESSION;
+
+/** The surface id in a Studio tab's scope; null for the Studio window's. */
+export function studioTabSurfaceId(scope: string): `studio:${string}` | null {
+  const index = scope.lastIndexOf(TAB_SCOPE_SEPARATOR);
+  const id = index < 0 ? "" : scope.slice(index + TAB_SCOPE_SEPARATOR.length);
+  return id.startsWith("studio:") && id.length > "studio:".length
+    ? (id as `studio:${string}`)
+    : null;
+}
+
+/** The app a Studio tab shows; surface ids are unique, so its thread is not needed. */
+export function studioTabAppId(
+  sessions: Readonly<Record<string, StudioSession>>,
+  surfaceId: string,
+): StudioAppId {
+  const suffix = `${TAB_SCOPE_SEPARATOR}${surfaceId}`;
+  const scope = Object.keys(sessions).find((key) => key.endsWith(suffix));
+  return studioSession(sessions, scope ?? "").appId;
+}
 
 export const useStudioStore = create<StudioStore>()(
   persist(

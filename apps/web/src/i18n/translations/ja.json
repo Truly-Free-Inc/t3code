@@ -23144,6 +23144,8 @@
   "e8c3b6816bd9ebbb": "Studio needs a direct connection to this environment",
   "eb915535d04327e3": ["Couldn't sign FigCraft in to the company server: ", ["reason"], "."],
   "72cf0ab29a45c884": "unknown error",
+  "ce11da9048650b78": [["app"], " has unsaved changes. Discard them?"],
+  "9f794787eb0f953b": [["count"], " Studio tabs have unsaved changes. Discard them?"],
   "e2c568e32501dd8e": "保存済み、実行中",
   "b02e4541d711fc02": "ディスク上のファイルを読み込めません。正常に読み込めた最後のバージョンが引き続き実行されます。",
   "9bede76932d0f612": "保存しましたが、まだ実行されていません。",

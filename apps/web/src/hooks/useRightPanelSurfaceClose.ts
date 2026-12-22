@@ -30,10 +30,12 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useStableCallback } from "./useStableCallback";
+import { studioTabScope } from "../components/studio/studioStore";
+import { confirmDiscardStudioChanges, studioScopeIsDirty } from "../components/studio/studioTabs";
 
 /**
  * Closing releases preview and terminal sessions, and deletes a side chat that never ran.
- * Agent-driven browsers and terminal tabs require confirmation.
+ * Agent-driven browsers, terminal tabs and Studio tabs with unsaved changes require confirmation.
  */
 export function useRightPanelSurfaceClose(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -116,7 +118,7 @@ export function useRightPanelSurfaceClose(input: {
       () => undefined,
     );
   };
-  const finishClose = (toClose: readonly RightPanelSurface[]) => {
+  const closeNow = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
     const store = useRightPanelStore.getState();
     const { activeSurfaceId, surfaces } = selectThreadRightPanelState(store.byThreadKey, threadRef);
@@ -143,6 +145,19 @@ export function useRightPanelSurfaceClose(input: {
       setActivePreviewTab(threadRef, nextActiveSurface.resourceId);
     }
     focusPanelTerminalAfterClose(threadRef, activeSurfaceId);
+  };
+  const finishClose = (toClose: readonly RightPanelSurface[]) => {
+    if (!threadRef) return;
+    const studioScopes = toClose.flatMap((surface) =>
+      surface.kind === "studio" ? [studioTabScope(threadRef, surface.id)] : [],
+    );
+    if (!studioScopes.some(studioScopeIsDirty)) {
+      closeNow(toClose);
+      return;
+    }
+    void confirmDiscardStudioChanges(studioScopes, view).then((confirmed) => {
+      if (confirmed) closeNow(toClose);
+    });
   };
   const labelFor = (terminalId: string) =>
     terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);

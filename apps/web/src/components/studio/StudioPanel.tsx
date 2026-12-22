@@ -1,19 +1,20 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { PlugZapIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { EmptyState } from "../ui/empty-state";
 import { StudioAppView } from "./StudioAppView";
 import { studioSession, useStudioStore } from "./studioStore";
+import { markStudioTabUsed } from "./studioTabs";
 import { useStudioEnabled } from "./useStudioEnabled";
 
-/** The Studio surface: one app switcher over every Craft app. */
+/** One Studio tab: an app switcher over every Craft app. */
 export function StudioPanel(props: {
   readonly environmentId: EnvironmentId;
-  /** `scopedThreadKey` of the panel's thread, or STUDIO_WINDOW_SCOPE in the dedicated window. */
+  /** The tab's `studioTabScope`, or STUDIO_WINDOW_SCOPE in the dedicated window. */
   readonly scope: string;
   /** The thread's workspace root, when it has one; workspace files open and save against it. */
   readonly workspaceRoot: string | null;
@@ -27,6 +28,10 @@ export function StudioPanel(props: {
   // Nothing installs or loads until the panel is first shown; after that the app stays mounted.
   const [activated, setActivated] = useState(props.shown);
   if (props.shown && !activated) setActivated(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Feeds the module-level recency that open requests use to pick a Studio tab.
+  useEffect(() => {
+    if (props.shown) markStudioTabUsed(props.scope);
+  }, [props.shown, props.scope]);
 
   return (
     <div

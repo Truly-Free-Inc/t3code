@@ -53,6 +53,11 @@ describe("closedViewStore", () => {
       surface: { id: "side-chat:side", kind: "side-chat", threadId: "side" } as never,
     });
     const publicId = store.remember(diff(refA));
+    const studioId = store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "studio:tab", kind: "studio" },
+    });
     const browserId = store.remember({
       kind: "browser",
       threadRef: refA,
@@ -72,6 +77,13 @@ describe("closedViewStore", () => {
           {},
           { kind: "browser" },
           { kind: "browser", snapshot: null },
+          // The single Studio tab of earlier builds; a reopened one would share no session.
+          {
+            id: "old-studio",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "studio", kind: "studio" },
+          },
           ...useClosedViewStore.getState().entries,
         ] as ClosedViewEntry[],
       },
@@ -81,6 +93,7 @@ describe("closedViewStore", () => {
     expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
       browserId,
+      studioId,
       publicId,
       sideChatId,
     ]);
