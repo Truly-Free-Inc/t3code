@@ -5,7 +5,9 @@ import {
   resolveStudioSaveTarget,
   studioBasename,
   studioDirname,
+  studioHandoffDocument,
   studioReason,
+  studioSaveNeedsConfirmation,
 } from "./studioDocumentLogic";
 
 const document = { environmentId: "env", cwd: "/repo", relativePath: "art/logo.svg" };
@@ -90,6 +92,45 @@ describe("resolveStudioSaveTarget", () => {
         file: { name: "art/", saveAs: true, export: false },
       }),
     ).toBe(null);
+  });
+});
+
+describe("studioSaveNeedsConfirmation", () => {
+  it("writes a Save of the open document under its own name unasked", () => {
+    expect(studioSaveNeedsConfirmation({ document, file: save })).toBe(false);
+  });
+
+  it.each([
+    ["Save As", { ...save, saveAs: true }],
+    ["Export", { ...save, name: "logo.png", export: true }],
+    ["a Save under another name", { ...save, name: "logo.vectorcraft" }],
+  ])("asks before %s", (_label, file) => {
+    expect(studioSaveNeedsConfirmation({ document, file })).toBe(true);
+  });
+
+  it("asks before a Save with no open document, which creates a file", () => {
+    expect(studioSaveNeedsConfirmation({ document: null, file: save })).toBe(true);
+  });
+});
+
+describe("studioHandoffDocument", () => {
+  it("puts the handed-off file beside the document it came from", () => {
+    expect(studioHandoffDocument({ source: document, name: "logo.vectorcraft" })).toEqual({
+      environmentId: "env",
+      cwd: "/repo",
+      relativePath: "art/logo.vectorcraft",
+    });
+    expect(
+      studioHandoffDocument({
+        source: { ...document, relativePath: "logo.svg" },
+        name: "../x/logo.png",
+      }),
+    ).toEqual({ environmentId: "env", cwd: "/repo", relativePath: "logo.png" });
+  });
+
+  it("has no place for a file that came from no document", () => {
+    expect(studioHandoffDocument({ source: null, name: "logo.svg" })).toBeNull();
+    expect(studioHandoffDocument({ source: document, name: "art/" })).toBeNull();
   });
 });
 

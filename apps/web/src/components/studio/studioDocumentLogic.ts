@@ -57,6 +57,35 @@ export function resolveStudioSaveTarget(input: {
   return { cwd: input.workspaceRoot, relativePath: name, becomesDocument: !file.export };
 }
 
+/**
+ * Whether the user confirms a save before it is written: every Save As, Export, and Save that
+ * would create a file. Only a Save of the open document under its own name writes unasked.
+ */
+export function studioSaveNeedsConfirmation(input: {
+  readonly document: StudioDocument | null;
+  readonly file: StudioSaveRequest;
+}): boolean {
+  const { document, file } = input;
+  if (file.saveAs || file.export || document === null) return true;
+  return studioBasename(file.name) !== studioBasename(document.relativePath);
+}
+
+/** Where a file handed to another app lands: beside the document it came from, if any. */
+export function studioHandoffDocument(input: {
+  readonly source: StudioDocument | null;
+  readonly name: string;
+}): StudioDocument | null {
+  const { source } = input;
+  const name = studioBasename(input.name);
+  if (source === null || name === "") return null;
+  const folder = studioDirname(source.relativePath);
+  return {
+    environmentId: source.environmentId,
+    cwd: source.cwd,
+    relativePath: folder === "" ? name : `${folder}/${name}`,
+  };
+}
+
 export type StudioPostResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number; readonly detail: string };
