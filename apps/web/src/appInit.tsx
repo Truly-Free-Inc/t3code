@@ -298,6 +298,8 @@ export function startAppServices(): AppRouter {
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  // Decided once from the launch URL, before the first load or a section restore can move it.
+  studioWindow = isStudioWindowPage(router.state.location.pathname);
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
@@ -311,13 +313,6 @@ export function startAppServices(): AppRouter {
   startClientAppearance();
   startI18n();
   void whenLocaleReady().then(() => startDocumentTitle(router));
-  // Decided once from the launch URL, before the first load can redirect: these can't be stopped.
-  studioWindow = isStudioWindowPage(router.state.location.pathname);
-  if (!studioWindow) {
-    startKeybindingsUpdateToasts();
-    startThreadNotifications(appAtomRegistry, router);
-    startMessagingNotifications(appAtomRegistry, router);
-  }
   startHostEnvironmentLookup();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,
@@ -326,17 +321,25 @@ export function startAppServices(): AppRouter {
   startThemeBackground();
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
-  startModelPreferencesMigration();
-  if (!studioWindow) {
-    startGitHubStarPromptSync();
-    startAgentOpenedPreviews();
-    if (isElectron) startElectronBrowserHost();
-    startPreviewTitleRecording();
-    startBrowserProfileReporting();
-    installSplitCommands(router);
-  }
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
+  startMainAppLocationTracking(router, { onInitialSection: syncSidebarModeForSection });
+  startWorkspaceFocus(router);
+
+  // The rest run once per app: the main window already hosts browsers, notifies, writes the
+  // persisted draft store (which this page's copy would overwrite) and sends these RPCs.
+  if (studioWindow) return router;
+
+  startKeybindingsUpdateToasts();
+  startThreadNotifications(appAtomRegistry, router);
+  startMessagingNotifications(appAtomRegistry, router);
+  startModelPreferencesMigration();
+  startGitHubStarPromptSync();
+  startAgentOpenedPreviews();
+  if (isElectron) startElectronBrowserHost();
+  startPreviewTitleRecording();
+  startBrowserProfileReporting();
+  installSplitCommands(router);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
     registry: appAtomRegistry,
@@ -357,10 +360,8 @@ export function startAppServices(): AppRouter {
     catalogValueAtom: environmentCatalog.catalogValueAtom,
   });
   installIdleThreadPages();
-  startMainAppLocationTracking(router, { onInitialSection: syncSidebarModeForSection });
-  startWorkspaceFocus(router);
   startThreadVisitedMigration(appAtomRegistry);
-  if (!studioWindow) startSshPasswordPromptQueue();
+  startSshPasswordPromptQueue();
 
   return router;
 }
