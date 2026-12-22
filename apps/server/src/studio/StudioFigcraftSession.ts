@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(StudioFigcraftSession, make);
+const layer = Layer.effect(StudioFigcraftSession, make);
 
 /** Signed with the server's TruSphere binding, as TeamRelayPeople is. */
 export const layerLive = layer.pipe(

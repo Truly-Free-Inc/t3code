@@ -103,7 +103,7 @@ const StudioGetStatusTool = Tool.make("studio_get_status", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
 
 export const STUDIO_COMMANDS_DEFAULT_LIMIT = 40;
-export const STUDIO_COMMANDS_MAX_LIMIT = 100;
+const STUDIO_COMMANDS_MAX_LIMIT = 100;
 
 const StudioListCommandsInput = Schema.Struct({
   query: Schema.String.check(Schema.isMinLength(1)).annotate({
