@@ -10,6 +10,7 @@ export function useStudioDocument(_input: {
   scope: string;
   environmentId: EnvironmentId;
   threadId: string | null;
+  workspaceRoot?: string | null;
   connection: StudioHostConnection | null;
   ready: boolean;
 }): {

@@ -22,10 +22,11 @@ export function StudioAppView(props: {
   readonly environmentId: EnvironmentId;
   readonly scope: string;
   readonly threadId: string | null;
+  readonly workspaceRoot: string | null;
   readonly appId: StudioAppId;
   readonly httpBaseUrl: string;
 }) {
-  const { environmentId, scope, threadId, appId, httpBaseUrl } = props;
+  const { environmentId, scope, threadId, workspaceRoot, appId, httpBaseUrl } = props;
   const gt = useGT();
   const view = useOwnerWindow();
   const app = studioApp(appId);
@@ -40,6 +41,7 @@ export function StudioAppView(props: {
     scope,
     environmentId,
     threadId,
+    workspaceRoot,
     connection: frame.connection,
     ready: frame.state.ready,
   });
@@ -78,7 +80,8 @@ export function StudioAppView(props: {
       ? studioFrameUrl({
           httpBaseUrl,
           basePath: install.state.basePath,
-          hubOrigin: view.location.origin,
+          // A pop-out is an about:blank page: its location says "null", its inherited origin does not.
+          hubOrigin: view.origin,
           urlFlags: app.urlFlags,
         })
       : null;

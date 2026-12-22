@@ -88,8 +88,14 @@ export function useStudioFrame(input: {
     forwardedRef.current.handoff?.(file),
   );
 
-  const frameRef = useStableCallback((frame: HTMLIFrameElement | null) => {
-    if (!frame) return undefined;
+  const frameElementRef = useRef<HTMLIFrameElement | null>(null);
+  const connectionRef = useRef<StudioHostConnection | null>(null);
+  const registrationRef = useRef<{ readonly scope: string; readonly unregister: () => void }>(null);
+
+  // Every page load gets a fresh connection and state, so the document and sign-in hooks see a
+  // new connection and `ready` going false to true, and deliver to the reloaded app again.
+  const connect = useStableCallback((frame: HTMLIFrameElement) => {
+    connectionRef.current?.dispose();
     const next = connectStudioHost({
       frame,
       view,
@@ -102,28 +108,59 @@ export function useStudioFrame(input: {
         handoff: onHandoff,
       },
     });
+    connectionRef.current = next;
     setConnection(next);
+    setState(INITIAL_STUDIO_FRAME_STATE);
+  });
+
+  const frameRef = useStableCallback((frame: HTMLIFrameElement | null) => {
+    if (!frame) return undefined;
+    frameElementRef.current = frame;
+    connect(frame);
     return () => {
-      next.dispose();
+      connectionRef.current?.dispose();
+      connectionRef.current = null;
+      frameElementRef.current = null;
       setConnection(null);
     };
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this frame to the window's Studio connections for agent control
+  const onLoad = useStableCallback(() => {
+    const frame = frameElementRef.current;
+    if (state.loaded && frame) connect(frame);
+    setState((current) => (current.loaded ? current : { ...current, loaded: true }));
+  });
+
+  // Replaces the entry in place on every status change, so watchers never see the scope empty.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this frame's status to the window's Studio connections for agent control
   useEffect(() => {
     if (!connection) return;
-    return registerStudioConnection(scope, {
-      connection,
-      status: studioHostStatus({ focused, threadId, appId, documentPath, frame: state }),
-    });
+    registrationRef.current = {
+      scope,
+      unregister: registerStudioConnection(scope, {
+        connection,
+        status: studioHostStatus({ focused, threadId, appId, documentPath, frame: state }),
+      }),
+    };
   }, [connection, scope, focused, threadId, appId, documentPath, state]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes this frame from the window's Studio connections when it goes
+  useEffect(() => {
+    if (!connection) return;
+    return () => {
+      const registration = registrationRef.current;
+      if (registration?.scope !== scope) return;
+      registration.unregister();
+      registrationRef.current = null;
+    };
+  }, [connection, scope]);
 
   return {
     state,
     connection,
     frameRef,
     forwardedRef,
-    onLoad: () => setState((current) => (current.loaded ? current : { ...current, loaded: true })),
+    onLoad,
   };
 }
 

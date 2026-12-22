@@ -46,6 +46,7 @@ export function StudioPanel(props: {
           environmentId={props.environmentId}
           scope={props.scope}
           threadId={props.threadId}
+          workspaceRoot={props.workspaceRoot}
           appId={appId}
           httpBaseUrl={httpBaseUrl}
         />

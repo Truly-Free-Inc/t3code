@@ -42,10 +42,10 @@ export const INITIAL_STUDIO_FRAME_STATE: StudioFrameState = {
 export type StudioFramePhase = "loading" | "failed" | "running";
 
 export function studioFramePhase(state: StudioFrameState): StudioFramePhase {
-  if (state.ready || state.api !== null) return "running";
+  if (state.ready) return "running";
   if (state.failure !== null) return "failed";
   // An app without host bridge or page API never says it is up; its page loading is all there is.
-  return state.loaded ? "running" : "loading";
+  return state.api !== null || state.loaded ? "running" : "loading";
 }
 
 /** Gaps of the open app version that are known by now; unknown ones stay false. */
@@ -54,7 +54,7 @@ export function studioCapabilityGaps(state: StudioFrameState): {
   readonly api: boolean;
 } {
   return {
-    files: !state.ready && state.filesSettled,
+    files: !state.ready && state.api !== null && state.filesSettled,
     api: state.api === false,
   };
 }
