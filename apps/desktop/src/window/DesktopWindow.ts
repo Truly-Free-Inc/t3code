@@ -61,6 +61,7 @@ import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeade
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
+import { trustRendererWindow } from "../ipc/trustedRendererWindows.ts";
 import connectingTemplate from "./connecting.html?raw";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
@@ -1016,6 +1017,8 @@ export const make = Effect.gen(function* () {
     });
     const adoptStudioWindow = (studio: Electron.BrowserWindow, frameName: string) => {
       studioWindows.set(frameName, studio);
+      // Its top frame is this app's renderer with the preload, so its IPC is trusted too.
+      const untrust = trustRendererWindow(studio);
       studio.webContents.setZoomLevel(window.webContents.getZoomLevel());
       // Studio runs its own page, so it hears its own window's state, like the main window.
       if (environment.platform === "darwin") {
@@ -1048,6 +1051,7 @@ export const make = Effect.gen(function* () {
         }
       });
       studio.once("closed", () => {
+        untrust();
         if (studioWindows.get(frameName) === studio) studioWindows.delete(frameName);
       });
     };
