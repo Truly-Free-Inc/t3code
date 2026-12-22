@@ -106,10 +106,12 @@ export const STUDIO_COMMANDS_DEFAULT_LIMIT = 40;
 const STUDIO_COMMANDS_MAX_LIMIT = 100;
 
 const StudioListCommandsInput = Schema.Struct({
-  query: Schema.String.check(Schema.isMinLength(1)).annotate({
-    description:
-      "Case-insensitive text to find in a command's id, label or menu path, e.g. rectangle, export, layer.",
-  }),
+  query: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "Case-insensitive text to find in a command's id, label or menu path, e.g. rectangle, export, layer. Omit to list from the start.",
+    }),
+  ),
   limit: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: STUDIO_COMMANDS_MAX_LIMIT })).annotate(
       {

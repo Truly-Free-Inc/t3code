@@ -103,6 +103,41 @@ describe("studio tool handlers", () => {
     }),
   );
 
+  it.effect("answers the steps agents kept guessing at", () =>
+    Effect.gen(function* () {
+      // Opening says how to find the app's new-document command.
+      const opened = yield* openApp(fakeBroker(() => Effect.succeed(host)).broker, "t", {
+        appId: "vectorcraft",
+      });
+      expect(opened.next).toContain("'new'");
+
+      // No query lists commands from the start.
+      const all = yield* listCommands(
+        fakeBroker(() => Effect.succeed([{ id: "a.one" }, { id: "b.two" }])).broker,
+        "t",
+        {},
+      );
+      expect(all.commands.map((command) => command.id)).toEqual(["a.one", "b.two"]);
+
+      // An app without a document inspector points at its own inspect commands.
+      const missing = yield* inspectApp(
+        fakeBroker(() =>
+          Effect.fail(
+            new StudioAutomationError({
+              reason: "app-error",
+              message: "unknown method `document.inspect`",
+            }),
+          ),
+        ).broker,
+        "t",
+        { aspect: "document" },
+      ).pipe(Effect.flip);
+      expect(missing.reason).toBe("unsupported");
+      expect(missing.message).toContain("studio_list_commands");
+      expect(missing.message).toContain("inspect");
+    }),
+  );
+
   it.effect("refuses a path outside the project before asking any window", () =>
     Effect.gen(function* () {
       const { broker, calls } = fakeBroker(() => Effect.succeed(host));

@@ -261,7 +261,7 @@ function pngSize(png: Uint8Array): { width: number; height: number } {
 
 const nextAfterOpen = (host: StudioHostStatus): string =>
   host.api
-    ? "Find commands with studio_list_commands; look with studio_inspect_app."
+    ? "Find commands with studio_list_commands (search 'new' to start a document); look with studio_inspect_app."
     : "This app takes no commands from agents yet; look with studio_inspect_app or ask the user to edit.";
 
 export const openApp = Effect.fn("StudioTools.openApp")(function* (
@@ -331,7 +331,7 @@ export const getStatus = Effect.fn("StudioTools.getStatus")(function* (
 export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
   broker: Broker,
   threadId: string | null,
-  input: { readonly query: string; readonly limit?: number | undefined },
+  input: { readonly query?: string | undefined; readonly limit?: number | undefined },
 ) {
   const raw = yield* invoke(
     broker,
@@ -351,7 +351,7 @@ export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
       "The app listed its commands in a form this tool cannot read. Use studio_inspect_app with aspect ui to see its tools.",
     );
   }
-  return filterCommands(commands, input.query, input.limit ?? STUDIO_COMMANDS_DEFAULT_LIMIT);
+  return filterCommands(commands, input.query ?? "", input.limit ?? STUDIO_COMMANDS_DEFAULT_LIMIT);
 });
 
 export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
@@ -433,17 +433,20 @@ export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
     const screenshot = yield* takeScreenshot(broker, threadId);
     return { aspect: input.aspect, truncated: false, screenshot };
   }
-  const raw = yield* invoke(
-    broker,
-    {
-      threadId,
-      operation: "request",
-      method: input.aspect === "document" ? "document.inspect" : "ui.inspect",
-      params: {},
-      timeoutMs: READ_TIMEOUT_MS,
-    },
-    "read",
-  );
+  const method = input.aspect === "document" ? "document.inspect" : "ui.inspect";
+  const raw = yield* broker
+    .invoke({ threadId, operation: "request", method, params: {}, timeoutMs: READ_TIMEOUT_MS })
+    .pipe(
+      Effect.mapError((error) =>
+        // Apps name their inspectors differently, e.g. FilmCraft's sequence.inspect command.
+        error.reason === "app-error" && /unknown method/i.test(error.message)
+          ? studioError(
+              "unsupported",
+              `This app has no ${input.aspect} inspector. Search studio_list_commands for 'inspect' and run the one it lists, or use aspect screenshot.`,
+            )
+          : toStudioToolError(error, "read"),
+      ),
+    );
   const bounded = boundJson(raw);
   return {
     aspect: input.aspect,
