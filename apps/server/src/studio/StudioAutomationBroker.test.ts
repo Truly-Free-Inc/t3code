@@ -65,8 +65,8 @@ it.effect("routes to the host showing Studio for the thread, then any open, focu
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
-    yield* connectHost(broker, "focused", status({ focused: true }), delivered);
-    yield* connectHost(broker, "newest", status(), delivered);
+    yield* connectHost(broker, "older", status(), delivered);
+    yield* connectHost(broker, "newer", status(), delivered);
 
     const routedTo = Effect.fn(function* (threadId: string | null) {
       const call = yield* broker
@@ -78,6 +78,9 @@ it.effect("routes to the host showing Studio for the thread, then any open, focu
       return request.clientId;
     });
 
+    expect(yield* routedTo("thread-1")).toBe("newer");
+    yield* connectHost(broker, "focused", status({ focused: true }), delivered);
+    yield* connectHost(broker, "newest", status(), delivered);
     expect(yield* routedTo("thread-1")).toBe("focused");
     yield* connectHost(
       broker,
@@ -95,6 +98,10 @@ it.effect("routes to the host showing Studio for the thread, then any open, focu
     yield* connectHost(broker, "open-later", status({ open: true, threadId: null }), delivered);
     expect(yield* routedTo("thread-1")).toBe("open-mine");
     expect(yield* routedTo(null)).toBe("open-later");
+    // Among hosts showing Studio, focus beats recency.
+    yield* connectHost(broker, "open-focused", status({ open: true, focused: true }), delivered);
+    yield* connectHost(broker, "open-last", status({ open: true }), delivered);
+    expect(yield* routedTo(null)).toBe("open-focused");
   }),
 );
 

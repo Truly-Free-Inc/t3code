@@ -104,15 +104,25 @@ const disconnectedError = () =>
     message: "The Hub window closed before Studio answered. Try again.",
   });
 
-const rank = (host: Host, threadId: string | null) => {
+/** Routing keys in preference order; the first that differs decides. */
+const routingKeys = (host: Host, threadId: string | null) => {
   const status = host.status;
-  if (status?.open && threadId !== null && status.threadId === threadId) return 3;
-  if (status?.open) return 2;
-  if (status?.focused) return 1;
-  return 0;
+  return [
+    status?.open && threadId !== null && status.threadId === threadId ? 1 : 0,
+    status?.open ? 1 : 0,
+    status?.focused ? 1 : 0,
+    host.connectOrder,
+  ];
 };
 
-/** The routing rule in the service's doc comment; ties go to the most recently connected host. */
+const prefers = (host: Host, best: Host, threadId: string | null) => {
+  const a = routingKeys(host, threadId);
+  const b = routingKeys(best, threadId);
+  const index = a.findIndex((key, i) => key !== b[i]);
+  return index !== -1 && a[index]! > b[index]!;
+};
+
+/** The routing rule in the service's doc comment. */
 const pickHost = (
   hosts: Iterable<Host>,
   input: Pick<StudioAutomationInvokeInput, "operation" | "threadId">,
@@ -137,12 +147,7 @@ const pickHost = (
     );
   }
   return Effect.succeed(
-    candidates.reduce((best, host) => {
-      const difference = rank(host, input.threadId) - rank(best, input.threadId);
-      return difference > 0 || (difference === 0 && host.connectOrder > best.connectOrder)
-        ? host
-        : best;
-    }),
+    candidates.reduce((best, host) => (prefers(host, best, input.threadId) ? host : best)),
   );
 };
 
