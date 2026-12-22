@@ -1,23 +1,22 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, StudioFigcraftSessionResult } from "@t3tools/contracts";
+import { getMessages } from "gt-react";
+
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { formatEnvironmentQueryError } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 
 /** What `studio.figcraftSession` answers: a short-lived token for the company FigCraft server. */
-export type FigcraftSession =
-  | {
-      readonly status: "ready";
-      readonly server: string;
-      readonly token: string;
-      /** Seconds until the token expires. */
-      readonly expiresIn: number;
-    }
-  | { readonly status: "disabled" }
-  | { readonly status: "unbound"; readonly message: string };
+export type FigcraftSession = StudioFigcraftSessionResult;
 
-/**
- * Mints a FigCraft session on the environment's server; rejects with an Error naming the reason.
- * Placeholder until `getStudioFigcraftSession` lands: FigCraft then runs local-only.
- */
-export async function fetchFigcraftSession(
-  _environmentId: EnvironmentId,
-): Promise<FigcraftSession> {
-  return { status: "disabled" };
+/** Mints a FigCraft session on the environment's server; rejects with an Error naming the reason. */
+export async function fetchFigcraftSession(environmentId: EnvironmentId): Promise<FigcraftSession> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    serverEnvironment.getStudioFigcraftSession,
+    { environmentId, input: {} },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success") return result.value;
+  throw new Error(formatEnvironmentQueryError(result.cause, await getMessages()));
 }
