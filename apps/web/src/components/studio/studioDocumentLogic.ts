@@ -43,6 +43,7 @@ export function resolveStudioSaveTarget(input: {
   if (document !== null) {
     if (!file.saveAs && !file.export)
       return { cwd: document.cwd, relativePath: document.relativePath, becomesDocument: false };
+    if (name === "") return null;
     const folder = studioDirname(document.relativePath);
     return {
       cwd: document.cwd,
@@ -64,7 +65,9 @@ export async function postStudioSave(input: {
   readonly bytes: ArrayBuffer;
   readonly fetch: typeof fetch;
 }): Promise<StudioPostResult> {
-  const response = await input.fetch(input.url, {
+  // Called unbound: a browser's fetch throws "Illegal invocation" when `this` is not the window.
+  const send = input.fetch;
+  const response = await send(input.url, {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
     body: input.bytes,

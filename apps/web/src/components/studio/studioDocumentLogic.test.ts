@@ -69,8 +69,15 @@ describe("resolveStudioSaveTarget", () => {
     ).toEqual({ cwd: "/repo", relativePath: "logo.svg", becomesDocument: false });
   });
 
-  it("has nowhere to write without a workspace", () => {
+  it("has nowhere to write without a workspace or a file name", () => {
     expect(resolveStudioSaveTarget({ document: null, workspaceRoot: null, file: save })).toBe(null);
+    expect(
+      resolveStudioSaveTarget({
+        document,
+        workspaceRoot: null,
+        file: { name: "art/", saveAs: true, export: false },
+      }),
+    ).toBe(null);
   });
 });
 
@@ -87,6 +94,7 @@ describe("postStudioSave", () => {
       ok: true,
     });
     expect(fetch).toHaveBeenCalledWith("https://h/api/s", expect.objectContaining({ body: bytes }));
+    expect(fetch.mock.contexts[0]).toBeUndefined();
     await expect(postStudioSave({ url: "https://h/api/s", bytes, fetch })).resolves.toEqual({
       ok: false,
       status: 413,

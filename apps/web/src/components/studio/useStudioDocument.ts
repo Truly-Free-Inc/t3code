@@ -3,7 +3,7 @@ import {
   atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { studioAppForPath, type EnvironmentId } from "@t3tools/contracts";
+import { studioAppForPath, type EnvironmentId, type StudioAppId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -25,8 +25,11 @@ import { studioSession, useStudioStore } from "./studioStore";
 interface PendingHandoff {
   readonly name: string;
   readonly bytes: ArrayBuffer;
-  /** The app that handed the file off; the bytes go to the next one that is ready. */
+  readonly appId: StudioAppId;
+  /** The app that handed the file off, which must not get it back. */
   readonly source: StudioHostConnection;
+  /** The panel dropped `ready` since the hand-off, so the next ready is the new app's. */
+  armed: boolean;
 }
 
 /** A hand-off waits here, by scope, while the app it belongs to loads. */
@@ -70,19 +73,21 @@ export function useStudioDocument(input: {
     readonly openRequestId: number;
   } | null>(null);
 
-  const document = session.document;
-  const openRequestId = session.openRequestId;
+  const { appId, document, openRequestId } = session;
   const loadFailed = (name: string, reason: string) =>
     setNotice(gt`Couldn't open ${{ name }} from the project: ${{ reason }}.`);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the session's document (or a hand-off) into the app's iframe once the app says it is ready
   useEffect(() => {
+    const handoff = pendingHandoffs.get(scope);
     if (!ready || connection === null) {
       delivered.current = null;
+      if (handoff !== undefined) handoff.armed = true;
       return;
     }
-    const handoff = pendingHandoffs.get(scope);
-    if (handoff !== undefined && handoff.source !== connection) {
+    if (handoff !== undefined && handoff.appId !== appId) pendingHandoffs.delete(scope);
+    else if (handoff !== undefined) {
+      if (!handoff.armed && handoff.source === connection) return;
       pendingHandoffs.delete(scope);
       delivered.current = { connection, openRequestId };
       connection.open(handoff.name, handoff.bytes);
@@ -137,7 +142,7 @@ export function useStudioDocument(input: {
       if (!settled && delivered.current === marker) delivered.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the load runs per document request and connection; the mint and notice helpers are read fresh each run
-  }, [ready, connection, document, openRequestId, httpBaseUrl, scope]);
+  }, [ready, connection, appId, document, openRequestId, httpBaseUrl, scope]);
 
   const save = useStableCallback(async (file: StudioSaveFile) => {
     const current = studioSession(useStudioStore.getState().sessions, scope);
@@ -151,7 +156,7 @@ export function useStudioDocument(input: {
     const failed = (reason: string) =>
       setNotice(gt`Couldn't save ${{ name }} to the project: ${{ reason }}.`);
     if (httpBaseUrl === null) {
-      failed(gt`the environment is not connected`);
+      setNotice(gt`Couldn't save ${{ name }}: the environment is not connected.`);
       return;
     }
     const issued = await createSaveUrl({
@@ -168,7 +173,7 @@ export function useStudioDocument(input: {
     }
     const url = resolveAssetUrl(httpBaseUrl, issued.value.relativeUrl);
     if (url === null) {
-      failed(gt`the environment returned an invalid save URL`);
+      setNotice(gt`Couldn't save ${{ name }}: the environment returned an invalid save URL.`);
       return;
     }
     const posted = await postStudioSave({ url, bytes: file.bytes, fetch }).catch(
@@ -179,7 +184,13 @@ export function useStudioDocument(input: {
       return;
     }
     setNotice(null);
-    if (target.becomesDocument) {
+    const after = studioSession(useStudioStore.getState().sessions, scope);
+    // Adopt only if the session still shows what was saved; another open may have landed meanwhile.
+    const unchanged =
+      after.appId === current.appId &&
+      after.openRequestId === current.openRequestId &&
+      after.document === current.document;
+    if (target.becomesDocument && unchanged) {
       useStudioStore.getState().setDocument(scope, {
         environmentId,
         cwd: target.cwd,
@@ -196,20 +207,21 @@ export function useStudioDocument(input: {
     (file: { readonly name: string; readonly bytes: ArrayBuffer }) => {
       const name = studioBasename(file.name);
       const app = studioAppForPath(name);
-      if (app === null) {
+      const store = useStudioStore.getState();
+      // The app that handed it off already said it cannot open it.
+      if (app === null || app.id === studioSession(store.sessions, scope).appId) {
         setNotice(gt`No Studio app opens ${{ name }}.`);
         return;
       }
-      setNotice(null);
-      const store = useStudioStore.getState();
-      if (app.id === studioSession(store.sessions, scope).appId) {
-        // Same app: nothing reloads, so it opens here and no longer edits the workspace document.
-        store.clearDocument(scope);
-        connection?.open(name, file.bytes);
-        return;
-      }
       if (connection === null) return;
-      pendingHandoffs.set(scope, { name, bytes: file.bytes, source: connection });
+      setNotice(null);
+      pendingHandoffs.set(scope, {
+        name,
+        bytes: file.bytes,
+        appId: app.id,
+        source: connection,
+        armed: false,
+      });
       store.selectApp(scope, app.id);
     },
   );
