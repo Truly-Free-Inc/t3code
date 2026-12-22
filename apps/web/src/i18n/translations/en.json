@@ -1858,6 +1858,26 @@
       }
     ]
   ],
+  "88ce43b22f469266": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used Studio ", ["count"], " time"],
+        "other": ["Used Studio ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9232e09982c08e5e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use Studio ", ["count"], " time"],
+        "other": ["Tried to use Studio ", ["count"], " times"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -5797,6 +5817,11 @@
   "e302d19ce54a659b": "Open a device in the Device panel",
   "23556f5bd5185c9e": "Take a screenshot of the device",
   "0cc9f1ce3cd262ed": "Close a device",
+  "44f288a1b9fda9b0": "Open an app in Studio",
+  "54ce80647d09a141": "Check Studio",
+  "fb37c32887da64b2": "Find Studio commands",
+  "ddceb22508393c75": "Run a Studio command",
+  "172ea073d6a4d158": "Inspect the Studio app",
   "db33e42cde6e999b": "Run a scheduled task",
   "98523561eba124b7": "Manage queued messages",
   "d2979ed0d123c217": "Handle pending questions",
@@ -7640,6 +7665,7 @@
   "e5fd2e5bc474f6f6": "No linked items available.",
   "386a6a7a91f8971f": "Available from a thread.",
   "a431afada3e32d25": "Available after the first message.",
+  "1673c3b576bf91a4": "Not turned on for this server.",
   "e16e8202786b7d0a": "Unmute tab",
   "b9a80f392159f169": "Mute tab",
   "4aade0e144617518": "Browser",
@@ -7649,6 +7675,8 @@
   "3b14d39c5094189f": "Linked items",
   "1764defd1d3b1deb": "Device",
   "c3117cc485d775d5": "Watch an iOS Simulator or Android Emulator.",
+  "6b47af1a28de0642": "Studio",
+  "73e45c05bcb603a7": "Edit images, vector art, designs, video and audio.",
   "e00d3a5841d2ccdc": "Ask a side question while this thread keeps working.",
   "39727ba5f67a4a40": ["Thread on ", ["label"]],
   "f95dc5670367329e": "needs approval",
@@ -24980,6 +25008,7 @@
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "1157f537c401b4c1": "Show subagents",
   "812a2837be6f89a7": "This thread has no subagents yet.",
+  "2205ce5f640ab072": "Studio is not turned on for this server.",
   "af78759c2937cec5": "No subagents in this thread yet.",
   "9a471246c0b75e69": "Subagents",
   "87c43dba480dd8e0": "Watch and open subagents running for this thread.",
