@@ -538,6 +538,57 @@ describe("rightPanelStore", () => {
     expect(panel().activeSurfaceId).toBe(first);
   });
 
+  it("shares a Studio tab with another thread until either side stops it", () => {
+    const store = useRightPanelStore.getState();
+    const id = store.openStudio(refA);
+    const panel = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    store.shareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([{ id, kind: "studio", owner: "env-1:thread-A" }]);
+    // Showing it in the other thread keeps the copy's owner.
+    expect(store.openStudio(refB, id)).toBe(id);
+    expect(panel(refB).surfaces).toEqual([{ id, kind: "studio", owner: "env-1:thread-A" }]);
+    store.unshareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([]);
+    expect(panel(refA).surfaces).toEqual([{ id, kind: "studio" }]);
+
+    // The owner closing the tab takes the copy with it.
+    store.shareStudio(refA, id, refB);
+    store.closeSurface(refA, id);
+    expect(panel(refB).surfaces).toEqual([]);
+    // Only the owner shares its own tab.
+    store.shareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([]);
+  });
+
+  it("restores shared Studio copies only while their owner still holds the tab", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "studio:a",
+          surfaces: [{ id: "studio:a", kind: "studio" }],
+        },
+        "env-1:thread-B": {
+          isOpen: true,
+          activeSurfaceId: "studio:gone",
+          surfaces: [
+            { id: "studio:a", kind: "studio", owner: "env-1:thread-A" },
+            { id: "studio:gone", kind: "studio", owner: "env-1:thread-A" },
+            { id: "studio:mine", kind: "studio", owner: "env-1:thread-B" },
+          ],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refB);
+    expect(panel.surfaces).toEqual([
+      { id: "studio:a", kind: "studio", owner: "env-1:thread-A" },
+      { id: "studio:mine", kind: "studio" },
+    ]);
+    // As when a tab closes, its neighbor is selected.
+    expect(panel.activeSurfaceId).toBe("studio:mine");
+  });
+
   it("gives the single Studio tab of earlier builds an id of its own", () => {
     const migrated = migratePersistedRightPanelState({
       byThreadKey: {

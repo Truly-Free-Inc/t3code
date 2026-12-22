@@ -1,4 +1,6 @@
-import type { StudioApp, StudioAppId, StudioHostStatus } from "@t3tools/contracts";
+import type { StudioApp, StudioAppId } from "@t3tools/contracts";
+
+import type { StudioFrameStatus } from "./studioConnections";
 
 /**
  * The page of an installed app. `hub` names the origin the relay answers; the app's own flags,
@@ -62,17 +64,12 @@ export function studioCapabilityGaps(state: StudioFrameState): {
   };
 }
 
-export function studioHostStatus(input: {
-  readonly focused: boolean;
-  readonly threadId: string | null;
+export function studioFrameStatus(input: {
   readonly appId: StudioAppId;
   readonly documentPath: string | null;
   readonly frame: StudioFrameState;
-}): StudioHostStatus {
+}): StudioFrameStatus {
   return {
-    open: true,
-    focused: input.focused,
-    threadId: input.threadId,
     appId: input.appId,
     documentPath: input.documentPath,
     dirty: input.frame.dirty,

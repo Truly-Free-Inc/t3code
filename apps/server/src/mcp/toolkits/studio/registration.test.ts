@@ -100,7 +100,9 @@ describe("studio tools through the MCP server", () => {
 
         const missing = yield* call("studio_list_commands", { query: "rect" });
         expect(missing.isError).toBe(true);
-        expect(textOf(missing)).toBe("Studio has no app open. Call studio_open_app first.");
+        expect(textOf(missing)).toBe(
+          "This thread has no Studio tab open. Call studio_open_app first.",
+        );
 
         const ran = yield* call("studio_run_command", { command: "x" });
         expect(ran.isError).toBe(true);
@@ -136,7 +138,9 @@ describe("studio tools through the MCP server", () => {
         const failed = yield* call("studio_inspect_app", { aspect: "ui" });
         expect(failed.isError).toBe(true);
         expect(failed.structuredContent).toBeUndefined();
-        expect(textOf(failed)).toBe("Studio has no app open. Call studio_open_app first.");
+        expect(textOf(failed)).toBe(
+          "This thread has no Studio tab open. Call studio_open_app first.",
+        );
 
         // While Studio is off the tools are hidden, so a call cannot reach them.
         const off = yield* call("studio_get_status", {}, false).pipe(Effect.flip);

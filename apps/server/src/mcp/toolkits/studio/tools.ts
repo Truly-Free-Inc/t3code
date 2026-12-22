@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, StudioAppId, StudioHostStatus } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, StudioAppId, StudioTabStatus } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -52,13 +52,13 @@ const StudioOpenAppInput = Schema.Struct({
 });
 
 const StudioOpenAppResult = Schema.Struct({
-  host: StudioHostStatus.annotate({ description: "What the Studio window shows now." }),
+  tab: StudioTabStatus.annotate({ description: "The Studio tab the app opened in." }),
   next: Next,
 });
 
 const StudioOpenAppTool = Tool.make("studio_open_app", {
   description:
-    "Open Studio beside this thread with an app, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. A path, or a different app, replaces the document open in that Studio; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the window's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
+    "Open an app in this thread's Studio tab, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. Studio opens in this thread's own tab, never another thread's, and works while the user views another thread. A path, or a different app, replaces the tab's document; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the tab's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
   parameters: StudioOpenAppInput,
   success: StudioOpenAppResult,
   failure: StudioToolFailure,
@@ -74,13 +74,13 @@ const StudioOpenAppTool = Tool.make("studio_open_app", {
 
 const StudioGetStatusInput = Schema.Struct({
   appId: Schema.optional(
-    StudioAppId.annotate({ description: "Only windows showing this app. Defaults to all." }),
+    StudioAppId.annotate({ description: "Only tabs showing this app. Defaults to all." }),
   ),
 });
 
 const StudioGetStatusResult = Schema.Struct({
-  windows: Schema.Array(StudioHostStatus).annotate({
-    description: "Each connected Hub window with Studio on; `open` false means Studio is hidden.",
+  tabs: Schema.Array(StudioTabStatus).annotate({
+    description: "This thread's Studio tabs, and tabs other threads share with it.",
   }),
   truncated: Truncated,
   next: Next,
@@ -88,7 +88,7 @@ const StudioGetStatusResult = Schema.Struct({
 
 const StudioGetStatusTool = Tool.make("studio_get_status", {
   description:
-    "Read what Studio shows in each connected Hub window: app, document path, unsaved changes (`dirty`), and whether the app can open and save files (`files`) and take commands (`api`). Reads the last reported state, so it is fast and changes nothing. Call it before studio_open_app to reuse a window, or when a Studio call fails.",
+    "Read this thread's Studio tabs, and those shared with it: app, document path, unsaved changes (`dirty`), and whether the app can open and save files (`files`) and take commands (`api`). Reads the last reported state, so it is fast and changes nothing. Call it when a Studio call fails.",
   parameters: StudioGetStatusInput,
   success: StudioGetStatusResult,
   failure: StudioToolFailure,
@@ -139,7 +139,7 @@ const StudioListCommandsResult = Schema.Struct({
 
 const StudioListCommandsTool = Tool.make("studio_list_commands", {
   description:
-    "Find commands of the app open in Studio whose id, label or menu path contains `query`. Apps have hundreds of commands, so search with a word for the action, e.g. ellipse, crop, fade. Returns each command's id, label, menu path, parameter hint and whether it is enabled now. Run one with studio_run_command.",
+    "Find commands of the app in this thread's Studio tab whose id, label or menu path contains `query`. Apps have hundreds of commands, so search with a word for the action, e.g. ellipse, crop, fade. Returns each command's id, label, menu path, parameter hint and whether it is enabled now. Run one with studio_run_command.",
   parameters: StudioListCommandsInput,
   success: StudioListCommandsResult,
   failure: StudioToolFailure,
@@ -207,7 +207,7 @@ export type StudioRunCommandResult = typeof StudioRunCommandResult.Type;
 
 export const StudioRunCommandTool = Tool.make("studio_run_command", {
   description:
-    "Run one command in the app open in Studio, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Returns the app's result, and a screenshot of the app after the change when `look` is true. A call that times out may still have run: check with studio_inspect_app before you retry.",
+    "Run one command in the app in this thread's Studio tab, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Returns the app's result, and a screenshot of the app after the change when `look` is true. A call that times out may still have run: check with studio_inspect_app before you retry.",
   parameters: StudioRunCommandInput,
   success: StudioRunCommandResult,
   failure: StudioToolFailure,
@@ -259,7 +259,7 @@ export type StudioInspectAppResult = typeof StudioInspectAppResult.Type;
 
 export const StudioInspectAppTool = Tool.make("studio_inspect_app", {
   description:
-    "Look at the app open in Studio: the document's structure, the app's interface state, or a screenshot. Use it to check a command's effect or to find the objects a command should act on. Changes nothing. Long JSON is cut, with `truncated` set.",
+    "Look at the app in this thread's Studio tab: the document's structure, the app's interface state, or a screenshot. Use it to check a command's effect or to find the objects a command should act on. Changes nothing. Long JSON is cut, with `truncated` set.",
   parameters: StudioInspectAppInput,
   success: StudioInspectAppResult,
   failure: StudioToolFailure,

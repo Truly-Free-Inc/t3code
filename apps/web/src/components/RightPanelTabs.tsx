@@ -138,6 +138,7 @@ import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { studioApp } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
+import { studioTabOwnerTitle } from "./studio/studioSharing";
 import { studioTabAppId, useStudioStore } from "./studio/studioStore";
 
 export interface RightPanelTabsHandle {
@@ -1335,7 +1336,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     useShallow((store) => studioSurfaceIds.map((id) => studioTabAppId(store.sessions, id))),
   );
   const studioAppNamesById = new Map(
-    studioSurfaceIds.map((id, index) => [id, studioApp(studioTabAppIds[index]!).name]),
+    props.surfaces
+      .filter((surface) => surface.kind === "studio")
+      .map((surface, index) => {
+        const name = studioApp(studioTabAppIds[index]!).name;
+        // A tab shared from another thread names its owner.
+        const owner = surface.owner ? studioTabOwnerTitle(surface.owner) : null;
+        return [surface.id, owner === null ? name : `${name} · ${owner}`];
+      }),
   );
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const splitViewActive = use(SplitViewActiveContext);

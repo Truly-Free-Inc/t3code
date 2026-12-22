@@ -24150,9 +24150,32 @@
     },
     " failed to start"
   ],
+  "010f53052e445384": "This Studio tab is in the main window",
+  "d8fcf35b112f846a": "Return to main window to view Studio",
   "34bf1c2434b428c3": "Studio is off",
   "e12e931fbc41e24d": "Turn it on for this environment in Settings, under Labs.",
   "e8c3b6816bd9ebbb": "Studio needs a direct connection to this environment",
+  "5c592e35fadf7c09": "another thread",
+  "ad0f83e60eb49459": "Share Studio tab",
+  "6f7fef45208ff82b": "Find a thread",
+  "350fe66963377303": "Share with thread…",
+  "76cecba5d6183116": "No other threads in this environment",
+  "439c55aa03faac25": "Shared with",
+  "108a0ac2acab40c9": [
+    "Stop sharing with ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "94ef987362a8ba90": [
+    "Shared from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e2e0975e22365f21": "Stop sharing with this thread",
   "eb915535d04327e3": ["Couldn't sign FigCraft in to the company server: ", ["reason"], "."],
   "72cf0ab29a45c884": "unknown error",
   "ce11da9048650b78": [["app"], " has unsaved changes. Discard them?"],
@@ -25408,6 +25431,9 @@
   "1157f537c401b4c1": "Mostrar subagentes",
   "07c0228ccabbb5af": "Open Studio",
   "4d93536c5875ae50": ["Open ", ["app"], " in Studio"],
+  "bef918b2465aa57f": "Share Studio tab with thread…",
+  "f544e37600313e54": ["Stop sharing Studio tab with ", ["thread"]],
+  "a079fbb8eb801490": ["Stop sharing ", ["thread"], "'s Studio tab with this thread"],
   "812a2837be6f89a7": "Este hilo aún no tiene subagentes.",
   "2205ce5f640ab072": "Studio is not turned on for this server.",
   "af78759c2937cec5": "Aún no hay subagentes en este hilo.",

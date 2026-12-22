@@ -151,8 +151,8 @@ export class StudioError extends Schema.TaggedError<StudioError>()("StudioError"
 
 /**
  * Agent control runs in a client: the server's Studio broker sends a request to a connected Hub
- * window (web or desktop), which answers through the app's relay. Every window with Studio on
- * connects as a host, whether or not it shows Studio, so an agent can ask one to open it.
+ * window (web or desktop), which answers through the app's relay. Every main window with Studio on
+ * connects as a host, so an agent can ask one to open a tab for its thread.
  */
 export const StudioAutomationOperation = Schema.Literals(["status", "open", "request"]);
 export type StudioAutomationOperation = typeof StudioAutomationOperation.Type;
@@ -160,7 +160,7 @@ export type StudioAutomationOperation = typeof StudioAutomationOperation.Type;
 export const StudioAutomationRequest = Schema.Struct({
   requestId: Schema.String,
   operation: StudioAutomationOperation,
-  /** The calling agent's thread; a host opens Studio beside it when it shows that thread. */
+  /** The calling agent's thread: the request reaches only Studio tabs it owns or that are shared with it. */
   threadId: Schema.NullOr(Schema.String),
   /** `open`: the app to show. */
   appId: Schema.optional(StudioAppId),
@@ -173,14 +173,13 @@ export const StudioAutomationRequest = Schema.Struct({
 });
 export type StudioAutomationRequest = typeof StudioAutomationRequest.Type;
 
-/** What one host shows; reported on every change so the broker can route without asking. */
-export const StudioHostStatus = Schema.Struct({
-  /** A Studio surface or window is mounted in this host. */
-  open: Schema.Boolean,
-  /** The host's window has focus. */
-  focused: Schema.Boolean,
-  /** The thread whose panel shows Studio, or null for the dedicated Studio window. */
-  threadId: Schema.NullOr(Schema.String),
+/** One Studio tab a window holds, and the threads whose agents may drive it. */
+export const StudioTabStatus = Schema.Struct({
+  tabId: Schema.String,
+  /** The thread that created the tab. */
+  ownerThreadId: Schema.String,
+  /** Other threads the tab is shared with: their agents drive the same running app. */
+  sharedWith: Schema.Array(Schema.String),
   appId: Schema.NullOr(StudioAppId),
   /** Workspace-relative path of the open document, if it came from the workspace. */
   documentPath: Schema.NullOr(Schema.String),
@@ -190,7 +189,20 @@ export const StudioHostStatus = Schema.Struct({
   /** The open app has its page API (`window.<app>`): agents can run commands in it. */
   api: Schema.Boolean,
 });
+export type StudioTabStatus = typeof StudioTabStatus.Type;
+
+/** What one host holds; reported on every change so the broker can route without asking. */
+export const StudioHostStatus = Schema.Struct({
+  /** The host's window has focus. */
+  focused: Schema.Boolean,
+  /** Every Studio tab running in the window, whether or not it is on screen. */
+  tabs: Schema.Array(StudioTabStatus),
+});
 export type StudioHostStatus = typeof StudioHostStatus.Type;
+
+/** Whether `threadId`'s agents may drive `tab`: it owns the tab, or the tab is shared with it. */
+export const studioTabReachableFrom = (tab: StudioTabStatus, threadId: string): boolean =>
+  tab.ownerThreadId === threadId || tab.sharedWith.includes(threadId);
 
 export const StudioAutomationConnectInput = Schema.Struct({ clientId: Schema.String });
 export type StudioAutomationConnectInput = typeof StudioAutomationConnectInput.Type;
@@ -217,7 +229,7 @@ export const StudioAutomationRespondInput = Schema.Struct({
   connectionId: Schema.String,
   requestId: Schema.String,
   ok: Schema.Boolean,
-  /** `status`: a StudioHostStatus. `open`: a StudioHostStatus after opening. `request`: the method's result. */
+  /** `status`: a StudioHostStatus of the caller's tabs. `open`: the opened tab's StudioTabStatus. `request`: the method's result. */
   result: Schema.optional(Schema.Unknown),
   /** A sentence for the agent when `ok` is false. */
   error: Schema.optional(Schema.String),

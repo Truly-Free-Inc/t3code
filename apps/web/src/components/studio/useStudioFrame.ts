@@ -1,12 +1,5 @@
 import type { StudioAppId } from "@t3tools/contracts";
-import {
-  type RefObject,
-  useEffect,
-  useInsertionEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type RefObject, useEffect, useInsertionEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { registerStudioConnection } from "./studioConnections";
@@ -14,29 +7,9 @@ import { createStudioFrameSession, type StudioFrameForwardedEvents } from "./stu
 import { createStudioFrameNonce, type StudioHostConnection } from "./studioHost";
 import {
   INITIAL_STUDIO_FRAME_STATE,
-  studioHostStatus,
+  studioFrameStatus,
   type StudioFrameState,
 } from "./studioPanelModel";
-
-const focusSubscriptions = new WeakMap<Window, (listener: () => void) => () => void>();
-
-/** One subscribe function per window, so useSyncExternalStore keeps its subscription. */
-function subscribeFocus(view: Window) {
-  let subscribe = focusSubscriptions.get(view);
-  if (!subscribe) {
-    subscribe = (listener) => {
-      // Focus moving into the app's frame blurs the window, yet its document still has focus.
-      view.addEventListener("focus", listener);
-      view.addEventListener("blur", listener);
-      return () => {
-        view.removeEventListener("focus", listener);
-        view.removeEventListener("blur", listener);
-      };
-    };
-    focusSubscriptions.set(view, subscribe);
-  }
-  return subscribe;
-}
 
 /**
  * The live connection to one mounted app frame: what the app has said so far, and its entry in
@@ -45,7 +18,6 @@ function subscribeFocus(view: Window) {
 export function useStudioFrame(input: {
   readonly scope: string;
   readonly appId: StudioAppId;
-  readonly threadId: string | null;
   readonly documentPath: string | null;
   readonly view: Window;
 }): {
@@ -58,12 +30,11 @@ export function useStudioFrame(input: {
   /** Handlers the frame's events also go to; set with useStudioFrameForwarding. */
   readonly forwardedRef: RefObject<StudioFrameForwardedEvents>;
 } {
-  const { scope, appId, threadId, documentPath, view } = input;
+  const { scope, appId, documentPath, view } = input;
   const [nonce] = useState(createStudioFrameNonce);
   const [state, setState] = useState<StudioFrameState>(INITIAL_STUDIO_FRAME_STATE);
   const [connection, setConnection] = useState<StudioHostConnection | null>(null);
   const forwardedRef = useRef<StudioFrameForwardedEvents>({});
-  const focused = useSyncExternalStore(subscribeFocus(view), () => view.document.hasFocus());
   const registrationRef = useRef<{ readonly scope: string; readonly unregister: () => void }>(null);
 
   const frameRef = useStableCallback((frame: HTMLIFrameElement | null) => {
@@ -98,11 +69,11 @@ export function useStudioFrame(input: {
       scope,
       unregister: registerStudioConnection(scope, {
         connection,
-        status: studioHostStatus({ focused, threadId, appId, documentPath, frame: state }),
+        status: studioFrameStatus({ appId, documentPath, frame: state }),
         apiSettled: state.api !== null,
       }),
     };
-  }, [connection, scope, focused, threadId, appId, documentPath, state]);
+  }, [connection, scope, appId, documentPath, state]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes this frame from the window's Studio connections when it goes
   useEffect(() => {

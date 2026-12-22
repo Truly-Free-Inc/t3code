@@ -15,7 +15,7 @@ Studio is in Labs and off by default. Turn on **Settings → Labs → Studio** f
 
 The first time you open an app, The Hub downloads it once to your server, which can take a minute for the larger apps. After that it opens straight away.
 
-Studio stays open in the background when you switch to another tab in the panel, so you can come back to your work where you left it.
+Each Studio tab belongs to the thread you opened it in. It keeps running in the background when you switch to another tab or another thread, so you come back to your work where you left it. Studio doesn't run inside a popped-out thread window; return the thread to the main window to see it.
 
 ## Save to your project
 
@@ -23,13 +23,23 @@ When you opened a file from your project, the app's **Save** writes it back to t
 
 Files up to 512 MB save when you're connected directly, on the same machine or over your LAN or Tailscale. Through T3 Connect or another relay, saves are limited to 50 MB.
 
+## Share a Studio tab with another thread
+
+To work on the same document from two threads, open the share menu in the Studio tab's header and choose **Share with thread…**, then pick a thread. You can also use **Share Studio tab with thread…** in the command palette. The tab then appears in that thread's panel too. It's the same running app, not a copy: edits show in both threads, and agents in both threads can work in it.
+
+A shared tab names the thread it came from. To stop sharing, choose **Stop sharing** in the share menu, from either thread, or close the tab in the thread it was shared with. Closing the tab in the thread that owns it closes it everywhere.
+
+You can share a tab only with threads on the same server.
+
 ## The Studio window
 
-Open Studio in its own window for more room. The window starts the app fresh, so save your work in the side panel first; whatever is open there doesn't move across.
+Open Studio in its own window for more room. The window starts the app fresh, so save your work in the side panel first; whatever is open there doesn't move across. The Studio window isn't part of any thread, so agents don't work in it.
 
 ## Ask an agent to work in Studio
 
-Ask an agent in a thread to do something in Studio, such as "open logo.svg in VectorCraft and make the background transparent" or "trim the first five seconds off intro.mp4". The agent works in the Studio you have open next to that thread, and you can watch it as it goes.
+Ask an agent in a thread to do something in Studio, such as "open logo.svg in VectorCraft and make the background transparent" or "trim the first five seconds off intro.mp4". The agent works only in that thread's own Studio tabs and in tabs shared with that thread, never in another thread's. Open the thread to watch it as it goes.
+
+If the thread has no Studio tab yet, the agent opens one in the Hub window you used most recently, even while you're looking at another thread. An agent never replaces a document with unsaved changes.
 
 Agents need a Hub window open to use Studio. If none is open, the agent will tell you.
 
@@ -49,3 +59,4 @@ PhotoCraft works on its own today: open and save files with its own menus.
 
 - **App preferences reset.** Settings you change inside an app, such as panel layout or recent colours, aren't kept between sessions.
 - **Save before you leave.** Studio doesn't save for you, and an app reloaded in a new window starts empty.
+- **Desktop and web only.** The mobile apps don't show Studio.

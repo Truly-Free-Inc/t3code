@@ -49,7 +49,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
   expect(definitions).toMatchInlineSnapshot(`
     [
       {
-        "descriptionSha256": "3970364c372a8791e62f2e013d6c15d57ea363147a4e2df9a3c69f2d4e250f83",
+        "descriptionSha256": "a07e388e21489088fb102b2d678c62368b878fbf6fc5337e71e97f21663a6684",
         "destructive": true,
         "idempotent": false,
         "name": "studio_open_app",
@@ -58,7 +58,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Open Studio app",
       },
       {
-        "descriptionSha256": "6d04a4a2f943f802b0fc38a08a2d1b9f1ba0833a65501b3a435aba30f5c2a204",
+        "descriptionSha256": "a63bae0af91afd3f806e8755b71c3863477b12c526959ae6f28b3eed0eec3f85",
         "destructive": false,
         "idempotent": true,
         "name": "studio_get_status",
@@ -67,7 +67,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Get Studio status",
       },
       {
-        "descriptionSha256": "83823d7e7f3bde83f7c31019e1e1b4835324cef1af912c237a404ce4b7d8d419",
+        "descriptionSha256": "fdc2ece896600ef08f8264672e4cd109ddc81e44d5137db70ce15c3d15aab376",
         "destructive": false,
         "idempotent": true,
         "name": "studio_list_commands",
@@ -76,7 +76,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Find Studio commands",
       },
       {
-        "descriptionSha256": "1fa2225acd6be22e844a061b4ffc42897b6808a18033c4fdccb6bfcc64e20813",
+        "descriptionSha256": "8e89bac755d0c2746252b9960adeb66f58b2fefb72be10b7bfbb13a88f196ec6",
         "destructive": true,
         "idempotent": false,
         "name": "studio_run_command",
@@ -85,7 +85,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Run Studio command",
       },
       {
-        "descriptionSha256": "5cd7a9777ebf6fb00c903b359d7f16bf3516d88e0efe21a5687a0cd2bf1eb526",
+        "descriptionSha256": "1cf28faf901bb714158cffbbd34568d32fd0f4e73b4a16bd2d299c2b9d03dbb3",
         "destructive": false,
         "idempotent": true,
         "name": "studio_inspect_app",

@@ -3,20 +3,17 @@ import type {
   EnvironmentId,
   ScopedThreadRef,
   StudioAutomationRequest,
-  StudioHostStatus,
   ThreadId,
 } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  closedStudioHostStatus,
   dispatchStudioAutomationRequest,
-  representativeStudioScope,
   type StudioAutomationWindow,
+  type StudioWindowTab,
 } from "./studioAutomationDispatch";
-import type { StudioConnectionEntry } from "./studioConnections";
+import type { StudioConnectionEntry, StudioFrameStatus } from "./studioConnections";
 import type { StudioHostConnection } from "./studioHost";
-import { STUDIO_WINDOW_SCOPE } from "./studioStore";
 
 const ENV = "env-a" as EnvironmentId;
 const OTHER_ENV = "env-b" as EnvironmentId;
@@ -25,11 +22,12 @@ const ref = (threadId: string, environmentId = ENV): ScopedThreadRef => ({
   threadId: threadId as ThreadId,
 });
 
-const status = (overrides: Partial<StudioHostStatus> = {}): StudioHostStatus => ({
-  ...closedStudioHostStatus(false),
-  open: true,
+const status = (overrides: Partial<StudioFrameStatus> = {}): StudioFrameStatus => ({
   appId: "photocraft",
+  documentPath: null,
+  dirty: false,
   files: true,
+  api: false,
   ...overrides,
 });
 
@@ -42,21 +40,21 @@ const connection = (request: StudioHostConnection["request"] = async () => null)
     dispose: () => {},
   }) satisfies StudioHostConnection;
 
-/** Each thread's one Studio tab in these fakes, unless `tabs` lists none for it. */
+/** A thread's own Studio tab in these fakes. */
 const tabScope = (thread: ScopedThreadRef) => `${scopedThreadKey(thread)}::studio:tab`;
 
-function fakeWindow(
-  options: {
-    shown?: ScopedThreadRef | null;
-    studioWindow?: boolean;
-    studioWindowEnvironmentId?: string | null;
-    /** Threads (by id) that have a Studio tab; every thread when absent. */
-    tabs?: readonly string[];
-  } = {},
-) {
+const ownTab = (threadId: string, sharedWith: readonly string[] = []): StudioWindowTab => ({
+  scope: tabScope(ref(threadId)),
+  tabId: "studio:tab",
+  owner: ref(threadId),
+  sharedWith,
+});
+
+function fakeWindow(options: { tabs?: ReadonlyArray<StudioWindowTab> } = {}) {
   const entries = new Map<string, StudioConnectionEntry>();
   const listeners = new Set<() => void>();
   const calls: Array<[string, ...unknown[]]> = [];
+  let tabs = options.tabs ?? [];
   const win: StudioAutomationWindow = {
     environmentId: ENV,
     entries: () => entries,
@@ -65,18 +63,16 @@ function fakeWindow(
       return () => listeners.delete(listener);
     },
     focused: () => true,
-    shownThread: () => options.shown ?? null,
-    isStudioWindow: () => options.studioWindow ?? false,
-    studioWindowScope: () => (options.studioWindow ? STUDIO_WINDOW_SCOPE : null),
-    studioWindowEnvironmentId: () =>
-      options.studioWindowEnvironmentId === undefined ? ENV : options.studioWindowEnvironmentId,
+    tabs: () => tabs,
     workspaceRoot: (thread) => (thread.threadId === "t-root" ? null : `/ws/${thread.threadId}`),
     selectApp: (...args) => calls.push(["selectApp", ...args]),
     openDocument: (...args) => calls.push(["openDocument", ...args]),
-    studioTabScope: (thread) =>
-      options.tabs === undefined || options.tabs.includes(thread.threadId)
-        ? tabScope(thread)
-        : null,
+    studioTabScope: (thread, _appId, owned) =>
+      tabs.find(
+        (tab) =>
+          tab.owner.threadId === thread.threadId ||
+          (owned !== true && tab.sharedWith.includes(thread.threadId)),
+      )?.scope ?? null,
     newStudioTabScope: (thread) => `${scopedThreadKey(thread)}::studio:new`,
     showStudio: (...args) => calls.push(["showStudio", ...args]),
   };
@@ -84,13 +80,16 @@ function fakeWindow(
     entries.set(scope, entry);
     for (const listener of listeners) listener();
   };
-  return { win, entries, register, calls, listeners };
+  const setTabs = (next: ReadonlyArray<StudioWindowTab>) => {
+    tabs = next;
+  };
+  return { win, entries, register, calls, listeners, setTabs };
 }
 
 const request = (overrides: Partial<StudioAutomationRequest>): StudioAutomationRequest => ({
   requestId: "r1",
   operation: "status",
-  threadId: null,
+  threadId: "t1",
   timeoutMs: 5_000,
   ...overrides,
 });
@@ -99,110 +98,179 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("representativeStudioScope", () => {
-  it("prefers the routed thread, then the Studio window, then the latest, within the environment", () => {
-    const { win, entries } = fakeWindow({ shown: ref("t2") });
-    entries.set(tabScope(ref("x", OTHER_ENV)), {
-      connection: connection(),
-      status: status(),
-    });
-    expect(representativeStudioScope(win)).toBeNull();
-    entries.set(tabScope(ref("t1")), { connection: connection(), status: status() });
-    entries.set(tabScope(ref("t3")), { connection: connection(), status: status() });
-    expect(representativeStudioScope(win)).toBe(tabScope(ref("t3")));
-    entries.set(STUDIO_WINDOW_SCOPE, { connection: connection(), status: status() });
-    expect(representativeStudioScope(win)).toBe(STUDIO_WINDOW_SCOPE);
-    entries.set(tabScope(ref("t2")), { connection: connection(), status: status() });
-    expect(representativeStudioScope(win)).toBe(tabScope(ref("t2")));
-  });
-});
+describe("studio tab ownership", () => {
+  it("never reaches another thread's unshared tab, and opens the caller's own instead", async () => {
+    vi.useFakeTimers();
+    const { win, register, calls } = fakeWindow({ tabs: [ownTab("t2")] });
+    const call = vi.fn(async () => "t2's document");
+    register(tabScope(ref("t2")), { connection: connection(call), status: status({ api: true }) });
 
-describe("dispatchStudioAutomationRequest", () => {
-  it("reports a closed, focused status when no Studio is mounted", async () => {
-    const { win } = fakeWindow();
+    await expect(
+      dispatchStudioAutomationRequest(win, request({ operation: "request", method: "read" })),
+    ).resolves.toEqual({
+      ok: false,
+      error: "This thread has no Studio tab open in this Hub window. Call studio_open_app first.",
+    });
     await expect(dispatchStudioAutomationRequest(win, request({}))).resolves.toEqual({
       ok: true,
-      result: closedStudioHostStatus(true),
+      result: { focused: true, tabs: [] },
     });
-  });
-
-  it("opens a document beside the shown thread and waits for the app", async () => {
-    vi.useFakeTimers();
-    const shown = ref("t1");
-    const { win, register, calls, listeners } = fakeWindow({ shown });
-    const pending = dispatchStudioAutomationRequest(
-      win,
-      request({ operation: "open", threadId: "t1", path: "art/logo.svg" }),
-    );
-    expect(calls).toEqual([
-      ["selectApp", tabScope(shown), "vectorcraft"],
-      [
-        "openDocument",
-        tabScope(shown),
-        "vectorcraft",
-        { environmentId: ENV, cwd: "/ws/t1", relativePath: "art/logo.svg" },
-      ],
-      ["showStudio", shown, tabScope(shown)],
-    ]);
-    // A stale app does not count; the requested one with its bridge does.
-    register(tabScope(shown), { connection: connection(), status: status() });
-    const ready = status({ appId: "vectorcraft", documentPath: "art/logo.svg" });
-    register(tabScope(shown), { connection: connection(), status: ready });
-    await expect(pending).resolves.toEqual({ ok: true, result: { ...ready, focused: true } });
-    expect(listeners.size).toBe(0);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("waits for the page API that starts after the app's file bridge", async () => {
-    const shown = ref("t1");
-    const { win, register } = fakeWindow({ shown });
-    const pending = dispatchStudioAutomationRequest(
-      win,
-      request({ operation: "open", threadId: "t1", appId: "vectorcraft" }),
-    );
-    const bridged = status({ appId: "vectorcraft" });
-    register(tabScope(shown), { connection: connection(), status: bridged, apiSettled: false });
-    await Promise.resolve();
-    await Promise.resolve();
-    const started = { ...bridged, api: true };
-    register(tabScope(shown), { connection: connection(), status: started, apiSettled: true });
-    await expect(pending).resolves.toEqual({ ok: true, result: { ...started, focused: true } });
-  });
-
-  it("never replaces a document with unsaved changes", async () => {
-    const shown = ref("t1");
-    const { win, register, calls } = fakeWindow({ shown });
-    register(tabScope(shown), {
-      connection: connection(),
-      status: status({ appId: "vectorcraft", documentPath: "art/a.svg", dirty: true }),
-    });
-    const answer = await dispatchStudioAutomationRequest(
-      win,
-      request({ operation: "open", threadId: "t1", path: "art/logo.svg" }),
-    );
-    expect(answer).toMatchObject({ ok: false });
-    expect(calls).toEqual([]);
-  });
-
-  it("adds a Studio tab when the shown thread has none", async () => {
-    vi.useFakeTimers();
-    const shown = ref("t1");
-    const { win, calls } = fakeWindow({ shown, tabs: [] });
     const pending = dispatchStudioAutomationRequest(
       win,
       request({ operation: "open", appId: "photocraft", timeoutMs: 1_000 }),
     );
-    const added = `${scopedThreadKey(shown)}::studio:new`;
+    const added = `${scopedThreadKey(ref("t1"))}::studio:new`;
     expect(calls).toEqual([
       ["selectApp", added, "photocraft"],
-      ["showStudio", shown, added],
+      ["showStudio", ref("t1"), added],
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await pending;
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("lets both threads drive a shared tab until sharing stops", async () => {
+    const shared = ownTab("t1", ["t2"]);
+    const { win, register, setTabs } = fakeWindow({ tabs: [shared] });
+    const call = vi.fn(async (method: string) => ({ done: method }));
+    register(shared.scope, { connection: connection(call), status: status({ api: true }) });
+
+    for (const threadId of ["t1", "t2"]) {
+      await expect(
+        dispatchStudioAutomationRequest(
+          win,
+          request({ operation: "request", threadId, method: "engine.commands" }),
+        ),
+      ).resolves.toEqual({ ok: true, result: { done: "engine.commands" } });
+    }
+    await expect(
+      dispatchStudioAutomationRequest(win, request({ threadId: "t2" })),
+    ).resolves.toEqual({
+      ok: true,
+      result: {
+        focused: true,
+        tabs: [
+          {
+            tabId: "studio:tab",
+            ownerThreadId: "t1",
+            sharedWith: ["t2"],
+            ...status({ api: true }),
+          },
+        ],
+      },
+    });
+
+    setTabs([{ ...shared, sharedWith: [] }]);
+    await expect(
+      dispatchStudioAutomationRequest(
+        win,
+        request({ operation: "request", threadId: "t2", method: "engine.commands" }),
+      ),
+    ).resolves.toMatchObject({ ok: false });
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens a new document in the caller's own tab, never in a tab shared with it", async () => {
+    vi.useFakeTimers();
+    const shared = ownTab("t1", ["t2"]);
+    const { win, calls } = fakeWindow({ tabs: [shared] });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", threadId: "t2", path: "a.png", timeoutMs: 1_000 }),
+    );
+    const added = `${scopedThreadKey(ref("t2"))}::studio:new`;
+    expect(calls.map(([name, scope]) => [name, scope])).toEqual([
+      ["selectApp", added],
+      ["openDocument", added],
+      ["showStudio", ref("t2")],
     ]);
     await vi.advanceTimersByTimeAsync(1_000);
     await pending;
   });
 
+  it("refuses a caller with no thread", async () => {
+    const { win, calls } = fakeWindow({ tabs: [ownTab("t1")] });
+    for (const operation of ["open", "request"] as const) {
+      const answer = await dispatchStudioAutomationRequest(
+        win,
+        request({ operation, threadId: null, appId: "photocraft", method: "x" }),
+      );
+      expect(answer.ok).toBe(false);
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("dispatchStudioAutomationRequest", () => {
+  it("reports no tabs, focused, when the thread has none running", async () => {
+    const { win } = fakeWindow();
+    await expect(dispatchStudioAutomationRequest(win, request({}))).resolves.toEqual({
+      ok: true,
+      result: { focused: true, tabs: [] },
+    });
+  });
+
+  it("opens a document in the thread's tab and waits for the app", async () => {
+    vi.useFakeTimers();
+    const thread = ref("t1");
+    const { win, register, calls, listeners } = fakeWindow({ tabs: [ownTab("t1")] });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", path: "art/logo.svg" }),
+    );
+    expect(calls).toEqual([
+      ["selectApp", tabScope(thread), "vectorcraft"],
+      [
+        "openDocument",
+        tabScope(thread),
+        "vectorcraft",
+        { environmentId: ENV, cwd: "/ws/t1", relativePath: "art/logo.svg" },
+      ],
+      ["showStudio", thread, tabScope(thread)],
+    ]);
+    // A stale app does not count; the requested one with its bridge does.
+    register(tabScope(thread), { connection: connection(), status: status() });
+    const ready = status({ appId: "vectorcraft", documentPath: "art/logo.svg" });
+    register(tabScope(thread), { connection: connection(), status: ready });
+    await expect(pending).resolves.toEqual({
+      ok: true,
+      result: { tabId: "studio:tab", ownerThreadId: "t1", sharedWith: [], ...ready },
+    });
+    expect(listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("waits for the page API that starts after the app's file bridge", async () => {
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1")] });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", appId: "vectorcraft" }),
+    );
+    const bridged = status({ appId: "vectorcraft" });
+    register(tabScope(ref("t1")), { connection: connection(), status: bridged, apiSettled: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    const started = { ...bridged, api: true };
+    register(tabScope(ref("t1")), { connection: connection(), status: started, apiSettled: true });
+    await expect(pending).resolves.toMatchObject({ ok: true, result: started });
+  });
+
+  it("never replaces a document with unsaved changes", async () => {
+    const { win, register, calls } = fakeWindow({ tabs: [ownTab("t1")] });
+    register(tabScope(ref("t1")), {
+      connection: connection(),
+      status: status({ appId: "vectorcraft", documentPath: "art/a.svg", dirty: true }),
+    });
+    const answer = await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", path: "art/logo.svg" }),
+    );
+    expect(answer).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
+  });
+
   it("refuses a path when the thread's workspace is unknown", async () => {
-    const { win, calls } = fakeWindow({ shown: ref("t1") });
+    const { win, calls } = fakeWindow();
     await expect(
       dispatchStudioAutomationRequest(
         win,
@@ -215,17 +283,13 @@ describe("dispatchStudioAutomationRequest", () => {
     expect(calls).toEqual([]);
   });
 
-  it("opens in the Studio window and fails at the deadline when the app never loads", async () => {
+  it("fails at the deadline when the app never loads", async () => {
     vi.useFakeTimers();
-    const { win, calls } = fakeWindow({ studioWindow: true });
+    const { win } = fakeWindow({ tabs: [ownTab("t1")] });
     const pending = dispatchStudioAutomationRequest(
       win,
       request({ operation: "open", appId: "soundcraft", timeoutMs: 2_000 }),
     );
-    expect(calls).toEqual([
-      ["selectApp", STUDIO_WINDOW_SCOPE, "soundcraft"],
-      ["showStudio", null, STUDIO_WINDOW_SCOPE],
-    ]);
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(pending).resolves.toEqual({
       ok: false,
@@ -235,9 +299,9 @@ describe("dispatchStudioAutomationRequest", () => {
 
   it("refuses a path outside the project without touching the window", async () => {
     for (const path of ["/etc/a.png", "\\\\host\\a.png", "~/a.png", "D:\\a.png", "a/../../b.png"]) {
-      const { win, calls } = fakeWindow({ shown: ref("t1") });
+      const { win, calls } = fakeWindow();
       await expect(
-        dispatchStudioAutomationRequest(win, request({ operation: "open", threadId: "t1", path })),
+        dispatchStudioAutomationRequest(win, request({ operation: "open", path })),
       ).resolves.toEqual({
         ok: false,
         error: "studio_open_app takes a path relative to the project, such as assets/logo.svg.",
@@ -246,64 +310,24 @@ describe("dispatchStudioAutomationRequest", () => {
     }
   });
 
-  it("keeps the Studio window to the environment it was opened for", async () => {
-    const { win, register, calls } = fakeWindow({
-      studioWindow: true,
-      studioWindowEnvironmentId: OTHER_ENV,
-    });
+  it("answers only for tabs of its own environment", async () => {
+    const foreign: StudioWindowTab = {
+      scope: tabScope(ref("t1", OTHER_ENV)),
+      tabId: "studio:tab",
+      owner: ref("t1", OTHER_ENV),
+      sharedWith: [],
+    };
+    const { win, register } = fakeWindow({ tabs: [foreign] });
     const call = vi.fn(async () => "secret");
-    register(STUDIO_WINDOW_SCOPE, {
-      connection: connection(call),
-      status: status({ documentPath: "private/plan.fig" }),
-    });
-
-    expect(representativeStudioScope(win)).toBeNull();
-    await expect(dispatchStudioAutomationRequest(win, request({}))).resolves.toEqual({
-      ok: true,
-      result: closedStudioHostStatus(true),
-    });
+    register(foreign.scope, { connection: connection(call), status: status({ api: true }) });
     await expect(
       dispatchStudioAutomationRequest(win, request({ operation: "request", method: "read" })),
-    ).resolves.toEqual({
-      ok: false,
-      error: "Studio isn't open in this Hub window. Open it first.",
-    });
-    const opened = await dispatchStudioAutomationRequest(
-      win,
-      request({ operation: "open", appId: "figcraft" }),
-    );
-    expect(opened.ok).toBe(false);
-    expect(call).not.toHaveBeenCalled();
-    expect(calls).toEqual([]);
-  });
-
-  it("answers for a thread's panel only to that thread's environment", async () => {
-    const { win, register } = fakeWindow({ shown: ref("t1", OTHER_ENV) });
-    const call = vi.fn(async () => "secret");
-    register(scopedThreadKey(ref("t1", OTHER_ENV)), {
-      connection: connection(call),
-      status: status(),
-    });
-    await expect(
-      dispatchStudioAutomationRequest(
-        win,
-        request({ operation: "request", threadId: "t1", method: "read" }),
-      ),
-    ).resolves.toEqual({
-      ok: false,
-      error: "Studio isn't open in this Hub window. Open it first.",
-    });
+    ).resolves.toMatchObject({ ok: false });
     expect(call).not.toHaveBeenCalled();
   });
 
-  it("refuses to open when the window shows no thread of the environment", async () => {
-    const { win } = fakeWindow({ shown: ref("t1", OTHER_ENV) });
-    const result = await dispatchStudioAutomationRequest(win, request({ operation: "open" }));
-    expect(result.ok).toBe(false);
-  });
-
-  it("runs a request against the thread's Studio and reports the app's error", async () => {
-    const { win, register } = fakeWindow({ shown: ref("t2") });
+  it("runs a request against the thread's tab and reports the app's error", async () => {
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1"), ownTab("t2")] });
     const call = vi.fn(async (method: string) => {
       if (method === "bad") throw new Error("Unknown method bad");
       return { done: method };
@@ -313,29 +337,20 @@ describe("dispatchStudioAutomationRequest", () => {
     await expect(
       dispatchStudioAutomationRequest(
         win,
-        request({ operation: "request", threadId: "t1", method: "engine.execute", params: [1] }),
+        request({ operation: "request", method: "engine.execute", params: [1] }),
       ),
     ).resolves.toEqual({ ok: true, result: { done: "engine.execute" } });
     expect(call).toHaveBeenCalledWith("engine.execute", [1], 5_000);
     await expect(
-      dispatchStudioAutomationRequest(
-        win,
-        request({ operation: "request", threadId: "t1", method: "bad" }),
-      ),
+      dispatchStudioAutomationRequest(win, request({ operation: "request", method: "bad" })),
     ).resolves.toEqual({ ok: false, error: "Unknown method bad" });
   });
 
-  it("answers rather than throws when nothing can take a request", async () => {
+  it("answers rather than throws", async () => {
     const { win } = fakeWindow();
-    await expect(
-      dispatchStudioAutomationRequest(win, request({ operation: "request", method: "x" })),
-    ).resolves.toEqual({
-      ok: false,
-      error: "Studio isn't open in this Hub window. Open it first.",
-    });
     const throwing = {
       ...win,
-      entries: () => {
+      tabs: () => {
         throw new Error("boom");
       },
     };

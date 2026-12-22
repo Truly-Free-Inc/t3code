@@ -4,6 +4,7 @@ import type {
   StudioAutomationRequest,
   StudioAutomationStreamEvent,
   StudioHostStatus,
+  StudioTabStatus,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,15 +16,21 @@ import * as StudioAutomationBroker from "./StudioAutomationBroker.ts";
 
 const makeBroker = StudioAutomationBroker.make.pipe(Effect.provide(NodeCrypto.layer));
 
-const status = (overrides: Partial<StudioHostStatus> = {}): StudioHostStatus => ({
-  open: false,
-  focused: false,
-  threadId: null,
-  appId: null,
+const tab = (overrides: Partial<StudioTabStatus> = {}): StudioTabStatus => ({
+  tabId: "studio:1",
+  ownerThreadId: "thread-1",
+  sharedWith: [],
+  appId: "photocraft",
   documentPath: null,
   dirty: false,
-  files: false,
-  api: false,
+  files: true,
+  api: true,
+  ...overrides,
+});
+
+const status = (overrides: Partial<StudioHostStatus> = {}): StudioHostStatus => ({
+  focused: false,
+  tabs: [],
   ...overrides,
 });
 
@@ -61,14 +68,14 @@ const answer = (broker: Broker, request: Delivered, result: unknown) =>
     result,
   });
 
-it.effect("routes to the host showing Studio for the thread, then any open, focused, newest", () =>
+it.effect("opens in the window holding the thread's tab, else the most recently focused", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
-    yield* connectHost(broker, "older", status(), delivered);
+    const older = yield* connectHost(broker, "older", status(), delivered);
     yield* connectHost(broker, "newer", status(), delivered);
 
-    const routedTo = Effect.fn(function* (threadId: string | null) {
+    const routedTo = Effect.fn(function* (threadId: string) {
       const call = yield* broker
         .invoke({ threadId, operation: "open", appId: "photocraft" })
         .pipe(Effect.forkScoped);
@@ -79,33 +86,80 @@ it.effect("routes to the host showing Studio for the thread, then any open, focu
     });
 
     expect(yield* routedTo("thread-1")).toBe("newer");
-    yield* connectHost(broker, "focused", status({ focused: true }), delivered);
+    yield* broker.report({
+      clientId: "older",
+      connectionId: older,
+      status: status({ focused: true }),
+    });
     yield* connectHost(broker, "newest", status(), delivered);
-    expect(yield* routedTo("thread-1")).toBe("focused");
+    // Focus is remembered after the window loses it.
+    yield* broker.report({ clientId: "older", connectionId: older, status: status() });
+    expect(yield* routedTo("thread-1")).toBe("older");
+    // Another thread's tab never draws a thread's open.
     yield* connectHost(
       broker,
-      "open-other",
-      status({ open: true, threadId: "thread-2" }),
+      "other-thread",
+      status({ focused: true, tabs: [tab({ ownerThreadId: "thread-2" })] }),
       delivered,
     );
-    expect(yield* routedTo("thread-1")).toBe("open-other");
-    yield* connectHost(
-      broker,
-      "open-mine",
-      status({ open: true, threadId: "thread-1" }),
-      delivered,
-    );
-    yield* connectHost(broker, "open-later", status({ open: true, threadId: null }), delivered);
-    expect(yield* routedTo("thread-1")).toBe("open-mine");
-    expect(yield* routedTo(null)).toBe("open-later");
-    // Among hosts showing Studio, focus beats recency.
-    yield* connectHost(broker, "open-focused", status({ open: true, focused: true }), delivered);
-    yield* connectHost(broker, "open-last", status({ open: true }), delivered);
-    expect(yield* routedTo(null)).toBe("open-focused");
+    expect(yield* routedTo("thread-1")).toBe("other-thread");
+    yield* connectHost(broker, "mine", status({ tabs: [tab()] }), delivered);
+    expect(yield* routedTo("thread-1")).toBe("mine");
+    expect(yield* routedTo("thread-3")).toBe("other-thread");
   }),
 );
 
-it.effect("sends open to a host not showing Studio and returns its answer", () =>
+it.effect("sends a thread's request only to a tab it owns or that is shared with it", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const delivered = yield* Queue.unbounded<Delivered>();
+    const shared = tab({ ownerThreadId: "thread-1", sharedWith: ["thread-2"] });
+    const host = yield* connectHost(
+      broker,
+      "client-1",
+      status({ focused: true, tabs: [shared] }),
+      delivered,
+    );
+    yield* connectHost(
+      broker,
+      "client-2",
+      status({ tabs: [tab({ ownerThreadId: "thread-3" })] }),
+      delivered,
+    );
+
+    const routedTo = Effect.fn(function* (threadId: string) {
+      const call = yield* broker
+        .invoke({ threadId, operation: "request", method: "engine.commands" })
+        .pipe(Effect.forkScoped);
+      const request = yield* Queue.take(delivered);
+      yield* answer(broker, request, []);
+      yield* Fiber.join(call);
+      return request.clientId;
+    });
+    expect(yield* routedTo("thread-1")).toBe("client-1");
+    expect(yield* routedTo("thread-2")).toBe("client-1");
+    expect(yield* routedTo("thread-3")).toBe("client-2");
+
+    const stranger = yield* broker
+      .invoke({ threadId: "thread-4", operation: "request", method: "engine.commands" })
+      .pipe(Effect.asVoid, Effect.flip);
+    expect(stranger).toMatchObject({ reason: "not-open" });
+
+    // Stop sharing: thread-2 no longer reaches the tab.
+    yield* broker.report({
+      clientId: "client-1",
+      connectionId: host,
+      status: status({ tabs: [{ ...shared, sharedWith: [] }] }),
+    });
+    const revoked = yield* broker
+      .invoke({ threadId: "thread-2", operation: "request", method: "engine.commands" })
+      .pipe(Effect.asVoid, Effect.flip);
+    expect(revoked).toMatchObject({ reason: "not-open" });
+    expect(yield* Queue.size(delivered)).toBe(0);
+  }),
+);
+
+it.effect("sends open to a window without the thread's tab and returns its answer", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
@@ -123,11 +177,11 @@ it.effect("sends open to a host not showing Studio and returns its answer", () =
       path: "a.svg",
       timeoutMs: 120_000,
     });
-    const opened = status({ open: true, appId: "vectorcraft", api: true });
+    const opened = tab({ appId: "vectorcraft" });
     yield* answer(broker, request, opened);
     expect(yield* Fiber.join(call)).toEqual(opened);
 
-    // The open's answer is the window's new status: a command can follow before its next report.
+    // The open's answer is the new tab: a command can follow before the window's next report.
     const run = yield* broker
       .invoke({ threadId: "thread-1", operation: "request", method: "commands" })
       .pipe(Effect.forkScoped);
@@ -143,7 +197,7 @@ it.effect("explains why a request cannot run", () =>
     const delivered = yield* Queue.unbounded<Delivered>();
 
     const noHost = yield* broker
-      .invoke({ threadId: null, operation: "status" })
+      .invoke({ threadId: "thread-1", operation: "status" })
       .pipe(Effect.asVoid, Effect.flip);
     expect(noHost).toMatchObject({
       reason: "no-host",
@@ -152,16 +206,21 @@ it.effect("explains why a request cannot run", () =>
 
     yield* connectHost(broker, "client-1", status({ focused: true }), delivered);
     const notOpen = yield* broker
-      .invoke({ threadId: null, operation: "request", method: "engine.execute" })
+      .invoke({ threadId: "thread-1", operation: "request", method: "engine.execute" })
       .pipe(Effect.asVoid, Effect.flip);
     expect(notOpen).toMatchObject({
       reason: "not-open",
-      message: "Studio isn't open in any Hub window. Call studio_open_app first.",
+      message: "This thread has no Studio tab open. Call studio_open_app first.",
     });
 
-    yield* connectHost(broker, "client-2", status({ open: true, appId: "figcraft" }), delivered);
+    yield* connectHost(
+      broker,
+      "client-2",
+      status({ tabs: [tab({ appId: "figcraft", api: false })] }),
+      delivered,
+    );
     const unsupported = yield* broker
-      .invoke({ threadId: null, operation: "request", method: "engine.execute" })
+      .invoke({ threadId: "thread-1", operation: "request", method: "engine.execute" })
       .pipe(Effect.asVoid, Effect.flip);
     expect(unsupported).toMatchObject({
       reason: "unsupported",
@@ -176,10 +235,10 @@ it.effect("passes the host's failure sentence to the agent", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
-    yield* connectHost(broker, "client-1", status({ open: true, api: true }), delivered);
+    yield* connectHost(broker, "client-1", status({ tabs: [tab()] }), delivered);
 
     const call = yield* broker
-      .invoke({ threadId: null, operation: "request", method: "engine.execute" })
+      .invoke({ threadId: "thread-1", operation: "request", method: "engine.execute" })
       .pipe(Effect.asVoid, Effect.flip, Effect.forkScoped);
     const request = yield* Queue.take(delivered);
     yield* broker.respond({
@@ -200,14 +259,14 @@ it.effect("refuses a request past the window's pending limit without sending it"
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
-    yield* connectHost(broker, "client-1", status({ open: true }), delivered);
+    yield* connectHost(broker, "client-1", status({ tabs: [tab()] }), delivered);
 
     for (let index = 0; index < 32; index += 1) {
-      yield* broker.invoke({ threadId: null, operation: "status" }).pipe(Effect.forkScoped);
+      yield* broker.invoke({ threadId: "thread-1", operation: "status" }).pipe(Effect.forkScoped);
       yield* Queue.take(delivered);
     }
     const busy = yield* broker
-      .invoke({ threadId: null, operation: "status" })
+      .invoke({ threadId: "thread-1", operation: "status" })
       .pipe(Effect.asVoid, Effect.flip);
     expect(busy).toMatchObject({
       reason: "busy",
@@ -222,10 +281,10 @@ it.effect("times out after the request's timeout plus grace", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
-    yield* connectHost(broker, "client-1", status({ open: true }), delivered);
+    yield* connectHost(broker, "client-1", status({ tabs: [tab()] }), delivered);
 
     const call = yield* broker
-      .invoke({ threadId: null, operation: "status" })
+      .invoke({ threadId: "thread-1", operation: "status" })
       .pipe(Effect.asVoid, Effect.flip, Effect.forkScoped);
     const request = yield* Queue.take(delivered);
     expect(request.timeoutMs).toBe(30_000);
@@ -243,10 +302,10 @@ it.effect("fails pending requests when a newer connection replaces the host", ()
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
-    const first = yield* connectHost(broker, "client-1", status({ open: true }), delivered);
+    const first = yield* connectHost(broker, "client-1", status({ tabs: [tab()] }), delivered);
 
     const call = yield* broker
-      .invoke({ threadId: null, operation: "status" })
+      .invoke({ threadId: "thread-1", operation: "status" })
       .pipe(Effect.asVoid, Effect.flip, Effect.forkScoped);
     yield* Queue.take(delivered);
     const second = yield* connectHost(broker, "client-1", null, delivered);
@@ -263,10 +322,10 @@ it.effect("ignores an answer from a different connection", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const delivered = yield* Queue.unbounded<Delivered>();
-    yield* connectHost(broker, "client-1", status({ open: true }), delivered);
+    yield* connectHost(broker, "client-1", status({ tabs: [tab()] }), delivered);
 
     const call = yield* broker
-      .invoke({ threadId: null, operation: "status" })
+      .invoke({ threadId: "thread-1", operation: "status" })
       .pipe(Effect.forkScoped);
     const request = yield* Queue.take(delivered);
     yield* answer(broker, { ...request, connectionId: "someone-else" }, "wrong");
@@ -286,7 +345,7 @@ it.effect("forgets a host whose stream ends and fails its pending requests", () 
         ? broker.report({
             clientId: "client-1",
             connectionId: event.connectionId,
-            status: status({ open: true }),
+            status: status({ tabs: [tab()] }),
           })
         : Queue.offer(delivered, {
             ...event.request,
@@ -298,7 +357,7 @@ it.effect("forgets a host whose stream ends and fails its pending requests", () 
     expect(yield* broker.hosts).toHaveLength(1);
 
     const call = yield* broker
-      .invoke({ threadId: null, operation: "status" })
+      .invoke({ threadId: "thread-1", operation: "status" })
       .pipe(Effect.asVoid, Effect.flip, Effect.forkScoped);
     yield* Queue.take(delivered);
     yield* Fiber.interrupt(host);

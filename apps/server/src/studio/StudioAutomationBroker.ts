@@ -7,6 +7,8 @@ import {
   type StudioAutomationStreamEvent,
   type StudioError,
   StudioHostStatus,
+  studioTabReachableFrom,
+  StudioTabStatus,
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -20,7 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
-const decodeHostStatus = Schema.decodeUnknownOption(StudioHostStatus);
+const decodeTabStatus = Schema.decodeUnknownOption(StudioTabStatus);
 
 /** Why an agent's Studio request did not run; each message says what to do next. */
 export class StudioAutomationError extends Schema.TaggedError<StudioAutomationError>()(
@@ -40,7 +42,7 @@ export class StudioAutomationError extends Schema.TaggedError<StudioAutomationEr
 ) {}
 
 export interface StudioAutomationInvokeInput {
-  /** The calling agent's thread; hosts showing Studio beside it are preferred. */
+  /** The calling agent's thread; the request reaches only tabs it owns or that are shared with it. */
   readonly threadId: string | null;
   readonly operation: "status" | "open" | "request";
   readonly appId?: StudioAppId;
@@ -51,10 +53,10 @@ export interface StudioAutomationInvokeInput {
 }
 
 /**
- * Routes agents' Studio requests to a connected Hub window and awaits its answer. Hosts are web
- * or desktop windows with Studio on; see StudioAutomationRequest in contracts for the operations.
- * Routing prefers, in order: a host showing Studio for `threadId`, any host showing Studio, the
- * focused host, the most recently connected host. `open` may go to a host not showing Studio.
+ * Routes agents' Studio requests to a Hub window and awaits its answer: only to a window running a
+ * tab the calling thread owns or that is shared with it. `open` with no such window goes to the
+ * most recently focused one, which adds a tab for the thread. Ties: focused, then most recently
+ * focused, then newest connection.
  */
 export class StudioAutomationBroker extends Context.Service<
   StudioAutomationBroker,
@@ -84,6 +86,8 @@ interface Host {
   readonly connectionId: string;
   readonly queue: Queue.Queue<StudioAutomationStreamEvent, Cause.Done>;
   readonly connectOrder: number;
+  /** When the host last reported focus, on the broker's own sequence; 0 when never. */
+  readonly focusOrder: number;
   readonly status: StudioHostStatus | null;
 }
 
@@ -98,6 +102,7 @@ interface BrokerState {
   readonly hosts: ReadonlyMap<string, Host>;
   readonly pending: ReadonlyMap<string, PendingRequest>;
   readonly connectSequence: number;
+  readonly focusSequence: number;
   readonly requestSequence: number;
 }
 
@@ -109,20 +114,22 @@ const disconnectedError = () =>
     message: "The Hub window closed before Studio answered. Try again.",
   });
 
-/** Routing keys in preference order; the first that differs decides. */
-const routingKeys = (host: Host, threadId: string | null) => {
-  const status = host.status;
-  return [
-    status?.open && threadId !== null && status.threadId === threadId ? 1 : 0,
-    status?.open ? 1 : 0,
-    status?.focused ? 1 : 0,
-    host.connectOrder,
-  ];
-};
+/** The host's tabs the thread may drive. */
+const reachableTabs = (host: Host, threadId: string | null) =>
+  threadId === null
+    ? []
+    : (host.status?.tabs ?? []).filter((tab) => studioTabReachableFrom(tab, threadId));
 
-const prefers = (host: Host, best: Host, threadId: string | null) => {
-  const a = routingKeys(host, threadId);
-  const b = routingKeys(best, threadId);
+/** Routing keys in preference order; the first that differs decides. */
+const routingKeys = (host: Host) => [
+  host.status?.focused ? 1 : 0,
+  host.focusOrder,
+  host.connectOrder,
+];
+
+const prefers = (host: Host, best: Host) => {
+  const a = routingKeys(host);
+  const b = routingKeys(best);
   const index = a.findIndex((key, i) => key !== b[i]);
   return index !== -1 && a[index]! > b[index]!;
 };
@@ -141,19 +148,28 @@ const pickHost = (
       }),
     );
   }
-  const candidates =
-    input.operation === "open" ? all : all.filter((host) => host.status?.open === true);
+  const holding = all.filter((host) => reachableTabs(host, input.threadId).length > 0);
+  const candidates = holding.length === 0 && input.operation === "open" ? all : holding;
   if (candidates.length === 0) {
     return Effect.fail(
       new StudioAutomationError({
         reason: "not-open",
-        message: "Studio isn't open in any Hub window. Call studio_open_app first.",
+        message: "This thread has no Studio tab open. Call studio_open_app first.",
       }),
     );
   }
-  return Effect.succeed(
-    candidates.reduce((best, host) => (prefers(host, best, input.threadId) ? host : best)),
-  );
+  return Effect.succeed(candidates.reduce((best, host) => (prefers(host, best) ? host : best)));
+};
+
+/** The host's status with the opened tab in it, so a command right after an open finds it. */
+const withOpenedTab = (status: StudioHostStatus | null, tab: StudioTabStatus): StudioHostStatus => {
+  const tabs = status?.tabs ?? [];
+  return {
+    focused: status?.focused ?? false,
+    tabs: tabs.some((existing) => existing.tabId === tab.tabId)
+      ? tabs.map((existing) => (existing.tabId === tab.tabId ? tab : existing))
+      : [...tabs, tab],
+  };
 };
 
 const withoutHost = (state: BrokerState, host: Host) => {
@@ -181,6 +197,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
     hosts: new Map(),
     pending: new Map(),
     connectSequence: 0,
+    focusSequence: 0,
     requestSequence: 0,
   });
 
@@ -199,6 +216,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
         connectionId,
         queue,
         connectOrder: connectSequence,
+        focusOrder: 0,
         status: null,
       };
       const hosts = new Map(removed.state.hosts);
@@ -238,9 +256,14 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
     yield* SynchronizedRef.update(state, (current) => {
       const host = current.hosts.get(input.clientId);
       if (!host || host.connectionId !== input.connectionId) return current;
+      const focusSequence = current.focusSequence + (input.status.focused ? 1 : 0);
       const hosts = new Map(current.hosts);
-      hosts.set(host.clientId, { ...host, status: input.status });
-      return { ...current, hosts };
+      hosts.set(host.clientId, {
+        ...host,
+        status: input.status,
+        focusOrder: input.status.focused ? focusSequence : host.focusOrder,
+      });
+      return { ...current, hosts, focusSequence };
     });
   });
 
@@ -258,16 +281,16 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
       }
       const pending = new Map(current.pending);
       pending.delete(input.requestId);
-      // An open answers with the window's new status, which its throttled report sends later;
+      // An open answers with the opened tab, which the window's throttled report sends later;
       // record it now so a command right after the open finds the app.
       const opened =
-        entry.operation === "open" && input.ok ? decodeHostStatus(input.result) : Option.none();
+        entry.operation === "open" && input.ok ? decodeTabStatus(input.result) : Option.none();
       const host = current.hosts.get(entry.clientId);
       if (Option.isNone(opened) || host?.connectionId !== entry.connectionId) {
         return [entry, { ...current, pending }] as const;
       }
       const hosts = new Map(current.hosts);
-      hosts.set(host.clientId, { ...host, status: opened.value });
+      hosts.set(host.clientId, { ...host, status: withOpenedTab(host.status, opened.value) });
       return [entry, { ...current, pending, hosts }] as const;
     });
     if (!request) return;
@@ -293,8 +316,10 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
     const requestId = yield* SynchronizedRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
         const host = yield* pickHost(current.hosts.values(), input);
-        if (input.operation === "request" && host.status?.api !== true) {
-          const name = host.status?.appId ? studioApp(host.status.appId).name : "Studio";
+        const tabs = reachableTabs(host, input.threadId);
+        if (input.operation === "request" && !tabs.some((tab) => tab.api)) {
+          const appId = tabs[0]?.appId;
+          const name = appId ? studioApp(appId).name : "Studio";
           return yield* new StudioAutomationError({
             reason: "unsupported",
             message: `${name} in this Hub can't take agent commands yet (its version has no command API).`,

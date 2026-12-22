@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createStudioAutomationAtoms } from "@t3tools/client-runtime/state/studioAutomation";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -11,30 +11,27 @@ import type {
 import { AsyncResult } from "effect/reactivity";
 import { useContext, useEffect, useRef, useState } from "react";
 
-import { useComposerDraftStore } from "~/composerDraftStore";
 import { randomUUID } from "~/lib/utils";
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
-import type { AppRouter } from "~/router";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { studioTabSharedWith } from "~/rightPanelStudioSharing.logic";
 import { readProject, readThreadShell } from "~/state/entities";
-import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "~/threadRoutes";
 
 import {
   dispatchStudioAutomationRequest,
   windowStudioStatus,
   type StudioAutomationWindow,
+  type StudioWindowTab,
 } from "./studioAutomationDispatch";
 import { studioConnections, subscribeStudioConnections } from "./studioConnections";
+import { startStudioTab, useStudioKeepAliveStore } from "./studioKeepAliveState";
 import {
-  isStudioWindowScope,
-  studioSession,
-  studioWindowScope,
   studioTabScope,
+  studioTabScopeForKey,
   studioTabSurfaceId,
   useStudioStore,
 } from "./studioStore";
-import { chooseStudioTab } from "./studioTabs";
-import { parseStudioWindowSearch } from "./studioWindow";
+import { chooseStudioTabIn, studioSurfaceScope } from "./studioTabs";
 import { useStudioEnabledEnvironmentIds } from "./useStudioEnabled";
 
 const studioAutomation = createStudioAutomationAtoms(connectionAtomRuntime);
@@ -53,15 +50,6 @@ function studioAutomationClientId(): string {
   return pageClientId;
 }
 
-function readShownThread(router: AppRouter): ScopedThreadRef | null {
-  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-  const draft =
-    target?.kind === "draft"
-      ? useComposerDraftStore.getState().getDraftSession(target.draftId)
-      : null;
-  return resolveActiveThreadRouteRef(target, draft);
-}
-
 function readWorkspaceRoot(ref: ScopedThreadRef): string | null {
   const thread = readThreadShell(ref);
   if (thread === null) return null;
@@ -74,75 +62,80 @@ function readWorkspaceRoot(ref: ScopedThreadRef): string | null {
 
 const windowFocused = () => document.hasFocus() && document.visibilityState === "visible";
 
-function createStudioAutomationWindow(
-  environmentId: EnvironmentId,
-  router: AppRouter,
-): StudioAutomationWindow {
-  const shownThread = () => readShownThread(router);
+/** The window's running Studio tabs: started here, and still held by their owner's panel. */
+function readStudioTabs(): ReadonlyArray<StudioWindowTab> {
+  const { byThreadKey } = useRightPanelStore.getState();
+  const { started } = useStudioKeepAliveStore.getState();
+  return Object.entries(byThreadKey).flatMap(([threadKey, panel]) => {
+    const owner = parseScopedThreadKey(threadKey);
+    if (!owner) return [];
+    return panel.surfaces.flatMap((surface) => {
+      if (surface.kind !== "studio" || surface.owner) return [];
+      const scope = studioTabScopeForKey(threadKey, surface.id);
+      if (!started[scope]) return [];
+      const sharedWith = studioTabSharedWith(byThreadKey, threadKey, surface.id).flatMap(
+        (key) => parseScopedThreadKey(key)?.threadId ?? [],
+      );
+      return [{ scope, tabId: surface.id, owner, sharedWith }];
+    });
+  });
+}
+
+/** Re-reports when tabs start, close, or are shared or unshared. */
+function subscribeStudioTabs(listener: () => void): () => void {
+  const stopConnections = subscribeStudioConnections(listener);
+  const stopPanels = useRightPanelStore.subscribe((state, previous) => {
+    if (state.byThreadKey !== previous.byThreadKey) listener();
+  });
+  const stopStarted = useStudioKeepAliveStore.subscribe(listener);
+  return () => {
+    stopConnections();
+    stopPanels();
+    stopStarted();
+  };
+}
+
+function createStudioAutomationWindow(environmentId: EnvironmentId): StudioAutomationWindow {
   return {
     environmentId,
     entries: studioConnections,
     subscribe: subscribeStudioConnections,
     focused: windowFocused,
-    shownThread,
-    isStudioWindow: () =>
-      router.state.location.pathname.startsWith("/studio") ||
-      (shownThread() === null && [...studioConnections().keys()].some(isStudioWindowScope)),
-    studioWindowEnvironmentId: () => {
-      const location = router.state.location;
-      if (location.pathname.startsWith("/studio")) {
-        return parseStudioWindowSearch(location.search)?.environmentId ?? null;
-      }
-      const sessions = useStudioStore.getState().sessions;
-      const scope = [...studioConnections().keys()].find(isStudioWindowScope);
-      return scope === undefined
-        ? null
-        : (studioSession(sessions, scope).document?.environmentId ?? null);
-    },
-    studioWindowScope: () => {
-      const location = router.state.location;
-      if (location.pathname.startsWith("/studio")) {
-        const search = parseStudioWindowSearch(location.search);
-        return search === null ? null : studioWindowScope(search.windowId);
-      }
-      return [...studioConnections().keys()].find(isStudioWindowScope) ?? null;
-    },
+    tabs: readStudioTabs,
     workspaceRoot: readWorkspaceRoot,
     selectApp: (scope, appId) => useStudioStore.getState().selectApp(scope, appId),
     openDocument: (scope, appId, document) =>
       useStudioStore.getState().openDocument(scope, appId, document),
-    studioTabScope: (thread, appId) => {
-      const host = rightPanelHostRef(thread);
-      const surfaceId = chooseStudioTab(host, appId);
-      return surfaceId === null ? null : studioTabScope(host, surfaceId);
+    // An agent's own thread, not the panel that hosts it while it shows as a side chat.
+    studioTabScope: (thread, appId, owned) => {
+      const surface = chooseStudioTabIn(thread, appId, owned);
+      return surface === null ? null : studioSurfaceScope(thread, surface);
     },
-    newStudioTabScope: (thread) =>
-      studioTabScope(rightPanelHostRef(thread), `studio:${randomUUID()}`),
+    newStudioTabScope: (thread) => studioTabScope(thread, `studio:${randomUUID()}`),
     showStudio: (thread, scope) => {
       const surfaceId = studioTabSurfaceId(scope);
-      if (thread && surfaceId) useRightPanelStore.getState().openStudio(thread, surfaceId);
+      if (surfaceId === null) return;
+      useRightPanelStore.getState().openStudio(thread, surfaceId, true);
+      startStudioTab(scope);
     },
   };
 }
 
 /** Connects this window to every Studio-enabled environment's broker as an agent-control host. */
-export function StudioAutomationHosts(props: { readonly router: AppRouter }) {
+export function StudioAutomationHosts() {
   const environmentIds = useStudioEnabledEnvironmentIds();
   return environmentIds.map((environmentId) => (
-    <StudioAutomationHost key={environmentId} environmentId={environmentId} router={props.router} />
+    <StudioAutomationHost key={environmentId} environmentId={environmentId} />
   ));
 }
 
-function StudioAutomationHost(props: {
-  readonly environmentId: EnvironmentId;
-  readonly router: AppRouter;
-}) {
-  const { environmentId, router } = props;
+function StudioAutomationHost(props: { readonly environmentId: EnvironmentId }) {
+  const { environmentId } = props;
   const registry = useContext(RegistryContext);
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const answered = useRef<string[]>([]);
   // The host is keyed by environment, so these keep one identity, and one stream, for its life.
-  const [win] = useState(() => createStudioAutomationWindow(environmentId, router));
+  const [win] = useState(() => createStudioAutomationWindow(environmentId));
   const [requestsAtom] = useState(() =>
     studioAutomation.requests({
       environmentId,
@@ -184,7 +177,7 @@ function StudioAutomationHost(props: {
     return registry.subscribe(requestsAtom, consume, { immediate: true });
   }, [environmentId, registry, requestsAtom, win]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the broker what this window shows whenever its Studio panels or focus change.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the broker which Studio tabs this window runs whenever they or its focus change.
   useEffect(() => {
     if (connectionId === null) return;
     const clientId = studioAutomationClientId();
@@ -209,20 +202,18 @@ function StudioAutomationHost(props: {
       if (timer === null) timer = setTimeout(flush, REPORT_THROTTLE_MS);
     };
     flush();
-    const stopConnections = subscribeStudioConnections(schedule);
-    const stopRouter = router.subscribe("onResolved", schedule);
+    const stopTabs = subscribeStudioTabs(schedule);
     window.addEventListener("focus", schedule);
     window.addEventListener("blur", schedule);
     document.addEventListener("visibilitychange", schedule);
     return () => {
       if (timer !== null) clearTimeout(timer);
-      stopConnections();
-      stopRouter();
+      stopTabs();
       window.removeEventListener("focus", schedule);
       window.removeEventListener("blur", schedule);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [connectionId, environmentId, registry, router, win]);
+  }, [connectionId, environmentId, registry, win]);
 
   return null;
 }

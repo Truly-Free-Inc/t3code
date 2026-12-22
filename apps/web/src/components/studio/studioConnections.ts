@@ -1,15 +1,21 @@
-import type { StudioHostStatus } from "@t3tools/contracts";
+import type { StudioTabStatus } from "@t3tools/contracts";
 
 import type { StudioHostConnection } from "./studioHost";
 
+/** What a mounted app has told its tab: the part of a tab's status the app decides. */
+export type StudioFrameStatus = Pick<
+  StudioTabStatus,
+  "appId" | "documentPath" | "dirty" | "files" | "api"
+>;
+
 /**
- * The Studio apps mounted in this window, by store scope (a tab's, or STUDIO_WINDOW_SCOPE).
+ * The Studio apps mounted in this window, by store scope (a tab's, or a Studio window's).
  * StudioPanel registers its live connection and status here; the agent-control host reads it to
- * run requests and to report what this window shows.
+ * run requests and to report the window's tabs.
  */
 export interface StudioConnectionEntry {
   readonly connection: StudioHostConnection;
-  readonly status: StudioHostStatus;
+  readonly status: StudioFrameStatus;
   /** False while the app may still start its page API, so `status.api` false isn't final yet. */
   readonly apiSettled?: boolean;
 }
