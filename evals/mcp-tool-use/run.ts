@@ -200,6 +200,8 @@ export type SampleRun = {
   readonly cwd?: string;
   /** The `agent-device` commands T3's device_open returned, prior turns included. */
   readonly launchers?: ReadonlyArray<string>;
+  /** Graded names of tool uses Claude Code refused because the harness lists no such tool. */
+  readonly refused?: ReadonlyArray<string>;
 };
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
@@ -3041,7 +3043,7 @@ export const gradeSample = (
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
-  checks.push(...gradeStudio(expect.studio, attempted, run.text));
+  checks.push(...gradeStudio(expect.studio, attempted, run.text, run.refused));
   return checks;
 };
 
@@ -3310,6 +3312,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   const start = messages.length;
   const calls: Array<Call> = [];
   const said: Array<string> = [];
+  const refused: Array<string> = [];
   const { usage } = spent;
   let stopReason = "max_steps";
   let finalText = "";
@@ -3332,6 +3335,12 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     said.push(...texts);
     const uses = response.content.filter(isToolUse);
     calls.push(...ranCalls(sample, step, uses));
+    if (!base.codex)
+      refused.push(
+        ...uses
+          .filter((use) => !hasTool(sample.tools, use.name))
+          .map((use) => normalizeToolName(use.name)),
+      );
     if (response.stop_reason !== "tool_use") {
       stopReason = response.stop_reason ?? "unknown";
       finalText = texts.join("\n\n");
@@ -3340,7 +3349,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     if (
       failedEarly(
         testCase.expect,
-        { calls, text: said.join("\n\n"), stopReason },
+        { calls, text: said.join("\n\n"), stopReason, refused },
         pastedText(testCase),
       )
     ) {
@@ -3415,7 +3424,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     if (
       failedEarly(
         testCase.expect,
-        { calls, text: said.join("\n\n"), stopReason },
+        { calls, text: said.join("\n\n"), stopReason, refused },
         pastedText(testCase),
       )
     ) {
@@ -3429,6 +3438,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     text: said.join("\n\n"),
     stopReason,
     finalText,
+    refused,
     modelCalls,
     cwd: base.environment.cwd,
     linked: [...sample.linked],
