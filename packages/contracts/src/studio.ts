@@ -1,9 +1,9 @@
 import * as Schema from "effect/Schema";
 
 /**
- * Studio hosts the web builds of storytold's Craft apps (Apache-2.0 / MIT). The Hub serves each
- * build from its own origin, so the app's same-origin host bridge (`<app>:open`, `<app>:save`)
- * and page API (`window.<app>`) reach it over a relay or tunnel too.
+ * Studio hosts the web builds of storytold's Craft apps (Apache-2.0 / MIT). The environment server
+ * serves each build sandboxed (opaque origin), and a relay it injects carries the app's host
+ * messages and page API to the Hub over postMessage (docs/internals/21_studio.md).
  */
 export const STUDIO_APP_IDS = [
   "photocraft",
