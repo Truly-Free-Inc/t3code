@@ -216,7 +216,7 @@ export type StudioFigcraftSessionInput = typeof StudioFigcraftSessionInput.Type;
  */
 export const StudioFigcraftSessionReady = Schema.Struct({
   status: Schema.Literal("ready"),
-  /** The FigCraft server's websocket URL, such as `wss://figcraft.trulyfree.com/`. */
+  /** The FigCraft server's websocket URL, such as `wss://figcraft.trulyfreehome.com/`. */
   server: Schema.String,
   token: Schema.String,
   expiresIn: Schema.Number,

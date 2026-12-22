@@ -57,8 +57,19 @@ const toAnswer = (
     case "sign-in-required":
       return Effect.succeed({ status: "unbound", message: UNBOUND_MESSAGE });
     case "refused":
-      if (error.status === 503 && error.code === "FIGCRAFT_DISABLED") {
+      // Off for the person, or not set up on this TruSphere: FigCraft runs local-only.
+      if (
+        error.status === 503 &&
+        (error.code === "FIGCRAFT_DISABLED" || error.code === "FIGCRAFT_NOT_CONFIGURED")
+      ) {
         return Effect.succeed({ status: "disabled" });
+      }
+      if (error.status === 429) {
+        return Effect.fail(
+          new StudioError({
+            message: "TruSphere is limiting FigCraft sign-ins. Try again in a minute.",
+          }),
+        );
       }
       return Effect.fail(
         new StudioError({

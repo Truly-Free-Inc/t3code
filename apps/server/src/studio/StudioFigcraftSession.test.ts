@@ -12,10 +12,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as StudioFigcraftSession from "./StudioFigcraftSession.ts";
 
-const SERVER = "wss://figcraft-stage.trulyfree.com/";
+const SERVER = "wss://figcraft-stage.trulyfreehome.com/";
 const grant = (token: string, expiresIn = 3600) => ({
   success: true,
-  data: { token, expiresIn, server: SERVER, webUrl: "https://figcraft-stage.trulyfree.com/" },
+  data: { token, expiresIn, server: SERVER, webUrl: "https://figcraft-stage.trulyfreehome.com/" },
 });
 
 interface Sent {
@@ -160,6 +160,23 @@ it.effect("maps TruSphere's answers", () =>
     assert.deepStrictEqual(disabled._tag === "Success" && disabled.success, {
       status: "disabled",
     });
+
+    const notConfigured = yield* answer(
+      new SignedHttpError({
+        reason: "refused",
+        message: "503",
+        status: 503,
+        code: "FIGCRAFT_NOT_CONFIGURED",
+      }),
+    );
+    assert.deepStrictEqual(notConfigured._tag === "Success" && notConfigured.success, {
+      status: "disabled",
+    });
+
+    const limited = yield* answer(
+      new SignedHttpError({ reason: "refused", message: "429", status: 429, code: "RATE_LIMITED" }),
+    );
+    assert.strictEqual(limited._tag, "Failure");
 
     const unbound = yield* answer(new SignedHttpError({ reason: "not-configured", message: "no" }));
     assert.deepStrictEqual(unbound._tag === "Success" && unbound.success, {
