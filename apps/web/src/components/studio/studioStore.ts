@@ -33,6 +33,12 @@ const TAB_SCOPE_SEPARATOR = "::";
 export const studioTabScope = (threadRef: ScopedThreadRef, surfaceId: string): string =>
   `${scopedThreadKey(threadRef)}${TAB_SCOPE_SEPARATOR}${surfaceId}`;
 
+/** The scope of one dedicated Studio window, by the window id in its URL. */
+export const studioWindowScope = (windowId: string) => `${STUDIO_WINDOW_SCOPE}:${windowId}`;
+
+export const isStudioWindowScope = (scope: string) =>
+  scope === STUDIO_WINDOW_SCOPE || scope.startsWith(`${STUDIO_WINDOW_SCOPE}:`);
+
 const DEFAULT_SESSION: StudioSession = {
   appId: STUDIO_APPS[0]!.id,
   document: null,

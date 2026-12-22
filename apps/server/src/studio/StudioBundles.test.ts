@@ -193,6 +193,35 @@ it.layer(NodeServices.layer)("StudioBundles", (it) => {
     }),
   );
 
+  it.effect("a caller waiting on an install that is interrupted installs it itself", () =>
+    Effect.gen(function* () {
+      const { bundles, requests, firstRequest } = yield* makeHarness({ holdFirstDownload: true });
+      const first = yield* bundles.install(APP.id).pipe(Effect.forkChild);
+      yield* Deferred.await(firstRequest);
+      const waiter = yield* bundles.install(APP.id).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(first);
+
+      yield* Fiber.join(waiter);
+
+      expect(requests).toHaveLength(2);
+      expect(yield* bundles.isInstalled(APP.id)).toBe(true);
+    }),
+  );
+
+  it.effect("prepare keeps the install error as its cause", () =>
+    Effect.gen(function* () {
+      const { bundles } = yield* makeHarness({
+        archive: makeZip([{ name: `${TOP}app.js`, data: "x" }]),
+      });
+
+      const error = yield* bundles.prepare(APP.id).pipe(Effect.flip);
+
+      expect(error._tag).toBe("StudioError");
+      expect(error.cause).toMatchObject({ _tag: "StudioInstallError", stage: "unpack" });
+    }),
+  );
+
   it.effect("prepare refuses while Studio is off", () =>
     Effect.gen(function* () {
       const { bundles, requests } = yield* makeHarness({ studioEnabled: false });

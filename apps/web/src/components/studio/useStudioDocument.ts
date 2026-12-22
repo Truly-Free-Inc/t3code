@@ -7,8 +7,10 @@ import { studioAppForPath, type EnvironmentId, type StudioAppId } from "@t3tools
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { assetEnvironment } from "../../state/assets";
+import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -18,14 +20,19 @@ import {
   postStudioSave,
   resolveStudioSaveTarget,
   studioBasename,
+  studioHandoffDocument,
   studioReason,
+  studioSaveNeedsConfirmation,
+  type StudioSaveTarget,
 } from "./studioDocumentLogic";
-import { studioSession, useStudioStore } from "./studioStore";
+import { studioSession, useStudioStore, type StudioDocument } from "./studioStore";
 
 interface PendingHandoff {
   readonly name: string;
   readonly bytes: ArrayBuffer;
   readonly appId: StudioAppId;
+  /** The workspace file it opens as, beside the document it came from; null when none. */
+  readonly document: StudioDocument | null;
   /** The app that handed the file off, which must not get it back. */
   readonly source: StudioHostConnection;
   /** The panel dropped `ready` since the hand-off, so the next ready is the new app's. */
@@ -67,6 +74,10 @@ export function useStudioDocument(input: {
   const createSaveUrl = useAtomCommand(serverEnvironment.createStudioSaveUrl, {
     reportFailure: false,
   });
+  const getMetadata = useAtomQueryRunner(filesystemEnvironment.getMetadata, {
+    reportFailure: false,
+    refresh: true,
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const delivered = useRef<{
     readonly connection: StudioHostConnection;
@@ -89,7 +100,10 @@ export function useStudioDocument(input: {
     else if (handoff !== undefined) {
       if (!handoff.armed && handoff.source === connection) return;
       pendingHandoffs.delete(scope);
+      // Marked delivered before the document changes, so this effect does not load it from disk
+      // over the handed-off bytes.
       delivered.current = { connection, openRequestId };
+      if (handoff.document !== null) useStudioStore.getState().setDocument(scope, handoff.document);
       connection.open(handoff.name, handoff.bytes);
       return;
     }
@@ -133,6 +147,8 @@ export function useStudioDocument(input: {
       (error: unknown) => {
         settled = true;
         if (controller.signal.aborted) return;
+        // The app does not show this file, so a later Save must not write over it.
+        useStudioStore.getState().clearDocument(scope);
         loadFailed(name, studioReason(errorText(error)));
       },
     );
@@ -144,6 +160,24 @@ export function useStudioDocument(input: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the load runs per document request and connection; the mint and notice helpers are read fresh each run
   }, [ready, connection, appId, document, openRequestId, httpBaseUrl, scope]);
 
+  /** Asks before a write that is not a plain Save of the open document; false means declined. */
+  const confirmSave = async (target: StudioSaveTarget): Promise<boolean> => {
+    const path = target.relativePath;
+    const metadata = await getMetadata({
+      environmentId,
+      input: { paths: [`${target.cwd.replace(/[\\/]+$/u, "")}/${path}`] },
+    });
+    const exists = metadata._tag === "Success" ? metadata.value.entries[0] != null : null;
+    const message =
+      exists === true
+        ? gt`Replace ${{ path }} in the project? A file with that name is already there.`
+        : exists === false
+          ? gt`Save ${{ path }} to the project?`
+          : gt`Save ${{ path }} to the project? A file with that name there is replaced.`;
+    const options = { variant: exists === false ? "default" : "destructive" } as const;
+    return (await requestConfirmDialog(message, options)) ?? window.confirm(message);
+  };
+
   const save = useStableCallback(async (file: StudioSaveFile) => {
     const current = studioSession(useStudioStore.getState().sessions, scope);
     const target = resolveStudioSaveTarget({ document: current.document, workspaceRoot, file });
@@ -152,6 +186,12 @@ export function useStudioDocument(input: {
       setNotice(gt`There is no project folder to save ${{ fileName }} in.`);
       return;
     }
+    // Declined: nothing is written and the app is not told `saved`, so it keeps its unsaved state.
+    if (
+      studioSaveNeedsConfirmation({ document: current.document, file }) &&
+      !(await confirmSave(target))
+    )
+      return;
     const name = studioBasename(target.relativePath);
     const failed = (reason: string) =>
       setNotice(gt`Couldn't save ${{ name }} to the project: ${{ reason }}.`);
@@ -219,6 +259,11 @@ export function useStudioDocument(input: {
         name,
         bytes: file.bytes,
         appId: app.id,
+        // Read before selectApp, which drops the document.
+        document: studioHandoffDocument({
+          source: studioSession(store.sessions, scope).document,
+          name,
+        }),
         source: connection,
         armed: false,
       });

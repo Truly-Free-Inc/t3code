@@ -1,4 +1,5 @@
 import { WS_METHODS } from "@t3tools/contracts";
+import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -21,6 +22,8 @@ export function createStudioAutomationAtoms<R, E>(
       // Requests are commands, not cached data: drop the stream with its host so a remount cannot
       // replay them and the broker forgets the window promptly.
       idleTtlMs: 0,
+      // Stream atoms publish only the last value per chunk; every request must reach the host.
+      transform: (stream) => stream.pipe(Stream.rechunk(1)),
     }),
     report: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:studio:automation-report",

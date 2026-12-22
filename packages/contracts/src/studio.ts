@@ -145,6 +145,7 @@ export type StudioCreateSaveUrlResult = typeof StudioCreateSaveUrlResult.Type;
 
 export class StudioError extends Schema.TaggedError<StudioError>()("StudioError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 /**

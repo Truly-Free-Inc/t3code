@@ -7,6 +7,7 @@ import {
   type ReviewDiffPreviewResult,
   type PreviewEvent,
   type ServerConfig,
+  type StudioAutomationStreamEvent,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
@@ -41,6 +42,7 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
+import { createStudioAutomationAtoms } from "./studioAutomation.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
@@ -1783,6 +1785,53 @@ describe("preview event subscriptions", () => {
       yield* Deferred.succeed(releaseEvents, undefined);
       yield* Deferred.await(sawLast);
       expect(observed).toEqual([...opened, ...closed]);
+    }),
+  );
+});
+
+describe("studio automation requests", () => {
+  it.effect("delivers every agent request when several arrive in one batch", () =>
+    Effect.gen(function* () {
+      const events: StudioAutomationStreamEvent[] = [
+        { type: "connected", connectionId: "conn-1" },
+        ...["req-1", "req-2"].map((requestId): StudioAutomationStreamEvent => ({
+          type: "request",
+          connectionId: "conn-1",
+          request: { requestId, operation: "status", threadId: null, timeoutMs: 1_000 },
+        })),
+      ];
+      // One iterable is one RPC chunk.
+      const stream = Stream.fromIterable(events).pipe(Stream.concat(Stream.never));
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: { [WS_METHODS.studioAutomationConnect]: () => stream },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const atom = createStudioAutomationAtoms(harness.runtime).requests({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: { clientId: "client-1" },
+      });
+      const registry = AtomRegistry.make();
+      const observed: StudioAutomationStreamEvent[] = [];
+      const sawLast = yield* Deferred.make<void>();
+      const unsubscribe = registry.subscribe(
+        atom,
+        (result) => {
+          if (!AsyncResult.isSuccess(result)) return;
+          observed.push(result.value);
+          if (result.value === events[events.length - 1]) Deferred.doneUnsafe(sawLast, Exit.void);
+        },
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unsubscribe();
+          registry.dispose();
+        }),
+      );
+
+      yield* Deferred.await(sawLast);
+      expect(observed).toEqual(events);
     }),
   );
 });

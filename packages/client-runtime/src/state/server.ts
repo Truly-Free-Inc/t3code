@@ -1425,6 +1425,7 @@ export function createServerEnvironmentAtoms<R, E>(
       JSON.stringify([environmentId, input.runId]),
   };
   const workflowDefinitionScheduler = createAtomCommandScheduler();
+  const studioInstallScheduler = createAtomCommandScheduler();
   const workflowDefinitionConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: EnvironmentId; input: { name: string } }) =>
@@ -2096,23 +2097,24 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    // Studio stays off the config lane: a first install downloads hundreds of megabytes and must
+    // not hold settings or keybinding writes behind it. Saves and sessions run in parallel.
     installStudioApp: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:studio:install-app",
       tag: WS_METHODS.studioInstallApp,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
+      scheduler: studioInstallScheduler,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.appId]),
+      },
     }),
     getStudioFigcraftSession: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:studio:figcraft-session",
       tag: WS_METHODS.studioFigcraftSession,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
     }),
     createStudioSaveUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:studio:create-save-url",
       tag: WS_METHODS.studioCreateSaveUrl,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
     }),
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",

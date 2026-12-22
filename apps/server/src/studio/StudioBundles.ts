@@ -7,9 +7,11 @@ import {
   type StudioAppId,
   type StudioInstallAppResult,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
@@ -202,9 +204,18 @@ const make = Effect.gen(function* () {
   );
 
   const install = Effect.fn("StudioBundles.install")(function* (appId: StudioAppId) {
-    if (yield* isInstalled(appId)) return;
-    const running = installing.get(appId);
-    if (running) return yield* Deferred.await(running);
+    for (;;) {
+      const running = installing.get(appId);
+      if (running) {
+        const exit = yield* Effect.exit(Deferred.await(running));
+        if (Exit.isSuccess(exit)) return;
+        // The run's owner was interrupted (its client went away), not this caller: install anew.
+        if (Cause.hasInterruptsOnly(exit.cause)) continue;
+        return yield* Effect.failCause(exit.cause);
+      }
+      if (yield* isInstalled(appId)) return;
+      if (!installing.has(appId)) break;
+    }
     const done = yield* Deferred.make<void, StudioInstallError>();
     installing.set(appId, done);
     // On interruption too, or every later install of this app would wait forever.
@@ -244,7 +255,7 @@ const make = Effect.gen(function* () {
         message: "Studio is off on this server. Turn it on in Settings → Labs → Studio.",
       });
     yield* install(appId).pipe(
-      Effect.mapError((error) => new StudioError({ message: error.message })),
+      Effect.mapError((error) => new StudioError({ message: error.message, cause: error })),
     );
     return { basePath: studioAppBasePath(studioApp(appId)) };
   });

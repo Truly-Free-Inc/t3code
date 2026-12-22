@@ -29,12 +29,16 @@ export function useStudioInstall(
       if (signal.aborted) return;
       if (result._tag === "Success") {
         setState({ status: "installed", basePath: result.value.basePath });
-      } else if (!isAtomCommandInterrupted(result)) {
-        setState({
-          status: "failed",
-          message: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? null,
-        });
+        return;
       }
+      // Not aborted here, so the interruption came from elsewhere (a shared run or the
+      // connection); without a failure the spinner would never end and Retry would never show.
+      setState({
+        status: "failed",
+        message: isAtomCommandInterrupted(result)
+          ? null
+          : (thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? null),
+      });
     }),
   );
 

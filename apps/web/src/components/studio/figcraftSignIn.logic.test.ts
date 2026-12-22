@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { FigcraftSession } from "./figcraftSessionClient";
 import {
-  FIGCRAFT_RETRY_DELAY_MS,
+  FIGCRAFT_RETRY_DELAYS_MS,
   figcraftRefreshDelayMs,
   figcraftSignInFailureNotice,
   startFigcraftSignIn,
@@ -24,8 +24,8 @@ function harness(answers: Array<FigcraftSession | Error>) {
   });
   const signIn = vi.fn<(server: string, token: string) => void>();
   const onNotice = vi.fn<(notice: string | null) => void>();
-  const stop = startFigcraftSignIn({ fetchSession, signIn, onNotice });
-  return { fetchSession, signIn, onNotice, stop };
+  const { stop, environmentChanged } = startFigcraftSignIn({ fetchSession, signIn, onNotice });
+  return { fetchSession, signIn, onNotice, stop, environmentChanged };
 }
 
 beforeEach(() => {
@@ -55,7 +55,7 @@ describe("startFigcraftSignIn", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(h.onNotice).toHaveBeenLastCalledWith(message);
     expect(h.signIn).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(FIGCRAFT_RETRY_DELAY_MS * 10);
+    await vi.advanceTimersByTimeAsync(FIGCRAFT_RETRY_DELAYS_MS.at(-1)! * 10);
     expect(h.fetchSession).toHaveBeenCalledTimes(1);
   });
 
@@ -66,22 +66,51 @@ describe("startFigcraftSignIn", () => {
     expect(h.onNotice).toHaveBeenLastCalledWith(null);
   });
 
-  it("retries a failure once after a minute, then stops", async () => {
-    const h = harness([new Error("offline."), new Error("still offline")]);
+  it("retries failures after one, two and five minutes, then every five", async () => {
+    const h = harness(Array.from({ length: 6 }, () => new Error("offline.")));
     await vi.advanceTimersByTimeAsync(0);
     expect(h.onNotice).toHaveBeenLastCalledWith(
       "Couldn't sign FigCraft in to the company server: offline.",
     );
-    await vi.advanceTimersByTimeAsync(FIGCRAFT_RETRY_DELAY_MS);
-    expect(h.fetchSession).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(FIGCRAFT_RETRY_DELAY_MS * 10);
-    expect(h.fetchSession).toHaveBeenCalledTimes(2);
+    for (const [delayMs, calls] of [
+      [60_000, 2],
+      [120_000, 3],
+      [300_000, 4],
+      [300_000, 5],
+    ] as const) {
+      await vi.advanceTimersByTimeAsync(delayMs - 1);
+      expect(h.fetchSession).toHaveBeenCalledTimes(calls - 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.fetchSession).toHaveBeenCalledTimes(calls);
+    }
     expect(h.signIn).not.toHaveBeenCalled();
+    h.stop();
+  });
+
+  it("retries at once when the environment changes after a failure or while unbound", async () => {
+    const h = harness([
+      new Error("offline"),
+      { status: "unbound", message: "Not bound." },
+      ready("t1"),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    h.environmentChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.fetchSession).toHaveBeenCalledTimes(2);
+    expect(h.onNotice).toHaveBeenLastCalledWith("Not bound.");
+    h.environmentChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.signIn).toHaveBeenCalledWith("wss://figcraft.example/", "t1");
+    // Signed in: a change does not mint again before the refresh is due.
+    h.environmentChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.fetchSession).toHaveBeenCalledTimes(3);
+    h.stop();
   });
 
   it("recovers on the retry and clears the notice", async () => {
     const h = harness([new Error("offline"), ready("t1")]);
-    await vi.advanceTimersByTimeAsync(FIGCRAFT_RETRY_DELAY_MS);
+    await vi.advanceTimersByTimeAsync(FIGCRAFT_RETRY_DELAYS_MS[0]);
     expect(h.signIn).toHaveBeenCalledWith("wss://figcraft.example/", "t1");
     expect(h.onNotice).toHaveBeenLastCalledWith(null);
     h.stop();

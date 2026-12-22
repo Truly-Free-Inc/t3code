@@ -4,38 +4,71 @@ import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
 
 import { isElectron } from "../../env";
+import { randomUUID } from "../../lib/utils";
 import { toastManager } from "../ui/toast";
-import { STUDIO_WINDOW_SCOPE, studioSession, useStudioStore } from "./studioStore";
-import { confirmDiscardStudioChanges } from "./studioTabs";
+import { isStudioWindowScope, studioWindowScope, useStudioStore } from "./studioStore";
 
 export const STUDIO_WINDOW_PATH = "/studio";
-const STUDIO_WINDOW_NAME = "thehub-studio";
+const STUDIO_WINDOW_NAME_PREFIX = "thehub-studio:";
 const STUDIO_WINDOW_FEATURES = "popup,width=1400,height=900";
-const SELECT_APP_MESSAGE = "thehub:studio-window:select-app";
+/** Closed windows leave their app choice behind; keep only the most recent ones. */
+const MAX_REMEMBERED_WINDOWS = 20;
+const WINDOW_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/u;
 
 export interface StudioWindowSearch {
   readonly environmentId: EnvironmentId;
+  /** This window's own id: its Studio session scope is `studioWindowScope(windowId)`. */
+  readonly windowId: string;
   readonly app?: StudioAppId;
+  /** The opener thread's workspace root, where a new file's Save lands. */
+  readonly cwd?: string;
 }
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
 export function studioWindowHref(input: {
   readonly environmentId: EnvironmentId;
+  readonly windowId: string;
   readonly appId?: StudioAppId;
+  readonly workspaceRoot?: string | null;
 }): string {
-  const params = new URLSearchParams({ environmentId: input.environmentId });
+  const params = new URLSearchParams({ environmentId: input.environmentId, w: input.windowId });
   if (input.appId !== undefined) params.set("app", input.appId);
+  if (input.workspaceRoot) params.set("cwd", input.workspaceRoot);
   return `${STUDIO_WINDOW_PATH}?${params.toString()}`;
 }
 
-/** `null` when the window's URL names no environment, which the route treats as not found. */
+/** `null` when the window's URL names no environment or window, which the route treats as not found. */
 export function parseStudioWindowSearch(
   search: Record<string, unknown>,
 ): StudioWindowSearch | null {
   const environmentId = Option.getOrNull(decodeEnvironmentId(search.environmentId));
-  if (environmentId === null) return null;
-  return isStudioAppId(search.app) ? { environmentId, app: search.app } : { environmentId };
+  const windowId = search.w;
+  if (environmentId === null || typeof windowId !== "string" || !WINDOW_ID_PATTERN.test(windowId))
+    return null;
+  return {
+    environmentId,
+    windowId,
+    ...(isStudioAppId(search.app) ? { app: search.app } : {}),
+    ...(typeof search.cwd === "string" && search.cwd !== "" ? { cwd: search.cwd } : {}),
+  };
+}
+
+/** A new window's id and its window name; every name is used once. */
+export function newStudioWindowTarget(): { readonly windowId: string; readonly name: string } {
+  const windowId = randomUUID();
+  return { windowId, name: `${STUDIO_WINDOW_NAME_PREFIX}${windowId}` };
+}
+
+/** Drops the oldest dedicated windows' sessions past the cap; thread sessions are kept. */
+export function pruneStudioWindowSessions<T>(
+  sessions: Readonly<Record<string, T>>,
+  keep = MAX_REMEMBERED_WINDOWS,
+): Readonly<Record<string, T>> {
+  const windowScopes = Object.keys(sessions).filter(isStudioWindowScope);
+  if (windowScopes.length <= keep) return sessions;
+  const dropped = new Set(windowScopes.slice(0, windowScopes.length - keep));
+  return Object.fromEntries(Object.entries(sessions).filter(([scope]) => !dropped.has(scope)));
 }
 
 // The `allowStudioWindow` IPC lands in the desktop shell separately; older shells lack it.
@@ -43,40 +76,34 @@ interface StudioWindowBridge {
   readonly allowStudioWindow?: (name: string) => Promise<void>;
 }
 
-let studioWindow: Window | null = null;
-
+/** Opens a new Studio window; each call opens another, with its own app and session. */
 export function openStudioWindow(input: {
-  environmentId: EnvironmentId;
-  appId?: StudioAppId;
+  readonly environmentId: EnvironmentId;
+  readonly appId?: StudioAppId;
+  /** The opener thread's workspace root, so the window can save new files there. */
+  readonly workspaceRoot?: string | null;
 }): void {
-  if (input.appId !== undefined) {
-    useStudioStore.getState().selectApp(STUDIO_WINDOW_SCOPE, input.appId);
-  }
-  // Opening the same name again would navigate the window and drop its open document.
-  if (studioWindow !== null && !studioWindow.closed) {
-    if (input.appId !== undefined) {
-      studioWindow.postMessage({ type: SELECT_APP_MESSAGE, appId: input.appId }, "/");
-    }
-    studioWindow.focus();
-    return;
-  }
+  const { windowId, name } = newStudioWindowTarget();
+  const store = useStudioStore.getState();
+  if (input.appId !== undefined) store.selectApp(studioWindowScope(windowId), input.appId);
+  useStudioStore.setState((state) => ({ sessions: pruneStudioWindowSessions(state.sessions) }));
   // Desktop routes with hash history, so there the route goes after `#`.
-  const path = studioWindowHref(input);
+  const path = studioWindowHref({ ...input, windowId });
   const href = new URL(isElectron ? `#${path}` : path, window.location.href).href;
   if (!isElectron) {
     // Synchronous, so the browser still counts the click as the reason for the pop-up.
-    showWindowOrBlockedToast(window.open(href, STUDIO_WINDOW_NAME, STUDIO_WINDOW_FEATURES));
+    showWindowOrBlockedToast(window.open(href, name, STUDIO_WINDOW_FEATURES));
     return;
   }
   const bridge = window.desktopBridge as StudioWindowBridge | undefined;
   void (async () => {
-    await bridge?.allowStudioWindow?.(STUDIO_WINDOW_NAME);
-    showWindowOrBlockedToast(window.open(href, STUDIO_WINDOW_NAME, STUDIO_WINDOW_FEATURES));
+    // A one-shot ticket for this name; the window open below consumes it.
+    await bridge?.allowStudioWindow?.(name);
+    showWindowOrBlockedToast(window.open(href, name, STUDIO_WINDOW_FEATURES));
   })();
 }
 
 function showWindowOrBlockedToast(opened: Window | null) {
-  studioWindow = opened;
   if (opened !== null) return;
   void getMessages().then((m) => {
     toastManager.add({
@@ -84,21 +111,4 @@ function showWindowOrBlockedToast(opened: Window | null) {
       title: m(msg("Allow pop-ups to open Studio in its own window.")),
     });
   });
-}
-
-/** In the Studio window: follows app choices sent by `openStudioWindow` while it is open. */
-export function listenForStudioWindowAppSelection(): () => void {
-  const onMessage = (event: MessageEvent) => {
-    if (event.origin !== window.location.origin) return;
-    const data = event.data as { readonly type?: unknown; readonly appId?: unknown } | null;
-    if (data?.type !== SELECT_APP_MESSAGE || !isStudioAppId(data.appId)) return;
-    const appId = data.appId;
-    const store = useStudioStore.getState();
-    if (studioSession(store.sessions, STUDIO_WINDOW_SCOPE).appId === appId) return;
-    void confirmDiscardStudioChanges(STUDIO_WINDOW_SCOPE).then((confirmed) => {
-      if (confirmed) useStudioStore.getState().selectApp(STUDIO_WINDOW_SCOPE, appId);
-    });
-  };
-  window.addEventListener("message", onMessage);
-  return () => window.removeEventListener("message", onMessage);
 }

@@ -1,10 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T } from "gt-react";
-import { PlugZapIcon } from "lucide-react";
+import { PlugZapIcon, PowerOffIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { useEnvironmentHttpBaseUrl } from "~/state/environments";
+import { useEnvironmentConnectedWithConfig, useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { EmptyState } from "../ui/empty-state";
 import { StudioAppView } from "./StudioAppView";
 import { studioSession, useStudioStore } from "./studioStore";
@@ -14,7 +14,7 @@ import { useStudioEnabled } from "./useStudioEnabled";
 /** One Studio tab: an app switcher over every Craft app. */
 export function StudioPanel(props: {
   readonly environmentId: EnvironmentId;
-  /** The tab's `studioTabScope`, or STUDIO_WINDOW_SCOPE in the dedicated window. */
+  /** The tab's `studioTabScope`, or `studioWindowScope(id)` in a dedicated window. */
   readonly scope: string;
   /** The thread's workspace root, when it has one; workspace files open and save against it. */
   readonly workspaceRoot: string | null;
@@ -22,9 +22,20 @@ export function StudioPanel(props: {
   /** False while another tab is selected: the app stays mounted but hidden. */
   readonly shown: boolean;
 }) {
-  const enabled = useStudioEnabled(props.environmentId);
-  const httpBaseUrl = useEnvironmentHttpBaseUrl(props.environmentId);
+  const { environmentId } = props;
+  const enabled = useStudioEnabled(environmentId);
+  const connected = useEnvironmentConnectedWithConfig(environmentId);
+  const liveHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const appId = useStudioStore((store) => studioSession(store.sessions, props.scope).appId);
+  // A reconnect briefly has no base URL; keep the last one so the app's frame is not torn down.
+  const [lastBase, setLastBase] = useState({ environmentId, url: liveHttpBaseUrl });
+  if (
+    liveHttpBaseUrl !== null &&
+    (lastBase.url !== liveHttpBaseUrl || lastBase.environmentId !== environmentId)
+  )
+    setLastBase({ environmentId, url: liveHttpBaseUrl });
+  const httpBaseUrl =
+    liveHttpBaseUrl ?? (lastBase.environmentId === environmentId ? lastBase.url : null);
   // Nothing installs or loads until the panel is first shown; after that the app stays mounted.
   const [activated, setActivated] = useState(props.shown);
   if (props.shown && !activated) setActivated(true);
@@ -32,30 +43,44 @@ export function StudioPanel(props: {
   useEffect(() => {
     if (props.shown) markStudioTabUsed(props.scope);
   }, [props.shown, props.scope]);
+  // While disconnected the settings are unknown, so only a connected server's "off" unmounts the
+  // app; a running app survives a reconnect.
+  const knownOff = connected && !enabled;
+  const [appMounted, setAppMounted] = useState(false);
+  const showApp = activated && !knownOff && (enabled || appMounted) && httpBaseUrl !== null;
+  if (showApp !== appMounted && (showApp || knownOff)) setAppMounted(showApp);
 
   return (
     <div
       data-studio-panel={props.scope}
       className={cn("flex min-h-0 flex-1 flex-col", !props.shown && "hidden")}
     >
-      {!enabled || !activated ? null : httpBaseUrl === null ? (
+      {knownOff ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState
-            icon={<PlugZapIcon />}
-            title={<T>Studio needs a direct connection to this environment</T>}
+            icon={<PowerOffIcon />}
+            title={<T>Studio is off</T>}
+            description={<T>Turn it on for this environment in Settings, under Labs.</T>}
           />
         </div>
-      ) : (
+      ) : showApp ? (
         <StudioAppView
           key={appId}
-          environmentId={props.environmentId}
+          environmentId={environmentId}
           scope={props.scope}
           threadId={props.threadId}
           workspaceRoot={props.workspaceRoot}
           appId={appId}
           httpBaseUrl={httpBaseUrl}
         />
-      )}
+      ) : activated && enabled && httpBaseUrl === null ? (
+        <div className="flex flex-1 items-center justify-center">
+          <EmptyState
+            icon={<PlugZapIcon />}
+            title={<T>Studio needs a direct connection to this environment</T>}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
