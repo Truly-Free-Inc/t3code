@@ -9,7 +9,7 @@ import type {
   StudioAutomationStreamEvent,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { randomUUID } from "~/lib/utils";
@@ -116,21 +116,24 @@ function StudioAutomationHost(props: {
   const { environmentId, router } = props;
   const registry = useContext(RegistryContext);
   const [connectionId, setConnectionId] = useState<string | null>(null);
-  const [answered] = useState<string[]>(() => []);
-  const win = createStudioAutomationWindow(environmentId, router);
-  const requestsAtom = studioAutomation.requests({
-    environmentId,
-    input: { clientId: studioAutomationClientId() },
-  });
+  const answered = useRef<string[]>([]);
+  // The host is keyed by environment, so these keep one identity, and one stream, for its life.
+  const [win] = useState(() => createStudioAutomationWindow(environmentId, router));
+  const [requestsAtom] = useState(() =>
+    studioAutomation.requests({
+      environmentId,
+      input: { clientId: studioAutomationClientId() },
+    }),
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds the broker's request stream open and answers every request it delivers.
   useEffect(() => {
     const clientId = studioAutomationClientId();
     const run = (eventConnectionId: string, request: StudioAutomationRequest) => {
       const key = `${eventConnectionId}:${request.requestId}`;
-      if (answered.includes(key)) return;
-      answered.push(key);
-      if (answered.length > ANSWERED_LIMIT) answered.shift();
+      if (answered.current.includes(key)) return;
+      answered.current.push(key);
+      if (answered.current.length > ANSWERED_LIMIT) answered.current.shift();
       void dispatchStudioAutomationRequest(win, request).then((response) =>
         runAtomCommand(
           registry,
@@ -155,7 +158,7 @@ function StudioAutomationHost(props: {
       if (event.type === "request") run(event.connectionId, event.request);
     };
     return registry.subscribe(requestsAtom, consume, { immediate: true });
-  }, [answered, environmentId, registry, requestsAtom, win]);
+  }, [environmentId, registry, requestsAtom, win]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the broker what this window shows whenever its Studio panels or focus change.
   useEffect(() => {
