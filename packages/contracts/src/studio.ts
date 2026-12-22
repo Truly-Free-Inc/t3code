@@ -99,6 +99,13 @@ export function studioAppForPath(path: string): StudioApp | null {
 }
 
 /**
+ * Only the company FigCraft build takes a sign-in; its releases are tagged like `0.18.1-tf.1`.
+ * Upstream builds are third-party code and never get a company token.
+ */
+export const studioAppSignsIn = (app: StudioApp): boolean =>
+  app.id === "figcraft" && app.version.includes("-tf.");
+
+/**
  * An agent may open only a file inside the workspace: no absolute, home or drive path and no
  * `..` segment, since the file is read through an asset that also accepts absolute paths.
  */

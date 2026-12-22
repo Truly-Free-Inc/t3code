@@ -1,11 +1,16 @@
-import type { EnvironmentId, StudioAppId } from "@t3tools/contracts";
+import {
+  studioApp,
+  studioAppSignsIn,
+  type EnvironmentId,
+  type StudioAppId,
+} from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
 import { fetchFigcraftSession } from "./figcraftSessionClient";
 import { startFigcraftSignIn } from "./figcraftSignIn.logic";
 import type { StudioHostConnection } from "./studioHost";
 
-/** Signs Studio's FigCraft in to the company FigCraft server once the app is ready. */
+/** Signs the company FigCraft build in to the company FigCraft server once the app is ready. */
 export function useFigcraftSignIn(input: {
   environmentId: EnvironmentId;
   appId: StudioAppId;
@@ -17,7 +22,7 @@ export function useFigcraftSignIn(input: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mints tokens over RPC and posts them into the app frame on a timer
   useEffect(() => {
-    if (appId !== "figcraft" || !connection || !ready) return;
+    if (!studioAppSignsIn(studioApp(appId)) || !connection || !ready) return;
     const stop = startFigcraftSignIn({
       fetchSession: () => fetchFigcraftSession(environmentId),
       signIn: connection.signIn,
