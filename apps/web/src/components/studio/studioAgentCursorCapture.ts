@@ -38,7 +38,7 @@ const AFTER_DELAY_MS = 50;
 /** `ui.screenshot { data: true }` keys, as the server's studio tools read them. */
 const PNG_KEYS = ["base64", "pngBase64", "png_base64", "png", "data"] as const;
 
-export function screenshotPng(raw: unknown): string | undefined {
+function screenshotPng(raw: unknown): string | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   for (const key of PNG_KEYS) {
     const value = (raw as Readonly<Record<string, unknown>>)[key];
