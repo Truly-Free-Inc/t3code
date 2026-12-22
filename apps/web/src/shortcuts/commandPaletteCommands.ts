@@ -9,6 +9,10 @@ import {
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
+import {
+  isStudioEnabledForThread,
+  openStudioForThread,
+} from "../components/studio/studioPaletteActions";
 import { type AppSection } from "../components/sidebar/mainAppLocation";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
@@ -125,6 +129,14 @@ export function installCommandPaletteCommands(
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
         syncSidebarModeForSection("bots");
         void router.navigate({ to: "/bots/new" });
+      },
+      "studio.open": (event) => {
+        const target = readRouteTarget();
+        if (target?.kind !== "server" || !isStudioEnabledForThread(target.threadRef)) return false;
+        consume(event);
+        if (event.repeat) return;
+        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        openStudioForThread(target.threadRef);
       },
       "usage.open": (event) => {
         consume(event);
