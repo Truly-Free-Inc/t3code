@@ -1,5 +1,7 @@
 import type { EnvironmentId, StudioAppId } from "@t3tools/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { useServerConfigs } from "~/state/entities";
 
 import { fetchFigcraftSession } from "./figcraftSessionClient";
 import { startFigcraftSignIn } from "./figcraftSignIn.logic";
@@ -14,20 +16,30 @@ export function useFigcraftSignIn(input: {
 }): { notice: string | null } {
   const { environmentId, appId, connection, ready } = input;
   const [notice, setNotice] = useState<string | null>(null);
+  const serverConfig = useServerConfigs().get(environmentId);
+  const signIn = useRef<ReturnType<typeof startFigcraftSignIn> | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mints tokens over RPC and posts them into the app frame on a timer
   useEffect(() => {
     if (appId !== "figcraft" || !connection || !ready) return;
-    const stop = startFigcraftSignIn({
+    const started = startFigcraftSignIn({
       fetchSession: () => fetchFigcraftSession(environmentId),
       signIn: connection.signIn,
       onNotice: setNotice,
     });
+    signIn.current = started;
     return () => {
-      stop();
+      started.stop();
+      if (signIn.current === started) signIn.current = null;
       setNotice(null);
     };
   }, [appId, connection, environmentId, ready]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a changed server config or settings (TruSphere bound, say) can make a failed sign-in succeed, so retry it at once
+  useEffect(() => {
+    signIn.current?.environmentChanged();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the config is the trigger, not an input
+  }, [serverConfig]);
 
   return { notice };
 }
