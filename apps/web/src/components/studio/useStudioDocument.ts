@@ -1,0 +1,234 @@
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import {
+  atomCommandFailureMessage,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { studioAppForPath, type EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { useEffect, useRef, useState } from "react";
+
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { assetEnvironment } from "../../state/assets";
+import { useEnvironmentHttpBaseUrl } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import type { StudioHostConnection, StudioHostEvents, StudioSaveFile } from "./studioHost";
+import {
+  postStudioSave,
+  resolveStudioSaveTarget,
+  studioBasename,
+  studioReason,
+} from "./studioDocumentLogic";
+import { studioSession, useStudioStore } from "./studioStore";
+
+interface PendingHandoff {
+  readonly name: string;
+  readonly bytes: ArrayBuffer;
+  /** The app that handed the file off; the bytes go to the next one that is ready. */
+  readonly source: StudioHostConnection;
+}
+
+/** A hand-off waits here, by scope, while the app it belongs to loads. */
+const pendingHandoffs = new Map<string, PendingHandoff>();
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : String(error ?? "");
+
+/**
+ * Opens the session's workspace file in the Studio app once it is ready, and writes the app's
+ * saves back into the workspace.
+ */
+export function useStudioDocument(input: {
+  scope: string;
+  environmentId: EnvironmentId;
+  threadId: string | null;
+  connection: StudioHostConnection | null;
+  ready: boolean;
+  /** The thread's workspace root; a new file's Save lands there when no document is open. */
+  workspaceRoot?: string | null;
+}): {
+  events: Pick<StudioHostEvents, "save" | "handoff" | "failed">;
+  documentName: string | null;
+  notice: string | null;
+} {
+  const { scope, environmentId, connection, ready } = input;
+  const workspaceRoot = input.workspaceRoot ?? null;
+  const gt = useGT();
+  const session = useStudioStore((state) => studioSession(state.sessions, scope));
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
+  const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+    reportFailure: false,
+    refresh: true,
+  });
+  const createSaveUrl = useAtomCommand(serverEnvironment.createStudioSaveUrl, {
+    reportFailure: false,
+  });
+  const [notice, setNotice] = useState<string | null>(null);
+  const delivered = useRef<{
+    readonly connection: StudioHostConnection;
+    readonly openRequestId: number;
+  } | null>(null);
+
+  const document = session.document;
+  const openRequestId = session.openRequestId;
+  const loadFailed = (name: string, reason: string) =>
+    setNotice(gt`Couldn't open ${{ name }} from the project: ${{ reason }}.`);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the session's document (or a hand-off) into the app's iframe once the app says it is ready
+  useEffect(() => {
+    if (!ready || connection === null) {
+      delivered.current = null;
+      return;
+    }
+    const handoff = pendingHandoffs.get(scope);
+    if (handoff !== undefined && handoff.source !== connection) {
+      pendingHandoffs.delete(scope);
+      delivered.current = { connection, openRequestId };
+      connection.open(handoff.name, handoff.bytes);
+      return;
+    }
+    if (document === null || httpBaseUrl === null) return;
+    const last = delivered.current;
+    if (last?.connection === connection && last.openRequestId === openRequestId) return;
+    const marker = { connection, openRequestId };
+    delivered.current = marker;
+    const name = studioBasename(document.relativePath);
+    const controller = new AbortController();
+    let settled = false;
+    void (async () => {
+      const minted = await createAssetUrl(
+        {
+          environmentId,
+          input: {
+            resource: {
+              _tag: "draft-workspace-file",
+              cwd: document.cwd,
+              path: document.relativePath,
+              disposition: "attachment",
+            },
+          },
+        },
+        { signal: controller.signal },
+      );
+      if (minted._tag !== "Success") throw squashAtomCommandFailure(minted);
+      const url = resolveAssetUrl(httpBaseUrl, minted.value.relativeUrl);
+      if (url === null) throw new Error("The environment returned an invalid file URL.");
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok)
+        throw new Error((await response.text().catch(() => "")) || `HTTP ${response.status}`);
+      return response.arrayBuffer();
+    })().then(
+      (bytes) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        setNotice(null);
+        connection.open(name, bytes);
+      },
+      (error: unknown) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        loadFailed(name, studioReason(errorText(error)));
+      },
+    );
+    return () => {
+      controller.abort();
+      // A load cut short by a re-run is not a delivery; the next run loads again.
+      if (!settled && delivered.current === marker) delivered.current = null;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the load runs per document request and connection; the mint and notice helpers are read fresh each run
+  }, [ready, connection, document, openRequestId, httpBaseUrl, scope]);
+
+  const save = useStableCallback(async (file: StudioSaveFile) => {
+    const current = studioSession(useStudioStore.getState().sessions, scope);
+    const target = resolveStudioSaveTarget({ document: current.document, workspaceRoot, file });
+    const fileName = studioBasename(file.name);
+    if (target === null) {
+      setNotice(gt`There is no project folder to save ${{ fileName }} in.`);
+      return;
+    }
+    const name = studioBasename(target.relativePath);
+    const failed = (reason: string) =>
+      setNotice(gt`Couldn't save ${{ name }} to the project: ${{ reason }}.`);
+    if (httpBaseUrl === null) {
+      failed(gt`the environment is not connected`);
+      return;
+    }
+    const issued = await createSaveUrl({
+      environmentId,
+      input: {
+        cwd: target.cwd,
+        relativePath: target.relativePath,
+        sizeBytes: file.bytes.byteLength,
+      },
+    });
+    if (issued._tag !== "Success") {
+      failed(studioReason(atomCommandFailureMessage(issued)));
+      return;
+    }
+    const url = resolveAssetUrl(httpBaseUrl, issued.value.relativeUrl);
+    if (url === null) {
+      failed(gt`the environment returned an invalid save URL`);
+      return;
+    }
+    const posted = await postStudioSave({ url, bytes: file.bytes, fetch }).catch(
+      (error: unknown) => ({ ok: false as const, status: 0, detail: errorText(error) }),
+    );
+    if (!posted.ok) {
+      failed(studioReason(posted.detail || `HTTP ${posted.status}`));
+      return;
+    }
+    setNotice(null);
+    if (target.becomesDocument) {
+      useStudioStore.getState().setDocument(scope, {
+        environmentId,
+        cwd: target.cwd,
+        relativePath: target.relativePath,
+      });
+      // The app already shows this file; keep the new document from being opened into it again.
+      if (connection !== null)
+        delivered.current = { connection, openRequestId: current.openRequestId };
+    }
+    if (file.id !== undefined) connection?.saved(file.id);
+  });
+
+  const handoff = useStableCallback(
+    (file: { readonly name: string; readonly bytes: ArrayBuffer }) => {
+      const name = studioBasename(file.name);
+      const app = studioAppForPath(name);
+      if (app === null) {
+        setNotice(gt`No Studio app opens ${{ name }}.`);
+        return;
+      }
+      setNotice(null);
+      const store = useStudioStore.getState();
+      if (app.id === studioSession(store.sessions, scope).appId) {
+        // Same app: nothing reloads, so it opens here and no longer edits the workspace document.
+        store.clearDocument(scope);
+        connection?.open(name, file.bytes);
+        return;
+      }
+      if (connection === null) return;
+      pendingHandoffs.set(scope, { name, bytes: file.bytes, source: connection });
+      store.selectApp(scope, app.id);
+    },
+  );
+
+  const failed = useStableCallback((error: string, id: string | number | undefined) => {
+    if (id === undefined) return;
+    const reason = studioReason(error);
+    setNotice(gt`The app couldn't save: ${{ reason }}.`);
+  });
+
+  const [events] = useState<Pick<StudioHostEvents, "save" | "handoff" | "failed">>(() => ({
+    save: (file) => void save(file),
+    handoff,
+    failed,
+  }));
+
+  return {
+    events,
+    documentName: document === null ? null : studioBasename(document.relativePath),
+    notice,
+  };
+}

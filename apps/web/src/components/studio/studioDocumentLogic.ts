@@ -1,0 +1,75 @@
+import type { StudioDocument } from "./studioStore";
+
+/** The last segment of a path written with either separator. */
+export function studioBasename(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
+/** The folder of a workspace-relative path, "" at the workspace root. */
+export function studioDirname(path: string): string {
+  return path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"), 0));
+}
+
+/** A reason to set inside a sentence of ours: trimmed, without its own closing period. */
+export function studioReason(text: string): string {
+  return text.trim().replace(/\.+$/u, "");
+}
+
+export interface StudioSaveRequest {
+  readonly name: string;
+  readonly saveAs: boolean;
+  readonly export: boolean;
+}
+
+export interface StudioSaveTarget {
+  readonly cwd: string;
+  readonly relativePath: string;
+  /** The session's document is this file once the write lands. */
+  readonly becomesDocument: boolean;
+}
+
+/**
+ * Where an app's save lands. Save writes the open document; Save As and Export write the app's
+ * file name into the document's folder, or the workspace root when nothing came from the
+ * workspace. `null` when there is no workspace to write into.
+ */
+export function resolveStudioSaveTarget(input: {
+  readonly document: StudioDocument | null;
+  readonly workspaceRoot: string | null;
+  readonly file: StudioSaveRequest;
+}): StudioSaveTarget | null {
+  const { document, file } = input;
+  const name = studioBasename(file.name);
+  if (document !== null) {
+    if (!file.saveAs && !file.export)
+      return { cwd: document.cwd, relativePath: document.relativePath, becomesDocument: false };
+    const folder = studioDirname(document.relativePath);
+    return {
+      cwd: document.cwd,
+      relativePath: folder === "" ? name : `${folder}/${name}`,
+      becomesDocument: !file.export,
+    };
+  }
+  if (input.workspaceRoot === null || name === "") return null;
+  return { cwd: input.workspaceRoot, relativePath: name, becomesDocument: !file.export };
+}
+
+export type StudioPostResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly status: number; readonly detail: string };
+
+/** Sends a save's bytes to the URL `studio.createSaveUrl` issued. */
+export async function postStudioSave(input: {
+  readonly url: string;
+  readonly bytes: ArrayBuffer;
+  readonly fetch: typeof fetch;
+}): Promise<StudioPostResult> {
+  const response = await input.fetch(input.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: input.bytes,
+  });
+  if (response.ok) return { ok: true };
+  const detail = (await response.text().catch(() => "")).trim();
+  return { ok: false, status: response.status, detail };
+}

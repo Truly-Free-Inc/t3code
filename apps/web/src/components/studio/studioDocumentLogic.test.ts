@@ -1,0 +1,96 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  postStudioSave,
+  resolveStudioSaveTarget,
+  studioBasename,
+  studioDirname,
+  studioReason,
+} from "./studioDocumentLogic";
+
+const document = { environmentId: "env", cwd: "/repo", relativePath: "art/logo.svg" };
+const save = { name: "logo.svg", saveAs: false, export: false };
+
+describe("studio paths", () => {
+  it("splits either separator", () => {
+    expect(studioBasename("art/logo.svg")).toBe("logo.svg");
+    expect(studioBasename("art\\logo.svg")).toBe("logo.svg");
+    expect(studioBasename("logo.svg")).toBe("logo.svg");
+    expect(studioDirname("art/icons/logo.svg")).toBe("art/icons");
+    expect(studioDirname("logo.svg")).toBe("");
+  });
+
+  it("drops a reason's own closing period", () => {
+    expect(studioReason(" This connection saves files up to 50 MB.\n")).toBe(
+      "This connection saves files up to 50 MB",
+    );
+  });
+});
+
+describe("resolveStudioSaveTarget", () => {
+  it("writes Save over the open document", () => {
+    expect(resolveStudioSaveTarget({ document, workspaceRoot: "/other", file: save })).toEqual({
+      cwd: "/repo",
+      relativePath: "art/logo.svg",
+      becomesDocument: false,
+    });
+  });
+
+  it("writes Save As beside the document and adopts it", () => {
+    expect(
+      resolveStudioSaveTarget({
+        document,
+        workspaceRoot: null,
+        file: { name: "../logo-2.svg", saveAs: true, export: false },
+      }),
+    ).toEqual({ cwd: "/repo", relativePath: "art/logo-2.svg", becomesDocument: true });
+  });
+
+  it("writes an export beside the document without adopting it", () => {
+    expect(
+      resolveStudioSaveTarget({
+        document: { ...document, relativePath: "logo.svg" },
+        workspaceRoot: null,
+        file: { name: "logo.png", saveAs: false, export: true },
+      }),
+    ).toEqual({ cwd: "/repo", relativePath: "logo.png", becomesDocument: false });
+  });
+
+  it("writes a new file at the workspace root", () => {
+    expect(resolveStudioSaveTarget({ document: null, workspaceRoot: "/repo", file: save })).toEqual(
+      { cwd: "/repo", relativePath: "logo.svg", becomesDocument: true },
+    );
+    expect(
+      resolveStudioSaveTarget({
+        document: null,
+        workspaceRoot: "/repo",
+        file: { ...save, export: true },
+      }),
+    ).toEqual({ cwd: "/repo", relativePath: "logo.svg", becomesDocument: false });
+  });
+
+  it("has nowhere to write without a workspace", () => {
+    expect(resolveStudioSaveTarget({ document: null, workspaceRoot: null, file: save })).toBe(null);
+  });
+});
+
+describe("postStudioSave", () => {
+  it("posts the bytes and reads the server's sentence on failure", async () => {
+    const bytes = new ArrayBuffer(3);
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        new Response("This connection saves files up to 50 MB.", { status: 413 }),
+      );
+    await expect(postStudioSave({ url: "https://h/api/s", bytes, fetch })).resolves.toEqual({
+      ok: true,
+    });
+    expect(fetch).toHaveBeenCalledWith("https://h/api/s", expect.objectContaining({ body: bytes }));
+    await expect(postStudioSave({ url: "https://h/api/s", bytes, fetch })).resolves.toEqual({
+      ok: false,
+      status: 413,
+      detail: "This connection saves files up to 50 MB.",
+    });
+  });
+});
