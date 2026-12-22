@@ -87,6 +87,12 @@ files), some expose the page API (`window.<app>`, which agents drive), some both
 the open app actually answered (`files`, `api` in `StudioHostStatus`), and what agents are told
 should come from that report. Never assume a capability from the app's name.
 
+`studio_run_command` is an exception to the MCP house standard's REVIEW-08: it has no
+confirmation step and no idempotency key. The commands are live edits in an app the user is
+watching, with the app's own undo, so whether a save, export or close is appropriate is left to
+the agent. Its annotations say so honestly (`destructiveHint: true`, `idempotentHint: false`), and
+a timed-out call says it may still have run. Decided by the product owner on 2026-12-22.
+
 ## FigCraft sign-in
 
 The company fork of FigCraft signs in to the company FigCraft server. The Hub gets its credential
