@@ -113,7 +113,17 @@ export const layerStudioSaveRoute = HttpRouter.add(
         relativePath: claims.relativePath,
         bytes: new Uint8Array(body.value),
       })
-      .pipe(Effect.option);
+      .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("A Studio save could not be written.", {
+            cwd: claims.cwd,
+            relativePath: claims.relativePath,
+            sizeBytes: claims.sizeBytes,
+            cause,
+          }),
+        ),
+        Effect.option,
+      );
     return Option.isSome(written)
       ? HttpServerResponse.empty({ status: 204 })
       : text("The file could not be written in this workspace.", 403);
