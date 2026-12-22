@@ -33,7 +33,8 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     id: "photocraft",
     name: "PhotoCraft",
     summary: "Photo editing and raster art",
-    version: "0.24.6",
+    // Our build: upstream 0.24.6 plus the host bridge and page API (Truly-Free-Inc/photocraft hub-studio-bridge).
+    version: "0.24.6-hub.1",
     extensions: [
       "pcraft",
       "psd",
