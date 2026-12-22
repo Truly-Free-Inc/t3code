@@ -14,11 +14,8 @@ import {
   representativeStudioScope,
   type StudioAutomationWindow,
 } from "./studioAutomationDispatch";
-import {
-  emitStudioAgentCursor,
-  subscribeStudioAgentCursor,
-  type StudioAgentCursorEvent,
-} from "./studioAgentCursorEvents";
+import type { StudioFrameGrid } from "./studioAgentCursor.logic";
+import { BEFORE_BUDGET_MS, createStudioAgentCursorCaptures } from "./studioAgentCursorCapture";
 import type { StudioConnectionEntry } from "./studioConnections";
 import type { StudioHostConnection } from "./studioHost";
 import { STUDIO_WINDOW_SCOPE } from "./studioStore";
@@ -85,7 +82,7 @@ function fakeWindow(
         : null,
     newStudioTabScope: (thread) => `${scopedThreadKey(thread)}::studio:new`,
     showStudio: (...args) => calls.push(["showStudio", ...args]),
-    agentCursor: (...args) => calls.push(["agentCursor", ...args]),
+    agentCursor: () => null,
     saveFile: options.saveFile ?? (async () => ({ status: "saved" })),
   };
   const register = (scope: string, entry: StudioConnectionEntry) => {
@@ -310,22 +307,14 @@ describe("dispatchStudioAutomationRequest", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("runs a request against the thread's Studio, reports the app's error, and drives only that Studio's agent cursor", async () => {
-    const { win: fake, register } = fakeWindow({ shown: ref("t2") });
-    const win = { ...fake, agentCursor: emitStudioAgentCursor };
-    const call = vi.fn(async (method: string, params: unknown) => {
+  it("runs a request against the thread's Studio and reports the app's error", async () => {
+    const { win, register } = fakeWindow({ shown: ref("t2") });
+    const call = vi.fn(async (method: string) => {
       if (method === "bad") throw new Error("Unknown method bad");
-      if (method === "engine.execute" && params === null) throw new Error("No command");
       return { done: method };
     });
     register(tabScope(ref("t1")), { connection: connection(call), status: status() });
     register(tabScope(ref("t2")), { connection: connection(), status: status() });
-    const cursor: StudioAgentCursorEvent[] = [];
-    const other: StudioAgentCursorEvent[] = [];
-    const stop = [
-      subscribeStudioAgentCursor(tabScope(ref("t1")), (event) => cursor.push(event)),
-      subscribeStudioAgentCursor(tabScope(ref("t2")), (event) => other.push(event)),
-    ];
     const params = { command: "shape.rect", params: {} };
     await expect(
       dispatchStudioAutomationRequest(
@@ -340,31 +329,117 @@ describe("dispatchStudioAutomationRequest", () => {
         request({ operation: "request", threadId: "t1", method: "bad" }),
       ),
     ).resolves.toEqual({ ok: false, error: "Unknown method bad" });
-    await dispatchStudioAutomationRequest(
-      win,
-      request({ operation: "request", threadId: "t1", method: "engine.execute", params: null }),
-    );
-    await dispatchStudioAutomationRequest(
-      win,
-      request({ operation: "request", threadId: "t1", method: "ui.inspect" }),
-    );
-    for (const unsubscribe of stop) unsubscribe();
+  });
 
-    // Only a command that ran clicks; reads and failures just move there.
-    expect(cursor.map(({ sequence: _, ...event }) => event)).toEqual([
-      { type: "start", key: "command:shape.rect" },
-      { type: "end", click: true },
-      { type: "start", key: "method:bad" },
-      { type: "end", click: false },
-      { type: "start", key: "method:engine.execute" },
-      { type: "end", click: false },
-      { type: "start", key: "method:ui.inspect" },
-      { type: "end", click: false },
-    ]);
-    expect(cursor.map((event) => event.sequence)).toEqual(
-      cursor.map((event) => event.sequence).toSorted((a, b) => a - b),
-    );
-    expect(other).toEqual([]);
+  describe("agent cursor", () => {
+    const FRAMES: Record<string, StudioFrameGrid> = {
+      blank: { width: 4, height: 2, data: new Uint8ClampedArray(32).fill(255) },
+      // The left half turns black: a change centred at a quarter of the width.
+      drawn: {
+        width: 4,
+        height: 2,
+        data: new Uint8ClampedArray([
+          0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0,
+          255, 255, 255, 255, 255, 255, 255, 255, 255,
+        ]),
+      },
+    };
+
+    /** An app whose `draw` command changes the screen; `screenshot` answers when `release` says. */
+    function cursorSetup(options: { slowScreenshots?: boolean } = {}) {
+      vi.useFakeTimers();
+      const { win: fake, register } = fakeWindow({ shown: ref("t1") });
+      const captures = createStudioAgentCursorCaptures({
+        decode: async (png) => FRAMES[png] ?? null,
+        now: () => 0,
+      });
+      const win = { ...fake, agentCursor: captures.command };
+      const clicks: Array<{ x: number; y: number }> = [];
+      let visible = true;
+      captures.register(tabScope(ref("t1")), {
+        visibleSize: () => (visible ? { width: 800, height: 400 } : null),
+        clickAt: (point) => clicks.push(point),
+      });
+      let screen = "blank";
+      const pending: Array<() => void> = [];
+      const log: string[] = [];
+      const call = vi.fn(async (method: string, params: unknown) => {
+        log.push(method);
+        if (method === "ui.screenshot") {
+          const shot = { base64: screen };
+          if (!options.slowScreenshots) return shot;
+          return new Promise((resolve) => pending.push(() => resolve(shot)));
+        }
+        if (method === "engine.execute") {
+          const command = (params as { readonly command: string }).command;
+          if (command === "draw") screen = "drawn";
+        }
+        return { done: method };
+      });
+      register(tabScope(ref("t1")), { connection: connection(call), status: status() });
+      const run = (method: string, command?: string) =>
+        dispatchStudioAutomationRequest(
+          win,
+          request({
+            operation: "request",
+            threadId: "t1",
+            method,
+            ...(command === undefined ? {} : { params: { command } }),
+          }),
+        );
+      return {
+        run,
+        clicks,
+        log,
+        pending,
+
+        hide: () => (visible = false),
+      };
+    }
+
+    it("leaves reads alone and clicks where a command changed the app, after its response", async () => {
+      const { run, clicks, log } = cursorSetup();
+      for (const read of ["engine.commands", "document.inspect", "ui.inspect", "ui.screenshot"]) {
+        await run(read);
+      }
+      await vi.runAllTimersAsync();
+      expect(log).toEqual(["engine.commands", "document.inspect", "ui.inspect", "ui.screenshot"]);
+      expect(clicks).toEqual([]);
+
+      log.length = 0;
+      await expect(run("engine.execute", "draw")).resolves.toMatchObject({ ok: true });
+      // The response is back before the "after" capture even starts.
+      expect(log).toEqual(["ui.screenshot", "engine.execute"]);
+      expect(clicks).toEqual([]);
+      await vi.runAllTimersAsync();
+      expect(log).toEqual(["ui.screenshot", "engine.execute", "ui.screenshot"]);
+      expect(clicks).toEqual([{ x: 200, y: 200 }]);
+
+      // A fresh frame is reused as the next "before"; a command that changes nothing never clicks.
+      log.length = 0;
+      await run("engine.execute", "select");
+      await vi.runAllTimersAsync();
+      expect(log).toEqual(["engine.execute", "ui.screenshot"]);
+      expect(clicks).toHaveLength(1);
+    });
+
+    it("holds a command up by at most the before-budget, and captures nothing while hidden", async () => {
+      const { run, log, pending, hide } = cursorSetup({ slowScreenshots: true });
+      const response = run("engine.execute", "draw");
+      await vi.advanceTimersByTimeAsync(BEFORE_BUDGET_MS - 1);
+      expect(log).toEqual(["ui.screenshot"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(log).toEqual(["ui.screenshot", "engine.execute"]);
+      await expect(response).resolves.toMatchObject({ ok: true });
+      for (const release of pending.splice(0)) release();
+      await vi.runAllTimersAsync();
+
+      hide();
+      log.length = 0;
+      await run("engine.execute", "draw");
+      await vi.runAllTimersAsync();
+      expect(log).toEqual(["engine.execute"]);
+    });
   });
 
   it("answers rather than throws when nothing can take a request", async () => {

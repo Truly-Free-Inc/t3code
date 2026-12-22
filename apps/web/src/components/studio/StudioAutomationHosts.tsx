@@ -24,7 +24,7 @@ import {
   windowStudioStatus,
   type StudioAutomationWindow,
 } from "./studioAutomationDispatch";
-import { emitStudioAgentCursor } from "./studioAgentCursorEvents";
+import { studioAgentCursorCaptures } from "./studioAgentCursorCapture";
 import {
   studioConnections,
   studioFileWriter,
@@ -127,7 +127,7 @@ function createStudioAutomationWindow(
       const surfaceId = studioTabSurfaceId(scope);
       if (thread && surfaceId) useRightPanelStore.getState().openStudio(thread, surfaceId);
     },
-    agentCursor: emitStudioAgentCursor,
+    agentCursor: (scope, request) => studioAgentCursorCaptures.command(scope, request),
     saveFile: async (scope, file) => {
       const write = studioFileWriter(scope);
       if (write === undefined) return { status: "failed", reason: "That Studio has closed." };

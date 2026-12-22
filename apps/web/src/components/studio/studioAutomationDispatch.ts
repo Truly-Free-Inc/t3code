@@ -14,7 +14,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
-import { studioAgentCursorKey, type StudioAgentCursorSignal } from "./studioAgentCursorEvents";
+import type { StudioAgentCursorCommand, StudioAppRequest } from "./studioAgentCursorCapture";
 import type { StudioConnectionEntry } from "./studioConnections";
 import type { StudioWrite } from "./studioDocumentLogic";
 import { isStudioWindowScope, type StudioDocument } from "./studioStore";
@@ -44,8 +44,11 @@ export interface StudioAutomationWindow {
   readonly newStudioTabScope: (thread: ScopedThreadRef) => string;
   /** Shows `scope`'s Studio tab beside the thread, adding it if needed; nothing for the Studio window. */
   readonly showStudio: (thread: ScopedThreadRef | null, scope: string) => void;
-  /** Tells `scope`'s agent cursor that a request started or ended. Purely visual. */
-  readonly agentCursor: (scope: string, signal: StudioAgentCursorSignal) => void;
+  /** Starts the agent cursor's capture for a command in `scope`, or null when nothing shows it. */
+  readonly agentCursor: (
+    scope: string,
+    request: StudioAppRequest,
+  ) => StudioAgentCursorCommand | null;
   /**
    * Writes a file through `scope`'s save flow, asking the user first, as an app's export does.
    * Nothing is written once `signal` aborts, even if the user confirms after.
@@ -364,11 +367,14 @@ async function callApp(
       error: `This Hub window can't find the thread's workspace to save ${saveTo}. Nothing ran.`,
     };
   }
-  win.agentCursor(scope, {
-    type: "start",
-    key: studioAgentCursorKey(request.method, request.params),
-  });
-  const isCommand = request.method === "engine.execute";
+  // Only commands move the cursor, to where the app visibly changed. Reads leave it alone.
+  const cursor =
+    request.method === "engine.execute"
+      ? win.agentCursor(scope, (method, params, timeoutMs) =>
+          entry.connection.request(method, params, timeoutMs),
+        )
+      : null;
+  const before = cursor === null ? null : await cursor.before();
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), Math.max(0, request.timeoutMs));
   try {
@@ -376,11 +382,10 @@ async function callApp(
     try {
       result = await entry.connection.request(request.method, request.params, request.timeoutMs);
     } catch (error) {
-      win.agentCursor(scope, { type: "end", click: false });
       return { ok: false, error: errorMessage(error, "The app refused the request.") };
     }
-    // The click lands when the command returns, not after a save prompt the user may sit on.
-    win.agentCursor(scope, { type: "end", click: isCommand });
+    // Compared after the response, never before it; not after a save prompt the user may sit on.
+    cursor?.after(before);
     if (saveTo === undefined || cwd === null) return { ok: true, result };
     return {
       ok: true,
