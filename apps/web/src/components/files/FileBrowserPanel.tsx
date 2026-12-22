@@ -7,7 +7,13 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import {
+  type ContextMenuSource,
+  type EnvironmentId,
+  type ProjectEntry,
+  type ScopedThreadRef,
+  studioAppForPath,
+} from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -28,6 +34,8 @@ import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
+import { openWorkspaceFileInStudio } from "~/components/studio/openInStudio";
+import { useStudioEnabled } from "~/components/studio/useStudioEnabled";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import {
   PIERRE_TREE_UNSAFE_CSS,
@@ -71,6 +79,8 @@ interface FileBrowserPanelProps {
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
+  /** The thread whose Studio opens files; without it the menu offers no Studio entry. */
+  threadRef?: ScopedThreadRef | undefined;
 }
 
 function treePath(entry: ProjectEntry): string {
@@ -187,6 +197,7 @@ export default function FileBrowserPanel({
   workspaceMutationId,
   hostFolder = false,
   answersPanelFind = false,
+  threadRef,
 }: FileBrowserPanelProps) {
   const selectedPath =
     requestedPath && !hostFolder ? projectEntryPath(requestedPath) : requestedPath;
@@ -197,6 +208,7 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
+  const studioEnabled = useStudioEnabled(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const {
     entries: directoryEntries,
@@ -263,6 +275,8 @@ export default function FileBrowserPanel({
       const isFile = entryKindsRef.current.get(relativePath) === "file";
       const canOpenPreview =
         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
+      const studioApp =
+        studioEnabled && threadRef && isFile && !hostFolder ? studioAppForPath(relativePath) : null;
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
@@ -270,6 +284,9 @@ export default function FileBrowserPanel({
           [
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            ...(studioApp
+              ? [{ id: "open-in-studio", label: gt`Open in ${{ app: studioApp.name }}` }]
+              : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
@@ -291,6 +308,12 @@ export default function FileBrowserPanel({
         }
         if (clicked === "open-in-new-tab") {
           onOpenFile(panelPath(relativePath), "kept");
+          return;
+        }
+        if (clicked === "open-in-studio") {
+          if (threadRef) {
+            openWorkspaceFileInStudio({ threadRef, environmentId, cwd, relativePath });
+          }
           return;
         }
         if (clicked === "open-preview") {
