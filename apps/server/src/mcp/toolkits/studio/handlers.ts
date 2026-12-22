@@ -37,6 +37,8 @@ type Broker = StudioAutomationBroker["Service"];
 export const MAX_RESULT_CHARS = 20_000;
 const MAX_WINDOWS = 20;
 const MAX_FIELD_CHARS = 160;
+// One command's hint, asked for by its exact id.
+const MAX_PARAMS_CHARS = 4_000;
 const MAX_APP_MESSAGE_CHARS = 500;
 
 /** The broker waits this long for the window; the audit timeout is longer so this message wins. */
@@ -171,7 +173,7 @@ const normalizeCommands = (raw: unknown): ReadonlyArray<StudioCommandSummary> =>
         id,
         ...(label === undefined || label === id ? {} : { label: cut(label, MAX_FIELD_CHARS) }),
         ...(menu === undefined ? {} : { menu: cut(menu, MAX_FIELD_CHARS) }),
-        ...(params === undefined ? {} : { params: cut(params, MAX_FIELD_CHARS) }),
+        ...(params === undefined ? {} : { params: cut(params, MAX_PARAMS_CHARS) }),
         ...(enabled === undefined ? {} : { enabled }),
       },
     ];
@@ -198,23 +200,36 @@ const filterCommands = (
   );
   const shown: Array<StudioCommandSummary> = [];
   let size = 0;
-  for (const command of matches.slice(0, limit)) {
+  let hintsCut = false;
+  for (const found of matches.slice(0, limit)) {
+    const whole =
+      found.params === undefined ||
+      found.params.length <= MAX_FIELD_CHARS ||
+      found.id.toLowerCase() === needle;
+    hintsCut ||= !whole;
+    const command = whole ? found : { ...found, params: cut(found.params ?? "", MAX_FIELD_CHARS) };
     size += JSON.stringify(command).length + 1;
     if (size > MAX_RESULT_CHARS) break;
     shown.push(command);
   }
   const truncated = shown.length < matches.length;
+  const next = [
+    truncated
+      ? `Showing ${shown.length} of ${matches.length}. Search with a more specific query${shown.length < limit ? "" : ", or raise limit"}.`
+      : matches.length === 0
+        ? "Nothing matched. Try a shorter or different word for the action."
+        : undefined,
+    hintsCut
+      ? "Long params hints are cut; search a command's exact id for its whole hint."
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return {
     matched: matches.length,
     commands: shown,
     truncated,
-    ...(truncated
-      ? {
-          next: `Showing ${shown.length} of ${matches.length}. Search with a more specific query${shown.length < limit ? "" : ", or raise limit"}.`,
-        }
-      : matches.length === 0
-        ? { next: "Nothing matched. Try a shorter or different word for the action." }
-        : {}),
+    ...(next === "" ? {} : { next }),
   };
 };
 

@@ -151,6 +151,15 @@ describe("studio tool handlers", () => {
       );
       expect(long.commands[0]?.id).toBe(longId);
       expect(long.commands[0]?.params).toHaveLength(160);
+      expect(long.next).toContain("exact id");
+      // Searching the exact id gives that command's whole hint.
+      const exact = yield* listCommands(
+        fakeBroker(() => Effect.succeed([{ id: "shape.add", params: "y".repeat(400) }])).broker,
+        "t",
+        { query: "shape.add" },
+      );
+      expect(exact.commands[0]?.params).toHaveLength(400);
+      expect(exact.next).toBeUndefined();
     }),
   );
 
