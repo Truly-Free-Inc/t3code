@@ -1055,8 +1055,6 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // One Studio cache for its routes, its RPCs and its agent tools.
   Layer.provideMerge(StudioBundles.layer),
-  // FigCraft's sign-in, minted by TruSphere with this server's binding.
-  Layer.provideMerge(StudioFigcraftSession.layerLive.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
@@ -1224,6 +1222,8 @@ const layerMakeRoutes = Layer.mergeAll(
                 Layer.mergeAll(
                   TeamRelayPeople.layerLive.pipe(Layer.provideMerge(TeamRelayChat.layer)),
                   TeamRelayHost.layer,
+                  // FigCraft's sign-in, minted by TruSphere with the same binding.
+                  StudioFigcraftSession.layerLive,
                 ),
               ),
             ),

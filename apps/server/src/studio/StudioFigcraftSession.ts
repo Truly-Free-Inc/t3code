@@ -23,8 +23,6 @@ const LABEL = "studio-figcraft";
 /** Mint a new token this long before the held one runs out. */
 const REFRESH_MARGIN_MS = 5 * 60_000;
 const UNBOUND_MESSAGE = "The Hub isn't connected to TruSphere. Connect it in Settings → Messaging.";
-const REFUSED_MESSAGE =
-  "TruSphere didn't accept The Hub's sign-in. Connect it again in Settings → Messaging.";
 
 const TokenReply = Schema.Struct({
   success: Schema.Literal(true),
@@ -54,10 +52,10 @@ const toAnswer = (
   error: SignedHttpError,
 ): Effect.Effect<StudioFigcraftSessionResult, StudioError> => {
   switch (error.reason) {
+    // A refused binding (401 or a dead-binding code) needs connecting again, like a missing one.
     case "not-configured":
-      return Effect.succeed({ status: "unbound", message: UNBOUND_MESSAGE });
     case "sign-in-required":
-      return Effect.succeed({ status: "unbound", message: REFUSED_MESSAGE });
+      return Effect.succeed({ status: "unbound", message: UNBOUND_MESSAGE });
     case "refused":
       if (error.status === 503 && error.code === "FIGCRAFT_DISABLED") {
         return Effect.succeed({ status: "disabled" });
