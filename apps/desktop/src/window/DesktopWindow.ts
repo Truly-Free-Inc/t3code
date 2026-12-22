@@ -423,7 +423,13 @@ function isStudioPageUrl(input: {
     return false;
   }
   try {
-    return new URL(input.url).pathname === STUDIO_PATHNAME;
+    const url = new URL(input.url);
+    // The renderer routes with hash history here, so the page is `#/studio?…`.
+    return (
+      url.pathname === STUDIO_PATHNAME ||
+      url.hash === `#${STUDIO_PATHNAME}` ||
+      url.hash.startsWith(`#${STUDIO_PATHNAME}?`)
+    );
   } catch {
     return false;
   }

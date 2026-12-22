@@ -1031,6 +1031,21 @@ describe("DesktopWindow", () => {
         // Electron does not pass the opener's preload on, and Studio's client needs the bridge.
         assert.isString(options?.webPreferences?.preload);
         assert.deepEqual(openHandler(request), { action: "deny" });
+        // Desktop routes with hash history, so the web side opens `#/studio?…`.
+        yield* desktopWindow.allowStudioWindow("t3-studio:2");
+        const hashRequest = {
+          url: new URL("/#/studio?environmentId=env-1", applicationUrl).href,
+          frameName: "t3-studio:2",
+        } as Electron.HandlerDetails;
+        assert.strictEqual(openHandler(hashRequest).action, "allow");
+        yield* desktopWindow.allowStudioWindow("t3-studio:3");
+        assert.deepEqual(
+          openHandler({
+            url: new URL("/#/studios", applicationUrl).href,
+            frameName: "t3-studio:3",
+          } as Electron.HandlerDetails),
+          { action: "deny" },
+        );
 
         const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
         const didNavigate = fakeWindow.webContentsListeners.get("did-navigate");
