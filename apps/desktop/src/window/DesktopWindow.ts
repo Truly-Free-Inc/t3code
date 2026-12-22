@@ -999,8 +999,8 @@ export const make = Effect.gen(function* () {
           ),
         ),
       notify: (hint) => {
-        if (!window.isDestroyed()) {
-          window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
+        for (const target of [window, ...studioWindows.values()]) {
+          if (!target.isDestroyed()) target.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
         }
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
@@ -1537,7 +1537,7 @@ export const make = Effect.gen(function* () {
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
-    // Only the main renderer loads the app preload that listens on these channels.
+    // Menu actions and capture events belong to the main renderer, not to Studio windows.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
