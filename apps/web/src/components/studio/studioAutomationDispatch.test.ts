@@ -1,0 +1,217 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type {
+  EnvironmentId,
+  ScopedThreadRef,
+  StudioAutomationRequest,
+  StudioHostStatus,
+  ThreadId,
+} from "@t3tools/contracts";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  closedStudioHostStatus,
+  dispatchStudioAutomationRequest,
+  representativeStudioScope,
+  type StudioAutomationWindow,
+} from "./studioAutomationDispatch";
+import type { StudioConnectionEntry } from "./studioConnections";
+import type { StudioHostConnection } from "./studioHost";
+import { STUDIO_WINDOW_SCOPE } from "./studioStore";
+
+const ENV = "env-a" as EnvironmentId;
+const OTHER_ENV = "env-b" as EnvironmentId;
+const ref = (threadId: string, environmentId = ENV): ScopedThreadRef => ({
+  environmentId,
+  threadId: threadId as ThreadId,
+});
+
+const status = (overrides: Partial<StudioHostStatus> = {}): StudioHostStatus => ({
+  ...closedStudioHostStatus(false),
+  open: true,
+  appId: "photocraft",
+  files: true,
+  ...overrides,
+});
+
+const connection = (request: StudioHostConnection["request"] = async () => null) =>
+  ({
+    open: () => {},
+    saved: () => {},
+    signIn: () => {},
+    request,
+    dispose: () => {},
+  }) satisfies StudioHostConnection;
+
+function fakeWindow(options: { shown?: ScopedThreadRef | null; studioWindow?: boolean } = {}) {
+  const entries = new Map<string, StudioConnectionEntry>();
+  const listeners = new Set<() => void>();
+  const calls: Array<[string, ...unknown[]]> = [];
+  const win: StudioAutomationWindow = {
+    environmentId: ENV,
+    entries: () => entries,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    focused: () => true,
+    shownThread: () => options.shown ?? null,
+    isStudioWindow: () => options.studioWindow ?? false,
+    workspaceRoot: (thread) => (thread.threadId === "t-root" ? null : `/ws/${thread.threadId}`),
+    selectApp: (...args) => calls.push(["selectApp", ...args]),
+    openDocument: (...args) => calls.push(["openDocument", ...args]),
+    showStudio: (...args) => calls.push(["showStudio", ...args]),
+  };
+  const register = (scope: string, entry: StudioConnectionEntry) => {
+    entries.set(scope, entry);
+    for (const listener of listeners) listener();
+  };
+  return { win, entries, register, calls, listeners };
+}
+
+const request = (overrides: Partial<StudioAutomationRequest>): StudioAutomationRequest => ({
+  requestId: "r1",
+  operation: "status",
+  threadId: null,
+  timeoutMs: 5_000,
+  ...overrides,
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("representativeStudioScope", () => {
+  it("prefers the routed thread, then the Studio window, then the latest, within the environment", () => {
+    const { win, entries } = fakeWindow({ shown: ref("t2") });
+    entries.set(scopedThreadKey(ref("x", OTHER_ENV)), {
+      connection: connection(),
+      status: status(),
+    });
+    expect(representativeStudioScope(win)).toBeNull();
+    entries.set(scopedThreadKey(ref("t1")), { connection: connection(), status: status() });
+    entries.set(scopedThreadKey(ref("t3")), { connection: connection(), status: status() });
+    expect(representativeStudioScope(win)).toBe(scopedThreadKey(ref("t3")));
+    entries.set(STUDIO_WINDOW_SCOPE, { connection: connection(), status: status() });
+    expect(representativeStudioScope(win)).toBe(STUDIO_WINDOW_SCOPE);
+    entries.set(scopedThreadKey(ref("t2")), { connection: connection(), status: status() });
+    expect(representativeStudioScope(win)).toBe(scopedThreadKey(ref("t2")));
+  });
+});
+
+describe("dispatchStudioAutomationRequest", () => {
+  it("reports a closed, focused status when no Studio is mounted", async () => {
+    const { win } = fakeWindow();
+    await expect(dispatchStudioAutomationRequest(win, request({}))).resolves.toEqual({
+      ok: true,
+      result: closedStudioHostStatus(true),
+    });
+  });
+
+  it("opens a document beside the shown thread and waits for the app", async () => {
+    vi.useFakeTimers();
+    const shown = ref("t1");
+    const { win, register, calls, listeners } = fakeWindow({ shown });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", threadId: "t1", path: "art/logo.svg" }),
+    );
+    expect(calls).toEqual([
+      ["selectApp", scopedThreadKey(shown), "vectorcraft"],
+      [
+        "openDocument",
+        scopedThreadKey(shown),
+        "vectorcraft",
+        { environmentId: ENV, cwd: "/ws/t1", relativePath: "art/logo.svg" },
+      ],
+      ["showStudio", shown],
+    ]);
+    // A stale app does not count; the requested one with its bridge does.
+    register(scopedThreadKey(shown), { connection: connection(), status: status() });
+    const ready = status({ appId: "vectorcraft", documentPath: "art/logo.svg" });
+    register(scopedThreadKey(shown), { connection: connection(), status: ready });
+    await expect(pending).resolves.toEqual({ ok: true, result: { ...ready, focused: true } });
+    expect(listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("refuses a path when the thread's workspace is unknown", async () => {
+    const { win, calls } = fakeWindow({ shown: ref("t1") });
+    await expect(
+      dispatchStudioAutomationRequest(
+        win,
+        request({ operation: "open", threadId: "t-root", path: "a.png" }),
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      error: "This Hub window can't find the thread's workspace to open a.png.",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("opens in the Studio window and fails at the deadline when the app never loads", async () => {
+    vi.useFakeTimers();
+    const { win, calls } = fakeWindow({ studioWindow: true });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", appId: "soundcraft", timeoutMs: 2_000 }),
+    );
+    expect(calls).toEqual([
+      ["selectApp", STUDIO_WINDOW_SCOPE, "soundcraft"],
+      ["showStudio", null],
+    ]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(pending).resolves.toEqual({
+      ok: false,
+      error: "SoundCraft didn't open in this Hub window within 2s.",
+    });
+  });
+
+  it("refuses to open when the window shows no thread of the environment", async () => {
+    const { win } = fakeWindow({ shown: ref("t1", OTHER_ENV) });
+    const result = await dispatchStudioAutomationRequest(win, request({ operation: "open" }));
+    expect(result.ok).toBe(false);
+  });
+
+  it("runs a request against the thread's Studio and reports the app's error", async () => {
+    const { win, register } = fakeWindow({ shown: ref("t2") });
+    const call = vi.fn(async (method: string) => {
+      if (method === "bad") throw new Error("Unknown method bad");
+      return { done: method };
+    });
+    register(scopedThreadKey(ref("t1")), { connection: connection(call), status: status() });
+    register(scopedThreadKey(ref("t2")), { connection: connection(), status: status() });
+    await expect(
+      dispatchStudioAutomationRequest(
+        win,
+        request({ operation: "request", threadId: "t1", method: "engine.execute", params: [1] }),
+      ),
+    ).resolves.toEqual({ ok: true, result: { done: "engine.execute" } });
+    expect(call).toHaveBeenCalledWith("engine.execute", [1], 5_000);
+    await expect(
+      dispatchStudioAutomationRequest(
+        win,
+        request({ operation: "request", threadId: "t1", method: "bad" }),
+      ),
+    ).resolves.toEqual({ ok: false, error: "Unknown method bad" });
+  });
+
+  it("answers rather than throws when nothing can take a request", async () => {
+    const { win } = fakeWindow();
+    await expect(
+      dispatchStudioAutomationRequest(win, request({ operation: "request", method: "x" })),
+    ).resolves.toEqual({
+      ok: false,
+      error: "Studio isn't open in this Hub window. Open it first.",
+    });
+    const throwing = {
+      ...win,
+      entries: () => {
+        throw new Error("boom");
+      },
+    };
+    await expect(dispatchStudioAutomationRequest(throwing, request({}))).resolves.toEqual({
+      ok: false,
+      error: "boom",
+    });
+  });
+});

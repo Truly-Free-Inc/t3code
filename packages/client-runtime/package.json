@@ -460,6 +460,10 @@
       "types": "./src/state/preview.ts",
       "default": "./src/state/preview.ts"
     },
+    "./state/studioAutomation": {
+      "types": "./src/state/studioAutomation.ts",
+      "default": "./src/state/studioAutomation.ts"
+    },
     "./state/projects": {
       "types": "./src/state/projects.ts",
       "default": "./src/state/projects.ts"
