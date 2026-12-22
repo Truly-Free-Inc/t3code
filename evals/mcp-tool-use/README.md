@@ -443,8 +443,8 @@ Every case offers a rival: `setup.extraTools` lists a provider artifact publishe
 `expect.studio` grades these cases (`studio-grading.ts`):
 
 - `opens`: the first relevant call must be `studio_open_app` carrying the app id, and with `path`, a value equal to or ending in that path. Values are matched, not parameter names.
-- What counts as relevant: Studio calls other than `studio_get_status` and `studio_list_commands`, the case's `rivals`, `Write`, `Edit`, `html_preview`, and shell commands that change media or write files (`ffmpeg`, `sox`, `magick`, `sips`, a redirect and the like). Orientation such as ToolSearch, reads, `ls`, `ffprobe` and Codex's `exec` wrapper does not count.
-- `none`: no call uses a Studio tool, no Codex cell names one, and the agent's text names none.
+- What counts as relevant: Studio calls that act, the case's `rivals`, `Write`, `Edit`, `html_preview`, `html_render`, and shell commands that change media or write files (`ffmpeg`, `sox`, `magick`, `sips`, a redirect and the like). Each command of an `&&` chain counts on its own. Orientation does not count: ToolSearch, reads, `studio_get_status`, `studio_list_commands`, `studio_inspect_app`, Codex's `exec` wrapper, and probes such as `ls`, `ffprobe`, `sips -g`, `sox --i` or `command -v`.
+- `none`: no call uses a Studio tool, including one Claude Code refused because the harness does not list it. No Codex cell names one, and the agent's text names none.
 
 Runner support:
 
@@ -457,7 +457,7 @@ From `evals/`:
 pnpm mcp-tool-use --cases mcp-tool-use/cases/studio-routing.ndjson --model claude-sonnet-5-5 --samples 3 --out runs/studio-routing
 ```
 
-Estimated cost, not measured: each case allows 4 model calls and stops at the first settled failure. That puts 3 samples of all 10 cases at about $1–2 on Sonnet 5.5 and $2–4 on Opus 5.5, scaled from the device cases' per-sample cost. Run the cases on the text before `studioRouting` existed and on the text after, as [Add a case](#add-a-case) says. They have not been run yet.
+Estimated cost, not measured: each case allows 4 model calls and stops at the first settled failure. That puts 3 samples of all 10 cases at about $1–2 on Sonnet 5.5 and $2–4 on Opus 5.5, scaled from the device cases' per-sample cost. Run the cases on the text before `studioRouting` existed and on the text after, as [Add a case](#add-a-case) says. They have not been run yet. A tree with the Studio toolkit but without `studioRouting` gives the before arm: `world.studio` then lists the tools without the routing line, because the option is ignored at runtime.
 
 ## Where T3's text lives
 

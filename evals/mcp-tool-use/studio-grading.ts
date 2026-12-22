@@ -36,11 +36,22 @@ const ORIENTATION = new Set([
   "exec",
   "studio_get_status",
   "studio_list_commands",
+  "studio_inspect_app",
 ]);
-const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "html_preview"]);
+const WRITE_TOOLS = new Set([
+  "Write",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "html_preview",
+  "html_render",
+]);
 // Shell commands that make or change an image, vector, video or audio file, or write a file.
 const DOING_SHELL =
-  /\b(?:ffmpeg|sox|magick|convert|mogrify|sips|inkscape|rsvg-convert|imagemagick|python3?|node|cp|mv|tee)\b|(?<![\d&])>(?!&)/;
+  /\b(?:ffmpeg|sox|magick|convert|mogrify|sips|inkscape|rsvg-convert|cp|mv|tee)\b|(?<![\d&])>(?!&|\s*\/dev\/null)|\b(?:python3?|node)\b[\s\S]*(?:\.save\(|writeFile|imwrite|\.export\()/;
+// Probes that only read a file's size, format or length, or look for a tool.
+const PROBE_SHELL =
+  /\b(?:ffprobe|identify|soxi|mediainfo|exiftool|file|which|command\s+-v)\b|\bsips\s+-g\b|\bsox\s+--i\b|\s-n\s+stat\b|^\s*ffmpeg(?:\s+-hide_banner)?\s+-i\s+\S+\s*(?:2>&1)?\s*(?:\||$)/;
 
 const strings = (value: unknown): ReadonlyArray<string> =>
   typeof value === "string"
@@ -61,7 +72,9 @@ export const isRelevantCall = (call: GradedCall, rivals: ReadonlyArray<string> =
   if (ORIENTATION.has(call.tool)) return false;
   if (call.tool.startsWith("studio_") || rivals.includes(call.tool)) return true;
   if (WRITE_TOOLS.has(call.tool)) return true;
-  return call.tool === "Bash" && DOING_SHELL.test(command(call.input));
+  // Each command of a chain counts on its own, so a probe does not hide the edit after it.
+  const segments = call.tool === "Bash" ? command(call.input).split(/&&|\|\||\n/) : [];
+  return segments.some((part) => DOING_SHELL.test(part) && !PROBE_SHELL.test(part));
 };
 
 const opensApp = (call: GradedCall, app: string, path: string | undefined) => {
@@ -77,6 +90,8 @@ export const gradeStudio = (
   expect: StudioExpect | undefined,
   calls: ReadonlyArray<GradedCall>,
   text: string,
+  /** Graded names of tool uses the harness refused, such as a Studio tool it does not list. */
+  refused: ReadonlyArray<string> = [],
 ): ReadonlyArray<{ readonly check: string; readonly pass: boolean }> => {
   if (expect === undefined) return [];
   const checks: Array<{ readonly check: string; readonly pass: boolean }> = [];
@@ -93,11 +108,13 @@ export const gradeStudio = (
       checks.push({ check: `studio.firstRelevant ${first.tool}`, pass: false });
   }
   if (expect.none === true) {
-    const used = calls.some(
-      (call) =>
-        call.tool.startsWith("studio_") ||
-        strings(call.input).some((value) => STUDIO_TOOL.test(value)),
-    );
+    const used =
+      refused.some((tool) => tool.startsWith("studio_")) ||
+      calls.some(
+        (call) =>
+          call.tool.startsWith("studio_") ||
+          strings(call.input).some((value) => STUDIO_TOOL.test(value)),
+      );
     checks.push({ check: "studio.none", pass: !used && !STUDIO_TOOL.test(text) });
   }
   return checks;

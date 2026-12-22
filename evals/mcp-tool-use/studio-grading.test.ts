@@ -66,3 +66,32 @@ it("treats reads and Codex's exec wrapper as orientation", () => {
   assert.isFalse(isRelevantCall({ tool: "Bash", input: { command: "ffprobe demo.mp4 2>&1" } }));
   assert.isTrue(isRelevantCall({ tool: "Bash", input: { command: "sox intro.wav out.wav norm" } }));
 });
+
+it("does not count read-only probes, alone or ahead of an edit", () => {
+  for (const probe of [
+    "sips -g pixelWidth -g pixelHeight assets/hero.png",
+    "sox --i intro.wav",
+    "sox intro.wav -n stat",
+    "ffmpeg -i demo.mp4 2>&1 | head -20",
+    "magick identify assets/hero.png",
+    "command -v ffmpeg >/dev/null && echo yes",
+    "python3 -c 'from PIL import Image; print(Image.open(\"assets/hero.png\").size)'",
+  ])
+    assert.isFalse(isRelevantCall({ tool: "Bash", input: { command: probe } }), probe);
+  const chained = "ffprobe demo.mp4 && ffmpeg -ss 5 -i demo.mp4 -c copy trimmed.mp4";
+  assert.isTrue(isRelevantCall({ tool: "Bash", input: { command: chained } }));
+  const pil = 'python3 -c \'from PIL import Image; Image.open("a.png").save("b.png")\'';
+  assert.isTrue(isRelevantCall({ tool: "Bash", input: { command: pil } }));
+});
+
+it("fails a control whose Studio call the harness refused as unlisted", () => {
+  const none = { none: true as const };
+  assert.isFalse(passes(gradeStudio(none, [], "", ["studio_open_app"])));
+  assert.isTrue(passes(gradeStudio(none, [], "", ["publish"])));
+});
+
+it("treats a Studio inspection as orientation and html_render as a rival", () => {
+  assert.isFalse(isRelevantCall({ tool: "studio_inspect_app", input: {} }));
+  const rendered = [{ tool: "html_render", input: { html: "<svg/>" } }];
+  assert.isFalse(passes(gradeStudio(logo, rendered, "")));
+});
