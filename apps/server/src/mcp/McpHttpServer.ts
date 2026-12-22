@@ -152,6 +152,13 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as StudioHandlers from "./toolkits/studio/handlers.ts";
+import {
+  StudioInspectAppTool,
+  StudioInspectToolkit,
+  StudioStandardToolkit,
+  StudioToolError,
+} from "./toolkits/studio/tools.ts";
 import * as BotMemoryHandlers from "./toolkits/botMemory/handlers.ts";
 import { BotMemoryToolkit } from "./toolkits/botMemory/tools.ts";
 import * as BotSkillsHandlers from "./toolkits/botSkills/handlers.ts";
@@ -385,6 +392,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
+      studio: settings.studioEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -393,6 +401,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots: false,
       tandemMemory: false,
       tandemActor: false,
+      studio: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -517,7 +526,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor } =
+    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor, studio } =
       yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
@@ -539,6 +548,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots,
       tandemMemory,
       tandemActor,
+      studio,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -980,7 +990,8 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  /** Absent when a tool that can return an image, such as studio_inspect_app, returned JSON instead. */
+  readonly screenshot?: {
     readonly mimeType: "image/png";
     readonly data: string;
     readonly width: number;
@@ -1085,6 +1096,15 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              if (screenshot === undefined) {
+                return Effect.succeed(
+                  new McpSchema.CallToolResult({
+                    isError: false,
+                    structuredContent: rest,
+                    content: [{ type: "text", text: JSON.stringify(rest) }],
+                  }),
+                );
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
@@ -1145,6 +1165,25 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
+const isStudioToolError = Schema.is(StudioToolError);
+
+const registerStudioInspect = Effect.fn("McpHttpServer.registerStudioInspect")(function* () {
+  const built = yield* decodeAsAdvertised(StudioInspectToolkit);
+  yield* registerImageTool(
+    StudioInspectAppTool,
+    (payload) =>
+      built
+        .handle("studio_inspect_app", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) => effect,
+    "inspect",
+    (error) =>
+      isStudioToolError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ??
+          "Studio inspect failed. Call studio_get_status, then retry."),
+  );
+});
 const isDesktopControlError = Schema.is(DesktopControlError);
 
 const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
@@ -1434,6 +1473,7 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
   "html_preview",
+  "studio_inspect_app",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1810,6 +1850,12 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
+/** Studio's agent tools; hidden unless Studio is on (`threadsWhileStudioOn`). */
+export const layerStudioToolkit = Layer.mergeAll(
+  servedToolkitRegistration(StudioStandardToolkit, StudioHandlers.layerStandard),
+  imageToolRegistration(registerStudioInspect(), StudioHandlers.layerInspect),
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -1924,6 +1970,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerStudioToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,

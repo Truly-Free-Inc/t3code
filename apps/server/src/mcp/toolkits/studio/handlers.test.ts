@@ -1,0 +1,184 @@
+import type { StudioHostStatus } from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+import {
+  StudioAutomationError,
+  type StudioAutomationBroker,
+  type StudioAutomationInvokeInput,
+} from "../../../studio/StudioAutomationBroker.ts";
+import {
+  MAX_RESULT_CHARS,
+  getStatus,
+  inspectApp,
+  listCommands,
+  openApp,
+  runCommand,
+} from "./handlers.ts";
+import type { StudioToolError } from "./tools.ts";
+
+const host: StudioHostStatus = {
+  open: true,
+  focused: true,
+  threadId: "thread-1",
+  appId: "vectorcraft",
+  documentPath: "assets/logo.svg",
+  dirty: false,
+  files: true,
+  api: true,
+};
+
+const fakeBroker = (
+  answer: (input: StudioAutomationInvokeInput) => Effect.Effect<unknown, StudioAutomationError>,
+  hosts: ReadonlyArray<StudioHostStatus> = [host],
+) => {
+  const calls: Array<StudioAutomationInvokeInput> = [];
+  const broker: StudioAutomationBroker["Service"] = {
+    connect: () => Stream.empty,
+    report: () => Effect.void,
+    respond: () => Effect.void,
+    invoke: (input) => {
+      calls.push(input);
+      return answer(input);
+    },
+    hosts: Effect.succeed(hosts),
+  };
+  return { broker, calls };
+};
+
+const failing = (reason: StudioAutomationError["reason"]) =>
+  fakeBroker(() => Effect.fail(new StudioAutomationError({ reason, message: "Window said no." })))
+    .broker;
+
+describe("studio tool handlers", () => {
+  it.effect("map each broker failure to a sentence with the next step", () =>
+    Effect.gen(function* () {
+      const messageOf = <A>(effect: Effect.Effect<A, StudioToolError>) =>
+        effect.pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+      expect(yield* messageOf(listCommands(failing("no-host"), "t", { query: "x" }))).toContain(
+        "Ask the user to open The Hub",
+      );
+      expect(yield* messageOf(listCommands(failing("not-open"), "t", { query: "x" }))).toContain(
+        "Call studio_open_app first",
+      );
+      expect(yield* messageOf(inspectApp(failing("unsupported"), "t", { aspect: "ui" }))).toContain(
+        "Call studio_get_status",
+      );
+      expect(
+        yield* messageOf(runCommand(failing("timeout"), "t", { command: "shape.rectangle" })),
+      ).toContain("may still have run");
+      expect(yield* messageOf(inspectApp(failing("timeout"), "t", { aspect: "ui" }))).toBe(
+        "Studio did not answer in time. Call studio_get_status, then retry.",
+      );
+      expect(
+        yield* messageOf(runCommand(failing("disconnected"), "t", { command: "x" })),
+      ).toContain("may have run");
+      expect(yield* messageOf(runCommand(failing("app-error"), "t", { command: "x" }))).toBe(
+        "The app refused: Window said no. Check the command id and params with studio_list_commands.",
+      );
+    }),
+  );
+
+  it.effect("opens the app that takes the path and returns the window status", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() => Effect.succeed(host));
+      const opened = yield* openApp(broker, "thread-1", { path: "assets/logo.svg" });
+      expect(calls[0]).toMatchObject({
+        threadId: "thread-1",
+        operation: "open",
+        appId: "vectorcraft",
+        path: "assets/logo.svg",
+      });
+      expect(opened.host).toEqual(host);
+      const refused = yield* openApp(broker, "thread-1", { path: "notes.txt" }).pipe(Effect.flip);
+      expect(refused.message).toContain("Pass appId");
+    }),
+  );
+
+  it.effect("filters commands by query and says when the list was cut", () =>
+    Effect.gen(function* () {
+      const commands = Array.from({ length: 60 }, (_, index) => ({
+        id: `shape.rect${index}`,
+        label: `Rectangle ${index}`,
+        menu: ["Object", "Shape"],
+        enabled: index % 2 === 0,
+      }));
+      const { broker, calls } = fakeBroker(() =>
+        Effect.succeed({ commands: [...commands, { id: "edit.paste", label: "Paste" }] }),
+      );
+      const page = yield* listCommands(broker, "t", { query: "RECT", limit: 5 });
+      expect(calls[0]).toMatchObject({ operation: "request", method: "engine.commands" });
+      expect(page.matched).toBe(60);
+      expect(page.commands).toHaveLength(5);
+      expect(page.commands[0]).toEqual({
+        id: "shape.rect0",
+        label: "Rectangle 0",
+        menu: "Object > Shape",
+        enabled: true,
+      });
+      expect(page.truncated).toBe(true);
+      expect(page.next).toContain("more specific query");
+      const byMenu = yield* listCommands(broker, "t", { query: "object > shape" });
+      expect(byMenu.commands).toHaveLength(40);
+    }),
+  );
+
+  it.effect("bounds long JSON results and marks them truncated", () =>
+    Effect.gen(function* () {
+      const huge = {
+        layers: Array.from({ length: 5_000 }, (_, index) => ({ name: `layer ${index}` })),
+      };
+      const { broker, calls } = fakeBroker(() => Effect.succeed(huge));
+      const inspected = yield* inspectApp(broker, "t", { aspect: "document" });
+      expect(calls[0]).toMatchObject({ method: "document.inspect" });
+      expect(inspected.truncated).toBe(true);
+      const data = "data" in inspected ? inspected.data : undefined;
+      expect(typeof data).toBe("string");
+      expect(String(data).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+      const ran = yield* runCommand(broker, "t", { command: "document.export" });
+      expect(calls[1]).toMatchObject({
+        method: "engine.execute",
+        params: { command: "document.export", params: {} },
+      });
+      expect(ran.truncated).toBe(true);
+      const small = yield* runCommand(fakeBroker(() => Effect.succeed({ ok: true })).broker, "t", {
+        command: "x",
+      });
+      expect(small).toEqual({ result: { ok: true }, truncated: false });
+    }),
+  );
+
+  it.effect("returns a screenshot from any of the app's base64 keys", () =>
+    Effect.gen(function* () {
+      const png = Buffer.alloc(24);
+      png.writeUInt32BE(0x89504e47, 0);
+      png.writeUInt32BE(0x0d0a1a0a, 4);
+      png.writeUInt32BE(0x49484452, 12);
+      png.writeUInt32BE(640, 16);
+      png.writeUInt32BE(480, 20);
+      const { broker, calls } = fakeBroker(() =>
+        Effect.succeed({ pngBase64: png.toString("base64") }),
+      );
+      const shot = yield* inspectApp(broker, "t", { aspect: "screenshot" });
+      expect(calls[0]).toMatchObject({ method: "ui.screenshot", params: { data: true } });
+      expect(shot.screenshot).toMatchObject({ mimeType: "image/png", width: 640, height: 480 });
+      const none = yield* inspectApp(fakeBroker(() => Effect.succeed({})).broker, "t", {
+        aspect: "screenshot",
+      }).pipe(Effect.flip);
+      expect(none.reason).toBe("unsupported");
+    }),
+  );
+
+  it.effect("reads status from the hosts' last reports", () =>
+    Effect.gen(function* () {
+      const status = yield* getStatus(fakeBroker(() => Effect.die("unused")).broker, {});
+      expect(status).toEqual({ windows: [host], truncated: false });
+      const empty = yield* getStatus(fakeBroker(() => Effect.die("unused"), []).broker, {});
+      expect(empty.next).toContain("Ask the user to open The Hub");
+    }),
+  );
+});
