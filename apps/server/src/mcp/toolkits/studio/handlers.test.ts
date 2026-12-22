@@ -99,6 +99,20 @@ describe("studio tool handlers", () => {
     }),
   );
 
+  it.effect("refuses a path outside the project before asking any window", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() => Effect.succeed(host));
+      for (const path of ["/Users/me/Pictures/a.png", "~/a.png", "C:\\a.png", "art/../../a.png"]) {
+        const refused = yield* openApp(broker, "thread-1", { path }).pipe(Effect.flip);
+        expect(refused.reason).toBe("invalid-input");
+        expect(refused.message).toBe(
+          "studio_open_app takes a path relative to the project, such as assets/logo.svg.",
+        );
+      }
+      expect(calls).toEqual([]);
+    }),
+  );
+
   it.effect("filters commands by query and says when the list was cut", () =>
     Effect.gen(function* () {
       const commands = Array.from({ length: 60 }, (_, index) => ({

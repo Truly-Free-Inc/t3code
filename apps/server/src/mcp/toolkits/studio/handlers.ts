@@ -1,4 +1,5 @@
 import {
+  isStudioWorkspaceRelativePath,
   type StudioAppId,
   StudioHostStatus,
   studioApp,
@@ -248,6 +249,12 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
   threadId: string | null,
   input: { readonly appId?: StudioAppId | undefined; readonly path?: string | undefined },
 ) {
+  if (input.path !== undefined && !isStudioWorkspaceRelativePath(input.path)) {
+    return yield* studioError(
+      "invalid-input",
+      "studio_open_app takes a path relative to the project, such as assets/logo.svg.",
+    );
+  }
   const appId =
     input.appId ?? (input.path === undefined ? undefined : studioAppForPath(input.path)?.id);
   if (appId === undefined) {

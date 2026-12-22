@@ -98,6 +98,15 @@ export function studioAppForPath(path: string): StudioApp | null {
   return STUDIO_APPS.find((app) => app.extensions.includes(extension)) ?? null;
 }
 
+/**
+ * An agent may open only a file inside the workspace: no absolute, home or drive path and no
+ * `..` segment, since the file is read through an asset that also accepts absolute paths.
+ */
+export function isStudioWorkspaceRelativePath(path: string): boolean {
+  if (path === "" || /^[/\\~]/.test(path) || /^[A-Za-z]:/.test(path)) return false;
+  return !path.split(/[/\\]/).includes("..");
+}
+
 export const studioBundleAssetName = (app: StudioApp) => `${app.id}-web-${app.version}.zip`;
 
 /** Where the server serves an installed build; the version keeps cached assets honest. */
