@@ -30,30 +30,18 @@ import { useStudioEnabledEnvironmentIds } from "./useStudioEnabled";
 
 const studioAutomation = createStudioAutomationAtoms(connectionAtomRuntime);
 
-const CLIENT_ID_KEY = "thehub:studio-automation:client-id";
 const REPORT_THROTTLE_MS = 150;
 /** Request ids this window already answered, so a resubscribe's replayed event is not run twice. */
 const ANSWERED_LIMIT = 64;
 
-let windowClientId: string | null = null;
+const pageClientId = randomUUID();
 
-/** One id per window that survives reloads, so the broker sees a reload as the same host. */
+/**
+ * One id per page. Not sessionStorage: a `window.open` child or a duplicated tab copies it, and two
+ * windows sharing an id connect as one host, so the broker evicts one.
+ */
 function studioAutomationClientId(): string {
-  if (windowClientId !== null) return windowClientId;
-  try {
-    windowClientId = window.sessionStorage.getItem(CLIENT_ID_KEY);
-  } catch {
-    windowClientId = null;
-  }
-  if (windowClientId === null) {
-    windowClientId = randomUUID();
-    try {
-      window.sessionStorage.setItem(CLIENT_ID_KEY, windowClientId);
-    } catch {
-      // Storage blocked: the id lasts as long as the page.
-    }
-  }
-  return windowClientId;
+  return pageClientId;
 }
 
 function readShownThread(router: AppRouter): ScopedThreadRef | null {
