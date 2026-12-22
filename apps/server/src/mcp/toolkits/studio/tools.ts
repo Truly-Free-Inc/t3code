@@ -1,4 +1,9 @@
-import { OrchestratorMcpFailure, StudioAppId, StudioHostStatus } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  StudioAppId,
+  StudioHostStatus,
+  StudioSaveToOutcome,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -177,12 +182,24 @@ const StudioRunCommandInput = Schema.Struct({
         "True to also return a screenshot of the app after the command, to see its effect. Default false.",
     }),
   ),
+  saveTo: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "A path relative to the thread's workspace root, e.g. assets/logo.svg. After the command runs, writes the file it returns (dataBase64, as exports return) there, once the user confirms.",
+    }),
+  ),
 });
 
 const studioRunCommandFields = {
   result: Schema.optional(
     Schema.Unknown.annotate({
       description: "What the app returned. When `truncated`, the start of its JSON text.",
+    }),
+  ),
+  saveTo: Schema.optional(
+    StudioSaveToOutcome.annotate({
+      description:
+        "With `saveTo`: saved, declined by the user, no-data (the command returned no file) or failed.",
     }),
   ),
   truncated: Truncated,
@@ -209,7 +226,7 @@ export type StudioRunCommandResult = typeof StudioRunCommandResult.Type;
 
 export const StudioRunCommandTool = Tool.make("studio_run_command", {
   description:
-    "Run one command in the app open in Studio, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Returns the app's result, and a screenshot of the app after the change when `look` is true. A call that times out may still have run: check with studio_inspect_app before you retry.",
+    "Run one command in the app open in Studio, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Apps here have no file system: an app's Save run without a path saves through The Hub, which asks the user before writing a new file. To keep a file a command returns, such as an export, pass `saveTo`; the user is asked before it is written. Returns the app's result, and a screenshot of the app after the change when `look` is true. A call that times out may still have run: check with studio_inspect_app before you retry.",
   parameters: StudioRunCommandInput,
   success: StudioRunCommandResult,
   failure: StudioToolFailure,

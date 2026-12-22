@@ -111,6 +111,15 @@ watching, with the app's own undo, so whether a save, export or close is appropr
 the agent. Its annotations say so honestly (`destructiveHint: true`, `idempotentHint: false`), and
 a timed-out call says it may still have run. Decided by the product owner on 2026-12-22.
 
+Writes to the project are the exception to that exception: every Save As, export or write to a
+new name asks the user each time, including files an agent saves with `studio_run_command`'s
+`saveTo`. The apps have no file system, so `saveTo` takes the file a command returns
+as `dataBase64` and the window that ran it writes it through the same
+confirm-and-signed-save flow as the app's own exports (`registerStudioFileWriter` in
+[studioConnections.ts](../../apps/web/src/components/studio/studioConnections.ts)). The bytes stay
+in the window; the agent gets a marker and the outcome. If the call has timed out by the time the
+user answers, nothing is written.
+
 ## FigCraft sign-in
 
 The company fork of FigCraft signs in to the company FigCraft server. The Hub gets its credential

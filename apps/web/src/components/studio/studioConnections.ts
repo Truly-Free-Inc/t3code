@@ -1,6 +1,8 @@
 import type { StudioHostStatus } from "@t3tools/contracts";
 
+import type { StudioFileWriteOutcome } from "./studioAutomationDispatch";
 import type { StudioHostConnection } from "./studioHost";
+import type { StudioSaveTarget } from "./studioDocumentLogic";
 
 /**
  * The Studio apps mounted in this window, by store scope (a tab's, or STUDIO_WINDOW_SCOPE).
@@ -44,6 +46,27 @@ export function studioConnections(): ReadonlyMap<string, StudioConnectionEntry> 
 export function subscribeStudioConnections(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** Writes a file into the project through a scope's save flow, confirming with the user first. */
+export type StudioFileWriter = (
+  target: StudioSaveTarget,
+  bytes: ArrayBuffer,
+  signal?: AbortSignal,
+) => Promise<StudioFileWriteOutcome>;
+
+const writers = new Map<string, StudioFileWriter>();
+
+/** Set by each mounted app's document hook, so agent control saves through the same flow. */
+export function registerStudioFileWriter(scope: string, writer: StudioFileWriter): () => void {
+  writers.set(scope, writer);
+  return () => {
+    if (writers.get(scope) === writer) writers.delete(scope);
+  };
+}
+
+export function studioFileWriter(scope: string): StudioFileWriter | undefined {
+  return writers.get(scope);
 }
 
 // A reload loses what an app has not saved. Not on desktop, where a prevented unload keeps the

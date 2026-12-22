@@ -24593,6 +24593,7 @@
     ["path"],
     " to the project? A file with that name there is replaced."
   ],
+  "9605b870607c1971": [["path"], " wasn't saved: the agent's request had already timed out."],
   "2665587aa845034e": ["There is no project folder to save ", ["fileName"], " in."],
   "42e519efbb794ad7": ["Couldn't save ", ["name"], " to the project: ", ["reason"], "."],
   "e84302ef646f47ff": ["Couldn't save ", ["name"], ": the environment is not connected."],

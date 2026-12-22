@@ -25,7 +25,11 @@ import {
   type StudioAutomationWindow,
 } from "./studioAutomationDispatch";
 import { emitStudioAgentCursor } from "./studioAgentCursorEvents";
-import { studioConnections, subscribeStudioConnections } from "./studioConnections";
+import {
+  studioConnections,
+  studioFileWriter,
+  subscribeStudioConnections,
+} from "./studioConnections";
 import {
   isStudioWindowScope,
   studioSession,
@@ -124,6 +128,15 @@ function createStudioAutomationWindow(
       if (thread && surfaceId) useRightPanelStore.getState().openStudio(thread, surfaceId);
     },
     agentCursor: emitStudioAgentCursor,
+    saveFile: async (scope, file) => {
+      const write = studioFileWriter(scope);
+      if (write === undefined) return { status: "failed", reason: "That Studio has closed." };
+      return write(
+        { cwd: file.cwd, relativePath: file.relativePath, becomesDocument: false },
+        file.bytes,
+        file.signal,
+      );
+    },
   };
 }
 
