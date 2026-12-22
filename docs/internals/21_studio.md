@@ -27,10 +27,12 @@ installed, which is harmless because they are public files.
 ## Isolation
 
 Craft code, and every document it parses, is untrusted. SECURITY.md's row for preview pages and
-renders applies: it must never run script in the Hub's origin or reach Electron IPC. So every app
-page is served with CSP `sandbox` ([StudioHttp.ts](../../apps/server/src/studio/StudioHttp.ts)),
-which gives it an opaque origin with no access to the Hub's origin, session or desktop bridge,
-whether the page is framed in the Hub or opened directly.
+renders applies: it must never run script in the Hub's origin or reach Electron IPC. So every response of the app
+route, whatever its file type and including 404s, carries CSP `sandbox`
+([StudioHttp.ts](../../apps/server/src/studio/StudioHttp.ts)), and the Hub's iframe repeats the
+same flags as its `sandbox` attribute. A page gets an opaque origin with no access to the Hub's
+origin, session or desktop bridge, whether it is framed in the Hub, opened directly, or a file
+(an SVG, `INDEX.HTML` on a case-insensitive disk) the frame was navigated to.
 
 What that costs, and the traps it sets:
 
@@ -42,9 +44,14 @@ What that costs, and the traps it sets:
   than serving an app with no bridge.
 - **Origins don't identify the frame.** Messages from the app arrive with origin `"null"`, and the
   Hub must post to it with target `"*"`. The Hub accepts a message only when its `source` is its
-  own iframe's `contentWindow`
+  own iframe's `contentWindow` and it carries the nonce the Hub put in the frame URL's fragment
+  (`#studio-nonce=`), since the frame can be navigated to a page that is not the app
   ([studioHost.ts](../../apps/web/src/components/studio/studioHost.ts)); the relay accepts only
   its parent, from the Hub origin named in `?hub=`. Never relax either check to an origin test.
+- **A reload is announced by the relay, not by `load`.** The relay posts `hello` first, and the
+  Hub resets the frame's connection there; a reloaded app can be `ready` before the frame's `load`
+  event fires. A page that loads without a `hello` is reset at `load`, so the document and
+  sign-in are not sent to it again ([studioFrameSession.ts](../../apps/web/src/components/studio/studioFrameSession.ts)).
 - **No storage.** An opaque origin has no `localStorage` or IndexedDB, so app preferences reset
   each time an app loads. Don't try to fix this by dropping the sandbox or adding
   `allow-same-origin`.
@@ -88,6 +95,11 @@ for the caller's thread, and that window executes it through the relay. Every su
 as a host even when it isn't showing Studio, so an agent can ask one to open it. With no Hub window
 open, agents can't drive Studio, and the error says so.
 
+A window connects to every environment with Studio on, but each Studio answers only one: a panel
+its thread's environment, the dedicated window the environment it was opened for. An agent opens
+only workspace-relative paths, checked in both the tool and the window, because the document is
+read through an asset that also takes absolute paths.
+
 Capabilities differ by app and version: some builds take the files bridge (open and save project
 files), some expose the page API (`window.<app>`, which agents drive), some both. Hosts report what
 the open app actually answered (`files`, `api` in `StudioHostStatus`), and what agents are told
@@ -103,5 +115,5 @@ a timed-out call says it may still have run. Decided by the product owner on 202
 
 The company fork of FigCraft signs in to the company FigCraft server. The Hub gets its credential
 through TruSphere, using the server's Team Relay binding, and hands it to the app over the relay
-(`studio.figcraftSession`, then the `sign-in` relay message). Until the company build is mirrored,
-the catalog pins upstream FigCraft, which has no sign-in.
+(`studio.figcraftSession`, then the `sign-in` relay message). Only the company build (a `-tf.` version, `studioAppSignsIn`) gets
+the token; until it is mirrored, the catalog pins upstream FigCraft, which is never signed in.

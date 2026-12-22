@@ -83,6 +83,7 @@ export function StudioAppView(props: {
           // A pop-out is an about:blank page: its location says "null", its inherited origin does not.
           hubOrigin: view.origin,
           urlFlags: app.urlFlags,
+          nonce: frame.nonce,
         })
       : null;
 
@@ -131,11 +132,12 @@ export function StudioAppView(props: {
       ) : null}
       <div className="relative min-h-0 flex-1">
         {frameUrl !== null ? (
-          // oxlint-disable-next-line react/iframe-missing-sandbox -- the server sandboxes the page with its own CSP header, which sets the flags each app needs
           <iframe
             key={frameUrl}
             ref={frame.frameRef}
             src={frameUrl}
+            // The server's CSP sandbox, repeated so any page the frame navigates to stays sandboxed.
+            sandbox="allow-scripts allow-downloads allow-popups allow-forms"
             title={gt`${{ app: app.name }} in Studio`}
             allow="fullscreen; clipboard-read; clipboard-write"
             className="absolute inset-0 size-full border-0"

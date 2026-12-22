@@ -10,7 +10,7 @@ import {
 } from "./studioPanelModel";
 
 describe("studioFrameUrl", () => {
-  it("adds the hub origin and the app's bare flags", () => {
+  it("adds the hub origin, the app's bare flags and the frame's nonce", () => {
     const figcraft = studioApp("figcraft");
     expect(
       studioFrameUrl({
@@ -18,9 +18,10 @@ describe("studioFrameUrl", () => {
         basePath: studioAppBasePath(figcraft),
         hubOrigin: "https://app.t3.codes",
         urlFlags: figcraft.urlFlags,
+        nonce: "0f1e",
       }),
     ).toBe(
-      "https://hub.example.ts.net:3773/api/studio/apps/figcraft/0.21.0/index.html?hub=https%3A%2F%2Fapp.t3.codes&control",
+      "https://hub.example.ts.net:3773/api/studio/apps/figcraft/0.21.0/index.html?hub=https%3A%2F%2Fapp.t3.codes&control#studio-nonce=0f1e",
     );
   });
 });

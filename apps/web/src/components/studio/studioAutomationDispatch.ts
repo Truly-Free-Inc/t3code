@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Errors here go to the calling agent, not to a person. */
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  isStudioWorkspaceRelativePath,
   studioApp,
   studioAppForPath,
   type EnvironmentId,
@@ -25,6 +26,8 @@ export interface StudioAutomationWindow {
   readonly shownThread: () => ScopedThreadRef | null;
   /** This is the dedicated Studio window. */
   readonly isStudioWindow: () => boolean;
+  /** The environment the dedicated Studio window was opened for, the only one it answers. */
+  readonly studioWindowEnvironmentId: () => string | null;
   /** The thread's worktree, else its project's root; null while either is unknown. */
   readonly workspaceRoot: (ref: ScopedThreadRef) => string | null;
   readonly selectApp: (scope: string, appId: StudioAppId) => void;
@@ -53,16 +56,19 @@ const threadRef = (environmentId: EnvironmentId, threadId: string): ScopedThread
   threadId: threadId as ThreadId,
 });
 
+const ownsStudioWindow = (win: StudioAutomationWindow) =>
+  win.studioWindowEnvironmentId() === win.environmentId;
+
 /**
  * The Studio that best represents this window to one environment: the routed thread's, then the
- * dedicated window's, then the most recently mounted. Thread scopes of other environments are
- * not this host's; the dedicated window belongs to every environment's host.
+ * dedicated window's, then the most recently mounted. A thread's Studio belongs only to its
+ * thread's environment, and the dedicated window only to the environment it was opened for.
  */
 export function representativeStudioScope(win: StudioAutomationWindow): string | null {
-  const scopes = [...win.entries().keys()].filter(
-    (scope) =>
-      scope === STUDIO_WINDOW_SCOPE ||
-      parseScopedThreadKey(scope)?.environmentId === win.environmentId,
+  const scopes = [...win.entries().keys()].filter((scope) =>
+    scope === STUDIO_WINDOW_SCOPE
+      ? ownsStudioWindow(win)
+      : parseScopedThreadKey(scope)?.environmentId === win.environmentId,
   );
   const shown = win.shownThread();
   if (shown && shown.environmentId === win.environmentId) {
@@ -129,6 +135,7 @@ function resolveOpenTarget(
   const requested =
     request.threadId === null ? null : threadRef(win.environmentId, request.threadId);
   if (win.isStudioWindow()) {
+    if (!ownsStudioWindow(win)) return null;
     return { scope: STUDIO_WINDOW_SCOPE, thread: null, workspaceThread: requested };
   }
   const shown = win.shownThread();
@@ -142,6 +149,13 @@ async function open(
   win: StudioAutomationWindow,
   request: StudioAutomationRequest,
 ): Promise<StudioAutomationResponse> {
+  const path = request.path;
+  if (path !== undefined && !isStudioWorkspaceRelativePath(path)) {
+    return {
+      ok: false,
+      error: "studio_open_app takes a path relative to the project, such as assets/logo.svg.",
+    };
+  }
   const target = resolveOpenTarget(win, request);
   if (target === null) {
     return {
@@ -149,7 +163,6 @@ async function open(
       error: "This Hub window doesn't show a thread of this environment, so it can't open Studio.",
     };
   }
-  const path = request.path;
   const appId = request.appId ?? (path === undefined ? undefined : studioAppForPath(path)?.id);
   if (path !== undefined) {
     if (appId === undefined) return { ok: false, error: `No Studio app opens ${path}.` };

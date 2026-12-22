@@ -42,7 +42,13 @@ const connection = (request: StudioHostConnection["request"] = async () => null)
     dispose: () => {},
   }) satisfies StudioHostConnection;
 
-function fakeWindow(options: { shown?: ScopedThreadRef | null; studioWindow?: boolean } = {}) {
+function fakeWindow(
+  options: {
+    shown?: ScopedThreadRef | null;
+    studioWindow?: boolean;
+    studioWindowEnvironmentId?: string | null;
+  } = {},
+) {
   const entries = new Map<string, StudioConnectionEntry>();
   const listeners = new Set<() => void>();
   const calls: Array<[string, ...unknown[]]> = [];
@@ -56,6 +62,8 @@ function fakeWindow(options: { shown?: ScopedThreadRef | null; studioWindow?: bo
     focused: () => true,
     shownThread: () => options.shown ?? null,
     isStudioWindow: () => options.studioWindow ?? false,
+    studioWindowEnvironmentId: () =>
+      options.studioWindowEnvironmentId === undefined ? ENV : options.studioWindowEnvironmentId,
     workspaceRoot: (thread) => (thread.threadId === "t-root" ? null : `/ws/${thread.threadId}`),
     selectApp: (...args) => calls.push(["selectApp", ...args]),
     openDocument: (...args) => calls.push(["openDocument", ...args]),
@@ -164,6 +172,69 @@ describe("dispatchStudioAutomationRequest", () => {
       ok: false,
       error: "SoundCraft didn't open in this Hub window within 2s.",
     });
+  });
+
+  it("refuses a path outside the project without touching the window", async () => {
+    for (const path of ["/etc/a.png", "\\\\host\\a.png", "~/a.png", "D:\\a.png", "a/../../b.png"]) {
+      const { win, calls } = fakeWindow({ shown: ref("t1") });
+      await expect(
+        dispatchStudioAutomationRequest(win, request({ operation: "open", threadId: "t1", path })),
+      ).resolves.toEqual({
+        ok: false,
+        error: "studio_open_app takes a path relative to the project, such as assets/logo.svg.",
+      });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("keeps the Studio window to the environment it was opened for", async () => {
+    const { win, register, calls } = fakeWindow({
+      studioWindow: true,
+      studioWindowEnvironmentId: OTHER_ENV,
+    });
+    const call = vi.fn(async () => "secret");
+    register(STUDIO_WINDOW_SCOPE, {
+      connection: connection(call),
+      status: status({ documentPath: "private/plan.fig" }),
+    });
+
+    expect(representativeStudioScope(win)).toBeNull();
+    await expect(dispatchStudioAutomationRequest(win, request({}))).resolves.toEqual({
+      ok: true,
+      result: closedStudioHostStatus(true),
+    });
+    await expect(
+      dispatchStudioAutomationRequest(win, request({ operation: "request", method: "read" })),
+    ).resolves.toEqual({
+      ok: false,
+      error: "Studio isn't open in this Hub window. Open it first.",
+    });
+    const opened = await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "open", appId: "figcraft" }),
+    );
+    expect(opened.ok).toBe(false);
+    expect(call).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("answers for a thread's panel only to that thread's environment", async () => {
+    const { win, register } = fakeWindow({ shown: ref("t1", OTHER_ENV) });
+    const call = vi.fn(async () => "secret");
+    register(scopedThreadKey(ref("t1", OTHER_ENV)), {
+      connection: connection(call),
+      status: status(),
+    });
+    await expect(
+      dispatchStudioAutomationRequest(
+        win,
+        request({ operation: "request", threadId: "t1", method: "read" }),
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      error: "Studio isn't open in this Hub window. Open it first.",
+    });
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("refuses to open when the window shows no thread of the environment", async () => {

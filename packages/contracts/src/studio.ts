@@ -98,6 +98,22 @@ export function studioAppForPath(path: string): StudioApp | null {
   return STUDIO_APPS.find((app) => app.extensions.includes(extension)) ?? null;
 }
 
+/**
+ * Only the company FigCraft build takes a sign-in; its releases are tagged like `0.18.1-tf.1`.
+ * Upstream builds are third-party code and never get a company token.
+ */
+export const studioAppSignsIn = (app: StudioApp): boolean =>
+  app.id === "figcraft" && app.version.includes("-tf.");
+
+/**
+ * An agent may open only a file inside the workspace: no absolute, home or drive path and no
+ * `..` segment, since the file is read through an asset that also accepts absolute paths.
+ */
+export function isStudioWorkspaceRelativePath(path: string): boolean {
+  if (path === "" || /^[/\\~]/.test(path) || /^[A-Za-z]:/.test(path)) return false;
+  return !path.split(/[/\\]/).includes("..");
+}
+
 export const studioBundleAssetName = (app: StudioApp) => `${app.id}-web-${app.version}.zip`;
 
 /** Where the server serves an installed build; the version keeps cached assets honest. */

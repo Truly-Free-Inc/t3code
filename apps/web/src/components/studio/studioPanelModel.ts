@@ -2,16 +2,19 @@ import type { StudioApp, StudioAppId, StudioHostStatus } from "@t3tools/contract
 
 /**
  * The page of an installed app. `hub` names the origin the relay answers; the app's own flags,
- * such as FigCraft's `control`, go on as bare query flags.
+ * such as FigCraft's `control`, go on as bare query flags. The nonce goes in the fragment, which
+ * the server never sees.
  */
 export function studioFrameUrl(input: {
   readonly httpBaseUrl: string;
   readonly basePath: string;
   readonly hubOrigin: string;
   readonly urlFlags?: ReadonlyArray<string> | undefined;
+  readonly nonce: string;
 }): string {
   const url = new URL(`${input.basePath}index.html`, input.httpBaseUrl);
   url.search = [`hub=${encodeURIComponent(input.hubOrigin)}`, ...(input.urlFlags ?? [])].join("&");
+  url.hash = `studio-nonce=${input.nonce}`;
   return url.toString();
 }
 

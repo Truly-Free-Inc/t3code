@@ -10,17 +10,13 @@ import {
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { registerStudioConnection } from "./studioConnections";
-import { connectStudioHost, type StudioHostConnection, type StudioHostEvents } from "./studioHost";
+import { createStudioFrameSession, type StudioFrameForwardedEvents } from "./studioFrameSession";
+import { createStudioFrameNonce, type StudioHostConnection } from "./studioHost";
 import {
   INITIAL_STUDIO_FRAME_STATE,
   studioHostStatus,
   type StudioFrameState,
 } from "./studioPanelModel";
-
-/** How long after the page API answers a missing `ready` counts as no host bridge. */
-const FILES_SETTLE_MS = 3_000;
-
-type ForwardedEvents = Pick<StudioHostEvents, "save" | "handoff" | "failed">;
 
 const focusSubscriptions = new WeakMap<Window, (listener: () => void) => () => void>();
 
@@ -55,81 +51,48 @@ export function useStudioFrame(input: {
 }): {
   readonly state: StudioFrameState;
   readonly connection: StudioHostConnection | null;
+  /** The frame's secret for its URL fragment; fixed for the frame's life, so reloads keep it. */
+  readonly nonce: string;
   /** Ref for the frame element: connects when it mounts and disposes when it goes. */
   readonly frameRef: (frame: HTMLIFrameElement | null) => (() => void) | undefined;
   readonly onLoad: () => void;
   /** Handlers the frame's events also go to; set with useStudioFrameForwarding. */
-  readonly forwardedRef: RefObject<ForwardedEvents>;
+  readonly forwardedRef: RefObject<StudioFrameForwardedEvents>;
 } {
   const { scope, appId, threadId, documentPath, view } = input;
+  const [nonce] = useState(createStudioFrameNonce);
   const [state, setState] = useState<StudioFrameState>(INITIAL_STUDIO_FRAME_STATE);
   const [connection, setConnection] = useState<StudioHostConnection | null>(null);
-  const forwardedRef = useRef<ForwardedEvents>({});
+  const forwardedRef = useRef<StudioFrameForwardedEvents>({});
   const focused = useSyncExternalStore(subscribeFocus(view), () => view.document.hasFocus());
-
-  const onReady = useStableCallback(() =>
-    setState((current) => ({ ...current, ready: true, failure: null })),
-  );
-  const onDirty = useStableCallback((dirty: boolean) =>
-    setState((current) => (current.dirty === dirty ? current : { ...current, dirty })),
-  );
-  const onApi = useStableCallback((available: boolean) => {
-    setState((current) => ({ ...current, api: available }));
-    setTimeout(() => setState((current) => ({ ...current, filesSettled: true })), FILES_SETTLE_MS);
-  });
-  const onFailed = useStableCallback((error: string, id: string | number | undefined) => {
-    setState((current) => (current.ready ? current : { ...current, failure: error }));
-    forwardedRef.current.failed?.(error, id);
-  });
-  const onSave: NonNullable<StudioHostEvents["save"]> = useStableCallback((file) =>
-    forwardedRef.current.save?.(file),
-  );
-  const onHandoff: NonNullable<StudioHostEvents["handoff"]> = useStableCallback((file) =>
-    forwardedRef.current.handoff?.(file),
-  );
-
-  const frameElementRef = useRef<HTMLIFrameElement | null>(null);
-  const connectionRef = useRef<StudioHostConnection | null>(null);
+  const sessionRef = useRef<ReturnType<typeof createStudioFrameSession>>(null);
   const registrationRef = useRef<{ readonly scope: string; readonly unregister: () => void }>(null);
-
-  // Every page load gets a fresh connection and state, so the document and sign-in hooks see a
-  // new connection and `ready` going false to true, and deliver to the reloaded app again.
-  const connect = useStableCallback((frame: HTMLIFrameElement) => {
-    connectionRef.current?.dispose();
-    const next = connectStudioHost({
-      frame,
-      view,
-      events: {
-        ready: onReady,
-        dirty: onDirty,
-        api: onApi,
-        failed: onFailed,
-        save: onSave,
-        handoff: onHandoff,
-      },
-    });
-    connectionRef.current = next;
-    setConnection(next);
-    setState(INITIAL_STUDIO_FRAME_STATE);
-  });
 
   const frameRef = useStableCallback((frame: HTMLIFrameElement | null) => {
     if (!frame) return undefined;
-    frameElementRef.current = frame;
-    connect(frame);
+    const session = createStudioFrameSession({
+      frame,
+      view,
+      nonce,
+      events: {
+        save: (file) => forwardedRef.current.save?.(file),
+        handoff: (file) => forwardedRef.current.handoff?.(file),
+        failed: (error, id) => forwardedRef.current.failed?.(error, id),
+      },
+      onChange: (snapshot) => {
+        setConnection(snapshot.connection);
+        setState(snapshot.state);
+      },
+    });
+    sessionRef.current = session;
     return () => {
-      connectionRef.current?.dispose();
-      connectionRef.current = null;
-      frameElementRef.current = null;
+      session.dispose();
+      if (sessionRef.current === session) sessionRef.current = null;
       setConnection(null);
     };
   });
 
-  const onLoad = useStableCallback(() => {
-    const frame = frameElementRef.current;
-    if (state.loaded && frame) connect(frame);
-    setState((current) => (current.loaded ? current : { ...current, loaded: true }));
-  });
+  const onLoad = useStableCallback(() => sessionRef.current?.load());
 
   // Replaces the entry in place on every status change, so watchers never see the scope empty.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this frame's status to the window's Studio connections for agent control
@@ -158,6 +121,7 @@ export function useStudioFrame(input: {
   return {
     state,
     connection,
+    nonce,
     frameRef,
     forwardedRef,
     onLoad,
@@ -166,8 +130,8 @@ export function useStudioFrame(input: {
 
 /** Sends the frame's save, hand-off and failure events on to the latest handlers given here. */
 export function useStudioFrameForwarding(
-  forwardedRef: RefObject<ForwardedEvents>,
-  events: ForwardedEvents,
+  forwardedRef: RefObject<StudioFrameForwardedEvents>,
+  events: StudioFrameForwardedEvents,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the frame's stable event handlers read the latest handlers from this ref
   useInsertionEffect(() => {
