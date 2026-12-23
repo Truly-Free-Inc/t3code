@@ -409,6 +409,7 @@ export interface RunCommandInput {
   readonly commands?: ReadonlyArray<CommandStep> | undefined;
   readonly appId?: StudioAppId | undefined;
   readonly look?: boolean | undefined;
+  readonly audio?: boolean | undefined;
   readonly saveTo?: string | undefined;
   readonly resultPath?: string | undefined;
   readonly offset?: number | undefined;
@@ -546,7 +547,10 @@ const runOne = Effect.fn("StudioTools.runOne")(function* (
   );
   const saved = unwrapSaveTo(raw, input.saveTo);
   // A file saveTo wrote is not attached as well.
-  const media = extractMedia(saved.appResult, { skipDataBase64: input.saveTo !== undefined });
+  const media = extractMedia(saved.appResult, {
+    skipDataBase64: input.saveTo !== undefined,
+    audio: input.audio === true,
+  });
   const { note, ...shown } =
     input.resultPath === undefined && input.offset === undefined && input.limit === undefined
       ? wholeResult(media.value)
@@ -566,7 +570,7 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
   broker: Broker,
   threadId: string | null,
   commands: ReadonlyArray<CommandStep>,
-  input: Pick<RunCommandInput, "appId" | "saveTo">,
+  input: Pick<RunCommandInput, "appId" | "saveTo" | "audio">,
 ) {
   const deadline = (yield* Clock.currentTimeMillis) + BATCH_TIMEOUT_MS;
   const results: Array<unknown> = [];
@@ -629,7 +633,10 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
   // Only the last item's media is attached, and only when it ran.
   const media =
     results.length === commands.length
-      ? extractMedia(results[results.length - 1], { skipDataBase64: input.saveTo !== undefined })
+      ? extractMedia(results[results.length - 1], {
+          skipDataBase64: input.saveTo !== undefined,
+          audio: input.audio === true,
+        })
       : undefined;
   if (media !== undefined) results[results.length - 1] = media.value;
   const fitted = fitResults(results, MAX_RESULT_CHARS - BATCH_ENVELOPE_CHARS, cut);

@@ -655,7 +655,15 @@ describe("studio tool handlers", () => {
         measurements: { peakDb: -1.2 },
       };
       const { broker } = fakeBroker(() => Effect.succeed(preview));
-      const ran = yield* runCommand(broker, "t", { command: "audio.render_preview" });
+      // Audio comes only when asked for, since a client may turn it into text.
+      const quiet = yield* runCommand(broker, "t", { command: "audio.render_preview" });
+      expect(quiet.result).toMatchObject({
+        dataBase64: "[audio/wav, 4.0 s, 63 KB, not attached: pass audio true]",
+        spectrogramPngBase64: "[image, 512x160, in this result]",
+      });
+      expect(quiet.media?.map((block) => block.type)).toEqual(["image"]);
+
+      const ran = yield* runCommand(broker, "t", { command: "audio.render_preview", audio: true });
       expect(ran.result).toEqual({
         dataBase64: "[audio/wav, 4.0 s, 63 KB, in this result]",
         spectrogramPngBase64: "[image, 512x160, in this result]",
@@ -681,6 +689,7 @@ describe("studio tool handlers", () => {
       // A batch attaches its last item's media only.
       const batch = yield* runCommand(broker, "t", {
         commands: [{ command: "audio.render_preview" }, { command: "audio.render_preview" }],
+        audio: true,
       });
       expect(batch.media).toHaveLength(2);
       expect(batch.results?.[1]).toMatchObject({
@@ -694,6 +703,7 @@ describe("studio tool handlers", () => {
       };
       const big = yield* runCommand(fakeBroker(() => Effect.succeed(huge)).broker, "t", {
         command: "audio.render_preview",
+        audio: true,
       });
       expect(big.media).toBeUndefined();
       expect(big.result).toMatchObject({
@@ -711,7 +721,7 @@ describe("studio tool handlers", () => {
           }),
         ).broker,
         "t",
-        { command: "audio.render_preview", saveTo: "mix.wav" },
+        { command: "audio.render_preview", saveTo: "mix.wav", audio: true },
       );
       expect(saved.media?.map((block) => block.type)).toEqual(["image"]);
     }),

@@ -69,13 +69,13 @@ const wavSeconds = (header: Buffer, bytes: number) => {
 };
 
 /**
- * Takes PNGs (under `dataBase64` or a key ending in `PngBase64`) and WAVs (under `dataBase64`)
- * out of a command's result as media, leaving a short marker in the JSON. Media past its size cap,
+ * Takes PNGs (under `dataBase64` or a key ending in `PngBase64`) and, with `audio`, WAVs (under
+ * `dataBase64`) out of a command's result as media, leaving a short marker in the JSON. Media past its size cap,
  * or past the block limit, keeps a marker and is named in `omitted`.
  */
 export const extractMedia = (
   value: unknown,
-  options: { readonly skipDataBase64: boolean },
+  options: { readonly skipDataBase64: boolean; readonly audio: boolean },
 ): {
   readonly value: unknown;
   readonly media: ReadonlyArray<StudioMedia>;
@@ -83,6 +83,7 @@ export const extractMedia = (
 } => {
   const media: Array<StudioMedia> = [];
   const omitted: Array<string> = [];
+  let marked = false;
   const take = (key: string, raw: string): string | undefined => {
     const data = raw.replace(/^data:[a-z]+\/[a-z0-9.+-]+;base64,/i, "");
     const header = Buffer.from(data.slice(0, HEADER_BASE64_CHARS), "base64");
@@ -97,10 +98,12 @@ export const extractMedia = (
     }
     const seconds = key === "dataBase64" ? wavSeconds(header, bytes) : undefined;
     if (seconds === undefined) return undefined;
+    const length = `${seconds.toFixed(1)} s, ${sizeText(bytes)}`;
+    if (!options.audio) return `[audio/wav, ${length}, not attached: pass audio true]`;
     const fits = bytes <= MAX_AUDIO_BYTES && !full;
     if (fits) media.push({ type: "audio", mimeType: "audio/wav", data, seconds, bytes });
     else omitted.push(`${key} (audio, ${sizeText(bytes)})`);
-    return `[audio/wav, ${seconds.toFixed(1)} s, ${sizeText(bytes)}, ${fits ? "in this result" : "too large to return"}]`;
+    return `[audio/wav, ${length}, ${fits ? "in this result" : "too large to return"}]`;
   };
   const walk = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(walk);
@@ -113,12 +116,13 @@ export const extractMedia = (
         !(options.skipDataBase64 && key === "dataBase64")
           ? take(key, entry)
           : undefined;
+      if (marker !== undefined) marked = true;
       out[key] = marker ?? walk(entry);
     }
     return out;
   };
   const walked = walk(value);
-  return { value: media.length === 0 && omitted.length === 0 ? value : walked, media, omitted };
+  return { value: marked ? walked : value, media, omitted };
 };
 
 export const mediaNote = (omitted: ReadonlyArray<string>) =>
