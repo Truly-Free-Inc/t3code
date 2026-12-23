@@ -61,10 +61,9 @@ export interface StudioAutomationInvokeInput {
 }
 
 /**
- * Routes agents' Studio requests to a Hub window and awaits its answer: only to a window running a
- * tab the calling thread owns or that is shared with it. `open` with no such window goes to the
- * most recently focused one, which adds a tab for the thread. Ties: focused, then most recently
- * focused, then newest connection.
+ * Routes agents' Studio requests only to a window running a tab the caller owns or is shared. The
+ * host it last used wins, else a focused Studio window, else a thread tab's (then focus, recent
+ * focus, newest). `open` with none goes to the last focused main window; Studio windows add none.
  */
 export class StudioAutomationBroker extends Context.Service<
   StudioAutomationBroker,
@@ -106,9 +105,17 @@ interface PendingRequest {
   readonly operation: "status" | "open" | "request";
 }
 
+/** The host a thread last sent an `open` or `request` to. */
+interface LastUsed {
+  readonly clientId: string;
+  readonly connectionId: string;
+}
+
 interface BrokerState {
   readonly hosts: ReadonlyMap<string, Host>;
   readonly pending: ReadonlyMap<string, PendingRequest>;
+  /** By calling thread id. */
+  readonly lastUsed: ReadonlyMap<string, LastUsed>;
   readonly connectSequence: number;
   readonly focusSequence: number;
   readonly requestSequence: number;
@@ -128,8 +135,12 @@ const reachableTabs = (host: Host, threadId: string | null) =>
     ? []
     : (host.status?.tabs ?? []).filter((tab) => studioTabReachableFrom(tab, threadId));
 
+const isStudioWindow = (host: Host) => host.status?.window === true;
+
 /** Routing keys in preference order; the first that differs decides. */
 const routingKeys = (host: Host) => [
+  isStudioWindow(host) && host.status?.focused ? 1 : 0,
+  isStudioWindow(host) ? 0 : 1,
   host.status?.focused ? 1 : 0,
   host.focusOrder,
   host.connectOrder,
@@ -142,10 +153,27 @@ const prefers = (host: Host, best: Host) => {
   return index !== -1 && a[index]! > b[index]!;
 };
 
+/**
+ * Whether `host` can take the thread's `open`. A Studio window can't add a tab, so a window only
+ * shared with the thread takes no new document or app: that goes to a tab the thread owns.
+ */
+const canOpenIn = (
+  host: Host,
+  input: Pick<StudioAutomationInvokeInput, "threadId" | "appId" | "path" | "import">,
+) => {
+  if (!isStudioWindow(host) || input.import === true) return true;
+  return reachableTabs(host, input.threadId).some(
+    (tab) =>
+      tab.ownerThreadId === input.threadId ||
+      (input.path === undefined && (input.appId === undefined || tab.appId === input.appId)),
+  );
+};
+
 /** The routing rule in the service's doc comment. */
 const pickHost = (
   hosts: Iterable<Host>,
-  input: Pick<StudioAutomationInvokeInput, "operation" | "threadId">,
+  input: Pick<StudioAutomationInvokeInput, "operation" | "threadId" | "appId" | "path" | "import">,
+  lastUsed: LastUsed | undefined,
 ): Effect.Effect<Host, StudioAutomationError> => {
   const all = [...hosts];
   if (all.length === 0) {
@@ -156,23 +184,43 @@ const pickHost = (
       }),
     );
   }
-  const holding = all.filter((host) => reachableTabs(host, input.threadId).length > 0);
-  const candidates = holding.length === 0 && input.operation === "open" ? all : holding;
+  const opening = input.operation === "open";
+  const holding = all.filter(
+    (host) =>
+      reachableTabs(host, input.threadId).length > 0 && (!opening || canOpenIn(host, input)),
+  );
+  const candidates =
+    holding.length === 0 && opening ? all.filter((host) => !isStudioWindow(host)) : holding;
   if (candidates.length === 0) {
     return Effect.fail(
-      new StudioAutomationError({
-        reason: "not-open",
-        message: "This thread has no Studio tab open. Call studio_open_app first.",
-      }),
+      opening
+        ? new StudioAutomationError({
+            reason: "no-host",
+            message:
+              "No main Hub window is connected to add a Studio tab for this thread. Ask the user to open The Hub, or to use a Studio window with this thread.",
+          })
+        : new StudioAutomationError({
+            reason: "not-open",
+            message: "This thread has no Studio tab open. Call studio_open_app first.",
+          }),
     );
   }
-  return Effect.succeed(candidates.reduce((best, host) => (prefers(host, best) ? host : best)));
+  const last = candidates.find(
+    (host) =>
+      host.clientId === lastUsed?.clientId &&
+      host.connectionId === lastUsed.connectionId &&
+      reachableTabs(host, input.threadId).length > 0,
+  );
+  return Effect.succeed(
+    last ?? candidates.reduce((best, host) => (prefers(host, best) ? host : best)),
+  );
 };
 
 /** The host's status with the opened tab in it, so a command right after an open finds it. */
 const withOpenedTab = (status: StudioHostStatus | null, tab: StudioTabStatus): StudioHostStatus => {
   const tabs = status?.tabs ?? [];
   return {
+    ...status,
     focused: status?.focused ?? false,
     tabs: tabs.some((existing) => existing.tabId === tab.tabId)
       ? tabs.map((existing) => (existing.tabId === tab.tabId ? tab : existing))
@@ -183,6 +231,12 @@ const withOpenedTab = (status: StudioHostStatus | null, tab: StudioTabStatus): S
 const withoutHost = (state: BrokerState, host: Host) => {
   const hosts = new Map(state.hosts);
   hosts.delete(host.clientId);
+  const lastUsed = new Map(state.lastUsed);
+  for (const [threadId, used] of state.lastUsed) {
+    if (used.clientId === host.clientId && used.connectionId === host.connectionId) {
+      lastUsed.delete(threadId);
+    }
+  }
   const pending = new Map(state.pending);
   const failed: Array<PendingRequest> = [];
   for (const [requestId, request] of state.pending) {
@@ -191,7 +245,7 @@ const withoutHost = (state: BrokerState, host: Host) => {
       failed.push(request);
     }
   }
-  return { state: { ...state, hosts, pending }, failed };
+  return { state: { ...state, hosts, pending, lastUsed }, failed };
 };
 
 const failAll = (requests: ReadonlyArray<PendingRequest>) =>
@@ -204,6 +258,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
   const state = yield* SynchronizedRef.make<BrokerState>({
     hosts: new Map(),
     pending: new Map(),
+    lastUsed: new Map(),
     connectSequence: 0,
     focusSequence: 0,
     requestSequence: 0,
@@ -323,7 +378,11 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
     const deferred = yield* Deferred.make<unknown, StudioAutomationError>();
     const requestId = yield* SynchronizedRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
-        const host = yield* pickHost(current.hosts.values(), input);
+        const host = yield* pickHost(
+          current.hosts.values(),
+          input,
+          input.threadId === null ? undefined : current.lastUsed.get(input.threadId),
+        );
         const tabs = reachableTabs(host, input.threadId);
         // The caller's own and shared tabs, never what another thread's tab shows.
         if (
@@ -389,9 +448,16 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
           deferred,
           operation: input.operation,
         });
+        const lastUsed = new Map(current.lastUsed);
+        if (input.threadId !== null && input.operation !== "status") {
+          lastUsed.set(input.threadId, {
+            clientId: host.clientId,
+            connectionId: host.connectionId,
+          });
+        }
         return [
           requestId,
-          { ...current, pending, requestSequence: current.requestSequence + 1 },
+          { ...current, pending, lastUsed, requestSequence: current.requestSequence + 1 },
         ] as const;
       }),
     );

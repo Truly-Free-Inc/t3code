@@ -22614,6 +22614,30 @@
     }
   ],
   "e2e0975e22365f21": "Stop sharing with this thread",
+  "3436915eb4b94414": "Share Studio window",
+  "5738f770bddae48b": "Use with thread…",
+  "efb01ba93c6bf63e": [
+    "Used with ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7721ffb60b5a9e1f": [
+    "Owner: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "783c84c3d64bb8b0": "Use with another thread…",
+  "0f84a3905f2c88e8": [
+    "Stop using with ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "eb915535d04327e3": ["Couldn't sign FigCraft in to the company server: ", ["reason"], "."],
   "72cf0ab29a45c884": "unknown error",
   "ce11da9048650b78": [["app"], " has unsaved changes. Discard them?"],

@@ -33,13 +33,17 @@ You can share a tab only with threads on the same server.
 
 ## The Studio window
 
-Open Studio in its own window for more room. The window starts the app fresh, so save your work in the side panel first; whatever is open there doesn't move across. The Studio window isn't part of any thread, so agents don't work in it.
+Open Studio in its own window for more room. The window starts the app fresh, so save your work in the side panel first; whatever is open there doesn't move across.
+
+A Studio window opened from a thread's Studio is used with that thread, so that thread's agents can work in it. A window opened any other way isn't used with any thread until you choose one: pick **Use with thread…** in the window's header. From the same header you can share the window with other threads, stop sharing it, use it with another thread, or choose **Stop using with** to take it away from the thread. Agents can't pick a window for themselves.
+
+If a thread has both a Studio tab and a Studio window, its agent keeps working in whichever it used last. Before it has used either, it works in the window while that window has focus, and otherwise in the tab.
 
 ## Ask an agent to work in Studio
 
-Ask an agent in a thread to do something in Studio, such as "open logo.svg in VectorCraft and make the background transparent" or "trim the first five seconds off intro.mp4". The agent works only in that thread's own Studio tabs and in tabs shared with that thread, never in another thread's. Open the thread to watch it as it goes.
+Ask an agent in a thread to do something in Studio, such as "open logo.svg in VectorCraft and make the background transparent" or "trim the first five seconds off intro.mp4". The agent works only in that thread's own Studio tabs and windows and in those shared with that thread, never in another thread's. Open the thread to watch it as it goes.
 
-If the thread has no Studio tab yet, the agent opens one in the Hub window you used most recently, even while you're looking at another thread. An agent never replaces a document with unsaved changes. An agent can also add a project file to the document you have open in SoundCraft, such as a sample or a MIDI file, without replacing anything.
+If the thread has no Studio tab yet, the agent uses the thread's Studio window if it has one; otherwise it opens a tab in the Hub window you used most recently, even while you're looking at another thread. An agent never replaces a document with unsaved changes. An agent can also add a project file to the document you have open in SoundCraft, such as a sample or a MIDI file, without replacing anything.
 
 Agents need a Hub window open to use Studio. If none is open, the agent will tell you.
 

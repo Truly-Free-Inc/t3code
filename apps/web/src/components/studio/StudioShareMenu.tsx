@@ -33,6 +33,49 @@ import {
   stopSharingStudioTab,
 } from "./studioSharing";
 
+/** A searchable list of threads to pick from, inside a menu. */
+export function StudioThreadPicker(props: {
+  readonly candidates: ReadonlyArray<EnvironmentThreadShell>;
+  readonly onPick: (thread: ScopedThreadRef) => void;
+}) {
+  const gt = useGT();
+  const [filter, setFilter] = useState("");
+  const needle = foldSearchText(filter.trim());
+  const shown = props.candidates.filter(
+    (shell) => needle === "" || foldSearchText(shell.title).includes(needle),
+  );
+  return (
+    <>
+      <MenuSearchInput
+        autoFocus
+        render={<MenuPrimitive.Input />}
+        dir={textDirection(filter) ?? "auto"}
+        value={filter}
+        onChange={(event) => setFilter(event.currentTarget.value)}
+        placeholder={gt`Find a thread`}
+        aria-label={gt`Find a thread`}
+      />
+      <MenuPrimitive.List>
+        {shown.length === 0 ? (
+          <MenuItem disabled>
+            <T>No other threads in this environment</T>
+          </MenuItem>
+        ) : null}
+        {shown.map((shell) => (
+          <MenuItem
+            key={shell.id}
+            onClick={() => props.onPick({ environmentId: shell.environmentId, threadId: shell.id })}
+          >
+            <span className="truncate" dir="auto">
+              {shell.title}
+            </span>
+          </MenuItem>
+        ))}
+      </MenuPrimitive.List>
+    </>
+  );
+}
+
 /**
  * Who a Studio tab belongs to, and sharing it with other threads: the owner shares it or stops
  * sharing it; a thread it is shared with sees the owner and can take it out of its own panel.
@@ -51,7 +94,6 @@ export function StudioShareMenu(props: {
     ),
   );
   const [candidates, setCandidates] = useState<ReadonlyArray<EnvironmentThreadShell>>([]);
-  const [filter, setFilter] = useState("");
   if (tab === null) return null;
   const ownsTab = scopedThreadKey(tab.owner) === scopedThreadKey(viewer);
   const ownerTitle = ownerShell?.title ?? gt`another thread`;
@@ -59,10 +101,6 @@ export function StudioShareMenu(props: {
     const ref = parseScopedThreadKey(key);
     return ref ? [ref] : [];
   });
-  const needle = foldSearchText(filter.trim());
-  const shown = candidates.filter(
-    (shell) => needle === "" || foldSearchText(shell.title).includes(needle),
-  );
 
   return (
     <>
@@ -75,7 +113,6 @@ export function StudioShareMenu(props: {
       )}
       <Menu
         onOpenChange={(open) => {
-          setFilter("");
           if (open) setCandidates(studioShareCandidates(tab.owner, sharedWith));
         }}
       >
@@ -92,37 +129,10 @@ export function StudioShareMenu(props: {
                   <T>Share with thread…</T>
                 </MenuSubTrigger>
                 <MenuSubPopup>
-                  <MenuSearchInput
-                    autoFocus
-                    render={<MenuPrimitive.Input />}
-                    dir={textDirection(filter) ?? "auto"}
-                    value={filter}
-                    onChange={(event) => setFilter(event.currentTarget.value)}
-                    placeholder={gt`Find a thread`}
-                    aria-label={gt`Find a thread`}
+                  <StudioThreadPicker
+                    candidates={candidates}
+                    onPick={(target) => shareStudioTab(scope, target)}
                   />
-                  <MenuPrimitive.List>
-                    {shown.length === 0 ? (
-                      <MenuItem disabled>
-                        <T>No other threads in this environment</T>
-                      </MenuItem>
-                    ) : null}
-                    {shown.map((shell) => (
-                      <MenuItem
-                        key={shell.id}
-                        onClick={() =>
-                          shareStudioTab(scope, {
-                            environmentId: shell.environmentId,
-                            threadId: shell.id,
-                          })
-                        }
-                      >
-                        <span className="truncate" dir="auto">
-                          {shell.title}
-                        </span>
-                      </MenuItem>
-                    ))}
-                  </MenuPrimitive.List>
                 </MenuSubPopup>
               </MenuSub>
               {sharedWith.length > 0 ? (

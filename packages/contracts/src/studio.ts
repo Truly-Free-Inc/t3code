@@ -247,6 +247,8 @@ export const StudioHostStatus = Schema.Struct({
   focused: Schema.Boolean,
   /** Every Studio tab running in the window, whether or not it is on screen. */
   tabs: Schema.Array(StudioTabStatus),
+  /** A dedicated Studio window: it holds at most its own tab and never adds one. */
+  window: Schema.optional(Schema.Boolean),
 });
 export type StudioHostStatus = typeof StudioHostStatus.Type;
 

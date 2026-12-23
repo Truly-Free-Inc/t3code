@@ -58,7 +58,7 @@ export function AppRoot({
         {studioWindow ? null : <AppNotifications router={router} />}
         <RouterProvider router={router} />
         {studioWindow ? null : <ElectronBrowserHost />}
-        {/* A Studio window belongs to no thread, so agents never drive it. */}
+        {/* A Studio window runs its own host for its one tab, from its route. */}
         {studioWindow ? null : <StudioAutomationHosts />}
         {studioWindow ? null : <StudioKeepAliveLayer />}
         <QuitHoldOverlay />

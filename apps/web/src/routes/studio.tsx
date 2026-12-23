@@ -3,12 +3,15 @@ import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { APP_DISPLAY_NAME } from "../branding";
+import { StudioWindowAutomationHost } from "../components/studio/StudioAutomationHosts";
 import { StudioPanel } from "../components/studio/StudioPanel";
+import { StudioWindowOwnerMenu } from "../components/studio/StudioWindowOwnerMenu";
 import { studioWindowScope, useStudioStore } from "../components/studio/studioStore";
 import {
   parseStudioWindowSearch,
   type StudioWindowSearch,
 } from "../components/studio/studioWindow";
+import { useStudioWindowOwnerStore } from "../components/studio/studioWindowOwner";
 import { useEnvironmentConnectedWithConfig } from "../state/environments";
 
 // A dedicated Studio window: shell-less, but behind the same auth as the app. Each has its own id.
@@ -31,9 +34,11 @@ export const Route = createFileRoute("/studio")({
   },
   // Once, not in beforeLoad: that runs again on invalidate and would undo a later app choice.
   onEnter: ({ search }) => {
-    if (search.app !== undefined && search.windowId !== undefined) {
+    if (search.windowId === undefined || search.environmentId === undefined) return;
+    if (search.app !== undefined) {
       useStudioStore.getState().selectApp(studioWindowScope(search.windowId), search.app);
     }
+    useStudioWindowOwnerStore.getState().load(search.windowId, search.environmentId);
   },
   component: StudioWindowRoute,
 });
@@ -59,9 +64,13 @@ function StudioWindowRoute() {
 
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
-      <header className="flex h-10 shrink-0 items-center border-b px-4 text-sm font-medium">
+      <header className="flex h-10 shrink-0 items-center gap-2 border-b ps-4 pe-2 text-sm font-medium">
         {title}
+        <div className="ms-auto flex min-w-0 items-center gap-1.5">
+          <StudioWindowOwnerMenu environmentId={environmentId} />
+        </div>
       </header>
+      {started ? <StudioWindowAutomationHost environmentId={environmentId} scope={scope} /> : null}
       {started && !connected ? (
         <p role="status" className="shrink-0 border-b px-4 py-1.5 text-xs text-muted-foreground">
           {gt`Reconnecting to this environment. Saves fail until it is back.`}

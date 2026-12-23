@@ -91,7 +91,7 @@ const toStudioToolError = (
     case "no-host":
       return studioError(
         "no-host",
-        "No Hub window with Studio on is connected. Ask the user to open The Hub (web or desktop), then retry.",
+        "No Hub window with Studio on is connected. Ask the user to open The Hub (web or desktop), or to use a Studio window with this thread, then retry.",
       );
     case "not-open":
       return studioError(
@@ -399,9 +399,10 @@ export const getStatus = Effect.fn("StudioTools.getStatus")(function* (
   return {
     tabs: matching.slice(0, MAX_TABS),
     truncated,
-    ...(hosts.length === 0
+    // A Studio window can't add a tab, so alone it is no Hub window to open one in.
+    ...(matching.length === 0 && hosts.every((host) => host.window === true)
       ? {
-          next: "No Hub window with Studio on is connected. Ask the user to open The Hub, then retry.",
+          next: "No main Hub window with Studio on is connected to open a tab. Ask the user to open The Hub, or to use a Studio window with this thread, then retry.",
         }
       : matching.length === 0
         ? { next: "This thread has no Studio tab. Call studio_open_app." }
