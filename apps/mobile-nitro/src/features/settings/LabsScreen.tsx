@@ -372,7 +372,15 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
+      onChange={(value) => {
+        const patch: ServerSettingsPatch =
+          value && setting === "desktopControlRealtimeVoice"
+            ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
+            : value && setting === "desktopControlCarefulVoice"
+              ? { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false }
+              : { [setting]: value };
+        updateSettings(environment.environmentId, patch);
+      }}
     />
   );
 }

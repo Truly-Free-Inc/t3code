@@ -6578,6 +6578,7 @@
   "b97458947ebf9019": "ホスト別フォルダーにクローン",
   "a9030c9eba6d00fd": "マシンをリンク",
   "1760c55a7a195c2c": "クローンのキャッシュ",
+  "ab9933163a5b6745": "tandem real-time voice",
   "356b52cd742988fa": "バックグラウンド圧縮",
   "e35396ecf826c594": "共有されたコンテンツをインポートできませんでした",
   "e081de9587c0d7b0": "共有されたコンテンツを保存できませんでした。",
@@ -7663,6 +7664,8 @@
   "9692f3ee02de4e1c": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
   "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
   "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
+  "f4c2443db8255c7b": "Tandem: real-time voice (experimental)",
+  "d3930e19b8c98a57": "Tandem starts on your words while you speak. Sends wait until you finish.",
   "f612e2a6bfb53f53": "Tandem answers on screen",
   "06334bf0d65bd424": "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
   "1c4623bdc82bba4d": "Tandem memory",
@@ -7752,6 +7755,5 @@
   "76d971e4bb0bb02c": "T3 Connect のサインイン情報を読み込めませんでした。",
   "55253b2649fa3c7a": "このデバイスの T3 Connect のサインイン情報を読み込めませんでした",
   "c2ab471c74abf17c": "このデバイスで T3 Code を再読み込みまたは再起動してください。",
-  "9e2a4250338e7b0b": "それでも読み込めない場合は、設定で T3 Connect にもう一度サインインしてください。",
-  "69b9a667f6add019": [["source"], "内の参照"]
+  "9e2a4250338e7b0b": "それでも読み込めない場合は、設定で T3 Connect にもう一度サインインしてください。"
 }

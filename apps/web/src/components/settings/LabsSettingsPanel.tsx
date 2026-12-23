@@ -607,9 +607,14 @@ function DesktopControlRow() {
               <ScopedSwitch
                 settingKeys={["desktopControlCarefulVoice"]}
                 checked={settings.desktopControlCarefulVoice}
-                onCheckedChange={(checked) =>
-                  updateSettings({ desktopControlCarefulVoice: Boolean(checked) })
-                }
+                onCheckedChange={(checked) => {
+                  const enabled = Boolean(checked);
+                  updateSettings(
+                    enabled
+                      ? { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false }
+                      : { desktopControlCarefulVoice: false },
+                  );
+                }}
                 aria-label={gt`Wait for finished sentences`}
               />
             }
@@ -623,9 +628,14 @@ function DesktopControlRow() {
               <ScopedSwitch
                 settingKeys={["desktopControlRealtimeVoice"]}
                 checked={settings.desktopControlRealtimeVoice}
-                onCheckedChange={(checked) =>
-                  updateSettings({ desktopControlRealtimeVoice: Boolean(checked) })
-                }
+                onCheckedChange={(checked) => {
+                  const enabled = Boolean(checked);
+                  updateSettings(
+                    enabled
+                      ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
+                      : { desktopControlRealtimeVoice: false },
+                  );
+                }}
                 aria-label={gt`Real-time voice (experimental)`}
               />
             }

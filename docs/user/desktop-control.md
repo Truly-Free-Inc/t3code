@@ -46,7 +46,7 @@ The actor must be a model API you add in **Settings → Providers**, such as Cla
 
 ## Real-time voice (experimental)
 
-**Settings → Labs → Tandem → Real-time voice (experimental)** is for a new way of talking to the pill: Tandem starts on your words while you speak, and sends wait until you finish. It's off unless you turn it on. It's still being built, so turning it on doesn't change anything yet.
+**Settings → Labs → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, waits for your finished utterance before sending, deleting, buying, or changing roles, and keeps pill replies quiet. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
 ## What to know
 

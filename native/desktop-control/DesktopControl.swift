@@ -521,6 +521,11 @@ func handle(_ line: String) async {
       launcher.realtimeVoice = realtime
     }
     answer([:])
+  case "ack":
+    if let utteranceId = request["id"] as? String, let rev = request["rev"] as? Int {
+      onMain { launcher.acked(id: utteranceId, rev: rev) }
+    }
+    answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
   }

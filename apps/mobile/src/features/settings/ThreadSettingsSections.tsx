@@ -392,7 +392,10 @@ function MachineBetaSection({
                 void updateSettings({
                   environmentId: environment.environmentId,
                   input: {
-                    patch: { [setting]: value },
+                    patch:
+                      value && setting === "desktopControlRealtimeVoice"
+                        ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
+                        : { [setting]: value },
                   },
                 })
               }
