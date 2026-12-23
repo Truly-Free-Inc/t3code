@@ -56,6 +56,8 @@ const MAX_TABS = 20;
 const MAX_FIELD_CHARS = 160;
 // One command's hint, asked for by its exact id.
 const MAX_PARAMS_CHARS = 4_000;
+// A search this narrow is about to call one of them, so its hints come whole.
+const WHOLE_HINTS_UP_TO = 10;
 const MAX_APP_MESSAGE_CHARS = 500;
 
 /** The broker waits this long for the window; the audit timeout is longer so this message wins. */
@@ -250,6 +252,7 @@ const filterCommands = (
     const whole =
       found.params === undefined ||
       found.params.length <= MAX_FIELD_CHARS ||
+      matches.length <= WHOLE_HINTS_UP_TO ||
       found.id.toLowerCase() === needle;
     hintsCut ||= !whole;
     const command = whole ? found : { ...found, params: cut(found.params ?? "", MAX_FIELD_CHARS) };
@@ -372,7 +375,7 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
     return {
       tab,
       imported: input.path,
-      next: `${studioApp(appId).name} added it to the open document. Find the new asset with the app's assets.list command (studio_run_command), then use it, e.g. sampler.load to put a sample in a Sampler.`,
+      next: `${studioApp(appId).name} added it to the open document, as a dropped file would be: it may also place it on a new track. Find the new asset with the app's assets.list command (studio_run_command), then use it, e.g. sampler.load to put a sample in a Sampler, and mute or remove that track if you only need the sample.`,
     };
   }
   return { tab, next: nextAfterOpen(tab) };

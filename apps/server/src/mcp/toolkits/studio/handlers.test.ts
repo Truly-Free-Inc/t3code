@@ -190,6 +190,7 @@ describe("studio tool handlers", () => {
       });
       expect(imported).toMatchObject({ tab: session, imported: "samples/kick.wav" });
       expect(imported.next).toContain("assets.list");
+      expect(imported.next).toContain("track");
 
       // A file the app opens but can't import, or an import with no path, never asks a window.
       const replaces = yield* openApp(broker, "thread-1", {
@@ -253,14 +254,26 @@ describe("studio tool handlers", () => {
       expect(byMenu.commands).toHaveLength(40);
       // An id is passed back to studio_run_command, so a long one stays whole; only hints are cut.
       const longId = `plugin.${"x".repeat(200)}`;
+      const many = Array.from({ length: 11 }, (_, index) => ({
+        id: `plugin.${index}`,
+        params: "y".repeat(400),
+      }));
       const long = yield* listCommands(
-        fakeBroker(() => Effect.succeed([{ id: longId, params: "y".repeat(400) }])).broker,
+        fakeBroker(() => Effect.succeed([{ id: longId, params: "y".repeat(400) }, ...many])).broker,
         "t",
         { query: "plugin" },
       );
       expect(long.commands[0]?.id).toBe(longId);
       expect(long.commands[0]?.params).toHaveLength(160);
       expect(long.next).toContain("exact id");
+      // A narrow search gives whole hints: agents read them to call the command.
+      const narrow = yield* listCommands(
+        fakeBroker(() => Effect.succeed(many.slice(0, 3))).broker,
+        "t",
+        { query: "plugin" },
+      );
+      expect(narrow.commands.map((command) => command.params?.length)).toEqual([400, 400, 400]);
+      expect(narrow.next).toBeUndefined();
       // Searching the exact id gives that command's whole hint.
       const exact = yield* listCommands(
         fakeBroker(() => Effect.succeed([{ id: "shape.add", params: "y".repeat(400) }])).broker,
