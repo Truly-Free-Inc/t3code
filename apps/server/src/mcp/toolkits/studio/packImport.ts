@@ -102,12 +102,19 @@ export const listPacks = Effect.fn("StudioTools.listPacks")(function* (
   };
 });
 
-const loadNext = (appId: StudioAppId, entry: StudioPackEntry) => {
+// SoundCraft decodes an SFZ instrument into at most 512 MiB; compressed sets this big land near it.
+const SFZ_LARGE_ZIP_BYTES = 120 * 2 ** 20;
+
+export const loadNext = (appId: StudioAppId, entry: StudioPackEntry) => {
   const app = studioApp(appId).name;
   const found = `Find its asset id with ${app}'s assets.list command (studio_run_command)`;
   return entry.format === "sf2"
     ? `${app} added ${entry.asset} to the session's assets. ${found}, then play it on an instrument track with soundfont.load {track, asset}.`
-    : `${app} added ${entry.asset} to the session's assets. ${found}, then load one instrument with sfz.load {track, asset, instrument}, where instrument is one of: ${(entry.sfzPaths ?? []).join(", ")}.`;
+    : `${app} added ${entry.asset} to the session's assets. ${found}, then load one instrument with sfz.load {track, asset, instrument}, where instrument is one of: ${(entry.sfzPaths ?? []).join(", ")}.${
+        entry.sizeBytes > SFZ_LARGE_ZIP_BYTES
+          ? " A set this large may not fit in memory: pass max_seconds (e.g. 4) to shorten its samples."
+          : ""
+      }`;
 };
 
 /**

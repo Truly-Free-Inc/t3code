@@ -17,7 +17,7 @@ import type {
 } from "../../../studio/StudioAutomationBroker.ts";
 import * as StudioPacks from "../../../studio/StudioPacks.ts";
 import { openedTab } from "./handlers.ts";
-import { listPacks, openPack, PACK_IMPORT_TIMEOUT_MS } from "./packImport.ts";
+import { listPacks, loadNext, openPack, PACK_IMPORT_TIMEOUT_MS } from "./packImport.ts";
 
 const FONT = "RIFF tiny soundfont";
 
@@ -140,6 +140,16 @@ it.layer(NodeServices.layer)("Studio pack imports", (it) => {
       );
     }),
   );
+
+  it("tells the agent a large SFZ set needs max_seconds to fit", () => {
+    const sfz = { format: "sfz", asset: "big.sfz.zip", sfzPaths: ["Kit.sfz"] } as const;
+    expect(loadNext("soundcraft", { ...sfz, sizeBytes: 31 * 2 ** 20 } as never)).not.toContain(
+      "max_seconds",
+    );
+    expect(loadNext("soundcraft", { ...sfz, sizeBytes: 180 * 2 ** 20 } as never)).toContain(
+      "max_seconds",
+    );
+  });
 
   it.effect("refuses an unknown pack, and bad combinations, without asking a window", () =>
     Effect.gen(function* () {
