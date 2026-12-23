@@ -5,25 +5,26 @@ import {
   headTransform,
   rippleRing,
   StudioCursorMotion,
-  studioCursorTarget,
   trailPath,
 } from "./studioAgentCursor.logic";
-import { subscribeStudioAgentCursor } from "./studioAgentCursorEvents";
+import { studioAgentCursorCaptures } from "./studioAgentCursorCapture";
+import { activeStudioSlot } from "./studioKeepAliveState";
 
-/** How long the cursor stays after the agent's last request before it fades. */
+/** How long the cursor stays after the agent's last click before it fades. */
 const IDLE_MS = 2500;
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 /**
- * A simulated cursor over a Studio app that shows the agent working: it glides to each request's
- * spot and clicks when a command runs. Purely visual; it never touches the real pointer or the app.
+ * A simulated cursor over a Studio app that shows the agent working: after each command it glides
+ * to where the app changed and clicks there. Purely visual; it never touches the real pointer or
+ * the app.
  */
 export function StudioAgentCursor(props: { readonly scope: string }) {
   const { scope } = props;
   const svgRef = useRef<SVGSVGElement>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drives the cursor's animation frames outside React from this scope's agent requests; nothing runs while it is still.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drives the cursor's animation frames outside React from this scope's agent commands; nothing runs while it is still.
   useEffect(() => {
     const svg = svgRef.current;
     return svg === null ? undefined : driveStudioAgentCursor(svg, scope);
@@ -70,7 +71,6 @@ function driveStudioAgentCursor(svg: SVGSVGElement, scope: string): () => void {
   let motion: StudioCursorMotion | null = null;
   let frame: number | null = null;
   let idleTimer: number | null = null;
-  let pending = 0;
   const now = () => view.performance.now() / 1000;
 
   const render = (cursor: StudioCursorMotion, time: number): boolean => {
@@ -123,36 +123,37 @@ function driveStudioAgentCursor(svg: SVGSVGElement, scope: string): () => void {
     idleTimer = null;
   };
 
-  const unsubscribe = subscribeStudioAgentCursor(scope, (event) => {
-    if (event.type === "start") {
-      pending += 1;
+  const unregister = studioAgentCursorCaptures.register(scope, {
+    visibleSize: () => {
+      // Reduced motion hides the cursor; a hidden tab or window has nothing to show it on.
+      if (view.document.visibilityState !== "visible" || view.matchMedia(REDUCED_MOTION).matches) {
+        return null;
+      }
+      // A kept-alive tab no pane shows keeps its box but is hidden: nothing to capture for.
+      if (svg.closest("[data-studio-keep-alive]") !== null && activeStudioSlot(scope) === null) {
+        return null;
+      }
       const { width, height } = svg.getBoundingClientRect();
-      // Reduced motion hides the cursor; a hidden tab has no box to move in.
-      if (view.matchMedia(REDUCED_MOTION).matches || width < 16 || height < 16) return;
+      return width < 16 || height < 16 ? null : { width, height };
+    },
+    clickAt: (point) => {
       const time = now();
+      const { width, height } = svg.getBoundingClientRect();
       motion ??= new StudioCursorMotion({ x: width / 2, y: height / 2 }, time);
-      motion.moveTo(studioCursorTarget(event.key, event.sequence, width, height), time);
-      clearIdle();
+      motion.moveTo(point, time);
+      motion.click(time);
       svg.dataset.active = "";
+      clearIdle();
+      idleTimer = view.setTimeout(() => {
+        idleTimer = null;
+        delete svg.dataset.active;
+      }, IDLE_MS);
       wake();
-      return;
-    }
-    pending = Math.max(0, pending - 1);
-    if (motion === null || svg.dataset.active === undefined) return;
-    if (event.click) {
-      motion.click(now());
-      wake();
-    }
-    if (pending > 0) return;
-    clearIdle();
-    idleTimer = view.setTimeout(() => {
-      idleTimer = null;
-      delete svg.dataset.active;
-    }, IDLE_MS);
+    },
   });
 
   return () => {
-    unsubscribe();
+    unregister();
     clearIdle();
     if (frame !== null) view.cancelAnimationFrame(frame);
   };

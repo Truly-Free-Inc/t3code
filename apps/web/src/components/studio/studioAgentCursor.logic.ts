@@ -419,36 +419,72 @@ export function rippleRing(ripple: CursorRipple, now: number) {
   };
 }
 
-const hash = (text: string) => {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-};
+/** A screenshot shrunk to a small RGBA grid, for comparing two frames cheaply. */
+export interface StudioFrameGrid {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8ClampedArray;
+}
 
-/**
- * Where the cursor goes for a request: a stable spot per command (or read method) inside the
- * app's central canvas area, nudged a little each time so repeated commands still visibly move.
- */
-export function studioCursorTarget(
-  key: string,
-  sequence: number,
+/** A changed area, in fractions of the frame (0 to 1 on each axis). */
+export interface StudioFrameRegion {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/** A channel must move this much (of 255) for a cell to count as changed. */
+const CHANGE_THRESHOLD = 32;
+/** Fewer changed cells than this is noise: a caret blink, antialiasing, a hover state. */
+const MIN_CHANGED_CELLS = 4;
+/** A change covering more of the frame than this reads as a new screen: click its centre. */
+const WHOLE_FRAME = 0.6;
+
+/** Where two frames of the same size differ, or null when nothing visibly changed. */
+export function changedRegion(
+  before: StudioFrameGrid,
+  after: StudioFrameGrid,
+): StudioFrameRegion | null {
+  if (before.width !== after.width || before.height !== after.height) return null;
+  let left = after.width;
+  let top = after.height;
+  let right = -1;
+  let bottom = -1;
+  let changed = 0;
+  for (let y = 0; y < after.height; y++) {
+    for (let x = 0; x < after.width; x++) {
+      const i = (y * after.width + x) * 4;
+      const delta = Math.max(
+        Math.abs(before.data[i]! - after.data[i]!),
+        Math.abs(before.data[i + 1]! - after.data[i + 1]!),
+        Math.abs(before.data[i + 2]! - after.data[i + 2]!),
+      );
+      if (delta < CHANGE_THRESHOLD) continue;
+      changed += 1;
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  if (changed < MIN_CHANGED_CELLS) return null;
+  return {
+    left: left / after.width,
+    top: top / after.height,
+    right: (right + 1) / after.width,
+    bottom: (bottom + 1) / after.height,
+  };
+}
+
+/** Where the cursor clicks for a change, in CSS px of a `width` by `height` frame. */
+export function changeClickPoint(
+  region: StudioFrameRegion,
   width: number,
   height: number,
 ): CursorPoint {
-  const h = hash(key);
-  const u = (h & 0xffff) / 0xffff;
-  const v = (h >>> 16) / 0xffff;
-  const j = hash(`${key}#${sequence}`);
-  const jitter = Math.min(24, width * 0.04, height * 0.04);
-  const jx = ((j & 0xffff) / 0xffff - 0.5) * 2 * jitter;
-  const jy = ((j >>> 16) / 0xffff - 0.5) * 2 * jitter;
-  const x = width * (0.22 + 0.56 * u) + jx;
-  const y = height * (0.25 + 0.55 * v) + jy;
-  return {
-    x: Math.max(8, Math.min(width - 8, x)),
-    y: Math.max(8, Math.min(height - 8, y)),
-  };
+  const whole = (region.right - region.left) * (region.bottom - region.top) > WHOLE_FRAME;
+  const x = whole ? 0.5 : (region.left + region.right) / 2;
+  const y = whole ? 0.5 : (region.top + region.bottom) / 2;
+  return { x: x * width, y: y * height };
 }

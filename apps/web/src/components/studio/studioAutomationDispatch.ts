@@ -16,7 +16,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
-import { studioAgentCursorKey, type StudioAgentCursorSignal } from "./studioAgentCursorEvents";
+import type { StudioAgentCursorCommand, StudioAppConnection } from "./studioAgentCursorCapture";
 import type { StudioConnectionEntry, StudioFrameStatus } from "./studioConnections";
 import type { StudioWrite } from "./studioDocumentLogic";
 import { studioTabOwnerKey, type StudioDocument } from "./studioStore";
@@ -59,8 +59,11 @@ export interface StudioAutomationWindow {
    * window whether or not the thread is on screen.
    */
   readonly showStudio: (thread: ScopedThreadRef, scope: string) => void;
-  /** Tells `scope`'s agent cursor that a request started or ended. Purely visual. */
-  readonly agentCursor: (scope: string, signal: StudioAgentCursorSignal) => void;
+  /** The agent cursor's captures for a request in `scope`, or null when nothing shows it. */
+  readonly agentCursor: (
+    scope: string,
+    connection: StudioAppConnection,
+  ) => StudioAgentCursorCommand | null;
   /**
    * Writes a file through `scope`'s save flow, asking the user first, as an app's export does.
    * Nothing is written once `signal` aborts, even if the user confirms after.
@@ -137,6 +140,13 @@ const reachableTab = (win: StudioAutomationWindow, scope: string | null, threadI
   const tab = environmentTabs(win).find((candidate) => candidate.scope === scope);
   return tab && studioTabReachableFrom(tabStatus(win, tab), threadId) ? tab : null;
 };
+
+/** The caller's own or shared tab it would drive, if this window runs it. */
+const callerTabScope = (win: StudioAutomationWindow, threadId: string | null) =>
+  threadId === null
+    ? null
+    : (reachableTab(win, win.studioTabScope(threadRef(win.environmentId, threadId)), threadId)
+        ?.scope ?? null);
 
 const NO_THREAD_ERROR = "Studio tabs belong to threads; call Studio tools from a thread.";
 const NO_TAB_ERROR =
@@ -248,6 +258,7 @@ async function open(
     },
     request.timeoutMs,
   );
+  if (ready) primeAgentCursor(win, scope);
   const loaded = win.entries().get(scope);
   // The app loaded but has neither bridge nor page API yet: report what it shows.
   const opened = ready || (loaded && matchesApp(loaded.status)) ? result() : null;
@@ -310,6 +321,13 @@ async function saveReturnedFile(
   return { result: { ...(result as object), dataBase64: marker }, saveTo };
 }
 
+/** Takes the cursor's baseline frame of `scope` in the background, if it has none yet. */
+function primeAgentCursor(win: StudioAutomationWindow, scope: string | null): void {
+  const entry = scope === null ? undefined : win.entries().get(scope);
+  if (scope !== null && entry?.status.api === true)
+    win.agentCursor(scope, entry.connection)?.prime();
+}
+
 async function callApp(
   win: StudioAutomationWindow,
   request: StudioAutomationRequest,
@@ -337,11 +355,12 @@ async function callApp(
       error: `This Hub window can't find the thread's workspace to save ${saveTo}. Nothing ran.`,
     };
   }
-  win.agentCursor(scope, {
-    type: "start",
-    key: studioAgentCursorKey(request.method, request.params),
-  });
+  // Only commands move the cursor, to where the app visibly changed. Any request takes a
+  // baseline in the background, so a command rarely waits for its "before" frame.
+  const cursor = win.agentCursor(scope, entry.connection);
   const isCommand = request.method === "engine.execute";
+  if (!isCommand) cursor?.prime();
+  const before = isCommand && cursor !== null ? await cursor.before() : null;
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), Math.max(0, request.timeoutMs));
   try {
@@ -349,11 +368,10 @@ async function callApp(
     try {
       result = await entry.connection.request(request.method, request.params, request.timeoutMs);
     } catch (error) {
-      win.agentCursor(scope, { type: "end", click: false });
       return { ok: false, error: errorMessage(error, "The app refused the request.") };
     }
-    // The click lands when the command returns, not after a save prompt the user may sit on.
-    win.agentCursor(scope, { type: "end", click: isCommand });
+    // Compared after the response, never before it; not after a save prompt the user may sit on.
+    if (isCommand) cursor?.after(before);
     if (saveTo === undefined || cwd === null) return { ok: true, result };
     return {
       ok: true,
@@ -384,6 +402,7 @@ export async function dispatchStudioAutomationRequest(
   try {
     switch (request.operation) {
       case "status":
+        primeAgentCursor(win, callerTabScope(win, request.threadId));
         return { ok: true, result: threadStatus(win, request.threadId) };
       case "open":
         return await open(win, request);
