@@ -13,6 +13,9 @@ const VoiceLine = Schema.Struct({
   messageId: Schema.String,
   threadId: Schema.String,
   revises: Schema.Boolean,
+  utteranceId: Schema.optional(Schema.String),
+  rev: Schema.optional(Schema.Number),
+  final: Schema.optional(Schema.Boolean),
   serverReceivedAt: Schema.Number,
   voiceEnd: Schema.optional(Schema.Number),
   dispatchedAt: Schema.optional(Schema.Number),
@@ -29,6 +32,9 @@ export interface VoiceMetrics {
   readonly messageId: string;
   readonly threadId: string;
   readonly revises: boolean;
+  readonly utteranceId: string | undefined;
+  readonly rev: number | undefined;
+  readonly final: boolean | undefined;
   readonly receivedAt: number;
   /** Seconds from the end of the voice; absent for typed requests. */
   readonly toDispatch: number | undefined;
@@ -52,6 +58,9 @@ export const readVoiceMetrics = (trace: string): ReadonlyArray<VoiceMetrics> =>
         messageId: request.messageId,
         threadId: request.threadId,
         revises: request.revises,
+        utteranceId: request.utteranceId,
+        rev: request.rev,
+        final: request.final,
         receivedAt: request.serverReceivedAt,
         toDispatch: since(request.dispatchedAt),
         toFirstInput: since(request.firstPostedAt),
@@ -67,6 +76,14 @@ export const percentile = (values: ReadonlyArray<number | undefined>, p: number)
 
 const seconds = (value: number | undefined) => (value === undefined ? "-" : `${value.toFixed(2)}s`);
 
+const labelOf = (request: VoiceMetrics) => {
+  if (request.utteranceId !== undefined) {
+    const kind = request.final === true ? "final" : `draft ${request.rev ?? ""}`.trim();
+    return `${request.utteranceId} (${kind})`;
+  }
+  return `${request.messageId}${request.revises ? " (revises)" : ""}`;
+};
+
 const report = (requests: ReadonlyArray<VoiceMetrics>) => {
   const columns = ["toDispatch", "toFirstInput", "frameAge"] as const;
   const row = (label: string, cells: ReadonlyArray<string>) =>
@@ -75,7 +92,7 @@ const report = (requests: ReadonlyArray<VoiceMetrics>) => {
     row("request", ["end→dispatched", "end→first input", "frame age"]),
     ...requests.map((request) =>
       row(
-        `${request.messageId}${request.revises ? " (revises)" : ""}`,
+        labelOf(request),
         columns.map((column) => seconds(request[column])),
       ),
     ),

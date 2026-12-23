@@ -247,6 +247,30 @@ expect(
   [.send("Open the rollout", revises: false), .send("Then close it.", revises: false)],
   "a final for words already sent is not sent again")
 
+// Timing log: voiceEnd follows the microphone's last loud sound, not a late transcript arrival.
+var timed = VoiceEndpointer(careful: false)
+timed.level(0.4, at: 10.0)
+timed.level(0.4, at: 11.2)
+timed.heard("open my email", final: false, at: 13.0)
+_ = timed.tick(at: 16.0)
+if let voice = timed.sentVoice, abs(voice.start - 10.0) < 1e-6, abs(voice.end - 11.2) < 1e-6 {
+  print("ok - sentVoice ends at lastLoud, ignoring late volatile results")
+} else {
+  failures += 1
+  print("FAIL - sentVoice ends at lastLoud\n  actual: \(String(describing: timed.sentVoice))")
+}
+
+// A direct-final result with no mic level above threshold still records sentVoice.
+var quietFinal = VoiceEndpointer(careful: false)
+quietFinal.heard("open mail.", final: true, at: 20.0)
+_ = quietFinal.tick(at: 21.5)
+if let voice = quietFinal.sentVoice, abs(voice.start - 20.0) < 1e-6, abs(voice.end - 20.0) < 1e-6 {
+  print("ok - sentVoice records direct-final speech without loud mic levels")
+} else {
+  failures += 1
+  print("FAIL - sentVoice records direct-final speech\n  actual: \(String(describing: quietFinal.sentVoice))")
+}
+
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

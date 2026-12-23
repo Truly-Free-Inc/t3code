@@ -377,10 +377,12 @@ func run(step: [String: Any]) throws -> [String: Any] {
   case "wait":
     try pause(step["seconds"] as? Double ?? 0)
   case "ink":
+    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
     let id = onMain { inkEngine.add(step, points: points) }
     return done(id)
   case "raster":
+    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
     onMain { inkEngine.addRaster(step, points: points) }
   case "hold":

@@ -325,6 +325,52 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.effect(
+    "omits frameAgeSeconds for non-pointer actions and flushes when the run completes",
+    () =>
+      Effect.gen(function* () {
+        const logged: Array<Record<string, unknown>> = [];
+        const logger = Logger.make(({ message, fiber }) => {
+          if (String(message) === "tandem.voice") {
+            logged.push({ ...fiber.getRef(References.CurrentLogAnnotations) });
+          }
+        });
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const runs = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly status: OrchestrationV2RunStatus;
+        }>();
+        const { layer } = setup({
+          prompts,
+          runs,
+          capturedAt: 50,
+          act: { results: [{ status: "done" }], postedAt: 105 },
+        });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          const pill = { threadId: ThreadId.make("thread-new") };
+          yield* Queue.offer(prompts, {
+            kind: "prompt",
+            text: "open Mail",
+            timing: { voiceStart: 100, voiceEnd: 102, sentAt: 102.5, receivedAt: 0 },
+          });
+          yield* Effect.yieldNow;
+          // Stale frame from an earlier look must not be blamed on `open "Mail"`.
+          yield* desktop.observe({}, pill);
+          yield* desktop.act({ commands: 'open "Mail"' }, pill);
+          yield* Queue.offer(runs, { threadId: pill.threadId, status: "completed" });
+          yield* Effect.yieldNow;
+          expect(logged).toHaveLength(1);
+          expect(logged[0]?.firstPostedAt).toBe(105);
+          expect(logged[0]?.frameAgeSeconds).toBeUndefined();
+        }).pipe(
+          Effect.provide(
+            layer.pipe(Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false }))),
+          ),
+        );
+      }),
+  );
+
   it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
     const { sent, layer } = setup({
       act: {

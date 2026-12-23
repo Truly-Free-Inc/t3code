@@ -41,6 +41,8 @@ struct VoiceEndpointer {
   private var started: TimeInterval?
   /// For the timing log: the first sound of speech since the last send.
   private var firstVoice: TimeInterval?
+  /// For the timing log: the microphone's last loud sound in this utterance (ignoring late results).
+  private var lastLoudInUtterance: TimeInterval?
   /// For the timing log: the first and last sound of speech in what was last sent.
   private(set) var sentVoice: (start: TimeInterval, end: TimeInterval)?
   private var askedToFinalize = false
@@ -62,6 +64,7 @@ struct VoiceEndpointer {
     deadline = nil
     started = nil
     firstVoice = nil
+    lastLoudInUtterance = nil
     askedToFinalize = false
   }
 
@@ -79,7 +82,10 @@ struct VoiceEndpointer {
     }
     if final {
       let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !words.isEmpty { finals.append(words) }
+      if !words.isEmpty {
+        if firstVoice == nil { markVoice(at: now) }
+        finals.append(words)
+      }
       volatile = ""
     } else {
       volatile = text
@@ -92,6 +98,7 @@ struct VoiceEndpointer {
     markVoice(at: now)
     lastVoice = now
     lastLoud = now
+    lastLoudInUtterance = now
     if lastSent != nil, resumed == nil { resumed = now }
   }
 
@@ -136,7 +143,8 @@ struct VoiceEndpointer {
       .joined(separator: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let began = started ?? now
-    sentVoice = firstVoice.map { ($0, lastVoice) }
+    let voiceEnd = lastLoudInUtterance ?? (lastVoice > 0 ? lastVoice : firstVoice)
+    sentVoice = firstVoice.flatMap { start in voiceEnd.map { (start, max(start, $0)) } }
     if careful, !volatile.isEmpty {
       owesFinalize = true
       dropFinalUntil = now + 3

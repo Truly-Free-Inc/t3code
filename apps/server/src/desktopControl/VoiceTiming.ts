@@ -9,6 +9,9 @@ import * as Ref from "effect/Ref";
 
 /** When a pill request was spoken and sent, on the helper's monotonic clock in seconds. */
 export interface PromptTiming {
+  readonly utteranceId?: string;
+  readonly rev?: number;
+  readonly final?: boolean;
   readonly voiceStart?: number;
   readonly voiceEnd?: number;
   readonly sentAt?: number;
@@ -39,6 +42,9 @@ const fields = ({ timing, ...request }: Pending) => ({
   messageId: request.messageId,
   threadId: request.threadId,
   revises: request.revises,
+  ...(timing.utteranceId === undefined ? {} : { utteranceId: timing.utteranceId }),
+  ...(timing.rev === undefined ? {} : { rev: timing.rev }),
+  ...(timing.final === undefined ? {} : { final: timing.final }),
   serverReceivedAt: timing.receivedAt / 1000,
   ...(timing.voiceStart === undefined ? {} : { voiceStart: timing.voiceStart }),
   ...(timing.voiceEnd === undefined ? {} : { voiceEnd: timing.voiceEnd }),
@@ -65,6 +71,11 @@ export const make = Effect.fn("VoiceTiming.make")(function* () {
 
   const flush = Ref.getAndSet(pending, undefined).pipe(Effect.flatMap(write));
 
+  const flushThread = (threadId: ThreadId) =>
+    Ref.modify(pending, (current) =>
+      current?.threadId === threadId ? [current, undefined] : [undefined, current],
+    ).pipe(Effect.flatMap(write));
+
   /** A request reached its thread: the one before is written out, and this one in 30 s at most. */
   const dispatched = Effect.fn("VoiceTiming.dispatched")(function* (request: VoiceRequest) {
     yield* write(yield* Ref.getAndSet(pending, request));
@@ -83,8 +94,12 @@ export const make = Effect.fn("VoiceTiming.make")(function* () {
     Ref.update(frames, (all) => new Map(all).set(threadId, capturedAt));
 
   /** An `act` batch of the thread posted input; only the first after the request counts. */
-  const acted = Effect.fn("VoiceTiming.acted")(function* (threadId: ThreadId, postedAt: number) {
-    const capturedAt = (yield* Ref.get(frames)).get(threadId);
+  const acted = Effect.fn("VoiceTiming.acted")(function* (
+    threadId: ThreadId,
+    postedAt: number,
+    usesFrame: boolean,
+  ) {
+    const capturedAt = usesFrame ? (yield* Ref.get(frames)).get(threadId) : undefined;
     yield* Ref.update(pending, (current) => {
       const sentAt = current?.timing.sentAt;
       if (
@@ -104,5 +119,5 @@ export const make = Effect.fn("VoiceTiming.make")(function* () {
     });
   });
 
-  return { dispatched, observed, acted, flush };
+  return { dispatched, observed, acted, flush, flushThread };
 });

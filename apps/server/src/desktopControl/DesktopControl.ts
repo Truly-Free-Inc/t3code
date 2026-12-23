@@ -739,6 +739,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
         yield* show(false, quiet ? "" : word);
         if (quiet) yield* askLater(threadId);
+        else yield* voiceTiming.flushThread(threadId);
       }),
     ),
     Effect.forkScoped,
@@ -1021,8 +1022,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const locate = Effect.fn("DesktopControl.locate")(function* (
     display: HelperDisplay,
     description: string,
+    threadId: ThreadId | undefined,
   ) {
     const shot = yield* frameOf(display);
+    if (threadId !== undefined && shot.capturedAt !== undefined) {
+      yield* voiceTiming.observed(threadId, shot.capturedAt);
+    }
     const rough = yield* finder.locate(shot, description);
     const x = display.x + (rough.x / 1000) * display.width;
     const y = display.y + (rough.y / 1000) * display.height;
@@ -1031,9 +1036,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const width = display.width / 2;
     const left = Math.min(Math.max(x - display.x - width / 2, 0), display.width - width);
     const size = imageSize({ width, height: display.height });
-    const { data } = yield* helper.capture(display.id, size, {
+    const { data, capturedAt } = yield* helper.capture(display.id, size, {
       rect: { x: left, y: 0, width, height: display.height },
     });
+    if (threadId !== undefined && capturedAt !== undefined) {
+      yield* voiceTiming.observed(threadId, capturedAt);
+    }
     const fine = yield* finder.locate({ data, ...size }, description);
     return {
       x: display.x + left + (fine.x / 1000) * width,
@@ -1236,7 +1244,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       const output = yield* helper.act(run.map(({ step }) => step));
       yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
       if (caller.threadId !== undefined && output.postedAt !== undefined) {
-        yield* voiceTiming.acted(caller.threadId, output.postedAt);
+        const usesFrame = run.some(
+          ({ step }) =>
+            step.kind === "click" ||
+            step.kind === "move" ||
+            step.kind === "drag" ||
+            step.kind === "scroll" ||
+            step.kind === "ink" ||
+            step.kind === "raster",
+        );
+        yield* voiceTiming.acted(caller.threadId, output.postedAt, usesFrame);
       }
       run.forEach(({ index }, position) => {
         const result = output.results[position];
@@ -1273,7 +1290,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       }
       if (!(yield* flush)) break;
       const started = yield* Clock.currentTimeMillis;
-      const point = yield* locate(display, described).pipe(Effect.result);
+      const point = yield* locate(display, described, caller.threadId).pipe(Effect.result);
       const ms = (yield* Clock.currentTimeMillis) - started;
       if (point._tag === "Failure") {
         const failure = point.failure;
