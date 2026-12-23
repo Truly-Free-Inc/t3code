@@ -93,7 +93,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     name: "SoundCraft",
     summary: "Audio recording and mixing",
     // Our build: upstream 0.21.0 plus the host bridge (Truly-Free-Inc/soundcraft hub-studio-bridge).
-    version: "0.21.0-hub.12",
+    version: "0.21.0-hub.13",
     extensions: ["scraft", "scraftz", "wav", "mp3", "flac", "ogg", "aif", "aiff", "mid", "midi"],
     // Audio and MIDI become a new track and clip, as one undo step; only .scraft replaces the session.
     importExtensions: ["wav", "aif", "aiff", "mp3", "flac", "ogg", "mid", "midi"],
