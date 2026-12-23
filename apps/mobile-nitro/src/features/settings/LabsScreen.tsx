@@ -40,6 +40,7 @@ type MachineBetaSetting =
   | "backgroundCompactionEnabled"
   | "enableDesktopControl"
   | "desktopControlCarefulVoice"
+  | "desktopControlRealtimeVoice"
   | "tandemMemoryEnabled"
   | "tandemAnswerOnScreen"
   | "mcpGatewayEnabled";
@@ -186,6 +187,23 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="desktopControlCarefulVoice"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {tandemOn.length === 0 ? null : (
+        <GroupedSection
+          key="desktop-control-realtime-voice"
+          title={m(msg("Tandem: real-time voice (experimental)"))}
+          footer={m(
+            msg("Tandem starts on your words while you speak. Sends wait until you finish."),
+          )}
+        >
+          {tandemOn.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="desktopControlRealtimeVoice"
             />
           ))}
         </GroupedSection>
@@ -354,7 +372,15 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
+      onChange={(value) => {
+        const patch: ServerSettingsPatch =
+          value && setting === "desktopControlRealtimeVoice"
+            ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
+            : value && setting === "desktopControlCarefulVoice"
+              ? { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false }
+              : { [setting]: value };
+        updateSettings(environment.environmentId, patch);
+      }}
     />
   );
 }

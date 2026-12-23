@@ -80,6 +80,7 @@ import {
   type BotToolPolicy,
   type OrchestrationV2AppThread,
   type ProviderInstanceId,
+  TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -2174,24 +2175,33 @@ const make = Effect.gen(function* () {
       : Effect.void;
   };
 
-  /** Whether the caller's live run is doing what the user said or typed in the Tandem pill. */
+  /**
+   * Whether the caller's live run is doing what the user said or typed in the Tandem pill:
+   * `"draft"` while the newest pill message is an unfinished real-time voice draft, `"final"` once
+   * finished (or typed), or `"none"` for ordinary agent runs.
+   */
   const actsForUserThroughTandem = Effect.fn("OrchestratorMcpService.actsForUserThroughTandem")(
     function* (parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined) {
       const run =
         parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent);
-      if (parent === undefined || run === undefined) return false;
+      if (parent === undefined || run === undefined) return "none" as const;
       const { messages } = yield* threadManagement
         .getThreadRecords(parent.thread.id, ["messages"], {
           messageRunIds: [run.id],
           messageRoles: ["user"],
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      return messages.some(
+      const tandemMessages = messages.filter(
         (message) =>
           message.createdBy === "user" &&
           message.creationSource === "server" &&
           message.id.startsWith(TANDEM_MESSAGE_ID_PREFIX),
       );
+      const latest = tandemMessages.at(-1);
+      if (latest === undefined) return "none" as const;
+      return latest.id.startsWith(TANDEM_DRAFT_MESSAGE_ID_PREFIX)
+        ? ("draft" as const)
+        : ("final" as const);
     },
   );
 
@@ -4988,9 +4998,18 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
-      // Tandem passes on the user's own request, so the target treats it as typed there.
-      const fromUser =
-        target.thread.id !== parent?.thread.id && (yield* actsForUserThroughTandem(parent));
+      // Tandem passes on the user's own request once finished, so the target treats it as typed there.
+      const tandem =
+        target.thread.id !== parent?.thread.id
+          ? yield* actsForUserThroughTandem(parent)
+          : ("none" as const);
+      if (tandem === "draft") {
+        return yield* failure(
+          "invalid_request",
+          "The user is still speaking in the Tandem pill. Wait for the finished message before sending to another thread.",
+        );
+      }
+      const fromUser = tandem === "final";
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,

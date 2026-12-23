@@ -38,6 +38,7 @@ import {
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
   ThreadId,
   type OrchestrationV2ServerCommand,
@@ -1428,6 +1429,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         createdBy: "agent",
         senderThreadId: senderId,
       });
+
+      const draftExit = yield* Effect.exit(
+        sendAs({ id: `${TANDEM_DRAFT_MESSAGE_ID_PREFIX}u-1:1`, createdBy: "user" }),
+      );
+      assert.isTrue(Exit.isFailure(draftExit));
     }),
   );
 

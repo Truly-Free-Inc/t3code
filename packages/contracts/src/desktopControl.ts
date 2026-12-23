@@ -244,3 +244,6 @@ export type DesktopRememberResult = typeof DesktopRememberResult.Type;
  * these, and a run that carries one is acting on the user's words.
  */
 export const TANDEM_MESSAGE_ID_PREFIX = "desktop-pill:";
+
+/** Ids of unfinished real-time voice drafts; outward forwarding waits until a non-draft final arrives. */
+export const TANDEM_DRAFT_MESSAGE_ID_PREFIX = `${TANDEM_MESSAGE_ID_PREFIX}draft:`;
