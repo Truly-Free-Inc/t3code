@@ -269,9 +269,24 @@ const studioRunCommandFields = {
   next: Next,
 };
 
-/** What studio_run_command's structured content holds: the PNG itself goes in an image block. */
+const studioMediaFields = {
+  type: Schema.Literals(["image", "audio"]),
+  mimeType: Schema.Literals(["image/png", "audio/wav"]),
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number),
+  seconds: Schema.optional(Schema.Number),
+  bytes: Schema.optional(Schema.Number),
+};
+
+/** What studio_run_command's structured content holds: PNGs and WAVs go in media blocks. */
 export const StudioRunCommandMetadata = Schema.Struct({
   ...studioRunCommandFields,
+  media: Schema.optional(
+    Schema.Array(Schema.Struct(studioMediaFields)).annotate({
+      description:
+        "Images and audio taken out of the result, in the order of the result's media content; the result holds a marker where each was.",
+    }),
+  ),
   screenshot: Schema.optional(
     StudioScreenshotMetadata.annotate({
       description: "The PNG's size; the image is the result's image content.",
@@ -281,6 +296,9 @@ export const StudioRunCommandMetadata = Schema.Struct({
 
 const StudioRunCommandResult = Schema.Struct({
   ...studioRunCommandFields,
+  media: Schema.optional(
+    Schema.Array(Schema.Struct({ ...studioMediaFields, data: Schema.String })),
+  ),
   screenshot: Schema.optional(
     Schema.Struct({ ...StudioScreenshotMetadata.fields, data: Schema.String }),
   ),
@@ -289,7 +307,7 @@ export type StudioRunCommandResult = typeof StudioRunCommandResult.Type;
 
 export const StudioRunCommandTool = Tool.make("studio_run_command", {
   description:
-    "Run a command, or a batch of them in order, in the app open in Studio, as if the user chose it; the user sees each change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Apps here have no file system: an app's Save run without a path saves through The Hub, which asks the user before writing a new file. To keep a file a command returns, such as an export, pass `saveTo`; the user is asked before it is written. Returns the app's result (a batch: each item's, and how many ran), and one screenshot after the last change when `look` is true. A call that times out may still have run: check with studio_inspect_app before you retry.",
+    "Run a command, or a batch of them in order, in the app open in Studio, as if the user chose it; the user sees each change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Apps here have no file system: an app's Save run without a path saves through The Hub, which asks the user before writing a new file. To keep a file a command returns, such as an export, pass `saveTo`; the user is asked before it is written. Returns the app's result (a batch: each item's, and how many ran), and one screenshot after the last change when `look` is true. Images and audio a command returns come back as media. A call that times out may still have run: check with studio_inspect_app before you retry.",
   parameters: StudioRunCommandInput,
   success: StudioRunCommandResult,
   failure: StudioToolFailure,

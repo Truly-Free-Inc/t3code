@@ -23,6 +23,7 @@ import {
 } from "../../../studio/StudioAutomationBroker.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { extractMedia, mediaNote } from "./commandMedia.ts";
 import {
   describeKeys,
   fitResults,
@@ -544,14 +545,17 @@ const runOne = Effect.fn("StudioTools.runOne")(function* (
     },
   );
   const saved = unwrapSaveTo(raw, input.saveTo);
+  // A file saveTo wrote is not attached as well.
+  const media = extractMedia(saved.appResult, { skipDataBase64: input.saveTo !== undefined });
   const { note, ...shown } =
     input.resultPath === undefined && input.offset === undefined && input.limit === undefined
-      ? wholeResult(saved.appResult)
-      : selectResult(saved.appResult, input);
+      ? wholeResult(media.value)
+      : selectResult(media.value, input);
   return {
     ...shown,
     ...(saved.saveTo === undefined ? {} : { saveTo: saved.saveTo }),
-    ...joinNext(note, saved.next),
+    ...(media.media.length === 0 ? {} : { media: media.media }),
+    ...joinNext(note, mediaNote(media.omitted), saved.next),
   } satisfies RunCommandOutcome;
 });
 
@@ -622,6 +626,12 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
       results.push(saved.appResult);
     }
   }
+  // Only the last item's media is attached, and only when it ran.
+  const media =
+    results.length === commands.length
+      ? extractMedia(results[results.length - 1], { skipDataBase64: input.saveTo !== undefined })
+      : undefined;
+  if (media !== undefined) results[results.length - 1] = media.value;
   const fitted = fitResults(results, MAX_RESULT_CHARS - BATCH_ENVELOPE_CHARS, cut);
   const notRun = commands.length - results.length - (failure?.ran === true ? 1 : 0);
   return {
@@ -632,6 +642,7 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
       ? {}
       : { failedIndex: failure.index, error: cut(failure.error, MAX_APP_MESSAGE_CHARS * 2) }),
     ...(saved?.saveTo === undefined ? {} : { saveTo: saved.saveTo }),
+    ...(media === undefined || media.media.length === 0 ? {} : { media: media.media }),
     truncated: fitted.cut.length > 0,
     ...joinNext(
       failure === undefined
@@ -649,6 +660,7 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
       fitted.cut.length > 0
         ? `The results of ${describeIndexes(fitted.cut)} were cut to fit. Run one command with resultPath to read a whole result.`
         : undefined,
+      mediaNote(media?.omitted ?? []),
       saved?.next,
     ),
   } satisfies RunCommandOutcome;

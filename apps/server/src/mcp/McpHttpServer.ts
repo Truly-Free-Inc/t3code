@@ -1001,6 +1001,13 @@ interface ImageToolResult {
     readonly width: number;
     readonly height: number;
   };
+  /** Images and audio a tool took out of its JSON; the structured content keeps the rest. */
+  readonly media?: ReadonlyArray<{
+    readonly type: "image" | "audio";
+    readonly mimeType: string;
+    readonly data: string;
+    readonly [key: string]: unknown;
+  }>;
   readonly [key: string]: unknown;
 }
 
@@ -1048,6 +1055,39 @@ const imageToolFailure =
       failureCount: failures.length,
     }).pipe(Effect.as(result));
   };
+
+/** The structured content without bytes, mirrored as text, then each media block and the screenshot. */
+const imageToolResult = ({ screenshot, media = [], ...fields }: ImageToolResult) => {
+  const metadata = {
+    ...fields,
+    ...(media.length === 0 ? {} : { media: media.map(({ data: _bytes, ...meta }) => meta) }),
+    ...(screenshot === undefined
+      ? {}
+      : {
+          screenshot: {
+            mimeType: screenshot.mimeType,
+            width: screenshot.width,
+            height: screenshot.height,
+          },
+        }),
+  };
+  const blocks = [
+    ...media,
+    ...(screenshot === undefined ? [] : [{ type: "image", ...screenshot }]),
+  ];
+  return new McpSchema.CallToolResult({
+    isError: false,
+    structuredContent: metadata,
+    content: [
+      { type: "text", text: JSON.stringify(metadata) },
+      ...blocks.map((block) => ({
+        type: block.type as "image" | "audio",
+        data: new Uint8Array(Buffer.from(block.data, "base64")),
+        mimeType: block.mimeType,
+      })),
+    ],
+  });
+};
 
 /**
  * `McpServer.toolkit` serializes every result as JSON text, which is the wrong
@@ -1112,40 +1152,8 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
                       ({ structuredContent: _omitted, ...result }) =>
                         new McpSchema.CallToolResult(result),
                     ),
-            onSuccess: ({ encodedResult }) => {
-              const { screenshot, ...rest } = encodedResult as ImageToolResult;
-              if (screenshot === undefined) {
-                return Effect.succeed(
-                  new McpSchema.CallToolResult({
-                    isError: false,
-                    structuredContent: rest,
-                    content: [{ type: "text", text: JSON.stringify(rest) }],
-                  }),
-                );
-              }
-              const metadata = {
-                ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-              };
-              return Effect.succeed(
-                new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: metadata,
-                  content: [
-                    { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
-                  ],
-                }),
-              );
-            },
+            onSuccess: ({ encodedResult }) =>
+              Effect.succeed(imageToolResult(encodedResult as ImageToolResult)),
           }),
         );
       }),

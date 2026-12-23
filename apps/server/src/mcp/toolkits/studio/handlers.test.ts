@@ -11,6 +11,7 @@ import {
   type StudioAutomationBroker,
   type StudioAutomationInvokeInput,
 } from "../../../studio/StudioAutomationBroker.ts";
+import { MAX_AUDIO_BYTES } from "./commandMedia.ts";
 import {
   MAX_RESULT_CHARS,
   getStatus,
@@ -53,6 +54,36 @@ const fakeBroker = (
 const failing = (reason: StudioAutomationError["reason"]) =>
   fakeBroker(() => Effect.fail(new StudioAutomationError({ reason, message: "Window said no." })))
     .broker;
+
+const pngOf = (width: number, height: number) => {
+  const png = Buffer.alloc(24);
+  png.writeUInt32BE(0x89504e47, 0);
+  png.writeUInt32BE(0x0d0a1a0a, 4);
+  png.writeUInt32BE(0x49484452, 12);
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
+  return png.toString("base64");
+};
+
+/** A mono 16-bit WAV of `seconds` at 8 kHz. */
+const wavOf = (seconds: number) => {
+  const dataBytes = seconds * 16_000;
+  const wav = Buffer.alloc(44 + dataBytes);
+  wav.write("RIFF", 0, "ascii");
+  wav.writeUInt32LE(36 + dataBytes, 4);
+  wav.write("WAVE", 8, "ascii");
+  wav.write("fmt ", 12, "ascii");
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8_000, 24);
+  wav.writeUInt32LE(16_000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36, "ascii");
+  wav.writeUInt32LE(dataBytes, 40);
+  return wav.toString("base64");
+};
 
 describe("studio tool handlers", () => {
   it.effect("map each broker failure to a sentence with the next step", () =>
@@ -613,6 +644,76 @@ describe("studio tool handlers", () => {
       const listPage = yield* runCommand(list, "t", { command: "engine.plugins", limit: 10 });
       expect(listPage.result).toEqual(huge.plugins.slice(0, 10));
       expect(listPage.total).toBe(5_000);
+    }),
+  );
+
+  it.effect("returns images and audio in a command's result as media, with markers", () =>
+    Effect.gen(function* () {
+      const preview = {
+        dataBase64: wavOf(4),
+        spectrogramPngBase64: pngOf(512, 160),
+        measurements: { peakDb: -1.2 },
+      };
+      const { broker } = fakeBroker(() => Effect.succeed(preview));
+      const ran = yield* runCommand(broker, "t", { command: "audio.render_preview" });
+      expect(ran.result).toEqual({
+        dataBase64: "[audio/wav, 4.0 s, 63 KB, in this result]",
+        spectrogramPngBase64: "[image, 512x160, in this result]",
+        measurements: { peakDb: -1.2 },
+      });
+      expect(ran.media).toEqual([
+        {
+          type: "audio",
+          mimeType: "audio/wav",
+          data: preview.dataBase64,
+          seconds: 4,
+          bytes: 64_044,
+        },
+        {
+          type: "image",
+          mimeType: "image/png",
+          data: preview.spectrogramPngBase64,
+          width: 512,
+          height: 160,
+        },
+      ]);
+
+      // A batch attaches its last item's media only.
+      const batch = yield* runCommand(broker, "t", {
+        commands: [{ command: "audio.render_preview" }, { command: "audio.render_preview" }],
+      });
+      expect(batch.media).toHaveLength(2);
+      expect(batch.results?.[1]).toMatchObject({
+        dataBase64: "[audio/wav, 4.0 s, 63 KB, in this result]",
+      });
+
+      // Past the size caps, the marker stays and the block is left out.
+      const huge = {
+        dataBase64: wavOf(4) + "A".repeat(Math.ceil((MAX_AUDIO_BYTES * 4) / 3)),
+        spectrogramPngBase64: pngOf(512, 160) + "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH),
+      };
+      const big = yield* runCommand(fakeBroker(() => Effect.succeed(huge)).broker, "t", {
+        command: "audio.render_preview",
+      });
+      expect(big.media).toBeUndefined();
+      expect(big.result).toMatchObject({
+        dataBase64: expect.stringContaining("too large to return"),
+        spectrogramPngBase64: "[image, 512x160, too large to return]",
+      });
+      expect(big.next).toContain("not attached");
+
+      // saveTo writes the file, so it is not attached as well.
+      const saved = yield* runCommand(
+        fakeBroker(() =>
+          Effect.succeed({
+            result: preview,
+            saveTo: { status: "saved", path: "mix.wav", bytes: 64_044 },
+          }),
+        ).broker,
+        "t",
+        { command: "audio.render_preview", saveTo: "mix.wav" },
+      );
+      expect(saved.media?.map((block) => block.type)).toEqual(["image"]);
     }),
   );
 
