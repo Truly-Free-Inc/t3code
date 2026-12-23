@@ -88,7 +88,7 @@ const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopRe
 const HelperPrompt = Schema.Struct({
   event: Schema.Literal("prompt"),
   text: Schema.String,
-  generation: Schema.Int,
+  generation: Schema.optional(Schema.Int),
   revises: Schema.optional(Schema.Boolean),
 });
 const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
@@ -410,9 +410,36 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       yield* snooze(threadId);
       return messageId;
     }),
-    unread: Effect.fn("Turns.unread")((threadId, messageId) =>
-      threads.hasUnreadSteer(threadId, messageId).pipe(Effect.orElseSucceed(() => false)),
-    ),
+    unread: Effect.fn("Turns.unread")(function* (threadId, messageId) {
+      if (
+        yield* threads.hasUnreadSteer(threadId, messageId).pipe(Effect.orElseSucceed(() => false))
+      ) {
+        return true;
+      }
+      const projection = yield* threads
+        .getThreadRecords(threadId, ["messages", "runs", "providerTurns"], {
+          messageIds: [messageId],
+          runForMessageId: messageId,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (projection === null) return false;
+      const message = projection.messages.find((candidate) => candidate.id === messageId);
+      if (message === undefined || message.runId === null) return false;
+      const run = projection.runs.find((candidate) => candidate.id === message.runId);
+      if (run === undefined) return false;
+      // Queued requests (non-steerable providers or next-turn restarts) wait behind the active run.
+      if (run.status === "queued") return true;
+      // In-place restarts create a new root node whose provider turn starts only after the old one stops.
+      if (run.status === "running" && message.nodeId !== null) {
+        const turnsForNode = projection.providerTurns.filter(
+          (turn) => turn.nodeId === message.nodeId,
+        );
+        if (turnsForNode.every((turn) => turn.status === "pending")) {
+          return true;
+        }
+      }
+      return false;
+    }),
     launch: Effect.fn("Turns.launch")(function* (text, like) {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
         Effect.mapError(couldNot("start a thread for")),
@@ -655,6 +682,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
 
+  // A batch belongs to the newest pill request its agent had read when it called. `routed` is the
+  // newest request that has gone to its thread; `requests` is the last one each thread was sent.
+  // Both track the current helper process and reset when it stops or restarts.
+  const routed = yield* Ref.make(0);
+  const requests = yield* Ref.make(
+    new Map<ThreadId, { readonly messageId: MessageId; readonly generation: number }>(),
+  );
+  const resetGenerations = Ref.set(routed, 0).pipe(Effect.andThen(Ref.set(requests, new Map())));
+
   // While desktop control is on, the helper runs, so the pill and its shortcuts are always there.
   const wanted = settings.getSettings.pipe(
     Effect.map((current) => platform === "darwin" && current.enableDesktopControl),
@@ -662,7 +698,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   );
   // Starting the helper and telling it how to listen; it forgets on a restart, so this runs then too.
   const keep = Effect.gen(function* () {
-    if (!(yield* wanted)) return yield* helper.stop;
+    if (!(yield* wanted)) {
+      yield* resetGenerations;
+      return yield* helper.stop;
+    }
     const careful = yield* settings.getSettings.pipe(
       Effect.map((current) => current.desktopControlCarefulVoice),
       Effect.orElseSucceed(() => false),
@@ -679,7 +718,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
   yield* helper.exits.pipe(
-    Stream.runForEach(() => Effect.sleep(HELPER_RESTART).pipe(Effect.andThen(keep))),
+    Stream.runForEach(() =>
+      resetGenerations.pipe(Effect.andThen(Effect.sleep(HELPER_RESTART)), Effect.andThen(keep)),
+    ),
     Effect.forkScoped,
   );
 
@@ -792,12 +833,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       }),
     ),
     Effect.forkScoped,
-  );
-  // A batch belongs to the newest pill request its agent had read when it called. `routed` is the
-  // newest request that has gone to its thread; `requests` is the last one each thread was sent.
-  const routed = yield* Ref.make(0);
-  const requests = yield* Ref.make(
-    new Map<ThreadId, { readonly messageId: MessageId; readonly generation: number }>(),
   );
   const generationOf = Effect.fn("DesktopControl.generationOf")(function* (caller: Caller) {
     const newest = yield* Ref.get(routed);
@@ -1447,7 +1482,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             ? PubSub.publish(prompts, {
                 kind: "prompt",
                 text: value.text,
-                generation: value.generation,
+                generation: value.generation ?? 0,
                 ...(value.revises === true ? { revises: true } : {}),
               })
             : isHelperClosed(value)

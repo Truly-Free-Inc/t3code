@@ -34,6 +34,7 @@ const setup = (options: {
   readonly act?: DesktopControl.HelperActOutput;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
   readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
+  readonly exits?: Queue.Queue<void>;
   readonly runs?: Queue.Queue<{
     readonly threadId: ThreadId;
     readonly status: OrchestrationV2RunStatus;
@@ -79,7 +80,7 @@ const setup = (options: {
     stop: Effect.void,
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
-    exits: Stream.never,
+    exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
     openLauncher: Effect.void,
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     reply: (text) => Effect.sync(() => void replies.push(text)),
@@ -353,6 +354,38 @@ describe("DesktopControl", () => {
         pill.unread = false;
         expect((yield* click(session)).stopped).toBeUndefined();
         expect(sent).toHaveLength(3);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("resets request generations when the helper restarts", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const exits = yield* Queue.unbounded<void>();
+      const { sent, pill, layer } = setup({ prompts, exits });
+      const session = { threadId: ThreadId.make("thread-new") };
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const click = () => desktop.act({ commands: "click 1 1" }, session);
+        pill.newest = 5;
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 5, text: "open Slack" });
+        yield* Effect.yieldNow;
+        expect((yield* click()).stopped).toBeUndefined();
+        expect(sent).toHaveLength(1);
+
+        // Helper restarts with generation counter back at 0, then takes a new request (#1).
+        pill.newest = 0;
+        yield* Queue.offer(exits, undefined);
+        yield* Effect.yieldNow;
+        pill.newest = 1;
+        // Seen by the new helper, not yet routed on the server: old generation 5 must NOT bypass it.
+        expect((yield* click()).stopped).toContain("new request from the Tandem pill");
+        expect(sent).toHaveLength(1);
+
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "open Mail" });
+        yield* Effect.yieldNow;
+        expect((yield* click()).stopped).toBeUndefined();
+        expect(sent).toHaveLength(2);
       }).pipe(Effect.provide(layer));
     }),
   );

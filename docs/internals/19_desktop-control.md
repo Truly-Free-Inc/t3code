@@ -138,9 +138,9 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
 - **A request can land while no batch runs.** The agent is then already choosing its next batch
   from the old request, and sending the new one to the thread does not mean the agent has read it.
   So the helper numbers requests, and each `act` carries the newest number its agent had read when
-  it called, judged by the steer's read receipt (`hasUnreadSteer`), not by dispatch. The helper
-  stops a batch that is behind before its first step. Providers without steer receipts count a
-  request as read once it is sent.
+  it called, judged by the steer's read receipt (`hasUnreadSteer`) or whether a queued/restarted
+  turn has started yet, not by dispatch. The helper stops a batch that is behind before its first
+  step; generation state resets when the helper stops or restarts.
 - **Volatile speech is never final, and result gaps are not silence.** Apple's `SpeechTranscriber`
   reports the whole unfinished segment again with every volatile result, so sending volatile text
   and clearing it produces a longer copy on the next result, not the rest of the sentence. Without
