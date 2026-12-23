@@ -72,13 +72,16 @@ describe("Studio refusals", () => {
       for (const message of [
         "unknown command `track.ad`; did you mean `track.add`?",
         "wavetable_synth has no preset 'big_lead'; available: stacked_saw_lead, vowel_lead",
+        // SoundCraft hub.12's own wording.
+        'bad parameters for `instrument.load_preset`: `wavetable_synth` has no preset `big_room_lead`. Its presets: init, pluck. instrument.presets {instrument: "wavetable_synth"} lists them all.',
+        "bad parameters for `track.inspect`: no track with id 999. Current tracks: 3 (Kick), 6 (Snare). session.inspect lists every track with its id, name and kind.",
       ]) {
         const { broker, calls } = soundcraft(() => refusal(message), {
           "engine.commands": catalog,
         });
         const error = yield* refused(broker, { command: "x" });
         expect(error.message).toBe(
-          `The app refused: ${message}${message.endsWith("?") ? "" : "."}`,
+          `The app refused: ${message}${/[.?]$/.test(message) ? "" : "."}`,
         );
         expect(calls).toHaveLength(1);
       }

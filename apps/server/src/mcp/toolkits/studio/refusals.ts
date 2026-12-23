@@ -105,7 +105,7 @@ export const toStudioToolError = (
 const UNKNOWN_COMMAND = /\b(?:unknown|no such) command\b(?:\s*`([^`]+)`)?/i;
 // The app already named what to use instead, so its text is the advice.
 const NAMES_ALTERNATIVES =
-  /\b(?:did you mean|one of|available|valid (?:values|options|ids)|expected one|e\.g\.|such as|include)\b/i;
+  /\b(?:did you mean|one of|available|valid (?:values|options|ids)|expected one|e\.g\.|such as|include|(?:current|its) \w+:|lists (?:them all|every))\b/i;
 const BAD_PARAMS =
   /\b(?:params?|parameters?|arguments?|fields?|keys?|required|missing|expected|invalid|must be)\b/i;
 const MISSING_OBJECT = /\bno such (\w+)|\bno (\w+) with (?:that |this )?id\b|\bunknown (\w+) id\b/i;
