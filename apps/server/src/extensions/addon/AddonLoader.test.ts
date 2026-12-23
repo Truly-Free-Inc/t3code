@@ -2865,6 +2865,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
                 // one under way as the clock passes the cache's deadlines, or the next tick, is
                 // not cut short by a jump it never waited through.
                 switchDeadline: "5 minutes",
+                // TruSphere answers for real while the cache's deadlines are passed around it: a
+                // shorter deadline can pass before the answer comes, and the grant never happens.
+                decisionDeadline: "1 hour",
                 fs: (real) => ({
                   ...real,
                   rename: (from, to) =>
