@@ -625,6 +625,8 @@ import {
   StudioFigcraftSessionResult,
   StudioInstallAppInput,
   StudioInstallAppResult,
+  StudioPackCreditsInput,
+  StudioPackCreditsResult,
 } from "./studio.ts";
 import {
   SecretRequestAnswerInput,
@@ -883,6 +885,7 @@ export const WS_METHODS = {
   homeWidgetsDelete: "homeWidgets.delete",
   studioInstallApp: "studio.installApp",
   studioCreateSaveUrl: "studio.createSaveUrl",
+  studioPackCredits: "studio.packCredits",
   studioAutomationConnect: "studio.automationConnect",
   studioAutomationReport: "studio.automationReport",
   studioAutomationRespond: "studio.automationRespond",
@@ -3323,6 +3326,12 @@ const WsStudioCreateSaveUrlRpc = Rpc.make(WS_METHODS.studioCreateSaveUrl, {
   error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
 });
 
+const WsStudioPackCreditsRpc = Rpc.make(WS_METHODS.studioPackCredits, {
+  payload: StudioPackCreditsInput,
+  success: StudioPackCreditsResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
 const WsStudioAutomationConnectRpc = Rpc.make(WS_METHODS.studioAutomationConnect, {
   payload: StudioAutomationConnectInput,
   success: StudioAutomationStreamEvent,
@@ -3542,6 +3551,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsApplyEditsRpc,
   WsStudioInstallAppRpc,
   WsStudioCreateSaveUrlRpc,
+  WsStudioPackCreditsRpc,
   WsStudioAutomationConnectRpc,
   WsStudioAutomationReportRpc,
   WsStudioAutomationRespondRpc,

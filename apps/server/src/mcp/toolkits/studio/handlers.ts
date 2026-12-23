@@ -23,10 +23,12 @@ import {
   type StudioAutomationError,
   type StudioAutomationInvokeInput,
 } from "../../../studio/StudioAutomationBroker.ts";
+import { StudioPacks } from "../../../studio/StudioPacks.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { callerAttachment, type ThreadAttachments, threadAttachments } from "./attachmentImport.ts";
-import { extractMedia, mediaNote } from "./commandMedia.ts";
+import { extractMedia, mediaNote, screenshotOf } from "./commandMedia.ts";
+import { listPacks, openPack, PACK_IMPORT_TIMEOUT_MS } from "./packImport.ts";
 import {
   describeKeys,
   fitResults,
@@ -42,7 +44,6 @@ import {
   type StudioCommandSummary,
   StudioInspectToolkit,
   StudioRunCommandToolkit,
-  type StudioInspectAppResult,
   type StudioRunCommandResult,
   StudioStandardToolkit,
   StudioToolError,
@@ -69,7 +70,8 @@ const RUN_TIMEOUT_MS = 60_000;
 /** With `saveTo` the window waits for the user to answer its save prompt. */
 const SAVE_TO_TIMEOUT_MS = 300_000;
 const READ_AUDIT_TIMEOUT = Duration.seconds(30);
-const WRITE_AUDIT_TIMEOUT = Duration.seconds(75);
+// A pack import waits for its download (bounded), then for the window to fetch it.
+const OPEN_AUDIT_TIMEOUT = Duration.millis(PACK_IMPORT_TIMEOUT_MS + 60_000);
 const RUN_AUDIT_TIMEOUT = Duration.seconds(330);
 /** A batch's items share one deadline, under RUN_AUDIT_TIMEOUT with room for the final screenshot. */
 const BATCH_TIMEOUT_MS = 290_000;
@@ -282,44 +284,19 @@ const filterCommands = (
   };
 };
 
-const PNG_KEYS = ["base64", "pngBase64", "png_base64", "png", "data"] as const;
-
-/** `ui.screenshot { data: true }` answers with base64 PNG under one of several keys. */
-const screenshotOf = (
-  raw: unknown,
-): NonNullable<StudioInspectAppResult["screenshot"]> | undefined => {
-  if (!Predicate.isObject(raw)) return undefined;
-  const record = raw as Record<string, unknown>;
-  const key = PNG_KEYS.find((candidate) => typeof record[candidate] === "string");
-  if (key === undefined) return undefined;
-  const data = (record[key] as string).replace(/^data:image\/png;base64,/, "");
-  // The size is in the first 24 bytes; 32 base64 characters decode to exactly 24.
-  const header = pngSize(Buffer.from(data.slice(0, 32), "base64"));
-  const width = typeof record.width === "number" ? record.width : header.width;
-  const height = typeof record.height === "number" ? record.height : header.height;
-  return { mimeType: "image/png", data, width, height };
-};
-
-function pngSize(png: Uint8Array): { width: number; height: number } {
-  if (png.length < 24) return { width: 0, height: 0 };
-  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
-  return view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452
-    ? { width: view.getUint32(16), height: view.getUint32(20) }
-    : { width: 0, height: 0 };
-}
-
 const nextAfterOpen = (tab: StudioTabStatus): string =>
   tab.api
     ? "Find commands with studio_list_commands (search 'new' to start a document); look with studio_inspect_app."
     : "This app takes no commands from agents yet; look with studio_inspect_app or ask the user to edit.";
 
 /** Sends an `open` and reads the tab status the window answers with. */
-const openedTab = Effect.fn("StudioTools.openedTab")(function* (
+export const openedTab = Effect.fn("StudioTools.openedTab")(function* (
   broker: Broker,
   request: Omit<StudioAutomationInvokeInput, "timeoutMs">,
   appId: StudioAppId,
+  timeoutMs: number = OPEN_TIMEOUT_MS,
 ) {
-  const raw = yield* invoke(broker, { ...request, timeoutMs: OPEN_TIMEOUT_MS }, "open");
+  const raw = yield* invoke(broker, { ...request, timeoutMs }, "open");
   const tab = Option.getOrUndefined(decodeTabStatus(raw));
   if (tab === undefined) {
     return yield* studioError(
@@ -899,15 +876,38 @@ const studioCaller = Effect.fn("StudioTools.studioCaller")(function* (
   return { broker: broker.value, threadId: scope.thread?.threadId ?? null };
 });
 
-const handlersWith = (broker: Option.Option<Broker>) =>
+type Packs = StudioPacks["Service"];
+
+const packsOf = (packs: Option.Option<Packs>) =>
+  Option.isSome(packs) ? Effect.succeed(packs.value) : unavailable;
+
+const handlersWith = (broker: Option.Option<Broker>, packs: Option.Option<Packs>) =>
   ({
     studio_open_app: McpToolAccess.audited(
-      McpToolAccess.actsAsCaller((input) =>
+      McpToolAccess.actsAsCaller(({ pack, ...input }) =>
         Effect.flatMap(studioCaller(broker), (caller) =>
-          openApp(caller.broker, caller.threadId, input, threadAttachments),
+          pack === undefined
+            ? openApp(caller.broker, caller.threadId, input, threadAttachments)
+            : Effect.flatMap(packsOf(packs), (service) =>
+                openPack(
+                  service,
+                  caller.threadId,
+                  { ...input, pack },
+                  (request, appId, timeoutMs) =>
+                    openedTab(caller.broker, request, appId, timeoutMs),
+                ),
+              ),
         ),
       ),
-      WRITE_AUDIT_TIMEOUT,
+      OPEN_AUDIT_TIMEOUT,
+    ),
+    studio_list_packs: McpToolAccess.audited(
+      McpToolAccess.readsAsCaller((input) =>
+        Effect.flatMap(studioCaller(broker), () =>
+          Effect.flatMap(packsOf(packs), (service) => listPacks(service, input)),
+        ),
+      ),
+      READ_AUDIT_TIMEOUT,
     ),
     studio_get_status: McpToolAccess.audited(
       McpToolAccess.readsAsCaller((input) =>
@@ -943,31 +943,34 @@ const handlersWith = (broker: Option.Option<Broker>) =>
     ),
   }) satisfies McpToolAccess.Handlers<typeof StudioToolkit.tools>;
 
-// The broker is optional so the tools register, and say Studio is unavailable, in builds without it.
-const brokerOption = Effect.serviceOption(StudioAutomationBroker);
+// The services are optional so the tools register, and say Studio is unavailable, in builds without them.
+const servicesOption = Effect.all([
+  Effect.serviceOption(StudioAutomationBroker),
+  Effect.serviceOption(StudioPacks),
+]);
 
 export const layerStandard = McpToolAccess.toLayer(
   StudioStandardToolkit,
-  Effect.map(brokerOption, (broker) => {
+  Effect.map(servicesOption, ([broker, packs]) => {
     const {
       studio_inspect_app: _inspect,
       studio_run_command: _run,
       ...standard
-    } = handlersWith(broker);
+    } = handlersWith(broker, packs);
     return standard;
   }),
 );
 
 export const layerRunCommand = McpToolAccess.toLayer(
   StudioRunCommandToolkit,
-  Effect.map(brokerOption, (broker) => ({
-    studio_run_command: handlersWith(broker).studio_run_command,
+  Effect.map(servicesOption, ([broker, packs]) => ({
+    studio_run_command: handlersWith(broker, packs).studio_run_command,
   })),
 );
 
 export const layerInspect = McpToolAccess.toLayer(
   StudioInspectToolkit,
-  Effect.map(brokerOption, (broker) => ({
-    studio_inspect_app: handlersWith(broker).studio_inspect_app,
+  Effect.map(servicesOption, ([broker, packs]) => ({
+    studio_inspect_app: handlersWith(broker, packs).studio_inspect_app,
   })),
 );

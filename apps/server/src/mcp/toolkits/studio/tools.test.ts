@@ -10,7 +10,7 @@ import { StudioToolkit } from "./tools.ts";
 const tools = Object.values(StudioToolkit.tools);
 
 it("exports strict top-level object schemas with every property described", () => {
-  expect(tools).toHaveLength(5);
+  expect(tools).toHaveLength(6);
   for (const tool of tools) {
     const schema = advertisedJsonSchema(tool) as {
       readonly type?: unknown;
@@ -49,7 +49,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
   expect(definitions).toMatchInlineSnapshot(`
     [
       {
-        "descriptionSha256": "dd654c021bbbfbab2cf6a8007ba04b7a6699fb0ab2e4daf3fca5d616c85d1411",
+        "descriptionSha256": "71f0dca34cd5a971f03480a7c3fd77fd862fc51ad70d1c9383993907907d4209",
         "destructive": true,
         "idempotent": false,
         "name": "studio_open_app",
@@ -74,6 +74,15 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "openWorld": false,
         "readOnly": true,
         "title": "Find Studio commands",
+      },
+      {
+        "descriptionSha256": "a31fdfdd715b8ae690370a0707d4681b05c531f0c389b2d707a7cd280e507041",
+        "destructive": false,
+        "idempotent": true,
+        "name": "studio_list_packs",
+        "openWorld": false,
+        "readOnly": true,
+        "title": "List Studio instrument packs",
       },
       {
         "descriptionSha256": "48cc13d9dbc35e2dcf7dbce662781ccdb63c6c91d1486b2b7546731b5eb356ea",

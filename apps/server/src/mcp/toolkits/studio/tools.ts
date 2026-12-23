@@ -1,6 +1,7 @@
 import {
   OrchestratorMcpFailure,
   StudioAppId,
+  StudioPackFormat,
   StudioSaveToOutcome,
   StudioTabStatus,
 } from "@t3tools/contracts";
@@ -25,6 +26,7 @@ export class StudioToolError extends Schema.TaggedError<StudioToolError>()("Stud
     "wrong-app",
     "invalid-input",
     "too-large",
+    "installing",
   ]),
   message: Schema.String,
 }) {}
@@ -58,7 +60,7 @@ const StudioOpenAppInput = Schema.Struct({
   import: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "true to add the file at `path`, or the chat `attachment`, to the document already open (e.g. a sample into a SoundCraft session) instead of replacing it. Only for file types the app imports (SoundCraft: audio and MIDI), and only into this thread's tab already showing that app.",
+        "true to add the file at `path`, the chat `attachment` or the instrument `pack` to the document already open (e.g. a sample into a SoundCraft session) instead of replacing it. Only for file types the app imports (SoundCraft: audio and MIDI), and only into this thread's tab already showing that app.",
     }),
   ),
   attachment: Schema.optional(
@@ -67,13 +69,19 @@ const StudioOpenAppInput = Schema.Struct({
         'With `import`, in place of `path`: a file attached in this thread\'s chat, named as its `[Attached file "…"]` line shows it (e.g. song.wav), or by its id.',
     }),
   ),
+  pack: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "With `import`, in place of `path`: an instrument pack id from studio_list_packs, added to the open SoundCraft session. The server downloads a pack once; a large one takes minutes, and the call says when to retry.",
+    }),
+  ),
 });
 
 const StudioOpenAppResult = Schema.Struct({
   tab: StudioTabStatus.annotate({ description: "The Studio tab the app opened in." }),
   imported: Schema.optional(
     Schema.String.annotate({
-      description: "With `import`: the file or attachment added to the open document.",
+      description: "With `import`: the file, attachment or pack asset added to the open document.",
     }),
   ),
   next: Next,
@@ -81,7 +89,7 @@ const StudioOpenAppResult = Schema.Struct({
 
 const StudioOpenAppTool = Tool.make("studio_open_app", {
   description:
-    "Open an app in this thread's Studio tab, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. Studio opens in this thread's own tab, never another thread's, and works while the user views another thread. A path, or a different app, replaces the tab's document; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. With `import`, a file or chat attachment is added to the open document instead. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the tab's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
+    "Open an app in this thread's Studio tab, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. Studio opens in this thread's own tab, never another thread's, and works while the user views another thread. A path, or a different app, replaces the tab's document; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. With `import`, a file, chat attachment or instrument pack is added to the open document instead. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the tab's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
   parameters: StudioOpenAppInput,
   success: StudioOpenAppResult,
   failure: StudioToolFailure,
@@ -118,6 +126,66 @@ const StudioGetStatusTool = Tool.make("studio_get_status", {
   dependencies,
 })
   .annotate(Tool.Title, "Get Studio status")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Strict, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileStudioOn);
+
+const StudioListPacksInput = Schema.Struct({
+  kind: Schema.optional(
+    Schema.String.annotate({
+      description: "Only packs of this kind, e.g. gm, piano, orchestral, drums, synth.",
+    }),
+  ),
+  format: Schema.optional(
+    StudioPackFormat.annotate({
+      description: "sf2: one SoundFont (soundfont.load). sfz: a zip of SFZ instruments (sfz.load).",
+    }),
+  ),
+  query: Schema.optional(
+    Schema.String.annotate({
+      description: "Case-insensitive text to find in a pack's id or name, e.g. piano, strings.",
+    }),
+  ),
+});
+
+export const StudioPackSummary = Schema.Struct({
+  id: Schema.String.annotate({ description: "Pass to studio_open_app as `pack`." }),
+  name: Schema.String,
+  format: StudioPackFormat,
+  kind: Schema.String,
+  sizeMiB: Schema.Number,
+  licence: Schema.String,
+  installed: Schema.Boolean.annotate({
+    description: "Downloaded to this server, so an import starts at once.",
+  }),
+  downloadedMiB: Schema.optional(
+    Schema.Number.annotate({ description: "While it downloads: how much has arrived." }),
+  ),
+  sfzPaths: Schema.optional(
+    Schema.Array(Schema.String).annotate({
+      description: "sfz: the instruments in the zip, each an `instrument` for sfz.load.",
+    }),
+  ),
+});
+export type StudioPackSummary = typeof StudioPackSummary.Type;
+
+const StudioListPacksResult = Schema.Struct({
+  packs: Schema.Array(StudioPackSummary),
+  next: Next,
+});
+
+const StudioListPacksTool = Tool.make("studio_list_packs", {
+  description:
+    "List free instrument packs for SoundCraft: SoundFonts (sf2) and SFZ instruments, with each pack's kind, size, licence and whether this server has downloaded it. Changes nothing. Add one to the open session with studio_open_app's `pack`.",
+  parameters: StudioListPacksInput,
+  success: StudioListPacksResult,
+  failure: StudioToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "List Studio instrument packs")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -399,6 +467,7 @@ export const StudioStandardToolkit = Toolkit.make(
   StudioOpenAppTool,
   StudioGetStatusTool,
   StudioListCommandsTool,
+  StudioListPacksTool,
 );
 
 export const StudioRunCommandToolkit = Toolkit.make(StudioRunCommandTool);
@@ -409,6 +478,7 @@ export const StudioToolkit = Toolkit.make(
   StudioOpenAppTool,
   StudioGetStatusTool,
   StudioListCommandsTool,
+  StudioListPacksTool,
   StudioRunCommandTool,
   StudioInspectAppTool,
 );

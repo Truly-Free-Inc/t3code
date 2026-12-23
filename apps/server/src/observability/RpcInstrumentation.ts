@@ -171,6 +171,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.homeWidgetsApplyEdits]: "homeWidgets",
   [WS_METHODS.studioInstallApp]: "studio",
   [WS_METHODS.studioCreateSaveUrl]: "studio",
+  [WS_METHODS.studioPackCredits]: "studio",
   [WS_METHODS.studioAutomationConnect]: "studio",
   [WS_METHODS.studioAutomationReport]: "studio",
   [WS_METHODS.studioAutomationRespond]: "studio",

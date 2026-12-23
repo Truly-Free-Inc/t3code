@@ -55,6 +55,8 @@ export interface StudioAutomationInvokeInput {
   readonly import?: boolean;
   /** `open` with `import`: a chat attachment of the caller's thread to add, in place of `path`. */
   readonly attachment?: { readonly id: string; readonly name: string };
+  /** `open` with `import`: an installed instrument pack, fetched by the window from `path`. */
+  readonly pack?: { readonly id: string; readonly name: string; readonly path: string };
   /**
    * Refuse unless one of the caller's tabs shows this app; the window checks the tab it picks too.
    */
@@ -440,6 +442,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
             ...(input.expectAppId === undefined ? {} : { expectAppId: input.expectAppId }),
             ...(input.import === true ? { import: true } : {}),
             ...(input.attachment === undefined ? {} : { attachment: input.attachment }),
+            ...(input.pack === undefined ? {} : { pack: input.pack }),
             timeoutMs,
           },
         });

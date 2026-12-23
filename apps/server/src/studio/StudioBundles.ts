@@ -27,7 +27,9 @@ import { openZipArchive } from "../zipArchive.ts";
 
 /** Public, so the server downloads without credentials. Overridable for tests and local mirrors. */
 const DEFAULT_MIRROR_URL = "https://github.com/Truly-Free-Inc/hub-studio/releases/download";
-const MIRROR_URL_VARIABLE = "T3CODE_STUDIO_MIRROR_URL";
+export const STUDIO_MIRROR_URL_VARIABLE = "T3CODE_STUDIO_MIRROR_URL";
+export const studioMirrorUrl = (override: string | undefined) =>
+  (override || DEFAULT_MIRROR_URL).replace(/\/+$/, "");
 const INSTALLED_MARKER = ".studio-installed";
 // VectorCraft, the largest, unpacks to ~250 MB in ~1,200 files.
 const MAX_ENTRIES = 20_000;
@@ -86,7 +88,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const root = path.join(config.stateDir, "studio");
   const env = yield* HostProcess.Environment;
-  const mirrorUrl = (env[MIRROR_URL_VARIABLE] || DEFAULT_MIRROR_URL).replace(/\/+$/, "");
+  const mirrorUrl = studioMirrorUrl(env[STUDIO_MIRROR_URL_VARIABLE]);
   const installing = new Map<StudioAppId, Deferred.Deferred<void, StudioInstallError>>();
 
   const versionDirectory = (appId: StudioAppId, version: string) => path.join(root, appId, version);

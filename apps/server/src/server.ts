@@ -80,6 +80,7 @@ import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
 import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
+import * as StudioPacks from "./studio/StudioPacks.ts";
 import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioHttp from "./studio/StudioHttp.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
@@ -1056,6 +1057,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // One Studio cache for its routes, its RPCs and its agent tools.
   Layer.provideMerge(StudioBundles.layer),
+  Layer.provideMerge(StudioPacks.layer),
   // One broker for the windows that host Studio and the agent tools that drive it.
   Layer.provideMerge(StudioAutomationBroker.layer),
   Layer.provideMerge(layerUsage),

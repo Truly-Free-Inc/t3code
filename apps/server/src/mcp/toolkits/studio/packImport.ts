@@ -1,0 +1,153 @@
+import {
+  STUDIO_APPS,
+  type StudioAppId,
+  type StudioPackEntry,
+  type StudioPackFormat,
+  type StudioTabStatus,
+  studioApp,
+  studioAppImportsPack,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import type { StudioAutomationInvokeInput } from "../../../studio/StudioAutomationBroker.ts";
+import {
+  type StudioPackError,
+  type StudioPacks,
+  studioPackAssetPath,
+} from "../../../studio/StudioPacks.ts";
+import { type StudioPackSummary, StudioToolError } from "./tools.ts";
+
+type Packs = StudioPacks["Service"];
+
+/** A first call waits this long for a download, then says to call again; the download goes on. */
+const INSTALL_WAIT_MS = 40_000;
+/** The window fetches a pack of up to a few hundred MiB, maybe through a relay. */
+export const PACK_IMPORT_TIMEOUT_MS = 240_000;
+
+const MiB = (bytes: number) => Math.round((bytes / (1024 * 1024)) * 10) / 10;
+
+const refused = (message: string) => new StudioToolError({ reason: "invalid-input", message });
+
+const toToolError = (error: StudioPackError) =>
+  error.reason === "unknown-pack"
+    ? refused(`${error.message} Find pack ids with studio_list_packs.`)
+    : new StudioToolError({ reason: "unavailable", message: error.message });
+
+const summary = (listing: {
+  readonly entry: StudioPackEntry;
+  readonly installed: boolean;
+  readonly receivedBytes?: number | undefined;
+}): StudioPackSummary => ({
+  id: listing.entry.id,
+  name: listing.entry.name,
+  format: listing.entry.format,
+  kind: listing.entry.kind,
+  sizeMiB: MiB(listing.entry.sizeBytes),
+  licence: listing.entry.licence,
+  installed: listing.installed,
+  ...(listing.receivedBytes === undefined ? {} : { downloadedMiB: MiB(listing.receivedBytes) }),
+  ...(listing.entry.sfzPaths === undefined ? {} : { sfzPaths: listing.entry.sfzPaths }),
+});
+
+export const listPacks = Effect.fn("StudioTools.listPacks")(function* (
+  packs: Packs,
+  input: {
+    readonly kind?: string | undefined;
+    readonly format?: StudioPackFormat | undefined;
+    readonly query?: string | undefined;
+  },
+) {
+  const listed = yield* packs.list.pipe(Effect.mapError(toToolError));
+  const needle = input.query?.trim().toLowerCase() ?? "";
+  const kind = input.kind?.trim().toLowerCase();
+  const matching = listed.filter(
+    ({ entry }) =>
+      (kind === undefined || kind === "" || entry.kind.toLowerCase() === kind) &&
+      (input.format === undefined || entry.format === input.format) &&
+      (needle === "" ||
+        entry.id.toLowerCase().includes(needle) ||
+        entry.name.toLowerCase().includes(needle)),
+  );
+  return {
+    packs: matching.map(summary),
+    ...(matching.length === 0
+      ? {
+          next: `Nothing matched. Kinds here: ${[...new Set(listed.map(({ entry }) => entry.kind))].join(", ")}.`,
+        }
+      : {}),
+  };
+});
+
+const loadNext = (appId: StudioAppId, entry: StudioPackEntry) => {
+  const app = studioApp(appId).name;
+  const found = `Find its asset id with ${app}'s assets.list command (studio_run_command)`;
+  return entry.format === "sf2"
+    ? `${app} added ${entry.asset} to the session's assets. ${found}, then play it on an instrument track with soundfont.load {track, asset}.`
+    : `${app} added ${entry.asset} to the session's assets. ${found}, then load one instrument with sfz.load {track, asset, instrument}, where instrument is one of: ${(entry.sfzPaths ?? []).join(", ")}.`;
+};
+
+/**
+ * Installs `pack` on the server, waiting a bounded time, then has the caller's tab of the app
+ * that imports it fetch and add it, as a path or attachment import would.
+ */
+export const openPack = Effect.fn("StudioTools.openPack")(function* <R>(
+  packs: Packs,
+  threadId: string | null,
+  input: {
+    readonly appId?: StudioAppId | undefined;
+    readonly pack: string;
+    readonly import?: boolean | undefined;
+    readonly path?: string | undefined;
+    readonly attachment?: string | undefined;
+  },
+  /** Sends the `open` and reads the tab status the window answers with. */
+  openTab: (
+    request: Omit<StudioAutomationInvokeInput, "timeoutMs">,
+    appId: StudioAppId,
+    timeoutMs: number,
+  ) => Effect.Effect<StudioTabStatus, StudioToolError, R>,
+) {
+  if (input.path !== undefined || input.attachment !== undefined) {
+    return yield* refused("Pass one of path, attachment or pack.");
+  }
+  if (input.import !== true) {
+    return yield* refused("pack works only with import: true, adding it to the open document.");
+  }
+  const listing = (yield* packs.list.pipe(Effect.mapError(toToolError))).find(
+    ({ entry }) => entry.id === input.pack,
+  );
+  if (listing === undefined) {
+    return yield* refused(
+      `There is no instrument pack ${input.pack.slice(0, 80)}. Find pack ids with studio_list_packs.`,
+    );
+  }
+  const { entry } = listing;
+  const appId =
+    input.appId ?? STUDIO_APPS.find((app) => studioAppImportsPack(app, entry.asset))?.id;
+  if (appId === undefined || !studioAppImportsPack(studioApp(appId), entry.asset)) {
+    return yield* refused(
+      `${appId === undefined ? "No Studio app" : studioApp(appId).name} can't import ${entry.name}.`,
+    );
+  }
+  const ready = yield* packs.ensure(entry.id, INSTALL_WAIT_MS).pipe(Effect.mapError(toToolError));
+  if (ready.status === "installing") {
+    return yield* new StudioToolError({
+      reason: "installing",
+      message: `The server is downloading ${entry.name}: ${MiB(ready.receivedBytes)} of ${MiB(entry.sizeBytes)} MiB so far. Nothing was imported yet. Call studio_open_app again in a minute; the download goes on meanwhile.`,
+    });
+  }
+  const tab = yield* openTab(
+    {
+      threadId,
+      operation: "open",
+      appId,
+      import: true,
+      pack: { id: entry.id, name: entry.asset, path: studioPackAssetPath(entry) },
+      // Only into a tab of the caller's already showing the app: never a new or replaced one.
+      expectAppId: appId,
+    },
+    appId,
+    PACK_IMPORT_TIMEOUT_MS,
+  );
+  return { tab, imported: entry.asset, next: loadNext(appId, entry) };
+});

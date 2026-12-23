@@ -8,10 +8,12 @@ import * as Layer from "effect/Layer";
 
 import { requestUrl } from "../requestUrl.ts";
 import { StudioBundles } from "./StudioBundles.ts";
+import { StudioPacks } from "./StudioPacks.ts";
 import { layerStudioSaveRoute } from "./StudioSave.ts";
 import { rewriteStudioIndexHtml, STUDIO_RELAY_PATH, STUDIO_RELAY_SCRIPT } from "./studioRelay.ts";
 
 const APPS_PREFIX = "/api/studio/apps/";
+const PACKS_PREFIX = "/api/studio/packs/";
 
 // The sandboxed page has origin `null`, so its module, wasm and worker fetches are cross-origin.
 // These are public builds of open-source apps; the route serves no session-bound data.
@@ -91,8 +93,36 @@ export const layerStudioAppRoute = HttpRouter.add(
   }).pipe(Effect.orElseSucceed(() => notFound)),
 );
 
+// Packs are public files from the public mirror, verified against the catalog's sha, so they are
+// served like app files: no session, the sandbox CSP, and immutable under their versioned path.
+export const layerStudioPackRoute = HttpRouter.add(
+  "GET",
+  `${PACKS_PREFIX}*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) return notFound;
+    // `/api/studio/packs/<id>/<version>/<file>`
+    const [id, version, ...rest] = url.value.pathname.slice(PACKS_PREFIX.length).split("/");
+    if (!id || !version || rest.length !== 1) return notFound;
+    const relativePath = decodePath(rest[0]!);
+    if (Option.isNone(relativePath)) return notFound;
+    const packs = yield* StudioPacks;
+    const file = yield* packs.resolveFile({ id, version, relativePath: relativePath.value });
+    if (!file) return notFound;
+    return yield* HttpServerResponse.file(file, {
+      headers: {
+        ...appHeaders,
+        "content-type": contentType(file),
+        "cache-control": "public, max-age=31536000, immutable",
+      },
+    });
+  }).pipe(Effect.orElseSucceed(() => notFound)),
+);
+
 export const layerStudioRoutes = Layer.mergeAll(
   layerStudioRelayRoute,
   layerStudioAppRoute,
+  layerStudioPackRoute,
   layerStudioSaveRoute,
 );

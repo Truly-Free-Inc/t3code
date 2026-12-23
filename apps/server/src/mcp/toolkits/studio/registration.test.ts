@@ -100,13 +100,14 @@ const textOf = (result: McpSchema.CallToolResult) =>
 
 describe("studio tools through the MCP server", () => {
   it.layer(layerWith(layerBroker))((it) => {
-    it.effect("registers all five and returns errors, JSON and images as clients expect", () =>
+    it.effect("registers all six and returns errors, JSON and images as clients expect", () =>
       Effect.gen(function* () {
         const server = yield* McpServer.McpServer;
         expect(server.tools.map(({ tool }) => tool.name).toSorted()).toEqual([
           "studio_get_status",
           "studio_inspect_app",
           "studio_list_commands",
+          "studio_list_packs",
           "studio_open_app",
           "studio_run_command",
         ]);

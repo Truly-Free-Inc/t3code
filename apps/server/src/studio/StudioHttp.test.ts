@@ -2,15 +2,19 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { studioApp } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { HttpRouter } from "effect/http";
+import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 import * as NodeVM from "node:vm";
 
+import * as ServerConfig from "../config.ts";
 import { StudioBundles } from "./StudioBundles.ts";
-import { layerStudioAppRoute, layerStudioRelayRoute } from "./StudioHttp.ts";
+import { layerStudioAppRoute, layerStudioPackRoute, layerStudioRelayRoute } from "./StudioHttp.ts";
+import * as StudioPacks from "./StudioPacks.ts";
 import { STUDIO_RELAY_PATH, STUDIO_RELAY_SCRIPT } from "./studioRelay.ts";
 
 const APP = studioApp("photocraft");
@@ -44,6 +48,47 @@ const serveBuild = Effect.fn("test.serveStudioBuild")(function* (
       HttpRouter.toWebHandler(
         Layer.mergeAll(layerStudioRelayRoute, layerStudioAppRoute).pipe(
           Layer.provideMerge(Layer.succeed(StudioBundles, bundles)),
+          Layer.provideMerge(NodeHttpPlatform.layer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+        { disableLogger: true },
+      ),
+    ),
+    ({ dispose }) => Effect.promise(() => dispose()),
+  );
+  return (url: string) => Effect.promise(() => handler(new Request(url)));
+});
+
+/** Serves the pack route from a real pack store whose state holds one installed pack. */
+const servePack = Effect.fn("test.serveStudioPack")(function* (name: string, content: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = Context.get(
+    yield* Layer.build(ServerConfig.layerTest(process.cwd(), { prefix: "t3-studio-pack-test-" })),
+    ServerConfig.ServerConfig,
+  );
+  const packDir = path.join(config.stateDir, "studio", "packs", "tiny-font", "1.0");
+  yield* fs.makeDirectory(packDir, { recursive: true });
+  yield* fs.writeFileString(path.join(packDir, name), content);
+  yield* fs.writeFileString(path.join(packDir, ".studio-installed"), "0".repeat(64));
+  const { handler } = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(
+        layerStudioPackRoute.pipe(
+          Layer.provideMerge(StudioPacks.layer),
+          Layer.provideMerge(Layer.succeed(ServerConfig.ServerConfig, config)),
+          // The route never downloads: any request to the mirror is a failure.
+          Layer.provideMerge(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response(null, { status: 500 })),
+                ),
+              ),
+            ),
+          ),
+          Layer.provideMerge(Layer.succeed(HostProcess.Environment, {})),
           Layer.provideMerge(NodeHttpPlatform.layer),
           Layer.provideMerge(NodeServices.layer),
         ),
@@ -218,4 +263,28 @@ it.layer(NodeServices.layer)("Studio HTTP routes", (it) => {
     run("");
     expect(posted).toHaveLength(0);
   });
+  it.effect("serves an installed pack file sandboxed, cross-origin and immutable", () =>
+    Effect.gen(function* () {
+      const get = yield* servePack("tiny-font.sf2", "RIFF");
+      const base = "https://hub.test/api/studio/packs/tiny-font/1.0";
+
+      const response = yield* get(`${base}/tiny-font.sf2`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-security-policy")).toBe(SANDBOX);
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(yield* Effect.promise(() => response.text())).toBe("RIFF");
+
+      for (const missing of [
+        `${base}/other.sf2`,
+        `${base}/nested/tiny-font.sf2`,
+        "https://hub.test/api/studio/packs/tiny-font/0.9/tiny-font.sf2",
+      ]) {
+        const notFound = yield* get(missing);
+        expect(notFound.status).toBe(404);
+        expect(notFound.headers.get("content-security-policy")).toBe(SANDBOX);
+      }
+    }),
+  );
 });

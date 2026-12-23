@@ -2112,6 +2112,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:studio:figcraft-session",
       tag: WS_METHODS.studioFigcraftSession,
     }),
+    getStudioPackCredits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:studio:pack-credits",
+      tag: WS_METHODS.studioPackCredits,
+    }),
     createStudioSaveUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:studio:create-save-url",
       tag: WS_METHODS.studioCreateSaveUrl,

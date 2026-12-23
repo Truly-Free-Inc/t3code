@@ -31,6 +31,11 @@ export interface StudioApp {
   readonly importExtensions: ReadonlyArray<string>;
   /** Query flags the build needs, such as FigCraft's `control`, which turns on its page API. */
   readonly urlFlags?: ReadonlyArray<string>;
+  /**
+   * Name endings of instrument pack assets the app adds through its host `open`. Only verified
+   * packs take this path: a workspace `.zip` is no instrument, so path imports never do.
+   */
+  readonly packImports?: ReadonlyArray<string>;
 }
 
 export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
@@ -92,6 +97,9 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     extensions: ["scraft", "scraftz", "wav", "mp3", "flac", "ogg", "aif", "aiff", "mid", "midi"],
     // Audio and MIDI become a new track and clip, as one undo step; only .scraft replaces the session.
     importExtensions: ["wav", "aif", "aiff", "mp3", "flac", "ogg", "mid", "midi"],
+    // SoundFonts (`soundfont.load`) and SFZ zips (`sfz.load`). A build without them fails the
+    // import (an unknown type goes to its audio importer) and keeps the session.
+    packImports: [".sf2", ".sfz.zip"],
   },
 ];
 
@@ -119,6 +127,16 @@ export const studioAppImports = (app: StudioApp, path: string): boolean => {
   const extension = studioPathExtension(path);
   return extension !== null && app.importExtensions.includes(extension);
 };
+
+/** Whether `app` adds the instrument pack asset `name` to its open document. */
+export const studioAppImportsPack = (app: StudioApp, name: string): boolean => {
+  const lower = name.toLowerCase();
+  return (app.packImports ?? []).some((ending) => lower.endsWith(ending));
+};
+
+/** Every Craft app is dual-licensed by its authors, storytold. */
+export const STUDIO_APPS_LICENCE = "Apache-2.0 OR MIT";
+export const studioAppSourceUrl = (app: StudioApp) => `https://github.com/storytold/${app.id}`;
 
 /**
  * Only the company FigCraft build takes a sign-in; its releases are tagged like `0.18.1-tf.1`.
@@ -149,6 +167,67 @@ export const StudioInstallAppResult = Schema.Struct({
   basePath: Schema.String,
 });
 export type StudioInstallAppResult = typeof StudioInstallAppResult.Type;
+
+const PackSegment = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/));
+const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+
+export const StudioPackFormat = Schema.Literals(["sf2", "sfz"]);
+export type StudioPackFormat = typeof StudioPackFormat.Type;
+
+/**
+ * One instrument pack in the hub-studio packs catalog. `id`, `version`, `tag` and `asset` become
+ * paths and URLs, so they are single safe segments. An SF2's licence files are release assets of
+ * their own, with a sha; an SFZ zip carries its licence files inside, named by string.
+ */
+export const StudioPackEntry = Schema.Struct({
+  id: PackSegment,
+  name: Schema.String,
+  version: PackSegment,
+  format: StudioPackFormat,
+  kind: Schema.String,
+  sizeBytes: Schema.Number.check(Schema.isGreaterThan(0)),
+  sha256: Sha256Hex,
+  tag: PackSegment,
+  asset: PackSegment,
+  licence: Schema.String,
+  licenceUrl: Schema.String,
+  attribution: Schema.String,
+  sourceUrl: Schema.String,
+  sfzPaths: Schema.optional(Schema.Array(Schema.String)),
+  licenceFiles: Schema.Array(
+    Schema.Union([
+      Schema.String,
+      Schema.Struct({
+        asset: PackSegment,
+        sizeBytes: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+        sha256: Sha256Hex,
+      }),
+    ]),
+  ),
+});
+export type StudioPackEntry = typeof StudioPackEntry.Type;
+
+/** Where the server serves an installed pack; the version keeps cached files honest. */
+export const studioPackBasePath = (pack: Pick<StudioPackEntry, "id" | "version">) =>
+  `/api/studio/packs/${pack.id}/${pack.version}/`;
+
+/** An installed pack's credit, read from what is on disk. */
+export const StudioPackCredit = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  version: Schema.String,
+  licence: Schema.String,
+  licenceUrl: Schema.String,
+  attribution: Schema.String,
+  sourceUrl: Schema.String,
+});
+export type StudioPackCredit = typeof StudioPackCredit.Type;
+
+export const StudioPackCreditsInput = Schema.Struct({});
+export type StudioPackCreditsInput = typeof StudioPackCreditsInput.Type;
+
+export const StudioPackCreditsResult = Schema.Struct({ packs: Schema.Array(StudioPackCredit) });
+export type StudioPackCreditsResult = typeof StudioPackCreditsResult.Type;
 
 export const StudioCreateSaveUrlInput = Schema.Struct({
   /** A workspace root the server knows; the save is refused anywhere else. */
@@ -197,6 +276,13 @@ export const StudioAutomationRequest = Schema.Struct({
    * thread's messages. The window reads it through an attachment asset URL; `name` decides the type.
    */
   attachment: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  /**
+   * `open` with `import`, in place of `path`: an instrument pack the server installed. The window
+   * fetches `path` from the environment's HTTP origin; `name` is the asset's name.
+   */
+  pack: Schema.optional(
+    Schema.Struct({ id: Schema.String, name: Schema.String, path: Schema.String }),
+  ),
   /** `request`: a control method of the open app's page API, such as `engine.execute`. */
   method: Schema.optional(Schema.String),
   params: Schema.optional(Schema.Unknown),

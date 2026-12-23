@@ -129,3 +129,36 @@ export const mediaNote = (omitted: ReadonlyArray<string>) =>
   omitted.length === 0
     ? undefined
     : `Media not attached, too large or past ${MAX_TOOL_OUTPUT_IMAGES} blocks: ${omitted.join(", ")}. Pass saveTo to keep a file instead.`;
+
+const PNG_KEYS = ["base64", "pngBase64", "png_base64", "png", "data"] as const;
+
+/** `ui.screenshot { data: true }` answers with base64 PNG under one of several keys. */
+export const screenshotOf = (
+  raw: unknown,
+):
+  | {
+      readonly mimeType: "image/png";
+      readonly data: string;
+      readonly width: number;
+      readonly height: number;
+    }
+  | undefined => {
+  if (!Predicate.isObject(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const key = PNG_KEYS.find((candidate) => typeof record[candidate] === "string");
+  if (key === undefined) return undefined;
+  const data = (record[key] as string).replace(/^data:image\/png;base64,/, "");
+  // The size is in the first 24 bytes; 32 base64 characters decode to exactly 24.
+  const header = screenshotSize(Buffer.from(data.slice(0, 32), "base64"));
+  const width = typeof record.width === "number" ? record.width : header.width;
+  const height = typeof record.height === "number" ? record.height : header.height;
+  return { mimeType: "image/png", data, width, height };
+};
+
+function screenshotSize(png: Uint8Array): { width: number; height: number } {
+  if (png.length < 24) return { width: 0, height: 0 };
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452
+    ? { width: view.getUint32(16), height: view.getUint32(20) }
+    : { width: 0, height: 0 };
+}

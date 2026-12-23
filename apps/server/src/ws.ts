@@ -164,6 +164,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
+import * as StudioPacks from "./studio/StudioPacks.ts";
 import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -3454,6 +3455,7 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const studioBundles = yield* StudioBundles.StudioBundles;
+        const studioPacks = yield* StudioPacks.StudioPacks;
         const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
         const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
         const bots = yield* Bots.BotService;
@@ -4176,6 +4178,9 @@ const layerWsRpc = (
               Effect.andThen(studioBundles.prepare(input.appId)),
             ),
           [WS_METHODS.studioCreateSaveUrl]: (input) => StudioSave.issueStudioSaveUrl(input),
+          // Read from disk: credits name what is installed, with or without the catalog.
+          [WS_METHODS.studioPackCredits]: (_input) =>
+            Effect.map(studioPacks.credits, (packs) => ({ packs })),
           [WS_METHODS.studioAutomationConnect]: (input) => studioAutomation.connect(input),
           [WS_METHODS.studioAutomationReport]: (input) => studioAutomation.report(input),
           [WS_METHODS.studioAutomationRespond]: (input) => studioAutomation.respond(input),
@@ -5435,6 +5440,7 @@ export const layer = Layer.unwrap(
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const botBundles = yield* BotBundles.BotBundles;
     const studioBundles = yield* StudioBundles.StudioBundles;
+    const studioPacks = yield* StudioPacks.StudioPacks;
     const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
     const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
     // server.ts provides it; tests that serve this layer alone run without an extension.
@@ -5478,6 +5484,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(StudioBundles.StudioBundles, studioBundles),
+                  Layer.succeed(StudioPacks.StudioPacks, studioPacks),
                   Layer.succeed(StudioAutomationBroker.StudioAutomationBroker, studioAutomation),
                 ),
               ),
