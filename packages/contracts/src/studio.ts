@@ -79,7 +79,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     name: "SoundCraft",
     summary: "Audio recording and mixing",
     // Our build: upstream 0.21.0 plus the host bridge (Truly-Free-Inc/soundcraft hub-studio-bridge).
-    version: "0.21.0-hub.2",
+    version: "0.21.0-hub.4",
     extensions: ["scraft", "scraftz", "wav", "mp3", "flac", "ogg", "aif", "aiff", "mid", "midi"],
   },
 ];
