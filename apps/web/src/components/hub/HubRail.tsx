@@ -60,8 +60,10 @@ function HubRailButton({
       aria-current={active ? "page" : undefined}
       data-open-in-workspace={open ? "true" : undefined}
       className={cn(
-        "relative flex h-13 w-full shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg text-sidebar-muted-foreground outline-hidden [-webkit-app-region:no-drag] hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        active ? "bg-sidebar-row-selected text-sidebar-foreground" : "hover:bg-sidebar-row-hover",
+        "relative flex h-13 w-full shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-sidebar-muted-foreground outline-hidden [-webkit-app-region:no-drag] hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        active
+          ? "bg-sidebar-row-selected text-sidebar-foreground"
+          : "hover:bg-sidebar-foreground/8",
         className,
       )}
       {...props}
@@ -79,9 +81,13 @@ function HubRailButton({
       <span className="relative [&_svg]:size-5" aria-hidden>
         {icon}
       </span>
-      <span className="max-w-full truncate text-2xs font-medium tracking-tight">{label}</span>
+      <span className="max-w-full truncate text-3xs leading-tight font-medium tracking-tight">
+        {label}
+      </span>
       {badge ? (
-        <span className="absolute top-2 left-[calc(50%+0.625rem)] flex size-1.5">{badge}</span>
+        <span className="pointer-events-none absolute top-1.5 left-[calc(50%+0.5rem)] flex items-center justify-center [&>[data-switcher-badge]]:static">
+          {badge}
+        </span>
       ) : null}
     </button>
   );
@@ -209,9 +215,9 @@ export function HubRail() {
             // Home would replace itself with this same draft, leaving a duplicate Back stop.
             if (isHomeDraftOpen(router)) event.preventDefault();
           }}
-          className="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground outline-hidden [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-primary-foreground focus-visible:ring-inset"
+          className="grid size-[min(2rem,calc(var(--workspace-topbar-height)-0.75rem))] place-items-center rounded-lg bg-primary text-primary-foreground outline-hidden [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-primary-foreground focus-visible:ring-inset"
         >
-          <T3Wordmark className="w-5.5" aria-hidden />
+          <T3Wordmark className="w-[60%]" aria-hidden />
         </Link>
       </div>
       <div
