@@ -30,6 +30,7 @@ const thread = { threadId: ThreadId.make("thread-a") };
 const setup = (options: {
   readonly enabled?: boolean;
   readonly carefulVoice?: boolean;
+  readonly realtimeVoice?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
@@ -61,7 +62,7 @@ const setup = (options: {
   const interrupted: Array<{ threadId: string; reason: string }> = [];
   const shell = { run: RunId.make("run-1"), running: true };
   const sentTo: Array<{ threadId: string; text: string; revises?: boolean }> = [];
-  const voices: Array<boolean> = [];
+  const voices: Array<{ careful: boolean; realtime: boolean }> = [];
   const nudged: Array<string> = [];
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
@@ -82,7 +83,7 @@ const setup = (options: {
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
-    voice: (careful) => Effect.sync(() => void voices.push(careful)),
+    voice: (careful, realtime) => Effect.sync(() => void voices.push({ careful, realtime })),
     act: (steps) =>
       Effect.sync(() => {
         sent.push(steps);
@@ -114,6 +115,7 @@ const setup = (options: {
       ServerSettingsService.layerTest({
         enableDesktopControl: options.enabled ?? true,
         desktopControlCarefulVoice: options.carefulVoice ?? false,
+        desktopControlRealtimeVoice: options.realtimeVoice ?? false,
       }),
     ),
     Layer.provide(
@@ -145,7 +147,16 @@ describe("DesktopControl", () => {
     return Effect.gen(function* () {
       yield* DesktopControl.DesktopControl;
       yield* Effect.yieldNow;
-      expect(voices).toEqual([true]);
+      expect(voices).toEqual([{ careful: true, realtime: false }]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("tells the helper when real-time voice is on", () => {
+    const { voices, layer } = setup({ realtimeVoice: true });
+    return Effect.gen(function* () {
+      yield* DesktopControl.DesktopControl;
+      yield* Effect.yieldNow;
+      expect(voices).toEqual([{ careful: false, realtime: true }]);
     }).pipe(Effect.provide(layer));
   });
 

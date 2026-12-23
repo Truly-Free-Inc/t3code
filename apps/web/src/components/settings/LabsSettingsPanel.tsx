@@ -660,6 +660,22 @@ function DesktopControlRow() {
           />
           <SettingsRow
             serverScoped
+            {...searchableSetting("desktop-control-realtime-voice")}
+            settingKeys={["desktopControlRealtimeVoice"]}
+            description={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
+            control={
+              <ScopedSwitch
+                settingKeys={["desktopControlRealtimeVoice"]}
+                checked={settings.desktopControlRealtimeVoice}
+                onCheckedChange={(checked) =>
+                  updateSettings({ desktopControlRealtimeVoice: Boolean(checked) })
+                }
+                aria-label={gt`Real-time voice (experimental)`}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
             title={gt`Click finder URL`}
             settingKeys={["desktopControlClickFinderUrl"]}
             description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}

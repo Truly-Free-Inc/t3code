@@ -254,7 +254,10 @@ export class MacHelper extends Context.Service<
      */
     readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Whether the pill waits for finished sentences before it sends speech. */
-    readonly voice: (careful: boolean) => Effect.Effect<void, DesktopControlUnavailableError>;
+    readonly voice: (
+      careful: boolean,
+      realtime: boolean,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
 
@@ -632,16 +635,19 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // Starting the helper and telling it how to listen; it forgets on a restart, so this runs then too.
   const keep = Effect.gen(function* () {
     if (!(yield* wanted)) return yield* helper.stop;
-    const careful = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.desktopControlCarefulVoice),
-      Effect.orElseSucceed(() => false),
-    );
-    yield* helper.voice(careful).pipe(Effect.ignore);
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    yield* helper
+      .voice(
+        current?.desktopControlCarefulVoice === true,
+        current?.desktopControlRealtimeVoice === true,
+      )
+      .pipe(Effect.ignore);
   });
   yield* keep.pipe(Effect.forkScoped);
   yield* settings.streamChanges.pipe(
     Stream.map(
-      (current) => `${current.enableDesktopControl}:${current.desktopControlCarefulVoice}`,
+      (current) =>
+        `${current.enableDesktopControl}:${current.desktopControlCarefulVoice}:${current.desktopControlRealtimeVoice}`,
     ),
     Stream.changes,
     Stream.runForEach(() => keep),
@@ -1477,8 +1483,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
     request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
-  const voice = (careful: boolean) =>
-    request({ op: "voice", careful }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const voice = (careful: boolean, realtime: boolean) =>
+    request({ op: "voice", careful, realtime }, Duration.seconds(10)).pipe(Effect.flatMap(done));
 
   return MacHelper.of({
     info,

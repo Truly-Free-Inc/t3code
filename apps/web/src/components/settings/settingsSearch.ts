@@ -762,6 +762,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "desktop-control-realtime-voice",
+    title: msg("Real-time voice (experimental)"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem pill voice speech dictation real-time realtime live streaming")],
+  },
+  {
     id: "tandem-memory",
     title: msg("Tandem memory"),
     to: "/settings/labs",

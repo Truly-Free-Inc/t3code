@@ -518,7 +518,11 @@ func handle(_ line: String) async {
     answer([:])
   case "voice":
     let careful = request["careful"] as? Bool ?? false
-    onMain { launcher.carefulVoice = careful }
+    let realtime = request["realtime"] as? Bool ?? false
+    onMain {
+      launcher.carefulVoice = careful
+      launcher.realtimeVoice = realtime
+    }
     answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])

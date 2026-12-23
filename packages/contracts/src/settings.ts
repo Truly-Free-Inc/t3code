@@ -1623,6 +1623,10 @@ export const ServerSettings = Schema.Struct({
   desktopControlCarefulVoice: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Experimental: Tandem starts on speech while it is spoken. */
+  desktopControlRealtimeVoice: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /**
    * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
    * off clicking by description. See docs/internals/19_desktop-control.md.
@@ -2508,6 +2512,7 @@ export const ServerSettingsPatch = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
+  desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),

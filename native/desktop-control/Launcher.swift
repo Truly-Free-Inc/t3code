@@ -654,6 +654,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var toldStillTalking: TimeInterval = 0
   /// The server's "Wait for finished sentences" setting; it applies from the next time listening starts.
   var carefulVoice = false
+  /// The server's "Real-time voice (experimental)" setting; nothing reads it yet.
+  var realtimeVoice = false
   private var heardText = ""
   private var previousApp: NSRunningApplication?
   private var lastBackgroundCursor: NSCursor?
