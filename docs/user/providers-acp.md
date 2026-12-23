@@ -1,12 +1,12 @@
 # ACP providers
 
-T3 Code can run any coding agent from the official [ACP Registry](https://agentclientprotocol.com/get-started/registry) or any local ACP-compatible command. Enable built-in providers such as Codex, Claude, Grok Build, OpenCode, Pi, and Antigravity directly in **Settings → Providers**.
+T3 Code can run any coding agent from the official [ACP Registry](https://agentclientprotocol.com/get-started/registry) or any local ACP-compatible command. Enable built-in providers such as Codex, Claude, Grok Build, OpenCode, Pi, and Antigravity directly in **Settings → Harnesses**.
 
 T3 Code negotiates ACP v2 preview when supported and falls back to ACP v1 automatically. For `claude-agent-acp`, set `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2=0` in the instance's environment overrides if you need ACP v1.
 
 ## Add an agent
 
-- **From the ACP Registry**: Open **Settings → Providers → Add provider → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it.
+- **From the ACP Registry**: Open **Settings → Harnesses → Add harness → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it.
 - **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name.
 
 ## Installation and updates
@@ -15,7 +15,7 @@ Registry agents run on your T3 Code server (including when accessed remotely) an
 
 ## Sign in
 
-Open the agent's account section in **Settings → Providers** and click **Sign in** (choose an auth method if multiple are offered).
+Open the agent's account section in **Settings → Harnesses** and click **Sign in** (choose an auth method if multiple are offered).
 
 - **Browser sign-in**: Opens the auth URL on your device while the agent runs on the server.
 - **Terminal sign-in**: Runs in an in-app terminal on the server (or uses a response field on mobile).

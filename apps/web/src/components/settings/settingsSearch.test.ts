@@ -27,7 +27,7 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
   },
   {
     id: "providers",
-    title: "Providers",
+    title: "Harnesses",
     to: "/settings/providers",
     searchTerms: ["claude codex agents"],
   },

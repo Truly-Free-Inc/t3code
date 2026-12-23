@@ -1699,7 +1699,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /**
    * The vision model that looks and clicks for `desktop_step`; null leaves the tool off. A model
-   * API from Settings > Providers. See docs/internals/20_tandem-planner-actor.md.
+   * API from Settings > Harnesses. See docs/internals/20_tandem-planner-actor.md.
    */
   desktopControlActorModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
