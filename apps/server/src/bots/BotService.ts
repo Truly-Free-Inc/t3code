@@ -75,7 +75,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import { forkParked } from "../serverActivation.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { scrubSecretsText } from "../feedback/scrubFeedback.ts";
+import { scrubSecretsText } from "@t3tools/shared/telemetryScrub";
 import * as BotAccessList from "./BotAccess.ts";
 import * as BotActivity from "./BotActivity.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";

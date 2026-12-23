@@ -1164,11 +1164,21 @@ final class Launcher: NSObject, NSTextViewDelegate {
     layout()
   }
 
-  private func sendPrompt(_ text: String, revises: Bool = false) {
+  private func sendPrompt(_ text: String, revises: Bool = false, voice: (start: TimeInterval, end: TimeInterval)? = nil) {
     failed = false
-    if session.busy { stopSignal.set("steer") }
+    var event: [String: Any] = [
+      "event": "prompt",
+      "text": text,
+      "generation": stopSignal.request(),
+      "sentAt": ProcessInfo.processInfo.systemUptime,
+    ]
+    if revises { event["revises"] = true }
+    if let voice {
+      event["voiceStart"] = voice.start
+      event["voiceEnd"] = voice.end
+    }
     clearAnswer()
-    reply(revises ? ["event": "prompt", "text": text, "revises": true] : ["event": "prompt", "text": text])
+    reply(event)
     working = true
     status = "Sending"
     blossom.setState(voice: listening, thinking: true, speech: 0)
@@ -1294,7 +1304,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .send(let text, let revises):
       if endpointer.careful { heardText = "" }
       history.record(text)
-      sendPrompt(text, revises: revises)
+      sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
     }
   }
 
