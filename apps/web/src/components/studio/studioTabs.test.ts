@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { confirmDialogsFor } from "~/confirmDialog";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
-import { closedStudioHostStatus } from "./studioAutomationDispatch";
 import { registerStudioConnection } from "./studioConnections";
 import { studioSession, studioTabAppId, studioTabScope, useStudioStore } from "./studioStore";
 import {
@@ -40,16 +39,41 @@ describe("chooseStudioTab", () => {
     useStudioStore.getState().selectApp(scopeOf(vector), "vectorcraft");
     useStudioStore.getState().selectApp(scopeOf(photo), "photocraft");
     useStudioStore.getState().selectApp(scopeOf(plain), "photocraft");
-    expect(chooseStudioTab(ref, "vectorcraft")).toBe(plain);
+    expect(chooseStudioTab(ref, "vectorcraft")?.id).toBe(plain);
 
     store.openDevice(ref, { hostId: "h", deviceId: "d", platform: "ios", name: "Phone" });
     // Never shown: tab order decides.
-    expect(chooseStudioTab(ref)).toBe(plain);
+    expect(chooseStudioTab(ref)?.id).toBe(plain);
     markStudioTabUsed(scopeOf(vector));
     markStudioTabUsed(scopeOf(photo));
-    expect(chooseStudioTab(ref)).toBe(photo);
-    expect(chooseStudioTab(ref, "vectorcraft")).toBe(vector);
-    expect(chooseStudioTab(ref, "photocraft")).toBe(photo);
+    expect(chooseStudioTab(ref)?.id).toBe(photo);
+    expect(chooseStudioTab(ref, "vectorcraft")?.id).toBe(vector);
+    expect(chooseStudioTab(ref, "photocraft")?.id).toBe(photo);
+  });
+});
+
+describe("shared Studio tabs", () => {
+  it("opens a new document in the thread's own tab, not in one shared with it", async () => {
+    const owner = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
+    const store = useRightPanelStore.getState();
+    const sharedId = store.openStudio(owner);
+    store.shareStudio(owner, sharedId, ref);
+    store.openStudio(ref, sharedId);
+    expect(chooseStudioTab(ref)?.id).toBe(sharedId);
+    expect(chooseStudioTab(ref, undefined, true)).toBeNull();
+
+    await openStudioTab(ref, {
+      appId: "photocraft",
+      document: { environmentId: "env-1", cwd: "/ws", relativePath: "a.png" },
+    });
+    const own = panel().surfaces.find(
+      (surface) => surface.kind === "studio" && !("owner" in surface && surface.owner),
+    );
+    expect(own).toBeDefined();
+    expect(own?.id).not.toBe(sharedId);
+    expect(
+      studioSession(useStudioStore.getState().sessions, studioTabScope(owner, sharedId)).document,
+    ).toBeNull();
   });
 });
 
@@ -77,7 +101,7 @@ describe("openStudioTab", () => {
     useStudioStore.getState().selectApp(scope, "vectorcraft");
     const unregister = registerStudioConnection(scope, {
       connection: { open() {}, saved() {}, signIn() {}, request: async () => null, dispose() {} },
-      status: { ...closedStudioHostStatus(true), open: true, appId: "vectorcraft", dirty: true },
+      status: { appId: "vectorcraft", documentPath: null, dirty: true, files: true, api: false },
     });
     const appOf = () => studioSession(useStudioStore.getState().sessions, scope).appId;
     const answer = async (opening: Promise<boolean>, confirmed: boolean) => {

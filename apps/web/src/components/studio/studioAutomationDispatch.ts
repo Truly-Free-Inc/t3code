@@ -1,9 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Errors here go to the calling agent, not to a person. */
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isStudioWorkspaceRelativePath,
   studioApp,
   studioAppForPath,
+  studioTabReachableFrom,
   type EnvironmentId,
   type ScopedThreadRef,
   type StudioAppId,
@@ -11,13 +12,23 @@ import {
   type StudioHostStatus,
   type StudioSaveToOutcome,
   type StudioSaveToReply,
+  type StudioTabStatus,
   type ThreadId,
 } from "@t3tools/contracts";
 
 import { studioAgentCursorKey, type StudioAgentCursorSignal } from "./studioAgentCursorEvents";
-import type { StudioConnectionEntry } from "./studioConnections";
+import type { StudioConnectionEntry, StudioFrameStatus } from "./studioConnections";
 import type { StudioWrite } from "./studioDocumentLogic";
-import { isStudioWindowScope, type StudioDocument } from "./studioStore";
+import { studioTabOwnerKey, type StudioDocument } from "./studioStore";
+
+/** A Studio tab running in this window: its scope, its owner and who it is shared with. */
+export interface StudioWindowTab {
+  readonly scope: string;
+  readonly tabId: string;
+  readonly owner: ScopedThreadRef;
+  /** Thread ids of the owner's environment whose panels also show the tab. */
+  readonly sharedWith: ReadonlyArray<string>;
+}
 
 /** What one environment's host can see and do in this window. Everything is injected for tests. */
 export interface StudioAutomationWindow {
@@ -26,24 +37,28 @@ export interface StudioAutomationWindow {
   readonly subscribe: (listener: () => void) => () => void;
   /** The window has focus and is visible. */
   readonly focused: () => boolean;
-  /** The thread whose chat this window's route shows, if any. */
-  readonly shownThread: () => ScopedThreadRef | null;
-  /** This is the dedicated Studio window. */
-  readonly isStudioWindow: () => boolean;
-  /** The environment the dedicated Studio window was opened for, the only one it answers. */
-  readonly studioWindowEnvironmentId: () => string | null;
-  /** This page's own dedicated-window scope (`studio-window:<id>`), or null outside one. */
-  readonly studioWindowScope: () => string | null;
+  /** Every Studio tab running in this window, on screen or not. */
+  readonly tabs: () => ReadonlyArray<StudioWindowTab>;
   /** The thread's worktree, else its project's root; null while either is unknown. */
   readonly workspaceRoot: (ref: ScopedThreadRef) => string | null;
   readonly selectApp: (scope: string, appId: StudioAppId) => void;
   readonly openDocument: (scope: string, appId: StudioAppId, document: StudioDocument) => void;
-  /** The thread's Studio tab to use: its selected one, else the most recent (showing `appId` first). */
-  readonly studioTabScope: (thread: ScopedThreadRef, appId?: StudioAppId) => string | null;
-  /** The scope a new Studio tab of the thread will have once `showStudio` adds it. */
+  /**
+   * The thread's Studio tab to use, one it owns or one shared with it: its selected one, else the
+   * most recent (showing `appId` first). `owned` leaves out tabs shared with it.
+   */
+  readonly studioTabScope: (
+    thread: ScopedThreadRef,
+    appId?: StudioAppId,
+    owned?: boolean,
+  ) => string | null;
+  /** The scope a new Studio tab owned by the thread will have once `showStudio` adds it. */
   readonly newStudioTabScope: (thread: ScopedThreadRef) => string;
-  /** Shows `scope`'s Studio tab beside the thread, adding it if needed; nothing for the Studio window. */
-  readonly showStudio: (thread: ScopedThreadRef | null, scope: string) => void;
+  /**
+   * Shows `scope`'s tab in the thread's panel, adding it if needed, and starts its app in this
+   * window whether or not the thread is on screen.
+   */
+  readonly showStudio: (thread: ScopedThreadRef, scope: string) => void;
   /** Tells `scope`'s agent cursor that a request started or ended. Purely visual. */
   readonly agentCursor: (scope: string, signal: StudioAgentCursorSignal) => void;
   /**
@@ -86,55 +101,46 @@ export function studioWriteFailureReason(
   }
 }
 
-export const closedStudioHostStatus = (focused: boolean): StudioHostStatus => ({
-  open: false,
-  focused,
-  threadId: null,
+const NO_FRAME: StudioFrameStatus = {
   appId: null,
   documentPath: null,
   dirty: false,
   files: false,
   api: false,
-});
+};
 
 const threadRef = (environmentId: EnvironmentId, threadId: string): ScopedThreadRef => ({
   environmentId,
   threadId: threadId as ThreadId,
 });
 
-const ownsStudioWindow = (win: StudioAutomationWindow) =>
-  win.studioWindowEnvironmentId() === win.environmentId;
+/** This environment's tabs; another environment's tab answers only to its own. */
+const environmentTabs = (win: StudioAutomationWindow) =>
+  win.tabs().filter((tab) => tab.owner.environmentId === win.environmentId);
 
-/**
- * The Studio that best represents this window to one environment: the routed thread's, then the
- * dedicated window's, then the most recently mounted. A thread's Studio belongs only to its
- * thread's environment, and the dedicated window only to the environment it was opened for.
- */
-export function representativeStudioScope(win: StudioAutomationWindow): string | null {
-  const scopes = [...win.entries().keys()].filter((scope) =>
-    isStudioWindowScope(scope)
-      ? ownsStudioWindow(win)
-      : parseScopedThreadKey(scope)?.environmentId === win.environmentId,
-  );
-  const shown = win.shownThread();
-  if (shown && shown.environmentId === win.environmentId) {
-    const shownScope = win.studioTabScope(shown);
-    if (shownScope !== null && scopes.includes(shownScope)) return shownScope;
-  }
-  const windowScope = scopes.find(isStudioWindowScope);
-  if (windowScope !== undefined) return windowScope;
-  return scopes.at(-1) ?? null;
-}
+const tabStatus = (win: StudioAutomationWindow, tab: StudioWindowTab): StudioTabStatus => ({
+  tabId: tab.tabId,
+  ownerThreadId: tab.owner.threadId,
+  sharedWith: tab.sharedWith,
+  ...(win.entries().get(tab.scope)?.status ?? NO_FRAME),
+});
 
-const statusOf = (win: StudioAutomationWindow, scope: string | null): StudioHostStatus => {
-  const entry = scope === null ? undefined : win.entries().get(scope);
-  return entry
-    ? { ...entry.status, focused: win.focused() }
-    : closedStudioHostStatus(win.focused());
+/** Every tab of this environment the window runs, for the broker to route by thread. */
+export const windowStudioStatus = (win: StudioAutomationWindow): StudioHostStatus => ({
+  focused: win.focused(),
+  tabs: environmentTabs(win).map((tab) => tabStatus(win, tab)),
+});
+
+/** The tab at `scope` when `threadId` may drive it. */
+const reachableTab = (win: StudioAutomationWindow, scope: string | null, threadId: string) => {
+  if (scope === null) return null;
+  const tab = environmentTabs(win).find((candidate) => candidate.scope === scope);
+  return tab && studioTabReachableFrom(tabStatus(win, tab), threadId) ? tab : null;
 };
 
-export const windowStudioStatus = (win: StudioAutomationWindow): StudioHostStatus =>
-  statusOf(win, representativeStudioScope(win));
+const NO_THREAD_ERROR = "Studio tabs belong to threads; call Studio tools from a thread.";
+const NO_TAB_ERROR =
+  "This thread has no Studio tab open in this Hub window. Call studio_open_app first.";
 
 const errorMessage = (error: unknown, fallback: string): string =>
   error instanceof Error && error.message
@@ -168,38 +174,11 @@ function waitForEntry<T>(
   });
 }
 
-interface OpenTarget {
-  readonly scope: string;
-  readonly thread: ScopedThreadRef | null;
-  /** The thread whose workspace `path` is relative to. */
-  readonly workspaceThread: ScopedThreadRef | null;
-}
-
-function resolveOpenTarget(
-  win: StudioAutomationWindow,
-  request: StudioAutomationRequest,
-): OpenTarget | null {
-  const requested =
-    request.threadId === null ? null : threadRef(win.environmentId, request.threadId);
-  if (win.isStudioWindow()) {
-    const scope = win.studioWindowScope();
-    if (!ownsStudioWindow(win) || scope === null) return null;
-    return { scope, thread: null, workspaceThread: requested };
-  }
-  const shown = win.shownThread();
-  if (shown === null || shown.environmentId !== win.environmentId) return null;
-  // Another thread of the environment: Studio opens beside the chat the window shows, where the
-  // user can see it, with the calling thread's files.
-  const appId =
-    request.appId ?? (request.path === undefined ? undefined : studioAppForPath(request.path)?.id);
-  const scope = win.studioTabScope(shown, appId) ?? win.newStudioTabScope(shown);
-  return { scope, thread: shown, workspaceThread: requested ?? shown };
-}
-
 async function open(
   win: StudioAutomationWindow,
   request: StudioAutomationRequest,
 ): Promise<StudioAutomationResponse> {
+  if (request.threadId === null) return { ok: false, error: NO_THREAD_ERROR };
   const path = request.path;
   if (path !== undefined && !isStudioWorkspaceRelativePath(path)) {
     return {
@@ -207,50 +186,58 @@ async function open(
       error: "studio_open_app takes a path relative to the project, such as assets/logo.svg.",
     };
   }
-  const target = resolveOpenTarget(win, request);
-  if (target === null) {
-    return {
-      ok: false,
-      error: "This Hub window doesn't show a thread of this environment, so it can't open Studio.",
-    };
-  }
+  const thread = threadRef(win.environmentId, request.threadId);
   const appId = request.appId ?? (path === undefined ? undefined : studioAppForPath(path)?.id);
-  const current = win.entries().get(target.scope)?.status;
-  const replaces = path !== undefined || (appId !== undefined && current?.appId !== appId);
+  const replacesIn = (scope: string | null) =>
+    scope !== null &&
+    (path !== undefined ||
+      (appId !== undefined && win.entries().get(scope)?.status.appId !== appId));
+  // A tab shared with the caller shows another thread's work: the caller may drive it, but a new
+  // document or app goes to a tab of its own.
+  const chosen = win.studioTabScope(thread, appId);
+  const shared = chosen !== null && studioTabOwnerKey(chosen) !== scopedThreadKey(thread);
+  const scope =
+    (shared && replacesIn(chosen) ? win.studioTabScope(thread, appId, true) : chosen) ??
+    win.newStudioTabScope(thread);
+  const current = win.entries().get(scope)?.status;
   // An agent never discards the user's unsaved work; the user saves or discards it first.
-  if (replaces && current?.dirty === true) {
+  if (replacesIn(scope) && current?.dirty === true) {
     return {
       ok: false,
       error:
-        "That Studio has unsaved changes. Ask the user to save or discard them, then call studio_open_app again.",
+        "That Studio tab has unsaved changes. Ask the user to save or discard them, then call studio_open_app again.",
     };
   }
   if (path !== undefined) {
     if (appId === undefined) return { ok: false, error: `No Studio app opens ${path}.` };
-    const cwd = target.workspaceThread ? win.workspaceRoot(target.workspaceThread) : null;
+    const cwd = win.workspaceRoot(thread);
     if (cwd === null) {
       return {
         ok: false,
         error: `This Hub window can't find the thread's workspace to open ${path}.`,
       };
     }
-    win.selectApp(target.scope, appId);
-    win.openDocument(target.scope, appId, {
+    win.selectApp(scope, appId);
+    win.openDocument(scope, appId, {
       environmentId: win.environmentId,
       cwd,
       relativePath: path,
     });
   } else if (appId !== undefined) {
-    win.selectApp(target.scope, appId);
+    win.selectApp(scope, appId);
   }
-  win.showStudio(target.thread, target.scope);
+  win.showStudio(thread, scope);
 
-  const matchesApp = (status: StudioHostStatus) =>
+  const matchesApp = (status: StudioFrameStatus) =>
     status.appId !== null && (appId === undefined || status.appId === appId);
+  const result = () => {
+    const tab = reachableTab(win, scope, thread.threadId);
+    return tab === null ? null : tabStatus(win, tab);
+  };
   const ready = await waitForEntry(
     win,
     () => {
-      const entry = win.entries().get(target.scope);
+      const entry = win.entries().get(scope);
       const { status } = entry ?? {};
       return entry &&
         status &&
@@ -261,12 +248,10 @@ async function open(
     },
     request.timeoutMs,
   );
-  if (ready) return { ok: true, result: statusOf(win, target.scope) };
+  const loaded = win.entries().get(scope);
   // The app loaded but has neither bridge nor page API yet: report what it shows.
-  const loaded = win.entries().get(target.scope);
-  if (loaded && matchesApp(loaded.status)) {
-    return { ok: true, result: statusOf(win, target.scope) };
-  }
+  const opened = ready || (loaded && matchesApp(loaded.status)) ? result() : null;
+  if (opened) return { ok: true, result: opened };
   const name = appId === undefined ? "Studio" : studioApp(appId).name;
   return {
     ok: false,
@@ -329,6 +314,7 @@ async function callApp(
   win: StudioAutomationWindow,
   request: StudioAutomationRequest,
 ): Promise<StudioAutomationResponse> {
+  if (request.threadId === null) return { ok: false, error: NO_THREAD_ERROR };
   if (!request.method) return { ok: false, error: "Name the app method to call." };
   const saveTo = request.saveTo;
   if (saveTo !== undefined && !isStudioWorkspaceRelativePath(saveTo)) {
@@ -337,26 +323,13 @@ async function callApp(
       error: "saveTo takes a path relative to the project, such as assets/logo.svg.",
     };
   }
-  const requestedScope =
-    request.threadId === null
-      ? null
-      : win.studioTabScope(threadRef(win.environmentId, request.threadId));
-  const scope =
-    requestedScope !== null && win.entries().has(requestedScope)
-      ? requestedScope
-      : representativeStudioScope(win);
-  const entry = scope === null ? undefined : win.entries().get(scope);
-  if (!entry || scope === null) {
-    return { ok: false, error: "Studio isn't open in this Hub window. Open it first." };
-  }
-  const shown = win.shownThread();
-  const workspaceThread =
-    request.threadId !== null
-      ? threadRef(win.environmentId, request.threadId)
-      : shown?.environmentId === win.environmentId
-        ? shown
-        : null;
-  const cwd = workspaceThread === null ? null : win.workspaceRoot(workspaceThread);
+  const thread = threadRef(win.environmentId, request.threadId);
+  const tab = reachableTab(win, win.studioTabScope(thread), thread.threadId);
+  const entry = tab === null ? undefined : win.entries().get(tab.scope);
+  if (!entry || tab === null) return { ok: false, error: NO_TAB_ERROR };
+  const { scope } = tab;
+  // The caller's workspace, even when it drives a tab another thread shared with it.
+  const cwd = win.workspaceRoot(thread);
   // Checked before the command runs: commands are not idempotent, so a bad saveTo must not run one.
   if (saveTo !== undefined && cwd === null) {
     return {
@@ -393,7 +366,17 @@ async function callApp(
   }
 }
 
-/** Runs one broker request against this window's Studio. Never rejects. */
+/** The tabs `threadId` may drive, as the agent's status. */
+const threadStatus = (win: StudioAutomationWindow, threadId: string | null): StudioHostStatus => {
+  const status = windowStudioStatus(win);
+  return {
+    focused: status.focused,
+    tabs:
+      threadId === null ? [] : status.tabs.filter((tab) => studioTabReachableFrom(tab, threadId)),
+  };
+};
+
+/** Runs one broker request against this window's Studio tabs. Never rejects. */
 export async function dispatchStudioAutomationRequest(
   win: StudioAutomationWindow,
   request: StudioAutomationRequest,
@@ -401,7 +384,7 @@ export async function dispatchStudioAutomationRequest(
   try {
     switch (request.operation) {
       case "status":
-        return { ok: true, result: windowStudioStatus(win) };
+        return { ok: true, result: threadStatus(win, request.threadId) };
       case "open":
         return await open(win, request);
       case "request":

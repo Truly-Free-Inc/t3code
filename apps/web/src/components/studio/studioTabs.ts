@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { studioApp, type ScopedThreadRef, type StudioAppId } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 
@@ -11,7 +12,12 @@ import {
 } from "~/rightPanelStore";
 
 import { studioConnection } from "./studioConnections";
-import { studioSession, studioTabScope, useStudioStore, type StudioDocument } from "./studioStore";
+import {
+  studioSession,
+  studioTabScopeForKey,
+  useStudioStore,
+  type StudioDocument,
+} from "./studioStore";
 
 const lastUsedByScope = new Map<string, number>();
 let usageClock = 0;
@@ -21,34 +27,59 @@ export function markStudioTabUsed(scope: string): void {
   lastUsedByScope.set(scope, ++usageClock);
 }
 
+/** The scope of a Studio tab `panel`'s thread shows: the owner's, for a copy shared with it. */
+export const studioSurfaceScope = (panel: ScopedThreadRef, surface: StudioSurface): string =>
+  studioTabScopeForKey(surface.owner ?? scopedThreadKey(panel), surface.id);
+
+const panelStudioSurfaces = (panel: ScopedThreadRef) => {
+  const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panel);
+  return {
+    activeSurfaceId: state.activeSurfaceId,
+    tabs: state.surfaces.filter(
+      (surface): surface is StudioSurface =>
+        surface.kind === "studio" && isStudioSurfaceId(surface.id),
+    ),
+  };
+};
+
 /**
  * The Studio tab an open request reuses: the thread's selected Studio tab, else the most recently
- * used one showing `appId`, else the most recently used. Null when the thread has none.
+ * used one showing `appId`, else the most recently used. Null when the thread has none. Tabs
+ * shared with the thread count unless `owned`.
  */
 export function chooseStudioTab(
   threadRef: ScopedThreadRef,
   appId?: StudioAppId,
-): StudioSurface["id"] | null {
-  const host = rightPanelHostRef(threadRef);
-  const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, host);
-  const tabs = panel.surfaces.flatMap((surface) =>
-    surface.kind === "studio" && isStudioSurfaceId(surface.id) ? [surface.id] : [],
-  );
+  owned = false,
+): StudioSurface | null {
+  return chooseStudioTabIn(rightPanelHostRef(threadRef), appId, owned);
+}
+
+/** `chooseStudioTab` in `host`'s own panel, for an agent whose thread may show as a side chat. */
+export function chooseStudioTabIn(
+  host: ScopedThreadRef,
+  appId?: StudioAppId,
+  owned = false,
+): StudioSurface | null {
+  const panel = panelStudioSurfaces(host);
+  const tabs = owned ? panel.tabs.filter((surface) => !surface.owner) : panel.tabs;
   if (tabs.length === 0) return null;
-  const selected = tabs.find((id) => id === panel.activeSurfaceId);
+  const selected = tabs.find((surface) => surface.id === panel.activeSurfaceId);
   if (selected) return selected;
   // Never-shown tabs rank by tab order, after every shown one.
-  const recency = (id: string, index: number) =>
-    (lastUsedByScope.get(studioTabScope(host, id)) ?? 0) * tabs.length + index;
+  const recency = (surface: StudioSurface, index: number) =>
+    (lastUsedByScope.get(studioSurfaceScope(host, surface)) ?? 0) * tabs.length + index;
   const byRecency = tabs
-    .map((id, index) => ({ id, rank: recency(id, index) }))
+    .map((surface, index) => ({ surface, rank: recency(surface, index) }))
     .toSorted((left, right) => right.rank - left.rank)
-    .map(({ id }) => id);
+    .map(({ surface }) => surface);
   const { sessions } = useStudioStore.getState();
   const showingApp =
     appId === undefined
       ? undefined
-      : byRecency.find((id) => studioSession(sessions, studioTabScope(host, id)).appId === appId);
+      : byRecency.find(
+          (surface) => studioSession(sessions, studioSurfaceScope(host, surface)).appId === appId,
+        );
   return showingApp ?? byRecency[0] ?? null;
 }
 
@@ -59,11 +90,13 @@ export interface StudioTabRequest {
 
 function applyStudioTab(
   host: ScopedThreadRef,
-  surfaceId: StudioSurface["id"] | null,
+  surface: StudioSurface | null,
   request: StudioTabRequest,
 ): string {
-  const id = useRightPanelStore.getState().openStudio(host, surfaceId ?? undefined);
-  const scope = studioTabScope(host, id);
+  const id = useRightPanelStore.getState().openStudio(host, surface?.id);
+  const scope = surface
+    ? studioSurfaceScope(host, surface)
+    : studioTabScopeForKey(scopedThreadKey(host), id);
   const studio = useStudioStore.getState();
   if (request.document !== undefined) {
     studio.openDocument(
@@ -79,7 +112,22 @@ function applyStudioTab(
 }
 
 /**
- * Shows the Studio tab `chooseStudioTab` picks, switched to the request's app and document, adding
+ * The tab a request should change: `chooseStudioTab`'s, unless that is a copy shared from another
+ * thread and the request would replace its document or app; then one the thread owns.
+ */
+function targetStudioTab(host: ScopedThreadRef, request: StudioTabRequest): StudioSurface | null {
+  const chosen = chooseStudioTab(host, request.appId);
+  if (chosen === null || !chosen.owner) return chosen;
+  const replaces =
+    request.document !== undefined ||
+    (request.appId !== undefined &&
+      studioSession(useStudioStore.getState().sessions, studioSurfaceScope(host, chosen)).appId !==
+        request.appId);
+  return replaces ? chooseStudioTab(host, request.appId, true) : chosen;
+}
+
+/**
+ * Shows the Studio tab `targetStudioTab` picks, switched to the request's app and document, adding
  * one only when the thread has none. Asks first when that would discard unsaved work; false if
  * the person declined. Agent requests never ask; their dispatch checks `studioScopeIsDirty`.
  */
@@ -88,9 +136,9 @@ export async function openStudioTab(
   request: StudioTabRequest = {},
 ): Promise<boolean> {
   const host = rightPanelHostRef(threadRef);
-  const surfaceId = chooseStudioTab(host, request.appId);
-  if (surfaceId !== null) {
-    const scope = studioTabScope(host, surfaceId);
+  const surface = targetStudioTab(host, request);
+  if (surface !== null) {
+    const scope = studioSurfaceScope(host, surface);
     const replaces =
       request.document !== undefined ||
       (request.appId !== undefined &&
@@ -98,11 +146,8 @@ export async function openStudioTab(
     if (replaces && !(await confirmDiscardStudioChanges(scope))) return false;
   }
   // The confirmed tab may have closed while the dialog was up.
-  const stillOpen = selectThreadRightPanelState(
-    useRightPanelStore.getState().byThreadKey,
-    host,
-  ).surfaces.some((surface) => surface.id === surfaceId);
-  applyStudioTab(host, stillOpen ? surfaceId : chooseStudioTab(host, request.appId), request);
+  const stillOpen = panelStudioSurfaces(host).tabs.some((tab) => tab.id === surface?.id);
+  applyStudioTab(host, stillOpen ? surface : targetStudioTab(host, request), request);
   return true;
 }
 

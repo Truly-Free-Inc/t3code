@@ -25,13 +25,23 @@ export interface StudioSession {
 }
 
 /** Each Studio tab of a thread's panel has its own scope (`studioTabScope`); the dedicated Studio window uses this one. */
-export const STUDIO_WINDOW_SCOPE = "studio-window";
+const STUDIO_WINDOW_SCOPE = "studio-window";
 
 const TAB_SCOPE_SEPARATOR = "::";
 
-/** A Studio tab's scope: its panel's thread key and its surface id. */
+/** A Studio tab's scope: its owner's thread key and its surface id. */
+export const studioTabScopeForKey = (ownerKey: string, surfaceId: string): string =>
+  `${ownerKey}${TAB_SCOPE_SEPARATOR}${surfaceId}`;
+
+/** A Studio tab's scope: its owner thread and its surface id. */
 export const studioTabScope = (threadRef: ScopedThreadRef, surfaceId: string): string =>
-  `${scopedThreadKey(threadRef)}${TAB_SCOPE_SEPARATOR}${surfaceId}`;
+  studioTabScopeForKey(scopedThreadKey(threadRef), surfaceId);
+
+/** The thread key of the panel that owns a Studio tab's scope; null for a Studio window's. */
+export function studioTabOwnerKey(scope: string): string | null {
+  const index = scope.lastIndexOf(TAB_SCOPE_SEPARATOR);
+  return index <= 0 ? null : scope.slice(0, index);
+}
 
 /** The scope of one dedicated Studio window, by the window id in its URL. */
 export const studioWindowScope = (windowId: string) => `${STUDIO_WINDOW_SCOPE}:${windowId}`;

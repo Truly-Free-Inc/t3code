@@ -17,6 +17,7 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
 import { StudioAutomationHosts } from "./components/studio/StudioAutomationHosts";
+import { StudioKeepAliveLayer } from "./components/studio/StudioKeepAlive";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import type { AppRouter } from "./router";
@@ -57,7 +58,9 @@ export function AppRoot({
         {studioWindow ? null : <AppNotifications router={router} />}
         <RouterProvider router={router} />
         {studioWindow ? null : <ElectronBrowserHost />}
-        <StudioAutomationHosts router={router} />
+        {/* A Studio window belongs to no thread, so agents never drive it. */}
+        {studioWindow ? null : <StudioAutomationHosts />}
+        {studioWindow ? null : <StudioKeepAliveLayer />}
         <QuitHoldOverlay />
       </AppAtomRegistryProvider>
     </I18nProvider>

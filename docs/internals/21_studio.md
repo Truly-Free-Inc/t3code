@@ -1,8 +1,8 @@
 # Studio
 
 Studio embeds the web builds of storytold's Craft apps (PhotoCraft, VectorCraft, FigCraft,
-FilmCraft, SoundCraft; Apache-2.0 and MIT) as a surface beside a thread and in a dedicated
-`/studio` window. The server-scoped Labs setting `studioEnabled` (off by default) gates all of it:
+FilmCraft, SoundCraft; Apache-2.0 and MIT) as tabs in a thread's right panel and in a dedicated
+`/studio` window, on web and desktop. The mobile apps have no Studio. The server-scoped Labs setting `studioEnabled` (off by default) gates all of it:
 the surface, the RPCs, the agent tools and the routing guidance agents get. The install RPC refuses
 while it is off. The app route does not read the setting: it keeps serving builds already
 installed, which is harmless because they are public files.
@@ -59,20 +59,51 @@ What that costs, and the traps it sets:
   to the server, so app files carry `Access-Control-Allow-Origin: *`. That is safe only because
   the route serves public builds and nothing tied to a session; keep it that way.
 
-## Surface lifetime
+## Ownership and sharing
 
-The Studio tab stays mounted while another right-panel tab is selected, the way recent Office
-documents are kept, because remounting reloads a multi-hundred-megabyte WASM app and loses unsaved
-work. Popping out to the dedicated `/studio` window starts a fresh app instance (a separate page
-with its own client); nothing moves across, so save before popping out. The chosen app is
-remembered per thread; the open document is not
-([studioStore.ts](../../apps/web/src/components/studio/studioStore.ts)).
+A Studio tab belongs to the thread that created it: its scope (`studioTabScope`) is the owner's
+thread key and the tab's surface id, so the app, its session in `studioStore` and its connection
+are the owner's wherever the tab is shown. Sharing puts a copy of the surface, with the same id and
+an `owner` field naming the owner's thread key, in another thread's panel
+([rightPanelStudioSharing.logic.ts](../../apps/web/src/rightPanelStudioSharing.logic.ts)). Both
+show the one running app. The copies are the only record of who a tab is shared with, so closing a
+copy stops sharing with that thread, and every close path in `rightPanelStore` takes out copies
+whose owner no longer holds the tab. Sharing stays within one environment, because a tab's app
+answers only its owner's environment. Ownership and sharing persist with the right panel; the
+running app is per window.
+
+A thread's panel may show a tab shared with it, but a new document or a different app never goes
+into a copy: both the user's open paths (`openStudioTab`) and an agent's `open` switch to a tab the
+thread owns, or add one. Closing a copy never asks about unsaved work, since the owner's app keeps
+running.
+
+## Keep-alive layer
+
+An app runs only in a mounted iframe, and moving an iframe in the DOM reloads it and loses unsaved
+work. So each started tab's app lives in one window-level layer
+([StudioKeepAlive.tsx](../../apps/web/src/components/studio/StudioKeepAlive.tsx)), mounted in
+`AppRoot` beside the hosted browser pages, for as long as its owner holds the tab. A thread's panel
+renders only a slot for the selected Studio tab; the app is laid over the slot's box with a fixed
+position that follows `observeResize`, window resize and sheet transitions, the same triggers as
+`BrowserSurfaceSlot`, and never a per-frame loop. Without a slot the app is hidden with
+`visibility`, keeping its last box, so switching threads, tabs or the thread that shows a shared
+tab never reloads it. Layer items are sorted by scope so adding or closing one never moves another.
+
+A tab starts when a slot first shows it or an agent opens it, not when a persisted panel is
+restored, so startup doesn't boot every saved app. A tab started before any slot showed it lays out
+in a fixed fallback box. A thread pop-out can't show the layer's frame, so its slot offers the way
+back to the main window, as hosted browser pages do.
+
+Popping out to the dedicated `/studio` window starts a fresh app instance (a separate page with its
+own client); nothing moves across, so save before popping out. The chosen app is remembered per
+tab; the open document is not ([studioStore.ts](../../apps/web/src/components/studio/studioStore.ts)).
 That page skips the services that must run once per app (hosted browsers, agent-opened previews,
-notifications, app-wide notices, composer-draft writers, migrations), decided once from its launch
-URL with `isStudioWindowPage`: the draft store is persisted but not synced between windows, so a
-second writer overwrites the main window's drafts. Gate any new one the same way in
-[appInit.tsx](../../apps/web/src/appInit.tsx) or [AppRoot.tsx](../../apps/web/src/AppRoot.tsx).
-On desktop its preload reports the `studio` window slot, so it keeps its own split layout.
+notifications, app-wide notices, composer-draft writers, migrations, Studio agent hosts and the
+keep-alive layer), decided once from its launch URL with `isStudioWindowPage`: the draft store is
+persisted but not synced between windows, so a second writer overwrites the main window's drafts.
+Gate any new one the same way in [appInit.tsx](../../apps/web/src/appInit.tsx) or
+[AppRoot.tsx](../../apps/web/src/AppRoot.tsx). On desktop its preload reports the `studio` window
+slot, so it keeps its own split layout.
 
 ## Saves
 
@@ -87,22 +118,34 @@ public proxy), because a relay or tunnel has its own body limit.
 
 ## Agent control
 
-The apps run only in a browser, so agent control runs in a client, not the server. The server's
-`StudioAutomationBroker`
-([StudioAutomationBroker.ts](../../apps/server/src/studio/StudioAutomationBroker.ts)) routes an
-agent's request to a connected Hub window with Studio on, preferring the window that shows Studio
-for the caller's thread, and that window executes it through the relay. Every such window connects
-as a host even when it isn't showing Studio, so an agent can ask one to open it. With no Hub window
-open, agents can't drive Studio, and the error says so.
+The apps run only in a browser, so agent control runs in a client, not the server. Every main Hub
+window with Studio on connects to the server's `StudioAutomationBroker`
+([StudioAutomationBroker.ts](../../apps/server/src/studio/StudioAutomationBroker.ts)) as a host,
+one per environment, and reports every tab it runs with its owner thread and the threads it is
+shared with (`StudioHostStatus`). With no Hub window open, agents can't drive Studio, and the error
+says so.
 
-A window connects to every environment with Studio on, but each Studio answers only one: a panel
-its thread's environment, the dedicated window the environment it was opened for. An agent opens
-only workspace-relative paths, checked in both the tool and the window, because the document is
-read through an asset that also takes absolute paths.
+Routing is by calling thread, never by what a window shows. A request goes only to a host running
+a tab the caller owns or that is shared with it; within the window, the dispatcher
+([studioAutomationDispatch.ts](../../apps/web/src/components/studio/studioAutomationDispatch.ts))
+picks among those tabs with `studioTabScope` (the selected one, else the most recent showing the
+app) and checks reachability again. No tab for the caller is an error, never another thread's tab.
+`open` with no such host goes to the host that most recently reported focus (a server-side
+sequence), which adds a tab owned by the caller in its own panel and starts it in the keep-alive
+layer, even while the user views another thread. `studio_get_status` lists only the caller's own and
+shared tabs. An agent's thread is used as is, not the panel a side chat borrows, so its tabs are
+its own.
+
+The dedicated Studio window belongs to no thread and runs no host, so agents never drive it. It is
+the user's scratch space; to let an agent work, use a thread's tab.
+
+An agent opens only workspace-relative paths, checked in both the tool and the window, because the
+document is read through an asset that also takes absolute paths. A path is relative to the calling
+thread's workspace, also when the tab is shared from another thread.
 
 Capabilities differ by app and version: some builds take the files bridge (open and save project
 files), some expose the page API (`window.<app>`, which agents drive), some both. Hosts report what
-the open app actually answered (`files`, `api` in `StudioHostStatus`), and what agents are told
+the open app actually answered (`files`, `api` in `StudioTabStatus`), and what agents are told
 should come from that report. Never assume a capability from the app's name.
 
 `studio_run_command` is an exception to the MCP house standard's REVIEW-08: it has no

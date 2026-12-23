@@ -35,12 +35,12 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { studioTabScope } from "../studio/studioStore";
+import { StudioTabSlot } from "../studio/StudioKeepAlive";
+import { studioSurfaceScope } from "../studio/studioTabs";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
   loadPullRequestDetailPanel,
-  StudioPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
@@ -120,8 +120,8 @@ const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
 
 /**
  * The selected tab's content, and behind it the file panels of recently selected Office
- * documents and the open Studio tab. Their viewers parse and lay out the whole file or boot a
- * WASM app, so one that unmounted on every tab switch would start over each time.
+ * documents. Their viewers parse and lay out the whole file, so one that unmounted on every tab
+ * switch would start over each time. Studio apps stay mounted in the window's keep-alive layer.
  */
 export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const { surface, files } = props;
@@ -168,38 +168,9 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
       };
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
-  // Sorted by id, so reordering tabs never moves an app's frame, which would reload it.
-  const studioSurfaces = props.surfaces
-    .filter((candidate) => candidate.kind === "studio")
-    .toSorted((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   return (
     <>
       <SelectedSurface key="selected" {...props} />
-      {studioSurfaces.map((studio) => {
-        const shown = studio.id === surface?.id;
-        return (
-          <div
-            key={studio.id}
-            data-right-panel-kept-surface
-            inert={!shown}
-            className={
-              shown
-                ? "contents"
-                : "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
-            }
-          >
-            <Suspense fallback={null}>
-              <StudioPanel
-                environmentId={props.environmentId}
-                scope={studioTabScope(props.threadRef, studio.id)}
-                workspaceRoot={files.workspaceRoot || null}
-                threadId={props.threadRef.threadId}
-                shown={shown && props.visible}
-              />
-            </Suspense>
-          </div>
-        );
-      })}
       {panels.map(({ panel, attachment, key }) => {
         const shown = panel.id === surface?.id;
         return (
@@ -486,9 +457,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
+    case "studio":
+      // The app runs in the window's keep-alive layer, laid over this slot.
+      return visible ? (
+        <StudioTabSlot
+          scope={studioSurfaceScope(threadRef, surface)}
+          viewer={threadRef}
+          className="flex min-h-0 flex-1"
+        />
+      ) : null;
     case "files":
     case "file":
-    case "studio":
       return null;
   }
 }

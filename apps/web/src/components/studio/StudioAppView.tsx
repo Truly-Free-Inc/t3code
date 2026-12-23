@@ -1,4 +1,9 @@
-import { studioApp, type EnvironmentId, type StudioAppId } from "@t3tools/contracts";
+import {
+  studioApp,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type StudioAppId,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { AlertTriangleIcon, AppWindowIcon, ExternalLinkIcon } from "lucide-react";
 
@@ -10,6 +15,7 @@ import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { StudioAgentCursor } from "./StudioAgentCursor";
 import { StudioAppSwitcher } from "./StudioAppSwitcher";
+import { StudioShareMenu } from "./StudioShareMenu";
 import { studioCapabilityGaps, studioFramePhase, studioFrameUrl } from "./studioPanelModel";
 import { studioSession, useStudioStore } from "./studioStore";
 import { openStudioWindow } from "./studioWindow";
@@ -24,6 +30,8 @@ export function StudioAppView(props: {
   readonly scope: string;
   readonly threadId: string | null;
   readonly workspaceRoot: string | null;
+  /** The thread whose panel shows the tab; null in a Studio window or while hidden. */
+  readonly viewer: ScopedThreadRef | null;
   readonly appId: StudioAppId;
   readonly httpBaseUrl: string;
 }) {
@@ -46,7 +54,6 @@ export function StudioAppView(props: {
   } = useStudioFrame({
     scope,
     appId,
-    threadId,
     documentPath,
     view,
   });
@@ -117,6 +124,7 @@ export function StudioAppView(props: {
               className="size-2 shrink-0 rounded-full bg-foreground/60"
             />
           ) : null}
+          {props.viewer ? <StudioShareMenu scope={scope} viewer={props.viewer} /> : null}
           <Tooltip>
             <TooltipTrigger
               render={

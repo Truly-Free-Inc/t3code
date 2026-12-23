@@ -1,11 +1,12 @@
 import {
   isStudioWorkspaceRelativePath,
   type StudioAppId,
-  StudioHostStatus,
   StudioSaveToReply,
   type StudioSaveToOutcome,
   studioApp,
   studioAppForPath,
+  studioTabReachableFrom,
+  StudioTabStatus,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
@@ -37,7 +38,7 @@ type Broker = StudioAutomationBroker["Service"];
 
 /** JSON text per result, with margin for the text mirror's escaping under the 10,000-token budget (CALL-05). */
 export const MAX_RESULT_CHARS = 20_000;
-const MAX_WINDOWS = 20;
+const MAX_TABS = 20;
 const MAX_FIELD_CHARS = 160;
 // One command's hint, asked for by its exact id.
 const MAX_PARAMS_CHARS = 4_000;
@@ -72,7 +73,10 @@ const toStudioToolError = (
         "No Hub window with Studio on is connected. Ask the user to open The Hub (web or desktop), then retry.",
       );
     case "not-open":
-      return studioError("not-open", "Studio has no app open. Call studio_open_app first.");
+      return studioError(
+        "not-open",
+        "This thread has no Studio tab open. Call studio_open_app first.",
+      );
     case "unsupported":
       return studioError(
         "unsupported",
@@ -115,7 +119,6 @@ const invoke = (
   kind: "read" | "open" | "run",
 ) => broker.invoke(input).pipe(Effect.mapError((error) => toStudioToolError(error, kind)));
 
-const decodeHostStatus = Schema.decodeUnknownOption(StudioHostStatus);
 const decodeSaveToReply = Schema.decodeUnknownOption(StudioSaveToReply);
 
 const nextAfterSaveTo = (outcome: StudioSaveToOutcome): string | undefined => {
@@ -130,6 +133,8 @@ const nextAfterSaveTo = (outcome: StudioSaveToOutcome): string | undefined => {
       return `Nothing was written: ${cut(outcome.reason, MAX_APP_MESSAGE_CHARS)}`;
   }
 };
+
+const decodeTabStatus = Schema.decodeUnknownOption(StudioTabStatus);
 
 /** JSON as the result; past the budget, the start of its text and `truncated`. */
 const boundJson = (value: unknown): { readonly value: unknown; readonly truncated: boolean } => {
@@ -278,8 +283,8 @@ function pngSize(png: Uint8Array): { width: number; height: number } {
     : { width: 0, height: 0 };
 }
 
-const nextAfterOpen = (host: StudioHostStatus): string =>
-  host.api
+const nextAfterOpen = (tab: StudioTabStatus): string =>
+  tab.api
     ? "Find commands with studio_list_commands (search 'new' to start a document); look with studio_inspect_app."
     : "This app takes no commands from agents yet; look with studio_inspect_app or ask the user to edit.";
 
@@ -315,34 +320,42 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
     },
     "open",
   );
-  const host = Option.getOrUndefined(decodeHostStatus(raw));
-  if (host === undefined) {
+  const tab = Option.getOrUndefined(decodeTabStatus(raw));
+  if (tab === undefined) {
     return yield* studioError(
       "app-error",
       `Studio opened ${studioApp(appId).name} but reported no status. Call studio_get_status.`,
     );
   }
-  return { host, next: nextAfterOpen(host) };
+  return { tab, next: nextAfterOpen(tab) };
 });
 
 export const getStatus = Effect.fn("StudioTools.getStatus")(function* (
   broker: Broker,
+  threadId: string | null,
   input: { readonly appId?: StudioAppId | undefined },
 ) {
   const hosts = yield* broker.hosts;
-  const matching = hosts.filter((host) => input.appId === undefined || host.appId === input.appId);
-  const truncated = matching.length > MAX_WINDOWS;
+  const matching = hosts.flatMap((host) =>
+    host.tabs.filter(
+      (tab) =>
+        threadId !== null &&
+        studioTabReachableFrom(tab, threadId) &&
+        (input.appId === undefined || tab.appId === input.appId),
+    ),
+  );
+  const truncated = matching.length > MAX_TABS;
   return {
-    windows: matching.slice(0, MAX_WINDOWS),
+    tabs: matching.slice(0, MAX_TABS),
     truncated,
     ...(hosts.length === 0
       ? {
           next: "No Hub window with Studio on is connected. Ask the user to open The Hub, then retry.",
         }
-      : matching.every((host) => !host.open)
-        ? { next: "Studio is not showing. Call studio_open_app." }
+      : matching.length === 0
+        ? { next: "This thread has no Studio tab. Call studio_open_app." }
         : truncated
-          ? { next: `Showing ${MAX_WINDOWS} of ${matching.length}; pass appId to narrow.` }
+          ? { next: `Showing ${MAX_TABS} of ${matching.length}; pass appId to narrow.` }
           : {}),
   };
 });
@@ -537,7 +550,9 @@ const handlersWith = (broker: Option.Option<Broker>) =>
     ),
     studio_get_status: McpToolAccess.audited(
       McpToolAccess.readsAsCaller((input) =>
-        Effect.flatMap(studioCaller(broker), (caller) => getStatus(caller.broker, input)),
+        Effect.flatMap(studioCaller(broker), (caller) =>
+          getStatus(caller.broker, caller.threadId, input),
+        ),
       ),
       READ_AUDIT_TIMEOUT,
     ),

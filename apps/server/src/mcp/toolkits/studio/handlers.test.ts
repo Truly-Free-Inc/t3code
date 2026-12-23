@@ -1,4 +1,4 @@
-import type { StudioHostStatus } from "@t3tools/contracts";
+import type { StudioHostStatus, StudioTabStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
@@ -19,16 +19,18 @@ import {
 } from "./handlers.ts";
 import type { StudioToolError } from "./tools.ts";
 
-const host: StudioHostStatus = {
-  open: true,
-  focused: true,
-  threadId: "thread-1",
+const tab: StudioTabStatus = {
+  tabId: "studio:1",
+  ownerThreadId: "thread-1",
+  sharedWith: [],
   appId: "vectorcraft",
   documentPath: "assets/logo.svg",
   dirty: false,
   files: true,
   api: true,
 };
+
+const host: StudioHostStatus = { focused: true, tabs: [tab] };
 
 const fakeBroker = (
   answer: (input: StudioAutomationInvokeInput) => Effect.Effect<unknown, StudioAutomationError>,
@@ -89,7 +91,7 @@ describe("studio tool handlers", () => {
 
   it.effect("opens the app that takes the path and returns the window status", () =>
     Effect.gen(function* () {
-      const { broker, calls } = fakeBroker(() => Effect.succeed(host));
+      const { broker, calls } = fakeBroker(() => Effect.succeed(tab));
       const opened = yield* openApp(broker, "thread-1", { path: "assets/logo.svg" });
       expect(calls[0]).toMatchObject({
         threadId: "thread-1",
@@ -97,7 +99,7 @@ describe("studio tool handlers", () => {
         appId: "vectorcraft",
         path: "assets/logo.svg",
       });
-      expect(opened.host).toEqual(host);
+      expect(opened.tab).toEqual(tab);
       const refused = yield* openApp(broker, "thread-1", { path: "notes.txt" }).pipe(Effect.flip);
       expect(refused.message).toContain("Pass appId");
     }),
@@ -106,7 +108,7 @@ describe("studio tool handlers", () => {
   it.effect("answers the steps agents kept guessing at", () =>
     Effect.gen(function* () {
       // Opening says how to find the app's new-document command.
-      const opened = yield* openApp(fakeBroker(() => Effect.succeed(host)).broker, "t", {
+      const opened = yield* openApp(fakeBroker(() => Effect.succeed(tab)).broker, "t", {
         appId: "vectorcraft",
       });
       expect(opened.next).toContain("'new'");
@@ -348,11 +350,34 @@ describe("studio tool handlers", () => {
     }),
   );
 
-  it.effect("reads status from the hosts' last reports", () =>
+  it.effect("reads the calling thread's own and shared tabs from the hosts' last reports", () =>
     Effect.gen(function* () {
-      const status = yield* getStatus(fakeBroker(() => Effect.die("unused")).broker, {});
-      expect(status).toEqual({ windows: [host], truncated: false });
-      const empty = yield* getStatus(fakeBroker(() => Effect.die("unused"), []).broker, {});
+      const shared = {
+        ...tab,
+        tabId: "studio:2",
+        ownerThreadId: "thread-2",
+        sharedWith: ["thread-1"],
+      };
+      const others = { ...tab, tabId: "studio:3", ownerThreadId: "thread-3" };
+      const reports: ReadonlyArray<StudioHostStatus> = [
+        { focused: true, tabs: [tab, others] },
+        { focused: false, tabs: [shared] },
+      ];
+      const broker = fakeBroker(() => Effect.die("unused"), reports).broker;
+      const status = yield* getStatus(broker, "thread-1", {});
+      expect(status).toEqual({ tabs: [tab, shared], truncated: false });
+      const third = yield* getStatus(broker, "thread-3", {});
+      expect(third.tabs).toEqual([others]);
+      const stranger = yield* getStatus(broker, "thread-4", {});
+      expect(stranger).toMatchObject({
+        tabs: [],
+        next: "This thread has no Studio tab. Call studio_open_app.",
+      });
+      const empty = yield* getStatus(
+        fakeBroker(() => Effect.die("unused"), []).broker,
+        "thread-1",
+        {},
+      );
       expect(empty.next).toContain("Ask the user to open The Hub");
     }),
   );

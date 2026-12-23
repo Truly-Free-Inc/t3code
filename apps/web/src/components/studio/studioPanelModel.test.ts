@@ -6,7 +6,7 @@ import {
   studioCapabilityGaps,
   studioFramePhase,
   studioFrameUrl,
-  studioHostStatus,
+  studioFrameStatus,
 } from "./studioPanelModel";
 
 describe("studioFrameUrl", () => {
@@ -63,20 +63,15 @@ describe("studioCapabilityGaps", () => {
   });
 });
 
-describe("studioHostStatus", () => {
+describe("studioFrameStatus", () => {
   it("reports files from ready and agent control from the API answer", () => {
     expect(
-      studioHostStatus({
-        focused: true,
-        threadId: "thread-1",
+      studioFrameStatus({
         appId: "soundcraft",
         documentPath: "audio/take.wav",
         frame: { ...INITIAL_STUDIO_FRAME_STATE, api: true, dirty: true },
       }),
     ).toEqual({
-      open: true,
-      focused: true,
-      threadId: "thread-1",
       appId: "soundcraft",
       documentPath: "audio/take.wav",
       dirty: true,

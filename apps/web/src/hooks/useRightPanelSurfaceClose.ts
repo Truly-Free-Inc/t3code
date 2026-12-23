@@ -148,8 +148,9 @@ export function useRightPanelSurfaceClose(input: {
   };
   const finishClose = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
+    // Closing a shared copy leaves the owner's app running, so only owned tabs can lose work.
     const studioScopes = toClose.flatMap((surface) =>
-      surface.kind === "studio" ? [studioTabScope(threadRef, surface.id)] : [],
+      surface.kind === "studio" && !surface.owner ? [studioTabScope(threadRef, surface.id)] : [],
     );
     if (!studioScopes.some(studioScopeIsDirty)) {
       closeNow(toClose);

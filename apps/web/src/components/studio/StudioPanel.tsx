@@ -1,9 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { PlugZapIcon, PowerOffIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { cn } from "~/lib/utils";
 import { useEnvironmentConnectedWithConfig, useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { EmptyState } from "../ui/empty-state";
 import { StudioAppView } from "./StudioAppView";
@@ -18,9 +17,12 @@ export function StudioPanel(props: {
   readonly scope: string;
   /** The thread's workspace root, when it has one; workspace files open and save against it. */
   readonly workspaceRoot: string | null;
+  /** The owner thread of the tab; null in a dedicated Studio window. */
   readonly threadId: string | null;
-  /** False while another tab is selected: the app stays mounted but hidden. */
+  /** False while no panel shows the tab: the app keeps running, hidden. */
   readonly shown: boolean;
+  /** The thread whose panel shows the tab, for sharing; null when hidden or in a Studio window. */
+  readonly viewer?: ScopedThreadRef | null;
 }) {
   const { environmentId } = props;
   const enabled = useStudioEnabled(environmentId);
@@ -36,9 +38,6 @@ export function StudioPanel(props: {
     setLastBase({ environmentId, url: liveHttpBaseUrl });
   const httpBaseUrl =
     liveHttpBaseUrl ?? (lastBase.environmentId === environmentId ? lastBase.url : null);
-  // Nothing installs or loads until the panel is first shown; after that the app stays mounted.
-  const [activated, setActivated] = useState(props.shown);
-  if (props.shown && !activated) setActivated(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Feeds the module-level recency that open requests use to pick a Studio tab.
   useEffect(() => {
     if (props.shown) markStudioTabUsed(props.scope);
@@ -47,13 +46,14 @@ export function StudioPanel(props: {
   // app; a running app survives a reconnect.
   const knownOff = connected && !enabled;
   const [appMounted, setAppMounted] = useState(false);
-  const showApp = activated && !knownOff && (enabled || appMounted) && httpBaseUrl !== null;
+  const showApp = !knownOff && (enabled || appMounted) && httpBaseUrl !== null;
   if (showApp !== appMounted && (showApp || knownOff)) setAppMounted(showApp);
 
   return (
     <div
       data-studio-panel={props.scope}
-      className={cn("flex min-h-0 flex-1 flex-col", !props.shown && "hidden")}
+      // Never display:none: a hidden tab keeps running and laying out in the keep-alive layer.
+      className="flex min-h-0 flex-1 flex-col"
     >
       {knownOff ? (
         <div className="flex flex-1 items-center justify-center">
@@ -70,10 +70,11 @@ export function StudioPanel(props: {
           scope={props.scope}
           threadId={props.threadId}
           workspaceRoot={props.workspaceRoot}
+          viewer={props.viewer ?? null}
           appId={appId}
           httpBaseUrl={httpBaseUrl}
         />
-      ) : activated && enabled && httpBaseUrl === null ? (
+      ) : enabled && httpBaseUrl === null ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState
             icon={<PlugZapIcon />}
