@@ -201,7 +201,7 @@ export function SettingsTab() {
         name="Providers"
         component={StandardProvidersScreen}
         getId={() => "Providers"}
-        options={{ title: m(msg("Providers")) }}
+        options={{ title: m(msg("Harnesses")) }}
       />
       <SettingsStack.Screen
         name="ServerSettings"

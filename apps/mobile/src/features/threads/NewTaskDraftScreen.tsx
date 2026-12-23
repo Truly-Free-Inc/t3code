@@ -1,3 +1,4 @@
+import { StarterPrompts } from "./StarterPrompts";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -796,6 +797,10 @@ export function NewTaskDraftScreen(props: {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  const starterPrompts =
+    flow.prompt.trim() === "" && !isComposerInteractionLocked ? (
+      <StarterPrompts onSelect={flow.setPrompt} />
+    ) : null;
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
@@ -813,6 +818,7 @@ export function NewTaskDraftScreen(props: {
         />
         {environmentControl}
       </View>
+      {starterPrompts}
       {shareUnavailableNotice}
     </View>
   ) : (
@@ -847,6 +853,7 @@ export function NewTaskDraftScreen(props: {
       </View>
 
       {environmentControl}
+      {starterPrompts}
       {shareUnavailableNotice}
     </View>
   );

@@ -10,13 +10,14 @@ import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/th
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import {
+  THREAD_STATUS_GROUP_LABELS,
   THREAD_STATUS_GROUPS,
   threadStatusGroup,
   type ThreadStatusGroup,
 } from "@t3tools/client-runtime/state/thread-status-groups";
 import { isListedThreadLineage } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { isElectron } from "../../env";
@@ -134,6 +135,7 @@ function AllThreadsRow({
 /** Every open thread across projects, machines and harnesses, filtered by what it needs. */
 export function AllThreadsPage() {
   const gt = useGT();
+  const m = useMessages();
   const [filter, setFilter] = useState<Filter>("all");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const now = useNowMinute();
@@ -177,14 +179,11 @@ export function AllThreadsPage() {
   const shown = filter === "all" ? rows : rows.filter((row) => row.group === filter);
   const filters: ReadonlyArray<{ value: Filter; label: string; count: number }> = [
     { value: "all", label: gt({ context: "thread filter" })`All`, count: rows.length },
-    { value: "needsYou", label: gt`Needs you`, count: countOf("needsYou") },
-    { value: "working", label: gt`Working`, count: countOf("working") },
-    { value: "failed", label: gt`Failed`, count: countOf("failed") },
-    {
-      value: "ready",
-      label: gt({ context: "thread filter, nothing running" })`Ready`,
-      count: countOf("ready"),
-    },
+    ...THREAD_STATUS_GROUPS.map((group) => ({
+      value: group,
+      label: m(THREAD_STATUS_GROUP_LABELS[group]),
+      count: countOf(group),
+    })),
   ];
 
   return (

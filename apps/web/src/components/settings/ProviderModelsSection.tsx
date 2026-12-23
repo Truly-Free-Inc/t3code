@@ -433,7 +433,7 @@ export function ProviderModelsSection({
       >
         {visibleModels.length === 0 ? (
           <p className="px-2 py-2 text-xs text-muted-foreground">
-            {isFiltering ? gt`No models match.` : gt`No models reported for this provider yet.`}
+            {isFiltering ? gt`No models match.` : gt`No models reported for this harness yet.`}
           </p>
         ) : null}
         {visibleModels.map((model, index) => {

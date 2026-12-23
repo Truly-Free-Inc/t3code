@@ -91,7 +91,7 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
       <SettingsRow
         className="@max-lg/setup:[&>div:first-child]:flex @max-lg/setup:[&>div:first-child]:items-stretch @max-lg/setup:[&>div:first-child]:gap-3"
         title={gt`Environment`}
-        description={gt`Device that runs this provider.`}
+        description={gt`Device that runs this harness.`}
         control={
           <div className="flex min-w-0 flex-col gap-2 sm:items-end">
             <span
@@ -126,7 +126,7 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
         />
       ) : null}
       {props.readOnly ? (
-        <SettingsRow title={gt`Setup unavailable`} description={gt`Provider setup is read-only.`} />
+        <SettingsRow title={gt`Setup unavailable`} description={gt`Harness setup is read-only.`} />
       ) : props.provider?.setup === undefined ? (
         <SettingsRow
           title={gt`Update required`}
@@ -241,7 +241,7 @@ function ProviderSetupActions({
     pendingRef.current = false;
     setPendingLabel(null);
     if (settled._tag === "Failure") {
-      setError(gt`Provider setup failed. Try again.`);
+      setError(gt`Harness setup failed. Try again.`);
       return false;
     }
     const result = settled.value;
@@ -251,7 +251,7 @@ function ProviderSetupActions({
         setError(
           failure instanceof Error
             ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : gt`Provider setup failed.`,
+            : gt`Harness setup failed.`,
         );
       }
       return false;
