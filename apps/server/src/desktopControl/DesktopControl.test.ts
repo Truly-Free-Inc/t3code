@@ -69,6 +69,7 @@ const setup = (options: {
   const pill = { newest: 0, unread: false };
   const sentTo: Array<{ threadId: string; text: string; revises?: boolean }> = [];
   const voices: Array<boolean> = [];
+  const cursors: Array<{ style: string; color: string }> = [];
   const nudged: Array<string> = [];
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
@@ -93,6 +94,7 @@ const setup = (options: {
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
     voice: (careful) => Effect.sync(() => void voices.push(careful)),
+    cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     act: (steps, generation) =>
       Effect.sync(() => {
         // As StopSignal.begin does: a batch from before the newest request posts nothing.
@@ -139,7 +141,7 @@ const setup = (options: {
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
     Layer.provide(Layer.succeed(ClickFinder.ClickFinder, finder)),
-    Layer.provide(
+    Layer.provideMerge(
       ServerSettingsService.layerTest({
         enableDesktopControl: options.enabled ?? true,
         desktopControlCarefulVoice: options.carefulVoice ?? false,
@@ -164,12 +166,30 @@ const setup = (options: {
     replies,
     answered,
     voices,
+    cursors,
     nudged,
     layer,
   };
 };
 
 describe("DesktopControl", () => {
+  it.effect("tells the helper the cursor style and colour, and again when they change", () => {
+    const { cursors, layer } = setup({});
+    return Effect.gen(function* () {
+      yield* DesktopControl.DesktopControl;
+      yield* Effect.yieldNow;
+      expect(cursors).toEqual([{ style: "named", color: "#6366f1" }]);
+      const settings = yield* ServerSettingsService;
+      yield* settings.updateSettings({
+        tandemCursorStyle: "reticle",
+        tandemCursorColor: "#f43f5e",
+      });
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      expect(cursors.at(-1)).toEqual({ style: "reticle", color: "#f43f5e" });
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("tells the helper whether to wait for finished sentences", () => {
     const { voices, layer } = setup({ carefulVoice: true });
     return Effect.gen(function* () {

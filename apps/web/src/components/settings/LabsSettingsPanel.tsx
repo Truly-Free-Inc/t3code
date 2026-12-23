@@ -29,6 +29,7 @@ import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SecretInput } from "./SecretInput";
+import { TandemCursorSettings } from "./TandemCursorSettings";
 import { TandemMemorySettings } from "./TandemMemorySettings";
 import { TandemModelSettings } from "./TandemModelSettings";
 import {
@@ -662,6 +663,7 @@ function DesktopControlRow() {
               </div>
             }
           />
+          <TandemCursorSettings />
           <TandemMemorySettings />
           <TandemModelSettings />
         </>
