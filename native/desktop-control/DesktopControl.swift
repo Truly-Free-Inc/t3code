@@ -517,6 +517,10 @@ func handle(_ line: String) async {
     let careful = request["careful"] as? Bool ?? false
     onMain { launcher.carefulVoice = careful }
     answer([:])
+  case "cursor":
+    let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)
+    onMain { cursorEngine.setLook(prefs) }
+    answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
   }

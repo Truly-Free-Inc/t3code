@@ -10,7 +10,9 @@ import {
   MessageId,
   type OrchestrationV2RunStatus,
   type RunId,
+  TANDEM_CURSOR_DEFAULT_COLOR,
   TANDEM_MESSAGE_ID_PREFIX,
+  type TandemCursorStyle,
   type ThreadId,
 } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
@@ -282,6 +284,11 @@ export class MacHelper extends Context.Service<
     readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Whether the pill waits for finished sentences before it sends speech. */
     readonly voice: (careful: boolean) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** How the agent cursor looks: a TandemCursorStyle and a `#rrggbb` colour. */
+    readonly cursor: (
+      style: TandemCursorStyle,
+      color: string,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
 
@@ -719,22 +726,31 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.map((current) => platform === "darwin" && current.enableDesktopControl),
     Effect.orElseSucceed(() => false),
   );
-  // Starting the helper and telling it how to listen; it forgets on a restart, so this runs then too.
+  // Starting the helper and telling it how to listen and look; it forgets on a restart, so this
+  // runs then too.
   const keep = Effect.gen(function* () {
     if (!(yield* wanted)) {
       yield* resetGenerations;
       return yield* helper.stop;
     }
-    const careful = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.desktopControlCarefulVoice),
-      Effect.orElseSucceed(() => false),
-    );
-    yield* helper.voice(careful).pipe(Effect.ignore);
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    yield* helper.voice(current?.desktopControlCarefulVoice === true).pipe(Effect.ignore);
+    yield* helper
+      .cursor(
+        current?.tandemCursorStyle ?? "named",
+        current?.tandemCursorColor ?? TANDEM_CURSOR_DEFAULT_COLOR,
+      )
+      .pipe(Effect.ignore);
   });
   yield* keep.pipe(Effect.forkScoped);
   yield* settings.streamChanges.pipe(
-    Stream.map(
-      (current) => `${current.enableDesktopControl}:${current.desktopControlCarefulVoice}`,
+    Stream.map((current) =>
+      [
+        current.enableDesktopControl,
+        current.desktopControlCarefulVoice,
+        current.tandemCursorStyle,
+        current.tandemCursorColor,
+      ].join(":"),
     ),
     Stream.changes,
     Stream.runForEach(() => keep),
@@ -1671,6 +1687,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
   const voice = (careful: boolean) =>
     request({ op: "voice", careful }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const cursor = (style: TandemCursorStyle, color: string) =>
+    request({ op: "cursor", style, color }, Duration.seconds(10)).pipe(Effect.flatMap(done));
 
   return MacHelper.of({
     info,
@@ -1685,6 +1703,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     reply,
     answer,
     voice,
+    cursor,
   });
 });
 
