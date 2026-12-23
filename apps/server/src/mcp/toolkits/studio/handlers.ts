@@ -25,6 +25,7 @@ import {
 } from "../../../studio/StudioAutomationBroker.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { callerAttachment, type ThreadAttachments, threadAttachments } from "./attachmentImport.ts";
 import { extractMedia, mediaNote } from "./commandMedia.ts";
 import {
   describeKeys,
@@ -312,15 +313,75 @@ const nextAfterOpen = (tab: StudioTabStatus): string =>
     ? "Find commands with studio_list_commands (search 'new' to start a document); look with studio_inspect_app."
     : "This app takes no commands from agents yet; look with studio_inspect_app or ask the user to edit.";
 
-export const openApp = Effect.fn("StudioTools.openApp")(function* (
+/** Sends an `open` and reads the tab status the window answers with. */
+const openedTab = Effect.fn("StudioTools.openedTab")(function* (
+  broker: Broker,
+  request: Omit<StudioAutomationInvokeInput, "timeoutMs">,
+  appId: StudioAppId,
+) {
+  const raw = yield* invoke(broker, { ...request, timeoutMs: OPEN_TIMEOUT_MS }, "open");
+  const tab = Option.getOrUndefined(decodeTabStatus(raw));
+  if (tab === undefined) {
+    return yield* studioError(
+      "app-error",
+      `Studio opened ${studioApp(appId).name} but reported no status. Call studio_get_status.`,
+    );
+  }
+  return tab;
+});
+
+const IMPORT_NEXT = (appId: StudioAppId) =>
+  `${studioApp(appId).name} added it to the open document, as a dropped file would be: it may also place it on a new track. Find the new asset with the app's assets.list command (studio_run_command), then use it, e.g. sampler.load to put a sample in a Sampler, and mute or remove that track if you only need the sample.`;
+
+const cannotImport = (appId: StudioAppId, name: string) => {
+  const app = studioApp(appId);
+  const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  return studioError(
+    "invalid-input",
+    `${app.name} can't import .${cut(extension, MAX_FIELD_CHARS)} files into an open document. Leave import off to open it in place of the document.`,
+  );
+};
+
+export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
   broker: Broker,
   threadId: string | null,
   input: {
     readonly appId?: StudioAppId | undefined;
     readonly path?: string | undefined;
     readonly import?: boolean | undefined;
+    readonly attachment?: string | undefined;
   },
+  attachments: ThreadAttachments<R>,
 ) {
+  if (input.attachment !== undefined) {
+    if (input.path !== undefined) {
+      return yield* studioError("invalid-input", "Pass path or attachment, not both.");
+    }
+    if (input.import !== true) {
+      return yield* studioError(
+        "invalid-input",
+        "attachment works only with import: true, adding it to the open document.",
+      );
+    }
+    const attachment = yield* callerAttachment(threadId, input.attachment, attachments);
+    const appId = input.appId ?? studioAppForPath(attachment.name)?.id;
+    if (appId === undefined) {
+      return yield* studioError(
+        "invalid-input",
+        `No Studio app imports ${cut(attachment.name, MAX_FIELD_CHARS)}. Pass appId to choose one.`,
+      );
+    }
+    // The name decides the type here and in the window, and is the name the app receives.
+    if (!studioAppImports(studioApp(appId), attachment.name)) {
+      return yield* cannotImport(appId, attachment.name);
+    }
+    const tab = yield* openedTab(
+      broker,
+      { threadId, operation: "open", appId, import: true, attachment, expectAppId: appId },
+      appId,
+    );
+    return { tab, imported: attachment.name, next: IMPORT_NEXT(appId) };
+  }
   if (input.path !== undefined && !isStudioWorkspaceRelativePath(input.path)) {
     return yield* studioError(
       "invalid-input",
@@ -342,16 +403,11 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
     if (input.path === undefined) {
       return yield* studioError("invalid-input", "import takes the path of the file to add.");
     }
-    const app = studioApp(appId);
-    if (!studioAppImports(app, input.path)) {
-      const extension = input.path.slice(input.path.lastIndexOf(".") + 1).toLowerCase();
-      return yield* studioError(
-        "invalid-input",
-        `${app.name} can't import .${cut(extension, MAX_FIELD_CHARS)} files into an open document. Leave import off to open it in place of the document.`,
-      );
+    if (!studioAppImports(studioApp(appId), input.path)) {
+      return yield* cannotImport(appId, input.path);
     }
   }
-  const raw = yield* invoke(
+  const tab = yield* openedTab(
     broker,
     {
       threadId,
@@ -360,23 +416,11 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
       ...(input.path === undefined ? {} : { path: input.path }),
       // Only into a tab of the caller's already showing the app: never a new or replaced one.
       ...(importing ? { import: true, expectAppId: appId } : {}),
-      timeoutMs: OPEN_TIMEOUT_MS,
     },
-    "open",
+    appId,
   );
-  const tab = Option.getOrUndefined(decodeTabStatus(raw));
-  if (tab === undefined) {
-    return yield* studioError(
-      "app-error",
-      `Studio opened ${studioApp(appId).name} but reported no status. Call studio_get_status.`,
-    );
-  }
   if (importing && input.path !== undefined) {
-    return {
-      tab,
-      imported: input.path,
-      next: `${studioApp(appId).name} added it to the open document, as a dropped file would be: it may also place it on a new track. Find the new asset with the app's assets.list command (studio_run_command), then use it, e.g. sampler.load to put a sample in a Sampler, and mute or remove that track if you only need the sample.`,
-    };
+    return { tab, imported: input.path, next: IMPORT_NEXT(appId) };
   }
   return { tab, next: nextAfterOpen(tab) };
 });
@@ -859,7 +903,7 @@ const handlersWith = (broker: Option.Option<Broker>) =>
     studio_open_app: McpToolAccess.audited(
       McpToolAccess.actsAsCaller((input) =>
         Effect.flatMap(studioCaller(broker), (caller) =>
-          openApp(caller.broker, caller.threadId, input),
+          openApp(caller.broker, caller.threadId, input, threadAttachments),
         ),
       ),
       WRITE_AUDIT_TIMEOUT,

@@ -58,7 +58,13 @@ const StudioOpenAppInput = Schema.Struct({
   import: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "true to add the file at `path` to the document already open (e.g. a sample into a SoundCraft session) instead of replacing it. Only for file types the app imports (SoundCraft: audio and MIDI), and only into this thread's tab already showing that app.",
+        "true to add the file at `path`, or the chat `attachment`, to the document already open (e.g. a sample into a SoundCraft session) instead of replacing it. Only for file types the app imports (SoundCraft: audio and MIDI), and only into this thread's tab already showing that app.",
+    }),
+  ),
+  attachment: Schema.optional(
+    Schema.String.annotate({
+      description:
+        'With `import`, in place of `path`: a file attached in this thread\'s chat, named as its `[Attached file "…"]` line shows it (e.g. song.wav), or by its id.',
     }),
   ),
 });
@@ -66,14 +72,16 @@ const StudioOpenAppInput = Schema.Struct({
 const StudioOpenAppResult = Schema.Struct({
   tab: StudioTabStatus.annotate({ description: "The Studio tab the app opened in." }),
   imported: Schema.optional(
-    Schema.String.annotate({ description: "With `import`: the file added to the open document." }),
+    Schema.String.annotate({
+      description: "With `import`: the file or attachment added to the open document.",
+    }),
   ),
   next: Next,
 });
 
 const StudioOpenAppTool = Tool.make("studio_open_app", {
   description:
-    "Open an app in this thread's Studio tab, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. Studio opens in this thread's own tab, never another thread's, and works while the user views another thread. A path, or a different app, replaces the tab's document; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. With `import`, the file is added to the open document instead. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the tab's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
+    "Open an app in this thread's Studio tab, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. Studio opens in this thread's own tab, never another thread's, and works while the user views another thread. A path, or a different app, replaces the tab's document; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. With `import`, a file or chat attachment is added to the open document instead. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the tab's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
   parameters: StudioOpenAppInput,
   success: StudioOpenAppResult,
   failure: StudioToolFailure,

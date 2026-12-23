@@ -26,7 +26,11 @@ import {
   type StudioSaveTarget,
   type StudioWrite,
 } from "./studioDocumentLogic";
-import { studioWriteFailureReason, type StudioFileWriteOutcome } from "./studioAutomationDispatch";
+import {
+  studioWriteFailureReason,
+  type StudioFileSource,
+  type StudioFileWriteOutcome,
+} from "./studioAutomationDispatch";
 import { registerStudioFileReader, registerStudioFileWriter } from "./studioConnections";
 import { studioSession, useStudioStore, type StudioDocument } from "./studioStore";
 
@@ -91,23 +95,28 @@ export function useStudioDocument(input: {
   const loadFailed = (name: string, reason: string) =>
     setNotice(gt`Couldn't open ${{ name }} from the project: ${{ reason }}.`);
 
-  /** A workspace file's bytes, read through a short-lived asset URL. */
+  /** A workspace file's or chat attachment's bytes, read through a short-lived asset URL. */
   const readWorkspaceFile = useStableCallback(
-    async (
-      file: { readonly cwd: string; readonly relativePath: string },
-      signal: AbortSignal,
-    ): Promise<ArrayBuffer> => {
+    async (file: StudioFileSource, signal: AbortSignal): Promise<ArrayBuffer> => {
       if (httpBaseUrl === null) throw new Error("The environment is not connected.");
       const minted = await createAssetUrl(
         {
           environmentId,
           input: {
-            resource: {
-              _tag: "draft-workspace-file",
-              cwd: file.cwd,
-              path: file.relativePath,
-              disposition: "attachment",
-            },
+            resource:
+              "attachmentId" in file
+                ? {
+                    _tag: "attachment",
+                    attachmentId: file.attachmentId,
+                    fileName: file.name,
+                    disposition: "attachment",
+                  }
+                : {
+                    _tag: "draft-workspace-file",
+                    cwd: file.cwd,
+                    path: file.relativePath,
+                    disposition: "attachment",
+                  },
           },
         },
         { signal },

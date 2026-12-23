@@ -149,6 +149,17 @@ types an app adds, and `studio_open_app`'s `import` is allowed only for those: i
 through the caller's tab already showing that app, without touching the tab's document or the
 dirty guard. Sending any other type down that path would replace unsaved work behind the guard.
 
+`import` also takes a chat attachment (`attachment`, in place of `path`), named as the agent's
+`[Attached file "…"]` line shows it, or by id. The tool looks it up among the calling thread's own
+message attachments, the same membership test `t3_thread_send_attachments` applies, before
+anything is read or sent, so an attachment another thread sent into this one counts and one only
+in another thread never does. Never resolve one by parsing the thread segment of its id: it is
+lowercased and cut short. The broker request carries the attachment's id and name, not a path,
+and the window reads it through an `attachment` asset URL it mints like a workspace file's. The
+name, not the stored file, decides the type in the tool and the window and is the name the app
+receives, so the check and the app always see the same type
+([attachmentImport.ts](../../apps/server/src/mcp/toolkits/studio/attachmentImport.ts)).
+
 Capabilities differ by app and version: some builds take the files bridge (open and save project
 files), some expose the page API (`window.<app>`, which agents drive), some both. Hosts report what
 the open app actually answered (`files`, `api` in `StudioTabStatus`), and what agents are told

@@ -191,6 +191,35 @@ it.effect("sends open to a window without the thread's tab and returns its answe
   }),
 );
 
+it.effect("sends a chat attachment's import to the caller's tab of that app", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const delivered = yield* Queue.unbounded<Delivered>();
+    const sound = tab({ appId: "soundcraft" });
+    yield* connectHost(broker, "client-1", status({ tabs: [sound] }), delivered);
+
+    const attachment = {
+      id: "thread-1-00000000-0000-4000-8000-000000000001-wav",
+      name: "song.wav",
+    };
+    const call = yield* broker
+      .invoke({
+        threadId: "thread-1",
+        operation: "open",
+        appId: "soundcraft",
+        import: true,
+        attachment,
+        expectAppId: "soundcraft",
+      })
+      .pipe(Effect.forkScoped);
+    const request = yield* Queue.take(delivered);
+    expect(request).toMatchObject({ operation: "open", import: true, attachment });
+    expect(request).not.toHaveProperty("path");
+    yield* answer(broker, request, sound);
+    expect(yield* Fiber.join(call)).toEqual(sound);
+  }),
+);
+
 it.effect("explains why a request cannot run", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;

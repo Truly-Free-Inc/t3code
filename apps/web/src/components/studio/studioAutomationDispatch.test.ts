@@ -87,7 +87,8 @@ function fakeWindow(
     saveFile: options.saveFile ?? (async () => ({ status: "saved" })),
     readFile:
       options.readFile ??
-      (async (_scope, file) => new TextEncoder().encode(file.relativePath).buffer),
+      (async (_scope, file) =>
+        new TextEncoder().encode("relativePath" in file ? file.relativePath : file.name).buffer),
   };
   const register = (scope: string, entry: StudioConnectionEntry) => {
     entries.set(scope, entry);
@@ -251,7 +252,7 @@ describe("import into the open document", () => {
     await expect(
       dispatchStudioAutomationRequest(win, importing("t2", "kick.wav")),
     ).resolves.toMatchObject({ ok: true });
-    expect(readFile.mock.calls[0]?.[1].cwd).toBe("/ws/t2");
+    expect(readFile.mock.calls[0]?.[1]).toMatchObject({ cwd: "/ws/t2" });
     expect(app.open).toHaveBeenCalledOnce();
   });
 
@@ -295,6 +296,64 @@ describe("import into the open document", () => {
     expect(own.open).not.toHaveBeenCalled();
     expect(readFile).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("import a chat attachment into the open document", () => {
+  const attachment = { id: "t1-00000000-0000-4000-8000-000000000001-wav", name: "song.wav" };
+  const importing = (threadId: string, file = attachment) =>
+    request({ operation: "open", threadId, appId: "soundcraft", import: true, attachment: file });
+  const host = () => ({ ...connection(), open: vi.fn<StudioHostConnection["open"]>() });
+  const soundcraft = status({ appId: "soundcraft", documentPath: "song.scraft", api: true });
+
+  it("reads the attachment the server named and adds it under its name, without a workspace", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>(async () => new ArrayBuffer(4));
+    // t-root's workspace is unknown: an attachment doesn't need one.
+    const { win, register, calls } = fakeWindow({ tabs: [ownTab("t-root")], readFile });
+    const app = host();
+    register(tabScope(ref("t-root")), { connection: app, status: soundcraft });
+    await expect(dispatchStudioAutomationRequest(win, importing("t-root"))).resolves.toMatchObject({
+      ok: true,
+      result: { tabId: "studio:tab", appId: "soundcraft" },
+    });
+    expect(readFile).toHaveBeenCalledWith(
+      tabScope(ref("t-root")),
+      expect.objectContaining({ attachmentId: attachment.id, name: "song.wav" }),
+    );
+    expect(app.open).toHaveBeenCalledWith("song.wav", expect.any(ArrayBuffer));
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an attachment the app can't import, without reading it", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>();
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1")], readFile });
+    const app = host();
+    register(tabScope(ref("t1")), { connection: app, status: soundcraft });
+    const answer = await dispatchStudioAutomationRequest(
+      win,
+      importing("t1", { id: "t1-00000000-0000-4000-8000-000000000002-png", name: "cover.png" }),
+    );
+    expect(answer).toEqual({
+      ok: false,
+      error:
+        "SoundCraft can't import .png files into an open document. Leave import off to open it in place of the document.",
+    });
+    expect(readFile).not.toHaveBeenCalled();
+    expect(app.open).not.toHaveBeenCalled();
+  });
+
+  it("fails cleanly when the attachment's URL is refused, adding nothing", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>(async () => {
+      throw new Error("Invalid or expired asset URL.");
+    });
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1")], readFile });
+    const app = host();
+    register(tabScope(ref("t1")), { connection: app, status: soundcraft });
+    await expect(dispatchStudioAutomationRequest(win, importing("t1"))).resolves.toEqual({
+      ok: false,
+      error: "Couldn't read song.wav: Invalid or expired asset URL.",
+    });
+    expect(app.open).not.toHaveBeenCalled();
   });
 });
 

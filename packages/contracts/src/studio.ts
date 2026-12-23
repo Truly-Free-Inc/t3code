@@ -192,6 +192,11 @@ export const StudioAutomationRequest = Schema.Struct({
    * app's host `open`, instead of replacing it. The app must list the file's extension as importable.
    */
   import: Schema.optional(Schema.Boolean),
+  /**
+   * `open` with `import`, in place of `path`: a chat attachment the server found in the calling
+   * thread's messages. The window reads it through an attachment asset URL; `name` decides the type.
+   */
+  attachment: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** `request`: a control method of the open app's page API, such as `engine.execute`. */
   method: Schema.optional(Schema.String),
   params: Schema.optional(Schema.Unknown),
