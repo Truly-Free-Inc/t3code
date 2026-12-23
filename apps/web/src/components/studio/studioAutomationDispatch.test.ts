@@ -359,6 +359,37 @@ describe("dispatchStudioAutomationRequest", () => {
     ).resolves.toEqual({ ok: false, error: "Unknown method bad" });
   });
 
+  it("checks the expected app on the caller's tab it picks, never on another thread's", async () => {
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1"), ownTab("t2")] });
+    const call = vi.fn(async () => ({ ok: true }));
+    register(tabScope(ref("t1")), {
+      connection: connection(call),
+      status: status({ appId: "soundcraft", api: true }),
+    });
+    register(tabScope(ref("t2")), {
+      connection: connection(call),
+      status: status({ appId: "vectorcraft", api: true }),
+    });
+    const run = (threadId: string) =>
+      dispatchStudioAutomationRequest(
+        win,
+        request({
+          operation: "request",
+          threadId,
+          method: "engine.execute",
+          params: { command: "x" },
+          expectAppId: "vectorcraft",
+        }),
+      );
+    await expect(run("t1")).resolves.toEqual({
+      ok: false,
+      error:
+        "SoundCraft is open in this thread's Studio tab, not VectorCraft. Nothing ran; call studio_open_app first.",
+    });
+    expect(call).not.toHaveBeenCalled();
+    await expect(run("t2")).resolves.toEqual({ ok: true, result: { ok: true } });
+  });
+
   describe("agent cursor", () => {
     const FRAMES: Record<string, StudioFrameGrid> = {
       blank: { width: 4, height: 2, data: new Uint8ClampedArray(32).fill(255) },

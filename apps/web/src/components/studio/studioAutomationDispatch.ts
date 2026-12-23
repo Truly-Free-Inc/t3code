@@ -342,9 +342,17 @@ async function callApp(
     };
   }
   const thread = threadRef(win.environmentId, request.threadId);
-  const tab = reachableTab(win, win.studioTabScope(thread), thread.threadId);
+  const { expectAppId } = request;
+  const tab = reachableTab(win, win.studioTabScope(thread, expectAppId), thread.threadId);
   const entry = tab === null ? undefined : win.entries().get(tab.scope);
   if (!entry || tab === null) return { ok: false, error: NO_TAB_ERROR };
+  if (expectAppId !== undefined && entry.status.appId !== expectAppId) {
+    const open = entry.status.appId === null ? "No app" : studioApp(entry.status.appId).name;
+    return {
+      ok: false,
+      error: `${open} is open in this thread's Studio tab, not ${studioApp(expectAppId).name}. Nothing ran; call studio_open_app first.`,
+    };
+  }
   const { scope } = tab;
   // The caller's workspace, even when it drives a tab another thread shared with it.
   const cwd = win.workspaceRoot(thread);

@@ -2,13 +2,16 @@ import type { StudioHostStatus, StudioTabStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   StudioAutomationError,
   type StudioAutomationBroker,
   type StudioAutomationInvokeInput,
 } from "../../../studio/StudioAutomationBroker.ts";
+import { MAX_AUDIO_BYTES } from "./commandMedia.ts";
 import {
   MAX_RESULT_CHARS,
   getStatus,
@@ -53,6 +56,36 @@ const fakeBroker = (
 const failing = (reason: StudioAutomationError["reason"]) =>
   fakeBroker(() => Effect.fail(new StudioAutomationError({ reason, message: "Window said no." })))
     .broker;
+
+const pngOf = (width: number, height: number) => {
+  const png = Buffer.alloc(24);
+  png.writeUInt32BE(0x89504e47, 0);
+  png.writeUInt32BE(0x0d0a1a0a, 4);
+  png.writeUInt32BE(0x49484452, 12);
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
+  return png.toString("base64");
+};
+
+/** A mono 16-bit WAV of `seconds` at 8 kHz. */
+const wavOf = (seconds: number) => {
+  const dataBytes = seconds * 16_000;
+  const wav = Buffer.alloc(44 + dataBytes);
+  wav.write("RIFF", 0, "ascii");
+  wav.writeUInt32LE(36 + dataBytes, 4);
+  wav.write("WAVE", 8, "ascii");
+  wav.write("fmt ", 12, "ascii");
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8_000, 24);
+  wav.writeUInt32LE(16_000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36, "ascii");
+  wav.writeUInt32LE(dataBytes, 40);
+  return wav.toString("base64");
+};
 
 describe("studio tool handlers", () => {
   it.effect("map each broker failure to a sentence with the next step", () =>
@@ -347,6 +380,352 @@ describe("studio tool handlers", () => {
       );
       expect(outside.reason).toBe("invalid-input");
       expect(calls).toHaveLength(1);
+
+      // A batch's saveTo goes with its last item only.
+      const batch = fakeBroker((input) =>
+        Effect.succeed(input.saveTo === undefined ? "ok" : reply),
+      );
+      const batchSaved = yield* runCommand(batch.broker, "t", {
+        commands: [{ command: "clip.add" }, { command: "document.export" }],
+        saveTo: "art/logo.svg",
+      });
+      expect(batch.calls.map((call) => call.saveTo)).toEqual([undefined, "art/logo.svg"]);
+      expect(batchSaved.saveTo).toEqual(reply.saveTo);
+      expect(batchSaved.results).toEqual(["ok", reply.result]);
+    }),
+  );
+
+  it.effect("takes command or commands, never both or neither, before anything is sent", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() => Effect.succeed("ok"));
+      const neither = yield* runCommand(broker, "t", {}).pipe(Effect.flip);
+      expect(neither.reason).toBe("invalid-input");
+      expect(neither.message).toContain("Nothing ran");
+      const both = yield* runCommand(broker, "t", {
+        command: "a",
+        commands: [{ command: "b" }],
+      }).pipe(Effect.flip);
+      expect(both.message).toContain("not both");
+      const empty = yield* runCommand(broker, "t", { commands: [] }).pipe(Effect.flip);
+      expect(empty.reason).toBe("invalid-input");
+      const tooMany = yield* runCommand(broker, "t", {
+        commands: Array.from({ length: 201 }, () => ({ command: "a" })),
+      }).pipe(Effect.flip);
+      expect(tooMany.message).toContain("200");
+      const pagedBatch = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }],
+        resultPath: "items",
+      }).pipe(Effect.flip);
+      expect(pagedBatch.message).toContain("resultPath");
+      expect(calls).toEqual([]);
+    }),
+  );
+
+  it.effect("runs a batch in order and stops at the first failure with counts", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker((input) => {
+        const { command } = input.params as { command: string };
+        return command === "bad"
+          ? Effect.fail(new StudioAutomationError({ reason: "app-error", message: "No clip." }))
+          : Effect.succeed({ ran: command });
+      });
+      const ran = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }, { command: "b" }, { command: "bad" }, { command: "d" }],
+      });
+      expect(calls.map((call) => (call.params as { command: string }).command)).toEqual([
+        "a",
+        "b",
+        "bad",
+      ]);
+      expect(ran).toMatchObject({
+        completed: 2,
+        total: 4,
+        results: [{ ran: "a" }, { ran: "b" }],
+        failedIndex: 2,
+        truncated: false,
+      });
+      expect(ran.error).toContain("The app refused: No clip.");
+      expect(ran.next).toContain("1 did not run");
+
+      // Nothing ran yet, so a first item's failure is the call's failure, as for one command.
+      const first = yield* runCommand(broker, "t", {
+        commands: [{ command: "bad" }, { command: "a" }],
+      }).pipe(Effect.flip);
+      expect(first.message).toContain("The app refused: No clip.");
+      expect(first.message).toContain("(Item 0 of 2; no later item ran.)");
+
+      // An item that timed out may have run, so the next step is to look, not to resend it.
+      const slow = yield* runCommand(
+        fakeBroker((input) =>
+          (input.params as { command: string }).command === "slow"
+            ? Effect.fail(new StudioAutomationError({ reason: "timeout", message: "Slow." }))
+            : Effect.succeed("ok"),
+        ).broker,
+        "t",
+        { commands: [{ command: "a" }, { command: "slow" }] },
+      );
+      expect(slow.error).toContain("may still have run");
+      expect(slow.next).toContain("studio_inspect_app");
+    }),
+  );
+
+  it.effect("fills $<index>.<path> params from earlier results", () =>
+    Effect.gen(function* () {
+      const results: Record<string, unknown> = {
+        track: { id: "track-1" },
+        clip: { clip: { id: "clip-1", notes: [{ id: "note-1" }] } },
+      };
+      const { broker, calls } = fakeBroker((input) =>
+        Effect.succeed(results[(input.params as { command: string }).command] ?? "ok"),
+      );
+      const ran = yield* runCommand(broker, "t", {
+        commands: [
+          { command: "track" },
+          { command: "clip", params: { trackId: "$0.id" } },
+          {
+            command: "note",
+            params: { clipId: "$1.clip.id", where: { ids: ["$1.clip.notes.0.id", 3] }, price: "$" },
+          },
+          { command: "note", params: { clipId: "$1.clip.nope" } },
+        ],
+      });
+      expect(calls[1]?.params).toEqual({ command: "clip", params: { trackId: "track-1" } });
+      expect(calls[2]?.params).toEqual({
+        command: "note",
+        params: { clipId: "clip-1", where: { ids: ["note-1", 3] }, price: "$" },
+      });
+      expect(ran.completed).toBe(3);
+      expect(ran.failedIndex).toBe(3);
+      expect(ran.error).toContain('"$1.clip.nope"');
+      expect(calls).toHaveLength(3);
+
+      const forward = yield* runCommand(broker, "t", {
+        commands: [{ command: "track" }, { command: "clip", params: { id: "$1.id" } }],
+      });
+      expect(forward.failedIndex).toBe(1);
+      expect(forward.error).toContain("earlier");
+    }),
+  );
+
+  it.effect("takes one screenshot at the end of a batch, even after a failure", () =>
+    Effect.gen(function* () {
+      const png = Buffer.alloc(24);
+      png.writeUInt32BE(0x89504e47, 0);
+      png.writeUInt32BE(0x49484452, 12);
+      png.writeUInt32BE(320, 16);
+      png.writeUInt32BE(200, 20);
+      const { broker, calls } = fakeBroker((input) =>
+        input.method === "ui.screenshot"
+          ? Effect.succeed({ png: png.toString("base64") })
+          : (input.params as { command: string }).command === "bad"
+            ? Effect.fail(new StudioAutomationError({ reason: "app-error", message: "No." }))
+            : Effect.succeed("ok"),
+      );
+      const looked = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }, { command: "b" }, { command: "c" }],
+        look: true,
+      });
+      expect(calls.map((call) => call.method)).toEqual([
+        "engine.execute",
+        "engine.execute",
+        "engine.execute",
+        "ui.screenshot",
+      ]);
+      expect(looked.screenshot).toMatchObject({ width: 320, height: 200 });
+
+      const partial = yield* runCommand(broker, "t", {
+        commands: [{ command: "a" }, { command: "bad" }, { command: "c" }],
+        look: true,
+      });
+      expect(partial.failedIndex).toBe(1);
+      expect(partial.screenshot).toMatchObject({ width: 320 });
+      expect(calls.slice(4).map((call) => call.method)).toEqual([
+        "engine.execute",
+        "engine.execute",
+        "ui.screenshot",
+      ]);
+    }),
+  );
+
+  it.effect("keeps a batch's counts when its results are cut to the budget", () =>
+    Effect.gen(function* () {
+      const fat = { blob: "x".repeat(2_000) };
+      const { broker } = fakeBroker(() => Effect.succeed(fat));
+      const ran = yield* runCommand(broker, "t", {
+        commands: Array.from({ length: 200 }, () => ({ command: "a" })),
+      });
+      expect(ran.completed).toBe(200);
+      expect(ran.total).toBe(200);
+      expect(ran.truncated).toBe(true);
+      expect(ran.results).toHaveLength(200);
+      expect(JSON.stringify(ran.results).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    }),
+  );
+
+  it.effect("stops a batch at its deadline and says the rest did not run", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() => Effect.sleep("100 seconds").pipe(Effect.as("ok")));
+      const fiber = yield* runCommand(broker, "t", {
+        commands: Array.from({ length: 5 }, () => ({ command: "a" })),
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 minutes");
+      const ran = yield* Fiber.join(fiber);
+      expect(ran.completed).toBe(3);
+      expect(ran.total).toBe(5);
+      expect(ran.failedIndex).toBe(3);
+      expect(ran.error).toContain("did not run");
+      expect(calls).toHaveLength(3);
+      expect(calls.every((call) => (call.timeoutMs ?? 0) <= 60_000)).toBe(true);
+    }),
+  );
+
+  it.effect("refuses when the expected app is not the one open", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = fakeBroker(() =>
+        Effect.fail(
+          new StudioAutomationError({
+            reason: "wrong-app",
+            message: "VectorCraft is open, not SoundCraft. Call studio_open_app first.",
+          }),
+        ),
+      );
+      const run = yield* runCommand(broker, "t", { command: "a", appId: "soundcraft" }).pipe(
+        Effect.flip,
+      );
+      expect(run.reason).toBe("wrong-app");
+      expect(run.message).toBe("VectorCraft is open, not SoundCraft. Call studio_open_app first.");
+      const list = yield* listCommands(broker, "t", { appId: "soundcraft" }).pipe(Effect.flip);
+      expect(list.message).toContain("Call studio_open_app first");
+      expect(calls.map((call) => call.expectAppId)).toEqual(["soundcraft", "soundcraft"]);
+    }),
+  );
+
+  it.effect("reads part of a command's result with resultPath, paging arrays", () =>
+    Effect.gen(function* () {
+      const plugins = Array.from({ length: 150 }, (_, index) => ({ id: `plugin-${index}` }));
+      const { broker } = fakeBroker(() =>
+        Effect.succeed({ meta: { version: "2" }, plugins, effects: [] }),
+      );
+      const page = yield* runCommand(broker, "t", {
+        command: "engine.plugins",
+        resultPath: "plugins",
+        offset: 100,
+        limit: 30,
+      });
+      expect(page.result).toEqual(plugins.slice(100, 130));
+      expect(page.total).toBe(150);
+      expect(page.next).toContain("offset 130");
+      expect(page.next).toContain("runs the command again");
+
+      const version = yield* runCommand(broker, "t", {
+        command: "engine.plugins",
+        resultPath: "meta.version",
+      });
+      expect(version).toEqual({ result: "2", truncated: false });
+
+      const missing = yield* runCommand(broker, "t", {
+        command: "engine.plugins",
+        resultPath: "instruments",
+      });
+      expect(missing.result).toBeUndefined();
+      expect(missing.next).toContain("meta, plugins, effects");
+
+      // A whole result past the budget names its keys, so the next call can pick one.
+      const huge = { plugins: Array.from({ length: 5_000 }, (_, index) => ({ id: index })) };
+      const cut = yield* runCommand(fakeBroker(() => Effect.succeed(huge)).broker, "t", {
+        command: "engine.plugins",
+      });
+      expect(cut.truncated).toBe(true);
+      expect(cut.next).toContain("resultPath");
+      expect(cut.next).toContain("plugins");
+
+      // A result that is itself a long list pages without resultPath.
+      const list = fakeBroker(() => Effect.succeed(huge.plugins)).broker;
+      const listCut = yield* runCommand(list, "t", { command: "engine.plugins" });
+      expect(listCut.next).toContain("list of 5000");
+      const listPage = yield* runCommand(list, "t", { command: "engine.plugins", limit: 10 });
+      expect(listPage.result).toEqual(huge.plugins.slice(0, 10));
+      expect(listPage.total).toBe(5_000);
+    }),
+  );
+
+  it.effect("returns images and audio in a command's result as media, with markers", () =>
+    Effect.gen(function* () {
+      const preview = {
+        dataBase64: wavOf(4),
+        spectrogramPngBase64: pngOf(512, 160),
+        measurements: { peakDb: -1.2 },
+      };
+      const { broker } = fakeBroker(() => Effect.succeed(preview));
+      // Audio comes only when asked for, since a client may turn it into text.
+      const quiet = yield* runCommand(broker, "t", { command: "audio.render_preview" });
+      expect(quiet.result).toMatchObject({
+        dataBase64: "[audio/wav, 4.0 s, 63 KB, not attached: pass audio true]",
+        spectrogramPngBase64: "[image, 512x160, in this result]",
+      });
+      expect(quiet.media?.map((block) => block.type)).toEqual(["image"]);
+
+      const ran = yield* runCommand(broker, "t", { command: "audio.render_preview", audio: true });
+      expect(ran.result).toEqual({
+        dataBase64: "[audio/wav, 4.0 s, 63 KB, in this result]",
+        spectrogramPngBase64: "[image, 512x160, in this result]",
+        measurements: { peakDb: -1.2 },
+      });
+      expect(ran.media).toEqual([
+        {
+          type: "audio",
+          mimeType: "audio/wav",
+          data: preview.dataBase64,
+          seconds: 4,
+          bytes: 64_044,
+        },
+        {
+          type: "image",
+          mimeType: "image/png",
+          data: preview.spectrogramPngBase64,
+          width: 512,
+          height: 160,
+        },
+      ]);
+
+      // A batch attaches its last item's media only.
+      const batch = yield* runCommand(broker, "t", {
+        commands: [{ command: "audio.render_preview" }, { command: "audio.render_preview" }],
+        audio: true,
+      });
+      expect(batch.media).toHaveLength(2);
+      expect(batch.results?.[1]).toMatchObject({
+        dataBase64: "[audio/wav, 4.0 s, 63 KB, in this result]",
+      });
+
+      // Past the size caps, the marker stays and the block is left out.
+      const huge = {
+        dataBase64: wavOf(4) + "A".repeat(Math.ceil((MAX_AUDIO_BYTES * 4) / 3)),
+        spectrogramPngBase64: pngOf(512, 160) + "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH),
+      };
+      const big = yield* runCommand(fakeBroker(() => Effect.succeed(huge)).broker, "t", {
+        command: "audio.render_preview",
+        audio: true,
+      });
+      expect(big.media).toBeUndefined();
+      expect(big.result).toMatchObject({
+        dataBase64: expect.stringContaining("too large to return"),
+        spectrogramPngBase64: "[image, 512x160, too large to return]",
+      });
+      expect(big.next).toContain("not attached");
+
+      // saveTo writes the file, so it is not attached as well.
+      const saved = yield* runCommand(
+        fakeBroker(() =>
+          Effect.succeed({
+            result: preview,
+            saveTo: { status: "saved", path: "mix.wav", bytes: 64_044 },
+          }),
+        ).broker,
+        "t",
+        { command: "audio.render_preview", saveTo: "mix.wav", audio: true },
+      );
+      expect(saved.media?.map((block) => block.type)).toEqual(["image"]);
     }),
   );
 

@@ -174,6 +174,8 @@ export const StudioAutomationRequest = Schema.Struct({
    * text `data`) to, after the user confirms. The host then answers with a StudioSaveToReply.
    */
   saveTo: Schema.optional(Schema.String),
+  /** `request`: refuse unless the caller's tab the window picks shows this app. */
+  expectAppId: Schema.optional(StudioAppId),
   timeoutMs: Schema.Number,
 });
 export type StudioAutomationRequest = typeof StudioAutomationRequest.Type;

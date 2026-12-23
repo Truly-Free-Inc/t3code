@@ -227,6 +227,32 @@ it.effect("explains why a request cannot run", () =>
       message:
         "FigCraft in this Hub can't take agent commands yet (its version has no command API).",
     });
+
+    // The expected app is checked on the caller's own tabs, before anything is sent: another
+    // thread's tab showing that app in the same window does not count.
+    yield* connectHost(
+      broker,
+      "client-3",
+      status({
+        tabs: [
+          tab({ tabId: "studio:3", ownerThreadId: "thread-3", appId: "soundcraft" }),
+          tab({ tabId: "studio:4", ownerThreadId: "thread-4", appId: "vectorcraft" }),
+        ],
+      }),
+      delivered,
+    );
+    const wrongApp = yield* broker
+      .invoke({
+        threadId: "thread-3",
+        operation: "request",
+        method: "engine.execute",
+        expectAppId: "vectorcraft",
+      })
+      .pipe(Effect.asVoid, Effect.flip);
+    expect(wrongApp).toMatchObject({
+      reason: "wrong-app",
+      message: "SoundCraft is open, not VectorCraft. Call studio_open_app first.",
+    });
     expect(yield* Queue.size(delivered)).toBe(0);
   }),
 );

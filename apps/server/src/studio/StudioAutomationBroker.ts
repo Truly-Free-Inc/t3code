@@ -36,6 +36,7 @@ export class StudioAutomationError extends Schema.TaggedError<StudioAutomationEr
       "busy",
       "disconnected",
       "app-error",
+      "wrong-app",
     ]),
     message: Schema.String,
   },
@@ -50,6 +51,10 @@ export interface StudioAutomationInvokeInput {
   readonly method?: string;
   readonly params?: unknown;
   readonly saveTo?: string;
+  /**
+   * Refuse unless one of the caller's tabs shows this app; the window checks the tab it picks too.
+   */
+  readonly expectAppId?: StudioAppId;
   readonly timeoutMs?: number;
 }
 
@@ -318,6 +323,25 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
       Effect.gen(function* () {
         const host = yield* pickHost(current.hosts.values(), input);
         const tabs = reachableTabs(host, input.threadId);
+        // The caller's own and shared tabs, never what another thread's tab shows.
+        if (
+          input.expectAppId !== undefined &&
+          !tabs.some((tab) => tab.appId === input.expectAppId)
+        ) {
+          const expected = studioApp(input.expectAppId).name;
+          const openAppId = tabs.find((tab) => tab.appId !== null)?.appId ?? null;
+          return yield* new StudioAutomationError(
+            openAppId === null
+              ? {
+                  reason: "not-open",
+                  message: `Studio has no app open, not ${expected}. Call studio_open_app first.`,
+                }
+              : {
+                  reason: "wrong-app",
+                  message: `${studioApp(openAppId).name} is open, not ${expected}. Call studio_open_app first.`,
+                },
+          );
+        }
         if (input.operation === "request" && !tabs.some((tab) => tab.api)) {
           const appId = tabs[0]?.appId;
           const name = appId ? studioApp(appId).name : "Studio";
@@ -350,6 +374,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
             ...(input.method === undefined ? {} : { method: input.method }),
             ...(input.params === undefined ? {} : { params: input.params }),
             ...(input.saveTo === undefined ? {} : { saveTo: input.saveTo }),
+            ...(input.expectAppId === undefined ? {} : { expectAppId: input.expectAppId }),
             timeoutMs,
           },
         });

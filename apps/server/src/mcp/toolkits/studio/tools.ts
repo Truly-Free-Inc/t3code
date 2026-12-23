@@ -22,6 +22,7 @@ export class StudioToolError extends Schema.TaggedError<StudioToolError>()("Stud
     "busy",
     "disconnected",
     "app-error",
+    "wrong-app",
     "invalid-input",
     "too-large",
   ]),
@@ -110,7 +111,12 @@ const StudioGetStatusTool = Tool.make("studio_get_status", {
 export const STUDIO_COMMANDS_DEFAULT_LIMIT = 40;
 const STUDIO_COMMANDS_MAX_LIMIT = 100;
 
+const ExpectedApp = (description: string) => Schema.optional(StudioAppId.annotate({ description }));
+
 const StudioListCommandsInput = Schema.Struct({
+  appId: ExpectedApp(
+    "The app you expect open. If another app is open, the call fails instead of listing its commands.",
+  ),
   query: Schema.optional(
     Schema.String.annotate({
       description:
@@ -166,26 +172,73 @@ const StudioScreenshotMetadata = Schema.Struct({
   height: Schema.Number,
 });
 
+export const STUDIO_BATCH_MAX = 200;
+export const STUDIO_RESULT_PAGE_DEFAULT = 50;
+const STUDIO_RESULT_PAGE_MAX = 500;
+
+const CommandParams = Schema.Record(Schema.String, Schema.Unknown);
+
 const StudioRunCommandInput = Schema.Struct({
-  command: Schema.String.check(Schema.isMinLength(1)).annotate({
-    description: "A command id from studio_list_commands, e.g. shape.rectangle.",
-  }),
+  command: Schema.optional(
+    Schema.String.check(Schema.isMinLength(1)).annotate({
+      description: "A command id from studio_list_commands, e.g. shape.rectangle.",
+    }),
+  ),
   params: Schema.optional(
-    Schema.Record(Schema.String, Schema.Unknown).annotate({
+    CommandParams.annotate({
       description:
         'The command\'s parameters as a JSON object, per its `params` hint, e.g. {"x": 10, "y": 10}.',
     }),
   ),
+  commands: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        command: Schema.String.check(Schema.isMinLength(1)).annotate({
+          description: "A command id.",
+        }),
+        params: Schema.optional(CommandParams.annotate({ description: "Its parameters." })),
+      }),
+    )
+      .check(Schema.isMaxLength(STUDIO_BATCH_MAX))
+      .annotate({
+        description: `Instead of command and params: up to ${STUDIO_BATCH_MAX} commands run in order, stopping at the first failure, e.g. [{"command": "track.add"}, {"command": "clip.add", "params": {"trackId": "$0.id"}}]. A string param "$<index>.<path>" becomes that value from an earlier item's result; such strings are always read this way.`,
+      }),
+  ),
+  appId: ExpectedApp(
+    "The app you expect open. If another app is open, nothing runs and the call fails.",
+  ),
   look: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "True to also return a screenshot of the app after the command, to see its effect. Default false.",
+        "True to also return a screenshot of the app after the command, or after a batch's last item. Default false.",
+    }),
+  ),
+  audio: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "True to attach audio a command returns. Default false.",
     }),
   ),
   saveTo: Schema.optional(
     Schema.String.annotate({
       description:
-        "A path relative to the thread's workspace root, e.g. assets/logo.svg. After the command runs, writes the file it returns (dataBase64, as exports return) there, once the user confirms.",
+        "A path relative to the thread's workspace root, e.g. assets/logo.svg. After the command (a batch's last item) runs, writes the file it returns (dataBase64, as exports return) there, once the user confirms.",
+    }),
+  ),
+  resultPath: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "One command only: a dot path into its result to return instead of all of it, e.g. plugins or clip.notes.0.",
+    }),
+  ),
+  offset: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
+      description:
+        "When the result, or the value at resultPath, is a list: the first item to return, from 0. Each page runs the command again, so page only commands that read.",
+    }),
+  ),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: STUDIO_RESULT_PAGE_MAX })).annotate({
+      description: `When paging a list: most items to return, 1-${STUDIO_RESULT_PAGE_MAX}. Default ${STUDIO_RESULT_PAGE_DEFAULT}.`,
     }),
   ),
 });
@@ -202,13 +255,43 @@ const studioRunCommandFields = {
         "With `saveTo`: saved, declined by the user, no-data (the command returned no file) or failed.",
     }),
   ),
+  completed: Schema.optional(Schema.Int.annotate({ description: "Batch: items that ran." })),
+  total: Schema.optional(
+    Schema.Int.annotate({
+      description: "Batch: items given. With resultPath on a list: the list's length.",
+    }),
+  ),
+  results: Schema.optional(
+    Schema.Array(Schema.Unknown).annotate({
+      description: "Batch: each item's result, in order. `next` names any that were cut.",
+    }),
+  ),
+  failedIndex: Schema.optional(
+    Schema.Int.annotate({ description: "Batch: the item that failed; later items did not run." }),
+  ),
+  error: Schema.optional(Schema.String.annotate({ description: "Batch: why that item failed." })),
   truncated: Truncated,
   next: Next,
 };
 
-/** What studio_run_command's structured content holds: the PNG itself goes in an image block. */
+const studioMediaFields = {
+  type: Schema.Literals(["image", "audio"]),
+  mimeType: Schema.Literals(["image/png", "audio/wav"]),
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number),
+  seconds: Schema.optional(Schema.Number),
+  bytes: Schema.optional(Schema.Number),
+};
+
+/** What studio_run_command's structured content holds: PNGs and WAVs go in media blocks. */
 export const StudioRunCommandMetadata = Schema.Struct({
   ...studioRunCommandFields,
+  media: Schema.optional(
+    Schema.Array(Schema.Struct(studioMediaFields)).annotate({
+      description:
+        "Images and audio taken out of the result, in the order of the result's media content; the result holds a marker where each was.",
+    }),
+  ),
   screenshot: Schema.optional(
     StudioScreenshotMetadata.annotate({
       description: "The PNG's size; the image is the result's image content.",
@@ -218,6 +301,9 @@ export const StudioRunCommandMetadata = Schema.Struct({
 
 const StudioRunCommandResult = Schema.Struct({
   ...studioRunCommandFields,
+  media: Schema.optional(
+    Schema.Array(Schema.Struct({ ...studioMediaFields, data: Schema.String })),
+  ),
   screenshot: Schema.optional(
     Schema.Struct({ ...StudioScreenshotMetadata.fields, data: Schema.String }),
   ),
@@ -226,7 +312,7 @@ export type StudioRunCommandResult = typeof StudioRunCommandResult.Type;
 
 export const StudioRunCommandTool = Tool.make("studio_run_command", {
   description:
-    "Run one command in the app in this thread's Studio tab, as if the user chose it; the user sees the change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Apps here have no file system: an app's Save run without a path saves through The Hub, which asks the user before writing a new file. To keep a file a command returns, such as an export, pass `saveTo`; the user is asked before it is written. Returns the app's result, and a screenshot of the app after the change when `look` is true. A call that times out may still have run: check with studio_inspect_app before you retry.",
+    "Run a command, or a batch of them in order, in the app in this thread's Studio tab, as if the user chose it; the user sees each change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Apps here have no file system: an app's Save run without a path saves through The Hub, which asks the user before writing a new file. To keep a file a command returns, such as an export, pass `saveTo`; the user is asked before it is written. Returns the app's result (a batch: each item's, and how many ran), and one screenshot after the last change when `look` is true. Images a command returns come back as media, and audio with `audio` true. A call that times out may still have run: check with studio_inspect_app before you retry.",
   parameters: StudioRunCommandInput,
   success: StudioRunCommandResult,
   failure: StudioToolFailure,

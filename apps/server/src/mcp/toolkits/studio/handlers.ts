@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -23,12 +24,24 @@ import {
 } from "../../../studio/StudioAutomationBroker.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { extractMedia, mediaNote } from "./commandMedia.ts";
 import {
+  describeKeys,
+  fitResults,
+  jsonText,
+  readPath,
+  resolveReferences,
+  UnresolvedReference,
+} from "./commandResults.ts";
+import {
+  STUDIO_BATCH_MAX,
   STUDIO_COMMANDS_DEFAULT_LIMIT,
+  STUDIO_RESULT_PAGE_DEFAULT,
   type StudioCommandSummary,
   StudioInspectToolkit,
   StudioRunCommandToolkit,
   type StudioInspectAppResult,
+  type StudioRunCommandResult,
   StudioStandardToolkit,
   StudioToolError,
   StudioToolkit,
@@ -54,6 +67,11 @@ const SAVE_TO_TIMEOUT_MS = 300_000;
 const READ_AUDIT_TIMEOUT = Duration.seconds(30);
 const WRITE_AUDIT_TIMEOUT = Duration.seconds(75);
 const RUN_AUDIT_TIMEOUT = Duration.seconds(330);
+/** A batch's items share one deadline, under RUN_AUDIT_TIMEOUT with room for the final screenshot. */
+const BATCH_TIMEOUT_MS = 290_000;
+const MIN_BATCH_ITEM_MS = 1_000;
+/** Room in a batch's result for its counts, error and next step. */
+const BATCH_ENVELOPE_CHARS = 2_000;
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : text.slice(0, splitsSurrogatePair(text, max) ? max - 1 : max);
@@ -101,6 +119,8 @@ const toStudioToolError = (
           ? "The Studio window disconnected. The command may have run: call studio_get_status, then studio_inspect_app, before you retry."
           : "The Studio window disconnected. Call studio_get_status, then retry.",
       );
+    case "wrong-app":
+      return studioError("wrong-app", error.message);
     case "app-error":
       return studioError(
         "app-error",
@@ -363,7 +383,11 @@ export const getStatus = Effect.fn("StudioTools.getStatus")(function* (
 export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
   broker: Broker,
   threadId: string | null,
-  input: { readonly query?: string | undefined; readonly limit?: number | undefined },
+  input: {
+    readonly appId?: StudioAppId | undefined;
+    readonly query?: string | undefined;
+    readonly limit?: number | undefined;
+  },
 ) {
   const raw = yield* invoke(
     broker,
@@ -372,6 +396,7 @@ export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
       operation: "request",
       method: "engine.commands",
       params: {},
+      ...(input.appId === undefined ? {} : { expectAppId: input.appId }),
       timeoutMs: READ_TIMEOUT_MS,
     },
     "read",
@@ -386,59 +411,319 @@ export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
   return filterCommands(commands, input.query ?? "", input.limit ?? STUDIO_COMMANDS_DEFAULT_LIMIT);
 });
 
-export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
+interface CommandStep {
+  readonly command: string;
+  readonly params?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface RunCommandInput {
+  readonly command?: string | undefined;
+  readonly params?: Readonly<Record<string, unknown>> | undefined;
+  readonly commands?: ReadonlyArray<CommandStep> | undefined;
+  readonly appId?: StudioAppId | undefined;
+  readonly look?: boolean | undefined;
+  readonly audio?: boolean | undefined;
+  readonly saveTo?: string | undefined;
+  readonly resultPath?: string | undefined;
+  readonly offset?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
+type RunCommandOutcome = Omit<StudioRunCommandResult, "screenshot">;
+
+const execute = (
   broker: Broker,
   threadId: string | null,
-  input: {
-    readonly command: string;
-    readonly params?: Readonly<Record<string, unknown>> | undefined;
-    readonly look?: boolean | undefined;
-    readonly saveTo?: string | undefined;
+  step: { readonly command: string; readonly params: unknown },
+  options: {
+    readonly saveTo: string | undefined;
+    readonly appId: StudioAppId | undefined;
+    readonly timeoutMs: number;
   },
-) {
-  const { saveTo } = input;
-  if (saveTo !== undefined && !isStudioWorkspaceRelativePath(saveTo)) {
-    return yield* studioError(
-      "invalid-input",
-      "saveTo takes a path relative to the project, such as assets/logo.svg. Nothing ran.",
-    );
-  }
-  const raw = yield* invoke(
+) =>
+  invoke(
     broker,
     {
       threadId,
       operation: "request",
       method: "engine.execute",
-      params: { command: input.command, params: input.params ?? {} },
-      ...(saveTo === undefined ? {} : { saveTo }),
-      timeoutMs: saveTo === undefined ? RUN_TIMEOUT_MS : SAVE_TO_TIMEOUT_MS,
+      params: { command: step.command, params: step.params },
+      ...(options.saveTo === undefined ? {} : { saveTo: options.saveTo }),
+      ...(options.appId === undefined ? {} : { expectAppId: options.appId }),
+      timeoutMs: options.timeoutMs,
     },
     "run",
   );
+
+/** The app's result and what became of `saveTo`; a window without saveTo answers plainly. */
+const unwrapSaveTo = (raw: unknown, saveTo: string | undefined) => {
   const reply = saveTo === undefined ? Option.none() : decodeSaveToReply(raw);
-  const appResult = Option.isSome(reply) ? reply.value.result : raw;
+  return Option.isSome(reply)
+    ? {
+        appResult: reply.value.result,
+        saveTo: reply.value.saveTo,
+        next: nextAfterSaveTo(reply.value.saveTo),
+      }
+    : {
+        appResult: raw,
+        saveTo: undefined,
+        next:
+          saveTo === undefined
+            ? undefined
+            : "This Hub window can't save a command's file yet, so nothing was written. Ask the user to update The Hub.",
+      };
+};
+
+const joinNext = (...parts: ReadonlyArray<string | undefined>) => {
+  const next = parts.filter(Boolean).join(" ");
+  return next === "" ? {} : { next };
+};
+
+const PAGING_NOTE = "each page runs the command again";
+
+const wholeResult = (appResult: unknown) => {
   const bounded = boundJson(appResult);
-  const saveNext = Option.isSome(reply)
-    ? nextAfterSaveTo(reply.value.saveTo)
-    : saveTo === undefined
-      ? undefined
-      : "This Hub window can't save a command's file yet, so nothing was written. Ask the user to update The Hub.";
-  const next = [
-    bounded.truncated
-      ? "The result was long. Call studio_inspect_app to read the document instead."
-      : undefined,
-    saveNext,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const result = {
+  return {
     ...(bounded.value === undefined ? {} : { result: bounded.value }),
-    ...(Option.isSome(reply) ? { saveTo: reply.value.saveTo } : {}),
     truncated: bounded.truncated,
-    ...(next === "" ? {} : { next }),
+    note: !bounded.truncated
+      ? undefined
+      : Array.isArray(appResult)
+        ? `The result is a list of ${appResult.length}. Pass offset and limit to read it in pages; ${PAGING_NOTE}.`
+        : `The result was long. Pass resultPath to read part of it (offset and limit page a list; ${PAGING_NOTE}).${describeKeys(appResult)}`,
   };
+};
+
+/** `resultPath` and paging apply after the command ran, so a bad path is a note, never a failure. */
+const selectResult = (
+  appResult: unknown,
+  input: Pick<RunCommandInput, "resultPath" | "offset" | "limit">,
+) => {
+  const path = input.resultPath ?? "";
+  const read = readPath(appResult, path);
+  const where = path === "" ? "The result" : `The value at ${cut(path, MAX_FIELD_CHARS)}`;
+  if (!read.found) {
+    return {
+      truncated: false,
+      note: `The command ran, but its result has nothing at ${cut(path, MAX_FIELD_CHARS)}.${describeKeys(appResult)}`,
+    };
+  }
+  if (!Array.isArray(read.value)) {
+    const bounded = boundJson(read.value);
+    return {
+      ...(bounded.value === undefined ? {} : { result: bounded.value }),
+      truncated: bounded.truncated,
+      note: bounded.truncated
+        ? `${where} was long. Pass a longer resultPath to read part of it.${describeKeys(read.value)}`
+        : undefined,
+    };
+  }
+  const total = read.value.length;
+  const start = Math.min(input.offset ?? 0, total);
+  const page = read.value.slice(start, start + (input.limit ?? STUDIO_RESULT_PAGE_DEFAULT));
+  const shown: Array<unknown> = [];
+  let size = 2;
+  for (const item of page) {
+    size += (jsonText(item)?.length ?? 4) + 1;
+    if (size > MAX_RESULT_CHARS && shown.length > 0) break;
+    shown.push(item);
+  }
+  const bounded = boundJson(shown);
+  const end = start + shown.length;
+  return {
+    result: bounded.value,
+    total,
+    truncated: bounded.truncated || shown.length < page.length,
+    note:
+      end < total
+        ? `Showing items ${start}-${end - 1} of ${total}. To read more, call again with offset ${end}; ${PAGING_NOTE}.`
+        : total > 0 && start >= total
+          ? `offset ${start} is past the end of the list, which has ${total} items.`
+          : undefined,
+  };
+};
+
+const runOne = Effect.fn("StudioTools.runOne")(function* (
+  broker: Broker,
+  threadId: string | null,
+  input: RunCommandInput & { readonly command: string },
+) {
+  const raw = yield* execute(
+    broker,
+    threadId,
+    { command: input.command, params: input.params ?? {} },
+    {
+      saveTo: input.saveTo,
+      appId: input.appId,
+      timeoutMs: input.saveTo === undefined ? RUN_TIMEOUT_MS : SAVE_TO_TIMEOUT_MS,
+    },
+  );
+  const saved = unwrapSaveTo(raw, input.saveTo);
+  // A file saveTo wrote is not attached as well.
+  const media = extractMedia(saved.appResult, {
+    skipDataBase64: input.saveTo !== undefined,
+    audio: input.audio === true,
+  });
+  const { note, ...shown } =
+    input.resultPath === undefined && input.offset === undefined && input.limit === undefined
+      ? wholeResult(media.value)
+      : selectResult(media.value, input);
+  return {
+    ...shown,
+    ...(saved.saveTo === undefined ? {} : { saveTo: saved.saveTo }),
+    ...(media.media.length === 0 ? {} : { media: media.media }),
+    ...joinNext(note, mediaNote(media.omitted), saved.next),
+  } satisfies RunCommandOutcome;
+});
+
+const describeIndexes = (indexes: ReadonlyArray<number>) =>
+  indexes.length <= 10 ? `items ${indexes.join(", ")}` : `${indexes.length} items`;
+
+const runBatch = Effect.fn("StudioTools.runBatch")(function* (
+  broker: Broker,
+  threadId: string | null,
+  commands: ReadonlyArray<CommandStep>,
+  input: Pick<RunCommandInput, "appId" | "saveTo" | "audio">,
+) {
+  const deadline = (yield* Clock.currentTimeMillis) + BATCH_TIMEOUT_MS;
+  const results: Array<unknown> = [];
+  let failure:
+    | {
+        readonly index: number;
+        readonly ran: boolean;
+        readonly reason?: StudioToolError["reason"];
+        readonly error: string;
+      }
+    | undefined;
+  let saved: ReturnType<typeof unwrapSaveTo> | undefined;
+  for (const [index, step] of commands.entries()) {
+    const remaining = deadline - (yield* Clock.currentTimeMillis);
+    if (remaining < MIN_BATCH_ITEM_MS) {
+      failure = {
+        index,
+        ran: false,
+        error: `The batch used its ${BATCH_TIMEOUT_MS / 1000} seconds, so item ${index} and the rest did not run.`,
+      };
+      break;
+    }
+    const params = resolveReferences(step.params ?? {}, results);
+    if (params instanceof UnresolvedReference) {
+      if (index === 0) {
+        return yield* studioError("invalid-input", `Item 0: ${params.message} Nothing ran.`);
+      }
+      failure = { index, ran: false, error: `Item ${index} did not run: ${params.message}` };
+      break;
+    }
+    const saveTo = index === commands.length - 1 ? input.saveTo : undefined;
+    const ran = yield* execute(
+      broker,
+      threadId,
+      { command: step.command, params },
+      {
+        saveTo,
+        appId: input.appId,
+        timeoutMs: Math.min(saveTo === undefined ? RUN_TIMEOUT_MS : SAVE_TO_TIMEOUT_MS, remaining),
+      },
+    ).pipe(Effect.result);
+    if (ran._tag === "Failure") {
+      // Nothing ran yet, so the call fails as one command would.
+      if (index === 0) {
+        return yield* studioError(
+          ran.failure.reason,
+          `${ran.failure.message} (Item 0 of ${commands.length}; no later item ran.)`,
+        );
+      }
+      failure = { index, ran: true, reason: ran.failure.reason, error: ran.failure.message };
+      break;
+    }
+    if (saveTo === undefined) {
+      results.push(ran.success);
+    } else {
+      saved = unwrapSaveTo(ran.success, saveTo);
+      results.push(saved.appResult);
+    }
+  }
+  // Only the last item's media is attached, and only when it ran.
+  const media =
+    results.length === commands.length
+      ? extractMedia(results[results.length - 1], {
+          skipDataBase64: input.saveTo !== undefined,
+          audio: input.audio === true,
+        })
+      : undefined;
+  if (media !== undefined) results[results.length - 1] = media.value;
+  const fitted = fitResults(results, MAX_RESULT_CHARS - BATCH_ENVELOPE_CHARS, cut);
+  const notRun = commands.length - results.length - (failure?.ran === true ? 1 : 0);
+  return {
+    completed: results.length,
+    total: commands.length,
+    results: fitted.results,
+    ...(failure === undefined
+      ? {}
+      : { failedIndex: failure.index, error: cut(failure.error, MAX_APP_MESSAGE_CHARS * 2) }),
+    ...(saved?.saveTo === undefined ? {} : { saveTo: saved.saveTo }),
+    ...(media === undefined || media.media.length === 0 ? {} : { media: media.media }),
+    truncated: fitted.cut.length > 0,
+    ...joinNext(
+      failure === undefined
+        ? undefined
+        : `${results.length} ran${failure.ran ? `, item ${failure.index} failed` : ""}${notRun > 0 ? `, and ${notRun} did not run` : ""}. ${
+            failure.reason === "timeout" || failure.reason === "disconnected"
+              ? `Check with studio_inspect_app whether item ${failure.index} ran before you send the rest.`
+              : `Send the items from ${failure.index} on in a new call once fixed.`
+          }`,
+      failure !== undefined && input.saveTo !== undefined
+        ? failure.ran && failure.index === commands.length - 1
+          ? "saveTo went with the last item, which failed."
+          : "saveTo was not tried: the last item did not run."
+        : undefined,
+      fitted.cut.length > 0
+        ? `The results of ${describeIndexes(fitted.cut)} were cut to fit. Run one command with resultPath to read a whole result.`
+        : undefined,
+      mediaNote(media?.omitted ?? []),
+      saved?.next,
+    ),
+  } satisfies RunCommandOutcome;
+});
+
+export const runCommand = Effect.fn("StudioTools.runCommand")(function* (
+  broker: Broker,
+  threadId: string | null,
+  input: RunCommandInput,
+) {
+  const { command, commands, saveTo } = input;
+  const refuse = (message: string) => studioError("invalid-input", `${message} Nothing ran.`);
+  if (command === undefined && commands === undefined) {
+    return yield* refuse("Pass command, or commands for a batch.");
+  }
+  if (command !== undefined && commands !== undefined) {
+    return yield* refuse("Pass command (with params) or commands, not both.");
+  }
+  if (commands !== undefined) {
+    if (input.params !== undefined) {
+      return yield* refuse("params goes with command; give each item in commands its own params.");
+    }
+    if (input.resultPath !== undefined || input.offset !== undefined || input.limit !== undefined) {
+      return yield* refuse(
+        "resultPath, offset and limit read one command's result; a batch returns each item's result.",
+      );
+    }
+    if (commands.length === 0) return yield* refuse("commands is empty.");
+    if (commands.length > STUDIO_BATCH_MAX) {
+      return yield* refuse(
+        `commands takes at most ${STUDIO_BATCH_MAX} items; split it into several calls.`,
+      );
+    }
+  }
+  if (saveTo !== undefined && !isStudioWorkspaceRelativePath(saveTo)) {
+    return yield* refuse("saveTo takes a path relative to the project, such as assets/logo.svg.");
+  }
+  const result: StudioRunCommandResult =
+    commands === undefined
+      ? yield* runOne(broker, threadId, { ...input, command: command! })
+      : yield* runBatch(broker, threadId, commands, input);
   if (input.look !== true) return result;
-  // The command already ran, so a missing picture is a note, never the call's failure.
+  // The commands already ran, so a missing picture is a note, never the call's failure.
   const look = yield* takeScreenshot(broker, threadId).pipe(Effect.result);
   if (look._tag === "Success") return { ...result, screenshot: look.success };
   return {

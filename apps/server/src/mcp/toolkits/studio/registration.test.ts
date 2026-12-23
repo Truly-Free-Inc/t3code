@@ -14,7 +14,7 @@ import {
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import { StudioInspectAppMetadata } from "./tools.ts";
+import { StudioInspectAppMetadata, StudioRunCommandMetadata } from "./tools.ts";
 
 const threadId = ThreadId.make("thread-studio-test");
 const scope = (studio: boolean): McpInvocationContext.McpInvocationScope => ({
@@ -73,6 +73,19 @@ const layerBroker = Layer.succeed(StudioAutomationBroker, {
   report: () => Effect.void,
   respond: () => Effect.void,
   invoke: answer,
+  hosts: Effect.succeed([]),
+});
+
+const isRunMetadata = Schema.is(StudioRunCommandMetadata);
+
+const layerRunBroker = Layer.succeed(StudioAutomationBroker, {
+  connect: () => Stream.empty,
+  report: () => Effect.void,
+  respond: () => Effect.void,
+  invoke: (input) =>
+    input.method === "engine.execute"
+      ? Effect.succeed({ spectrogramPngBase64: png.toString("base64"), measurements: {} })
+      : answer(input),
   hosts: Effect.succeed([]),
 });
 
@@ -149,6 +162,23 @@ describe("studio tools through the MCP server", () => {
           Effect.flip,
         );
         expect(offInspect.message).toContain("not found");
+      }),
+    );
+  });
+
+  it.layer(layerWith(layerRunBroker))((it) => {
+    it.effect("returns a command's images as image content beside the look screenshot", () =>
+      Effect.gen(function* () {
+        const ran = yield* call("studio_run_command", { command: "audio.preview", look: true });
+        expect(ran.isError).toBe(false);
+        expect(ran.content.map((block) => block.type)).toEqual(["text", "image", "image"]);
+        expect(ran.structuredContent).toMatchObject({
+          result: { spectrogramPngBase64: "[image, 320x200, in this result]" },
+          media: [{ type: "image", mimeType: "image/png", width: 320, height: 200 }],
+          screenshot: { width: 320 },
+        });
+        expect(ran.structuredContent).not.toHaveProperty("media.0.data");
+        expect(isRunMetadata(ran.structuredContent)).toBe(true);
       }),
     );
   });

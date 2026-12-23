@@ -154,6 +154,14 @@ watching, with the app's own undo, so whether a save, export or close is appropr
 the agent. Its annotations say so honestly (`destructiveHint: true`, `idempotentHint: false`), and
 a timed-out call says it may still have run. Decided by the product owner on 2026-12-22.
 
+A batch (`commands`) runs server-side, one broker request per item, against one deadline that
+leaves room inside the tool's audit timeout, so the agent always gets the counts back rather than a
+bare timeout. Every item routes by the calling thread like any request, so a batch never leaves the
+caller's own or shared tabs. `appId` on a command is checked twice: by the broker against the
+caller's tabs in the window it routes to, before sending, and by that window against the tab it
+picks. Don't move the check into the tool by matching `hosts`: it can pass while the request goes
+to another window or tab.
+
 Writes to the project are the exception to that exception: every Save As, export or write to a
 new name asks the user each time, including files an agent saves with `studio_run_command`'s
 `saveTo`. The apps have no file system, so `saveTo` takes the file a command returns
