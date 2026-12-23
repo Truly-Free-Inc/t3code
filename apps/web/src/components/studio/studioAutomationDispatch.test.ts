@@ -357,6 +357,65 @@ describe("import a chat attachment into the open document", () => {
   });
 });
 
+describe("import an instrument pack into the open document", () => {
+  const pack = {
+    id: "tiny-font",
+    name: "tiny-font.sf2",
+    path: "/api/studio/packs/tiny-font/1.0/tiny-font.sf2",
+  };
+  const importing = (threadId: string, file = pack) =>
+    request({ operation: "open", threadId, appId: "soundcraft", import: true, pack: file });
+  const host = () => ({ ...connection(), open: vi.fn<StudioHostConnection["open"]>() });
+  const soundcraft = status({ appId: "soundcraft", dirty: true, api: true });
+
+  it("fetches the pack from the pack route and adds it to the caller's own tab only", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>(async () => new ArrayBuffer(4));
+    const { win, register, calls } = fakeWindow({ tabs: [ownTab("t1"), ownTab("t2")], readFile });
+    const mine = host();
+    const theirs = host();
+    register(tabScope(ref("t1")), { connection: mine, status: soundcraft });
+    register(tabScope(ref("t2")), { connection: theirs, status: soundcraft });
+
+    await expect(dispatchStudioAutomationRequest(win, importing("t1"))).resolves.toMatchObject({
+      ok: true,
+      result: { tabId: "studio:tab", ownerThreadId: "t1", appId: "soundcraft" },
+    });
+    expect(readFile).toHaveBeenCalledWith(
+      tabScope(ref("t1")),
+      expect.objectContaining({ packPath: pack.path, name: "tiny-font.sf2" }),
+    );
+    expect(mine.open).toHaveBeenCalledWith("tiny-font.sf2", expect.any(ArrayBuffer));
+    expect(theirs.open).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a pack from anywhere but the pack route, and pack types by other routes", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>();
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1")], readFile });
+    const app = host();
+    register(tabScope(ref("t1")), { connection: app, status: soundcraft });
+
+    for (const path of ["//evil.test/tiny-font.sf2", "/api/assets/tiny-font.sf2"]) {
+      const answer = await dispatchStudioAutomationRequest(win, importing("t1", { ...pack, path }));
+      expect(answer.ok).toBe(false);
+    }
+    // A workspace .sf2 is no verified pack: it goes nowhere near the app's host open.
+    const fromWorkspace = await dispatchStudioAutomationRequest(
+      win,
+      request({
+        operation: "open",
+        threadId: "t1",
+        appId: "soundcraft",
+        import: true,
+        path: "a.sf2",
+      }),
+    );
+    expect(fromWorkspace.ok).toBe(false);
+    expect(readFile).not.toHaveBeenCalled();
+    expect(app.open).not.toHaveBeenCalled();
+  });
+});
+
 describe("dispatchStudioAutomationRequest", () => {
   it("reports no tabs, focused, when the thread has none running", async () => {
     const { win } = fakeWindow();

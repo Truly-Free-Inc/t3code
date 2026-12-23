@@ -16,6 +16,7 @@ import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { StudioAgentCursor } from "./StudioAgentCursor";
 import { StudioAppSwitcher } from "./StudioAppSwitcher";
+import { StudioCreditsButton } from "./StudioCredits";
 import { StudioShareMenu } from "./StudioShareMenu";
 import { studioCapabilityGaps, studioFramePhase, studioFrameUrl } from "./studioPanelModel";
 import { studioSession, useStudioStore } from "./studioStore";
@@ -126,6 +127,7 @@ export function StudioAppView(props: {
             />
           ) : null}
           {props.viewer ? <StudioShareMenu scope={scope} viewer={props.viewer} /> : null}
+          <StudioCreditsButton environmentId={environmentId} />
           <Tooltip>
             <TooltipTrigger
               render={

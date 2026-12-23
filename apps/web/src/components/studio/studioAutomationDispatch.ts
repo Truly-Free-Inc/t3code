@@ -5,6 +5,7 @@ import {
   studioApp,
   studioAppForPath,
   studioAppImports,
+  studioAppImportsPack,
   studioTabReachableFrom,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -90,10 +91,16 @@ export interface StudioAutomationWindow {
   ) => Promise<ArrayBuffer>;
 }
 
-/** A file to import: a workspace file, or a chat attachment the server checked the caller may use. */
+/**
+ * A file to import: a workspace file, a chat attachment the server checked the caller may use, or
+ * an instrument pack the server installed, fetched from its public pack route.
+ */
 export type StudioFileSource =
   | { readonly cwd: string; readonly relativePath: string }
-  | { readonly attachmentId: string; readonly name: string };
+  | { readonly attachmentId: string; readonly name: string }
+  | { readonly packPath: string; readonly name: string };
+
+const PACK_ROUTE = "/api/studio/packs/";
 
 export type StudioFileWriteOutcome =
   | { readonly status: "saved" }
@@ -223,6 +230,30 @@ async function open(
   }
   const thread = threadRef(win.environmentId, request.threadId);
   const appId = request.appId ?? (path === undefined ? undefined : studioAppForPath(path)?.id);
+  if (request.import === true && request.pack !== undefined) {
+    const { name, path: packPath } = request.pack;
+    // Only the environment's own pack route: `//host/…` would leave its origin.
+    if (
+      path !== undefined ||
+      request.attachment !== undefined ||
+      request.appId === undefined ||
+      !packPath.startsWith(PACK_ROUTE)
+    ) {
+      return {
+        ok: false,
+        error: "A pack import takes the pack alone, with appId, from the environment's pack route.",
+      };
+    }
+    return importInto(
+      win,
+      thread,
+      request.appId,
+      name,
+      request.timeoutMs,
+      () => ({ packPath, name }),
+      true,
+    );
+  }
   if (request.import === true && request.attachment !== undefined) {
     const { id, name } = request.attachment;
     const attachmentAppId = request.appId ?? studioAppForPath(name)?.id;
@@ -338,13 +369,17 @@ async function importInto(
   name: string,
   timeoutMs: number,
   source: (cwd: string | null) => StudioFileSource | null,
+  pack = false,
 ): Promise<StudioAutomationResponse> {
   const app = studioApp(appId);
-  if (!studioAppImports(app, name)) {
+  // A pack's types are taken only from a pack, never from a workspace file or attachment.
+  if (pack ? !studioAppImportsPack(app, name) : !studioAppImports(app, name)) {
     const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
     return {
       ok: false,
-      error: `${app.name} can't import .${extension} files into an open document. Leave import off to open it in place of the document.`,
+      error: pack
+        ? `${app.name} can't import the instrument pack ${name}.`
+        : `${app.name} can't import .${extension} files into an open document. Leave import off to open it in place of the document.`,
     };
   }
   const tab = reachableTab(win, win.studioTabScope(thread, appId), thread.threadId);
@@ -365,7 +400,7 @@ async function importInto(
   }
   const signal = AbortSignal.timeout(Math.max(0, timeoutMs));
   const bytes =
-    "attachmentId" in file
+    "attachmentId" in file || "packPath" in file
       ? await win.readFile(tab.scope, { ...file, signal }).catch((error: unknown) => {
           throw new Error(`Couldn't read ${name}: ${errorMessage(error, "the download failed.")}`);
         })

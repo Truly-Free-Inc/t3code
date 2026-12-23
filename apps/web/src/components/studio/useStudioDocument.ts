@@ -52,6 +52,14 @@ const pendingHandoffs = new Map<string, PendingHandoff>();
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error ?? "");
 
+async function fetchBytes(url: string | null, signal: AbortSignal): Promise<ArrayBuffer> {
+  if (url === null) throw new Error("The environment returned an invalid file URL.");
+  const response = await fetch(url, { signal });
+  if (!response.ok)
+    throw new Error((await response.text().catch(() => "")) || `HTTP ${response.status}`);
+  return response.arrayBuffer();
+}
+
 /**
  * Opens the session's workspace file in the Studio app once it is ready, and writes the app's
  * saves back into the workspace.
@@ -95,10 +103,15 @@ export function useStudioDocument(input: {
   const loadFailed = (name: string, reason: string) =>
     setNotice(gt`Couldn't open ${{ name }} from the project: ${{ reason }}.`);
 
-  /** A workspace file's or chat attachment's bytes, read through a short-lived asset URL. */
+  /**
+   * A workspace file's or chat attachment's bytes, read through a short-lived asset URL; an
+   * installed pack's from its public pack route.
+   */
   const readWorkspaceFile = useStableCallback(
     async (file: StudioFileSource, signal: AbortSignal): Promise<ArrayBuffer> => {
       if (httpBaseUrl === null) throw new Error("The environment is not connected.");
+      if ("packPath" in file)
+        return fetchBytes(resolveAssetUrl(httpBaseUrl, file.packPath), signal);
       const minted = await createAssetUrl(
         {
           environmentId,
@@ -122,12 +135,7 @@ export function useStudioDocument(input: {
         { signal },
       );
       if (minted._tag !== "Success") throw squashAtomCommandFailure(minted);
-      const url = resolveAssetUrl(httpBaseUrl, minted.value.relativeUrl);
-      if (url === null) throw new Error("The environment returned an invalid file URL.");
-      const response = await fetch(url, { signal });
-      if (!response.ok)
-        throw new Error((await response.text().catch(() => "")) || `HTTP ${response.status}`);
-      return response.arrayBuffer();
+      return fetchBytes(resolveAssetUrl(httpBaseUrl, minted.value.relativeUrl), signal);
     },
   );
 

@@ -24262,6 +24262,23 @@
     },
     " failed to start"
   ],
+  "ec862d197fafa23c": "Credits",
+  "aeefa3d7ce971ba9": "Couldn't read this server's instrument packs.",
+  "82597c8ff9a21270": "Its author notes that some samples came from other freely available SoundFont banks, so where every sample originated can't be fully confirmed. None came from commercial packages or sample CDs.",
+  "e4bbb467802f2635": [
+    "Licence:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b7917ea1be8ebe18": "Credits",
+  "fe57f694c9a6a2c6": "Studio credits",
+  "e49ec3294400b472": "The open-source apps in Studio, and the instrument packs this server has downloaded.",
+  "0f5b99c394766278": "Apps by storytold",
+  "73679b9c775ce289": "Instrument packs",
+  "bbd2941334c05ac9": "No instrument packs are installed on this server yet.",
   "010f53052e445384": "This Studio tab is in the main window",
   "d8fcf35b112f846a": "Return to main window to view Studio",
   "3a350892bf7f8216": "This Studio tab is showing in another pane",
