@@ -113,7 +113,8 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  // Upstream zips hold one top folder (`<app>-web-<version>/`); its contents become the build root.
+  // A mirror zip holds one top folder, whatever its name (a hub build keeps upstream's); its
+  // contents become the build root.
   const unpack = Effect.fn("StudioBundles.unpack")(
     function* (appId: StudioAppId, archivePath: string, destination: string) {
       const unsafe = new StudioInstallError({ appId, stage: "unpack" });

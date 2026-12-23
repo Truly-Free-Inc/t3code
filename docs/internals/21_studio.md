@@ -175,5 +175,5 @@ user answers, nothing is written.
 
 The company fork of FigCraft signs in to the company FigCraft server. The Hub gets its credential
 through TruSphere, using the server's Team Relay binding, and hands it to the app over the relay
-(`studio.figcraftSession`, then the `sign-in` relay message). Only the company build (a `-tf.` version, `studioAppSignsIn`) gets
-the token; until it is mirrored, the catalog pins upstream FigCraft, which is never signed in.
+(`studio.figcraftSession`, then the `sign-in` relay message). Only the company build (a `-tf.`
+version, `studioAppSignsIn`) gets the token; an upstream FigCraft build is never signed in.

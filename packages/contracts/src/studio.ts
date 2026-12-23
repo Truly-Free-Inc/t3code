@@ -62,8 +62,8 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     id: "figcraft",
     name: "FigCraft",
     summary: "Interface design and prototyping",
-    // Upstream 0.21.0 until the company fork (0.18.1-tf), which signs in to our FigCraft server, is mirrored.
-    version: "0.21.0",
+    // The company fork, which signs in to our FigCraft server.
+    version: "0.18.1-tf.1",
     extensions: ["figcraft", "fig"],
     urlFlags: ["control"],
   },

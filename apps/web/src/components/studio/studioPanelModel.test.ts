@@ -21,7 +21,7 @@ describe("studioFrameUrl", () => {
         nonce: "0f1e",
       }),
     ).toBe(
-      "https://hub.example.ts.net:3773/api/studio/apps/figcraft/0.21.0/index.html?hub=https%3A%2F%2Fapp.t3.codes&control#studio-nonce=0f1e",
+      "https://hub.example.ts.net:3773/api/studio/apps/figcraft/0.18.1-tf.1/index.html?hub=https%3A%2F%2Fapp.t3.codes&control#studio-nonce=0f1e",
     );
   });
 });

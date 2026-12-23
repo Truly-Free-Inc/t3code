@@ -8,6 +8,7 @@ describe("studioAppSignsIn", () => {
     expect(studioAppSignsIn({ ...figcraft, version: "0.21.0" })).toBe(false);
     expect(studioAppSignsIn({ ...figcraft, version: "0.18.1-tf.1" })).toBe(true);
     expect(studioAppSignsIn({ ...studioApp("photocraft"), version: "0.24.6-tf.1" })).toBe(false);
+    expect(studioAppSignsIn(figcraft)).toBe(true);
   });
 });
 
