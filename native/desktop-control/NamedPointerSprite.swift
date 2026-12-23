@@ -1,6 +1,6 @@
 // NamedPointerSprite.swift: the default agent cursor, an arrow with a "Tandem" tag, a faint
 // thermal aura and short-lived wisps of gas. The owner asked for the gas to stay a whisper: it
-// peaks near 10% opacity and is gone within half a second and about 20 pt of the arrow.
+// peaks under 10% opacity and is gone within half a second and about 20 pt of the arrow.
 
 import AppKit
 import QuartzCore
@@ -173,7 +173,7 @@ final class NamedPointerSprite: CursorSprite {
     wisp.color = haze.cg()
     gas.emitterCells = [wisp]
     gas.renderMode = light ? .unordered : .additive
-    gasOpacity = light ? 0.085 : 0.11
+    gasOpacity = light ? 0.075 : 0.09
   }
 
   func update(_ s: CursorSpriteState, dt: Double, hotspot: CGPoint) -> Bool {

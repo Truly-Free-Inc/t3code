@@ -537,12 +537,14 @@ final class SkydiveCursorView: NSView {
         duration: 0.34, delay: 0, curve: CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1))
       return
     }
+    // The rings take the two tones, so one of them reads whatever the backdrop is.
     let color = palette.ripple(light: light).cg()
+    let echo = palette.ripple(light: !light).cg()
     ring(
       at: c, from: 4, to: spec.end / 2, width: 2, color: color, alpha: 0.95, duration: spec.duration,
       delay: 0, curve: CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1))
     ring(
-      at: c, from: 6, to: spec.end / 2 * 1.25, width: 1, color: color, alpha: 0.55,
+      at: c, from: 6, to: spec.end / 2 * 1.25, width: 1, color: echo, alpha: 0.55,
       duration: spec.duration + 0.08, delay: 0.06, curve: CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1))
   }
 
@@ -590,6 +592,7 @@ final class CursorEngine {
   private var lingerTimer: DispatchWorkItem?
   private var lastUserDistance: Double = .infinity
   private var modelAngle: Double = 0
+  private var handingBack = false
   private var prefs = CursorPrefs()
   private var light = CursorEngine.lightAppearance()
 
@@ -656,6 +659,7 @@ final class CursorEngine {
     guard let entry = board(for: target) else { return }
     activate(entry)
     entry.view.cancelHandBack()
+    handingBack = false
     let now = CACurrentMediaTime()
     if let anchor = launcher.blossomGlobalAnchor, entry.display.bounds.contains(anchor.center) {
       entry.view.motion.depart(from: anchor.center, to: target, duration: duration, now: now)
@@ -672,6 +676,7 @@ final class CursorEngine {
     let switchedDisplay = activeDisplayID != entry.display.id
     activate(entry)
     entry.view.cancelHandBack()
+    handingBack = false
     let now = CACurrentMediaTime()
     if switchedDisplay {
       entry.view.motion.reset(at: target, now: now)
@@ -699,7 +704,7 @@ final class CursorEngine {
 
   /// Returns the agent cursor smoothly into the pill's Blossom orb (or fades if pill is closed).
   func dockToBlossom(voiceLinger: Bool = false) {
-    guard isShown else { return }
+    guard isShown, !handingBack else { return }
     if voiceLinger {
       // In voice mode, linger for 60 s (fleeing early if user moves mouse within 64 pt).
       lingeringVoice = true
@@ -722,8 +727,21 @@ final class CursorEngine {
       entry.view.motion.dock(to: anchor.center, now: CACurrentMediaTime())
       entry.view.ensureDisplayLink()
     } else {
+      handingBack = true
       entry.view.handBack { [weak self] in self?.finishDocking() }
     }
+  }
+
+  /// The user took the mouse back: the cursor steps aside where it is instead of flying home, and
+  /// the dock that ends the stopped turn leaves it to finish.
+  func handBack() {
+    guard isShown, !handingBack, let activeID = activeDisplayID,
+      let entry = boards.first(where: { $0.display.id == activeID })
+    else { return }
+    lingerTimer?.cancel()
+    lingeringVoice = false
+    handingBack = true
+    entry.view.handBack { [weak self] in self?.finishDocking() }
   }
 
   /// In voice mode, if the user moves their real mouse within 64 pt and closer to the lingering cursor,
@@ -759,6 +777,7 @@ final class CursorEngine {
 
   private func finishDocking() {
     isShown = false
+    handingBack = false
     lingeringVoice = false
     lingerTimer?.cancel()
     lingerTimer = nil

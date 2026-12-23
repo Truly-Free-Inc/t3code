@@ -1,5 +1,5 @@
-import CoreGraphics
-import Foundation
+import AppKit
+import QuartzCore
 
 // The cursor's click point and colours. Palette values come from derivePalette in the Antigravity
 // prototype, the same vectors packages/client-runtime/src/tandemCursorPalette.test.ts pins.
@@ -35,6 +35,29 @@ func cursorStyleTests() -> Int {
       let landed = CGPoint(
         x: frame.minX + anchor.x * frame.width, y: frame.minY + anchor.y * frame.height)
       check(landed == target, "\(style) clicks at \(target)", "landed \(landed)")
+    }
+  }
+
+  // Through the real sprite layers: pressed, moving fast and tilted, the click point stays put.
+  var posed = CursorSpriteState()
+  posed.press = 1
+  posed.velocity = CGVector(dx: 900, dy: -300)
+  posed.tilt = 0.4
+  posed.settled = true
+  for style in CursorStyleKind.allCases {
+    for state in [CursorSpriteState(), posed] {
+      let parent = CALayer()
+      parent.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+      let sprite = makeCursorSprite(style)
+      sprite.apply(CursorPalette(hex: "#6366f1"), light: false)
+      parent.addSublayer(sprite.root)
+      let target = CGPoint(x: 321.5, y: 207.25)
+      for _ in 0..<5 { _ = sprite.update(state, dt: 1.0 / 60, hotspot: target) }
+      let landed = sprite.root.convert(style.hotspot, to: parent)
+      check(
+        abs(landed.x - target.x) < 1e-6 && abs(landed.y - target.y) < 1e-6,
+        "\(style) layer clicks on target \(state.press > 0 ? "pressed, moving, tilted" : "at rest")",
+        "landed \(landed)")
     }
   }
 

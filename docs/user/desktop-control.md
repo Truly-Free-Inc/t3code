@@ -37,7 +37,7 @@ In **Settings → Labs → Tandem**, pick a **Cursor style** and a **Cursor colo
 - **Precision reticle**: a see-through ring, so you can see exactly what it's about to click.
 - **Orb lens**: glides as an orb and clears into a ring when it stops over something or clicks.
 
-Choose one of six colors, or the dashed circle for any color you like. The change shows up on your Mac right away, even while an agent is working. The cursor follows your Mac's light or dark mode, and with **Reduce motion** turned on in System Settings it stays still between moves.
+Choose one of six colors, or the dashed circle for any color you like. The change shows up on your Mac within moments; if an agent is in the middle of a step, it shows once that step is done. The cursor follows your Mac's light or dark mode, and with **Reduce motion** turned on in System Settings it stays still between moves.
 
 ## Answers on screen (optional)
 

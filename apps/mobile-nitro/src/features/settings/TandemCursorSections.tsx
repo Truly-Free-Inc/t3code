@@ -8,6 +8,10 @@ import {
   type TandemCursorStyle,
 } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import {
+  tandemCursorColorLabel,
+  tandemCursorStyleLabel,
+} from "@t3tools/client-runtime/contract-labels";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -19,27 +23,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ChoiceRow } from "./controls.tsx";
 
-const STYLES = {
-  named: {
-    title: msg("Named pointer"),
-    description: msg("An arrow with a small Tandem tag. The default."),
-  },
-  orb: { title: msg("Glass orb"), description: msg("A small glass marble.") },
-  reticle: { title: msg("Precision reticle"), description: msg("A see-through ring.") },
-  hybrid: {
-    title: msg("Orb lens"),
-    description: msg("An orb that clears into a ring over what it clicks."),
-  },
+const DESCRIPTIONS = {
+  named: msg("An arrow with a small Tandem tag. The default."),
+  orb: msg("A small glass marble."),
+  reticle: msg("A see-through ring."),
+  hybrid: msg("An orb that clears into a ring over what it clicks."),
 } as const satisfies Record<TandemCursorStyle, unknown>;
-
-const COLORS = {
-  Indigo: msg("Indigo"),
-  Ocean: msg("Ocean"),
-  Emerald: msg("Emerald"),
-  Coral: msg("Coral"),
-  Amber: msg("Amber"),
-  Graphite: msg("Graphite"),
-} as const;
 
 /** One machine's Tandem cursor: style, then color. A custom color is chosen on web or desktop. */
 export function TandemCursorSections(props: {
@@ -99,8 +88,8 @@ export function TandemCursorSections(props: {
         {TANDEM_CURSOR_STYLES.map((option) => (
           <ChoiceRow
             key={option}
-            title={m(STYLES[option].title)}
-            description={m(STYLES[option].description)}
+            title={tandemCursorStyleLabel(option, m)}
+            description={m(DESCRIPTIONS[option])}
             selected={style === option}
             disabled={styleLocked}
             onPress={() => onUpdate(environmentId, { tandemCursorStyle: option })}
@@ -117,7 +106,7 @@ export function TandemCursorSections(props: {
         )}
       >
         {TANDEM_CURSOR_PRESETS.map((preset) =>
-          swatch(preset.hex, m(COLORS[preset.name]), preset.hex === color),
+          swatch(preset.hex, tandemCursorColorLabel(preset.name, m), preset.hex === color),
         )}
         {custom ? swatch(color, m(msg`Custom (${{ hex: color }})`), true) : null}
       </GroupedSection>

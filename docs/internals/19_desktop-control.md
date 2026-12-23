@@ -117,7 +117,8 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   user mouse movement > 1 pt or at turn end. Clicked windows come to the front.
 - **The cursor's look is Settings', its motion is the engine's.** `tandemCursorStyle` and
   `tandemCursorColor` reach the helper through the `cursor` op, sent with `voice` whenever the
-  helper starts or either setting changes, so a restart or an edit applies live. `CursorEngine`
+  helper starts or either setting changes, so a restart or an edit applies without restarting
+  the helper (after any running `act` batch, since the helper reads one line at a time). `CursorEngine`
   keeps the glide physics, Blossom crossing and ripples; each style is a sprite whose root layer's
   `anchorPoint` sits on the click point, so press, tilt and squash never move where it clicks.
   Every shade comes from one colour: `CursorStyle.swift` and `client-runtime`'s
@@ -125,9 +126,11 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   the light or dark variant from the Mac's appearance, not the pixels underneath, so each variant
   keeps a contrast ring that reads on both. Idle effects are Core Animation loops (no display-link
   ticks at rest), stopped while hidden and under Reduce Motion; the named pointer's gas is a
-  `CAEmitterLayer` in screen space so it stays behind as the arrow moves, kept near 10% opacity
+  `CAEmitterLayer` in screen space so it stays behind as the arrow moves, kept under 10% opacity
   because the owner found a stronger one distracting. The orb lens has no accessibility hit-test:
-  it treats "arrived and slow" as being over a target.
+  it treats "arrived and slow" as being over a target. A physical takeover plays the style's
+  hand-back exit where the cursor is (`CursorEngine.handBack`); a normal turn end still flies it
+  home into the Blossom.
 - **Background cursor APIs are optional private symbols**, resolved with `dlsym` (`SetsCursorInBackground`,
   `CGCursorIsVisible`, `CoreCursorSetAndReturnSeed` + `_coreCursorType` for pill hover cursors,
   `IgnoreForScreencaptureWindowSelection`). Missing symbols degrade gracefully. A one-second lease

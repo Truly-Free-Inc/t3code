@@ -2,10 +2,13 @@ import {
   TANDEM_CURSOR_DEFAULT_COLOR,
   TANDEM_CURSOR_PRESETS,
   TANDEM_CURSOR_STYLES,
-  type TandemCursorStyle,
 } from "@t3tools/contracts";
+import {
+  tandemCursorColorLabel,
+  tandemCursorStyleLabel,
+} from "@t3tools/client-runtime/contract-labels";
 import { tandemCursorPalette } from "@t3tools/client-runtime/tandem-cursor-palette";
-import { msg, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -17,22 +20,6 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-
-const STYLE_NAMES = {
-  named: msg("Named pointer"),
-  orb: msg("Glass orb"),
-  reticle: msg("Precision reticle"),
-  hybrid: msg("Orb lens"),
-} as const satisfies Record<TandemCursorStyle, unknown>;
-
-const COLOR_NAMES = {
-  Indigo: msg("Indigo"),
-  Ocean: msg("Ocean"),
-  Emerald: msg("Emerald"),
-  Coral: msg("Coral"),
-  Amber: msg("Amber"),
-  Graphite: msg("Graphite"),
-} as const;
 
 const choiceClass =
   "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid";
@@ -95,7 +82,7 @@ export function TandemCursorSettings() {
                 <span className="flex h-11 items-center justify-center">
                   <TandemCursorPreview style={style} palette={palette} />
                 </span>
-                {m(STYLE_NAMES[style])}
+                {tandemCursorStyleLabel(style, m)}
               </button>
             );
           })}
@@ -122,7 +109,7 @@ export function TandemCursorSettings() {
                 <button
                   key={preset.hex}
                   type="button"
-                  aria-label={m(COLOR_NAMES[preset.name])}
+                  aria-label={tandemCursorColorLabel(preset.name, m)}
                   aria-pressed={selected}
                   onClick={() => commitColor(preset.hex)}
                   className={cn(

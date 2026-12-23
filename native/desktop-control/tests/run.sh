@@ -7,5 +7,6 @@ output=$(mktemp -d)
 trap 'rm -rf "$output"' EXIT
 xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
   "$root/VoiceEndpointing.swift" "$root/StopSignal.swift" "$root/CursorStyle.swift" \
-  "$root/tests/CursorStyleTests.swift" "$root/tests/main.swift" -o "$output/helper-tests"
+  "$root/CursorSprites.swift" "$root/NamedPointerSprite.swift" "$root/tests/CursorStyleTests.swift" \
+  "$root/tests/main.swift" -o "$output/helper-tests"
 "$output/helper-tests"

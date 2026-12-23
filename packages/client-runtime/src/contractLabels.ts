@@ -14,6 +14,8 @@ import {
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
   type RuntimeMode,
+  type TANDEM_CURSOR_PRESETS,
+  type TandemCursorStyle,
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@t3tools/contracts";
@@ -263,4 +265,33 @@ const INSTALL_HINTS = [
 export function sourceControlInstallHintText(hint: string, resolve: M = mSource): string {
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
+}
+
+const TANDEM_CURSOR_STYLE_LABELS: Readonly<Record<TandemCursorStyle, string>> = {
+  named: msg("Named pointer"),
+  orb: msg("Glass orb"),
+  reticle: msg("Precision reticle"),
+  hybrid: msg("Orb lens"),
+};
+
+export function tandemCursorStyleLabel(style: TandemCursorStyle, resolve: M = mSource): string {
+  return resolve(TANDEM_CURSOR_STYLE_LABELS[style]);
+}
+
+const TANDEM_CURSOR_COLOR_LABELS: Readonly<
+  Record<(typeof TANDEM_CURSOR_PRESETS)[number]["name"], string>
+> = {
+  Indigo: msg("Indigo"),
+  Ocean: msg("Ocean"),
+  Emerald: msg("Emerald"),
+  Coral: msg("Coral"),
+  Amber: msg("Amber"),
+  Graphite: msg("Graphite"),
+};
+
+export function tandemCursorColorLabel(
+  name: (typeof TANDEM_CURSOR_PRESETS)[number]["name"],
+  resolve: M = mSource,
+): string {
+  return resolve(TANDEM_CURSOR_COLOR_LABELS[name]);
 }
