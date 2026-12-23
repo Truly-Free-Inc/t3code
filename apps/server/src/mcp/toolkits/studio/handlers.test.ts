@@ -843,6 +843,16 @@ describe("studio tool handlers", () => {
     }),
   );
 
+  it.effect("returns an audio.view image, keyed plain pngBase64, as media", () =>
+    Effect.gen(function* () {
+      const view = { kind: "pianoroll", pngBase64: pngOf(1200, 685), axes: { secPerPixel: 0.01 } };
+      const { broker } = fakeBroker(() => Effect.succeed(view));
+      const ran = yield* runCommand(broker, "t", { command: "audio.view" });
+      expect(ran.result).toMatchObject({ pngBase64: "[image, 1200x685, in this result]" });
+      expect(ran.media?.map((block) => block.type)).toEqual(["image"]);
+    }),
+  );
+
   it.effect("returns images and audio in a command's result as media, with markers", () =>
     Effect.gen(function* () {
       const preview = {

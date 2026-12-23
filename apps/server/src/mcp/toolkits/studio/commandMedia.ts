@@ -25,7 +25,8 @@ export type StudioMedia =
       readonly bytes: number;
     };
 
-const isMediaKey = (key: string) => key === "dataBase64" || key.endsWith("PngBase64");
+const isMediaKey = (key: string) =>
+  key === "dataBase64" || key === "pngBase64" || key.endsWith("PngBase64");
 
 const byteLength = (base64: string) =>
   Math.floor((base64.length * 3) / 4) - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
@@ -69,7 +70,7 @@ const wavSeconds = (header: Buffer, bytes: number) => {
 };
 
 /**
- * Takes PNGs (under `dataBase64` or a key ending in `PngBase64`) and, with `audio`, WAVs (under
+ * Takes PNGs (under `dataBase64`, `pngBase64` or a key ending in `PngBase64`) and, with `audio`, WAVs (under
  * `dataBase64`) out of a command's result as media, leaving a short marker in the JSON. Media past its size cap,
  * or past the block limit, keeps a marker and is named in `omitted`.
  */
