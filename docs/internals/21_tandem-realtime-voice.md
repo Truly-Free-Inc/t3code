@@ -40,8 +40,8 @@ targets below are per action kind and are checked against our own baseline, not 
 One server setting, `desktopControlRealtimeVoice` (boolean, default `false`), added to the
 settings schema and patch schema, with a switch in Labs > Tandem on web (and so the desktop app)
 `apps/mobile-nitro` and `apps/mobile`, so a remote Mac can be switched from a phone over any
-connection mode (`apps/mobile` gets its first Tandem switch for this). Agents can read and change it through
-the existing settings tools like the other Tandem switches. The server pushes it to the helper
+connection mode (`apps/mobile` gets its first Tandem switch for this). Like careful voice, it is not among the preferences agents can change
+(`t3_environment_preferences_update`). The server pushes it to the helper
 with the `voice` op; it applies the next time listening starts.
 
 Off, Tandem behaves exactly as today. On, it replaces both endpointing modes and the "…"
