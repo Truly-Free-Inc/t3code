@@ -55,7 +55,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     id: "vectorcraft",
     name: "VectorCraft",
     summary: "Vector illustration",
-    version: "0.27.0",
+    version: "0.27.0-hub.1",
     extensions: ["vectorcraft", "svg", "ai", "eps", "dxf", "emf", "wmf"],
   },
   {
