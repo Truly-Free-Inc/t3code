@@ -49,7 +49,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
   expect(definitions).toMatchInlineSnapshot(`
     [
       {
-        "descriptionSha256": "71f0dca34cd5a971f03480a7c3fd77fd862fc51ad70d1c9383993907907d4209",
+        "descriptionSha256": "4ec8e338ec5759e2ed4c9d28250d1a5a3567ea318c635235956859ac7451065d",
         "destructive": true,
         "idempotent": false,
         "name": "studio_open_app",
@@ -58,7 +58,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Open Studio app",
       },
       {
-        "descriptionSha256": "a63bae0af91afd3f806e8755b71c3863477b12c526959ae6f28b3eed0eec3f85",
+        "descriptionSha256": "3a62c7415b2af918831183a846b21132db51f8d759b6ed94d17b4092813fe328",
         "destructive": false,
         "idempotent": true,
         "name": "studio_get_status",
@@ -67,7 +67,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Get Studio status",
       },
       {
-        "descriptionSha256": "fdc2ece896600ef08f8264672e4cd109ddc81e44d5137db70ce15c3d15aab376",
+        "descriptionSha256": "3067407c8a0476ba911b534e7ee7241862c1aa8bf790c0029ed7610608f42b58",
         "destructive": false,
         "idempotent": true,
         "name": "studio_list_commands",
@@ -76,7 +76,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Find Studio commands",
       },
       {
-        "descriptionSha256": "a31fdfdd715b8ae690370a0707d4681b05c531f0c389b2d707a7cd280e507041",
+        "descriptionSha256": "ba7c4c5d6caa9f7e838e6ff9890be5853c9158e175f86659329910a05045b87c",
         "destructive": false,
         "idempotent": true,
         "name": "studio_list_packs",
@@ -85,7 +85,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "List Studio instrument packs",
       },
       {
-        "descriptionSha256": "48cc13d9dbc35e2dcf7dbce662781ccdb63c6c91d1486b2b7546731b5eb356ea",
+        "descriptionSha256": "d47524eae5c97388289f32d3ea156951448bb315c5562703af51c6cfe34b4dd6",
         "destructive": true,
         "idempotent": false,
         "name": "studio_run_command",
@@ -94,7 +94,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Run Studio command",
       },
       {
-        "descriptionSha256": "1cf28faf901bb714158cffbbd34568d32fd0f4e73b4a16bd2d299c2b9d03dbb3",
+        "descriptionSha256": "a8f71abb358d7c69c4353401e784bc4f88362698d6281d483625a06f8ffe0c4d",
         "destructive": false,
         "idempotent": true,
         "name": "studio_inspect_app",

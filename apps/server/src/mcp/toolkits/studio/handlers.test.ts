@@ -133,7 +133,7 @@ describe("studio tool handlers", () => {
         yield* messageOf(runCommand(failing("disconnected"), "t", { command: "x" })),
       ).toContain("may have run");
       expect(yield* messageOf(runCommand(failing("app-error"), "t", { command: "x" }))).toBe(
-        "The app refused: Window said no. Check the command id and params with studio_list_commands.",
+        "The app refused: Window said no.",
       );
     }),
   );
@@ -369,61 +369,24 @@ describe("studio tool handlers", () => {
     }),
   );
 
-  it.effect("filters commands by query and says when the list was cut", () =>
+  it.effect("searches the app's catalog once per call, refusing bad searches before asking", () =>
     Effect.gen(function* () {
-      const commands = Array.from({ length: 60 }, (_, index) => ({
-        id: `shape.rect${index}`,
-        label: `Rectangle ${index}`,
-        menu: ["Object", "Shape"],
-        enabled: index % 2 === 0,
-      }));
       const { broker, calls } = fakeBroker(() =>
-        Effect.succeed({ commands: [...commands, { id: "edit.paste", label: "Paste" }] }),
+        Effect.succeed({ commands: [{ id: "event.tempo" }, { id: "track.new" }] }),
       );
-      const page = yield* listCommands(broker, "t", { query: "RECT", limit: 5 });
+      const found = yield* listCommands(broker, "t", { queries: ["tempo", "track"], limit: 5 });
+      expect(found.commands.map((command) => command.id)).toEqual(["event.tempo", "track.new"]);
+      expect(calls).toHaveLength(1);
       expect(calls[0]).toMatchObject({ operation: "request", method: "engine.commands" });
-      expect(page.matched).toBe(60);
-      expect(page.commands).toHaveLength(5);
-      expect(page.commands[0]).toEqual({
-        id: "shape.rect0",
-        label: "Rectangle 0",
-        menu: "Object > Shape",
-        enabled: true,
-      });
-      expect(page.truncated).toBe(true);
-      expect(page.next).toContain("more specific query");
-      const byMenu = yield* listCommands(broker, "t", { query: "object > shape" });
-      expect(byMenu.commands).toHaveLength(40);
-      // An id is passed back to studio_run_command, so a long one stays whole; only hints are cut.
-      const longId = `plugin.${"x".repeat(200)}`;
-      const many = Array.from({ length: 11 }, (_, index) => ({
-        id: `plugin.${index}`,
-        params: "y".repeat(400),
-      }));
-      const long = yield* listCommands(
-        fakeBroker(() => Effect.succeed([{ id: longId, params: "y".repeat(400) }, ...many])).broker,
-        "t",
-        { query: "plugin" },
-      );
-      expect(long.commands[0]?.id).toBe(longId);
-      expect(long.commands[0]?.params).toHaveLength(160);
-      expect(long.next).toContain("exact id");
-      // A narrow search gives whole hints: agents read them to call the command.
-      const narrow = yield* listCommands(
-        fakeBroker(() => Effect.succeed(many.slice(0, 3))).broker,
-        "t",
-        { query: "plugin" },
-      );
-      expect(narrow.commands.map((command) => command.params?.length)).toEqual([400, 400, 400]);
-      expect(narrow.next).toBeUndefined();
-      // Searching the exact id gives that command's whole hint.
-      const exact = yield* listCommands(
-        fakeBroker(() => Effect.succeed([{ id: "shape.add", params: "y".repeat(400) }])).broker,
-        "t",
-        { query: "shape.add" },
-      );
-      expect(exact.commands[0]?.params).toHaveLength(400);
-      expect(exact.next).toBeUndefined();
+      for (const input of [
+        { query: "tempo", queries: ["track"] },
+        { queries: ["tempo", " TEMPO "] },
+        { queries: [" "] },
+      ]) {
+        const refused = yield* listCommands(broker, "t", input).pipe(Effect.flip);
+        expect(refused.reason).toBe("invalid-input");
+      }
+      expect(calls).toHaveLength(1);
     }),
   );
 
@@ -449,6 +412,60 @@ describe("studio tool handlers", () => {
         command: "x",
       });
       expect(small).toEqual({ result: { ok: true }, truncated: false });
+    }),
+  );
+
+  it.effect("pages a large document's ids by path, keeping the app's own ids and types", () =>
+    Effect.gen(function* () {
+      const nextOf = (result: object) => ("next" in result ? result.next : undefined);
+      const tracks = Array.from({ length: 120 }, (_, index) => ({
+        id: index % 2 === 0 ? 1_000 + index : `t-${index}`,
+        name: `Track ${index}`,
+        kind: "audio",
+        clips: Array.from({ length: 40 }, (_, clip) => ({ id: clip, notes: "n".repeat(50) })),
+      }));
+      const { broker } = fakeBroker(() => Effect.succeed({ name: "Song", tracks, markers: [] }));
+      const whole = yield* inspectApp(broker, "t", { aspect: "document" });
+      expect(whole.truncated).toBe(true);
+      expect(nextOf(whole)).toContain("tracks (120 items)");
+      expect(nextOf(whole)).toContain('resultPath "tracks" with ids true');
+
+      const page = yield* inspectApp(broker, "t", {
+        aspect: "document",
+        resultPath: "tracks",
+        ids: true,
+        offset: 1,
+        limit: 2,
+      });
+      expect(page).toMatchObject({
+        data: [
+          { id: "t-1", name: "Track 1", kind: "audio" },
+          { id: 1_002, name: "Track 2", kind: "audio" },
+        ],
+        total: 120,
+        truncated: false,
+      });
+      expect(nextOf(page)).toContain("offset 3");
+
+      // A list without ids is never given positions in their place.
+      const noIds = yield* inspectApp(
+        fakeBroker(() => Effect.succeed({ rows: [{ label: "a" }, { label: "b" }] })).broker,
+        "t",
+        { aspect: "ui", resultPath: "rows", ids: true },
+      );
+      expect(noIds).toMatchObject({ total: 2, truncated: false });
+      expect("data" in noIds).toBe(false);
+      expect(nextOf(noIds)).toContain("without an id");
+      expect(nextOf(noIds)).toContain("label");
+
+      const missing = yield* inspectApp(broker, "t", { aspect: "document", resultPath: "busses" });
+      expect(nextOf(missing)).toContain("nothing at busses");
+      expect(nextOf(missing)).toContain("tracks");
+
+      const shot = yield* inspectApp(broker, "t", { aspect: "screenshot", ids: true }).pipe(
+        Effect.flip,
+      );
+      expect(shot.reason).toBe("invalid-input");
     }),
   );
 
@@ -809,7 +826,8 @@ describe("studio tool handlers", () => {
       expect(page.result).toEqual(plugins.slice(100, 130));
       expect(page.total).toBe(150);
       expect(page.next).toContain("offset 130");
-      expect(page.next).toContain("runs the command again");
+      // The command may have been an edit, so paging is offered only for a read.
+      expect(page.next).toContain("If the command only reads");
 
       const version = yield* runCommand(broker, "t", {
         command: "engine.plugins",
@@ -837,6 +855,7 @@ describe("studio tool handlers", () => {
       const list = fakeBroker(() => Effect.succeed(huge.plugins)).broker;
       const listCut = yield* runCommand(list, "t", { command: "engine.plugins" });
       expect(listCut.next).toContain("list of 5000");
+      expect(listCut.next).toContain("studio_inspect_app instead");
       const listPage = yield* runCommand(list, "t", { command: "engine.plugins", limit: 10 });
       expect(listPage.result).toEqual(huge.plugins.slice(0, 10));
       expect(listPage.total).toBe(5_000);

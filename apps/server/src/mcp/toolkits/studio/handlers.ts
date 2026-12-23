@@ -9,18 +9,16 @@ import {
   studioTabReachableFrom,
   StudioTabStatus,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { isEmptyStudioCommandList, normalizeStudioCommands } from "@t3tools/shared/studioCommands";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import {
   StudioAutomationBroker,
-  type StudioAutomationError,
   type StudioAutomationInvokeInput,
 } from "../../../studio/StudioAutomationBroker.ts";
 import { StudioPacks } from "../../../studio/StudioPacks.ts";
@@ -28,11 +26,16 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { callerAttachment, type ThreadAttachments, threadAttachments } from "./attachmentImport.ts";
 import { extractMedia, mediaNote, screenshotOf } from "./commandMedia.ts";
+import { findCommands } from "./commandSearch.ts";
 import { listPacks, openPack, PACK_IMPORT_TIMEOUT_MS } from "./packImport.ts";
+import { type CallKind, commandRefused, studioError, toStudioToolError } from "./refusals.ts";
 import {
+  cut,
   describeKeys,
+  describeShape,
   fitResults,
   jsonText,
+  listIds,
   readPath,
   resolveReferences,
   UnresolvedReference,
@@ -41,7 +44,6 @@ import {
   STUDIO_BATCH_MAX,
   STUDIO_COMMANDS_DEFAULT_LIMIT,
   STUDIO_RESULT_PAGE_DEFAULT,
-  type StudioCommandSummary,
   StudioInspectToolkit,
   StudioRunCommandToolkit,
   type StudioRunCommandResult,
@@ -56,10 +58,6 @@ type Broker = StudioAutomationBroker["Service"];
 export const MAX_RESULT_CHARS = 20_000;
 const MAX_TABS = 20;
 const MAX_FIELD_CHARS = 160;
-// One command's hint, asked for by its exact id.
-const MAX_PARAMS_CHARS = 4_000;
-// A search this narrow is about to call one of them, so its hints come whole.
-const WHOLE_HINTS_UP_TO = 10;
 const MAX_APP_MESSAGE_CHARS = 500;
 
 /** The broker waits this long for the window; the audit timeout is longer so this message wins. */
@@ -79,71 +77,8 @@ const MIN_BATCH_ITEM_MS = 1_000;
 /** Room in a batch's result for its counts, error and next step. */
 const BATCH_ENVELOPE_CHARS = 2_000;
 
-const cut = (text: string, max: number) =>
-  text.length <= max ? text : text.slice(0, splitsSurrogatePair(text, max) ? max - 1 : max);
-
-const studioError = (reason: StudioToolError["reason"], message: string) =>
-  new StudioToolError({ reason, message });
-
-/** Every broker failure as a sentence with the next step; `run` calls may have had an effect. */
-const toStudioToolError = (
-  error: StudioAutomationError,
-  kind: "read" | "open" | "run",
-): StudioToolError => {
-  switch (error.reason) {
-    case "no-host":
-      return studioError(
-        "no-host",
-        "No Hub window with Studio on is connected. Ask the user to open The Hub (web or desktop), or to use a Studio window with this thread, then retry.",
-      );
-    case "not-open":
-      return studioError(
-        "not-open",
-        "This thread has no Studio tab open. Call studio_open_app first.",
-      );
-    case "unsupported":
-      return studioError(
-        "unsupported",
-        "The app open in Studio cannot do this. Call studio_get_status: `api` false means it takes no commands, `files` false means it cannot open or save workspace files.",
-      );
-    case "timeout":
-      return studioError(
-        "timeout",
-        kind === "run"
-          ? "Studio did not answer in time. The command may still have run: call studio_inspect_app before you retry."
-          : "Studio did not answer in time. Call studio_get_status, then retry.",
-      );
-    case "busy":
-      return studioError(
-        "busy",
-        "Studio has too many requests waiting in that window; nothing was sent. Wait a moment and retry.",
-      );
-    case "disconnected":
-      return studioError(
-        "disconnected",
-        kind === "run"
-          ? "The Studio window disconnected. The command may have run: call studio_get_status, then studio_inspect_app, before you retry."
-          : "The Studio window disconnected. Call studio_get_status, then retry.",
-      );
-    case "wrong-app":
-      return studioError("wrong-app", error.message);
-    case "app-error":
-      return studioError(
-        "app-error",
-        `The app refused: ${cut(error.message, MAX_APP_MESSAGE_CHARS)} ${
-          kind === "run"
-            ? "Check the command id and params with studio_list_commands."
-            : "Call studio_get_status, then retry."
-        }`,
-      );
-  }
-};
-
-const invoke = (
-  broker: Broker,
-  input: StudioAutomationInvokeInput,
-  kind: "read" | "open" | "run",
-) => broker.invoke(input).pipe(Effect.mapError((error) => toStudioToolError(error, kind)));
+const invoke = (broker: Broker, input: StudioAutomationInvokeInput, kind: CallKind) =>
+  broker.invoke(input).pipe(Effect.mapError((error) => toStudioToolError(error, kind)));
 
 const decodeSaveToReply = Schema.decodeUnknownOption(StudioSaveToReply);
 
@@ -176,114 +111,6 @@ const boundJson = (value: unknown): { readonly value: unknown; readonly truncate
     : { value: cut(text, MAX_RESULT_CHARS), truncated: true };
 };
 
-const textOf = (value: unknown): string | undefined => {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value) && value.every((part) => typeof part === "string"))
-    return value.join(" > ");
-  return undefined;
-};
-
-const firstText = (record: Record<string, unknown>, keys: ReadonlyArray<string>) => {
-  for (const key of keys) {
-    const text = textOf(record[key]);
-    if (text !== undefined && text !== "") return text;
-  }
-  return undefined;
-};
-
-/** `engine.commands` shapes differ by app; this takes an array or `{ commands }`, of ids or objects. */
-const normalizeCommands = (raw: unknown): ReadonlyArray<StudioCommandSummary> => {
-  const list = Array.isArray(raw)
-    ? raw
-    : Predicate.isObject(raw) && Array.isArray((raw as { commands?: unknown }).commands)
-      ? (raw as { commands: ReadonlyArray<unknown> }).commands
-      : Predicate.isObject(raw)
-        ? Object.entries(raw).map(([id, value]) =>
-            Predicate.isObject(value) ? { id, ...value } : { id },
-          )
-        : [];
-  return list.flatMap((entry): ReadonlyArray<StudioCommandSummary> => {
-    if (typeof entry === "string") return [{ id: entry }];
-    if (!Predicate.isObject(entry)) return [];
-    const record = entry as Record<string, unknown>;
-    const id = firstText(record, ["id", "command", "name"]);
-    if (id === undefined) return [];
-    const label = firstText(record, ["label", "title", "name"]);
-    const menu = firstText(record, ["menu", "menuPath", "category", "group"]);
-    const paramsValue = record.params ?? record.args ?? record.parameters ?? record.schema;
-    const params =
-      paramsValue === undefined
-        ? undefined
-        : typeof paramsValue === "string"
-          ? paramsValue
-          : JSON.stringify(paramsValue);
-    const enabled = typeof record.enabled === "boolean" ? record.enabled : undefined;
-    return [
-      {
-        id,
-        ...(label === undefined || label === id ? {} : { label: cut(label, MAX_FIELD_CHARS) }),
-        ...(menu === undefined ? {} : { menu: cut(menu, MAX_FIELD_CHARS) }),
-        ...(params === undefined ? {} : { params: cut(params, MAX_PARAMS_CHARS) }),
-        ...(enabled === undefined ? {} : { enabled }),
-      },
-    ];
-  });
-};
-
-const isEmptyList = (raw: unknown) =>
-  (Array.isArray(raw) && raw.length === 0) ||
-  (Predicate.isObject(raw) &&
-    (Array.isArray((raw as { commands?: unknown }).commands)
-      ? (raw as { commands: ReadonlyArray<unknown> }).commands.length === 0
-      : Object.keys(raw).length === 0));
-
-const filterCommands = (
-  commands: ReadonlyArray<StudioCommandSummary>,
-  query: string,
-  limit: number,
-) => {
-  const needle = query.trim().toLowerCase();
-  const matches = commands.filter((command) =>
-    [command.id, command.label, command.menu].some(
-      (text) => text !== undefined && text.toLowerCase().includes(needle),
-    ),
-  );
-  const shown: Array<StudioCommandSummary> = [];
-  let size = 0;
-  let hintsCut = false;
-  for (const found of matches.slice(0, limit)) {
-    const whole =
-      found.params === undefined ||
-      found.params.length <= MAX_FIELD_CHARS ||
-      matches.length <= WHOLE_HINTS_UP_TO ||
-      found.id.toLowerCase() === needle;
-    hintsCut ||= !whole;
-    const command = whole ? found : { ...found, params: cut(found.params ?? "", MAX_FIELD_CHARS) };
-    size += JSON.stringify(command).length + 1;
-    if (size > MAX_RESULT_CHARS) break;
-    shown.push(command);
-  }
-  const truncated = shown.length < matches.length;
-  const next = [
-    truncated
-      ? `Showing ${shown.length} of ${matches.length}. Search with a more specific query${shown.length < limit ? "" : ", or raise limit"}.`
-      : matches.length === 0
-        ? "Nothing matched. Try a shorter or different word for the action."
-        : undefined,
-    hintsCut
-      ? "Long params hints are cut; search a command's exact id for its whole hint."
-      : undefined,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return {
-    matched: matches.length,
-    commands: shown,
-    truncated,
-    ...(next === "" ? {} : { next }),
-  };
-};
-
 const nextAfterOpen = (tab: StudioTabStatus): string =>
   tab.api
     ? "Find commands with studio_list_commands (search 'new' to start a document); look with studio_inspect_app."
@@ -296,7 +123,11 @@ export const openedTab = Effect.fn("StudioTools.openedTab")(function* (
   appId: StudioAppId,
   timeoutMs: number = OPEN_TIMEOUT_MS,
 ) {
-  const raw = yield* invoke(broker, { ...request, timeoutMs }, "open");
+  const raw = yield* invoke(
+    broker,
+    { ...request, timeoutMs },
+    request.import === true ? "import" : "open",
+  );
   const tab = Option.getOrUndefined(decodeTabStatus(raw));
   if (tab === undefined) {
     return yield* studioError(
@@ -307,8 +138,12 @@ export const openedTab = Effect.fn("StudioTools.openedTab")(function* (
   return tab;
 });
 
-const IMPORT_NEXT = (appId: StudioAppId) =>
-  `${studioApp(appId).name} added it to the open document, as a dropped file would be: it may also place it on a new track. Find the new asset with the app's assets.list command (studio_run_command), then use it, e.g. sampler.load to put a sample in a Sampler, and mute or remove that track if you only need the sample.`;
+const IMPORT_NEXT = (appId: StudioAppId, name: string) =>
+  `Sent ${cut(name, MAX_FIELD_CHARS)} to ${studioApp(appId).name} as a dropped file; it may also have placed it on a new track. Don't import it again to find it: ${
+    appId === "soundcraft"
+      ? "get its asset id with assets.list (studio_run_command), then use it, e.g. sampler.load, and mute or remove that track if you only need the sample."
+      : "check the document with studio_inspect_app."
+  }`;
 
 const cannotImport = (appId: StudioAppId, name: string) => {
   const app = studioApp(appId);
@@ -357,7 +192,7 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
       { threadId, operation: "open", appId, import: true, attachment, expectAppId: appId },
       appId,
     );
-    return { tab, imported: attachment.name, next: IMPORT_NEXT(appId) };
+    return { tab, imported: attachment.name, next: IMPORT_NEXT(appId, attachment.name) };
   }
   if (input.path !== undefined && !isStudioWorkspaceRelativePath(input.path)) {
     return yield* studioError(
@@ -397,7 +232,7 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
     appId,
   );
   if (importing && input.path !== undefined) {
-    return { tab, imported: input.path, next: IMPORT_NEXT(appId) };
+    return { tab, imported: input.path, next: IMPORT_NEXT(appId, input.path) };
   }
   return { tab, next: nextAfterOpen(tab) };
 });
@@ -433,35 +268,58 @@ export const getStatus = Effect.fn("StudioTools.getStatus")(function* (
   };
 });
 
-export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
+const commandCatalog = (
   broker: Broker,
   threadId: string | null,
-  input: {
-    readonly appId?: StudioAppId | undefined;
-    readonly query?: string | undefined;
-    readonly limit?: number | undefined;
-  },
-) {
-  const raw = yield* invoke(
+  appId: StudioAppId | undefined,
+  timeoutMs: number,
+) =>
+  invoke(
     broker,
     {
       threadId,
       operation: "request",
       method: "engine.commands",
       params: {},
-      ...(input.appId === undefined ? {} : { expectAppId: input.appId }),
-      timeoutMs: READ_TIMEOUT_MS,
+      ...(appId === undefined ? {} : { expectAppId: appId }),
+      timeoutMs,
     },
     "read",
   );
-  const commands = normalizeCommands(raw);
-  if (commands.length === 0 && !isEmptyList(raw)) {
+
+export const listCommands = Effect.fn("StudioTools.listCommands")(function* (
+  broker: Broker,
+  threadId: string | null,
+  input: {
+    readonly appId?: StudioAppId | undefined;
+    readonly query?: string | undefined;
+    readonly queries?: ReadonlyArray<string> | undefined;
+    readonly limit?: number | undefined;
+  },
+) {
+  const { queries } = input;
+  if (queries !== undefined) {
+    if (input.query !== undefined) {
+      return yield* studioError("invalid-input", "Pass query or queries, not both.");
+    }
+    const keys = queries.map((query) => query.trim().toLowerCase());
+    if (keys.some((key) => key === "") || new Set(keys).size < keys.length) {
+      return yield* studioError("invalid-input", "queries takes distinct, non-blank searches.");
+    }
+  }
+  const raw = yield* commandCatalog(broker, threadId, input.appId, READ_TIMEOUT_MS);
+  const catalog = normalizeStudioCommands(raw);
+  if (catalog.length === 0 && !isEmptyStudioCommandList(raw)) {
     return yield* studioError(
       "app-error",
       "The app listed its commands in a form this tool cannot read. Use studio_inspect_app with aspect ui to see its tools.",
     );
   }
-  return filterCommands(commands, input.query ?? "", input.limit ?? STUDIO_COMMANDS_DEFAULT_LIMIT);
+  return findCommands(
+    catalog,
+    { query: input.query, queries },
+    input.limit ?? STUDIO_COMMANDS_DEFAULT_LIMIT,
+  );
 });
 
 interface CommandStep {
@@ -484,7 +342,7 @@ export interface RunCommandInput {
 
 type RunCommandOutcome = Omit<StudioRunCommandResult, "screenshot">;
 
-const execute = (
+const execute = Effect.fn("StudioTools.execute")(function* (
   broker: Broker,
   threadId: string | null,
   step: { readonly command: string; readonly params: unknown },
@@ -492,11 +350,12 @@ const execute = (
     readonly saveTo: string | undefined;
     readonly appId: StudioAppId | undefined;
     readonly timeoutMs: number;
+    /** When the call's time runs out; a lookup after a refusal must finish before it. */
+    readonly deadline: number;
   },
-) =>
-  invoke(
-    broker,
-    {
+) {
+  const ran = yield* broker
+    .invoke({
       threadId,
       operation: "request",
       method: "engine.execute",
@@ -504,9 +363,11 @@ const execute = (
       ...(options.saveTo === undefined ? {} : { saveTo: options.saveTo }),
       ...(options.appId === undefined ? {} : { expectAppId: options.appId }),
       timeoutMs: options.timeoutMs,
-    },
-    "run",
-  );
+    })
+    .pipe(Effect.result);
+  if (ran._tag === "Success") return ran.success;
+  return yield* commandRefused(broker, threadId, step.command, ran.failure, options);
+});
 
 /** The app's result and what became of `saveTo`; a window without saveTo answers plainly. */
 const unwrapSaveTo = (raw: unknown, saveTo: string | undefined) => {
@@ -532,7 +393,9 @@ const joinNext = (...parts: ReadonlyArray<string | undefined>) => {
   return next === "" ? {} : { next };
 };
 
-const PAGING_NOTE = "each page runs the command again";
+// A result can come from an edit, and paging runs it again.
+const RERUN_NOTE =
+  "Page only a command that reads, since each page runs it again; after an edit, read the document with studio_inspect_app instead";
 
 const wholeResult = (appResult: unknown) => {
   const bounded = boundJson(appResult);
@@ -542,23 +405,34 @@ const wholeResult = (appResult: unknown) => {
     note: !bounded.truncated
       ? undefined
       : Array.isArray(appResult)
-        ? `The result is a list of ${appResult.length}. Pass offset and limit to read it in pages; ${PAGING_NOTE}.`
-        : `The result was long. Pass resultPath to read part of it (offset and limit page a list; ${PAGING_NOTE}).${describeKeys(appResult)}`,
+        ? `The result is a list of ${appResult.length}. ${RERUN_NOTE}.`
+        : `The result was long. resultPath, offset and limit read part of it. ${RERUN_NOTE}.${describeKeys(appResult)}`,
   };
 };
 
-/** `resultPath` and paging apply after the command ran, so a bad path is a note, never a failure. */
-const selectResult = (
-  appResult: unknown,
-  input: Pick<RunCommandInput, "resultPath" | "offset" | "limit">,
+interface Selection {
+  readonly resultPath?: string | undefined;
+  readonly ids?: boolean | undefined;
+  readonly offset?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
+/**
+ * Path, then ids, then a page of a list, then the size bound. A bad path is a note, never a
+ * failure: for a command, it already ran.
+ */
+const select = (
+  value: unknown,
+  input: Selection,
+  words: { readonly holder: string; readonly again: string },
 ) => {
   const path = input.resultPath ?? "";
-  const read = readPath(appResult, path);
+  const read = readPath(value, path);
   const where = path === "" ? "The result" : `The value at ${cut(path, MAX_FIELD_CHARS)}`;
   if (!read.found) {
     return {
       truncated: false,
-      note: `The command ran, but its result has nothing at ${cut(path, MAX_FIELD_CHARS)}.${describeKeys(appResult)}`,
+      note: `${words.holder} has nothing at ${cut(path, MAX_FIELD_CHARS)}.${describeKeys(value)}`,
     };
   }
   if (!Array.isArray(read.value)) {
@@ -566,14 +440,25 @@ const selectResult = (
     return {
       ...(bounded.value === undefined ? {} : { result: bounded.value }),
       truncated: bounded.truncated,
-      note: bounded.truncated
-        ? `${where} was long. Pass a longer resultPath to read part of it.${describeKeys(read.value)}`
-        : undefined,
+      note:
+        input.ids === true
+          ? `${where} is not a list, so ids was ignored.${describeShape(read.value, path)}`
+          : bounded.truncated
+            ? `${where} was long. Pass a longer resultPath to read part of it.${describeShape(read.value, path)}`
+            : undefined,
     };
   }
-  const total = read.value.length;
+  const list = input.ids === true ? listIds(read.value) : read.value;
+  if (list === undefined) {
+    return {
+      total: read.value.length,
+      truncated: false,
+      note: `${where} lists items without an id.${describeKeys(read.value[0])} Read it without ids, a page at a time with offset and limit.`,
+    };
+  }
+  const total = list.length;
   const start = Math.min(input.offset ?? 0, total);
-  const page = read.value.slice(start, start + (input.limit ?? STUDIO_RESULT_PAGE_DEFAULT));
+  const page = list.slice(start, start + (input.limit ?? STUDIO_RESULT_PAGE_DEFAULT));
   const shown: Array<unknown> = [];
   let size = 2;
   for (const item of page) {
@@ -589,7 +474,7 @@ const selectResult = (
     truncated: bounded.truncated || shown.length < page.length,
     note:
       end < total
-        ? `Showing items ${start}-${end - 1} of ${total}. To read more, call again with offset ${end}; ${PAGING_NOTE}.`
+        ? `Showing items ${start}-${end - 1} of ${total}. ${words.again} offset ${end}.`
         : total > 0 && start >= total
           ? `offset ${start} is past the end of the list, which has ${total} items.`
           : undefined,
@@ -601,6 +486,7 @@ const runOne = Effect.fn("StudioTools.runOne")(function* (
   threadId: string | null,
   input: RunCommandInput & { readonly command: string },
 ) {
+  const timeoutMs = input.saveTo === undefined ? RUN_TIMEOUT_MS : SAVE_TO_TIMEOUT_MS;
   const raw = yield* execute(
     broker,
     threadId,
@@ -608,7 +494,8 @@ const runOne = Effect.fn("StudioTools.runOne")(function* (
     {
       saveTo: input.saveTo,
       appId: input.appId,
-      timeoutMs: input.saveTo === undefined ? RUN_TIMEOUT_MS : SAVE_TO_TIMEOUT_MS,
+      timeoutMs,
+      deadline: (yield* Clock.currentTimeMillis) + timeoutMs,
     },
   );
   const saved = unwrapSaveTo(raw, input.saveTo);
@@ -620,7 +507,10 @@ const runOne = Effect.fn("StudioTools.runOne")(function* (
   const { note, ...shown } =
     input.resultPath === undefined && input.offset === undefined && input.limit === undefined
       ? wholeResult(media.value)
-      : selectResult(media.value, input);
+      : select(media.value, input, {
+          holder: "The command ran, but its result",
+          again: "If the command only reads, call again with",
+        });
   return {
     ...shown,
     ...(saved.saveTo === undefined ? {} : { saveTo: saved.saveTo }),
@@ -676,6 +566,7 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
         saveTo,
         appId: input.appId,
         timeoutMs: Math.min(saveTo === undefined ? RUN_TIMEOUT_MS : SAVE_TO_TIMEOUT_MS, remaining),
+        deadline,
       },
     ).pipe(Effect.result);
     if (ran._tag === "Failure") {
@@ -723,7 +614,7 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
         : `${results.length} ran${failure.ran ? `, item ${failure.index} failed` : ""}${notRun > 0 ? `, and ${notRun} did not run` : ""}. ${
             failure.reason === "timeout" || failure.reason === "disconnected"
               ? `Check with studio_inspect_app whether item ${failure.index} ran before you send the rest.`
-              : `Send the items from ${failure.index} on in a new call once fixed.`
+              : `Send the items from ${failure.index} on in a new call once fixed; its "$<step>" references count from 0 again.`
           }`,
       failure !== undefined && input.saveTo !== undefined
         ? failure.ran && failure.index === commands.length - 1
@@ -731,7 +622,7 @@ const runBatch = Effect.fn("StudioTools.runBatch")(function* (
           : "saveTo was not tried: the last item did not run."
         : undefined,
       fitted.cut.length > 0
-        ? `The results of ${describeIndexes(fitted.cut)} were cut to fit. Run one command with resultPath to read a whole result.`
+        ? `The results of ${describeIndexes(fitted.cut)} were cut to fit. Read what changed with studio_inspect_app; run a command alone with resultPath only if it just reads.`
         : undefined,
       mediaNote(media?.omitted ?? []),
       saved?.next,
@@ -820,9 +711,20 @@ const takeScreenshot = Effect.fn("StudioTools.takeScreenshot")(function* (
 export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
   broker: Broker,
   threadId: string | null,
-  input: { readonly aspect: "document" | "ui" | "screenshot" },
+  input: { readonly aspect: "document" | "ui" | "screenshot" } & Selection,
 ) {
+  const selects =
+    input.resultPath !== undefined ||
+    input.ids !== undefined ||
+    input.offset !== undefined ||
+    input.limit !== undefined;
   if (input.aspect === "screenshot") {
+    if (selects) {
+      return yield* studioError(
+        "invalid-input",
+        "resultPath, ids, offset and limit select part of a document or ui; a screenshot takes none.",
+      );
+    }
     const screenshot = yield* takeScreenshot(broker, threadId);
     return { aspect: input.aspect, truncated: false, screenshot };
   }
@@ -840,6 +742,18 @@ export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
           : toStudioToolError(error, "read"),
       ),
     );
+  if (selects) {
+    const { result, note, ...shown } = select(raw, input, {
+      holder: `The ${input.aspect === "document" ? "document" : "interface state"}`,
+      again: "Pages are fresh reads, so recheck ids after edits. For more, call again with",
+    });
+    return {
+      aspect: input.aspect,
+      ...(result === undefined ? {} : { data: result }),
+      ...shown,
+      ...(note === undefined ? {} : { next: note }),
+    };
+  }
   const bounded = boundJson(raw);
   return {
     aspect: input.aspect,
@@ -847,10 +761,7 @@ export const inspectApp = Effect.fn("StudioTools.inspectApp")(function* (
     truncated: bounded.truncated,
     ...(bounded.truncated
       ? {
-          next:
-            input.aspect === "document"
-              ? "The document is large. Use aspect screenshot to see it, or studio_list_commands to act on the selection."
-              : "The interface state is large. Use aspect screenshot to see it.",
+          next: `The ${input.aspect === "document" ? "document" : "interface state"} is large; select part with resultPath, offset and limit.${describeShape(raw, "")}`,
         }
       : {}),
   };

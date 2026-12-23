@@ -126,6 +126,9 @@ it.layer(NodeServices.layer)("Studio pack imports", (it) => {
       expect(result.tab).toEqual(soundcraftTab);
       expect(result.imported).toBe("tiny-font.sf2");
       expect(result.next).toContain("soundfont.load {track, asset}");
+      // The pack id is no asset id, and a second import only adds a duplicate.
+      expect(result.next).toContain("Don't import it again");
+      expect(result.next).toContain("assets.list");
     }),
   );
 
@@ -158,8 +161,11 @@ it.layer(NodeServices.layer)("Studio pack imports", (it) => {
       const unknown = yield* importPack("thread-1", { pack: "no-such-pack" }).pipe(Effect.flip);
       expect(unknown).toMatchObject({
         reason: "invalid-input",
-        message: "There is no instrument pack no-such-pack. Find pack ids with studio_list_packs.",
+        message:
+          "There is no instrument pack no-such-pack; nothing was downloaded. Find pack ids with studio_list_packs.",
       });
+      const typo = yield* importPack("thread-1", { pack: "tiny-fnt" }).pipe(Effect.flip);
+      expect(typo.message).toContain("Close pack ids: tiny-font");
       for (const input of [
         { pack: "tiny-font", path: "song.wav" },
         { pack: "tiny-font", attachment: "song.wav" },

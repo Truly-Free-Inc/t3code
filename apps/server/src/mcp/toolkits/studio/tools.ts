@@ -48,31 +48,31 @@ const StudioOpenAppInput = Schema.Struct({
   appId: Schema.optional(
     StudioAppId.annotate({
       description:
-        "photocraft (photos, raster art), vectorcraft (vector art, SVG), figcraft (interface mockups), filmcraft (video), soundcraft (audio). Defaults to the app that opens `path`.",
+        "photocraft (photos, raster art), vectorcraft (vector art, SVG), figcraft (interface mockups), filmcraft (video), soundcraft (audio). Defaults to the app for `path` or `pack`.",
     }),
   ),
   path: Schema.optional(
     Schema.String.annotate({
       description:
-        "A file to open, relative to the thread's workspace root, e.g. assets/logo.svg. Omit to show the app as it is: its current document, or a new one if none is open.",
+        "Workspace-relative file, e.g. assets/logo.svg. Omit to show the app's current document, or a new one.",
     }),
   ),
   import: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "true to add the file at `path`, the chat `attachment` or the instrument `pack` to the document already open (e.g. a sample into a SoundCraft session) instead of replacing it. Only for file types the app imports (SoundCraft: audio and MIDI), and only into this thread's tab already showing that app.",
+        "True adds exactly one `path`, `attachment` or `pack` to the open document instead of replacing it, e.g. a sample into SoundCraft (audio and MIDI).",
     }),
   ),
   attachment: Schema.optional(
     Schema.String.annotate({
       description:
-        'With `import`, in place of `path`: a file attached in this thread\'s chat, named as its `[Attached file "…"]` line shows it (e.g. song.wav), or by its id.',
+        "With `import`, instead of `path`: this chat's attachment by filename (latest match) or id, e.g. song.wav.",
     }),
   ),
   pack: Schema.optional(
     Schema.String.annotate({
       description:
-        "With `import`, in place of `path`: an instrument pack id from studio_list_packs, added to the open SoundCraft session. The server downloads a pack once; a large one takes minutes, and the call says when to retry.",
+        "With `import`, instead of `path`: a studio_list_packs id. May download first; the call says when to repeat.",
     }),
   ),
 });
@@ -81,7 +81,7 @@ const StudioOpenAppResult = Schema.Struct({
   tab: StudioTabStatus.annotate({ description: "The Studio tab the app opened in." }),
   imported: Schema.optional(
     Schema.String.annotate({
-      description: "With `import`: the file, attachment or pack asset added to the open document.",
+      description: "With `import`: the file or pack asset sent to the open document.",
     }),
   ),
   next: Next,
@@ -89,7 +89,7 @@ const StudioOpenAppResult = Schema.Struct({
 
 const StudioOpenAppTool = Tool.make("studio_open_app", {
   description:
-    "Open an app in this thread's Studio tab, optionally on a workspace file, for design work the user watches live: images, vector art, interface mockups, video or audio. Not for UI built in code, or assets edited as code or text: that is ordinary file editing. Studio opens in this thread's own tab, never another thread's, and works while the user views another thread. A path, or a different app, replaces the tab's document; its unsaved changes (`dirty` in studio_get_status) are lost unless saved first. With `import`, a file, chat attachment or instrument pack is added to the open document instead. The app's Save writes to the file it opened; Save As, exports or a save under another name create a new file beside it. Returns the tab's status: app, document, and whether it can open and save files (`files`) and take commands (`api`).",
+    "Start live Studio work the user watches: images, vector art, interface mockups, video or audio. Not for UI built in code or assets edited as text: use file editing. A path or app switch replaces the document in this thread's own tab, and is refused while it has unsaved changes; a tab shared with this thread is left as is. `import` adds to an open own or shared tab. Returns the tab's status: app, document, `files` (can open and save) and `api` (takes commands).",
   parameters: StudioOpenAppInput,
   success: StudioOpenAppResult,
   failure: StudioToolFailure,
@@ -119,7 +119,7 @@ const StudioGetStatusResult = Schema.Struct({
 
 const StudioGetStatusTool = Tool.make("studio_get_status", {
   description:
-    "Read this thread's Studio tabs, and those shared with it: app, document path, unsaved changes (`dirty`), and whether the app can open and save files (`files`) and take commands (`api`). Reads the last reported state, so it is fast and changes nothing. Call it when a Studio call fails.",
+    "Read this thread's own and shared Studio tabs as last reported: app, document path, unsaved changes (`dirty`), `files` and `api`. Fast and changes nothing; `api` true does not prove the app still answers. Use studio_inspect_app to check what a command changed.",
   parameters: StudioGetStatusInput,
   success: StudioGetStatusResult,
   failure: StudioToolFailure,
@@ -136,23 +136,25 @@ const StudioGetStatusTool = Tool.make("studio_get_status", {
 const StudioListPacksInput = Schema.Struct({
   kind: Schema.optional(
     Schema.String.annotate({
-      description: "Only packs of this kind, e.g. gm, piano, orchestral, drums, synth.",
+      description: "Exact category, e.g. piano, drums.",
     }),
   ),
   format: Schema.optional(
     StudioPackFormat.annotate({
-      description: "sf2: one SoundFont (soundfont.load). sfz: a zip of SFZ instruments (sfz.load).",
+      description: "sf2: one SoundFont. sfz: zipped SFZ instruments.",
     }),
   ),
   query: Schema.optional(
     Schema.String.annotate({
-      description: "Case-insensitive text to find in a pack's id or name, e.g. piano, strings.",
+      description: "Text in a pack's id or name, e.g. strings.",
     }),
   ),
 });
 
 export const StudioPackSummary = Schema.Struct({
-  id: Schema.String.annotate({ description: "Pass to studio_open_app as `pack`." }),
+  id: Schema.String.annotate({
+    description: "studio_open_app `pack`, with import true. Not the imported asset's id.",
+  }),
   name: Schema.String,
   format: StudioPackFormat,
   kind: Schema.String,
@@ -180,7 +182,7 @@ const StudioListPacksResult = Schema.Struct({
 
 const StudioListPacksTool = Tool.make("studio_list_packs", {
   description:
-    "List free instrument packs for SoundCraft: SoundFonts (sf2) and SFZ instruments, with each pack's kind, size, licence and whether this server has downloaded it. Changes nothing. Add one to the open session with studio_open_app's `pack`.",
+    "Browse SoundCraft instrument downloads by name, kind or format. Returns pack ids, licence, size and install state without downloading. Add one with studio_open_app, import true and `pack`. Built-in presets are commands: search studio_list_commands.",
   parameters: StudioListPacksInput,
   success: StudioListPacksResult,
   failure: StudioToolFailure,
@@ -196,24 +198,28 @@ const StudioListPacksTool = Tool.make("studio_list_packs", {
 
 export const STUDIO_COMMANDS_DEFAULT_LIMIT = 40;
 const STUDIO_COMMANDS_MAX_LIMIT = 100;
+const STUDIO_QUERIES_MAX = 6;
+const STUDIO_QUERY_MAX_CHARS = 80;
 
 const ExpectedApp = (description: string) => Schema.optional(StudioAppId.annotate({ description }));
 
 const StudioListCommandsInput = Schema.Struct({
-  appId: ExpectedApp(
-    "The app you expect open. If another app is open, the call fails instead of listing its commands.",
-  ),
+  appId: ExpectedApp("Fail on a different app, e.g. soundcraft."),
   query: Schema.optional(
     Schema.String.annotate({
-      description:
-        "Case-insensitive text to find in a command's id, label or menu path, e.g. rectangle, export, layer. Omit to list from the start.",
+      description: "Id, label or menu text, e.g. audio.view. Omit both searches to browse.",
     }),
+  ),
+  queries: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(STUDIO_QUERY_MAX_CHARS)))
+      .check(Schema.isMinLength(1), Schema.isMaxLength(STUDIO_QUERIES_MAX))
+      .annotate({
+        description: `Up to ${STUDIO_QUERIES_MAX} searches instead of query, e.g. ["tempo","new track"].`,
+      }),
   ),
   limit: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: STUDIO_COMMANDS_MAX_LIMIT })).annotate(
-      {
-        description: `Most commands to return, 1-${STUDIO_COMMANDS_MAX_LIMIT}. Default ${STUDIO_COMMANDS_DEFAULT_LIMIT}.`,
-      },
+      { description: `Total commands, default ${STUDIO_COMMANDS_DEFAULT_LIMIT}.` },
     ),
   ),
 });
@@ -225,20 +231,43 @@ export const StudioCommandSummary = Schema.Struct({
   params: Schema.optional(
     Schema.String.annotate({ description: "The command's parameters, as the app describes them." }),
   ),
+  hintCut: Schema.optional(
+    Schema.Boolean.annotate({ description: "True when `params` is the start of a longer hint." }),
+  ),
   enabled: Schema.optional(Schema.Boolean),
+  disabledReason: Schema.optional(
+    Schema.String.annotate({ description: "Why the app can't run it now." }),
+  ),
 });
 export type StudioCommandSummary = typeof StudioCommandSummary.Type;
 
 const StudioListCommandsResult = Schema.Struct({
-  matched: Schema.Int.annotate({ description: "How many commands matched `query`." }),
-  commands: Schema.Array(StudioCommandSummary),
+  matched: Schema.Int.annotate({ description: "How many distinct commands matched." }),
+  commands: Schema.Array(StudioCommandSummary).annotate({ description: "Best matches first." }),
+  suggestions: Schema.optional(
+    Schema.Array(Schema.String).annotate({
+      description: "When nothing matched: real ids close to the search. Check one before use.",
+    }),
+  ),
+  groups: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        query: Schema.String,
+        matched: Schema.Int,
+        ids: Schema.Array(Schema.String).annotate({
+          description: "This search's shown commands, best first.",
+        }),
+        suggestions: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ).annotate({ description: "With `queries`: each search's matches, in input order." }),
+  ),
   truncated: Truncated,
   next: Next,
 });
 
 const StudioListCommandsTool = Tool.make("studio_list_commands", {
   description:
-    "Find commands of the app in this thread's Studio tab whose id, label or menu path contains `query`. Apps have hundreds of commands, so search with a word for the action, e.g. ellipse, crop, fade. Returns each command's id, label, menu path, parameter hint and whether it is enabled now. Run one with studio_run_command.",
+    "Find actions in the open app without running them. Search several actions together, or give an exact id for its whole parameter hint. Returns ids, labels, menus, hints and whether each can run now. Use studio_inspect_app for document ids and studio_run_command to act.",
   parameters: StudioListCommandsInput,
   success: StudioListCommandsResult,
   failure: StudioToolFailure,
@@ -267,64 +296,61 @@ const CommandParams = Schema.Record(Schema.String, Schema.Unknown);
 const StudioRunCommandInput = Schema.Struct({
   command: Schema.optional(
     Schema.String.check(Schema.isMinLength(1)).annotate({
-      description: "A command id from studio_list_commands, e.g. shape.rectangle.",
+      description: "One listed id, e.g. event.tempo.",
     }),
   ),
   params: Schema.optional(
     CommandParams.annotate({
-      description:
-        'The command\'s parameters as a JSON object, per its `params` hint, e.g. {"x": 10, "y": 10}.',
+      description: 'Its arguments, per its `params` hint, e.g. {"bpm":120}.',
     }),
   ),
   commands: Schema.optional(
     Schema.Array(
       Schema.Struct({
         command: Schema.String.check(Schema.isMinLength(1)).annotate({
-          description: "A command id.",
+          description: "A listed id, e.g. track.new.",
         }),
-        params: Schema.optional(CommandParams.annotate({ description: "Its parameters." })),
+        params: Schema.optional(
+          CommandParams.annotate({ description: 'Its arguments, e.g. {"track":"$0.tracks.0"}.' }),
+        ),
       }),
     )
       .check(Schema.isMaxLength(STUDIO_BATCH_MAX))
       .annotate({
-        description: `Instead of command and params: up to ${STUDIO_BATCH_MAX} commands run in order, stopping at the first failure, e.g. [{"command": "track.add"}, {"command": "clip.add", "params": {"trackId": "$0.id"}}]. A string param "$<index>.<path>" becomes that value from an earlier item's result; such strings are always read this way.`,
+        description: `Instead of command and params: up to ${STUDIO_BATCH_MAX} steps run in order, stopping at the first failure, e.g. [{"command":"track.new","params":{"kind":"instrument"}},{"command":"track.inspect","params":{"track":"$0.tracks.0"}}]. A string "$<step>.<path>" (zero-based) becomes that value of an earlier step's result; such strings always resolve.`,
       }),
   ),
-  appId: ExpectedApp(
-    "The app you expect open. If another app is open, nothing runs and the call fails.",
-  ),
+  appId: ExpectedApp("Fail on a different app, e.g. soundcraft. Nothing runs."),
   look: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "True to also return a screenshot of the app after the command, or after a batch's last item. Default false.",
+      description: "True adds one UI screenshot after the last command.",
     }),
   ),
   audio: Schema.optional(
     Schema.Boolean.annotate({
-      description: "True to attach audio a command returns. Default false.",
+      description: "True attaches WAV audio the last command returns.",
     }),
   ),
   saveTo: Schema.optional(
     Schema.String.annotate({
       description:
-        "A path relative to the thread's workspace root, e.g. assets/logo.svg. After the command (a batch's last item) runs, writes the file it returns (dataBase64, as exports return) there, once the user confirms.",
+        "Workspace path, e.g. out/mix.wav: writes the file the last command returns (dataBase64, as exports return) once the user confirms.",
     }),
   ),
   resultPath: Schema.optional(
     Schema.String.annotate({
-      description:
-        "One command only: a dot path into its result to return instead of all of it, e.g. plugins or clip.notes.0.",
+      description: "One command only: a dot path into its result, e.g. clip.notes.0.",
     }),
   ),
   offset: Schema.optional(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
       description:
-        "When the result, or the value at resultPath, is a list: the first item to return, from 0. Each page runs the command again, so page only commands that read.",
+        "Zero-based start in a listed result. Each page runs the command again, so page only reads.",
     }),
   ),
   limit: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: STUDIO_RESULT_PAGE_MAX })).annotate({
-      description: `When paging a list: most items to return, 1-${STUDIO_RESULT_PAGE_MAX}. Default ${STUDIO_RESULT_PAGE_DEFAULT}.`,
+      description: `List page size, default ${STUDIO_RESULT_PAGE_DEFAULT}.`,
     }),
   ),
 });
@@ -398,7 +424,7 @@ export type StudioRunCommandResult = typeof StudioRunCommandResult.Type;
 
 export const StudioRunCommandTool = Tool.make("studio_run_command", {
   description:
-    "Run a command, or a batch of them in order, in the app in this thread's Studio tab, as if the user chose it; the user sees each change live. Find ids and parameters with studio_list_commands. Commands can delete or replace content. Apps here have no file system: an app's Save run without a path saves through The Hub, which asks the user before writing a new file. To keep a file a command returns, such as an export, pass `saveTo`; the user is asked before it is written. Returns the app's result (a batch: each item's, and how many ran), and one screenshot after the last change when `look` is true. Images a command returns come back as media, and audio with `audio` true. A call that times out may still have run: check with studio_inspect_app before you retry.",
+    "Run a listed command, or an ordered batch, live in the open app as if the user chose it. Edits can delete or replace content. Use studio_list_commands for ids and hints, and studio_inspect_app for existing object ids. Returns each result and the last command's images, with audio or a screenshot on request. A call that times out may still have run: inspect before you retry. An app's Save without a path saves through The Hub, which asks before writing a new file.",
   parameters: StudioRunCommandInput,
   success: StudioRunCommandResult,
   failure: StudioToolFailure,
@@ -415,8 +441,24 @@ export const StudioRunCommandTool = Tool.make("studio_run_command", {
 const StudioInspectAppInput = Schema.Struct({
   aspect: Schema.Literals(["document", "ui", "screenshot"]).annotate({
     description:
-      "document: the open document's structure (layers, objects, tracks). ui: the app's panels, tools and selection. screenshot: a PNG of the app.",
+      "document: structure (layers, objects, tracks). ui: panels, tools, selection. screenshot: a PNG.",
   }),
+  resultPath: Schema.optional(
+    Schema.String.annotate({ description: "Dot path in document or ui, e.g. tracks.0.clips." }),
+  ),
+  ids: Schema.optional(
+    Schema.Boolean.annotate({ description: "True keeps ids, names and kinds of a listed path." }),
+  ),
+  offset: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
+      description: "Zero-based first list item.",
+    }),
+  ),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: STUDIO_RESULT_PAGE_MAX })).annotate({
+      description: `List page size, default ${STUDIO_RESULT_PAGE_DEFAULT}.`,
+    }),
+  ),
 });
 
 const studioInspectAppFields = {
@@ -426,6 +468,7 @@ const studioInspectAppFields = {
       description: "document or ui: the app's JSON. When `truncated`, the start of its JSON text.",
     }),
   ),
+  total: Schema.optional(Schema.Int.annotate({ description: "A listed path's length." })),
   truncated: Truncated,
   next: Next,
 };
@@ -450,7 +493,7 @@ export type StudioInspectAppResult = typeof StudioInspectAppResult.Type;
 
 export const StudioInspectAppTool = Tool.make("studio_inspect_app", {
   description:
-    "Look at the app in this thread's Studio tab: the document's structure, the app's interface state, or a screenshot. Use it to check a command's effect or to find the objects a command should act on. Changes nothing. Long JSON is cut, with `truncated` set.",
+    "Read the open document's objects, the app's interface state, or a screenshot, without editing. Take ids from the current document before targeting existing objects; for a large document, select a list with resultPath and ids true. Use studio_list_commands for actions.",
   parameters: StudioInspectAppInput,
   success: StudioInspectAppResult,
   failure: StudioToolFailure,

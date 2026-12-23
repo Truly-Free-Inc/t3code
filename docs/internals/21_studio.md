@@ -230,6 +230,14 @@ caller's tabs in the window it routes to, before sending, and by that window aga
 picks. Don't move the check into the tool by matching `hosts`: it can pass while the request goes
 to another window or tab.
 
+When an app refuses a command, the tool keeps the app's text and adds advice only where it helps
+([refusals.ts](../../apps/server/src/mcp/toolkits/studio/refusals.ts)). An unknown command or a
+missing object costs at most one read (`engine.commands` or `document.inspect`) on the same route
+and `appId`, inside what is left of the call's deadline; a refusal that already names alternatives
+costs none. Never run a suggested command or retry a write to recover: the tool only names real
+ids from that read. Window and frame timers answer as refusals, so their wording is classified as
+a timeout, never as bad parameters.
+
 Writes to the project are the exception to that exception: every Save As, export or write to a
 new name asks the user each time, including files an agent saves with `studio_run_command`'s
 `saveTo`. The apps have no file system, so `saveTo` takes the file a command returns

@@ -1,6 +1,11 @@
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Predicate from "effect/Predicate";
 
 /** Pure helpers for studio_run_command: batch references, result paths and result bounding. */
+
+/** The start of `text`, at most `max` UTF-16 units, never half a surrogate pair. */
+export const cut = (text: string, max: number) =>
+  text.length <= max ? text : text.slice(0, splitsSurrogatePair(text, max) ? max - 1 : max);
 
 const REFERENCE = /^\$(\d+)((?:\.[^.]+)*)$/;
 const MAX_KEYS_NAMED = 20;
@@ -82,6 +87,67 @@ export const describeKeys = (value: unknown): string => {
   if (keys.length === 0) return "";
   const named = keys.slice(0, MAX_KEYS_NAMED).join(", ");
   return ` Its keys: ${named}${keys.length > MAX_KEYS_NAMED ? `, and ${keys.length - MAX_KEYS_NAMED} more` : ""}.`;
+};
+
+const ID_KEYS = ["id", "uid", "uuid"];
+const NAME_KEYS = ["name", "label", "title"];
+const KIND_KEYS = ["kind", "type"];
+
+const firstOwnKey = (record: object, keys: ReadonlyArray<string>) =>
+  keys.find((key) => Object.hasOwn(record, key));
+
+/**
+ * Each item's id, name and kind under the item's own keys and types; a plain value is an id
+ * itself. Undefined when the list's objects have no id at all: positions are never ids.
+ */
+export const listIds = (list: ReadonlyArray<unknown>): ReadonlyArray<unknown> | undefined => {
+  const objects = list.filter(Predicate.isObject);
+  if (objects.length > 0 && !objects.some((item) => firstOwnKey(item, ID_KEYS) !== undefined)) {
+    return undefined;
+  }
+  return list.map((item) => {
+    if (!Predicate.isObject(item) || Array.isArray(item)) return item;
+    const record = item as Record<string, unknown>;
+    const kept: Record<string, unknown> = {};
+    for (const keys of [ID_KEYS, NAME_KEYS, KIND_KEYS]) {
+      const key = firstOwnKey(record, keys);
+      if (key !== undefined) kept[key] = record[key];
+    }
+    return kept;
+  });
+};
+
+/** `7 (Bass)` for an item `listIds` kept, so a message quotes real ids with their names. */
+export const describeIdItem = (item: unknown): string => {
+  if (!Predicate.isObject(item) || Array.isArray(item)) return jsonText(item) ?? "null";
+  const record = item as Record<string, unknown>;
+  const idKey = firstOwnKey(record, ID_KEYS);
+  const nameKey = firstOwnKey(record, NAME_KEYS);
+  const name = nameKey === undefined ? undefined : record[nameKey];
+  const id = idKey === undefined ? "(no id)" : (jsonText(record[idKey]) ?? "null");
+  return typeof name === "string" ? `${id} (${name})` : id;
+};
+
+/**
+ * " Its keys: tracks (12 items), name." for an object, then a list to select, so the next call can
+ * name a real path; else "".
+ */
+export const describeShape = (value: unknown, path: string): string => {
+  if (!Predicate.isObject(value) || Array.isArray(value)) return "";
+  const entries = Object.entries(value);
+  if (entries.length === 0) return "";
+  const named = entries
+    .slice(0, MAX_KEYS_NAMED)
+    .map(([key, entry]) => (Array.isArray(entry) ? `${key} (${entry.length} items)` : key))
+    .join(", ");
+  const list = entries.find(([, entry]) => Array.isArray(entry) && entry.length > 0)?.[0];
+  const more =
+    entries.length > MAX_KEYS_NAMED ? `, and ${entries.length - MAX_KEYS_NAMED} more` : "";
+  return ` Its keys: ${named}${more}.${
+    list === undefined
+      ? ""
+      : ` E.g. pass resultPath ${JSON.stringify(path === "" ? list : `${path}.${list}`)} with ids true.`
+  }`;
 };
 
 export const jsonText = (value: unknown): string | undefined => {

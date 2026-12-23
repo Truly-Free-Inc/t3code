@@ -7,6 +7,7 @@ import {
   studioApp,
   studioAppImportsPack,
 } from "@t3tools/contracts";
+import { suggestStudioCommands } from "@t3tools/shared/studioCommands";
 import * as Effect from "effect/Effect";
 
 import type { StudioAutomationInvokeInput } from "../../../studio/StudioAutomationBroker.ts";
@@ -107,14 +108,26 @@ const SFZ_LARGE_ZIP_BYTES = 120 * 2 ** 20;
 
 export const loadNext = (appId: StudioAppId, entry: StudioPackEntry) => {
   const app = studioApp(appId).name;
-  const found = `Find its asset id with ${app}'s assets.list command (studio_run_command)`;
+  const sent = `Sent ${entry.asset} to ${app}'s session assets. Don't import it again to find it: the pack id is not its asset id, so get that with assets.list (studio_run_command)`;
   return entry.format === "sf2"
-    ? `${app} added ${entry.asset} to the session's assets. ${found}, then play it on an instrument track with soundfont.load {track, asset}.`
-    : `${app} added ${entry.asset} to the session's assets. ${found}, then load one instrument with sfz.load {track, asset, instrument}, where instrument is one of: ${(entry.sfzPaths ?? []).join(", ")}.${
+    ? `${sent}, then play it on an instrument track with soundfont.load {track, asset}.`
+    : `${sent}, then load one instrument with sfz.load {track, asset, instrument}, where instrument is one of: ${(entry.sfzPaths ?? []).join(", ")}.${
         entry.sizeBytes > SFZ_LARGE_ZIP_BYTES
           ? " A set this large may not fit in memory: pass max_seconds (e.g. 4) to shorten its samples."
           : ""
       }`;
+};
+
+const unknownPack = (listed: ReadonlyArray<{ readonly entry: StudioPackEntry }>, pack: string) => {
+  const close = suggestStudioCommands(
+    listed.map(({ entry }) => ({ id: entry.id, label: entry.name })),
+    pack,
+  ).map(({ id }) => id);
+  return `There is no instrument pack ${pack.slice(0, 80)}; nothing was downloaded. ${
+    close.length > 0
+      ? `Close pack ids: ${close.join(", ")}.`
+      : "Find pack ids with studio_list_packs."
+  }`;
 };
 
 /**
@@ -144,13 +157,10 @@ export const openPack = Effect.fn("StudioTools.openPack")(function* <R>(
   if (input.import !== true) {
     return yield* refused("pack works only with import: true, adding it to the open document.");
   }
-  const listing = (yield* packs.list.pipe(Effect.mapError(toToolError))).find(
-    ({ entry }) => entry.id === input.pack,
-  );
+  const listed = yield* packs.list.pipe(Effect.mapError(toToolError));
+  const listing = listed.find(({ entry }) => entry.id === input.pack);
   if (listing === undefined) {
-    return yield* refused(
-      `There is no instrument pack ${input.pack.slice(0, 80)}. Find pack ids with studio_list_packs.`,
-    );
+    return yield* refused(unknownPack(listed, input.pack));
   }
   const { entry } = listing;
   const appId =
