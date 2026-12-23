@@ -89,6 +89,7 @@ const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopRe
 const HelperPrompt = Schema.Struct({
   event: Schema.Literal("prompt"),
   text: Schema.String,
+  generation: Schema.optional(Schema.Int),
   revises: Schema.optional(Schema.Boolean),
   // For the timing log, on the helper's monotonic clock.
   voiceStart: Schema.optional(Schema.Number),
@@ -105,6 +106,8 @@ export type PillEvent =
   | {
       readonly kind: "prompt";
       readonly text: string;
+      /** Which of the helper's pill requests this is, counted from 1. */
+      readonly generation: number;
       readonly revises?: boolean;
       readonly timing?: VoiceTiming.PromptTiming;
     }
@@ -248,8 +251,13 @@ export class MacHelper extends Context.Service<
       size: { readonly width: number; readonly height: number },
       options?: CaptureOptions,
     ) => Effect.Effect<Capture, DesktopControlUnavailableError>;
+    /**
+     * `generation`: the newest pill request these steps take into account. The helper stops them
+     * before the first with `steer` when it has seen a newer one.
+     */
     readonly act: (
       steps: ReadonlyArray<HelperStep>,
+      generation: number,
     ) => Effect.Effect<HelperActOutput, DesktopControlUnavailableError>;
     /** Ends the helper, which takes its cursor and ink off the screen. */
     readonly stop: Effect.Effect<void>;
@@ -303,6 +311,8 @@ export class Turns extends Context.Service<
       text: string,
       revises?: boolean,
     ) => Effect.Effect<Delivery, DesktopControlUnavailableError>;
+    /** Whether a message sent into a running turn is still waiting for the agent to read it. */
+    readonly unread: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<boolean>;
     /** A new thread in the scratch project for the user's request, with `like`'s model if set. */
     readonly launch: (
       text: string,
@@ -311,16 +321,23 @@ export class Turns extends Context.Service<
     /** Every change of every run's status. */
     readonly runs: Stream.Stream<{
       readonly threadId: ThreadId;
+      readonly runId: RunId;
       readonly status: OrchestrationV2RunStatus;
     }>;
     /** Every assistant message as it streams: the whole text so far. */
-    readonly answers: Stream.Stream<{ readonly threadId: ThreadId; readonly text: string }>;
+    readonly answers: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly runId: RunId | null;
+      readonly text: string;
+    }>;
   }
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
 /** What the agent replies, with careful voice on, while it waits for the rest of a request. */
 const WAITING_REPLY = "…";
 const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
+/** The start of a streaming reply that can still become "...". */
+const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 
 // The rules open a pill thread and return with each turn's first desktop call (so a compacted
 // context gets them back), never with every utterance: copies grow the conversation and blur with speech.
@@ -414,6 +431,36 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       yield* snooze(threadId);
       return delivery;
     }),
+    unread: Effect.fn("Turns.unread")(function* (threadId, messageId) {
+      if (
+        yield* threads.hasUnreadSteer(threadId, messageId).pipe(Effect.orElseSucceed(() => false))
+      ) {
+        return true;
+      }
+      const projection = yield* threads
+        .getThreadRecords(threadId, ["messages", "runs", "providerTurns"], {
+          messageIds: [messageId],
+          runForMessageId: messageId,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (projection === null) return false;
+      const message = projection.messages.find((candidate) => candidate.id === messageId);
+      if (message === undefined || message.runId === null) return false;
+      const run = projection.runs.find((candidate) => candidate.id === message.runId);
+      if (run === undefined) return false;
+      // Queued requests (non-steerable providers or next-turn restarts) wait behind the active run.
+      if (run.status === "queued") return true;
+      // In-place restarts create a new root node whose provider turn starts only after the old one stops.
+      if (run.status === "running" && message.nodeId !== null) {
+        const turnsForNode = projection.providerTurns.filter(
+          (turn) => turn.nodeId === message.nodeId,
+        );
+        if (turnsForNode.every((turn) => turn.status === "pending")) {
+          return true;
+        }
+      }
+      return false;
+    }),
     launch: Effect.fn("Turns.launch")(function* (text, like) {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
         Effect.mapError(couldNot("start a thread for")),
@@ -465,14 +512,18 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     }),
     runs: orchestrator.streamDomainEvents.pipe(
       Stream.filter((event) => event.type === "run.created" || event.type === "run.updated"),
-      Stream.map((event) => ({ threadId: event.payload.threadId, status: event.payload.status })),
+      Stream.map(({ payload }) => ({
+        threadId: payload.threadId,
+        runId: payload.id,
+        status: payload.status,
+      })),
       Stream.catchCause(() => Stream.empty),
     ),
     answers: orchestrator.streamDomainEvents.pipe(
       Stream.filter((event) => event.type === "message.updated"),
       Stream.map((event) => event.payload),
       Stream.filter((message) => message.role === "assistant"),
-      Stream.map((message) => ({ threadId: message.threadId, text: message.text })),
+      Stream.map(({ threadId, runId, text }) => ({ threadId, runId, text })),
       Stream.catchCause(() => Stream.empty),
     ),
     interrupt: Effect.fn("Turns.interrupt")(function* (threadId, reason) {
@@ -654,6 +705,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
 
+  // A batch belongs to the newest pill request its agent had read when it called. `routed` is the
+  // newest request that has gone to its thread; `requests` is the last one each thread was sent.
+  // Both track the current helper process and reset when it stops or restarts.
+  const routed = yield* Ref.make(0);
+  const requests = yield* Ref.make(
+    new Map<ThreadId, { readonly messageId: MessageId; readonly generation: number }>(),
+  );
+  const resetGenerations = Ref.set(routed, 0).pipe(Effect.andThen(Ref.set(requests, new Map())));
+
   // While desktop control is on, the helper runs, so the pill and its shortcuts are always there.
   const wanted = settings.getSettings.pipe(
     Effect.map((current) => platform === "darwin" && current.enableDesktopControl),
@@ -661,7 +721,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   );
   // Starting the helper and telling it how to listen; it forgets on a restart, so this runs then too.
   const keep = Effect.gen(function* () {
-    if (!(yield* wanted)) return yield* helper.stop;
+    if (!(yield* wanted)) {
+      yield* resetGenerations;
+      return yield* helper.stop;
+    }
     const careful = yield* settings.getSettings.pipe(
       Effect.map((current) => current.desktopControlCarefulVoice),
       Effect.orElseSucceed(() => false),
@@ -678,7 +741,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
   yield* helper.exits.pipe(
-    Stream.runForEach(() => Effect.sleep(HELPER_RESTART).pipe(Effect.andThen(keep))),
+    Stream.runForEach(() =>
+      resetGenerations.pipe(Effect.andThen(Effect.sleep(HELPER_RESTART)), Effect.andThen(keep)),
+    ),
     Effect.forkScoped,
   );
 
@@ -716,8 +781,23 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     };
   });
   // A turn that only waited for the rest of the request ends with nothing on the pill, not "Done".
-  // If the rest doesn't come and the user has stopped talking, the agent is asked to clarify.
-  const waiting = yield* Ref.make(new Set<ThreadId>());
+  // If the rest doesn't come and the user has stopped talking, the agent is asked to clarify, once
+  // per wait: a new request or a reply in words ends the wait. `run` is the one that last said "…".
+  interface Wait {
+    readonly run: RunId | null;
+    readonly asked: boolean;
+  }
+  const waiting = yield* Ref.make(new Map<ThreadId, Wait>());
+  const setWait = (threadId: ThreadId, next: (wait: Wait | undefined) => Wait | undefined) =>
+    Ref.update(waiting, (all) => {
+      const before = all.get(threadId);
+      const after = next(before);
+      if (after === before) return all;
+      const changed = new Map(all);
+      if (after === undefined) changed.delete(threadId);
+      else changed.set(threadId, after);
+      return changed;
+    });
   const lastHeard = yield* Ref.make(0);
   const heard = Ref.update(lastHeard, (n) => n + 1);
   const askLater = Effect.fn("DesktopControl.askLater")(function* (threadId: ThreadId) {
@@ -726,15 +806,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* Effect.sleep(CLARIFY_AFTER);
       if ((yield* Ref.get(lastHeard)) !== mark) return;
       if ((yield* Ref.get(session)) !== threadId) return;
-      if (!(yield* Ref.get(waiting)).has(threadId)) return;
+      const wait = (yield* Ref.get(waiting)).get(threadId);
+      if (wait === undefined || wait.asked) return;
+      yield* setWait(threadId, () => ({ ...wait, asked: true }));
       yield* turns.nudge(threadId);
     }).pipe(Effect.forkIn(layerScope));
   });
   yield* turns.runs.pipe(
-    Stream.runForEach(({ threadId, status }) =>
+    Stream.runForEach(({ threadId, runId, status }) =>
       Effect.gen(function* () {
-        if (threadId !== (yield* Ref.get(owner))) return;
         const word = FINISHED[status];
+        // A run that ended without saying "…" itself, as with tools only, isn't waiting.
+        if (word !== undefined) {
+          yield* setWait(threadId, (wait) => (wait?.run === runId ? wait : undefined));
+        }
+        if (threadId !== (yield* Ref.get(owner))) return;
         if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
         const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
         yield* show(false, quiet ? "" : word);
@@ -749,14 +835,14 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // callout, else a bubble below the pill. Only the latest of each short window reaches the helper.
   const answered = yield* Ref.make("");
   yield* turns.answers.pipe(
-    Stream.tap(({ threadId, text }) =>
-      Ref.update(waiting, (all) => {
-        if (isWaiting(text) === all.has(threadId)) return all;
-        const next = new Set(all);
-        if (isWaiting(text)) next.add(threadId);
-        else next.delete(threadId);
-        return next;
-      }),
+    Stream.tap(({ threadId, runId, text }) =>
+      setWait(threadId, (wait) =>
+        mayWait(text) || (isWaiting(text) && wait?.run === runId)
+          ? wait
+          : isWaiting(text)
+            ? { run: runId, asked: wait?.asked ?? false }
+            : undefined,
+      ),
     ),
     Stream.filterEffect(({ threadId }) =>
       Ref.get(session).pipe(Effect.map((current) => current === threadId)),
@@ -773,11 +859,20 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     ),
     Effect.forkScoped,
   );
-  const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* (
-    text: string,
-    revises: boolean,
-    timing: VoiceTiming.PromptTiming | undefined,
-  ) {
+  const generationOf = Effect.fn("DesktopControl.generationOf")(function* (caller: Caller) {
+    const newest = yield* Ref.get(routed);
+    if (caller.threadId === undefined) return newest;
+    const request = (yield* Ref.get(requests)).get(caller.threadId);
+    if (request === undefined) return newest;
+    const unread = yield* turns.unread(caller.threadId, request.messageId);
+    return unread ? request.generation - 1 : newest;
+  });
+  const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* ({
+    text,
+    generation,
+    revises,
+    timing,
+  }: Extract<PillEvent, { readonly kind: "prompt" }>) {
     const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
     yield* Ref.set(answered, "");
@@ -786,20 +881,40 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const running = using !== undefined && (yield* turns.current(using))?.running === true;
     const current = yield* Ref.get(session);
     const target = running ? using : current;
+    if (target !== undefined) yield* setWait(target, () => undefined);
     // The cut-off request went to the session's thread; anywhere else the revision is a new request.
     const sent =
       target === undefined
         ? undefined
-        : yield* turns.send(target, text, revises && target === current).pipe(
+        : yield* turns.send(target, text, revises === true && target === current).pipe(
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
-    const delivered = sent ?? (yield* turns.launch(text, using));
+    if (target !== undefined && sent !== undefined) {
+      yield* Ref.update(requests, (all) =>
+        new Map(all).set(target, { messageId: sent.messageId, generation }),
+      );
+    }
+    const delivered = yield* (
+      (
+        sent !== undefined && target !== undefined
+          ? Effect.succeed(sent)
+          : turns.launch(text, using)
+      )
+        // Also when it could not be sent: no agent will read it, so no batch waits for it.
+        .pipe(Effect.ensuring(Ref.set(routed, generation)))
+    );
     const { threadId } = delivered;
-    yield* voiceTiming.dispatched({ ...delivered, revises, timing: { ...timing, receivedAt } });
+    yield* voiceTiming.dispatched({
+      ...delivered,
+      revises: revises === true,
+      timing: { ...timing, receivedAt },
+    });
     yield* Ref.set(session, threadId);
     yield* Ref.update(pillThreads, (all) =>
-      all.has(threadId) ? all : new Map(all).set(threadId, sent ? undefined : "launched"),
+      all.has(threadId)
+        ? all
+        : new Map(all).set(threadId, sent === undefined ? "launched" : undefined),
     );
     yield* Ref.set(owner, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Thinking");
@@ -1006,7 +1121,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
                 Effect.andThen(heard),
                 Effect.andThen(voiceTiming.flush),
               )
-            : heard.pipe(Effect.andThen(onPrompt(event.text, event.revises === true, event.timing)))
+            : heard.pipe(Effect.andThen(onPrompt(event)))
       ).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Desktop control could not take the pill's request", {
@@ -1094,6 +1209,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     caller: Caller,
   ) {
     yield* admit(caller);
+    const generation = yield* generationOf(caller);
     const info = yield* ready;
     const { display } = yield* pickDisplay(info, input.display);
     const size = imageSize(display);
@@ -1241,7 +1357,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       if (pending.length === 0) return true;
       const run = pending;
       pending = [];
-      const output = yield* helper.act(run.map(({ step }) => step));
+      const output = yield* helper.act(
+        run.map(({ step }) => step),
+        generation,
+      );
       yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
       if (caller.threadId !== undefined && output.postedAt !== undefined) {
         const usesFrame = run.some(
@@ -1425,6 +1544,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                   PubSub.publish(prompts, {
                     kind: "prompt",
                     text: value.text,
+                    generation: value.generation ?? 0,
                     ...(value.revises === true ? { revises: true } : {}),
                     timing: {
                       receivedAt,
@@ -1531,8 +1651,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ).pipe(Effect.flatMap((value) => decodeCapture(value).pipe(Effect.mapError(unreadable))));
 
   // A batch can wait as long as its lines say, so it has no timeout; the user's stop ends it.
-  const act = (steps: ReadonlyArray<HelperStep>) =>
-    request({ op: "act", steps }, undefined).pipe(
+  const act = (steps: ReadonlyArray<HelperStep>, generation: number) =>
+    request({ op: "act", steps, generation }, undefined).pipe(
       Effect.flatMap((value) => decodeAct(value).pipe(Effect.mapError(unreadable))),
     );
 
