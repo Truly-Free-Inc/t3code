@@ -54,6 +54,8 @@ import {
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { SignedHttpClient } from "../signedHttp/SignedHttpClient.ts";
+import { makePersonalSlack } from "./personalSlack.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -119,6 +121,7 @@ export class TeamRelay extends Context.Service<
     readonly blossomDownload: (
       sha256: string,
     ) => Effect.Effect<{ readonly mime: string; readonly bytes: Uint8Array }, TeamRelayError>;
+    readonly personalSlack: ReturnType<typeof makePersonalSlack>;
     readonly status: Effect.Effect<TeamRelayStatus, TeamRelayError>;
     readonly people: Effect.Effect<typeof TeamRelayPeople.Type, TeamRelayError>;
     /** `teamrelay.listbots`: every bot for Admins, otherwise own bots and live team bots. */
@@ -1443,7 +1446,9 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const signedHttp = yield* Effect.serviceOption(SignedHttpClient);
   return TeamRelay.of({
+    personalSlack: makePersonalSlack(status, Option.getOrUndefined(signedHttp)),
     status,
     people,
     bots,

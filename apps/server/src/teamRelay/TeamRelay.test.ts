@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,6 +19,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { makePersonalSlack } from "./personalSlack.ts";
 import { TEAM_RELAY_KEY_SECRET } from "./nip98.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 
@@ -171,6 +173,76 @@ const permissions = (
 });
 
 describe("TeamRelay", () => {
+  it.effect(
+    "checks the live account on each personal Slack action and limits OAuth to TruSphere's begin route",
+    () =>
+      Effect.gen(function* () {
+        let bound = true;
+        const origin = "https://trusphere.trulyfreehome.com";
+        const begin = "/api/v1/connectors/slack/oauth/begin?ticket=example";
+        let authorizeUrl = origin + begin;
+        const requests: string[] = [];
+        const view = { connected: false, slackUserId: null, slackTeamId: null };
+        const slack = makePersonalSlack(
+          Effect.sync(() => ({
+            state: "connected" as const,
+            url: RELAY,
+            pubkey: null,
+            identity: { ...BOB, orgRole: "admin" as const },
+            detail: null,
+            permissions: null,
+            googleNonces: null,
+            complianceSession: null,
+            truSphereBinding: {
+              state: bound ? ("bound" as const) : ("expired" as const),
+              expiresAt: null,
+              lastFailure: null,
+            },
+          })),
+          {
+            baseUrl: Effect.succeedSome(origin),
+            execute: () => Effect.die("unexpected raw request"),
+            json: (request, schema) =>
+              Effect.suspend(() => {
+                requests.push(request.method + " " + request.path);
+                const data =
+                  request.method === "POST"
+                    ? { authorizeUrl }
+                    : request.method === "DELETE"
+                      ? { view }
+                      : view;
+                return Schema.decodeEffect(schema)({ success: true, data }).pipe(Effect.orDie);
+              }),
+          },
+        );
+        expect(yield* slack({ action: "status" })).toEqual(view);
+        expect(yield* slack({ action: "connect" })).toEqual({ authorizeUrl });
+        expect(yield* slack({ action: "disconnect" })).toEqual(view);
+        expect(requests).toEqual([
+          "GET /api/v1/connectors/personal/slack",
+          "POST /api/v1/connectors/personal/slack/oauth",
+          "DELETE /api/v1/connectors/personal/slack",
+        ]);
+        authorizeUrl = "https://api-trusphere.trulyfreehome.com" + begin;
+        expect(yield* slack({ action: "connect" })).toEqual({ authorizeUrl });
+        for (authorizeUrl of [
+          "https://api-trusphere-stage.trulyfreehome.com" + begin,
+          "https://api-trusphere.trulyfreehome.com.example.test" + begin,
+          "https://elsewhere.test" + begin,
+          origin + "/other?ticket=example",
+          origin + begin + "&next=x",
+        ]) {
+          expect(yield* Effect.flip(slack({ action: "connect" }))).toMatchObject({
+            reason: "failed",
+          });
+        }
+        bound = false;
+        expect(yield* Effect.flip(slack({ action: "disconnect" }))).toMatchObject({
+          reason: "not-configured",
+        });
+        expect(requests).toHaveLength(9);
+      }),
+  );
   it.effect("is not configured without a URL, and makes no key or call", () => {
     const seen: Seen[] = [];
     const { layer, secrets } = layerFor(

@@ -1,3 +1,4 @@
+import { IntegrationsSettingsPanel } from "../settings/PersonalSlackSettings";
 import { msg, useGT, useMessages } from "gt-react";
 import { lazy, Suspense } from "react";
 
@@ -123,8 +124,9 @@ function renderSettingsSection(section: string) {
       return <ProviderSettingsPanel />;
     case "tools":
       return <ToolsSettingsPanel />;
-    case "browser":
     case "integrations":
+      return <IntegrationsSettingsPanel />;
+    case "browser":
       return <BrowserSettingsPanel />;
     case "devices":
       return <DevicesSettingsPanel />;

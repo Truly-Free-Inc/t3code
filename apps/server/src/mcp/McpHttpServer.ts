@@ -65,8 +65,13 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as KevBinding from "../bots/KevBinding.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as BotInstructions from "../bots/BotInstructions.ts";
 import * as BotMemory from "../bots/BotMemory.ts";
+import { PersonalSlackToolkit, isPersonalSlackTool } from "./toolkits/personalSlack/tools.ts";
+import * as PersonalSlackHandlers from "./toolkits/personalSlack/handlers.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import {
   BOT_OWNER_CONFIGURE_TOOLS,
@@ -1475,8 +1480,8 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
-      // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender.
-      if (toolName === HTML_RENDER_TOOL_NAME) {
+      // Slack DMs must stay out of tool recovery. HtmlRender manages its own recovery.
+      if (toolName === HTML_RENDER_TOOL_NAME || isPersonalSlackTool(toolName)) {
         return server.addTool(options);
       }
       return server.addTool({
@@ -2160,20 +2165,22 @@ const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([BOT_ROUTINES_TOOL, ...confi
  */
 const layerBotToolFence = McpServer.visibility(
   Effect.gen(function* () {
+    const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
     const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, payload }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list" && method !== "tools/call") return true;
-      if (Option.isNone(bots)) return !BOT_ONLY_TOOLS.has(target);
+      const slack = isPersonalSlackTool(target);
+      if (Option.isNone(bots)) return !slack && !BOT_ONLY_TOOLS.has(target);
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const threadId = Option.getOrUndefined(scope)?.thread?.threadId;
-      if (threadId === undefined) return !BOT_ONLY_TOOLS.has(target);
+      if (threadId === undefined) return !slack && !BOT_ONLY_TOOLS.has(target);
       const bot = yield* bots.value.forThread(threadId).pipe(Effect.orElseSucceed(() => null));
       // An unreadable policy hides everything rather than nothing.
       if (bot === null) return false;
       // A bot's own routines and The Hub tools mean nothing outside a bot's thread.
-      if (bot === undefined) return !BOT_ONLY_TOOLS.has(target);
+      if (bot === undefined) return !slack && !BOT_ONLY_TOOLS.has(target);
       if (
         target === McpToolExposure.TOOL_CALL ||
         !botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
@@ -2181,6 +2188,20 @@ const layerBotToolFence = McpServer.visibility(
         return false;
       const currentScope = Option.getOrUndefined(scope);
       const caller = currentScope?.thread;
+      if (slack) {
+        if (
+          !bot.enabled ||
+          bot.kind !== "personal" ||
+          caller?.subagent ||
+          !currentScope?.bots ||
+          !currentScope.capabilities.has("bot")
+        )
+          return false;
+        return (
+          Option.isSome(sql) &&
+          (yield* PersonalSlackHandlers.privateOwnerBot(sql.value, threadId)) === bot.botId
+        );
+      }
       // Changing The Hub, or messaging the owner's other threads, is for the owner's own turns of
       // their enabled personal bot, never a helper's.
       const qualified = mcpToolName(T3_MCP_SERVER_NAME, target);
@@ -2350,8 +2371,21 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+// The clients measured by layerTools never list these private bot tools.
+const layerPersonalSlack = toolkitRegistration(
+  PersonalSlackToolkit,
+  PersonalSlackHandlers.layer,
+).pipe(
+  Layer.provide(
+    SignedHttpClient.layerLive.pipe(
+      Layer.provide(KevBinding.layerSignedHttpCredential),
+      Layer.provide(KevBinding.layerLive),
+    ),
+  ),
+);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerPersonalSlack, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(Layer.merge(ToolFailures.layer, McpCallBudget.layer)),
   ),
 );

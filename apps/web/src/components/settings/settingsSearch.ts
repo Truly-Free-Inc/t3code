@@ -39,6 +39,7 @@ export type SettingsPath =
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/messaging"
+  | "/settings/integrations"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -125,6 +126,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
   "/settings/messaging": msg("Messaging"),
+  "/settings/integrations": msg("Integrations"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -153,6 +155,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/general",
       "/settings/messaging",
+      "/settings/integrations",
       "/settings/appearance",
       "/settings/chat",
       "/settings/diffs",
@@ -1858,6 +1861,12 @@ const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "slack",
+    title: msg("Slack"),
+    to: "/settings/integrations",
+    searchTerms: [msg("personal Slack DMs direct messages connect disconnect TruSphere")],
+  },
+  {
     id: "messaging",
     title: msg("Messaging connection"),
     to: "/settings/messaging",
@@ -1917,6 +1926,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/messaging": null,
+  "/settings/integrations": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
@@ -1926,11 +1936,11 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
 };
 
 const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
-  ["/settings/integrations", "/settings/browser"],
   ["/settings/storage", "/settings/maintenance"],
   ["/settings/beta", "/settings/labs"],
 ]);
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+  "/settings/integrations",
   "/settings/general",
   "/settings/appearance",
   "/settings/source-control",
