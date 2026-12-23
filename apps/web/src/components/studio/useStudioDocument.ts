@@ -27,7 +27,7 @@ import {
   type StudioWrite,
 } from "./studioDocumentLogic";
 import { studioWriteFailureReason, type StudioFileWriteOutcome } from "./studioAutomationDispatch";
-import { registerStudioFileWriter } from "./studioConnections";
+import { registerStudioFileReader, registerStudioFileWriter } from "./studioConnections";
 import { studioSession, useStudioStore, type StudioDocument } from "./studioStore";
 
 interface PendingHandoff {
@@ -91,6 +91,43 @@ export function useStudioDocument(input: {
   const loadFailed = (name: string, reason: string) =>
     setNotice(gt`Couldn't open ${{ name }} from the project: ${{ reason }}.`);
 
+  /** A workspace file's bytes, read through a short-lived asset URL. */
+  const readWorkspaceFile = useStableCallback(
+    async (
+      file: { readonly cwd: string; readonly relativePath: string },
+      signal: AbortSignal,
+    ): Promise<ArrayBuffer> => {
+      if (httpBaseUrl === null) throw new Error("The environment is not connected.");
+      const minted = await createAssetUrl(
+        {
+          environmentId,
+          input: {
+            resource: {
+              _tag: "draft-workspace-file",
+              cwd: file.cwd,
+              path: file.relativePath,
+              disposition: "attachment",
+            },
+          },
+        },
+        { signal },
+      );
+      if (minted._tag !== "Success") throw squashAtomCommandFailure(minted);
+      const url = resolveAssetUrl(httpBaseUrl, minted.value.relativeUrl);
+      if (url === null) throw new Error("The environment returned an invalid file URL.");
+      const response = await fetch(url, { signal });
+      if (!response.ok)
+        throw new Error((await response.text().catch(() => "")) || `HTTP ${response.status}`);
+      return response.arrayBuffer();
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets agent control read project files to import through this scope
+  useEffect(
+    () => registerStudioFileReader(scope, (file, signal) => readWorkspaceFile(file, signal)),
+    [scope, readWorkspaceFile],
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the session's document (or a hand-off) into the app's iframe once the app says it is ready
   useEffect(() => {
     const handoff = pendingHandoffs.get(scope);
@@ -118,29 +155,7 @@ export function useStudioDocument(input: {
     const name = studioBasename(document.relativePath);
     const controller = new AbortController();
     let settled = false;
-    void (async () => {
-      const minted = await createAssetUrl(
-        {
-          environmentId,
-          input: {
-            resource: {
-              _tag: "draft-workspace-file",
-              cwd: document.cwd,
-              path: document.relativePath,
-              disposition: "attachment",
-            },
-          },
-        },
-        { signal: controller.signal },
-      );
-      if (minted._tag !== "Success") throw squashAtomCommandFailure(minted);
-      const url = resolveAssetUrl(httpBaseUrl, minted.value.relativeUrl);
-      if (url === null) throw new Error("The environment returned an invalid file URL.");
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok)
-        throw new Error((await response.text().catch(() => "")) || `HTTP ${response.status}`);
-      return response.arrayBuffer();
-    })().then(
+    void readWorkspaceFile(document, controller.signal).then(
       (bytes) => {
         settled = true;
         if (controller.signal.aborted) return;

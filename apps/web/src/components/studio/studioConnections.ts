@@ -75,6 +75,25 @@ export function studioFileWriter(scope: string): StudioFileWriter | undefined {
   return writers.get(scope);
 }
 
+/** Reads a workspace file's bytes through a scope's document flow, for agent imports. */
+export type StudioFileReader = (
+  file: { readonly cwd: string; readonly relativePath: string },
+  signal: AbortSignal,
+) => Promise<ArrayBuffer>;
+
+const readers = new Map<string, StudioFileReader>();
+
+export function registerStudioFileReader(scope: string, reader: StudioFileReader): () => void {
+  readers.set(scope, reader);
+  return () => {
+    if (readers.get(scope) === reader) readers.delete(scope);
+  };
+}
+
+export function studioFileReader(scope: string): StudioFileReader | undefined {
+  return readers.get(scope);
+}
+
 // A reload loses what an app has not saved. Not on desktop, where a prevented unload keeps the
 // window open without a word.
 if (typeof window !== "undefined" && window.desktopBridge === undefined) {

@@ -143,6 +143,12 @@ An agent opens only workspace-relative paths, checked in both the tool and the w
 document is read through an asset that also takes absolute paths. A path is relative to the calling
 thread's workspace, also when the tab is shared from another thread.
 
+An app's host `open` decides by file type whether it replaces the document or adds the file to it
+(SoundCraft imports audio and MIDI as a new track). The catalog's `importExtensions` records the
+types an app adds, and `studio_open_app`'s `import` is allowed only for those: it sends the bytes
+through the caller's tab already showing that app, without touching the tab's document or the
+dirty guard. Sending any other type down that path would replace unsaved work behind the guard.
+
 Capabilities differ by app and version: some builds take the files bridge (open and save project
 files), some expose the page API (`window.<app>`, which agents drive), some both. Hosts report what
 the open app actually answered (`files`, `api` in `StudioTabStatus`), and what agents are told

@@ -39,7 +39,7 @@ Open Studio in its own window for more room. The window starts the app fresh, so
 
 Ask an agent in a thread to do something in Studio, such as "open logo.svg in VectorCraft and make the background transparent" or "trim the first five seconds off intro.mp4". The agent works only in that thread's own Studio tabs and in tabs shared with that thread, never in another thread's. Open the thread to watch it as it goes.
 
-If the thread has no Studio tab yet, the agent opens one in the Hub window you used most recently, even while you're looking at another thread. An agent never replaces a document with unsaved changes.
+If the thread has no Studio tab yet, the agent opens one in the Hub window you used most recently, even while you're looking at another thread. An agent never replaces a document with unsaved changes. An agent can also add a project file to the document you have open in SoundCraft, such as a sample or a MIDI file, without replacing anything.
 
 Agents need a Hub window open to use Studio. If none is open, the agent will tell you.
 

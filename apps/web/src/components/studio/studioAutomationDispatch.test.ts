@@ -56,6 +56,7 @@ function fakeWindow(
   options: {
     tabs?: ReadonlyArray<StudioWindowTab>;
     saveFile?: StudioAutomationWindow["saveFile"];
+    readFile?: StudioAutomationWindow["readFile"];
   } = {},
 ) {
   const entries = new Map<string, StudioConnectionEntry>();
@@ -84,6 +85,9 @@ function fakeWindow(
     showStudio: (...args) => calls.push(["showStudio", ...args]),
     agentCursor: () => null,
     saveFile: options.saveFile ?? (async () => ({ status: "saved" })),
+    readFile:
+      options.readFile ??
+      (async (_scope, file) => new TextEncoder().encode(file.relativePath).buffer),
   };
   const register = (scope: string, entry: StudioConnectionEntry) => {
     entries.set(scope, entry);
@@ -206,6 +210,90 @@ describe("studio tab ownership", () => {
       );
       expect(answer.ok).toBe(false);
     }
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("import into the open document", () => {
+  const soundcraft = (overrides: Partial<StudioFrameStatus> = {}) =>
+    status({ appId: "soundcraft", documentPath: "song.scraft", api: true, ...overrides });
+  const importing = (threadId: string, path: string) =>
+    request({ operation: "open", threadId, appId: "soundcraft", path, import: true });
+  const host = () => ({ ...connection(), open: vi.fn<StudioHostConnection["open"]>() });
+
+  it("adds the file to the caller's open document, never replacing it, even with unsaved changes", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>(async () => new ArrayBuffer(4));
+    const { win, register, calls } = fakeWindow({ tabs: [ownTab("t1")], readFile });
+    const app = host();
+    const tab = soundcraft({ dirty: true });
+    register(tabScope(ref("t1")), { connection: app, status: tab });
+    await expect(
+      dispatchStudioAutomationRequest(win, importing("t1", "samples/kick.wav")),
+    ).resolves.toEqual({
+      ok: true,
+      result: { tabId: "studio:tab", ownerThreadId: "t1", sharedWith: [], ...tab },
+    });
+    expect(readFile).toHaveBeenCalledWith(
+      tabScope(ref("t1")),
+      expect.objectContaining({ cwd: "/ws/t1", relativePath: "samples/kick.wav" }),
+    );
+    expect(app.open).toHaveBeenCalledWith("kick.wav", expect.any(ArrayBuffer));
+    // No new document, app switch, or new tab.
+    expect(calls).toEqual([]);
+  });
+
+  it("imports into a tab shared with the caller, from the caller's own workspace", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>(async () => new ArrayBuffer(4));
+    const shared = ownTab("t1", ["t2"]);
+    const { win, register } = fakeWindow({ tabs: [shared], readFile });
+    const app = host();
+    register(shared.scope, { connection: app, status: soundcraft() });
+    await expect(
+      dispatchStudioAutomationRequest(win, importing("t2", "kick.wav")),
+    ).resolves.toMatchObject({ ok: true });
+    expect(readFile.mock.calls[0]?.[1].cwd).toBe("/ws/t2");
+    expect(app.open).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a file the app can't import, without reading it", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>();
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1")], readFile });
+    const app = host();
+    register(tabScope(ref("t1")), { connection: app, status: soundcraft() });
+    const answer = await dispatchStudioAutomationRequest(win, importing("t1", "other.scraft"));
+    expect(answer).toEqual({
+      ok: false,
+      error:
+        "SoundCraft can't import .scraft files into an open document. Leave import off to open it in place of the document.",
+    });
+    expect(readFile).not.toHaveBeenCalled();
+    expect(app.open).not.toHaveBeenCalled();
+  });
+
+  it("needs the caller's tab already showing the app, and never opens one or uses another thread's", async () => {
+    const readFile = vi.fn<StudioAutomationWindow["readFile"]>();
+    const { win, register, calls } = fakeWindow({ tabs: [ownTab("t1"), ownTab("t2")], readFile });
+    const other = host();
+    const own = host();
+    register(tabScope(ref("t1")), { connection: own, status: status({ appId: "vectorcraft" }) });
+    register(tabScope(ref("t2")), { connection: other, status: soundcraft() });
+    const error =
+      "This thread has no SoundCraft tab open to import into. Call studio_open_app with appId soundcraft first, then import.";
+    await expect(
+      dispatchStudioAutomationRequest(win, importing("t1", "kick.wav")),
+    ).resolves.toEqual({
+      ok: false,
+      error,
+    });
+    await expect(
+      dispatchStudioAutomationRequest(win, importing("t3", "kick.wav")),
+    ).resolves.toEqual({
+      ok: false,
+      error,
+    });
+    expect(other.open).not.toHaveBeenCalled();
+    expect(own.open).not.toHaveBeenCalled();
+    expect(readFile).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
   });
 });

@@ -173,6 +173,45 @@ describe("studio tool handlers", () => {
     }),
   );
 
+  it.effect("imports a file into the caller's open tab without replacing its document", () =>
+    Effect.gen(function* () {
+      const session = { ...tab, appId: "soundcraft" as const, documentPath: "song.scraft" };
+      const { broker, calls } = fakeBroker(() => Effect.succeed(session));
+      const imported = yield* openApp(broker, "thread-1", {
+        path: "samples/kick.wav",
+        import: true,
+      });
+      expect(calls[0]).toMatchObject({
+        operation: "open",
+        appId: "soundcraft",
+        path: "samples/kick.wav",
+        import: true,
+        expectAppId: "soundcraft",
+      });
+      expect(imported).toMatchObject({ tab: session, imported: "samples/kick.wav" });
+      expect(imported.next).toContain("assets.list");
+
+      // A file the app opens but can't import, or an import with no path, never asks a window.
+      const replaces = yield* openApp(broker, "thread-1", {
+        path: "other.scraft",
+        import: true,
+      }).pipe(Effect.flip);
+      expect(replaces.reason).toBe("invalid-input");
+      expect(replaces.message).toBe(
+        "SoundCraft can't import .scraft files into an open document. Leave import off to open it in place of the document.",
+      );
+      const art = yield* openApp(broker, "thread-1", { path: "logo.svg", import: true }).pipe(
+        Effect.flip,
+      );
+      expect(art.message).toContain("VectorCraft can't import .svg");
+      const bare = yield* openApp(broker, "thread-1", { appId: "soundcraft", import: true }).pipe(
+        Effect.flip,
+      );
+      expect(bare.message).toBe("import takes the path of the file to add.");
+      expect(calls).toHaveLength(1);
+    }),
+  );
+
   it.effect("refuses a path outside the project before asking any window", () =>
     Effect.gen(function* () {
       const { broker, calls } = fakeBroker(() => Effect.succeed(host));

@@ -26,6 +26,7 @@ import {
 import { studioAgentCursorCaptures } from "./studioAgentCursorCapture";
 import {
   studioConnections,
+  studioFileReader,
   studioFileWriter,
   subscribeStudioConnections,
 } from "./studioConnections";
@@ -132,6 +133,11 @@ function createStudioAutomationWindow(environmentId: EnvironmentId): StudioAutom
         file.bytes,
         file.signal,
       );
+    },
+    readFile: async (scope, file) => {
+      const read = studioFileReader(scope);
+      if (read === undefined) throw new Error("That Studio has closed.");
+      return read(file, file.signal);
     },
   };
 }

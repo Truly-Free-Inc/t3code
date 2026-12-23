@@ -51,6 +51,8 @@ export interface StudioAutomationInvokeInput {
   readonly method?: string;
   readonly params?: unknown;
   readonly saveTo?: string;
+  /** `open`: add `path` to the caller's open document instead of replacing it. */
+  readonly import?: boolean;
   /**
    * Refuse unless one of the caller's tabs shows this app; the window checks the tab it picks too.
    */
@@ -375,6 +377,7 @@ export const make = Effect.gen(function* StudioAutomationBrokerMake() {
             ...(input.params === undefined ? {} : { params: input.params }),
             ...(input.saveTo === undefined ? {} : { saveTo: input.saveTo }),
             ...(input.expectAppId === undefined ? {} : { expectAppId: input.expectAppId }),
+            ...(input.import === true ? { import: true } : {}),
             timeoutMs,
           },
         });

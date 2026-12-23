@@ -5,6 +5,7 @@ import {
   type StudioSaveToOutcome,
   studioApp,
   studioAppForPath,
+  studioAppImports,
   studioTabReachableFrom,
   StudioTabStatus,
 } from "@t3tools/contracts";
@@ -311,7 +312,11 @@ const nextAfterOpen = (tab: StudioTabStatus): string =>
 export const openApp = Effect.fn("StudioTools.openApp")(function* (
   broker: Broker,
   threadId: string | null,
-  input: { readonly appId?: StudioAppId | undefined; readonly path?: string | undefined },
+  input: {
+    readonly appId?: StudioAppId | undefined;
+    readonly path?: string | undefined;
+    readonly import?: boolean | undefined;
+  },
 ) {
   if (input.path !== undefined && !isStudioWorkspaceRelativePath(input.path)) {
     return yield* studioError(
@@ -329,6 +334,20 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
         : `No Studio app opens ${cut(input.path, MAX_FIELD_CHARS)}. Pass appId to choose one.`,
     );
   }
+  const importing = input.import === true;
+  if (importing) {
+    if (input.path === undefined) {
+      return yield* studioError("invalid-input", "import takes the path of the file to add.");
+    }
+    const app = studioApp(appId);
+    if (!studioAppImports(app, input.path)) {
+      const extension = input.path.slice(input.path.lastIndexOf(".") + 1).toLowerCase();
+      return yield* studioError(
+        "invalid-input",
+        `${app.name} can't import .${cut(extension, MAX_FIELD_CHARS)} files into an open document. Leave import off to open it in place of the document.`,
+      );
+    }
+  }
   const raw = yield* invoke(
     broker,
     {
@@ -336,6 +355,8 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
       operation: "open",
       appId,
       ...(input.path === undefined ? {} : { path: input.path }),
+      // Only into a tab of the caller's already showing the app: never a new or replaced one.
+      ...(importing ? { import: true, expectAppId: appId } : {}),
       timeoutMs: OPEN_TIMEOUT_MS,
     },
     "open",
@@ -346,6 +367,13 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* (
       "app-error",
       `Studio opened ${studioApp(appId).name} but reported no status. Call studio_get_status.`,
     );
+  }
+  if (importing && input.path !== undefined) {
+    return {
+      tab,
+      imported: input.path,
+      next: `${studioApp(appId).name} added it to the open document. Find the new asset with the app's assets.list command (studio_run_command), then use it, e.g. sampler.load to put a sample in a Sampler.`,
+    };
   }
   return { tab, next: nextAfterOpen(tab) };
 });

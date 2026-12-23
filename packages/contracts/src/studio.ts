@@ -24,6 +24,11 @@ export interface StudioApp {
   readonly version: string;
   /** Lowercase, without the dot. The first is the app's own document format. */
   readonly extensions: ReadonlyArray<string>;
+  /**
+   * Extensions the app adds to the open document through its host `open` (as a dropped file would)
+   * instead of replacing it. Lowercase, without the dot.
+   */
+  readonly importExtensions: ReadonlyArray<string>;
   /** Query flags the build needs, such as FigCraft's `control`, which turns on its page API. */
   readonly urlFlags?: ReadonlyArray<string>;
 }
@@ -50,6 +55,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
       "ora",
       "pdn",
     ],
+    importExtensions: [],
   },
   {
     id: "vectorcraft",
@@ -57,6 +63,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     summary: "Vector illustration",
     version: "0.27.0-hub.1",
     extensions: ["vectorcraft", "svg", "ai", "eps", "dxf", "emf", "wmf"],
+    importExtensions: [],
   },
   {
     id: "figcraft",
@@ -65,6 +72,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     // The company fork, which signs in to our FigCraft server.
     version: "0.18.1-tf.1",
     extensions: ["figcraft", "fig"],
+    importExtensions: [],
     urlFlags: ["control"],
   },
   {
@@ -73,6 +81,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     summary: "Video editing",
     version: "0.21.1-hub.1",
     extensions: ["filmcraft", "mp4", "mov", "webm", "mkv"],
+    importExtensions: [],
   },
   {
     id: "soundcraft",
@@ -81,6 +90,8 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     // Our build: upstream 0.21.0 plus the host bridge (Truly-Free-Inc/soundcraft hub-studio-bridge).
     version: "0.21.0-hub.4",
     extensions: ["scraft", "scraftz", "wav", "mp3", "flac", "ogg", "aif", "aiff", "mid", "midi"],
+    // Audio and MIDI become a new track and clip, as one undo step; only .scraft replaces the session.
+    importExtensions: ["wav", "aif", "aiff", "mp3", "flac", "ogg", "mid", "midi"],
   },
 ];
 
@@ -90,14 +101,24 @@ export const studioApp = (id: StudioAppId): StudioApp =>
 export const isStudioAppId = (value: unknown): value is StudioAppId =>
   typeof value === "string" && (STUDIO_APP_IDS as ReadonlyArray<string>).includes(value);
 
-/** The app that opens a workspace file, by extension; `null` when no Studio app takes it. */
-export function studioAppForPath(path: string): StudioApp | null {
+function studioPathExtension(path: string): string | null {
   const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   const dot = name.lastIndexOf(".");
-  if (dot <= 0) return null;
-  const extension = name.slice(dot + 1).toLowerCase();
+  return dot <= 0 ? null : name.slice(dot + 1).toLowerCase();
+}
+
+/** The app that opens a workspace file, by extension; `null` when no Studio app takes it. */
+export function studioAppForPath(path: string): StudioApp | null {
+  const extension = studioPathExtension(path);
+  if (extension === null) return null;
   return STUDIO_APPS.find((app) => app.extensions.includes(extension)) ?? null;
 }
+
+/** Whether `app` adds the file at `path` to its open document rather than replacing it. */
+export const studioAppImports = (app: StudioApp, path: string): boolean => {
+  const extension = studioPathExtension(path);
+  return extension !== null && app.importExtensions.includes(extension);
+};
 
 /**
  * Only the company FigCraft build takes a sign-in; its releases are tagged like `0.18.1-tf.1`.
@@ -166,6 +187,11 @@ export const StudioAutomationRequest = Schema.Struct({
   appId: Schema.optional(StudioAppId),
   /** `open`: a workspace file, relative to the thread's workspace root, to open in the app. */
   path: Schema.optional(Schema.String),
+  /**
+   * `open`: add `path` to the document already open in the caller's tab of `appId`, through the
+   * app's host `open`, instead of replacing it. The app must list the file's extension as importable.
+   */
+  import: Schema.optional(Schema.Boolean),
   /** `request`: a control method of the open app's page API, such as `engine.execute`. */
   method: Schema.optional(Schema.String),
   params: Schema.optional(Schema.Unknown),

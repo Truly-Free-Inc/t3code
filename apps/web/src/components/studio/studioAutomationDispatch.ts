@@ -4,6 +4,7 @@ import {
   isStudioWorkspaceRelativePath,
   studioApp,
   studioAppForPath,
+  studioAppImports,
   studioTabReachableFrom,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -77,6 +78,11 @@ export interface StudioAutomationWindow {
       readonly signal?: AbortSignal;
     },
   ) => Promise<StudioFileWriteOutcome>;
+  /** Reads a workspace file through `scope`'s document flow; rejects when it can't. */
+  readonly readFile: (
+    scope: string,
+    file: { readonly cwd: string; readonly relativePath: string; readonly signal: AbortSignal },
+  ) => Promise<ArrayBuffer>;
 }
 
 export type StudioFileWriteOutcome =
@@ -198,6 +204,15 @@ async function open(
   }
   const thread = threadRef(win.environmentId, request.threadId);
   const appId = request.appId ?? (path === undefined ? undefined : studioAppForPath(path)?.id);
+  if (request.import === true) {
+    if (path === undefined || appId === undefined) {
+      return {
+        ok: false,
+        error: "import takes a path, and appId when the file's type doesn't name the app.",
+      };
+    }
+    return importInto(win, thread, appId, path, request.timeoutMs);
+  }
   const replacesIn = (scope: string | null) =>
     scope !== null &&
     (path !== undefined ||
@@ -268,6 +283,50 @@ async function open(
     ok: false,
     error: `${name} didn't open in this Hub window within ${Math.round(request.timeoutMs / 1000)}s.`,
   };
+}
+
+/** Adds a file to the document open in the caller's tab of `appId`, through the app's host `open`. */
+async function importInto(
+  win: StudioAutomationWindow,
+  thread: ScopedThreadRef,
+  appId: StudioAppId,
+  path: string,
+  timeoutMs: number,
+): Promise<StudioAutomationResponse> {
+  const app = studioApp(appId);
+  if (!studioAppImports(app, path)) {
+    const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+    return {
+      ok: false,
+      error: `${app.name} can't import .${extension} files into an open document. Leave import off to open it in place of the document.`,
+    };
+  }
+  const tab = reachableTab(win, win.studioTabScope(thread, appId), thread.threadId);
+  const entry = tab === null ? undefined : win.entries().get(tab.scope);
+  if (tab === null || entry?.status.appId !== appId) {
+    return {
+      ok: false,
+      error: `This thread has no ${app.name} tab open to import into. Call studio_open_app with appId ${appId} first, then import.`,
+    };
+  }
+  // The caller's workspace, even when the tab is shared from another thread.
+  const cwd = win.workspaceRoot(thread);
+  if (cwd === null) {
+    return {
+      ok: false,
+      error: `This Hub window can't find the thread's workspace to import ${path}.`,
+    };
+  }
+  const bytes = await win.readFile(tab.scope, {
+    cwd,
+    relativePath: path,
+    signal: AbortSignal.timeout(Math.max(0, timeoutMs)),
+  });
+  entry.connection.open(
+    path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1),
+    bytes,
+  );
+  return { ok: true, result: tabStatus(win, tab) };
 }
 
 /**
