@@ -14,7 +14,7 @@ const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_wi
 
 // Agents otherwise reach for their provider's own design tools (e.g. Claude Artifacts) or write the
 // media file by hand. Only servers with the `studioEnabled` setting serve `studio_*`.
-const STUDIO_ROUTING = `- Creating or editing an image, vector art, an interface mockup, video or audio for the user: Studio, before any provider design or artifact tool (e.g. Claude Artifacts) or a hand-written media file. \`studio_open_app\` (it opens project files by path), then \`studio_list_commands\` and \`studio_run_command\`; check with \`studio_inspect_app\`. The user watches, and the file stays in the project. Building UI in code, or a code edit to a project's own assets, stays a file edit.
+const STUDIO_ROUTING = `- Creating or editing an image, vector art, an interface mockup, video, audio, or comments or form fields in a PDF for the user: Studio, before any provider design or artifact tool (e.g. Claude Artifacts) or a hand-written media file. \`studio_open_app\` (it opens project files by path), then \`studio_list_commands\` and \`studio_run_command\`; check with \`studio_inspect_app\`. The user watches, and the file stays in the project. Building UI in code, or a code edit to a project's own assets, stays a file edit.
 `;
 
 export interface T3CodeOrchestrationOptions {

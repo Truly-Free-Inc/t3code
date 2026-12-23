@@ -473,7 +473,7 @@ function RightPanelEmptyState(props: {
       ? [
           {
             label: msg("Studio"),
-            description: msg("Edit images, vector art, designs, video and audio."),
+            description: msg("Edit images, vector art, designs, video, audio and PDFs."),
             icon: Palette,
             shortcut: "C",
             available: true,

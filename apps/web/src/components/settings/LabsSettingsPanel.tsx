@@ -396,7 +396,7 @@ function StudioRow() {
       serverScoped
       {...searchableSetting("studio")}
       settingKeys={["studioEnabled"]}
-      description={gt`Edit images, vector art, interface designs, video and audio with the Craft apps, in a Studio tab beside any thread or in its own window. Agents can drive the open app. Each app downloads once, the first time you open it.`}
+      description={gt`Edit images, vector art, interface designs, video, audio and PDFs with the Craft apps, in a Studio tab beside any thread or in its own window. Agents can drive the open app. Each app downloads once, the first time you open it.`}
       control={
         <ScopedSwitch
           settingKeys={["studioEnabled"]}
