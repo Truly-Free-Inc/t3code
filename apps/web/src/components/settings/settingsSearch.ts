@@ -78,6 +78,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly desktopControlOnly?: boolean;
+  readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
@@ -96,6 +97,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDesktopControlEnvironment?: boolean;
+  readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -788,6 +790,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("tandem planner model pill requests default model desktop control")],
   },
   {
+    id: "delete-old-tool-calls",
+    title: msg("Delete old tool calls"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    deleteOldToolCallsOnly: true,
+    searchTerms: [msg("beta database size disk storage cleanup retention tool output reasoning")],
+  },
+  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "/settings/voice",
@@ -1118,6 +1128,12 @@ const SETTINGS_SEARCH_ITEMS = [
         "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
       ),
     ],
+  },
+  {
+    id: "file-link-open-target",
+    title: msg("Open file links in"),
+    to: "/settings/chat",
+    searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
   },
   {
     id: "provider-update-checks",
@@ -2076,6 +2092,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
+      (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.desktopControlOnly || availability.hasDesktopControlEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&

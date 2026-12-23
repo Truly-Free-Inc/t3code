@@ -52,6 +52,7 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useSidebarModeStore } from "../sidebarModeStore";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -718,6 +719,8 @@ describe("sidebar render isolation", () => {
       vi.mocked(useNowMinute).mockReset();
       vi.mocked(useProjects).mockReset();
       vi.mocked(useQuietThreadShells).mockReset();
+      // TruCode keeps each sidebar mode's search across remounts; later tests expect it empty.
+      useSidebarModeStore.getState().setSearchQuery("code", "");
     });
     await using screen = await render(
       <SidebarProvider>
