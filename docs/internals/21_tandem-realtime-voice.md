@@ -5,8 +5,8 @@ Tandem ([19_desktop-control.md](19_desktop-control.md)) hears the person with Ap
 the request is finished and the agent then starts from nothing. By default it sends 0.9 to 2.2 s
 after the last speech result, volatile text included, so it often fires mid-sentence. With
 `desktopControlCarefulVoice` it counts loud audio or changed volatile text as activity, asks for
-`finalize` after 1.2 s of quiet, sends finals after 1.5 to 3 s more, sends volatile text as is at
-6 s, and restarts the turn with a `revises` copy when speech resumes. Either way it feels slow,
+`finalize` after 1.2 s of quiet, sends finals once that same quiet reaches 1.5 to 3 s, sends
+volatile text as is at 6 s, and restarts the turn with a `revises` copy when speech resumes. Either way it feels slow,
 and a wrong guess gets acted on ("Open the helpdesk chat and send a message" with no message).
 
 This page makes Tandem feel live without a real-time speech model. The listener still only feeds
@@ -39,8 +39,8 @@ targets below are per action kind and are checked against our own baseline, not 
 
 One server setting, `desktopControlRealtimeVoice` (boolean, default `false`), added to the
 settings schema and patch schema, with a switch in Labs > Tandem on web (and so the desktop app)
-and `apps/mobile-nitro`, so a remote Mac can be switched from a phone over any connection mode.
-`apps/mobile` has no Tandem settings at all and gets none. Agents can read and change it through
+`apps/mobile-nitro` and `apps/mobile`, so a remote Mac can be switched from a phone over any
+connection mode (`apps/mobile` gets its first Tandem switch for this). Agents can read and change it through
 the existing settings tools like the other Tandem switches. The server pushes it to the helper
 with the `voice` op; it applies the next time listening starts.
 
@@ -72,10 +72,13 @@ Helper to server (replaces `prompt` when the flag is on):
 ```
 
 `voiceStart`/`voiceEnd` are the helper's monotonic seconds, for metrics only. Server to helper:
-`{"op":"ack","id":"u-…","rev":2}` once the revision is dispatched to a thread. The helper keeps
-unacknowledged revisions and resends them, same id and rev, after 2 s and whenever the server
-connection comes back. This is at-least-once for as long as the helper process lives; a helper
-crash loses its in-flight utterance and the pill shows "Couldn't send", as today.
+`{"op":"ack","id":"u-…","rev":2,"outcome":"dispatched|duplicate|superseded|dropped"}`. Every
+revision gets exactly one terminal ack, including drafts the server coalesced away or dropped.
+Acks are events on the helper's output side, not replies on its one request lane, so they never
+wait behind a running batch. The helper resends an unacknowledged revision, same id and rev,
+after 2 s. This is at-least-once for as long as the helper process and its pipe live; there is no
+reconnect to the same helper, so a helper or server restart loses the in-flight utterance and the
+pill shows "Couldn't send", as today.
 
 Server state, in memory, per pill session:
 
@@ -123,13 +126,18 @@ which turned unrelated noise into turn restarts, are not used.
 
 ## Server: delivering drafts and finals
 
-- **Header.** The first revision of an utterance carries a short header: what the pill is;
+- **Header.** The first revision actually delivered to the thread (which may be the final, when
+  drafts were coalesced or dropped) carries a short header: what the pill is;
   "this is live speech, a draft until a message with the same id says finished"; "start reads,
   looks and reversible steps on your best guess"; "send, delete, buy or change roles only after
   the finished message"; "reply `Done.` or a title of at most 5 words; never narrate". Later
   revisions carry one line: `[Tandem u-7f3a · draft 2]` or `[Tandem u-7f3a · finished]`, then the
   whole text. A final whose text equals the last draft is still delivered, as the one line and
-  the text, so an agent that ended its turn waiting always gets started again.
+  the text, so an agent that ended its turn waiting always gets started again. The finished line
+  restates the one rule it unlocks ("finished: you may now send, delete or buy what it asks").
+- **Typed requests are finished.** Text typed and sent from the pill composer still goes as a
+  `prompt` and counts as a final for its run. The draft gate applies only to runs started or
+  steered by a voice draft; other desktop callers are not affected.
 - **No restart, one pending revision.** Revisions go with a new delivery mode, `steer-or-queue`:
   steer the active run if its provider supports steering, otherwise queue behind it; never
   interrupt or restart. The server keeps at most one undelivered revision per utterance: a newer
@@ -143,6 +151,13 @@ which turned unrelated noise into turn restarts, are not used.
   ends its turn; the final always arrives and starts it.
 
 ## Action safety classes
+
+> **Pending the owner's decision.** Two independent reviews found that a complete automatic
+> guarantee for raw GUI input is not reachable: unlabeled clicks, drags, Space on a focused
+> button and non-Return shortcuts can also send, a steer cannot be proven read by the model,
+> and a speaker who pauses past finalization mid-request gets a final that is really a half
+> sentence. The rule below is therefore best effort unless the owner picks a user-committed
+> end for outward actions. See Open questions.
 
 The guarantee: **outward and irreversible input is only posted for a thread whose newest
 delivered revision is final**, and no newer revision for that thread is waiting to be delivered.
@@ -192,10 +207,10 @@ only when the flag is on, and only by order: outward input waits for the finishe
 ## Quiet pill
 
 With the flag on the answer card shows only the completed last assistant message of the run that
-answered the utterance, cut to 8 words with an ellipsis; the full text stays in the thread.
+handled the utterance's final (runs that only saw drafts show no card), cut to 8 words with an ellipsis; the full text stays in the thread.
 `Done.` shows as the status word, not a card. Preambles, narration and streaming text never
 reach the card. On-screen answers (`tandemAnswerOnScreen`) are unchanged: the agent draws them
-itself. No speech is added.
+itself. No speech is added. The status line shows a fixed "Listening" instead of the live words.
 
 ## Timing log
 
@@ -284,3 +299,5 @@ Separate PRs, each with a failing test first, behaviour for all users:
    model on the input path; leave the gap, or hold every click in a composer window until final?
 3. Ends are automatic. If wrong early actions stay above 1 in 20, should outward input instead
    wait for an explicit end (Return or "send it")?
+4. Raw GUI input cannot be made idempotent end to end: a lost reply after a posted send is
+   reported as `uncertain` and the agent must look before retrying. Accept that limit?
