@@ -35,25 +35,37 @@ export function studioScopeSharedWith(
 const SHARE_CANDIDATE_LIMIT = 30;
 
 /**
- * Threads the owner's tab can be shared with: live threads of the owner's environment that don't
- * already show it, most recently updated first.
+ * Live threads of `environmentId` that are not in `exclude`, most recently updated first: the
+ * choices for sharing a Studio tab or window, or for using a window with a thread.
  */
-export function studioShareCandidates(
-  owner: ScopedThreadRef,
-  sharedWith: ReadonlyArray<ScopedThreadRef>,
+export function studioThreadCandidates(
+  environmentId: string,
+  exclude: ReadonlyArray<string>,
   shells: ReadonlyArray<EnvironmentThreadShell> = readVisibleThreadShells(),
 ): EnvironmentThreadShell[] {
   return shells
     .filter(
       (shell) =>
-        shell.environmentId === owner.environmentId &&
-        shell.id !== owner.threadId &&
+        shell.environmentId === environmentId &&
         shell.archivedAt === null &&
         shell.deletedAt == null &&
-        !sharedWith.some((ref) => ref.threadId === shell.id),
+        !exclude.includes(shell.id),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .slice(0, SHARE_CANDIDATE_LIMIT);
+}
+
+/** Threads the owner's tab can be shared with: those of its environment that don't show it. */
+export function studioShareCandidates(
+  owner: ScopedThreadRef,
+  sharedWith: ReadonlyArray<ScopedThreadRef>,
+  shells: ReadonlyArray<EnvironmentThreadShell> = readVisibleThreadShells(),
+): EnvironmentThreadShell[] {
+  return studioThreadCandidates(
+    owner.environmentId,
+    [owner.threadId, ...sharedWith.map((ref) => ref.threadId)],
+    shells,
+  );
 }
 
 export function shareStudioTab(scope: string, target: ScopedThreadRef): void {

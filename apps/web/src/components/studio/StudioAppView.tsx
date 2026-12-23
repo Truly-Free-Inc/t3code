@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   type StudioAppId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { AlertTriangleIcon, AppWindowIcon, ExternalLinkIcon } from "lucide-react";
@@ -132,7 +133,15 @@ export function StudioAppView(props: {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={gt`Open in new window`}
-                  onClick={() => openStudioWindow({ environmentId, appId, workspaceRoot })}
+                  onClick={() =>
+                    openStudioWindow({
+                      environmentId,
+                      appId,
+                      workspaceRoot,
+                      // The thread whose Studio this is: the one viewing it, else its owner.
+                      owner: props.viewer?.threadId ?? (threadId as ThreadId | null),
+                    })
+                  }
                 >
                   <ExternalLinkIcon />
                 </Button>

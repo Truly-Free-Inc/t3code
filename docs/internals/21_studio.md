@@ -98,8 +98,8 @@ Popping out to the dedicated `/studio` window starts a fresh app instance (a sep
 own client); nothing moves across, so save before popping out. The chosen app is remembered per
 tab; the open document is not ([studioStore.ts](../../apps/web/src/components/studio/studioStore.ts)).
 That page skips the services that must run once per app (hosted browsers, agent-opened previews,
-notifications, app-wide notices, composer-draft writers, migrations, Studio agent hosts and the
-keep-alive layer), decided once from its launch URL with `isStudioWindowPage`: the draft store is
+notifications, app-wide notices, composer-draft writers, migrations, the main window's Studio agent
+hosts and the keep-alive layer), decided once from its launch URL with `isStudioWindowPage`: the draft store is
 persisted but not synced between windows, so a second writer overwrites the main window's drafts.
 Gate any new one the same way in [appInit.tsx](../../apps/web/src/appInit.tsx) or
 [AppRoot.tsx](../../apps/web/src/AppRoot.tsx). On desktop its preload reports the `studio` window
@@ -118,26 +118,46 @@ public proxy), because a relay or tunnel has its own body limit.
 
 ## Agent control
 
-The apps run only in a browser, so agent control runs in a client, not the server. Every main Hub
-window with Studio on connects to the server's `StudioAutomationBroker`
+The apps run only in a browser, so agent control runs in a client, not the server. Every Hub
+window with Studio on, main or Studio window, connects to the server's `StudioAutomationBroker`
 ([StudioAutomationBroker.ts](../../apps/server/src/studio/StudioAutomationBroker.ts)) as a host,
 one per environment, and reports every tab it runs with its owner thread and the threads it is
-shared with (`StudioHostStatus`). With no Hub window open, agents can't drive Studio, and the error
-says so.
+shared with (`StudioHostStatus`). With no main Hub window open, agents can't add a tab, and the
+error says so.
 
 Routing is by calling thread, never by what a window shows. A request goes only to a host running
 a tab the caller owns or that is shared with it; within the window, the dispatcher
 ([studioAutomationDispatch.ts](../../apps/web/src/components/studio/studioAutomationDispatch.ts))
 picks among those tabs with `studioTabScope` (the selected one, else the most recent showing the
 app) and checks reachability again. No tab for the caller is an error, never another thread's tab.
-`open` with no such host goes to the host that most recently reported focus (a server-side
+`open` with no such host goes to the main window that most recently reported focus (a server-side
 sequence), which adds a tab owned by the caller in its own panel and starts it in the keep-alive
 layer, even while the user views another thread. `studio_get_status` lists only the caller's own and
 shared tabs. An agent's thread is used as is, not the panel a side chat borrows, so its tabs are
 its own.
 
-The dedicated Studio window belongs to no thread and runs no host, so agents never drive it. It is
-the user's scratch space; to let an agent work, use a thread's tab.
+### Studio windows
+
+A dedicated Studio window is a host too, for its one tab (tab id: its `studio-window:<w>` scope),
+and reports `window: true`. It has an owner thread only when the user gives it one: opening it
+from a thread's Studio makes that thread the owner, and the window's header sets, changes, shares
+or clears it. An agent can never claim a window. Ownership and sharing are stored in local storage
+by the window's `w` id ([studioWindowOwner.ts](../../apps/web/src/components/studio/studioWindowOwner.ts)),
+not in the URL and not in `thehub:studio:v1`, whose whole blob every window rewrites from memory.
+Only the opener, before the window exists, and then the window itself write its record, so a
+reload keeps it. A window with no owner reports no tab, so nothing routes to it, and the broker
+never sends a window `open`'s fallback, since a window can't add a tab. For the same reason an
+`open` that would replace the document or app of a window only shared with the caller goes to a
+tab the caller owns; `import`, and showing it as it is, stay on the window. The window page is
+shell-less, so its host holds the thread shells and projects that `saveTo` and `import` read for
+the caller's workspace. On desktop it is already a trusted renderer with the preload; the host
+needs only the environment's WebSocket, as in the main window.
+
+When several hosts hold a tab the thread can reach (a tab and a window, or the same tab in two
+main windows), the broker picks the host it last sent that thread's `open` or `request` to, while
+that host still holds a tab for it; else a focused Studio window; else a main window by focus. So
+an agent keeps working where it last did, even after the user moves focus, until that host stops
+holding a tab for the thread or closes.
 
 An agent opens only workspace-relative paths, checked in both the tool and the window, because the
 document is read through an asset that also takes absolute paths. A path is relative to the calling

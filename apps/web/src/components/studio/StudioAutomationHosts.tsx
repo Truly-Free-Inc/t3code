@@ -15,7 +15,12 @@ import { randomUUID } from "~/lib/utils";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { studioTabSharedWith } from "~/rightPanelStudioSharing.logic";
-import { readProject, readThreadShell } from "~/state/entities";
+import {
+  readProject,
+  readThreadShell,
+  useProjects,
+  useVisibleThreadShells,
+} from "~/state/entities";
 
 import {
   dispatchStudioAutomationRequest,
@@ -38,7 +43,12 @@ import {
   useStudioStore,
 } from "./studioStore";
 import { chooseStudioTabIn, studioSurfaceScope } from "./studioTabs";
-import { useStudioEnabledEnvironmentIds } from "./useStudioEnabled";
+import { useStudioWindowOwnerStore } from "./studioWindowOwner";
+import { useStudioEnabled, useStudioEnabledEnvironmentIds } from "./useStudioEnabled";
+import {
+  dedicatedStudioWindowAutomation,
+  type StudioAutomationBase,
+} from "./studioWindowAutomation";
 
 const studioAutomation = createStudioAutomationAtoms(connectionAtomRuntime);
 
@@ -87,43 +97,36 @@ function readStudioTabs(): ReadonlyArray<StudioWindowTab> {
   });
 }
 
-/** Re-reports when tabs start, close, or are shared or unshared. */
+/**
+ * Re-reports when tabs start, close, or are shared or unshared, and when a Studio window's owner
+ * or sharing changes.
+ */
 function subscribeStudioTabs(listener: () => void): () => void {
   const stopConnections = subscribeStudioConnections(listener);
   const stopPanels = useRightPanelStore.subscribe((state, previous) => {
     if (state.byThreadKey !== previous.byThreadKey) listener();
   });
   const stopStarted = useStudioKeepAliveStore.subscribe(listener);
+  const stopWindowOwner = useStudioWindowOwnerStore.subscribe(listener);
   return () => {
     stopConnections();
     stopPanels();
     stopStarted();
+    stopWindowOwner();
   };
 }
 
-function createStudioAutomationWindow(environmentId: EnvironmentId): StudioAutomationWindow {
+/** What a host does the same way in a main window and in a dedicated Studio window. */
+function createStudioAutomationBase(environmentId: EnvironmentId): StudioAutomationBase {
   return {
     environmentId,
     entries: studioConnections,
     subscribe: subscribeStudioConnections,
     focused: windowFocused,
-    tabs: readStudioTabs,
     workspaceRoot: readWorkspaceRoot,
     selectApp: (scope, appId) => useStudioStore.getState().selectApp(scope, appId),
     openDocument: (scope, appId, document) =>
       useStudioStore.getState().openDocument(scope, appId, document),
-    // An agent's own thread, not the panel that hosts it while it shows as a side chat.
-    studioTabScope: (thread, appId, owned) => {
-      const surface = chooseStudioTabIn(thread, appId, owned);
-      return surface === null ? null : studioSurfaceScope(thread, surface);
-    },
-    newStudioTabScope: (thread) => studioTabScope(thread, `studio:${randomUUID()}`),
-    showStudio: (thread, scope) => {
-      const surfaceId = studioTabSurfaceId(scope);
-      if (surfaceId === null) return;
-      useRightPanelStore.getState().openStudio(thread, surfaceId, true);
-      startStudioTab(scope);
-    },
     agentCursor: (scope, connection) => studioAgentCursorCaptures.request(scope, connection),
     saveFile: async (scope, file) => {
       const write = studioFileWriter(scope);
@@ -142,21 +145,69 @@ function createStudioAutomationWindow(environmentId: EnvironmentId): StudioAutom
   };
 }
 
+function createStudioAutomationWindow(environmentId: EnvironmentId): StudioAutomationWindow {
+  return {
+    ...createStudioAutomationBase(environmentId),
+    tabs: readStudioTabs,
+    // An agent's own thread, not the panel that hosts it while it shows as a side chat.
+    studioTabScope: (thread, appId, owned) => {
+      const surface = chooseStudioTabIn(thread, appId, owned);
+      return surface === null ? null : studioSurfaceScope(thread, surface);
+    },
+    newStudioTabScope: (thread) => studioTabScope(thread, `studio:${randomUUID()}`),
+    showStudio: (thread, scope) => {
+      const surfaceId = studioTabSurfaceId(scope);
+      if (surfaceId === null) return;
+      useRightPanelStore.getState().openStudio(thread, surfaceId, true);
+      startStudioTab(scope);
+    },
+  };
+}
+
 /** Connects this window to every Studio-enabled environment's broker as an agent-control host. */
 export function StudioAutomationHosts() {
   const environmentIds = useStudioEnabledEnvironmentIds();
   return environmentIds.map((environmentId) => (
-    <StudioAutomationHost key={environmentId} environmentId={environmentId} />
+    <MainWindowStudioHost key={environmentId} environmentId={environmentId} />
   ));
 }
 
-function StudioAutomationHost(props: { readonly environmentId: EnvironmentId }) {
-  const { environmentId } = props;
+/** Connects a dedicated Studio window as its environment's host for the window's own tab. */
+export function StudioWindowAutomationHost(props: {
+  readonly environmentId: EnvironmentId;
+  readonly scope: string;
+}) {
+  const enabled = useStudioEnabled(props.environmentId);
+  // This page has no shell to load them: `saveTo`, `import` and opening a file read the calling
+  // thread's workspace from them.
+  useVisibleThreadShells();
+  useProjects();
+  const [win] = useState(() =>
+    dedicatedStudioWindowAutomation(
+      createStudioAutomationBase(props.environmentId),
+      props.scope,
+      () => useStudioWindowOwnerStore.getState(),
+    ),
+  );
+  return enabled ? <StudioAutomationHost win={win} /> : null;
+}
+
+function MainWindowStudioHost(props: { readonly environmentId: EnvironmentId }) {
+  // Keyed by environment, so the window keeps one identity, and one stream, for the host's life.
+  const [win] = useState(() => createStudioAutomationWindow(props.environmentId));
+  return <StudioAutomationHost win={win} />;
+}
+
+/**
+ * Connects `win` to its environment's broker as a host: answers the requests it delivers and
+ * reports `win`'s tabs. `win` must keep one identity for the host's life.
+ */
+function StudioAutomationHost(props: { readonly win: StudioAutomationWindow }) {
+  const { win } = props;
+  const { environmentId } = win;
   const registry = useContext(RegistryContext);
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const answered = useRef<string[]>([]);
-  // The host is keyed by environment, so these keep one identity, and one stream, for its life.
-  const [win] = useState(() => createStudioAutomationWindow(environmentId));
   const [requestsAtom] = useState(() =>
     studioAutomation.requests({
       environmentId,

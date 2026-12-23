@@ -34,6 +34,8 @@ export interface StudioWindowTab {
 /** What one environment's host can see and do in this window. Everything is injected for tests. */
 export interface StudioAutomationWindow {
   readonly environmentId: EnvironmentId;
+  /** A dedicated Studio window: its one tab, if it has an owner, and never a new one. */
+  readonly studioWindow?: boolean;
   readonly entries: () => ReadonlyMap<string, StudioConnectionEntry>;
   readonly subscribe: (listener: () => void) => () => void;
   /** The window has focus and is visible. */
@@ -53,8 +55,11 @@ export interface StudioAutomationWindow {
     appId?: StudioAppId,
     owned?: boolean,
   ) => string | null;
-  /** The scope a new Studio tab owned by the thread will have once `showStudio` adds it. */
-  readonly newStudioTabScope: (thread: ScopedThreadRef) => string;
+  /**
+   * The scope a new Studio tab owned by the thread will have once `showStudio` adds it; null when
+   * this window can't add one.
+   */
+  readonly newStudioTabScope: (thread: ScopedThreadRef) => string | null;
   /**
    * Shows `scope`'s tab in the thread's panel, adding it if needed, and starts its app in this
    * window whether or not the thread is on screen.
@@ -138,7 +143,16 @@ const tabStatus = (win: StudioAutomationWindow, tab: StudioWindowTab): StudioTab
 export const windowStudioStatus = (win: StudioAutomationWindow): StudioHostStatus => ({
   focused: win.focused(),
   tabs: environmentTabs(win).map((tab) => tabStatus(win, tab)),
+  ...(win.studioWindow === true ? { window: true } : {}),
 });
+
+/** Whether `thread` owns the tab at `scope`: by the running tab, else by the scope's owner key. */
+const ownsScope = (win: StudioAutomationWindow, scope: string, thread: ScopedThreadRef) => {
+  const tab = win.tabs().find((candidate) => candidate.scope === scope);
+  return tab
+    ? scopedThreadKey(tab.owner) === scopedThreadKey(thread)
+    : studioTabOwnerKey(scope) === scopedThreadKey(thread);
+};
 
 /** The tab at `scope` when `threadId` may drive it. */
 const reachableTab = (win: StudioAutomationWindow, scope: string | null, threadId: string) => {
@@ -220,10 +234,17 @@ async function open(
   // A tab shared with the caller shows another thread's work: the caller may drive it, but a new
   // document or app goes to a tab of its own.
   const chosen = win.studioTabScope(thread, appId);
-  const shared = chosen !== null && studioTabOwnerKey(chosen) !== scopedThreadKey(thread);
+  const shared = chosen !== null && !ownsScope(win, chosen, thread);
   const scope =
     (shared && replacesIn(chosen) ? win.studioTabScope(thread, appId, true) : chosen) ??
     win.newStudioTabScope(thread);
+  if (scope === null) {
+    return {
+      ok: false,
+      error:
+        "This Studio window is not this thread's, so it takes no new document or app. Call studio_open_app again to use a tab of this thread's own.",
+    };
+  }
   const current = win.entries().get(scope)?.status;
   // An agent never discards the user's unsaved work; the user saves or discards it first.
   if (replacesIn(scope) && current?.dirty === true) {

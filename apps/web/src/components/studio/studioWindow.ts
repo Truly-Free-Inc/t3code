@@ -1,4 +1,4 @@
-import { EnvironmentId, isStudioAppId, type StudioAppId } from "@t3tools/contracts";
+import { EnvironmentId, isStudioAppId, type StudioAppId, type ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
@@ -7,6 +7,7 @@ import { isElectron } from "../../env";
 import { randomUUID } from "../../lib/utils";
 import { toastManager } from "../ui/toast";
 import { isStudioWindowScope, studioWindowScope, useStudioStore } from "./studioStore";
+import { withStudioWindowOwner, writeStudioWindowOwnership } from "./studioWindowOwner";
 
 const STUDIO_WINDOW_PATH = "/studio";
 const STUDIO_WINDOW_NAME_PREFIX = "thehub-studio:";
@@ -82,8 +83,13 @@ export function openStudioWindow(input: {
   readonly appId?: StudioAppId;
   /** The opener thread's workspace root, so the window can save new files there. */
   readonly workspaceRoot?: string | null;
+  /** The thread whose Studio opened the window; it owns the window, so its agents drive it. */
+  readonly owner?: ThreadId | null;
 }): void {
   const { windowId, name } = newStudioWindowTarget();
+  if (input.owner) {
+    writeStudioWindowOwnership(windowId, input.environmentId, withStudioWindowOwner(input.owner));
+  }
   const store = useStudioStore.getState();
   if (input.appId !== undefined) store.selectApp(studioWindowScope(windowId), input.appId);
   useStudioStore.setState((state) => ({ sessions: pruneStudioWindowSessions(state.sessions) }));
