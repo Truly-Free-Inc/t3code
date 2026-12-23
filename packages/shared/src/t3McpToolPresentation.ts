@@ -381,6 +381,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   studio_open_app: tool(["Open", "Opening", "Opened", "an app in Studio"], "studio"),
   studio_get_status: tool(["Check", "Checking", "Checked", "Studio"], "studio"),
   studio_list_commands: tool(["Find", "Finding", "Found", "Studio commands"], "studio"),
+  studio_list_packs: tool(["List", "Listing", "Listed", "instrument packs"], "studio"),
   studio_run_command: tool(["Run", "Running", "Ran", "a Studio command"], "studio"),
   studio_inspect_app: tool(["Inspect", "Inspecting", "Inspected", "the Studio app"], "studio"),
   run_scheduled_task_now: tool(

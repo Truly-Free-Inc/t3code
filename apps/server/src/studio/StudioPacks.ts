@@ -25,7 +25,7 @@ const CATALOG_TTL = Duration.hours(1);
 const INSTALLED_MARKER = ".studio-installed";
 const MANIFEST = "pack.json";
 // The largest pack is 273 MiB; nothing bigger is downloaded, whatever the catalog says.
-export const MAX_PACK_BYTES = 512 * 1024 * 1024;
+const MAX_PACK_BYTES = 512 * 1024 * 1024;
 const MAX_SIDECAR_BYTES = 1024 * 1024;
 
 export class StudioPackError extends Schema.TaggedError<StudioPackError>()("StudioPackError", {
@@ -81,7 +81,7 @@ const encodeManifest = Schema.encodeEffect(ManifestJson);
 const decodeManifest = Schema.decodeEffect(ManifestJson);
 
 /** The catalog's valid packs; a malformed entry is skipped rather than failing the rest. */
-export function parseStudioPackCatalog(raw: unknown): ReadonlyArray<StudioPackEntry> {
+function parseStudioPackCatalog(raw: unknown): ReadonlyArray<StudioPackEntry> {
   const packs =
     typeof raw === "object" && raw !== null && Array.isArray((raw as { packs?: unknown }).packs)
       ? ((raw as { packs: ReadonlyArray<unknown> }).packs ?? [])
