@@ -108,7 +108,7 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     summary: "PDF reading, comments and forms",
     // Our build: upstream 0.23.2 plus the host bridge and engine.* over its automation tools
     // (Truly-Free-Inc/pdfcraft hub-studio-bridge).
-    version: "0.23.2-hub.1",
+    version: "0.23.2-hub.3",
     extensions: ["pdf"],
     // Its host `open` puts every PDF in a tab of its own; none adds to the open document.
     importExtensions: [],

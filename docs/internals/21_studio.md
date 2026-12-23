@@ -263,8 +263,10 @@ the Hub can't see from its catalog entry:
   name, so saving an earlier PDF asks where to write it instead of overwriting the later one.
 - **Hidden tabs answer through a pump.** Like SoundCraft, the fork runs the app's logic from a
   `MessageChannel` while the iframe draws no frames, so opens, `engine.*`, saves and the dirty
-  report work in a hidden tab. `ui.screenshot` and `ui.inspect` need a painted frame, so they wait
-  until the tab is shown and may time out before then.
+  report work in a hidden tab. A frame never painted leaves egui's 10,000-point default screen, so
+  a window capture can't work there: `ui.screenshot` in a hidden tab answers with page 1 of the
+  active document rendered by `page_render`, with a `note` saying so. `ui.inspect` still needs a
+  painted frame.
 
 ## FigCraft sign-in
 
