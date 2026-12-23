@@ -1164,9 +1164,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func sendPrompt(_ text: String, revises: Bool = false) {
     failed = false
-    if session.busy { stopSignal.set("steer") }
+    var prompt: [String: Any] = ["event": "prompt", "text": text, "generation": stopSignal.request()]
+    if revises { prompt["revises"] = true }
     clearAnswer()
-    reply(revises ? ["event": "prompt", "text": text, "revises": true] : ["event": "prompt", "text": text])
+    reply(prompt)
     working = true
     status = "Sending"
     blossom.setState(voice: listening, thinking: true, speech: 0)

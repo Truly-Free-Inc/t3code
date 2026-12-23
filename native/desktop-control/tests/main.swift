@@ -247,6 +247,27 @@ expect(
   [.send("Open the rollout", revises: false), .send("Then close it.", revises: false)],
   "a final for words already sent is not sent again")
 
+// A pill request stops the batch it lands in, and the next one if its agent had not read it yet.
+func expectStop(_ signal: StopSignal, _ expected: String?, _ name: String) {
+  if signal.current == expected {
+    print("ok - \(name)")
+  } else {
+    failures += 1
+    print("FAIL - \(name)\n  expected: \(expected ?? "nil")\n  actual:   \(signal.current ?? "nil")")
+  }
+}
+let signal = StopSignal()
+signal.begin(generation: 0)
+expectStop(signal, nil, "a batch runs when the pill has asked nothing")
+let first = signal.request()
+expectStop(signal, "steer", "a request stops the running batch")
+signal.begin(generation: first)
+let second = signal.request()
+signal.begin(generation: first)
+expectStop(signal, "steer", "a batch chosen before the newest request stops at once")
+signal.begin(generation: second)
+expectStop(signal, nil, "a batch chosen after reading the newest request runs")
+
 if failures > 0 {
   print("\(failures) failed")
   exit(1)
