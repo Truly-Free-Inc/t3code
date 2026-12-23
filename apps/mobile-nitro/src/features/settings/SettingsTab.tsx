@@ -332,7 +332,7 @@ export function SettingsTab() {
         name="OverflowChats"
         component={HomeScreen}
         getId={() => "OverflowChats"}
-        options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
+        options={{ title: m(msg({ context: "navigation tab, list of agent threads" })`Agents`) }}
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"

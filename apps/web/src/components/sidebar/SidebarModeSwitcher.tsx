@@ -41,7 +41,7 @@ function ActiveWorkspaceBar() {
   );
 }
 
-function CodeSwitcherBadge({
+export function CodeSwitcherBadge({
   threads,
   activeThreadKey,
   hidden,
@@ -80,14 +80,14 @@ function CodeSwitcherBadge({
 
   return (
     <span
-      aria-label={gt`Code threads have updates`}
+      aria-label={gt`Agent threads have updates`}
       data-switcher-badge="code"
       className="size-1.5 shrink-0 rounded-full bg-info"
     />
   );
 }
 
-function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
+export function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
   const gt = useGT();
   const messages = useMessages();
   const environmentId = useTeamRelayChatEnvironmentId();
@@ -178,7 +178,7 @@ const botRowByThread = Atom.make((get) => {
   return rows;
 });
 
-function BotsSwitcherBadge({
+export function BotsSwitcherBadge({
   botThreads,
   activeThreadKey,
 }: {
@@ -254,7 +254,7 @@ function BotsSwitcherBadge({
 }
 
 /**
- * Zone 2: Fixed-position Code | Messaging | Bots mode switcher.
+ * Zone 2 on phones: Agents | Messaging | Bots. Wide screens use the HubRail.
  * Clicking switches only the sidebar lens without navigating the main workspace or stealing focus.
  */
 export function SidebarModeSwitcher({
@@ -312,7 +312,7 @@ export function SidebarModeSwitcher({
                 data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
               >
                 <span className="truncate">
-                  <T>Code</T>
+                  <T>Agents</T>
                 </span>
                 <CodeSwitcherBadge
                   threads={codeThreads}

@@ -94,7 +94,7 @@ function ChatsTab() {
       <TabStack.Screen
         name="Chats"
         component={HomeScreen}
-        options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
+        options={{ title: m(msg({ context: "navigation tab, list of agent threads" })`Agents`) }}
       />
       {detailScreens(m)}
     </TabStack.Navigator>
