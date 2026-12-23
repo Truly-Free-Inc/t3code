@@ -1,6 +1,6 @@
 import type { StudioTabStatus } from "@t3tools/contracts";
 
-import type { StudioFileWriteOutcome } from "./studioAutomationDispatch";
+import type { StudioFileSource, StudioFileWriteOutcome } from "./studioAutomationDispatch";
 import type { StudioHostConnection } from "./studioHost";
 import type { StudioSaveTarget } from "./studioDocumentLogic";
 
@@ -75,9 +75,9 @@ export function studioFileWriter(scope: string): StudioFileWriter | undefined {
   return writers.get(scope);
 }
 
-/** Reads a workspace file's bytes through a scope's document flow, for agent imports. */
+/** Reads a workspace file's or chat attachment's bytes through a scope's document flow, for agent imports. */
 export type StudioFileReader = (
-  file: { readonly cwd: string; readonly relativePath: string },
+  file: StudioFileSource,
   signal: AbortSignal,
 ) => Promise<ArrayBuffer>;
 

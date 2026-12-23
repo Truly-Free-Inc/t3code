@@ -43,7 +43,7 @@ If a thread has both a Studio tab and a Studio window, its agent keeps working i
 
 Ask an agent in a thread to do something in Studio, such as "open logo.svg in VectorCraft and make the background transparent" or "trim the first five seconds off intro.mp4". The agent works only in that thread's own Studio tabs and windows and in those shared with that thread, never in another thread's. Open the thread to watch it as it goes.
 
-If the thread has no Studio tab yet, the agent uses the thread's Studio window if it has one; otherwise it opens a tab in the Hub window you used most recently, even while you're looking at another thread. An agent never replaces a document with unsaved changes. An agent can also add a project file to the document you have open in SoundCraft, such as a sample or a MIDI file, without replacing anything.
+If the thread has no Studio tab yet, the agent uses the thread's Studio window if it has one; otherwise it opens a tab in the Hub window you used most recently, even while you're looking at another thread. An agent never replaces a document with unsaved changes. An agent can also add a project file to the document you have open in SoundCraft, such as a sample or a MIDI file, without replacing anything. The file can also come from the chat: attach a song in the chat and ask the agent to break it down in SoundCraft.
 
 Agents need a Hub window open to use Studio. If none is open, the agent will tell you.
 

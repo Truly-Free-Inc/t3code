@@ -1,4 +1,4 @@
-import type { StudioHostStatus, StudioTabStatus } from "@t3tools/contracts";
+import type { ChatAttachment, StudioHostStatus, StudioTabStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
@@ -17,7 +17,7 @@ import {
   getStatus,
   inspectApp,
   listCommands,
-  openApp,
+  openApp as openAppWith,
   runCommand,
 } from "./handlers.ts";
 import type { StudioToolError } from "./tools.ts";
@@ -34,6 +34,22 @@ const tab: StudioTabStatus = {
 };
 
 const host: StudioHostStatus = { focused: true, tabs: [tab] };
+
+/** `openApp` with the caller's thread holding `stored` attachments; records each lookup. */
+const lookups: Array<string> = [];
+const openApp = (
+  broker: Parameters<typeof openAppWith>[0],
+  threadId: string | null,
+  input: Parameters<typeof openAppWith>[2],
+  stored: ReadonlyArray<ChatAttachment> = [],
+) =>
+  openAppWith(broker, threadId, input, (thread) => {
+    lookups.push(thread);
+    return Effect.succeed(stored);
+  });
+
+const fileAttachment = (id: string, name: string, mimeType = "audio/wav"): ChatAttachment =>
+  ({ type: "file", id, name, mimeType, sizeBytes: 44 }) as ChatAttachment;
 
 const fakeBroker = (
   answer: (input: StudioAutomationInvokeInput) => Effect.Effect<unknown, StudioAutomationError>,
@@ -212,6 +228,132 @@ describe("studio tool handlers", () => {
       expect(calls).toHaveLength(1);
     }),
   );
+
+  describe("importing a chat attachment", () => {
+    const session = { ...tab, appId: "soundcraft" as const, documentPath: "song.scraft" };
+    const song = fileAttachment("thread-1-00000000-0000-4000-8000-000000000001-wav", "song.wav");
+
+    it.effect("adds the calling thread's attachment to its open tab", () =>
+      Effect.gen(function* () {
+        lookups.length = 0;
+        const { broker, calls } = fakeBroker(() => Effect.succeed(session));
+        const imported = yield* openApp(
+          broker,
+          "thread-1",
+          { attachment: "song.wav", import: true },
+          [song],
+        );
+        expect(lookups).toEqual(["thread-1"]);
+        expect(calls[0]).toEqual({
+          threadId: "thread-1",
+          operation: "open",
+          appId: "soundcraft",
+          import: true,
+          attachment: { id: song.id, name: "song.wav" },
+          expectAppId: "soundcraft",
+          timeoutMs: 60_000,
+        });
+        expect(imported).toMatchObject({ tab: session, imported: "song.wav" });
+        expect(imported.next).toContain("assets.list");
+
+        // By id too, and the newest of two attachments with one name.
+        const newer = fileAttachment(
+          "thread-1-00000000-0000-4000-8000-000000000002-wav",
+          "song.wav",
+        );
+        yield* openApp(broker, "thread-1", { attachment: song.id, import: true }, [song, newer]);
+        expect(calls[1]?.attachment).toEqual({ id: song.id, name: "song.wav" });
+        yield* openApp(broker, "thread-1", { attachment: "song.wav", import: true }, [song, newer]);
+        expect(calls[2]?.attachment).toEqual({ id: newer.id, name: "song.wav" });
+      }),
+    );
+
+    it.effect("refuses another thread's attachment before anything is read", () =>
+      Effect.gen(function* () {
+        lookups.length = 0;
+        const { broker, calls } = fakeBroker(() => Effect.succeed(session));
+        // Only the calling thread's messages are searched; another thread's id is not among them.
+        const other = "thread-2-00000000-0000-4000-8000-000000000003-wav";
+        const refused = yield* openApp(
+          broker,
+          "thread-1",
+          { appId: "soundcraft", attachment: other, import: true },
+          [song],
+        ).pipe(Effect.flip);
+        expect(refused.reason).toBe("invalid-input");
+        expect(refused.message).toBe(
+          `This thread has no chat attachment ${other}. Pass the name in its [Attached file "…"] line in this thread.`,
+        );
+        expect(lookups).toEqual(["thread-1"]);
+        expect(calls).toEqual([]);
+
+        // A thread-less caller has no chat attachments to import.
+        const threadless = yield* openApp(broker, null, { attachment: "song.wav", import: true }, [
+          song,
+        ]).pipe(Effect.flip);
+        expect(threadless.message).toBe("Only a thread's agent can import its chat attachments.");
+        expect(calls).toEqual([]);
+      }),
+    );
+
+    it.effect("refuses an attachment the app can't import, without asking a window", () =>
+      Effect.gen(function* () {
+        const { broker, calls } = fakeBroker(() => Effect.succeed(session));
+        const notes = fileAttachment(
+          "thread-1-00000000-0000-4000-8000-000000000004-txt",
+          "notes.txt",
+        );
+        const refused = yield* openApp(
+          broker,
+          "thread-1",
+          { appId: "soundcraft", attachment: "notes.txt", import: true },
+          [notes],
+        ).pipe(Effect.flip);
+        expect(refused.message).toBe(
+          "SoundCraft can't import .txt files into an open document. Leave import off to open it in place of the document.",
+        );
+        const unknown = yield* openApp(
+          broker,
+          "thread-1",
+          { attachment: "notes.txt", import: true },
+          [notes],
+        ).pipe(Effect.flip);
+        expect(unknown.message).toBe("No Studio app imports notes.txt. Pass appId to choose one.");
+        expect(calls).toEqual([]);
+      }),
+    );
+
+    it.effect("refuses path with attachment, an attachment without import, and saved paths", () =>
+      Effect.gen(function* () {
+        lookups.length = 0;
+        const { broker, calls } = fakeBroker(() => Effect.succeed(session));
+        const both = yield* openApp(
+          broker,
+          "thread-1",
+          { path: "samples/kick.wav", attachment: "song.wav", import: true },
+          [song],
+        ).pipe(Effect.flip);
+        expect(both.message).toBe("Pass path or attachment, not both.");
+        const opening = yield* openApp(broker, "thread-1", { attachment: "song.wav" }, [song]).pipe(
+          Effect.flip,
+        );
+        expect(opening.message).toBe(
+          "attachment works only with import: true, adding it to the open document.",
+        );
+        const saved = yield* openApp(
+          broker,
+          "thread-1",
+          { attachment: `/home/me/.t3/userdata/attachments/${song.id}.wav`, import: true },
+          [song],
+        ).pipe(Effect.flip);
+        expect(saved.message).toBe(
+          'attachment takes the name in the [Attached file "…"] line, such as song.wav, not its saved path.',
+        );
+        expect(lookups).toEqual([]);
+        expect(calls).toEqual([]);
+      }),
+    );
+  });
 
   it.effect("refuses a path outside the project before asking any window", () =>
     Effect.gen(function* () {

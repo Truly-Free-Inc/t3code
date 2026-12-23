@@ -83,12 +83,17 @@ export interface StudioAutomationWindow {
       readonly signal?: AbortSignal;
     },
   ) => Promise<StudioFileWriteOutcome>;
-  /** Reads a workspace file through `scope`'s document flow; rejects when it can't. */
+  /** Reads a workspace file or chat attachment through `scope`'s document flow; rejects when it can't. */
   readonly readFile: (
     scope: string,
-    file: { readonly cwd: string; readonly relativePath: string; readonly signal: AbortSignal },
+    file: StudioFileSource & { readonly signal: AbortSignal },
   ) => Promise<ArrayBuffer>;
 }
+
+/** A file to import: a workspace file, or a chat attachment the server checked the caller may use. */
+export type StudioFileSource =
+  | { readonly cwd: string; readonly relativePath: string }
+  | { readonly attachmentId: string; readonly name: string };
 
 export type StudioFileWriteOutcome =
   | { readonly status: "saved" }
@@ -218,6 +223,20 @@ async function open(
   }
   const thread = threadRef(win.environmentId, request.threadId);
   const appId = request.appId ?? (path === undefined ? undefined : studioAppForPath(path)?.id);
+  if (request.import === true && request.attachment !== undefined) {
+    const { id, name } = request.attachment;
+    const attachmentAppId = request.appId ?? studioAppForPath(name)?.id;
+    if (path !== undefined || attachmentAppId === undefined) {
+      return {
+        ok: false,
+        error: "import takes a path or an attachment, and appId to choose the app.",
+      };
+    }
+    return importInto(win, thread, attachmentAppId, name, request.timeoutMs, () => ({
+      attachmentId: id,
+      name,
+    }));
+  }
   if (request.import === true) {
     if (path === undefined || appId === undefined) {
       return {
@@ -225,7 +244,9 @@ async function open(
         error: "import takes a path, and appId when the file's type doesn't name the app.",
       };
     }
-    return importInto(win, thread, appId, path, request.timeoutMs);
+    return importInto(win, thread, appId, path, request.timeoutMs, (cwd) =>
+      cwd === null ? null : { cwd, relativePath: path },
+    );
   }
   const replacesIn = (scope: string | null) =>
     scope !== null &&
@@ -306,17 +327,21 @@ async function open(
   };
 }
 
-/** Adds a file to the document open in the caller's tab of `appId`, through the app's host `open`. */
+/**
+ * Adds a file to the document open in the caller's tab of `appId`, through the app's host `open`.
+ * `name` decides whether the app adds it, and is the name the app gets, so the two never differ.
+ */
 async function importInto(
   win: StudioAutomationWindow,
   thread: ScopedThreadRef,
   appId: StudioAppId,
-  path: string,
+  name: string,
   timeoutMs: number,
+  source: (cwd: string | null) => StudioFileSource | null,
 ): Promise<StudioAutomationResponse> {
   const app = studioApp(appId);
-  if (!studioAppImports(app, path)) {
-    const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  if (!studioAppImports(app, name)) {
+    const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
     return {
       ok: false,
       error: `${app.name} can't import .${extension} files into an open document. Leave import off to open it in place of the document.`,
@@ -330,21 +355,23 @@ async function importInto(
       error: `This thread has no ${app.name} tab open to import into. Call studio_open_app with appId ${appId} first, then import.`,
     };
   }
-  // The caller's workspace, even when the tab is shared from another thread.
-  const cwd = win.workspaceRoot(thread);
-  if (cwd === null) {
+  // A workspace file comes from the caller's workspace, even when the tab is shared from another thread.
+  const file = source(win.workspaceRoot(thread));
+  if (file === null) {
     return {
       ok: false,
-      error: `This Hub window can't find the thread's workspace to import ${path}.`,
+      error: `This Hub window can't find the thread's workspace to import ${name}.`,
     };
   }
-  const bytes = await win.readFile(tab.scope, {
-    cwd,
-    relativePath: path,
-    signal: AbortSignal.timeout(Math.max(0, timeoutMs)),
-  });
+  const signal = AbortSignal.timeout(Math.max(0, timeoutMs));
+  const bytes =
+    "attachmentId" in file
+      ? await win.readFile(tab.scope, { ...file, signal }).catch((error: unknown) => {
+          throw new Error(`Couldn't read ${name}: ${errorMessage(error, "the download failed.")}`);
+        })
+      : await win.readFile(tab.scope, { ...file, signal });
   entry.connection.open(
-    path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1),
+    name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1),
     bytes,
   );
   return { ok: true, result: tabStatus(win, tab) };
