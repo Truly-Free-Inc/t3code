@@ -4,8 +4,11 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { isBotThreadId } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { isBotsProject, isBotThreadId } from "@t3tools/client-runtime/state/projects";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
@@ -23,7 +26,7 @@ import { useState } from "react";
 import { isElectron } from "../../env";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import { useQuietThreadShells } from "../../state/entities";
+import { useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -57,6 +60,7 @@ function AllThreadsRow({
   lastVisitedAt,
   now,
   projectLookups,
+  fallbackProjects,
   environmentLabel,
   providerEntryByInstanceId,
 }: {
@@ -64,6 +68,7 @@ function AllThreadsRow({
   readonly lastVisitedAt: string | undefined;
   readonly now: string;
   readonly projectLookups: ReturnType<typeof useProjectLookups>;
+  readonly fallbackProjects: ReadonlyArray<EnvironmentProject>;
   readonly environmentLabel: string | null;
   readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
 }) {
@@ -88,7 +93,7 @@ function AllThreadsRow({
         {project ? (
           <ProjectFavicon
             project={project}
-            fallbackProjects={projectLookups.projectIconFallbacksByKey.get(projectKey) ?? []}
+            fallbackProjects={fallbackProjects}
             className="size-5 shrink-0"
           />
         ) : (
@@ -140,6 +145,7 @@ export function AllThreadsPage() {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const now = useNowMinute();
   const shells = useQuietThreadShells();
+  const serverConfigs = useServerConfigs();
   const projectLookups = useProjectLookups();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
@@ -223,23 +229,37 @@ export function AllThreadsPage() {
             </p>
           ) : (
             <ul className="overflow-hidden rounded-xl border border-border bg-card">
-              {shown.slice(0, limit).map(({ thread, lastVisitedAt }) => (
-                <AllThreadsRow
-                  key={threadKeyOf(thread)}
-                  thread={thread}
-                  lastVisitedAt={lastVisitedAt}
-                  now={now}
-                  projectLookups={projectLookups}
-                  environmentLabel={
-                    environments.length > 1
-                      ? (environmentLabelById.get(thread.environmentId) ?? null)
-                      : null
-                  }
-                  providerEntryByInstanceId={
-                    providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
-                  }
-                />
-              ))}
+              {shown.slice(0, limit).map(({ thread, lastVisitedAt }) => {
+                const projectKey = `${thread.environmentId}:${thread.projectId}`;
+                const fallbackProjects = (
+                  projectLookups.projectIconFallbacksByKey.get(projectKey) ?? []
+                ).filter(
+                  (candidate) =>
+                    !isBotsProject(
+                      candidate,
+                      serverConfigs.get(candidate.environmentId)?.botsWorkspaceRoot,
+                    ),
+                );
+                return (
+                  <AllThreadsRow
+                    key={threadKeyOf(thread)}
+                    thread={thread}
+                    lastVisitedAt={lastVisitedAt}
+                    now={now}
+                    projectLookups={projectLookups}
+                    fallbackProjects={fallbackProjects}
+                    environmentLabel={
+                      environments.length > 1
+                        ? (environmentLabelById.get(thread.environmentId) ?? null)
+                        : null
+                    }
+                    providerEntryByInstanceId={
+                      providerEntriesByEnvironment.get(thread.environmentId) ??
+                      EMPTY_PROVIDER_ENTRIES
+                    }
+                  />
+                );
+              })}
             </ul>
           )}
           {shown.length > limit ? (
