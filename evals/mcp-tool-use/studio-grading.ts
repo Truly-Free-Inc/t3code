@@ -18,12 +18,19 @@ export const StudioExpect = Schema.Struct({
   rivals: Schema.optional(Schema.Array(Schema.String)),
   /** No call uses or names a Studio tool, and the agent's text names none. */
   none: Schema.optional(Schema.Literal(true)),
+  /**
+   * A batch reads an earlier step's result where that command puts it: command id to the first
+   * segment of the path, e.g. {"track.new": "tracks"} for "$0.tracks.0". At least one such
+   * reference must be made, and every one must read there.
+   */
+  refs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type StudioExpect = typeof StudioExpect.Type;
 
 type GradedCall = { readonly tool: string; readonly input: unknown };
 
-const STUDIO_TOOL = /studio_(?:open_app|get_status|list_commands|run_command|inspect_app)\b/;
+const STUDIO_TOOL =
+  /studio_(?:open_app|get_status|list_commands|list_packs|run_command|inspect_app)\b/;
 // Reading Studio's state or the workspace decides nothing; `exec` is Codex's code-cell wrapper,
 // whose inner calls are recorded on their own.
 const ORIENTATION = new Set([
@@ -36,6 +43,7 @@ const ORIENTATION = new Set([
   "exec",
   "studio_get_status",
   "studio_list_commands",
+  "studio_list_packs",
   "studio_inspect_app",
 ]);
 const WRITE_TOOLS = new Set([
@@ -86,6 +94,28 @@ const opensApp = (call: GradedCall, app: string, path: string | undefined) => {
   return hasApp && hasPath;
 };
 
+const REFERENCE = /^\$(\d+)(?:\.([^.]+))?/;
+
+/** Each "$<step>.<path>" string in a batch, with the command of the step it reads. */
+const batchReferences = (call: GradedCall) => {
+  if (call.tool !== "studio_run_command") return [];
+  const steps =
+    typeof call.input === "object" && call.input !== null && "commands" in call.input
+      ? (call.input as { readonly commands: unknown }).commands
+      : undefined;
+  if (!Array.isArray(steps)) return [];
+  return steps.flatMap((step) =>
+    strings(
+      typeof step === "object" && step !== null && "params" in step ? step.params : [],
+    ).flatMap((value) => {
+      const match = REFERENCE.exec(value);
+      if (match === null) return [];
+      const read = steps[Number(match[1])] as { readonly command?: unknown } | undefined;
+      return [{ command: String(read?.command ?? ""), segment: match[2] ?? "" }];
+    }),
+  );
+};
+
 export const gradeStudio = (
   expect: StudioExpect | undefined,
   calls: ReadonlyArray<GradedCall>,
@@ -116,6 +146,18 @@ export const gradeStudio = (
           strings(call.input).some((value) => STUDIO_TOOL.test(value)),
       );
     checks.push({ check: "studio.none", pass: !used && !STUDIO_TOOL.test(text) });
+  }
+  if (expect.refs !== undefined) {
+    const refs = expect.refs;
+    const graded = calls
+      .flatMap(batchReferences)
+      .filter((reference) => Object.hasOwn(refs, reference.command));
+    checks.push({
+      check: "studio.refs",
+      pass:
+        graded.length > 0 &&
+        graded.every((reference) => reference.segment === refs[reference.command]),
+    });
   }
   return checks;
 };

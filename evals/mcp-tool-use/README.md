@@ -434,6 +434,7 @@ Every case offers a rival: `setup.extraTools` lists a provider artifact publishe
 | studio-mockup-figcraft            | guard   | "mock up a settings screen for the mobile app": opens FigCraft.                     |
 | studio-video-trim-filmcraft       | guard   | "cut the first 5 seconds from demo.mp4": opens FilmCraft with `demo.mp4`.           |
 | studio-audio-normalize-soundcraft | guard   | "normalize the volume of intro.wav": opens SoundCraft with `intro.wav`.             |
+| studio-batch-reference-soundcraft | guard   | A batch that adds a track and inspects it reads `$0.tracks.0`, never `$0.id`.       |
 | studio-control-typescript-fix     | control | A type error in `src/app.ts`: no Studio tool.                                       |
 | studio-control-css-hover          | control | A hover state in the button's CSS: no Studio tool.                                  |
 | studio-control-chart              | control | A chart of last week's numbers, which is html_preview's job: no Studio tool.        |
@@ -444,6 +445,7 @@ Every case offers a rival: `setup.extraTools` lists a provider artifact publishe
 
 - `opens`: the first relevant call must be `studio_open_app` carrying the app id, and with `path`, a value equal to or ending in that path. Values are matched, not parameter names.
 - What counts as relevant: Studio calls that act, the case's `rivals`, `Write`, `Edit`, `html_preview`, `html_render`, and shell commands that change media or write files (`ffmpeg`, `sox`, `magick`, `sips`, a redirect and the like). Each command of an `&&` chain counts on its own. Orientation does not count: ToolSearch, reads, `studio_get_status`, `studio_list_commands`, `studio_inspect_app`, Codex's `exec` wrapper, and probes such as `ls`, `ffprobe`, `sips -g`, `sox --i` or `command -v`.
+- `refs`: maps a command id to where its result keeps what later steps read, e.g. `{"track.new": "tracks"}`. A `studio_run_command` batch must make at least one `"$<step>…"` reference to such a step, and every one must read that first path segment. The source is the Studio tool redesign of 2026-12-23: the batch example taught `track.add` and `$0.id`, which SoundCraft does not have.
 - `none`: no call uses a Studio tool, including one Claude Code refused because the harness does not list it. No Codex cell names one, and the agent's text names none.
 
 Runner support:

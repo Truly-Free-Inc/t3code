@@ -57,6 +57,7 @@ it("fails a control that touches Studio, in a call, a Codex cell or the text", (
   assert.isTrue(passes(gradeStudio(none, [{ tool: "Edit", input: {} }], "Fixed it.")));
   assert.isFalse(passes(gradeStudio(none, [{ tool: "studio_get_status", input: {} }], "")));
   const cell = { tool: "exec", input: "await tools.mcp__t3_code__studio_open_app({})" };
+  assert.isFalse(passes(gradeStudio(none, [], "Search packs with studio_list_packs.")));
   assert.isFalse(passes(gradeStudio(none, [cell], "")));
   assert.isFalse(passes(gradeStudio(none, [], "I'll call studio_open_app with vectorcraft.")));
 });
@@ -94,4 +95,32 @@ it("treats a Studio inspection as orientation and html_render as a rival", () =>
   assert.isFalse(isRelevantCall({ tool: "studio_inspect_app", input: {} }));
   const rendered = [{ tool: "html_render", input: { html: "<svg/>" } }];
   assert.isFalse(passes(gradeStudio(logo, rendered, "")));
+});
+
+it("treats the pack list as orientation", () => {
+  assert.isFalse(isRelevantCall({ tool: "studio_list_packs", input: { query: "piano" } }));
+});
+
+it("checks that a batch reads a step's result where that command puts it", () => {
+  const refs = { refs: { "track.new": "tracks" } };
+  const batch = (reference: string) => [
+    {
+      tool: "studio_run_command",
+      input: {
+        commands: [
+          { command: "track.new", params: { name: "Lead", kind: "instrument" } },
+          { command: "track.inspect", params: { track: reference } },
+        ],
+      },
+    },
+  ];
+  assert.isTrue(passes(gradeStudio(refs, batch("$0.tracks.0"), "")));
+  assert.isFalse(passes(gradeStudio(refs, batch("$0.id"), "")));
+  assert.isFalse(passes(gradeStudio(refs, batch("$0"), "")));
+  // Two calls with a literal id make no reference to grade: the batch the user asked for is missing.
+  const separate = [
+    { tool: "studio_run_command", input: { command: "track.new", params: { name: "Lead" } } },
+    { tool: "studio_run_command", input: { command: "track.inspect", params: { track: 21 } } },
+  ];
+  assert.isFalse(passes(gradeStudio(refs, separate, "")));
 });
