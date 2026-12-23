@@ -190,6 +190,7 @@ it.layer(NodeServices.layer)("Studio pack imports", (it) => {
       ]);
       expect(yield* listPacks(packs, { kind: "brass" })).toEqual({
         packs: [],
+        truncated: false,
         next: "Nothing matched. Kinds here: gm, drums.",
       });
     }),

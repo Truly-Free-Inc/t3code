@@ -48,8 +48,9 @@ Free SoundFont and SFZ packs for SoundCraft come from the same mirror, listed in
   timeout leaves room for both.
 - **Pack types only from packs.** `.zip` is a generic type, so `.sf2` and `.sfz.zip` are not in
   `importExtensions`. The window adds them only for a pack request (`packImports`), fetched from the
-  pack route and nowhere else. The pinned SoundCraft predates `soundfont.load` and `sfz.load`. Its
-  host `open` sends an unknown type to its audio importer, which fails without touching the session.
+  pack route and nowhere else. The pinned SoundCraft predates `soundfont.load` and `sfz.load`, and
+  its host `open` only reports a failure after the window has answered, so on that pin a pack
+  import reads as done but loads nothing. Packs need the SoundCraft pin that adds instruments.
 - **Credits read the disk.** Studio's Credits dialog lists each installed pack's attribution from
   its manifest, verbatim. GeneralUser GS's provenance note is UI copy keyed on its id, because the
   catalog has no field for it.

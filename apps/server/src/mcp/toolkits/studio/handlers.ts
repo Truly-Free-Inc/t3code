@@ -70,8 +70,8 @@ const RUN_TIMEOUT_MS = 60_000;
 /** With `saveTo` the window waits for the user to answer its save prompt. */
 const SAVE_TO_TIMEOUT_MS = 300_000;
 const READ_AUDIT_TIMEOUT = Duration.seconds(30);
-// A pack import waits for its download (bounded), then for the window to fetch it.
-const OPEN_AUDIT_TIMEOUT = Duration.millis(PACK_IMPORT_TIMEOUT_MS + 60_000);
+// A pack import reads the catalog, waits for its download (bounded), then for the window's fetch.
+const OPEN_AUDIT_TIMEOUT = Duration.millis(PACK_IMPORT_TIMEOUT_MS + 120_000);
 const RUN_AUDIT_TIMEOUT = Duration.seconds(330);
 /** A batch's items share one deadline, under RUN_AUDIT_TIMEOUT with room for the final screenshot. */
 const BATCH_TIMEOUT_MS = 290_000;

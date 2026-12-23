@@ -245,6 +245,8 @@ const make = Effect.gen(function* () {
       return path.join(target, entry.asset);
     },
     Effect.scoped,
+    // The install outlives its callers, so a stalled mirror must not hold the pack forever.
+    Effect.timeout("30 minutes"),
     (effect, entry) =>
       Effect.mapError(effect, (cause) =>
         isStudioPackError(cause)

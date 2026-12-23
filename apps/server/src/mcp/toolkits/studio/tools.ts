@@ -174,6 +174,7 @@ export type StudioPackSummary = typeof StudioPackSummary.Type;
 
 const StudioListPacksResult = Schema.Struct({
   packs: Schema.Array(StudioPackSummary),
+  truncated: Truncated,
   next: Next,
 });
 

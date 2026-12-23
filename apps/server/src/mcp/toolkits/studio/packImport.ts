@@ -24,6 +24,9 @@ const INSTALL_WAIT_MS = 40_000;
 /** The window fetches a pack of up to a few hundred MiB, maybe through a relay. */
 export const PACK_IMPORT_TIMEOUT_MS = 240_000;
 
+/** Under the 10,000-token house budget (CALL-05), like the other Studio results. */
+const MAX_LIST_CHARS = 20_000;
+
 const MiB = (bytes: number) => Math.round((bytes / (1024 * 1024)) * 10) / 10;
 
 const refused = (message: string) => new StudioToolError({ reason: "invalid-input", message });
@@ -49,6 +52,18 @@ const summary = (listing: {
   ...(listing.entry.sfzPaths === undefined ? {} : { sfzPaths: listing.entry.sfzPaths }),
 });
 
+/** The leading packs whose JSON fits the result budget. */
+function fitPacks(packs: ReadonlyArray<StudioPackSummary>): ReadonlyArray<StudioPackSummary> {
+  let size = 0;
+  const shown: Array<StudioPackSummary> = [];
+  for (const pack of packs) {
+    size += JSON.stringify(pack).length + 1;
+    if (size > MAX_LIST_CHARS) break;
+    shown.push(pack);
+  }
+  return shown;
+}
+
 export const listPacks = Effect.fn("StudioTools.listPacks")(function* (
   packs: Packs,
   input: {
@@ -68,8 +83,17 @@ export const listPacks = Effect.fn("StudioTools.listPacks")(function* (
         entry.id.toLowerCase().includes(needle) ||
         entry.name.toLowerCase().includes(needle)),
   );
+  const shown = fitPacks(matching.map(summary));
+  if (shown.length < matching.length) {
+    return {
+      packs: shown,
+      truncated: true,
+      next: `Showing ${shown.length} of ${matching.length}. Pass kind, format or query to narrow.`,
+    };
+  }
   return {
-    packs: matching.map(summary),
+    packs: shown,
+    truncated: false,
     ...(matching.length === 0
       ? {
           next: `Nothing matched. Kinds here: ${[...new Set(listed.map(({ entry }) => entry.kind))].join(", ")}.`,
