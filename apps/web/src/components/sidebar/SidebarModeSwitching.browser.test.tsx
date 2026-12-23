@@ -10,6 +10,7 @@ import { useCommandPaletteMount } from "../../commandPaletteStore";
 import { installCommandPaletteCommands } from "../../shortcuts/commandPaletteCommands";
 import { syncSidebarModeForPath, useSidebarModeStore } from "../../sidebarModeStore";
 import { AppSidebarLayout } from "../AppSidebarLayout";
+import { startMainAppLocationTracking } from "./mainAppLocation";
 import {
   BRYANT_PUBKEY,
   createSidebarTestRegistry,
@@ -73,7 +74,7 @@ function setup() {
 }
 
 describe("SidebarModeSwitching (Stream S1)", () => {
-  it("switches Code -> Messaging -> Bots -> Code via clicks and Mod+Alt+1/2/3 without navigating or losing composer draft/focus", async () => {
+  it("switches only the sidebar list via Mod+Alt+1/2/3, without navigating or losing the composer draft", async () => {
     using env = setup();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -101,53 +102,22 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     await userEvent.click(composer);
     expect(document.activeElement).toBe(composer.element());
 
-    // Click Messaging: router stays on Code thread, composer keeps draft & focus
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
-    expect(useSidebarModeStore.getState().mode).toBe("messaging");
-    expect(router.state.location.pathname).toBe(THREAD_PATH);
-    await expect.element(composer).toHaveValue("unsent draft message");
-    expect(document.activeElement).toBe(composer.element());
-
-    // Active-workspace indicator appears on Code tab while sidebar shows Messaging
-    const codeTab = screen.getByRole("button", { name: /^Code/ }).element();
-    expect(codeTab.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
-    // Like Code's, the Messaging unread badge hides while its own list is showing
-    const messagingTab = screen.getByRole("button", { name: /^Messaging/ }).element();
-    expect(messagingTab.querySelector("[data-switcher-badge]")).toBeNull();
-
-    // Click Bots: still does not navigate
-    await userEvent.click(screen.getByRole("button", { name: /^Bots/ }));
-    expect(useSidebarModeStore.getState().mode).toBe("bots");
-    expect(router.state.location.pathname).toBe(THREAD_PATH);
-    expect(codeTab.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
-    // The bar is explained on hover: Code is open in a pane while the sidebar shows Bots.
-    await userEvent.hover(screen.getByRole("button", { name: /^Code/ }));
-    await expect.element(screen.getByText("Open in a pane")).toBeVisible();
-    await userEvent.unhover(screen.getByRole("button", { name: /^Code/ }));
-    await expect
-      .poll(() => messagingTab.querySelector('[data-switcher-badge="messaging"]')?.textContent)
-      .toBe("3");
-    // Every tab label fits whole, even beside the Messaging badge.
-    const labels = document.querySelectorAll<HTMLElement>(
-      '[aria-label="Workspace section"] [data-slot="toggle"] > span:first-child',
-    );
-    expect(labels).toHaveLength(3);
-    for (const label of labels) {
-      // Compare with the text's own advance width: scrollWidth also counts glyph overhang, which varies by font.
-      const range = document.createRange();
-      range.selectNodeContents(label);
-      const text = range.getBoundingClientRect().width;
-      expect(label.getBoundingClientRect().width, label.textContent ?? "").toBeGreaterThanOrEqual(
-        text - 0.5,
-      );
-    }
-
     // Keyboard shortcuts Mod+Alt+1 / 2 / 3 switch sidebar mode without navigating
     await userEvent.keyboard("{Control>}{Alt>}2{/Alt}{/Control}");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
 
+    // The thread stays open in the workspace, which its rail button marks.
+    const agents = screen.getByRole("button", { name: /^Agents/ }).element();
+    expect(agents.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
+    // Like Agents', the Messaging unread badge hides while its own list is showing.
+    const messaging = screen.getByRole("button", { name: /^Messaging/ }).element();
+    expect(messaging.querySelector("[data-switcher-badge]")).toBeNull();
+
     await userEvent.keyboard("{Control>}{Alt>}3{/Alt}{/Control}");
+    await expect
+      .poll(() => messaging.querySelector('[data-switcher-badge="messaging"]')?.textContent)
+      .toBe("3");
     expect(useSidebarModeStore.getState().mode).toBe("bots");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
 
@@ -155,6 +125,36 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(useSidebarModeStore.getState().mode).toBe("code");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
     await expect.element(composer).toHaveValue("unsent draft message");
+  });
+
+  it("opens each section from the rail, and Agents returns to the last thread after a restart", async () => {
+    using env = setup();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _restoreViewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    localStorage.setItem("trucode:last-thread-href:v1", THREAD_PATH);
+
+    await using screen = await render(
+      <RegistryContext value={env.registry}>
+        <AppSidebarLayout>
+          <main className="flex-1">Main workspace</main>
+        </AppSidebarLayout>
+      </RegistryContext>,
+      { router: "/bots" },
+    );
+    const router = screen.router!;
+    using tracking = new DisposableStack();
+    tracking.defer(startMainAppLocationTracking(router));
+
+    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await expect.poll(() => router.state.location.pathname).toBe("/messaging/chat");
+    expect(useSidebarModeStore.getState().mode).toBe("messaging");
+
+    await userEvent.click(screen.getByRole("button", { name: /^Agents/ }));
+    await expect.poll(() => router.state.location.pathname).toBe(THREAD_PATH);
+    expect(useSidebarModeStore.getState().mode).toBe("code");
   });
 
   it("preserves per-mode scrollTop and search queries across switches", async () => {
@@ -197,7 +197,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     scrollViewport().scrollTop = 90;
 
     // Return to Code: both search query and scrollTop restore
-    await userEvent.click(screen.getByRole("button", { name: /^Code/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Agents/ }));
     await expect
       .element(screen.getByRole("combobox", { name: "Search threads" }))
       .toHaveValue("auth");

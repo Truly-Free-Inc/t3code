@@ -17,7 +17,7 @@ import {
   TEST_ENV_ID,
 } from "../sidebar/sidebarTestFixtures";
 import { AppSidebarLayout } from "../AppSidebarLayout";
-import { useSidebarModeStore } from "../../sidebarModeStore";
+import { activateSidebarMode, useSidebarModeStore } from "../../sidebarModeStore";
 import {
   configureSplitViewPersistence,
   migrateV1SplitViewStorage,
@@ -144,7 +144,7 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
       .toBeVisible();
 
     // Switch sidebar to Messaging (without changing main workspace) and Alt+Click #engineering
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    activateSidebarMode("messaging");
     const engRow = screen.getByRole("link", { name: /engineering/ });
     await userEvent.click(engRow, { modifiers: ["Alt"] });
 
@@ -180,10 +180,11 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
     expect(useSplitViewStore.getState().columns).toHaveLength(3);
 
     // Switch sidebar to Bots and middle-click Ops Bot to open 4th pane (Bot Hub)
-    await userEvent.click(screen.getByRole("button", { name: /^Bots/ }));
-    const botRow = screen.container.querySelector<HTMLElement>(
-      `[data-sidebar-row="bot:${TEST_ENV_ID}:bot-1"]`,
-    )!;
+    activateSidebarMode("bots");
+    const readBotRow = () =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="bot:${TEST_ENV_ID}:bot-1"]`);
+    await expect.poll(readBotRow).not.toBeNull();
+    const botRow = readBotRow()!;
     botRow.dispatchEvent(
       new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
     );
