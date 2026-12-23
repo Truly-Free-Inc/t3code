@@ -54,6 +54,7 @@ import {
   type Point,
   type RasterTool,
 } from "./Commands.ts";
+import * as VoiceTiming from "./VoiceTiming.ts";
 
 /** Claude downscales images past this long edge, so larger frames only cost bytes. */
 const MAX_IMAGE_EDGE = 1568;
@@ -90,6 +91,10 @@ const HelperPrompt = Schema.Struct({
   text: Schema.String,
   generation: Schema.optional(Schema.Int),
   revises: Schema.optional(Schema.Boolean),
+  // For the timing log, on the helper's monotonic clock.
+  voiceStart: Schema.optional(Schema.Number),
+  voiceEnd: Schema.optional(Schema.Number),
+  sentAt: Schema.optional(Schema.Number),
 });
 const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
 const HelperOpened = Schema.Struct({ event: Schema.Literal("opened") });
@@ -104,6 +109,7 @@ export type PillEvent =
       /** Which of the helper's pill requests this is, counted from 1. */
       readonly generation: number;
       readonly revises?: boolean;
+      readonly timing?: VoiceTiming.PromptTiming;
     }
   | { readonly kind: "closed" }
   /** The user is still talking into the pill (careful voice only); at most once a second. */
@@ -143,6 +149,8 @@ const HelperActOutput = Schema.Struct({
     }),
   ),
   stopped: Schema.optional(BatchStop),
+  /** When the batch first posted input, on the helper's monotonic clock. */
+  postedAt: Schema.optional(Schema.Number),
 });
 export type HelperActOutput = typeof HelperActOutput.Type;
 
@@ -214,6 +222,13 @@ export type HelperStep =
       readonly corner?: number;
     };
 
+export interface Capture {
+  /** A JPEG, base64. */
+  readonly data: string;
+  /** When the screen looked like this, on the helper's monotonic clock. */
+  readonly capturedAt?: number | undefined;
+}
+
 export interface CaptureOptions {
   readonly rect?: {
     readonly x: number;
@@ -230,12 +245,12 @@ export class MacHelper extends Context.Service<
   MacHelper,
   {
     readonly info: Effect.Effect<HelperInfo, DesktopControlUnavailableError>;
-    /** A JPEG of the display, or of `rect` in its points, at `size` pixels, base64. */
+    /** A JPEG of the display, or of `rect` in its points, at `size` pixels. */
     readonly capture: (
       displayId: number,
       size: { readonly width: number; readonly height: number },
       options?: CaptureOptions,
-    ) => Effect.Effect<string, DesktopControlUnavailableError>;
+    ) => Effect.Effect<Capture, DesktopControlUnavailableError>;
     /**
      * `generation`: the newest pill request these steps take into account. The helper stops them
      * before the first with `steer` when it has seen a newer one.
@@ -270,6 +285,12 @@ export class MacHelper extends Context.Service<
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
 
+/** A pill request as its thread received it, `dispatchedAt` in server wall ms. */
+export interface Delivery {
+  readonly messageId: MessageId;
+  readonly dispatchedAt: number;
+}
+
 /** A thread's turns, as desktop control needs them: which run is current, and ending it. */
 export class Turns extends Context.Service<
   Turns,
@@ -289,14 +310,14 @@ export class Turns extends Context.Service<
       threadId: ThreadId,
       text: string,
       revises?: boolean,
-    ) => Effect.Effect<MessageId, DesktopControlUnavailableError>;
+    ) => Effect.Effect<Delivery, DesktopControlUnavailableError>;
     /** Whether a message sent into a running turn is still waiting for the agent to read it. */
     readonly unread: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<boolean>;
     /** A new thread in the scratch project for the user's request, with `like`'s model if set. */
     readonly launch: (
       text: string,
       like: ThreadId | undefined,
-    ) => Effect.Effect<ThreadId, DesktopControlUnavailableError>;
+    ) => Effect.Effect<Delivery & { readonly threadId: ThreadId }, DesktopControlUnavailableError>;
     /** Every change of every run's status. */
     readonly runs: Stream.Stream<{
       readonly threadId: ThreadId;
@@ -399,16 +420,16 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           createdBy: "user",
           creationSource: "server",
         });
-        return messageId;
+        return { messageId, dispatchedAt: yield* Clock.currentTimeMillis };
       });
       // A turn that can't be restarted (or just ended) takes the revision as its next message.
-      const messageId = yield* (
+      const delivery = yield* (
         revises === true && shell.activeRunId !== null
           ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto")))
           : dispatch("auto")
       ).pipe(Effect.mapError(couldNot("send")));
       yield* snooze(threadId);
-      return messageId;
+      return delivery;
     }),
     unread: Effect.fn("Turns.unread")(function* (threadId, messageId) {
       if (
@@ -463,6 +484,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       }
       const id = yield* random.uuidV4();
       const careful = yield* patient;
+      const messageId = MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`);
       const launched = yield* launches
         .launch({
           commandId: CommandId.make(`desktop-pill:${id}`),
@@ -476,7 +498,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           group: { id: "tandem", name: "Tandem" },
           workspaceStrategy: { type: "root" },
           initialMessage: {
-            messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
+            messageId,
             text: fromPill(text, pillRules(careful, current?.tandemAnswerOnScreen === true)),
             attachments: [],
           },
@@ -484,8 +506,9 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           creationSource: "server",
         })
         .pipe(Effect.mapError(couldNot("start a thread for")));
+      const dispatchedAt = yield* Clock.currentTimeMillis;
       yield* snooze(launched.threadId);
-      return launched.threadId;
+      return { threadId: launched.threadId, messageId, dispatchedAt };
     }),
     runs: orchestrator.streamDomainEvents.pipe(
       Stream.filter((event) => event.type === "run.created" || event.type === "run.updated"),
@@ -731,6 +754,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if ((yield* Ref.getAndSet(shown, key)) === key || !(yield* wanted)) return;
     yield* helper.status(working, text).pipe(Effect.ignore);
   });
+  const voiceTiming = yield* VoiceTiming.make();
   // While the pill is open, its requests go to one thread (see onPrompt); closing it ends that.
   const session = yield* Ref.make<ThreadId | undefined>(undefined);
   // What the pill says it is working on: the latest request, so a revision visibly replaces it.
@@ -801,6 +825,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
         yield* show(false, quiet ? "" : word);
         if (quiet) yield* askLater(threadId);
+        else yield* voiceTiming.flushThread(threadId);
       }),
     ),
     Effect.forkScoped,
@@ -846,7 +871,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     text,
     generation,
     revises,
+    timing,
   }: Extract<PillEvent, { readonly kind: "prompt" }>) {
+    const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
     yield* Ref.set(answered, "");
     yield* Ref.set(title, pillTitle(text));
@@ -859,23 +886,30 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const sent =
       target === undefined
         ? undefined
-        : yield* turns
-            .send(target, text, revises === true && target === current)
-            .pipe(Effect.orElseSucceed(() => undefined));
+        : yield* turns.send(target, text, revises === true && target === current).pipe(
+            Effect.map((delivery) => ({ ...delivery, threadId: target })),
+            Effect.orElseSucceed(() => undefined),
+          );
     if (target !== undefined && sent !== undefined) {
       yield* Ref.update(requests, (all) =>
-        new Map(all).set(target, { messageId: sent, generation }),
+        new Map(all).set(target, { messageId: sent.messageId, generation }),
       );
     }
-    const threadId = yield* (
+    const delivered = yield* (
       (
         sent !== undefined && target !== undefined
-          ? Effect.succeed(target)
+          ? Effect.succeed(sent)
           : turns.launch(text, using)
       )
         // Also when it could not be sent: no agent will read it, so no batch waits for it.
         .pipe(Effect.ensuring(Ref.set(routed, generation)))
     );
+    const { threadId } = delivered;
+    yield* voiceTiming.dispatched({
+      ...delivered,
+      revises: revises === true,
+      timing: { ...timing, receivedAt },
+    });
     yield* Ref.set(session, threadId);
     yield* Ref.update(pillThreads, (all) =>
       all.has(threadId)
@@ -990,7 +1024,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // Frames: the agent and the click finder see the same JPEG. While an agent works and a click
   // finder is set, a frame of its display is taken every second and read ahead by the click
   // finder, so a description click usually finds its frame taken and cached already.
-  interface Shot extends ClickFinder.Frame {
+  interface Shot extends ClickFinder.Frame, Capture {
     readonly displayId: number;
     readonly takenAt: number;
   }
@@ -1006,9 +1040,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     quiet: boolean,
   ) {
     const size = imageSize(display);
-    const data = yield* helper.capture(display.id, size, { quiet });
+    const { data, capturedAt } = yield* helper.capture(display.id, size, { quiet });
     const shot: Shot = {
       data,
+      capturedAt,
       width: size.width,
       height: size.height,
       displayId: display.id,
@@ -1084,6 +1119,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
                 Effect.andThen(Ref.set(session, undefined)),
                 Effect.andThen(Ref.set(answered, "")),
                 Effect.andThen(heard),
+                Effect.andThen(voiceTiming.flush),
               )
             : heard.pipe(Effect.andThen(onPrompt(event)))
       ).pipe(
@@ -1101,8 +1137,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const locate = Effect.fn("DesktopControl.locate")(function* (
     display: HelperDisplay,
     description: string,
+    threadId: ThreadId | undefined,
   ) {
     const shot = yield* frameOf(display);
+    if (threadId !== undefined && shot.capturedAt !== undefined) {
+      yield* voiceTiming.observed(threadId, shot.capturedAt);
+    }
     const rough = yield* finder.locate(shot, description);
     const x = display.x + (rough.x / 1000) * display.width;
     const y = display.y + (rough.y / 1000) * display.height;
@@ -1111,9 +1151,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const width = display.width / 2;
     const left = Math.min(Math.max(x - display.x - width / 2, 0), display.width - width);
     const size = imageSize({ width, height: display.height });
-    const data = yield* helper.capture(display.id, size, {
+    const { data, capturedAt } = yield* helper.capture(display.id, size, {
       rect: { x: left, y: 0, width, height: display.height },
     });
+    if (threadId !== undefined && capturedAt !== undefined) {
+      yield* voiceTiming.observed(threadId, capturedAt);
+    }
     const fine = yield* finder.locate({ data, ...size }, description);
     return {
       x: display.x + left + (fine.x / 1000) * width,
@@ -1132,6 +1175,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* touch(display);
     const size = imageSize(display);
     const shot = yield* frameOf(display);
+    if (caller.threadId !== undefined && shot.capturedAt !== undefined) {
+      yield* voiceTiming.observed(caller.threadId, shot.capturedAt);
+    }
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
@@ -1316,6 +1362,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         generation,
       );
       yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
+      if (caller.threadId !== undefined && output.postedAt !== undefined) {
+        const usesFrame = run.some(
+          ({ step }) =>
+            step.kind === "click" ||
+            step.kind === "move" ||
+            step.kind === "drag" ||
+            step.kind === "scroll" ||
+            step.kind === "ink" ||
+            step.kind === "raster",
+        );
+        yield* voiceTiming.acted(caller.threadId, output.postedAt, usesFrame);
+      }
       run.forEach(({ index }, position) => {
         const result = output.results[position];
         if (result === undefined) return;
@@ -1351,7 +1409,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       }
       if (!(yield* flush)) break;
       const started = yield* Clock.currentTimeMillis;
-      const point = yield* locate(display, described).pipe(Effect.result);
+      const point = yield* locate(display, described, caller.threadId).pipe(Effect.result);
       const ms = (yield* Clock.currentTimeMillis) - started;
       if (point._tag === "Failure") {
         const failure = point.failure;
@@ -1393,7 +1451,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
 const decodeAct = Schema.decodeUnknownEffect(HelperActOutput);
-const decodeCapture = Schema.decodeUnknownEffect(Schema.Struct({ data: Schema.String }));
+const decodeCapture = Schema.decodeUnknownEffect(
+  Schema.Struct({ data: Schema.String, capturedAt: Schema.optional(Schema.Number) }),
+);
 const Reply = Schema.Struct({
   id: Schema.Number,
   ok: Schema.Boolean,
@@ -1479,12 +1539,22 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         isHelperStop(value)
           ? PubSub.publish(stops, value.reason)
           : isHelperPrompt(value)
-            ? PubSub.publish(prompts, {
-                kind: "prompt",
-                text: value.text,
-                generation: value.generation ?? 0,
-                ...(value.revises === true ? { revises: true } : {}),
-              })
+            ? Clock.currentTimeMillis.pipe(
+                Effect.flatMap((receivedAt) =>
+                  PubSub.publish(prompts, {
+                    kind: "prompt",
+                    text: value.text,
+                    generation: value.generation ?? 0,
+                    ...(value.revises === true ? { revises: true } : {}),
+                    timing: {
+                      receivedAt,
+                      ...(value.voiceStart === undefined ? {} : { voiceStart: value.voiceStart }),
+                      ...(value.voiceEnd === undefined ? {} : { voiceEnd: value.voiceEnd }),
+                      ...(value.sentAt === undefined ? {} : { sentAt: value.sentAt }),
+                    },
+                  }),
+                ),
+              )
             : isHelperClosed(value)
               ? PubSub.publish(prompts, { kind: "closed" })
               : isHelperOpened(value)
@@ -1578,10 +1648,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         ...(options?.rect === undefined ? {} : { rect: options.rect }),
       },
       Duration.seconds(20),
-    ).pipe(
-      Effect.flatMap((value) => decodeCapture(value).pipe(Effect.mapError(unreadable))),
-      Effect.map(({ data }) => data),
-    );
+    ).pipe(Effect.flatMap((value) => decodeCapture(value).pipe(Effect.mapError(unreadable))));
 
   // A batch can wait as long as its lines say, so it has no timeout; the user's stop ends it.
   const act = (steps: ReadonlyArray<HelperStep>, generation: number) =>
