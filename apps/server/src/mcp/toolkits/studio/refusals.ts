@@ -101,7 +101,8 @@ export const toStudioToolError = (
   }
 };
 
-const UNKNOWN_COMMAND = /\b(?:unknown|no such) command\b/i;
+// The quoted id can be a param's, e.g. a toolbar button's command, rather than the one that ran.
+const UNKNOWN_COMMAND = /\b(?:unknown|no such) command\b(?:\s*`([^`]+)`)?/i;
 // The app already named what to use instead, so its text is the advice.
 const NAMES_ALTERNATIVES =
   /\b(?:did you mean|one of|available|valid (?:values|options|ids)|expected one|e\.g\.|such as|include)\b/i;
@@ -131,12 +132,16 @@ const recoveryRead = Effect.fn("StudioTools.recoveryRead")(function* (
     .pipe(Effect.option);
 });
 
-const closestCommands = (raw: unknown, command: string) =>
-  suggestStudioCommands(normalizeStudioCommands(raw), command).map((found) =>
+/** Real ids close to `command`; none when the app lists it, as the refusal is then about something else. */
+const closestCommands = (raw: unknown, command: string) => {
+  const catalog = normalizeStudioCommands(raw);
+  if (catalog.some((found) => found.id === command)) return undefined;
+  return suggestStudioCommands(catalog, command).map((found) =>
     found.params === undefined
       ? found.id
       : `${found.id} ${cut(found.params, MAX_SUGGESTION_HINT_CHARS)}${found.params.length > MAX_SUGGESTION_HINT_CHARS ? "…" : ""}`,
   );
+};
 
 const currentIds = (document: unknown, path: string) => {
   const read = readPath(document, path);
@@ -164,7 +169,8 @@ const refusalAdvice = Effect.fn("StudioTools.refusalAdvice")(function* (
   options: { readonly appId: StudioAppId | undefined; readonly deadline: number },
 ) {
   if (NAMES_ALTERNATIVES.test(message)) return undefined;
-  if (UNKNOWN_COMMAND.test(message)) {
+  const unknown = UNKNOWN_COMMAND.exec(message);
+  if (unknown !== null) {
     const raw = yield* recoveryRead(
       broker,
       threadId,
@@ -172,7 +178,8 @@ const refusalAdvice = Effect.fn("StudioTools.refusalAdvice")(function* (
       options.appId,
       options.deadline,
     );
-    const closest = Option.isSome(raw) ? closestCommands(raw.value, command) : [];
+    const closest = Option.isSome(raw) ? closestCommands(raw.value, unknown[1] ?? command) : [];
+    if (closest === undefined) return undefined;
     return closest.length > 0
       ? `Closest listed commands: ${closest.join("; ")}.`
       : "Find the command's id with studio_list_commands.";
@@ -190,10 +197,8 @@ const refusalAdvice = Effect.fn("StudioTools.refusalAdvice")(function* (
       options.appId,
       options.deadline,
     );
-    return (
-      (Option.isSome(document) ? currentIds(document.value, `${noun}s`) : undefined) ??
-      `Check current ${noun} ids with studio_inspect_app (aspect document, a resultPath to the list, ids true).`
-    );
+    // Only a list the document really has: "no such preset" is not about the document.
+    return Option.isSome(document) ? currentIds(document.value, `${noun}s`) : undefined;
   }
   return BAD_PARAMS.test(message) ? hintLookup(command) : undefined;
 });

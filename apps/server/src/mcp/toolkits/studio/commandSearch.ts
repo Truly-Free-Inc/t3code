@@ -143,7 +143,9 @@ export const findCommands = (
       : `Hints marked hintCut are previews; search an exact id, e.g. ${JSON.stringify(previewCut)}, for the whole hint.`,
     wholeCut === undefined
       ? undefined
-      : `${wholeCut}'s hint is longer than one result holds, so it ends where hintCut marks.`,
+      : commands.length > 1
+        ? `Other matches filled this result, so ${wholeCut}'s hint is cut; search its exact id for the whole hint.`
+        : `${wholeCut}'s hint is longer than one result holds, so it ends where hintCut marks.`,
   ]
     .filter(Boolean)
     .join(" ");

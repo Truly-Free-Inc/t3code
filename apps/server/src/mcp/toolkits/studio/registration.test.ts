@@ -125,7 +125,7 @@ describe("studio tools through the MCP server", () => {
         const inspect = server.tools.find(({ tool }) => tool.name === "studio_inspect_app")?.tool;
         expect(inspect?.outputSchema).toMatchObject({
           type: "object",
-          properties: { aspect: {}, data: {}, truncated: {}, next: {}, screenshot: {} },
+          properties: { aspect: {}, data: {}, total: {}, truncated: {}, next: {}, screenshot: {} },
         });
         const isMetadata = Schema.is(StudioInspectAppMetadata);
 
@@ -138,6 +138,28 @@ describe("studio tools through the MCP server", () => {
           truncated: false,
         });
         expect(isMetadata(document.structuredContent)).toBe(true);
+
+        // The paging inputs reach the handler, and `total` is in the advertised output.
+        const paged = yield* call("studio_inspect_app", {
+          aspect: "document",
+          resultPath: "layers",
+          offset: 0,
+          limit: 1,
+        });
+        expect(paged.isError).toBe(false);
+        expect(paged.structuredContent).toEqual({
+          aspect: "document",
+          data: [{ name: "Background" }],
+          total: 1,
+          truncated: false,
+        });
+        expect(isMetadata(paged.structuredContent)).toBe(true);
+        const noIds = yield* call("studio_inspect_app", {
+          aspect: "document",
+          resultPath: "layers",
+          ids: true,
+        });
+        expect(textOf(noIds)).toContain("without an id");
 
         const shot = yield* call("studio_inspect_app", { aspect: "screenshot" });
         expect(shot.isError).toBe(false);

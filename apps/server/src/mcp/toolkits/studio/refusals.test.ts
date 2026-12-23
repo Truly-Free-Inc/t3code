@@ -114,6 +114,32 @@ describe("Studio refusals", () => {
     }),
   );
 
+  it.effect("adds nothing for a missing object the document does not list", () =>
+    Effect.gen(function* () {
+      const { broker, calls } = soundcraft(() => refusal("instrument.load: no such preset"), {
+        "document.inspect": Effect.succeed({ tracks: [{ id: 7, name: "Bass" }] }),
+      });
+      const error = yield* refused(broker, { command: "instrument.load" });
+      expect(error.message).toBe("The app refused: instrument.load: no such preset.");
+      expect(calls).toHaveLength(2);
+    }),
+  );
+
+  it.effect("suggests for the id the refusal quotes, and nothing when the app lists it", () =>
+    Effect.gen(function* () {
+      const { broker } = soundcraft(() => refusal("unknown command `event.tempo`"), {
+        "engine.commands": catalog,
+      });
+      const listed = yield* refused(broker, { command: "toolbar.addCommand" });
+      expect(listed.message).toBe("The app refused: unknown command `event.tempo`.");
+      const typo = soundcraft(() => refusal("unknown command `event.temp`"), {
+        "engine.commands": catalog,
+      });
+      const quoted = yield* refused(typo.broker, { command: "toolbar.addCommand" });
+      expect(quoted.message).toContain("Closest listed commands: event.tempo {bpm, at?}");
+    }),
+  );
+
   it.effect("points bad params with no guidance at the hint, without another read", () =>
     Effect.gen(function* () {
       const { broker, calls } = soundcraft(() => refusal("track.inspect: `track` required"));
