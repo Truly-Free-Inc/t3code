@@ -47,6 +47,16 @@ If the thread has no Studio tab yet, the agent uses the thread's Studio window i
 
 Agents need a Hub window open to use Studio. If none is open, the agent will tell you.
 
+## Instruments for SoundCraft
+
+An agent can add a free instrument to your SoundCraft session: a General MIDI SoundFont, pianos,
+orchestral strings, woodwinds, brass and percussion, drums or synths. Ask, for example, "play this
+melody on a grand piano in SoundCraft". The first time, your server downloads the pack once, which
+can take a few minutes for the larger ones (up to about 280 MB). After that it loads straight away.
+
+To see who made the apps and the instruments on your server, and under which licence, choose
+**Credits** (the ⓘ button) in a Studio tab's header.
+
 ## What each app can do today
 
 | App         | Project files                      | Agent control                 |

@@ -24,6 +24,36 @@ installed, which is harmless because they are public files.
   files of a build that finished installing at the pinned version, so an unauthenticated request
   can never start a download or reach an older build.
 
+## Instrument packs
+
+Free SoundFont and SFZ packs for SoundCraft come from the same mirror, listed in its
+`packs-catalog-v1/catalog.json` ([StudioPacks.ts](../../apps/server/src/studio/StudioPacks.ts)).
+
+- **The mirror, not the catalog, names the download.** The server builds each URL from the mirror,
+  the pack's `tag` and its `asset`, never the catalog's `url`, so `T3CODE_STUDIO_MIRROR_URL` covers
+  packs too. The catalog is cached for an hour, and a stale copy is kept while GitHub is unreachable.
+- **Installed means verified.** A pack is refused past the catalog's `sizeBytes` (and past 512 MiB
+  whatever the catalog says) or on a sha256 mismatch, and nothing is published. A finished pack
+  lives in `studio/packs/<id>/<version>/` with a manifest (its catalog entry) and a marker holding
+  its sha. A new sha in the catalog means a new install. An SF2's licence files are release assets
+  of their own, verified and kept beside it, because FluidR3's MIT notice must travel with the file.
+  An SFZ zip carries its own.
+- **Same exposure as app files.** Only an agent's call starts a download; the pack route serves only
+  finished installs from disk. Like the app route, it is unauthenticated, sends the sandbox CSP and
+  `Access-Control-Allow-Origin: *`, and caches immutably, because the packs are public files and the
+  version is in the path.
+- **Downloads outlive the call.** A download runs in a fiber the service owns, so a caller that
+  stops waiting wastes nothing. `studio_open_app` waits at most 40 s, then reports the bytes so far
+  and asks for another call. The window then has 240 s to fetch the pack, and the tool's audit
+  timeout leaves room for both.
+- **Pack types only from packs.** `.zip` is a generic type, so `.sf2` and `.sfz.zip` are not in
+  `importExtensions`. The window adds them only for a pack request (`packImports`), fetched from the
+  pack route and nowhere else. The pinned SoundCraft predates `soundfont.load` and `sfz.load`. Its
+  host `open` sends an unknown type to its audio importer, which fails without touching the session.
+- **Credits read the disk.** Studio's Credits dialog lists each installed pack's attribution from
+  its manifest, verbatim. GeneralUser GS's provenance note is UI copy keyed on its id, because the
+  catalog has no field for it.
+
 ## Isolation
 
 Craft code, and every document it parses, is untrusted. SECURITY.md's row for preview pages and
