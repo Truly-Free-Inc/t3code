@@ -1,4 +1,5 @@
-import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, WsRpcGroup } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -172,6 +173,13 @@ const RPC_AGGREGATES = {
   [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
   [WS_METHODS.homeWidgetsDelete]: "homeWidgets",
   [WS_METHODS.homeWidgetsApplyEdits]: "homeWidgets",
+  [WS_METHODS.studioInstallApp]: "studio",
+  [WS_METHODS.studioCreateSaveUrl]: "studio",
+  [WS_METHODS.studioPackCredits]: "studio",
+  [WS_METHODS.studioAutomationConnect]: "studio",
+  [WS_METHODS.studioAutomationReport]: "studio",
+  [WS_METHODS.studioAutomationRespond]: "studio",
+  [WS_METHODS.studioFigcraftSession]: "studio",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
   [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",

@@ -18,7 +18,7 @@ import {
   threadStatusGroup,
   type ThreadStatusGroup,
 } from "@t3tools/client-runtime/state/thread-status-groups";
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";

@@ -1,4 +1,4 @@
-import { CommandId, type RunId } from "@t3tools/contracts";
+import { CommandId, type RunId } from "@t3tools/contracts/baseSchemas";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -448,6 +448,8 @@ export const layerExecutor: Layer.Layer<
                       // Already promoted by continuation or disposed by Stop; do not retry and block the lane.
                       return;
                     }
+                    // The end of the turn already requeued this steer as its own run.
+                    if (run.userMessageId === message.id) return;
                     // A turn can complete while Stop is in flight. Keep the source run so the
                     // orchestrator checks its Stop marker instead of treating this as a new send.
                     yield* threads

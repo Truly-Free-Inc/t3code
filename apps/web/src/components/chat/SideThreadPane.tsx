@@ -1,3 +1,7 @@
+import { type Bot } from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -15,15 +19,9 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  isOrchestrationV2WorkActive,
-  type Bot,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";

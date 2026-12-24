@@ -82,7 +82,7 @@ Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude
 
 ## Providers
 
-Open **Settings → Harnesses** (web or desktop), select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**.
+Open **Settings → Harnesses**, select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**. The mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add harness** adds another account or harness to the environments you choose. If Codex, Claude or Antigravity is missing on an environment, you can install it there as you sign in. The same page updates a provider that is behind, or shows the command to run when T3 Code can't update that installation.
 
 | Provider         | Install and authenticate                                                                                                                | Guide                                     |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |

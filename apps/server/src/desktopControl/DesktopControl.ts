@@ -1,5 +1,5 @@
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   DesktopCommandError,
   type DesktopActLineResult,
   type DesktopActResult,
@@ -7,13 +7,10 @@ import {
   DesktopControlUnavailableError,
   type DesktopInk,
   type DesktopObserveResult,
-  MessageId,
-  type OrchestrationV2RunStatus,
-  type RunId,
   TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
+import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -36,7 +33,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";

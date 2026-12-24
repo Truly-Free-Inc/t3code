@@ -1,10 +1,10 @@
-import {
-  ClientSettingsSchema,
-  migrateClientSettingsDefaults,
-  type ClientSettings,
-} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import {
+  ClientSettingsSchema,
+  type ClientSettings,
+  migrateClientSettingsDefaults,
+} from "@t3tools/contracts/settings";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 

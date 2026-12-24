@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { paneTargetKey } from "./components/split/paneTargets";
 import { findPaneByTargetKey, useSplitViewStore } from "./splitViewStore";
@@ -181,6 +181,10 @@ export async function reopenClosedView(
       break;
     case "workflow-run":
       return false;
+    case "studio":
+      // The same id keeps the tab's scope, so it reopens with the app it showed.
+      panels.openStudio(ref, surface.id);
+      break;
     default:
       panels.open(ref, surface.kind);
   }

@@ -106,6 +106,8 @@ export function isSidebarUtilityPage(pathname: string) {
   );
 }
 
+const STUDIO_WINDOW_PATH = "/studio";
+
 // Pages the root route always renders without the app shell, so they are never
 // a page to return to. Other paths seen before auth or on a prompt-link landing
 // are still recorded; they are real app URLs, so returning to one is harmless.
@@ -114,11 +116,20 @@ const SHELL_LESS_PATHS = new Set([
   "/connect",
   "/connect-agent",
   "/approve-agent",
+  STUDIO_WINDOW_PATH,
   GUEST_PAGE_PATH,
 ]);
 
 export function isShellLessPage(pathname: string) {
   return SHELL_LESS_PATHS.has(pathname);
+}
+
+/**
+ * The dedicated Studio window's page. It runs beside the main window, so services that must exist
+ * once per app (hosted browsers, notifications, app-wide notices) stay in the main window.
+ */
+export function isStudioWindowPage(pathname: string) {
+  return pathname === STUDIO_WINDOW_PATH;
 }
 
 const isImporterPage = (pathname: string) => /^\/welcome\/?$/.test(pathname);
