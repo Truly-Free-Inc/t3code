@@ -3,7 +3,7 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T } from "gt-react";
 import { Suspense, useSyncExternalStore } from "react";
 

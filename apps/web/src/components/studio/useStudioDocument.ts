@@ -3,7 +3,8 @@ import {
   atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { studioAppForPath, type EnvironmentId, type StudioAppId } from "@t3tools/contracts";
+import { studioAppForPath, type StudioAppId } from "@t3tools/contracts/studio";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

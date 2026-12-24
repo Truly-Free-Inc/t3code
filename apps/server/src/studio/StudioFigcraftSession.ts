@@ -4,7 +4,7 @@
  * the account it was minted for; there is no refresh token, so a new one is minted instead.
  */
 import type { SignedHttpError } from "@t3tools/extension-api";
-import { StudioError, type StudioFigcraftSessionResult } from "@t3tools/contracts";
+import { StudioError, type StudioFigcraftSessionResult } from "@t3tools/contracts/studio";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,5 @@
-import { EnvironmentId, isStudioAppId, type StudioAppId, type ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isStudioAppId, type StudioAppId } from "@t3tools/contracts/studio";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";

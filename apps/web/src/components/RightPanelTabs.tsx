@@ -13,19 +13,15 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
-import type {
-  ContextMenuItem,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewSessionSnapshot,
-  ProjectId,
-  PullRequestState,
-  ResolvedKeybindingsConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -136,7 +132,7 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { studioApp } from "@t3tools/contracts";
+import { studioApp } from "@t3tools/contracts/studio";
 import { useShallow } from "zustand/react/shallow";
 import { studioTabOwnerTitle } from "./studio/studioSharing";
 import { studioTabAppId, useStudioStore } from "./studio/studioStore";

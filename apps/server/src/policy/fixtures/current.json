@@ -77,7 +77,6 @@
     "kevEngageThreshold": { "value": 0.5, "locked": true },
     "kevModel": { "value": "kev-latest", "locked": true },
     "kevUrl": { "value": "", "locked": true },
-    "mcpGatewayEnabled": { "value": false, "locked": true },
     "mcpServers": { "value": {}, "locked": true },
     "messagingDoNotDisturb": { "value": false, "locked": true },
     "messagingDoNotDisturbFromStatus": { "value": null, "locked": true },
@@ -105,7 +104,6 @@
     "sidebarAutoSettleKeepPullRequests": { "value": false, "locked": true },
     "sidebarAutoSettleOnMerge": { "value": true, "locked": true },
     "simlockDeviceHosts": { "value": [], "locked": true },
-    "simlockDeviceHostsEnabled": { "value": false, "locked": true },
     "snoozeLimitedThreads": { "value": false, "locked": true },
     "snoozePresets": {
       "value": [
@@ -187,6 +185,7 @@
     "previewTunnel": false,
     "worktreeLayoutCommands": false,
     "linkedEnvironments": false,
+    "mcpGateway": false,
     "providers": {
       "allowedDrivers": [
         "codex",

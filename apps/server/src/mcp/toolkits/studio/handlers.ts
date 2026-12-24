@@ -8,7 +8,7 @@ import {
   studioAppImports,
   studioTabReachableFrom,
   StudioTabStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/studio";
 import { isEmptyStudioCommandList, normalizeStudioCommands } from "@t3tools/shared/studioCommands";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Clock from "effect/Clock";

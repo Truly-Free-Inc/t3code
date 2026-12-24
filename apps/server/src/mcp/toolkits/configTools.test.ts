@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import { OrchestratorMcpEnvironmentTarget } from "@t3tools/contracts";
+import { OrchestratorMcpEnvironmentTarget } from "@t3tools/contracts/orchestratorMcp";
 import * as Context from "effect/Context";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "../advertisedJsonSchema.ts";
 import { MCP_SERVER_INSTRUCTIONS } from "../McpHttpServer.ts";

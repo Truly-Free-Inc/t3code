@@ -1,4 +1,5 @@
-import type { ScopedThreadRef, StudioAppId } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { StudioAppId } from "@t3tools/contracts/studio";
 
 import {
   rightPanelHostRef,

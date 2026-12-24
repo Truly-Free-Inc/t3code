@@ -6,7 +6,7 @@ import {
   type StudioTabStatus,
   studioApp,
   studioAppImportsPack,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/studio";
 import { suggestStudioCommands } from "@t3tools/shared/studioCommands";
 import * as Effect from "effect/Effect";
 

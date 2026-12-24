@@ -7,16 +7,15 @@ import {
   studioAppImports,
   studioAppImportsPack,
   studioTabReachableFrom,
-  type EnvironmentId,
-  type ScopedThreadRef,
   type StudioAppId,
   type StudioAutomationRequest,
   type StudioHostStatus,
   type StudioSaveToOutcome,
   type StudioSaveToReply,
   type StudioTabStatus,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/studio";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { StudioAgentCursorCommand, StudioAppConnection } from "./studioAgentCursorCapture";
 import type { StudioConnectionEntry, StudioFrameStatus } from "./studioConnections";

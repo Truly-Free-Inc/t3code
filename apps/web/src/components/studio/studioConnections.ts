@@ -1,4 +1,4 @@
-import type { StudioTabStatus } from "@t3tools/contracts";
+import type { StudioTabStatus } from "@t3tools/contracts/studio";
 
 import type { StudioFileSource, StudioFileWriteOutcome } from "./studioAutomationDispatch";
 import type { StudioHostConnection } from "./studioHost";

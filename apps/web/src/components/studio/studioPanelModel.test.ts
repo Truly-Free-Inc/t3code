@@ -1,4 +1,4 @@
-import { studioApp, studioAppBasePath } from "@t3tools/contracts";
+import { studioApp, studioAppBasePath } from "@t3tools/contracts/studio";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

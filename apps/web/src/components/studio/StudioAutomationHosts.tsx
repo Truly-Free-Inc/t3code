@@ -2,13 +2,13 @@ import { RegistryContext } from "@effect/atom-react";
 import { parseScopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createStudioAutomationAtoms } from "@t3tools/client-runtime/state/studioAutomation";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
-  ScopedThreadRef,
   StudioAutomationRequest,
   StudioAutomationStreamEvent,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/studio";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useContext, useEffect, useRef, useState } from "react";
 
 import { randomUUID } from "~/lib/utils";

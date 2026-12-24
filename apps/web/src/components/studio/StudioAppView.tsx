@@ -1,10 +1,6 @@
-import {
-  studioApp,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  type StudioAppId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { studioApp, type StudioAppId } from "@t3tools/contracts/studio";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, Var } from "gt-react";
 import { AlertTriangleIcon, AppWindowIcon, ExternalLinkIcon } from "lucide-react";
 

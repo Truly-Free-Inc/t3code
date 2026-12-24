@@ -1,9 +1,5 @@
-import {
-  studioApp,
-  studioAppSignsIn,
-  type EnvironmentId,
-  type StudioAppId,
-} from "@t3tools/contracts";
+import { studioApp, studioAppSignsIn, type StudioAppId } from "@t3tools/contracts/studio";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, useState } from "react";
 
 import { useServerConfigs } from "~/state/entities";
