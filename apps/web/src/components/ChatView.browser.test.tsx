@@ -1696,7 +1696,10 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   const run = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [run] };
   using _environment = installFakeEnvironment([thread]);
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  // The Hub hides successful tool calls by default; this test reads one on screen.
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, undefined, {
+    toolCallVisibility: "showAll",
+  });
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
   const command = (id: string, ordinal: number, status: "running" | "completed") =>
     pushThreadEvent({
