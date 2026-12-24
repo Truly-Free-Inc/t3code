@@ -504,6 +504,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.ownerThreadsOnly,
   McpInvocationContext.ownerThreadsWhileTandemMemoryOn,
   McpInvocationContext.ownerThreadsWithTandemActor,
+  McpInvocationContext.threadsWhileStudioOn,
 ]);
 
 /**
@@ -521,10 +522,10 @@ export const audited = <P, A, E, R>(
     { timeout },
   );
 
-const rateLimited = () =>
+const rateLimited = (retryAfterMs: number) =>
   new OrchestratorMcpFailure({
     code: "rate_limited",
-    message: `Over ${McpCallBudget.CALLS_PER_MINUTE} calls a minute to T3 Code's configuration tools. Wait a minute, then retry.`,
+    message: `Over ${McpCallBudget.CALLS_PER_MINUTE} calls a minute to T3 Code's configuration tools. Retry in ${Math.max(1, Math.ceil(retryAfterMs / 1000))}s.`,
   });
 
 const timedOut = (tool: string) =>
@@ -546,17 +547,16 @@ const withAudit =
         Predicate.hasProperty(params, "environmentId") && typeof params.environmentId === "string"
           ? params.environmentId
           : undefined;
-      const call: Effect.Effect<A, E | OrchestratorMcpFailure, R> = budget.take(
-        McpInvocationContext.pendingUploadOwner(scope),
-        startedAt,
-      )
-        ? handle(params).pipe(
-            Effect.timeoutOrElse({
-              duration: audit.timeout,
-              orElse: () => Effect.fail(timedOut(tool)),
-            }),
-          )
-        : Effect.fail(rateLimited());
+      const retryAfterMs = budget.take(McpInvocationContext.pendingUploadOwner(scope), startedAt);
+      const call: Effect.Effect<A, E | OrchestratorMcpFailure, R> =
+        retryAfterMs === 0
+          ? handle(params).pipe(
+              Effect.timeoutOrElse({
+                duration: audit.timeout,
+                orElse: () => Effect.fail(timedOut(tool)),
+              }),
+            )
+          : Effect.fail(rateLimited(retryAfterMs));
       return yield* call.pipe(
         Effect.onExit((exit) =>
           Effect.gen(function* () {

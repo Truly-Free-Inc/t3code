@@ -1415,6 +1415,37 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("refuses an attachment download URL once it expires or is altered", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      const attachmentId = "thread-1-00000000-0000-4000-8000-000000000041-wav";
+      yield* fs.writeFileString(path.join(config.attachmentsDir, `${attachmentId}.wav`), "RIFF");
+      // As Studio's window mints it to import a chat attachment.
+      const result = yield* issueAssetUrl({
+        resource: {
+          _tag: "attachment",
+          attachmentId,
+          fileName: "song.wav",
+          disposition: "attachment",
+        },
+      });
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      const [token, name] = [suffix.slice(0, separator), suffix.slice(separator + 1)];
+      expect((yield* resolveAsset(token, name))?.kind).toBe("file");
+      expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
+
+      // Valid until its TTL runs out, then refused.
+      yield* TestClock.adjust("59 minutes");
+      expect((yield* resolveAsset(token, name))?.kind).toBe("file");
+      yield* TestClock.adjust("1 minute");
+      expect(yield* resolveAsset(token, name)).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("serves document attachments inline when a viewer requests it", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

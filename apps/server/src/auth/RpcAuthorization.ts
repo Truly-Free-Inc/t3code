@@ -120,6 +120,12 @@ export const RPC_REQUIRED_SCOPES = {
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
+  // A Studio host runs agents' commands in the app it shows.
+  [WS_METHODS.studioAutomationConnect]: AuthOrchestrationOperateScope,
+  [WS_METHODS.studioAutomationReport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.studioAutomationRespond]: AuthOrchestrationOperateScope,
+  // Names the instrument packs installed on this server and their licences.
+  [WS_METHODS.studioPackCredits]: AuthOrchestrationReadScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,

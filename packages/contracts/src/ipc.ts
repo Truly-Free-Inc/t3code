@@ -1187,6 +1187,8 @@ export interface DesktopBridge {
    * `window.open`, so this lets the next `window.open("about:blank", name)` through.
    */
   allowThreadPopout: (name: string) => Promise<void>;
+  /** Lets the next `window.open` of this app's `/studio` page under `name` through. */
+  allowStudioWindow: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
@@ -1199,7 +1201,7 @@ export interface DesktopBridge {
   getPreferredSystemLanguages: () => readonly string[];
   /** False when the OS turned off middle-click PRIMARY paste (`gtk-enable-primary-paste`). */
   getPrimaryPasteEnabled?: () => boolean;
-  /** Stable per-window slot identifier ("main" for the primary window) for split layout persistence. */
+  /** Stable per-window slot for split layout persistence: "main", or "studio" for a Studio window. */
   getWindowSlotId?: () => string;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
   getLocalEnvironmentEnabled: () => boolean;

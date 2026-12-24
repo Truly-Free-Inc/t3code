@@ -145,6 +145,7 @@
       },
       "locked": true
     },
+    "studioEnabled": { "value": false, "locked": true },
     "tandemMemory": { "value": "", "locked": true },
     "tandemAnswerOnScreen": { "value": false, "locked": true },
     "tandemMemoryEnabled": { "value": false, "locked": true },

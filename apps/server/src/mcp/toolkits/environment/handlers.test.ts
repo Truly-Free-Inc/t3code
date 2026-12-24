@@ -411,7 +411,7 @@ it.live("a caller over its call budget is refused and told when to retry", () =>
     expect((yield* read).at(-1)?.isFailure).toBe(false);
     expect((yield* read).at(-1)?.result).toMatchObject({
       code: "rate_limited",
-      message: expect.stringContaining("Wait a minute"),
+      message: expect.stringMatching(/Retry in (60|59)s\.$/),
     });
   }).pipe(
     Effect.provide(

@@ -1873,6 +1873,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "studio": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Used Studio ${{ count }} time`,
+                other: part`Used Studio ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to use Studio ${{ count }} time`,
+                other: part`Tried to use Studio ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "capabilities": {
       const count = selected.length;
       label = done

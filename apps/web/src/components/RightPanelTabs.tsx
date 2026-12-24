@@ -5,6 +5,7 @@ import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
+  StudioPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -47,6 +48,7 @@ import {
   Bot,
   CircleDotIcon,
   Smartphone,
+  Palette,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -134,6 +136,10 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { studioApp } from "@t3tools/contracts";
+import { useShallow } from "zustand/react/shallow";
+import { studioTabOwnerTitle } from "./studio/studioSharing";
+import { studioTabAppId, useStudioStore } from "./studio/studioStore";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -189,6 +195,8 @@ export interface RightPanelTabsProps {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where Studio is off (the `studio` server flag). */
+  onAddStudio?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -229,6 +237,7 @@ const SURFACE_DISABLED_REASONS = {
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
+  studio: msg("Studio is not turned on for this server."),
 } as const;
 
 // Closed keepMounted popups must stop blocking shortcuts once their exit transition ends.
@@ -257,6 +266,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
+  studio: msg("Not turned on for this server."),
 } as const;
 
 type TabContextMenuAction =
@@ -384,6 +394,7 @@ function RightPanelEmptyState(props: {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  onAddStudio?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -459,6 +470,20 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddStudio
+      ? [
+          {
+            label: msg("Studio"),
+            description: msg("Edit images, vector art, designs, video, audio and PDFs."),
+            icon: Palette,
+            shortcut: "C",
+            available: true,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.studio),
+            onPreload: StudioPanel.preload,
+            onClick: props.onAddStudio,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -664,6 +689,7 @@ function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
+  studioAppNamesById: ReadonlyMap<string, string>,
   resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
@@ -691,6 +717,8 @@ function surfaceTitle(
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
+    case "studio":
+      return studioAppNamesById.get(surface.id) ?? resolve(msg("Studio"));
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -819,6 +847,8 @@ function SurfaceIcon({
       ) : (
         <Smartphone className="size-3 shrink-0" />
       );
+    case "studio":
+      return <Palette className="size-3 shrink-0" />;
   }
 }
 
@@ -1300,6 +1330,22 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
+  const studioSurfaceIds = props.surfaces.flatMap((surface) =>
+    surface.kind === "studio" ? [surface.id] : [],
+  );
+  const studioTabAppIds = useStudioStore(
+    useShallow((store) => studioSurfaceIds.map((id) => studioTabAppId(store.sessions, id))),
+  );
+  const studioAppNamesById = new Map(
+    props.surfaces
+      .filter((surface) => surface.kind === "studio")
+      .map((surface, index) => {
+        const name = studioApp(studioTabAppIds[index]!).name;
+        // A tab shared from another thread names its owner.
+        const owner = surface.owner ? studioTabOwnerTitle(surface.owner) : null;
+        return [surface.id, owner === null ? name : `${name} · ${owner}`];
+      }),
+  );
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const splitViewActive = use(SplitViewActiveContext);
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1433,6 +1479,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddStudio
+      ? [
+          {
+            label: msg("Studio"),
+            icon: Palette,
+            shortcut: "C",
+            available: true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.studio),
+            onClick: props.onAddStudio,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -1729,6 +1787,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 focusedSurface,
                 props.previewSessions,
                 props.terminalLabelsById,
+                studioAppNamesById,
                 messages,
               ),
             }}`
@@ -1809,6 +1868,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         surface,
                         props.previewSessions,
                         props.terminalLabelsById,
+                        studioAppNamesById,
                         messages,
                       )}
                       audio={tabAudioState(
@@ -2011,6 +2071,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
+            onAddStudio={props.onAddStudio}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

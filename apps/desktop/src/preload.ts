@@ -13,8 +13,12 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import { windowSlotIdForUrl } from "./window/studioWindowUrl.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
+
+// Read as the preload runs, before any page script can change the address.
+const windowSlotId = windowSlotIdForUrl(window.location.href);
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -153,9 +157,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
+  allowStudioWindow: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_STUDIO_WINDOW_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
-  getWindowSlotId: () => "main",
+  getWindowSlotId: () => windowSlotId,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
     return typeof result === "string" ? result : null;

@@ -70,6 +70,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <StudioRow />
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
@@ -335,6 +336,29 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+function StudioRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("studio")}
+      settingKeys={["studioEnabled"]}
+      description={gt`Edit images, vector art, interface designs, video, audio and PDFs with the Craft apps, in a Studio tab beside any thread or in its own window. Agents can drive the open app. Each app downloads once, the first time you open it.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["studioEnabled"]}
+          checked={settings.studioEnabled}
+          onCheckedChange={(checked) => updateSettings({ studioEnabled: Boolean(checked) })}
+          aria-label={gt`Studio`}
         />
       }
     />

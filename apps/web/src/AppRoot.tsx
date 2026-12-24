@@ -16,6 +16,8 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
+import { StudioAutomationHosts } from "./components/studio/StudioAutomationHosts";
+import { StudioKeepAliveLayer } from "./components/studio/StudioKeepAlive";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import type { AppRouter } from "./router";
@@ -42,13 +44,23 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
 }
 
 // Keep webviews outside the router but inside its atom registry so route changes preserve them.
-export function AppRoot({ router }: { readonly router: AppRouter }) {
+export function AppRoot({
+  router,
+  studioWindow = false,
+}: {
+  readonly router: AppRouter;
+  /** The dedicated Studio window, whose main window already runs the app-wide hosts. */
+  readonly studioWindow?: boolean;
+}) {
   return (
     <I18nProvider>
       <AppAtomRegistryProvider>
-        <AppNotifications router={router} />
+        {studioWindow ? null : <AppNotifications router={router} />}
         <RouterProvider router={router} />
-        <ElectronBrowserHost />
+        {studioWindow ? null : <ElectronBrowserHost />}
+        {/* A Studio window runs its own host for its one tab, from its route. */}
+        {studioWindow ? null : <StudioAutomationHosts />}
+        {studioWindow ? null : <StudioKeepAliveLayer />}
         <QuitHoldOverlay />
       </AppAtomRegistryProvider>
     </I18nProvider>
