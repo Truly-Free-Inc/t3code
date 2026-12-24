@@ -162,12 +162,12 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     />
   );
   return (
-    <SheetPage title={m(msg({ context: "verb, adds a provider" })`Add provider`)}>
+    <SheetPage title={m(msg({ context: "verb, adds a harness" })`Add harness`)}>
       <GroupedSection key="featured" separated>
         {featured.map(row)}
       </GroupedSection>
       {more.length === 0 ? null : (
-        <GroupedSection key="more" separated title={m(msg("More providers"))}>
+        <GroupedSection key="more" separated title={m(msg("More harnesses"))}>
           {more.map(row)}
         </GroupedSection>
       )}
@@ -566,7 +566,7 @@ function ProviderDetails(
       confirm={{
         label: targets.complete
           ? m(msg("Next"))
-          : m(msg({ context: "verb, adds a provider" })`Add provider`),
+          : m(msg({ context: "verb, adds a harness" })`Add harness`),
         forward: targets.complete,
         disabled: targets.stuck,
         busyLabel: saving ? m(msg("Saving…")) : undefined,
@@ -739,7 +739,7 @@ export function AddProviderSignInScreen() {
           ];
         }),
         newProviderAwaitsSignIn(added, sent) ? (
-          <Note key="later">{m(msg("You can also sign in later from the provider's page."))}</Note>
+          <Note key="later">{m(msg("You can also sign in later from the harness's page."))}</Note>
         ) : null,
       ]}
     </SheetPage>

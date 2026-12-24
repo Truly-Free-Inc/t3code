@@ -1,7 +1,7 @@
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   memo,
   use,
@@ -314,6 +314,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
         <ComposerBanner.Scroll key={activeQuestion.id}>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
+            {prompt.askingTurnStopped ? (
+              <p className="pt-0.5 pb-1.5 text-muted-foreground text-xs">
+                <T>
+                  A server restart stopped the turn that asked this. You can still answer, and your
+                  answer starts a new turn.
+                </T>
+              </p>
+            ) : null}
             <div id={questionTextId}>
               <ChatMarkdown
                 text={activeQuestion.question}

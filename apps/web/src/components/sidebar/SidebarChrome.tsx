@@ -232,7 +232,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
       {/* The fork has no wordmark: its name in two tones, as upstream's lockup reads. */}
       <span className="shrink-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Tru"}
+        {"The"}
       </span>
       <span
         className={cn(
@@ -241,7 +241,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
         )}
       >
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
+        {"\u00a0Hub"}
       </span>
     </span>
   );
@@ -350,22 +350,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
-          <SidebarUtilityItem
-            icon={
-              <>
-                <SettingsIcon />
-                {hasMcpFailures ? (
-                  <span
-                    aria-hidden
-                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-                  />
-                ) : null}
-              </>
-            }
-            label={gt`Settings`}
-            splitTarget={{ kind: "settings", section: "general" }}
-            onClick={handleSettingsClick}
-          />
+          {/* Wide screens open Settings from the HubRail. */}
+          {isMobile ? (
+            <SidebarUtilityItem
+              icon={
+                <>
+                  <SettingsIcon />
+                  {hasMcpFailures ? (
+                    <span
+                      aria-hidden
+                      className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                    />
+                  ) : null}
+                </>
+              }
+              label={gt`Settings`}
+              splitTarget={{ kind: "settings", section: "general" }}
+              onClick={handleSettingsClick}
+            />
+          ) : null}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}

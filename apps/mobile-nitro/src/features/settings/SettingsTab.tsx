@@ -236,7 +236,7 @@ export function SettingsTab() {
         name="Providers"
         component={ProvidersScreen}
         getId={() => "Providers"}
-        options={{ title: m(msg("Providers")) }}
+        options={{ title: m(msg("Harnesses")) }}
       />
       <SettingsStack.Screen
         name="ProviderEnvironments"
@@ -247,14 +247,14 @@ export function SettingsTab() {
         name="Provider"
         component={ProviderScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
         }}
       />
       <SettingsStack.Screen
         name="ProviderSecret"
         component={ProviderSecretScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
         }}
       />
       <SettingsStack.Screen
@@ -265,7 +265,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="AddProvider"
         component={AddProviderScreen}
-        options={{ title: m(msg({ context: "verb, adds a provider" })`Add provider`) }}
+        options={{ title: m(msg({ context: "verb, adds a harness" })`Add harness`) }}
       />
       <SettingsStack.Screen
         name="AddProviderEnvironments"
@@ -286,14 +286,14 @@ export function SettingsTab() {
         name="AddProviderDetails"
         component={AddProviderDetailsScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
         }}
       />
       <SettingsStack.Screen
         name="AddProviderSecret"
         component={AddProviderSecretScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
         }}
       />
       <SettingsStack.Screen
@@ -435,7 +435,7 @@ export function SettingsTab() {
         name="OverflowChats"
         component={HomeScreen}
         getId={() => "OverflowChats"}
-        options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
+        options={{ title: m(msg({ context: "navigation tab, list of agent threads" })`Agents`) }}
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"

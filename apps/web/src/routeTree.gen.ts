@@ -29,6 +29,7 @@ import { Route as ChatMessagingRouteImport } from './routes/_chat.messaging'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatCommsRouteImport } from './routes/_chat.comms'
 import { Route as ChatBotsRouteImport } from './routes/_chat.bots'
+import { Route as ChatAllThreadsRouteImport } from './routes/_chat.all-threads'
 import { Route as ChatMessagingIndexRouteImport } from './routes/_chat.messaging.index'
 import { Route as ChatBotsIndexRouteImport } from './routes/_chat.bots.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
@@ -173,6 +174,11 @@ const ChatCommsRoute = ChatCommsRouteImport.update({
 const ChatBotsRoute = ChatBotsRouteImport.update({
   id: '/bots',
   path: '/bots',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatAllThreadsRoute = ChatAllThreadsRouteImport.update({
+  id: '/all-threads',
+  path: '/all-threads',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatMessagingIndexRoute = ChatMessagingIndexRouteImport.update({
@@ -426,6 +432,7 @@ export interface FileRoutesByFullPath {
   '/pair': typeof PairRoute
   '/studio': typeof StudioRoute
   '/welcome': typeof WelcomeRoute
+  '/all-threads': typeof ChatAllThreadsRoute
   '/bots': typeof ChatBotsRouteWithChildren
   '/comms': typeof ChatCommsRouteWithChildren
   '/issues': typeof ChatIssuesRoute
@@ -492,6 +499,7 @@ export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/studio': typeof StudioRoute
   '/welcome': typeof WelcomeRoute
+  '/all-threads': typeof ChatAllThreadsRoute
   '/comms': typeof ChatCommsRouteWithChildren
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
@@ -559,6 +567,7 @@ export interface FileRoutesById {
   '/pair': typeof PairRoute
   '/studio': typeof StudioRoute
   '/welcome': typeof WelcomeRoute
+  '/_chat/all-threads': typeof ChatAllThreadsRoute
   '/_chat/bots': typeof ChatBotsRouteWithChildren
   '/_chat/comms': typeof ChatCommsRouteWithChildren
   '/_chat/issues': typeof ChatIssuesRoute
@@ -629,6 +638,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/studio'
     | '/welcome'
+    | '/all-threads'
     | '/bots'
     | '/comms'
     | '/issues'
@@ -695,6 +705,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/studio'
     | '/welcome'
+    | '/all-threads'
     | '/comms'
     | '/issues'
     | '/new'
@@ -761,6 +772,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/studio'
     | '/welcome'
+    | '/_chat/all-threads'
     | '/_chat/bots'
     | '/_chat/comms'
     | '/_chat/issues'
@@ -974,6 +986,13 @@ declare module '@tanstack/react-router' {
       path: '/bots'
       fullPath: '/bots'
       preLoaderRoute: typeof ChatBotsRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/all-threads': {
+      id: '/_chat/all-threads'
+      path: '/all-threads'
+      fullPath: '/all-threads'
+      preLoaderRoute: typeof ChatAllThreadsRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/messaging/': {
@@ -1424,6 +1443,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 )
 
 interface ChatRouteChildren {
+  ChatAllThreadsRoute: typeof ChatAllThreadsRoute
   ChatBotsRoute: typeof ChatBotsRouteWithChildren
   ChatCommsRoute: typeof ChatCommsRouteWithChildren
   ChatIssuesRoute: typeof ChatIssuesRoute
@@ -1442,6 +1462,7 @@ interface ChatRouteChildren {
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
+  ChatAllThreadsRoute: ChatAllThreadsRoute,
   ChatBotsRoute: ChatBotsRouteWithChildren,
   ChatCommsRoute: ChatCommsRouteWithChildren,
   ChatIssuesRoute: ChatIssuesRoute,

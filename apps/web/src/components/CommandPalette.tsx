@@ -97,6 +97,7 @@ import {
   TextSearchIcon,
   UserPlusIcon,
   Code2Icon,
+  ListIcon,
   MessagesSquareIcon,
   WorkflowIcon,
   UsersIcon,
@@ -2303,9 +2304,20 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:all-threads",
+    searchTerms: ["all threads", "needs you", "waiting", "working", "failed", "status", "overview"],
+    title: gt`All threads`,
+    icon: <ListIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      syncSidebarModeForSection("code");
+      await navigate({ to: "/all-threads" });
+    },
+  });
+  actionItems.push({
+    kind: "action",
     value: "action:open-code",
-    searchTerms: ["code", "threads", "projects", "workspace", "sidebar", "open code"],
-    title: gt`Sidebar: Show Code`,
+    searchTerms: ["agents", "code", "threads", "projects", "workspace", "sidebar", "open code"],
+    title: gt`Sidebar: Show Agents`,
     icon: <Code2Icon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "code.open",
     run: async () => {

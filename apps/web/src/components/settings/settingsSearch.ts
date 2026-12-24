@@ -114,7 +114,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
-  "/settings/providers": msg("Providers"),
+  "/settings/providers": msg("Harnesses"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -1384,12 +1384,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "providers",
-    title: msg("Providers"),
+    title: msg("Harnesses"),
     to: "/settings/providers",
     searchTerms: [
       msg("ChatGPT account"),
       msg(
-        "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
+        "providers agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
     ],
   },
@@ -1406,7 +1406,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-failover",
-    title: msg("Switch provider automatically"),
+    title: msg("Switch harness automatically"),
     to: "/settings/providers",
     searchTerms: [
       msg("failover fallback usage rate limit quota credits sign in expired switch provider order"),
@@ -1427,7 +1427,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-auto-update",
-    title: msg("Automatically update provider CLIs"),
+    title: msg("Automatically update harness CLIs"),
     to: "/settings/providers",
     providerSettingsOnly: true,
   },

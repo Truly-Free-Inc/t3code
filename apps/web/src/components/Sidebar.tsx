@@ -310,7 +310,7 @@ import {
   type AppSection,
 } from "./sidebar/mainAppLocation";
 import { SidebarMessagingHeader, SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
-import { SidebarModeSwitcher } from "./sidebar/SidebarModeSwitcher";
+import { HubSectionSwitcher } from "./hub/HubRail";
 import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
@@ -4118,7 +4118,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
-            <SidebarModeSwitcher
+            <HubSectionSwitcher
               mode={sidebarMode}
               openWorkspaceSections={openWorkspaceSections}
               codeThreads={[...pinnedThreads, ...activeThreads, ...workingThreads]}
@@ -4161,6 +4161,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     onOpenAddProject={openAddProjectCommandPalette}
                   />
                 }
+                onOpenAllThreads={() => {
+                  closeMobileSidebar();
+                  void router.navigate({ to: "/all-threads" });
+                }}
                 onNewThread={handleNewThreadClick}
                 newThreadDisabled={projects.length === 0}
                 newThreadShortcutLabel={newThreadShortcutLabel}

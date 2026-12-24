@@ -59,6 +59,7 @@ import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
+import { StarterPrompts } from "./StarterPrompts.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -504,6 +505,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         {isScratchDraft ? null : workspaceControls}
       </View>
     );
+  const starterPrompts = hasContent ? null : <StarterPrompts draftKey={draftKey} />;
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
   return (
     <KeyboardInset
@@ -601,6 +603,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
+            {starterPrompts}
           </View>
         ) : (
           <View layout={{ alignItems: "center", gap: 24 }}>
@@ -618,6 +621,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               </View>
             </View>
             {environmentControl}
+            {starterPrompts}
           </View>
         )}
         <View layout={{ flexGrow: 2 }} />

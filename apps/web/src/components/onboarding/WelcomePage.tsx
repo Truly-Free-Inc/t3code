@@ -439,11 +439,21 @@ function WelcomeHeadline({
           gt`Install, sign in, paste a code.`,
         ];
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-        {bright} <span className="text-muted-foreground">{muted}</span>
-      </h1>
-      {action}
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          {bright} <span className="text-muted-foreground">{muted}</span>
+        </h1>
+        {action}
+      </div>
+      {readyCount > 0 ? null : (
+        <p className="mt-2 max-w-prose text-sm text-muted-foreground">
+          <T>
+            A harness is the tool that runs an agent, such as Claude Code or Codex. Connect one you
+            already have an account with. You only need one to start.
+          </T>
+        </p>
+      )}
     </div>
   );
 }
@@ -816,7 +826,7 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
-        <WelcomeSection title={gt`Agents`}>
+        <WelcomeSection title={gt`Harnesses`}>
           {firstClass.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}

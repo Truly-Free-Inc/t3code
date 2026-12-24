@@ -392,10 +392,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   ) : null}
                 </SettingsSection>
-                <SettingsSection title={gt`Providers`}>
+                <SettingsSection title={gt`Harnesses`}>
                   <SettingsActionRow
                     icon="arrow.clockwise"
-                    label={gt`Refresh providers`}
+                    label={gt`Refresh harnesses`}
                     disabled={busy || !canRead}
                     loading={pending === "refresh"}
                     onPress={() => {

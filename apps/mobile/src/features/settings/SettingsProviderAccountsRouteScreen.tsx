@@ -49,7 +49,7 @@ export function SettingsProviderAccountsRouteScreen() {
     }
   };
   return (
-    <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Harnesses`} menus={[environmentMenu]}>
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -80,13 +80,13 @@ export function SettingsProviderAccountsRouteScreen() {
               <Text textRole="body" className="px-4 py-3 text-foreground-muted">
                 {online.some(({ config }) => config === null)
                   ? gt`Loading…`
-                  : gt`No providers configured.`}
+                  : gt`No harnesses configured.`}
               </Text>
             )}
             {canAdd ? (
               <SettingsActionRow
                 icon="plus"
-                label={gt({ context: "verb, adds a provider" })`Add provider`}
+                label={gt({ context: "verb, adds a harness" })`Add harness`}
                 onPress={() => setAdding(true)}
               />
             ) : null}

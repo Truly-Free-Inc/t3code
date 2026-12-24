@@ -445,10 +445,10 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
   };
 
   return (
-    <GroupedSection title={m(msg("Providers"))}>
+    <GroupedSection title={m(msg("Harnesses"))}>
       <ActionRow
         icon="arrow.clockwise"
-        title={m(msg("Refresh providers"))}
+        title={m(msg("Refresh harnesses"))}
         busyTitle={m(msg("Refreshing…"))}
         busy={refreshing}
         disabled={!canRead || refreshing || providerBusy || updatingProviders.size > 0}

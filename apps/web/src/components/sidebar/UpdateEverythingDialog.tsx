@@ -211,7 +211,7 @@ function UpdateEverythingDialogContent({
                   </span>
                   <span role="columnheader">T3 Code</span>
                   <span role="columnheader">
-                    <T>Providers</T>
+                    <T>Harnesses</T>
                   </span>
                   <span role="columnheader" />
                 </div>

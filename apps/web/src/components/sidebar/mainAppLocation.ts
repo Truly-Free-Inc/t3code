@@ -71,6 +71,24 @@ function storeLastAppSection(section: AppSection) {
   } catch {}
 }
 
+// Agents on the HubRail opens the last thread, also in a session that started in another section.
+const LAST_THREAD_HREF_STORAGE_KEY = "trucode:last-thread-href:v1";
+
+function readLastThreadHref(): string | null {
+  try {
+    const href = localStorage.getItem(LAST_THREAD_HREF_STORAGE_KEY);
+    return href?.startsWith("/") && !href.startsWith("//") ? href : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeLastThreadHref(href: string) {
+  try {
+    localStorage.setItem(LAST_THREAD_HREF_STORAGE_KEY, href);
+  } catch {}
+}
+
 /** Settings and Usage open as modals over the last main-app view. */
 export function isAppModalPage(pathname: string) {
   return (
@@ -83,7 +101,8 @@ export function isAppModalPage(pathname: string) {
 
 export function isSidebarUtilityPage(pathname: string) {
   return (
-    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
+    pathname.startsWith("/projects/") ||
+    /^\/(all-threads|pull-requests|issues|workflows)\/?$/.test(pathname)
   );
 }
 
@@ -174,6 +193,7 @@ export function startMainAppLocationTracking(
   // A saved extension section waits for the add-on, unless the person goes elsewhere first.
   let awaitingExtension = false;
   appModalReturnLocations = [];
+  lastSectionHrefs.code ??= readLastThreadHref();
   const record = () => {
     const { pathname } = router.state.location;
     if (awaitingExtension) {
@@ -229,6 +249,9 @@ export function startMainAppLocationTracking(
       if (pathname !== "/welcome") {
         const section = appSectionForPath(pathname);
         lastSectionHrefs[section] = href;
+        if (appModalReturnLocations.at(-1)?.threadTarget?.kind === "server") {
+          storeLastThreadHref(href);
+        }
         storeLastAppSection(section);
       }
     }
