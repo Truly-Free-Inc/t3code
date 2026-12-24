@@ -1,4 +1,4 @@
-import type { StudioAppId } from "@t3tools/contracts";
+import type { StudioAppId } from "@t3tools/contracts/studio";
 import { normalizeStudioCommands, suggestStudioCommands } from "@t3tools/shared/studioCommands";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,5 @@
-import type { EnvironmentId, StudioAutomationRequest, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { StudioAutomationRequest } from "@t3tools/contracts/studio";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { dispatchStudioAutomationRequest, windowStudioStatus } from "./studioAutomationDispatch";

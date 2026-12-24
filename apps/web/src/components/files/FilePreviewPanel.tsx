@@ -1,3 +1,4 @@
+import { studioAppForPath } from "@t3tools/contracts/studio";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -16,18 +17,13 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
-import {
-  type AssetResource,
-  AuthPreviewOperateScope,
-  type EditorId,
-  type EnvironmentId,
-  type ProjectId,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-  studioAppForPath,
-} from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { AuthPreviewOperateScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -37,7 +33,7 @@ import {
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
   uniformLineEndings,
   VirtualizedFile,
@@ -82,6 +78,7 @@ import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPre
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
+import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -93,6 +90,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -102,7 +100,11 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  fileReviewCommentMatches,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -136,6 +138,7 @@ import {
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
   promptFileCommentEntries,
+  restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -212,6 +215,7 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
+  onSettleReveal?: ((relativePath: string, revealRequestId: number) => void) | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
@@ -1066,17 +1070,18 @@ function EditableFileSurface({
   onEditorChange,
 }: EditableFileSurfaceProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
+  const view = useOwnerWindow();
   const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
-  const promptCommentIds = new Set(
-    useComposerDraftStore(
-      (store) =>
-        store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
-    ).map((comment) => comment.id),
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
-  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
+  const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
+  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
+    restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+  );
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
@@ -1106,11 +1111,17 @@ function EditableFileSurface({
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+    // The view can open on cached contents, so restored comments are checked again here.
+    const isStale = (entry: FileCommentAnnotationEntry) => {
+      if (entry.kind === "draft") return entry.endLine > lineCount;
+      if (!entry.restored) return false;
+      const comment = reviewComments.find((candidate) => candidate.id === entry.id);
+      return !comment || !fileReviewCommentMatches(comment, contents);
+    };
+    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
-          if (annotation.lineNumber <= lineCount) return [annotation];
-          const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
+          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
         }),
       );
@@ -1247,6 +1258,9 @@ function EditableFileSurface({
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       }),
     );
+    if (entry) {
+      dismissChatOverlaysIn(view);
+    }
   };
 
   const beginComment = (range: SelectedLineRange) => {
@@ -1575,6 +1589,7 @@ function FilePreviewPanelContent({
   openInShortcutEnabled,
   revealLine,
   revealRequestId,
+  onSettleReveal,
   onOpenFile,
   onNavigateFolder,
   folderTrail,
@@ -2049,10 +2064,14 @@ function FilePreviewPanelContent({
                     : null,
                 );
                 // The local flag resets on remount; settle the stored reveal so the choice sticks.
-                if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
-                  useRightPanelStore
-                    .getState()
-                    .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                if (pressed && requestedPath !== null && attachment === undefined) {
+                  if (onSettleReveal) {
+                    onSettleReveal(requestedPath, revealRequestId);
+                  } else if (!dialog) {
+                    useRightPanelStore
+                      .getState()
+                      .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                  }
                 }
               }}
             >

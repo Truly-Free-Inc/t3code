@@ -1,18 +1,40 @@
+import { BotSkillName } from "@t3tools/contracts/botSkills";
+import { GITHUB_SIGNATURE } from "../routineTriggers/githubTrigger.ts";
+import { matchGitHubDelivery } from "../routineTriggers/githubTrigger.ts";
+import { webhookScheduleOf } from "../routineTriggers/githubTrigger.ts";
+import { checkLoopGuard } from "../routineTriggers/loopGuard.ts";
+import { RecentTriggers } from "../routineTriggers/loopGuard.ts";
+import { loopGuardSkip } from "../routineTriggers/triggerSkips.ts";
+import { recordTriggerSkip } from "../routineTriggers/triggerSkips.ts";
+import { type RoutineTriggerContext } from "../routineTriggers/triggerContext.ts";
+import { RoutineTriggerContextJson } from "../routineTriggers/triggerContext.ts";
+import { makeOutputTargets } from "../routineTriggers/RoutineOutputs.ts";
+import { performRoutineOutputs } from "../routineTriggers/RoutineOutputs.ts";
+import { RoutineOutputTargets } from "../routineTriggers/RoutineOutputs.ts";
 import {
-  isWebhookBackedSchedule,
-  isScheduledTaskEventSchedule,
   CommandId,
   MessageId,
-  type OrchestrationV2Run,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  ScheduledTaskId,
+  ThreadId,
   type ProjectId,
   type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import {
+  managedPolicyDeniedMessage,
+  managedRuntimeModeDenial,
+} from "@t3tools/contracts/managedPolicy";
+import {
+  type OrchestrationV2Run,
+  OrchestrationV2ThreadReference,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   ScheduledTask,
   ScheduledTaskOutput,
   ScheduledTaskError,
-  ScheduledTaskId,
-  ThreadId,
   ScheduledTaskWebhookDeliveryId,
+  scheduledTaskEffectiveSendMode,
+  scheduledTaskThreadMode,
   type ScheduledTaskDeleteInput,
   type ScheduledTaskDeleteResult,
   type ScheduledTaskGetWebhookDeliveryInput,
@@ -21,7 +43,6 @@ import {
   type ScheduledTaskListWebhookDeliveriesResult,
   type ScheduledTaskRotateWebhookTokenInput,
   type ScheduledTaskWebhookDeliveryOutcome,
-  OrchestrationV2ThreadReference,
   type ScheduledTaskWebhookFilter,
   type ScheduledTaskListResult,
   type ScheduledTaskMutationResult,
@@ -30,28 +51,9 @@ import {
   type ScheduledTaskSetEnabledInput,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
-  managedPolicyDeniedMessage,
-  scheduledTaskEffectiveSendMode,
-  scheduledTaskThreadMode,
-  managedRuntimeModeDenial,
-  BotSkillName,
-} from "@t3tools/contracts";
-import {
-  GITHUB_SIGNATURE,
-  matchGitHubDelivery,
-  webhookScheduleOf,
-} from "../routineTriggers/githubTrigger.ts";
-import { checkLoopGuard, RecentTriggers } from "../routineTriggers/loopGuard.ts";
-import { loopGuardSkip, recordTriggerSkip } from "../routineTriggers/triggerSkips.ts";
-import {
-  type RoutineTriggerContext,
-  RoutineTriggerContextJson,
-} from "../routineTriggers/triggerContext.ts";
-import {
-  makeOutputTargets,
-  performRoutineOutputs,
-  RoutineOutputTargets,
-} from "../routineTriggers/RoutineOutputs.ts";
+  isScheduledTaskEventSchedule,
+  isWebhookBackedSchedule,
+} from "@t3tools/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -105,6 +107,7 @@ import {
   isMissedFixedTimeRun,
   isSameSchedule,
   nextScheduledRunAt,
+  rezonedFixedTimeSlot,
 } from "./Schedule.ts";
 import {
   redactHeaders,
@@ -2254,11 +2257,51 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    // Saved slots are instants, so a zone change leaves them at the old zone's time of day. A
+    // routine with its own time zone keeps it, whatever the machine's zone.
+    const rezoneSlots = Effect.fn("ScheduledTaskService.rezoneSlots")(function* (
+      now: DateTime.Zoned,
+    ) {
+      const rows = yield* sql<{
+        readonly task_id: string;
+        readonly schedule_json: string;
+        readonly next_run_at: string;
+      }>`
+        SELECT task_id, schedule_json, next_run_at FROM scheduled_tasks
+        WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+          AND time_zone IS NULL
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const row of rows) {
+        const schedule = yield* Effect.option(decodeScheduleJson(row.schedule_json));
+        const saved = DateTime.make(row.next_run_at);
+        if (Option.isNone(schedule) || Option.isNone(saved)) continue;
+        const slot = rezonedFixedTimeSlot(schedule.value, saved.value, now);
+        if (slot === null) continue;
+        yield* sql`
+          UPDATE scheduled_tasks SET next_run_at = ${iso(slot)}, updated_at = ${iso(now)}
+          WHERE task_id = ${row.task_id} AND next_run_at = ${row.next_run_at}
+            AND schedule_json = ${row.schedule_json} AND last_run_status <> 'running'
+        `;
+        yield* notifyChanged;
+      }
+    });
+    // Unset until the first poll, which also covers a zone change while the server was off.
+    const slotsZone = yield* Ref.make<string | null>(null);
+
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
         const nowMs = yield* Clock.currentTimeMillis;
-        if (yield* dueTasks.isIdle(nowMs)) return;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
+        const zone = DateTime.zoneToString(now.zone);
+        if ((yield* Ref.get(slotsZone)) !== zone) {
+          yield* rezoneSlots(now).pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not move schedule tasks to the new time zone.", { cause }),
+            ),
+          );
+          yield* Ref.set(slotsZone, zone);
+        }
+        if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
         const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks

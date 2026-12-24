@@ -1,4 +1,4 @@
-import { isStudioAppId, STUDIO_APPS, type StudioAppId } from "@t3tools/contracts";
+import { isStudioAppId, STUDIO_APPS, type StudioAppId } from "@t3tools/contracts/studio";
 import { useGT } from "gt-react";
 
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

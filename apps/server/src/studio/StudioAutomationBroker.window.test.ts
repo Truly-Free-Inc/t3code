@@ -5,7 +5,7 @@ import type {
   StudioAutomationStreamEvent,
   StudioHostStatus,
   StudioTabStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/studio";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";

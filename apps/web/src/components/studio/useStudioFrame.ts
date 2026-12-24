@@ -1,4 +1,4 @@
-import type { StudioAppId } from "@t3tools/contracts";
+import type { StudioAppId } from "@t3tools/contracts/studio";
 import { type RefObject, useEffect, useInsertionEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";

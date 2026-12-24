@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { paneTargetKey } from "./components/split/paneTargets";
 import { findPaneByTargetKey, useSplitViewStore } from "./splitViewStore";

@@ -1,10 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  isStudioAppId,
-  STUDIO_APPS,
-  type ScopedThreadRef,
-  type StudioAppId,
-} from "@t3tools/contracts";
+import { isStudioAppId, STUDIO_APPS, type StudioAppId } from "@t3tools/contracts/studio";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

@@ -1,4 +1,4 @@
-import type { StudioApp, StudioAppId } from "@t3tools/contracts";
+import type { StudioApp, StudioAppId } from "@t3tools/contracts/studio";
 
 import type { StudioFrameStatus } from "./studioConnections";
 

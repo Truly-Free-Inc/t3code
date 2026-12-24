@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
 import { resolveStorage, type StateStorage } from "../../lib/storage";

@@ -1,12 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { StudioTabStatus } from "@t3tools/contracts";
+import type { StudioTabStatus } from "@t3tools/contracts/studio";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the fake catalog's sha
 import * as NodeCrypto from "node:crypto";
 

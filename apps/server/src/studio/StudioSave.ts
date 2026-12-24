@@ -1,15 +1,17 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   StudioError,
   type StudioCreateSaveUrlInput,
   type StudioCreateSaveUrlResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/studio";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode, isDirectRouteRequest } from "../auth/utils.ts";

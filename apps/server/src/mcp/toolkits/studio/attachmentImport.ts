@@ -1,4 +1,5 @@
-import { type ChatAttachment, ThreadId } from "@t3tools/contracts";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 

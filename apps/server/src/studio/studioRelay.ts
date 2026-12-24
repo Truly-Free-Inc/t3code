@@ -1,4 +1,4 @@
-import type { StudioAppId } from "@t3tools/contracts";
+import type { StudioAppId } from "@t3tools/contracts/studio";
 
 export const STUDIO_RELAY_PATH = "/api/studio/relay.js";
 

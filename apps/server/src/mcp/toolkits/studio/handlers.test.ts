@@ -1,4 +1,5 @@
-import type { ChatAttachment, StudioHostStatus, StudioTabStatus } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { StudioHostStatus, StudioTabStatus } from "@t3tools/contracts/studio";
 import { describe, expect, it } from "@effect/vitest";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";

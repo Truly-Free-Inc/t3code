@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import * as Context from "effect/Context";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "../../advertisedJsonSchema.ts";
 import { StudioToolkit } from "./tools.ts";

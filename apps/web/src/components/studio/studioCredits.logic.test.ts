@@ -1,4 +1,4 @@
-import type { StudioPackCredit } from "@t3tools/contracts";
+import type { StudioPackCredit } from "@t3tools/contracts/studio";
 import { describe, expect, it } from "vite-plus/test";
 
 import { studioCreditRows } from "./studioCredits.logic";

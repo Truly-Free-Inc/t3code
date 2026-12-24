@@ -3,7 +3,7 @@ import {
   STUDIO_APPS_LICENCE,
   type StudioPackCredit,
   studioAppSourceUrl,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/studio";
 
 /** Notes the catalog doesn't carry, shown under a pack's credit; the copy lives in the dialog. */
 export type StudioCreditNote = "sample-provenance";

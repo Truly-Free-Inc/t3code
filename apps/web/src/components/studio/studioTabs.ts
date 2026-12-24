@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { studioApp, type ScopedThreadRef, type StudioAppId } from "@t3tools/contracts";
+import { studioApp, type StudioAppId } from "@t3tools/contracts/studio";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { getMessages, msg } from "gt-react";
 
 import { requestConfirmDialog } from "~/confirmDialog";

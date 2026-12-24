@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { useServerConfigs } from "~/state/entities";
