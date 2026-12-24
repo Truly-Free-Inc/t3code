@@ -1,25 +1,24 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
+import { type BotAsker } from "@t3tools/contracts/bots";
+import { type Project as ProjectRecord } from "@t3tools/contracts/project";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  type BotAsker,
-  BotId,
   EnvironmentId,
   EventId,
-  MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  type Project as ProjectRecord,
   ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
-  type RuntimeMode,
-  type ServerProvider,
-} from "@t3tools/contracts";
+  BotId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

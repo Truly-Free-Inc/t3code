@@ -1,12 +1,12 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
-  type ClientSettings,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   createKeybindingShortcutMatcher,
@@ -620,6 +620,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "teamRelay.open": msg("Sidebar: Show Messaging"),
   "bots.open": msg("Sidebar: Show Bots"),
   "bots.new": msg("Bots: New Bot"),
+  "studio.open": msg("Studio: Open"),
   "theme.select": msg("Theme: Select"),
   "appearance.cycle": msg("Appearance: Cycle"),
   "themeEditor.toggle": msg("Theme Editor: Toggle"),

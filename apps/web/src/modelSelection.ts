@@ -1,14 +1,19 @@
+import { resolveTextGenerationProvider } from "@t3tools/client-runtime/provider-instance-settings";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { DEFAULT_TEXT_GENERATION_SELECTION } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  DEFAULT_TEXT_GENERATION_SELECTION,
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  type ModelSelection,
-  type ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import {
   type ServerSettings,
-} from "@t3tools/contracts";
+  type ClientSettings,
+  UnifiedSettings,
+} from "@t3tools/contracts/settings";
 import {
   type CustomModelDefinition,
   createModelSelection,
@@ -17,7 +22,6 @@ import {
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
-import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
@@ -421,19 +425,18 @@ export function resolveAppModelSelectionState(
   scopedEntries?: ReadonlyArray<ProviderInstanceEntry>,
 ): ModelSelection {
   const selection = settings.textGenerationModelSelection ?? DEFAULT_TEXT_GENERATION_SELECTION;
-  const supportedProviders = providers.filter(
-    (provider) => provider.supportsTextGeneration !== false,
+  const provider = resolveTextGenerationProvider(
+    selection.instanceId,
+    scopedEntries
+      ? providers.filter((candidate) =>
+          scopedEntries.some(
+            (scoped) => scoped.instanceId === candidate.instanceId && scoped.enabled,
+          ),
+        )
+      : providers,
   );
-  const entries = deriveProviderInstanceEntries(supportedProviders).filter(
-    (entry) =>
-      !scopedEntries ||
-      scopedEntries.some((scoped) => scoped.instanceId === entry.instanceId && scoped.enabled),
-  );
-  const selectedEntry = entries.find(
-    (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
-  );
-  const entry =
-    selectedEntry ?? entries.find((candidate) => candidate.enabled && candidate.isAvailable);
+  const entry = provider && deriveProviderInstanceEntries([provider])[0];
+  const selectedEntry = entry?.instanceId === selection.instanceId ? entry : undefined;
   if (entry) {
     const selectedModel = selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.

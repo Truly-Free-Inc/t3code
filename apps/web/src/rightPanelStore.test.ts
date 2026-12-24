@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -518,6 +518,100 @@ describe("rightPanelStore", () => {
     const merged = selectThreadRightPanelState(both.byThreadKey, refA);
     expect(merged.surfaces).toEqual([{ ...hosted, detailTab: "code" }]);
     expect(merged.activeSurfaceId).toBe(hosted.id);
+  });
+
+  it("adds a Studio tab each time, and shows an open one by id", () => {
+    const store = useRightPanelStore.getState();
+    const first = store.openStudio(refA);
+    const second = store.openStudio(refA);
+    expect(first).toMatch(/^studio:.+/);
+    expect(second).not.toBe(first);
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel().surfaces).toEqual([
+      { id: first, kind: "studio" },
+      { id: second, kind: "studio" },
+    ]);
+    expect(panel().activeSurfaceId).toBe(second);
+    expect(store.openStudio(refA, first)).toBe(first);
+    expect(panel().surfaces).toHaveLength(2);
+    expect(panel().activeSurfaceId).toBe(first);
+  });
+
+  it("shares a Studio tab with another thread until either side stops it", () => {
+    const store = useRightPanelStore.getState();
+    const id = store.openStudio(refA);
+    const panel = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    store.shareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([{ id, kind: "studio", owner: "env-1:thread-A" }]);
+    // Showing it in the other thread keeps the copy's owner.
+    expect(store.openStudio(refB, id)).toBe(id);
+    expect(panel(refB).surfaces).toEqual([{ id, kind: "studio", owner: "env-1:thread-A" }]);
+    store.unshareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([]);
+    expect(panel(refA).surfaces).toEqual([{ id, kind: "studio" }]);
+
+    // The owner closing the tab takes the copy with it.
+    store.shareStudio(refA, id, refB);
+    store.closeSurface(refA, id);
+    expect(panel(refB).surfaces).toEqual([]);
+    // Only the owner shares its own tab.
+    store.shareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([]);
+  });
+
+  it("restores shared Studio copies only while their owner still holds the tab", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "studio:a",
+          surfaces: [{ id: "studio:a", kind: "studio" }],
+        },
+        "env-1:thread-B": {
+          isOpen: true,
+          activeSurfaceId: "studio:gone",
+          surfaces: [
+            { id: "studio:a", kind: "studio", owner: "env-1:thread-A" },
+            { id: "studio:gone", kind: "studio", owner: "env-1:thread-A" },
+            { id: "studio:mine", kind: "studio", owner: "env-1:thread-B" },
+          ],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refB);
+    expect(panel.surfaces).toEqual([
+      { id: "studio:a", kind: "studio", owner: "env-1:thread-A" },
+      { id: "studio:mine", kind: "studio" },
+    ]);
+    // As when a tab closes, its neighbor is selected.
+    expect(panel.activeSurfaceId).toBe("studio:mine");
+  });
+
+  it("gives the single Studio tab of earlier builds an id of its own", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "studio",
+          surfaces: [
+            { id: "diff", kind: "diff" },
+            { id: "studio", kind: "studio" },
+            { id: "studio:kept", kind: "studio" },
+            { id: "studio:", kind: "studio" },
+            { id: "other", kind: "studio" },
+          ],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+    const [diff, renamed, kept, ...rest] = panel.surfaces;
+    expect(diff).toEqual({ id: "diff", kind: "diff" });
+    expect(renamed).toEqual({ id: "studio:env-1:thread-A", kind: "studio" });
+    expect(kept).toEqual({ id: "studio:kept", kind: "studio" });
+    expect(rest).toEqual([]);
+    expect(panel.activeSurfaceId).toBe(renamed?.id);
   });
 
   it("keeps side chat tabs saved before they became thread surfaces", () => {

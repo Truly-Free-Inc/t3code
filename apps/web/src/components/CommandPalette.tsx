@@ -1,3 +1,4 @@
+import { STUDIO_APPS } from "@t3tools/contracts/studio";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -50,15 +51,14 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
-  type DesktopWslState,
-  type EnvironmentId,
-  type FilesystemBrowseResult,
-  SourceControlProviderKind,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type Project,
-  resolveEnvironmentMachineKind,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
+import { type DesktopWslState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { Project } from "@t3tools/contracts/project";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -104,6 +104,12 @@ import {
   XIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import {
+  openStudioForThread,
+  runStudioSharePaletteEntry,
+  studioSharePaletteEntries,
+  type StudioSharePaletteEntry,
+} from "./studio/studioPaletteActions";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -1920,7 +1926,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:link-pull-request",
-      searchTerms: ["link", "pull request", "pr", "attach", "stack"],
+      searchTerms: ["link", "pull request", "pr", "merge request", "mr", "attach", "stack"],
       title: gt`Link pull request to thread`,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -1930,7 +1936,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:open-thread-pull-requests",
-      searchTerms: ["pull requests", "issues", "linked", "stack", "prs"],
+      searchTerms: ["pull requests", "merge requests", "issues", "linked", "stack", "prs", "mrs"],
       title: gt`Show linked items`,
       disabled:
         visibleThreadPullRequests(activeThread.pullRequests).length === 0 &&
@@ -1959,6 +1965,77 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
+  }
+
+  if (activeThread != null && activeThreadServerConfig?.settings.studioEnabled === true) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    const icon = <PaletteIcon className={ITEM_ICON_CLASS} />;
+    actionItems.push({
+      kind: "action",
+      value: "action:open-studio",
+      searchTerms: ["studio", "craft", "design", "image", "vector", "video", "audio", "edit"],
+      title: gt`Open Studio`,
+      icon,
+      shortcutCommand: "studio.open",
+      run: async () => openStudioForThread(threadRef),
+    });
+    for (const app of STUDIO_APPS) {
+      actionItems.push({
+        kind: "action",
+        value: `action:open-studio-${app.id}`,
+        searchTerms: ["studio", "craft", app.name, app.summary],
+        title: gt`Open ${{ app: app.name }} in Studio`,
+        icon,
+        run: async () => openStudioForThread(threadRef, app.id),
+      });
+    }
+    const sharing = studioSharePaletteEntries(threadRef);
+    const { scope: studioScope } = sharing;
+    const runSharing = (entry: StudioSharePaletteEntry) => async () => {
+      if (studioScope !== null) runStudioSharePaletteEntry(threadRef, studioScope, entry);
+    };
+    const shareItems = sharing.entries.flatMap((entry) =>
+      entry.kind === "share"
+        ? [
+            {
+              kind: "action" as const,
+              value: `action:share-studio-tab:${entry.target.threadId}`,
+              searchTerms: ["share", "thread", entry.title],
+              title: entry.title,
+              icon,
+              run: runSharing(entry),
+            },
+          ]
+        : [],
+    );
+    if (shareItems.length > 0) {
+      actionItems.push({
+        kind: "submenu",
+        value: "action:share-studio-tab",
+        searchTerms: ["studio", "share", "thread", "craft"],
+        title: gt`Share Studio tab with thread…`,
+        icon,
+        addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
+        groups: [{ value: "share-studio-tab", label: gt`Threads`, items: shareItems }],
+      });
+    }
+    for (const entry of sharing.entries) {
+      if (entry.kind === "share") continue;
+      actionItems.push({
+        kind: "action",
+        value:
+          entry.kind === "stop"
+            ? `action:stop-sharing-studio-tab:${entry.target.threadId}`
+            : "action:leave-shared-studio-tab",
+        searchTerms: ["studio", "stop sharing", "unshare", "share"],
+        title:
+          entry.kind === "stop"
+            ? gt`Stop sharing Studio tab with ${{ thread: entry.title }}`
+            : gt`Stop sharing ${{ thread: entry.ownerTitle }}'s Studio tab with this thread`,
+        icon,
+        run: runSharing(entry),
+      });
+    }
   }
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {
