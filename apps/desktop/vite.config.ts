@@ -6,6 +6,7 @@ import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
 import { addonPublicKeyFromEnv } from "../../scripts/lib/addon-public-key.ts";
+import { companyAppsBuildDefines } from "../../scripts/lib/company-apps-build-defaults.ts";
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { resolveExtensionSlot } from "../../scripts/lib/extension-slot.ts";
 import { withInstallIdentityBranding } from "../../scripts/lib/install-identity-branding.ts";
@@ -42,6 +43,7 @@ const publicConfigDefine = {
   __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(
     addonPublicKeyFromEnv({ ...repoEnv, ...process.env }),
   ),
+  ...companyAppsBuildDefines({ ...repoEnv, ...process.env }),
 };
 
 // vp pack uses Rolldown directly, without Vite's ?raw loader.

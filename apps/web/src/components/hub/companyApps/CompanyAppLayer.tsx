@@ -1,6 +1,6 @@
 import type { CompanyApp } from "@t3tools/client-runtime/company-apps";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import {
@@ -17,6 +17,7 @@ import {
 } from "../../../browser/webviewCrashRecovery";
 import { isElectron } from "../../../env";
 import { useViewportSize } from "../../../hooks/useViewportSize";
+import type { AppRouter } from "../../../router";
 import { usePrimaryEnvironmentId } from "../../../state/environments";
 import { previewBridge } from "../../preview/previewBridge";
 import {
@@ -48,7 +49,7 @@ const ERR_ABORTED = -3;
  * Runs the open company apps. It sits outside the router, so an app keeps its page, its unsent work
  * and its connections while another page is on screen: Electron reloads a webview that moves.
  */
-export function CompanyAppLayer() {
+export function CompanyAppLayer({ router }: { readonly router: AppRouter }) {
   const environmentId = usePrimaryEnvironmentId();
   const apps = useCompanyApps();
   const openApps = useOpenCompanyApps();
@@ -64,6 +65,7 @@ export function CompanyAppLayer() {
             environmentId={environmentId}
             starts={open.starts}
             startUrl={open.startUrl}
+            router={router}
           />
         ) : null;
       })}
@@ -76,11 +78,13 @@ function CompanyAppWebview({
   environmentId,
   starts,
   startUrl,
+  router,
 }: {
   readonly app: CompanyApp;
   readonly environmentId: EnvironmentId;
   readonly starts: number;
   readonly startUrl: string;
+  readonly router: AppRouter;
 }) {
   const tabId = companyAppTabId(app.id);
   const config = usePreviewWebviewConfig(environmentId, COMPANY_APPS_PROFILE_ID);
@@ -93,6 +97,10 @@ function CompanyAppWebview({
       zIndex: state.byTabId[tabId]?.zIndex ?? 30,
     })),
   );
+  const active = surface.visible && surface.rect !== null;
+  const reportShown = useEffectEvent(() => {
+    void previewBridge?.setShown(tabId, active).catch(() => undefined);
+  });
   const webviewRef = useRef<Webview | null>(null);
   const crashes = useRef(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
 
@@ -107,9 +115,11 @@ function CompanyAppWebview({
     const lease = acquireDesktopTab(tabId);
     const register = () => {
       void lease.ready
-        .then(() =>
-          disposed ? undefined : bridge.registerWebview(tabId, webview.getWebContentsId()),
-        )
+        .then(async () => {
+          if (disposed) return;
+          await bridge.registerWebview(tabId, webview.getWebContentsId());
+          reportShown();
+        })
         // Before the guest attaches there is no id to give; `did-attach` asks again.
         .catch(() => undefined);
     };
@@ -148,9 +158,13 @@ function CompanyAppWebview({
       );
     };
     const onPageMessage = (event: Event) => {
-      // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
-      if ((event as Event & { channel?: string }).channel === "preview:pointer-down")
-        dismissMenus();
+      // Mirrors the host channels in apps/desktop/src/preview/GuestProtocol.ts.
+      const { channel } = event as Event & { channel?: string };
+      if (channel === "preview:pointer-down") dismissMenus();
+      if (channel === "preview:page-focus") {
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        void router.navigate({ to: "/apps/$appId", params: { appId: app.id } });
+      }
     };
     const listeners = [
       ["did-attach", register],
@@ -182,13 +196,18 @@ function CompanyAppWebview({
   }, [
     app,
     partition,
+    router,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each start mounts a new webview under a new key, so this follows the new element.
     starts,
     tabId,
   ]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets the app's page know whether it is on screen, as a browser tab does
+  useEffect(() => {
+    void previewBridge?.setShown(tabId, active).catch(() => undefined);
+  }, [active, tabId]);
+
   if (!config) return null;
-  const active = surface.visible && surface.rect !== null;
   return (
     <div
       id={browserSurfaceElementId(tabId)}

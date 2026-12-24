@@ -3,6 +3,7 @@ import { getElementContext } from "react-grab/primitives";
 import { installPasskeyBridge } from "./PasskeyBridge.ts";
 
 export interface PageWorldHost {
+  readonly pageFocused: () => void;
   /** Absent when this guest has no passkey bridge. */
   readonly invokePasskey?: Parameters<typeof installPasskeyBridge>[0];
 }
@@ -17,6 +18,13 @@ export function installPageWorld(host: PageWorldHost) {
   if (host.invokePasskey) installPasskeyBridge(host.invokePasskey);
   // Browsers ignore close() in a tab no script opened; Electron would destroy the guest and its tab.
   window.close = () => {};
+  // The page can't bring forward the part of the app that shows it. Browsers honor focus() only
+  // from a click or key, which includes a click on the page's own alert.
+  const focus = window.focus.bind(window);
+  window.focus = () => {
+    focus();
+    if (navigator.userActivation.isActive) host.pageFocused();
+  };
   return {
     elementContext: async (element: Element) => {
       const context = await getElementContext(element);

@@ -9,6 +9,13 @@ import * as Layer from "effect/Layer";
 import * as NodeEvents from "node:events";
 import { beforeEach, vi } from "vite-plus/test";
 
+// What a release build defines from TRUCODE_COMPANY_APPS.
+vi.hoisted(() => {
+  Object.assign(globalThis, {
+    __TRUCODE_COMPANY_APPS__: [{ id: "desk", name: "Desk", url: "https://desk.example.com" }],
+  });
+});
+
 const { fromPartition, sessions } = vi.hoisted(() => ({
   fromPartition: vi.fn(),
   sessions: new Map<
@@ -414,6 +421,20 @@ describe("BrowserSession", () => {
           checkHandler(null, permission) as boolean,
           `check handler should deny ${permission}`,
         );
+      }
+
+      // An alert carries The Hub's name, so only the company's own apps may send one.
+      for (const [url, allowed] of [
+        ["https://desk.example.com/inbox", true],
+        ["https://desk.example.com.attacker.test/", false],
+      ] as const) {
+        requestHandler(
+          null,
+          "notifications",
+          (granted: boolean) => assert.strictEqual(granted, allowed, `request from ${url}`),
+          { requestingUrl: url },
+        );
+        assert.strictEqual(checkHandler(null, "notifications", url), allowed, `check for ${url}`);
       }
     }).pipe(Effect.provide(layer)),
   );

@@ -59,7 +59,7 @@ export function AppRoot({
         {studioWindow ? null : <AppNotifications router={router} />}
         <RouterProvider router={router} />
         {studioWindow ? null : <ElectronBrowserHost />}
-        {studioWindow ? null : <CompanyAppLayer />}
+        {studioWindow ? null : <CompanyAppLayer router={router} />}
         {/* A Studio window runs its own host for its one tab, from its route. */}
         {studioWindow ? null : <StudioAutomationHosts />}
         {studioWindow ? null : <StudioKeepAliveLayer />}

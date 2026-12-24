@@ -1,3 +1,4 @@
+import { isCompanyAppUrl } from "@t3tools/client-runtime/company-apps";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
 import { app, BrowserWindow, session, systemPreferences } from "electron";
@@ -38,6 +39,7 @@ const ALLOWED_PREVIEW_PERMISSIONS: ReadonlySet<string> = new Set([
   "loopback-network",
   // Deny local-fonts to untrusted previews: it exposes installed-font fingerprints and file bytes.
   // Deny notifications: pages could impersonate T3 Code; app notifications use the default session.
+  // The company's own apps are the exception, in the handlers below.
 ]);
 
 const NEVER_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set([
@@ -897,6 +899,10 @@ ${{ url: truncateForPrompt(url) }}`),
                 );
                 return;
               }
+              if (permission === "notifications") {
+                callback(isCompanyAppUrl(details?.requestingUrl ?? ""));
+                return;
+              }
               callback(ALLOWED_PREVIEW_PERMISSIONS.has(permission));
             },
           );
@@ -919,6 +925,7 @@ ${{ url: truncateForPrompt(url) }}`),
                     systemPreferences.getMediaAccessStatus(device) === "granted")
                 );
               }
+              if (permission === "notifications") return isCompanyAppUrl(requestingOrigin ?? "");
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
             },
           );

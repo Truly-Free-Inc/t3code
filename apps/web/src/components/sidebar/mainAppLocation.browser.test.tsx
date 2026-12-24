@@ -79,6 +79,7 @@ describe("main app return location", () => {
     const conversation = router.state.location.href;
     await settled(router, router.navigate({ href: "/bots/environment-one/bot-one" }));
     await settled(router, router.navigate({ href: "/welcome" }));
+    await settled(router, router.navigate({ href: "/apps/desk" }));
 
     expect(appSectionHref("code")).toBe(THREAD_PATH);
     expect(appSectionHref("messaging")).toBe(conversation);

@@ -56,9 +56,11 @@ function CompanyAppHeader({ app, children }: { app?: CompanyApp; children?: Reac
             <CompanyAppIcon app={app} className="size-4 shrink-0 text-muted-foreground" />
             <h1 className="truncate font-medium text-sm">{app.name}</h1>
           </div>
-          <div className="ms-auto">
-            <OpenInBrowser app={app} />
-          </div>
+          {isElectron ? (
+            <div className="ms-auto">
+              <OpenInBrowser app={app} />
+            </div>
+          ) : null}
         </>
       ) : null}
     </WorkspacePageHeader>
@@ -235,7 +237,12 @@ function HostedCompanyApp({ app }: { readonly app: CompanyApp }) {
             secondaryAction={<OpenInBrowser app={app} />}
           />
         ) : null}
-        {open?.tab ? <ZoomIndicator zoomFactor={open.tab.zoomFactor} /> : null}
+        {open?.tab ? (
+          // Above the page, which the browser layer draws at z-30.
+          <div className="pointer-events-none absolute inset-0 z-40">
+            <ZoomIndicator zoomFactor={open.tab.zoomFactor} />
+          </div>
+        ) : null}
       </div>
     </>
   );

@@ -131,6 +131,7 @@ gh workflow run t3code-desktop-release.yml -R Truly-Free-Inc/trusphere -f ref=<f
 - The version must be higher than the last published release, or installed apps will not update.
 - Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which The Hub doesn't use.
 - Signed builds also set `TRUCODE_TEAM_RELAY_URL` and `TRUCODE_TEAM_RELAY_TRUSPHERE_URL`, so Messaging (the Team Relay) is built in: always on, pointed at the org's relay and TruSphere sign-in, with no switch to turn it off. Builds without them, including dev, ask for the relay URL in Settings → Messaging.
+- `TRUCODE_COMPANY_APPS`, set for the whole build, puts the company's web apps on the rail behind a Labs switch. It is a JSON list: `[{"id":"desk","name":"Desk","url":"https://desk.example.com","icon":"headset"}]`. The icons are `headset` and `chart`; without one an app gets a general icon. A build without the variable has no company apps. See [22_company-apps.md](../internals/22_company-apps.md).
 
 ## Work updates
 

@@ -53,6 +53,12 @@ describe("previewWindowOpenAction", () => {
     ).toBe("popup");
   });
 
+  it("opens a blank popup only for the company's own apps", () => {
+    const blank = details({ url: "about:blank" });
+    expect(PreviewManager.previewWindowOpenAction({ ...blank, companyApp: true })).toBe("popup");
+    expect(PreviewManager.previewWindowOpenAction(blank)).toBe("deny");
+  });
+
   it("does not hand a window to schemes that cannot be hardened", () => {
     for (const url of [
       "vscode://vscode-remote/ssh-remote+box/tmp",

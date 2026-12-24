@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
+import { isCompanyAppUrl } from "@t3tools/client-runtime/company-apps";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   DesktopPreviewAnnotationVoiceEventSchema,
@@ -75,6 +76,7 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
+import { setGuestShown } from "./guestVisibility.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
@@ -484,8 +486,15 @@ export const previewWindowOpenAction = (details: {
   readonly url: string;
   readonly disposition: Electron.HandlerDetails["disposition"];
   readonly postBody?: Electron.PostBody;
+  /** The page that asks is one of the company's own apps. */
+  readonly companyApp?: boolean;
 }): "popup" | "new-tab" | "navigate" | "deny" => {
   const protocol = URL.parse(details.url)?.protocol;
+  // A support app opens its phone blank and then gives it an address, so that asking again finds
+  // the running phone instead of reloading it. Denied, its agent can't take calls.
+  if (details.companyApp && details.url === "about:blank" && details.disposition === "new-window") {
+    return "popup";
+  }
   // MSAL redirects on a denied blank popup; navigating the tab would destroy that fallback.
   if (protocol === undefined || IN_PLACE_DENIED_PROTOCOLS.has(protocol)) return "deny";
   if (!POPUP_PROTOCOLS.has(protocol)) return "navigate";
@@ -1334,9 +1343,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
     };
     // Electron drops a blocked unload unless this prevents the default before it returns, so the
-    // box is synchronous. Only for this window's own toolbar: a viewer or agent is asked by the server.
-    const unloadBlocked = (event: Electron.Event): void => {
-      if (!leavingGuests.delete(wc.id)) return;
+    // box is synchronous.
+    const askToLeave = (event: Electron.Event): void => {
       const leave = Effect.runSyncWith(context)(
         electronDialog
           .showMessageBoxSync(
@@ -1360,6 +1368,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           ),
       );
       if (leave) event.preventDefault();
+    };
+    // Only for this window's own toolbar: a viewer or agent is asked by the server.
+    const unloadBlocked = (event: Electron.Event): void => {
+      if (leavingGuests.delete(wc.id)) askToLeave(event);
     };
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
@@ -1645,7 +1657,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
     const windowCreated = (window: Electron.BrowserWindow): void => {
       window.webContents.setIgnoreMenuShortcuts(true);
-      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      window.webContents.setWindowOpenHandler(({ url, disposition }) => {
+        // A support app's phone links to its cases; dropped, those links would do nothing.
+        if (
+          isCompanyAppUrl(window.webContents.getURL()) &&
+          previewWindowOpenAction({ url, disposition }) === "new-tab"
+        ) {
+          runFork(emitOpenLink({ tabId, url, background: false }));
+        }
+        return { action: "deny" };
+      });
+      // Unasked, the close button of a window that is busy, such as a phone on a call, does nothing.
+      window.webContents.on("will-prevent-unload", askToLeave);
       window.webContents.on("before-input-event", (_event, input) => {
         syncMenuShortcuts(window.webContents, input);
       });
@@ -1780,7 +1803,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys = passkeys.attachGuest(wc);
         wc.setWindowOpenHandler((details) => {
-          const action = previewWindowOpenAction(details);
+          const action = previewWindowOpenAction({
+            ...details,
+            companyApp: isCompanyAppUrl(wc.getURL()),
+          });
           if (action === "popup") {
             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
           }
@@ -2789,7 +2815,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const setShown = Effect.fn("PreviewManager.setShown")(function* (tabId: string, shown: boolean) {
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
-    if (!serverTab) return;
+    if (!serverTab) {
+      yield* requireWebContents(tabId).pipe(
+        Effect.map((wc) => setGuestShown(wc, shown)),
+        Effect.ignore,
+      );
+      return;
+    }
     browserHost.setShown(serverTab, shown);
     yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
   });
