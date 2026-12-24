@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   BotIcon,
@@ -13,7 +13,6 @@ import { createPortal } from "react-dom";
 
 import { isElectron } from "../../env";
 import { useExtensionModeLabel } from "../../extensions/ExtensionSidebar";
-import { isHomeDraftOpen } from "../../homeDraft";
 import { cn } from "../../lib/utils";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { appSectionHref, type AppSection } from "../sidebar/mainAppLocation";
@@ -194,7 +193,6 @@ function HubRailSettings() {
 /** The Hub's outer navigation. It stays put when the sidebar collapses. */
 export function HubRail() {
   const gt = useGT();
-  const router = useRouter();
   const setSlot = useHubRailSlot((state) => state.setSlot);
   return (
     <nav
@@ -206,19 +204,11 @@ export function HubRail() {
       )}
     >
       {/* macOS draws the window buttons over the top of the rail. */}
-      <div className="flex h-(--workspace-topbar-height) shrink-0 items-center in-[[data-hub-window-buttons]]:mt-7">
-        <Link
-          to="/"
-          aria-label={gt`The Hub home`}
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            // Home would replace itself with this same draft, leaving a duplicate Back stop.
-            if (isHomeDraftOpen(router)) event.preventDefault();
-          }}
-          className="grid size-[min(2rem,calc(var(--workspace-topbar-height)-0.75rem))] place-items-center rounded-lg bg-primary text-primary-foreground outline-hidden [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-primary-foreground focus-visible:ring-inset"
-        >
-          <T3Wordmark className="w-[60%]" aria-hidden />
-        </Link>
+      <div
+        aria-hidden
+        className="mt-3 mb-2 grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground in-[[data-hub-window-buttons]]:mt-10"
+      >
+        <T3Wordmark className="w-[60%]" />
       </div>
       <div
         ref={setSlot}
