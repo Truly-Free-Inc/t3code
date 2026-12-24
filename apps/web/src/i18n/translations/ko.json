@@ -3825,6 +3825,7 @@
   "6c11f1262e9345cf": "질문과 옵션 표시",
   "8d81f55316b149aa": "질문과 옵션 숨기기",
   "2b5e43938bc6c7cf": "답하지 않고 질문 닫기",
+  "ea29792be6f88c1e": "A server restart stopped the turn that asked this. You can still answer, and your answer starts a new turn.",
   "22fd06b218d9da8a": "제출하는 중...",
   "90fb00d7799dd2a1": "제출",
   "41f80cd5e5ee9ff2": "다음",
