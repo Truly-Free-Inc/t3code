@@ -84,7 +84,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Read this environment",
       },
       "t3_mcp_server_update": {
-        "description": "dc9a6b2b",
+        "description": "ac54e746",
         "destructive": true,
         "idempotent": false,
         "openWorld": true,
@@ -92,7 +92,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
         "title": "Add, change or remove an MCP server",
       },
       "t3_mcp_servers_read": {
-        "description": "12eb24ac",
+        "description": "f49c79d4",
         "destructive": false,
         "idempotent": false,
         "openWorld": false,

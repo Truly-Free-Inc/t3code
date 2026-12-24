@@ -2257,7 +2257,8 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
-    // Saved slots are instants, so a zone change leaves them at the old zone's time of day.
+    // Saved slots are instants, so a zone change leaves them at the old zone's time of day. A
+    // routine with its own time zone keeps it, whatever the machine's zone.
     const rezoneSlots = Effect.fn("ScheduledTaskService.rezoneSlots")(function* (
       now: DateTime.Zoned,
     ) {
@@ -2268,6 +2269,7 @@ export const layer = Layer.effect(
       }>`
         SELECT task_id, schedule_json, next_run_at FROM scheduled_tasks
         WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+          AND time_zone IS NULL
       `.pipe(NodeSqliteClient.readOnly);
       for (const row of rows) {
         const schedule = yield* Effect.option(decodeScheduleJson(row.schedule_json));
