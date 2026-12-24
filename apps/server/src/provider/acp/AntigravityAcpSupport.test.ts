@@ -695,7 +695,7 @@ describe("readAntigravityProfileMcpNames", () => {
           ["t3-code", "other"],
           ["t3-code", "other"],
         ]);
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("polls profile MCP early before settling to 250ms", () =>

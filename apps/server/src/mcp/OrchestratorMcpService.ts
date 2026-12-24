@@ -71,6 +71,7 @@ import {
   isOrchestrationV2WorkActive,
   isRuntimeModeAbove,
   latestProviderTurnForAttempt,
+  orchestratorMcpThreadMovedTo,
   orchestratorMcpThreadReadOnly,
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
@@ -79,6 +80,7 @@ import {
   type BotToolPolicy,
   type OrchestrationV2AppThread,
   type ProviderInstanceId,
+  TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -159,6 +161,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  callerThread,
   clientModeCeiling,
   type McpInvocationScope,
   type McpThreadInvocationScope,
@@ -184,6 +187,7 @@ import {
   isLiveCallerShell,
   launchCommandId,
   readableDelegatedTaskId,
+  targetRequired,
   threadNotFound,
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
@@ -1149,6 +1153,7 @@ function listItemFromShell(
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(shell),
+    ...orchestratorMcpThreadMovedTo(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
     ...(shell.archivedAt == null ? {} : { archivedAt: DateTime.formatIso(shell.archivedAt) }),
     itemCount: shell.visibleItemCount,
@@ -1235,6 +1240,7 @@ function threadDetail(
     parentThreadId: projection.thread.lineage.parentThreadId,
     relationshipToParent: projection.thread.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(projection.thread),
+    ...orchestratorMcpThreadMovedTo(projection.thread),
     ...(projection.thread.delegatedFrom == null
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
@@ -1407,6 +1413,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
         toolName: item.toolName,
         input: withoutWebhookSigningSecret(item.input),
         output: item.output,
+        outputExpired: item.outputExpired,
       });
   }
 }
@@ -2078,15 +2085,16 @@ const make = Effect.gen(function* () {
   });
 
   const resolveProjectTarget = (
+    scope: McpInvocationScope,
     parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
     projectId: ProjectId | undefined,
-    missingMessage = "Pass projectId: this MCP client is not running inside a T3 thread.",
+    missing = targetRequired(scope, "projectId"),
   ) =>
     projectId !== undefined
       ? Effect.succeed(projectId)
       : parent !== undefined
         ? Effect.succeed(parent.thread.projectId)
-        : Effect.fail(failure("target_required", missingMessage));
+        : Effect.fail(missing);
 
   const loadTargetThread = Effect.fn("OrchestratorMcpService.loadTargetThread")(function* (
     scope: McpInvocationScope,
@@ -2167,24 +2175,33 @@ const make = Effect.gen(function* () {
       : Effect.void;
   };
 
-  /** Whether the caller's live run is doing what the user said or typed in the Tandem pill. */
+  /**
+   * Whether the caller's live run is doing what the user said or typed in the Tandem pill:
+   * `"draft"` while the newest pill message is an unfinished real-time voice draft, `"final"` once
+   * finished (or typed), or `"none"` for ordinary agent runs.
+   */
   const actsForUserThroughTandem = Effect.fn("OrchestratorMcpService.actsForUserThroughTandem")(
     function* (parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined) {
       const run =
         parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent);
-      if (parent === undefined || run === undefined) return false;
+      if (parent === undefined || run === undefined) return "none" as const;
       const { messages } = yield* threadManagement
         .getThreadRecords(parent.thread.id, ["messages"], {
           messageRunIds: [run.id],
           messageRoles: ["user"],
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      return messages.some(
+      const tandemMessages = messages.filter(
         (message) =>
           message.createdBy === "user" &&
           message.creationSource === "server" &&
           message.id.startsWith(TANDEM_MESSAGE_ID_PREFIX),
       );
+      const latest = tandemMessages.at(-1);
+      if (latest === undefined) return "none" as const;
+      return latest.id.startsWith(TANDEM_DRAFT_MESSAGE_ID_PREFIX)
+        ? ("draft" as const)
+        : ("final" as const);
     },
   );
 
@@ -3156,7 +3173,7 @@ const make = Effect.gen(function* () {
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-      const projectId = yield* resolveProjectTarget(parent, input.projectId);
+      const projectId = yield* resolveProjectTarget(scope, parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
       const bindToCurrentThread =
@@ -3185,6 +3202,7 @@ const make = Effect.gen(function* () {
               requestKey: input.clientRequestId,
               operation: "schedule-task",
             });
+      const createdFrom = callerThread(scope);
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -3204,6 +3222,7 @@ const make = Effect.gen(function* () {
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
+        ...(createdFrom === undefined ? {} : { createdFrom }),
         ...(commandId === undefined ? {} : { commandId }),
       };
       // A replayed key rewrites the task it created, which its user may since have raised or
@@ -4315,6 +4334,7 @@ const make = Effect.gen(function* () {
           threadId: childThreadId,
           stopDelegatedTasks: false,
           reason,
+          stoppedBy: { threadId: scope.thread.threadId },
         };
         yield* threadManagement
           .cancelDelegatedTask({
@@ -4326,6 +4346,7 @@ const make = Effect.gen(function* () {
                 threadId: childThreadId,
                 commandId,
                 reason,
+                stoppedBy: command.stoppedBy,
                 remoteDispatch,
               }),
           })
@@ -4559,6 +4580,7 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
+                  launchedFrom: { threadId: scope.thread.threadId },
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
@@ -4685,9 +4707,15 @@ const make = Effect.gen(function* () {
       const projectId = input.allProjects
         ? null
         : yield* resolveProjectTarget(
+            scope,
             parent,
             input.projectId,
-            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
+            failure(
+              "target_required",
+              scope.client?.linked === true
+                ? "Pass projectId, or allProjects: true for every project, explicitly for calls to a linked environment."
+                : "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
+            ),
           );
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
@@ -4708,37 +4736,34 @@ const make = Effect.gen(function* () {
                 Effect.provideService(Digest.Digest, digest),
               ),
             );
-      const projectThreads = yield* threadManagement
-        .listProjectThreads({
-          threadId,
-          projectId: projectId ?? undefined,
-          includeSubagents: input.includeSubagents !== false,
-          archived,
-          // The index can rule out inactive threads. Shells still determine the exact status.
-          liveCandidatesOnly:
-            !archived &&
-            statuses !== null &&
-            [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
-        })
-        .pipe(Effect.mapError(listFailure));
+      const cursor = input.cursor ?? 0;
+      const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+      const unfiltered =
+        !archived &&
+        threadId === undefined &&
+        input.includeSubagents !== false &&
+        input.titleContains === undefined &&
+        input.settled === undefined &&
+        statuses === null &&
+        input.snoozed === undefined;
+      const listing = unfiltered
+        ? yield* threadManagement
+            .listActiveThreadPage({ projectId, cursor, limit })
+            .pipe(Effect.mapError(listFailure))
+        : yield* threadManagement
+            .listProjectThreads({
+              threadId,
+              projectId: projectId ?? undefined,
+              includeSubagents: input.includeSubagents !== false,
+              archived,
+              // The index can rule out inactive threads. Shells still determine the exact status.
+              liveCandidatesOnly:
+                !archived &&
+                statuses !== null &&
+                [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
+            })
+            .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
-      const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
-      const candidates = projectThreads
-        .filter(
-          (thread) =>
-            input.settled === undefined || threadSettlement(thread).settled === input.settled,
-        )
-        .filter(
-          (thread) =>
-            titleContains === undefined ||
-            thread.title.normalize("NFC").toLocaleLowerCase().includes(titleContains),
-        )
-        // Only a snooze that ends later can hold, so the rest skip building a shell.
-        .filter(
-          (thread) =>
-            input.snoozed !== true ||
-            (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs),
-        );
       // Shells are the costly part, so build them only for the threads the page needs.
       const shellsOf = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
         threads.length === 0
@@ -4756,26 +4781,47 @@ const make = Effect.gen(function* () {
                 }),
                 Effect.mapError(listFailure),
               );
-      const cursor = input.cursor ?? 0;
-      const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
       // What `cursor` counts. A thread with no shell is in here and not in `page`.
       let counted: ReadonlyArray<{ readonly id: ThreadId }>;
       let total: number;
-      if (statuses === null && input.snoozed === undefined) {
-        total = candidates.length;
-        counted = candidates.slice(cursor, cursor + limit);
+      if ("total" in listing) {
+        total = listing.total;
+        counted = listing.threads;
         page = yield* shellsOf(counted);
       } else {
-        // Status and snooze state are derived from the shell.
-        const filtered = (yield* shellsOf(candidates))
-          .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
+        const titleContains =
+          input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
+        const candidates = listing
           .filter(
-            (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
+            (thread) =>
+              input.settled === undefined || threadSettlement(thread).settled === input.settled,
+          )
+          .filter(
+            (thread) =>
+              titleContains === undefined || foldSearchText(thread.title).includes(titleContains),
+          )
+          // Only a snooze that ends later can hold, so the rest skip building a shell.
+          .filter(
+            (thread) =>
+              input.snoozed !== true ||
+              (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs),
           );
-        total = filtered.length;
-        page = filtered.slice(cursor, cursor + limit);
-        counted = page;
+        if (statuses === null && input.snoozed === undefined) {
+          total = candidates.length;
+          counted = candidates.slice(cursor, cursor + limit);
+          page = yield* shellsOf(counted);
+        } else {
+          // Status and snooze state are derived from the shell.
+          const filtered = (yield* shellsOf(candidates))
+            .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
+            .filter(
+              (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
+            );
+          total = filtered.length;
+          page = filtered.slice(cursor, cursor + limit);
+          counted = page;
+        }
       }
       const currentThreadId = parent?.thread.id ?? null;
       const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
@@ -4952,9 +4998,18 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
-      // Tandem passes on the user's own request, so the target treats it as typed there.
-      const fromUser =
-        target.thread.id !== parent?.thread.id && (yield* actsForUserThroughTandem(parent));
+      // Tandem passes on the user's own request once finished, so the target treats it as typed there.
+      const tandem =
+        target.thread.id !== parent?.thread.id
+          ? yield* actsForUserThroughTandem(parent)
+          : ("none" as const);
+      if (tandem === "draft") {
+        return yield* failure(
+          "invalid_request",
+          "The user is still speaking in the Tandem pill. Wait for the finished message before sending to another thread.",
+        );
+      }
+      const fromUser = tandem === "final";
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -5089,6 +5144,7 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       const key = yield* requestKey(input.clientRequestId);
+      const stoppedBy = callerThread(scope);
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
       if (input.stop === true) {
@@ -5115,12 +5171,14 @@ const make = Effect.gen(function* () {
             // Descendants are stopped below, under the same mode limit, not by the orchestrator.
             stopDelegatedTasks: false,
             reason,
+            ...(stoppedBy === undefined ? {} : { stoppedBy }),
           });
           // A retry with the same clientRequestId repeats only the stops that failed.
           yield* threadManagement.stopDelegatedTasks({
             threadId: input.threadId,
             commandId,
             reason,
+            stoppedBy,
           });
           return stopped;
         }).pipe(
@@ -5168,6 +5226,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           reason: agentStopReason(input.reason),
+          ...(stoppedBy === undefined ? {} : { stoppedBy }),
         })
         .pipe(
           Effect.mapError((error) =>

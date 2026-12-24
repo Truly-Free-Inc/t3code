@@ -43,6 +43,7 @@
     "desktopControlClickFinderKey": { "value": "", "locked": true },
     "desktopControlClickFinderUrl": { "value": "", "locked": true },
     "desktopControlPlannerModelSelection": { "value": null, "locked": true },
+    "desktopControlRealtimeVoice": { "value": false, "locked": true },
     "deviceHosts": {
       "value": [{ "kind": "ssh", "id": "mac-1", "label": "Mac 1", "target": "ci@mac-1" }],
       "locked": true
@@ -62,6 +63,7 @@
     "environmentIcon": { "value": null, "locked": true },
     "environmentName": { "value": "", "locked": true },
     "fallbackModelSelection": { "value": null, "locked": true },
+    "deleteOldToolCalls": { "value": false, "locked": true },
     "fastWorktreeCheckout": { "value": false, "locked": true },
     "favorites": { "value": null, "locked": true },
     "ghqCloneLayout": { "value": false, "locked": true },
