@@ -282,6 +282,25 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
     await expect.poll(() => router.state.location.pathname).toBe(thread1Path);
   });
 
+  it("leaves Settings open when the page under it is not a pane", async () => {
+    using env = setup();
+    useSplitViewStore.getState().syncFromRoute({
+      kind: "thread",
+      environmentId: TEST_ENV_ID,
+      threadId: ThreadId.make("thread-1"),
+    });
+    await using screen = await render(
+      <RegistryContext value={env.registry}>
+        <WorkspaceSplitHost renderPaneBody={renderTestPaneBody} />
+      </RegistryContext>,
+      { router: "/settings/general" },
+    );
+    await expect
+      .element(screen.getByTestId(`pane-body-thread:${TEST_ENV_ID}:thread-1`))
+      .toBeVisible();
+    expect(screen.router!.state.location.pathname).toBe("/settings/general");
+  });
+
   it("supports vertical stacking, keyboard/pointer divider resize, maximize/restore, and close + closedViewStore restore", async () => {
     using env = setup();
     const viewport = { width: window.innerWidth, height: window.innerHeight };
