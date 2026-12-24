@@ -1,6 +1,6 @@
 # Studio (Labs)
 
-Studio puts five creative apps right next to your threads: **PhotoCraft** for photos and raster art, **VectorCraft** for vector illustration, **FigCraft** for interface design, **FilmCraft** for video editing and **SoundCraft** for audio. Open a file from your project, edit it, and save it straight back, or ask an agent to make the changes for you.
+Studio puts six apps right next to your threads: **PhotoCraft** for photos and raster art, **VectorCraft** for vector illustration, **FigCraft** for interface design, **FilmCraft** for video editing, **SoundCraft** for audio and **PdfCraft** for reading PDFs, commenting on them and filling in their forms. Open a file from your project, edit it, and save it straight back, or ask an agent to make the changes for you.
 
 The apps are open-source web builds of the Craft apps. They run in your browser or in the desktop app, kept apart from The Hub so a file you open can't reach your account or your other work.
 
@@ -11,7 +11,7 @@ Studio is in Labs and off by default. Turn on **Settings → Labs → Studio** f
 ## Open an app or a file
 
 - **Open Studio** beside a thread, then pick the app you want.
-- **Open a project file** in Studio. It opens in the app that handles it, such as VectorCraft for an `.svg` or FilmCraft for an `.mp4`.
+- **Open a project file** in Studio. It opens in the app that handles it, such as VectorCraft for an `.svg`, FilmCraft for an `.mp4` or PdfCraft for a `.pdf`.
 
 The first time you open an app, The Hub downloads it once to your server, which can take a minute for the larger apps. After that it opens straight away.
 
@@ -65,9 +65,12 @@ To see who made the apps and the instruments on your server, and under which lic
 | FilmCraft   | Open and save                      | Yes                           |
 | FigCraft    | Open and save                      | Coming with the company build |
 | SoundCraft  | Saves download through the browser | Yes                           |
+| PdfCraft    | Open and save                      | Yes                           |
 | PhotoCraft  | Coming soon                        | Coming soon                   |
 
 PhotoCraft works on its own today: open and save files with its own menus.
+
+PdfCraft opens each PDF in a tab of its own, so a PDF you open next doesn't close the one before. Save each one before you move on: a PDF saved after you opened another is offered as a new file, and you confirm where it goes.
 
 ## Good to know
 

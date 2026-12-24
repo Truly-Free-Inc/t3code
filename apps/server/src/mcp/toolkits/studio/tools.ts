@@ -48,7 +48,7 @@ const StudioOpenAppInput = Schema.Struct({
   appId: Schema.optional(
     StudioAppId.annotate({
       description:
-        "photocraft (photos, raster art), vectorcraft (vector art, SVG), figcraft (interface mockups), filmcraft (video), soundcraft (audio). Defaults to the app for `path` or `pack`.",
+        "photocraft (photos, raster art), vectorcraft (vector art, SVG), figcraft (interface mockups), filmcraft (video), soundcraft (audio), pdfcraft (PDF comments, forms). Defaults to the app for `path` or `pack`.",
     }),
   ),
   path: Schema.optional(
@@ -89,7 +89,7 @@ const StudioOpenAppResult = Schema.Struct({
 
 const StudioOpenAppTool = Tool.make("studio_open_app", {
   description:
-    "Start live Studio work the user watches: images, vector art, interface mockups, video or audio. Not for UI built in code or assets edited as text: use file editing. A path or app switch replaces the document in this thread's own tab, and is refused while it has unsaved changes; a tab shared with this thread is left as is. `import` adds to an open own or shared tab. Returns the tab's status: app, document, `files` (can open and save) and `api` (takes commands).",
+    "Start live Studio work the user watches: images, vector art, interface mockups, video, audio or PDFs. Not for UI built in code or assets edited as text: use file editing. A path or app switch replaces the document in this thread's own tab, and is refused while it has unsaved changes; a tab shared with this thread is left as is. `import` adds to an open own or shared tab. Returns the tab's status: app, document, `files` (can open and save) and `api` (takes commands).",
   parameters: StudioOpenAppInput,
   success: StudioOpenAppResult,
   failure: StudioToolFailure,

@@ -1,7 +1,7 @@
 # Studio
 
 Studio embeds the web builds of storytold's Craft apps (PhotoCraft, VectorCraft, FigCraft,
-FilmCraft, SoundCraft; Apache-2.0 and MIT) as tabs in a thread's right panel and in a dedicated
+FilmCraft, SoundCraft, PdfCraft; Apache-2.0 and MIT) as tabs in a thread's right panel and in a dedicated
 `/studio` window, on web and desktop. The mobile apps have no Studio. The server-scoped Labs setting `studioEnabled` (off by default) gates all of it:
 the surface, the RPCs, the agent tools and the routing guidance agents get. The install RPC refuses
 while it is off. The app route does not read the setting: it keeps serving builds already
@@ -246,6 +246,27 @@ confirm-and-signed-save flow as the app's own exports (`registerStudioFileWriter
 [studioConnections.ts](../../apps/web/src/components/studio/studioConnections.ts)). The bytes stay
 in the window; the agent gets a marker and the outcome. If the call has timed out by the time the
 user answers, nothing is written.
+
+## PdfCraft
+
+Our PdfCraft build (Truly-Free-Inc/pdfcraft `hub-studio-bridge`) differs from the other apps in ways
+the Hub can't see from its catalog entry:
+
+- **Its UI channel can't edit text.** Upstream's `window.pdfcraft` maps to `ui.*`, which runs menu
+  commands by id with no parameters. The fork answers `engine.commands`, `engine.execute` and
+  `document.inspect` itself, by lending the window's session to PdfCraft's automation tools
+  (`text_extract`, `comment_add`, `form_fill`, …) for one call, so edits land in the open document
+  with its undo. Tools that take a file path or open, close or create documents are left out (a
+  page has no file system); `file.save` and other registry ids still go through `ui.command`.
+- **An open adds a tab.** PdfCraft keeps every PDF the Hub sends in a tab of its own, while the Hub
+  tracks one document per Studio tab: the last one opened. A save is matched to that document by
+  name, so saving an earlier PDF asks where to write it instead of overwriting the later one.
+- **Hidden tabs answer through a pump.** Like SoundCraft, the fork runs the app's logic from a
+  `MessageChannel` while the iframe draws no frames, so opens, `engine.*`, saves and the dirty
+  report work in a hidden tab. A frame never painted leaves egui's 10,000-point default screen, so
+  a window capture can't work there: `ui.screenshot` in a hidden tab answers with page 1 of the
+  active document rendered by `page_render`, with a `note` saying so. `ui.inspect` still needs a
+  painted frame.
 
 ## FigCraft sign-in
 

@@ -687,7 +687,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg(
-        "beta studio craft photocraft vectorcraft figcraft filmcraft soundcraft design image editor video editor audio vector",
+        "beta studio craft photocraft vectorcraft figcraft filmcraft soundcraft pdfcraft design image editor video editor audio vector pdf",
       ),
     ],
   },

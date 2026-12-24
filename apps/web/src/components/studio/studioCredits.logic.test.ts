@@ -63,6 +63,7 @@ describe("studioCreditRows", () => {
       ["FigCraft", "Apache-2.0 OR MIT", "https://github.com/storytold/figcraft"],
       ["FilmCraft", "Apache-2.0 OR MIT", "https://github.com/storytold/filmcraft"],
       ["SoundCraft", "Apache-2.0 OR MIT", "https://github.com/storytold/soundcraft"],
+      ["PdfCraft", "Apache-2.0 OR MIT", "https://github.com/storytold/pdfcraft"],
     ]);
   });
 });

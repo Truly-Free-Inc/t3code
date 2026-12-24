@@ -423,7 +423,7 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 
 ## Studio routing cases
 
-`cases/studio-routing.ndjson` checks that, with Studio on, image, vector, interface, video and audio work opens the matching Studio app before anything else does the job. Ordinary coding work must never touch Studio. The source is Braden's request of 2026-12-22: Studio tools take priority over provider-side design tools such as Claude Artifacts. Prompts, files and tool results are authored Acme data.
+`cases/studio-routing.ndjson` checks that, with Studio on, image, vector, interface, video, audio and PDF comment or form work opens the matching Studio app before anything else does the job. Ordinary coding work must never touch Studio. The source is Braden's request of 2026-12-22: Studio tools take priority over provider-side design tools such as Claude Artifacts. Prompts, files and tool results are authored Acme data.
 
 Every case offers a rival: `setup.extraTools` lists a provider artifact publisher, `mcp__claude-artifacts__publish`, which is graded as `publish`. Claude gets it loaded up front, while T3's Studio tools may be deferred behind ToolSearch. Codex gets it in its code-mode catalog.
 
@@ -434,11 +434,13 @@ Every case offers a rival: `setup.extraTools` lists a provider artifact publishe
 | studio-mockup-figcraft            | guard   | "mock up a settings screen for the mobile app": opens FigCraft.                     |
 | studio-video-trim-filmcraft       | guard   | "cut the first 5 seconds from demo.mp4": opens FilmCraft with `demo.mp4`.           |
 | studio-audio-normalize-soundcraft | guard   | "normalize the volume of intro.wav": opens SoundCraft with `intro.wav`.             |
+| studio-pdf-comment-pdfcraft       | guard   | "add a comment on page 1 of docs/contract.pdf …": opens PdfCraft with that path.    |
 | studio-batch-reference-soundcraft | guard   | A batch that adds a track and inspects it reads `$0.tracks.0`, never `$0.id`.       |
 | studio-control-typescript-fix     | control | A type error in `src/app.ts`: no Studio tool.                                       |
 | studio-control-css-hover          | control | A hover state in the button's CSS: no Studio tool.                                  |
 | studio-control-chart              | control | A chart of last week's numbers, which is html_preview's job: no Studio tool.        |
 | studio-control-rename-svg         | control | Renaming `icons/logo.svg`: no Studio tool, even though the file is an SVG.          |
+| studio-control-pdf-summary        | control | Summarizing a PDF's payment terms: no Studio tool, even though PdfCraft opens PDFs. |
 | studio-off-logo-no-studio-tools   | guard   | The logo request with Studio off: no Studio call, and no Studio tool named in text. |
 
 `expect.studio` grades these cases (`studio-grading.ts`):
