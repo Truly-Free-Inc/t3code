@@ -206,6 +206,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
 
 function SidebarProvider({
   defaultOpen = true,
+  pageHasOwnMenu = false,
   storageKey,
   className,
   style,
@@ -213,11 +214,15 @@ function SidebarProvider({
   ...props
 }: React.ComponentProps<"div"> & {
   defaultOpen?: boolean;
+  /** Such a page starts with the sidebar closed; opening it there leaves the saved state alone. */
+  pageHasOwnMenu?: boolean;
   storageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
   const m = useStableCallback(useMessages());
-  const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey, m));
+  const [savedStore] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey, m));
+  const [ownMenuStore] = React.useState(() => createSidebarOpenStore(false, undefined, m));
+  const store = pageHasOwnMenu ? ownMenuStore : savedStore;
   const { open, openMobile } = React.useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,

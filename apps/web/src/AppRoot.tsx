@@ -15,6 +15,7 @@ import { useStableCallback } from "./hooks/useStableCallback";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
+import { CompanyAppLayer } from "./components/hub/companyApps/CompanyAppLayer";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
 import { StudioAutomationHosts } from "./components/studio/StudioAutomationHosts";
 import { StudioKeepAliveLayer } from "./components/studio/StudioKeepAlive";
@@ -58,6 +59,7 @@ export function AppRoot({
         {studioWindow ? null : <AppNotifications router={router} />}
         <RouterProvider router={router} />
         {studioWindow ? null : <ElectronBrowserHost />}
+        {studioWindow ? null : <CompanyAppLayer />}
         {/* A Studio window runs its own host for its one tab, from its route. */}
         {studioWindow ? null : <StudioAutomationHosts />}
         {studioWindow ? null : <StudioKeepAliveLayer />}

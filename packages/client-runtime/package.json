@@ -32,6 +32,7 @@
     "./composer-shortcut-context": "./src/composerShortcutContext.ts",
     "./composer-model-mentions": "./src/composerModelMentions.ts",
     "./contract-labels": "./src/contractLabels.ts",
+    "./company-apps": "./src/companyApps.ts",
     "./mcp-server-form": "./src/mcpServerForm.ts",
     "./typed-text": "./src/typedText.ts",
     "./argument-rows": "./src/argumentRows.ts",

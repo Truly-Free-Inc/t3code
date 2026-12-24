@@ -110,6 +110,8 @@ import {
   studioSharePaletteEntries,
   type StudioSharePaletteEntry,
 } from "./studio/studioPaletteActions";
+import { CompanyAppIcon } from "./hub/companyApps/CompanyAppIcon";
+import { useCompanyApps, useShowCompanyApp } from "./hub/companyApps/companyAppStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -603,6 +605,8 @@ function OpenCommandPaletteDialog(props: {
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const companyApps = useCompanyApps();
+  const showCompanyApp = useShowCompanyApp();
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
   });
@@ -2313,6 +2317,16 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/all-threads" });
     },
   });
+  for (const app of companyApps) {
+    actionItems.push({
+      kind: "action",
+      value: `action:company-app-${app.id}`,
+      searchTerms: ["company", "app", app.name],
+      title: gt`Open ${{ app: app.name }}`,
+      icon: <CompanyAppIcon app={app} className={ITEM_ICON_CLASS} />,
+      run: () => showCompanyApp(app),
+    });
+  }
   actionItems.push({
     kind: "action",
     value: "action:open-code",

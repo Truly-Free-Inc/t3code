@@ -47,7 +47,7 @@ import ThreadSidebar from "./Sidebar";
 import { HubRail } from "./hub/HubRail";
 import { HUB_RAIL_WIDTH } from "./hub/hubRail.logic";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
-import { isAppModalPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage, shownCompanyAppId } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
@@ -509,6 +509,7 @@ export function AppSidebarLayout({
         data-hub-window-buttons={isMacosDesktop && !isWindowFullscreen ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
+        pageHasOwnMenu={shownCompanyAppId(renderedPathname) !== null}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >

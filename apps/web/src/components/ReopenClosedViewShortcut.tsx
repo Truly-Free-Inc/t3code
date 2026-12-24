@@ -1,3 +1,4 @@
+import { companyAppIdForPath } from "@t3tools/client-runtime/company-apps";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -7,8 +8,15 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
 import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
-import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import {
+  linkOptions,
+  useLocation,
+  useNavigate,
+  useParams,
+  useRouter,
+} from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useMessages, useGT } from "gt-react";
@@ -65,9 +73,18 @@ declare module "@tanstack/react-router" {
   }
 }
 
-const PREVIEW_FORWARDED_COMMANDS = [
+// A company app keeps every other key: Mod+B is bold in its editors, not our sidebar.
+const COMPANY_APP_FORWARDED_COMMANDS = [
   "workspace.focusNext",
   "workspace.focusPrevious",
+  "preview.zoomIn",
+  "preview.zoomOut",
+  "preview.resetZoom",
+  "preview.find",
+] as const;
+
+const PREVIEW_FORWARDED_COMMANDS = [
+  ...COMPANY_APP_FORWARDED_COMMANDS,
   "sidebar.toggle",
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
@@ -75,10 +92,6 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "rightPanel.close",
   "thread.copyReference",
   "preview.focusUrl",
-  "preview.zoomIn",
-  "preview.zoomOut",
-  "preview.resetZoom",
-  "preview.find",
 ] as const;
 
 const isGlobalPullRequests = (ref: ScopedThreadRef) =>
@@ -122,6 +135,9 @@ export function ReopenClosedViewShortcut() {
   const navigate = useNavigate();
   const router = useRouter();
   const params = useParams({ strict: false });
+  const companyAppShown = useLocation({
+    select: ({ pathname }) => companyAppIdForPath(pathname) !== null,
+  });
   const target = resolveThreadRouteTarget(params);
   const draft = useComposerDraftStore((state) =>
     target?.kind === "draft" ? state.getDraftSession(target.draftId) : null,
@@ -432,10 +448,9 @@ export function ReopenClosedViewShortcut() {
       },
     };
     // Guest browser processes miss app keydown listeners; desktop forwards the chords as menu actions.
-    const commands = [
-      ...(hasHistory ? (["view.reopenClosed"] as const) : []),
-      ...PREVIEW_FORWARDED_COMMANDS,
-    ];
+    const commands: ReadonlyArray<PreviewForwardedShortcut["command"]> = companyAppShown
+      ? COMPANY_APP_FORWARDED_COMMANDS
+      : [...(hasHistory ? (["view.reopenClosed"] as const) : []), ...PREVIEW_FORWARDED_COMMANDS];
     void preview
       .setForwardedShortcuts(
         commands.flatMap((command) =>
@@ -449,7 +464,7 @@ export function ReopenClosedViewShortcut() {
     return () => {
       void preview.setForwardedShortcuts([]).catch(() => undefined);
     };
-  }, [hasHistory, keybindings, terminalOpen]);
+  }, [companyAppShown, hasHistory, keybindings, terminalOpen]);
 
   return null;
 }

@@ -72,6 +72,7 @@ import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draf
 import { Route as ChatCommsSplatRouteImport } from './routes/_chat.comms.$'
 import { Route as ChatBotsOrgRouteImport } from './routes/_chat.bots.org'
 import { Route as ChatBotsNewRouteImport } from './routes/_chat.bots.new'
+import { Route as ChatAppsAppIdRouteImport } from './routes/_chat.apps.$appId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatBotsEnvironmentIdBotIdRouteImport } from './routes/_chat.bots.$environmentId.$botId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
@@ -396,6 +397,11 @@ const ChatBotsNewRoute = ChatBotsNewRouteImport.update({
   path: '/new',
   getParentRoute: () => ChatBotsRoute,
 } as any)
+const ChatAppsAppIdRoute = ChatAppsAppIdRouteImport.update({
+  id: '/apps/$appId',
+  path: '/apps/$appId',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatEnvironmentIdThreadIdRoute =
   ChatEnvironmentIdThreadIdRouteImport.update({
     id: '/$environmentId/$threadId',
@@ -445,6 +451,7 @@ export interface FileRoutesByFullPath {
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+  '/apps/$appId': typeof ChatAppsAppIdRoute
   '/bots/new': typeof ChatBotsNewRoute
   '/bots/org': typeof ChatBotsOrgRoute
   '/comms/$': typeof ChatCommsSplatRoute
@@ -511,6 +518,7 @@ export interface FileRoutesByTo {
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+  '/apps/$appId': typeof ChatAppsAppIdRoute
   '/bots/new': typeof ChatBotsNewRoute
   '/bots/org': typeof ChatBotsOrgRoute
   '/comms/$': typeof ChatCommsSplatRoute
@@ -581,6 +589,7 @@ export interface FileRoutesById {
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+  '/_chat/apps/$appId': typeof ChatAppsAppIdRoute
   '/_chat/bots/new': typeof ChatBotsNewRoute
   '/_chat/bots/org': typeof ChatBotsOrgRoute
   '/_chat/comms/$': typeof ChatCommsSplatRoute
@@ -651,6 +660,7 @@ export interface FileRouteTypes {
     | '/workflows'
     | '/projects/$projectKey'
     | '/$environmentId/$threadId'
+    | '/apps/$appId'
     | '/bots/new'
     | '/bots/org'
     | '/comms/$'
@@ -717,6 +727,7 @@ export interface FileRouteTypes {
     | '/projects/$projectKey'
     | '/'
     | '/$environmentId/$threadId'
+    | '/apps/$appId'
     | '/bots/new'
     | '/bots/org'
     | '/comms/$'
@@ -786,6 +797,7 @@ export interface FileRouteTypes {
     | '/projects/$projectKey'
     | '/_chat/'
     | '/_chat/$environmentId/$threadId'
+    | '/_chat/apps/$appId'
     | '/_chat/bots/new'
     | '/_chat/bots/org'
     | '/_chat/comms/$'
@@ -1289,6 +1301,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatBotsNewRouteImport
       parentRoute: typeof ChatBotsRoute
     }
+    '/_chat/apps/$appId': {
+      id: '/_chat/apps/$appId'
+      path: '/apps/$appId'
+      fullPath: '/apps/$appId'
+      preLoaderRoute: typeof ChatAppsAppIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/$environmentId/$threadId': {
       id: '/_chat/$environmentId/$threadId'
       path: '/$environmentId/$threadId'
@@ -1456,6 +1475,7 @@ interface ChatRouteChildren {
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
+  ChatAppsAppIdRoute: typeof ChatAppsAppIdRoute
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
   ChatXSplatRoute: typeof ChatXSplatRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
@@ -1475,6 +1495,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatWorkflowsRoute: ChatWorkflowsRoute,
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
+  ChatAppsAppIdRoute: ChatAppsAppIdRoute,
   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
   ChatXSplatRoute: ChatXSplatRoute,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:

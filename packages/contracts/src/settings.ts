@@ -688,6 +688,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   threadPopoutWindowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  companyAppsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   toolCallVisibility: ToolCallVisibility.pipe(
     Schema.withDecodingDefault(Effect.succeed("hideSuccessful" as const)),
   ),
@@ -795,6 +796,7 @@ export const CLIENT_LABS_SETTING_KEYS = [
   "boringSidebarMultilineRows",
   "sidebarThreadGroupTint",
   "threadPopoutWindowsEnabled",
+  "companyAppsEnabled",
 ] as const satisfies ReadonlyArray<keyof ClientSettings>;
 export type ClientSettingsPatch = Partial<ClientSettings>;
 

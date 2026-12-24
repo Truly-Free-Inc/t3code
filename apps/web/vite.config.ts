@@ -14,6 +14,7 @@ import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
+import { companyAppsBuildDefines } from "../../scripts/lib/company-apps-build-defaults";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults";
@@ -485,6 +486,7 @@ export default defineConfig(({ command, mode }) => {
     },
     define: {
       ...teamRelayBuildDefines(repoEnv),
+      ...companyAppsBuildDefines(repoEnv),
       // The same add-on key as the server's: the renderer checks the add-on's signature itself.
       __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(addonPublicKeyFromEnv(process.env)),
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),

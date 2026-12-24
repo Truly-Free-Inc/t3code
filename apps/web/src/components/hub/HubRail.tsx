@@ -8,14 +8,13 @@ import {
   SettingsIcon,
   createLucideIcon,
 } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { isElectron } from "../../env";
 import { useExtensionModeLabel } from "../../extensions/ExtensionSidebar";
 import { cn } from "../../lib/utils";
 import { hasMcpFailuresAtom } from "../../state/presentation";
-import { appSectionHref, type AppSection } from "../sidebar/mainAppLocation";
+import { appSectionHref, shownCompanyAppId, type AppSection } from "../sidebar/mainAppLocation";
 import {
   BotsSwitcherBadge,
   CodeSwitcherBadge,
@@ -33,7 +32,9 @@ import type { PaneTarget } from "../split/paneTargets";
 import { splitDragSourceProps } from "../split/useSplitDrag";
 import { T3Wordmark } from "../T3Wordmark";
 import { useSidebarMobile } from "../ui/sidebar";
+import { HubRailApps } from "./companyApps/HubRailApps";
 import { useHubRailSlot } from "./hubRail.logic";
+import { HubRailButton } from "./HubRailButton";
 
 // Lucide's square-terminal. Imported from there, it is shared with a lazy page and becomes one more
 // file every page downloads at startup.
@@ -44,61 +45,6 @@ const AgentsIcon = createLucideIcon("square-terminal", [
 ]);
 
 const SETTINGS_TARGET: PaneTarget = { kind: "settings", section: "general" };
-
-function HubRailButton({
-  active,
-  open = false,
-  icon,
-  label,
-  badge,
-  className,
-  ...props
-}: {
-  readonly active: boolean;
-  /** Showing in the workspace while the sidebar lists another section. */
-  readonly open?: boolean;
-  readonly icon: ReactNode;
-  readonly label: string;
-  readonly badge?: ReactNode;
-} & Omit<ComponentProps<"button">, "children">) {
-  return (
-    <button
-      type="button"
-      aria-current={active ? "page" : undefined}
-      data-open-in-workspace={open ? "true" : undefined}
-      className={cn(
-        "relative flex h-13 w-full shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-sidebar-muted-foreground outline-hidden [-webkit-app-region:no-drag] hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        active
-          ? "bg-sidebar-row-selected text-sidebar-foreground"
-          : "hover:bg-sidebar-foreground/8",
-        className,
-      )}
-      {...props}
-    >
-      {active || open ? (
-        <span
-          aria-hidden
-          data-active-workspace-indicator={open ? "" : undefined}
-          className={cn(
-            "absolute top-1/2 -left-1.5 w-[3px] -translate-y-1/2 rounded-r-full",
-            active ? "h-7 bg-primary" : "h-2.5 bg-foreground/45",
-          )}
-        />
-      ) : null}
-      <span className="relative [&_svg]:size-5" aria-hidden>
-        {icon}
-      </span>
-      <span className="max-w-full truncate text-3xs leading-tight font-medium tracking-tight">
-        {label}
-      </span>
-      {badge ? (
-        <span className="pointer-events-none absolute top-1.5 left-[calc(50%+0.5rem)] flex items-center justify-center [&>[data-switcher-badge]]:static">
-          {badge}
-        </span>
-      ) : null}
-    </button>
-  );
-}
 
 function HubRailSections({
   mode,
@@ -111,6 +57,10 @@ function HubRailSections({
   const gt = useGT();
   const router = useRouter();
   const extensionLabel = useExtensionModeLabel();
+  // On a company app's page the sidebar waits closed, so no section is the one on screen.
+  const companyAppShown = useLocation({
+    select: ({ pathname }) => shownCompanyAppId(pathname) !== null,
+  });
 
   const openSection = (section: AppSection) => {
     onModeChange(section);
@@ -118,8 +68,8 @@ function HubRailSections({
     if (router.state.location.href !== href) void router.navigate({ href });
   };
   const sectionProps = (section: AppSection) => ({
-    active: mode === section,
-    open: openWorkspaceSections.has(section),
+    active: mode === section && !companyAppShown,
+    open: openWorkspaceSections.has(section) && !companyAppShown,
     onClick: () => openSection(section),
   });
 
@@ -133,7 +83,7 @@ function HubRailSections({
           <CodeSwitcherBadge
             threads={codeThreads}
             activeThreadKey={activeThreadKey}
-            hidden={mode === "code"}
+            hidden={mode === "code" && !companyAppShown}
           />
         }
       />
@@ -141,7 +91,7 @@ function HubRailSections({
         {...sectionProps("messaging")}
         icon={<MessagesSquareIcon />}
         label={gt`Messaging`}
-        badge={<MessagingSwitcherBadge hidden={mode === "messaging"} />}
+        badge={<MessagingSwitcherBadge hidden={mode === "messaging" && !companyAppShown} />}
       />
       <HubRailButton
         {...sectionProps("bots")}
@@ -218,12 +168,15 @@ export function HubRail() {
       >
         <T3Wordmark className="w-[60%]" />
       </div>
-      <div
-        ref={setSlot}
-        role="group"
-        aria-label={gt`Workspace section`}
-        className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-1 self-stretch overflow-y-auto px-1.5 pt-1 [scrollbar-width:none]"
-      />
+      <div className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-1 self-stretch overflow-y-auto px-1.5 pt-1 [scrollbar-width:none]">
+        <div
+          ref={setSlot}
+          role="group"
+          aria-label={gt`Workspace section`}
+          className="flex flex-col gap-1"
+        />
+        <HubRailApps />
+      </div>
       <HubRailSettings />
     </nav>
   );

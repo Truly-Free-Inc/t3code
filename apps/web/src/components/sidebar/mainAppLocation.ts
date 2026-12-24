@@ -1,3 +1,4 @@
+import { companyAppIdForPath } from "@t3tools/client-runtime/company-apps";
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import {
@@ -102,6 +103,7 @@ export function isAppModalPage(pathname: string) {
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname.startsWith("/projects/") ||
+    companyAppIdForPath(pathname) !== null ||
     /^\/(all-threads|pull-requests|issues|workflows)\/?$/.test(pathname)
   );
 }
@@ -304,6 +306,12 @@ export function startMainAppLocationTracking(
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnLocations.at(-1)?.threadTarget ?? null;
+}
+
+/** The company app on screen, also while a Settings or Usage modal covers it. */
+export function shownCompanyAppId(pathname: string): string | null {
+  const href = isAppModalPage(pathname) ? appModalReturnLocations.at(-1)?.href : pathname;
+  return companyAppIdForPath(href?.split(/[?#]/, 1)[0] ?? "");
 }
 
 /** The section the current Settings or Usage modal opened over. */

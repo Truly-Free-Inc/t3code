@@ -530,7 +530,13 @@ export function HostedBrowserWebview(props: {
 }
 
 /** Invisible tab stop at one edge of a page, where focus crosses between it and its slot. */
-function BrowserSurfaceGuard({ tabId, edge }: { readonly tabId: string; readonly edge: 1 | -1 }) {
+export function BrowserSurfaceGuard({
+  tabId,
+  edge,
+}: {
+  readonly tabId: string;
+  readonly edge: 1 | -1;
+}) {
   return (
     <span
       aria-hidden

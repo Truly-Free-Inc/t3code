@@ -2,6 +2,8 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
+import { COMPANY_APPS } from "@t3tools/client-runtime/company-apps";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
@@ -9,7 +11,7 @@ import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts/settings";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import {
@@ -71,6 +73,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <StudioRow />
+        {COMPANY_APPS.length > 0 ? <CompanyAppsRow /> : null}
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
@@ -357,6 +360,33 @@ function StudioRow() {
           checked={settings.studioEnabled}
           onCheckedChange={(checked) => updateSettings({ studioEnabled: Boolean(checked) })}
           aria-label={gt`Studio`}
+        />
+      }
+    />
+  );
+}
+
+function CompanyAppsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  const apps = formatConjunctionList(
+    COMPANY_APPS.map(({ name }) => name),
+    useLocale(),
+    m,
+  );
+  return (
+    <SettingsRow
+      {...searchableSetting("company-apps")}
+      devicePreference
+      description={gt`Adds ${{ apps }} to the rail. In the desktop app they open inside The Hub and stay signed in. In a browser they open in a new tab.`}
+      control={
+        <Switch
+          checked={settings.companyAppsEnabled}
+          onCheckedChange={(checked) => updateSettings({ companyAppsEnabled: Boolean(checked) })}
+          aria-label={gt`Company apps`}
         />
       }
     />

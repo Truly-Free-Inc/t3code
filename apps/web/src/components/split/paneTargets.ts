@@ -181,6 +181,7 @@ function safeDecode(segment: string): string {
 }
 
 const RESERVED_TOP_LEVEL_SEGMENTS = new Set([
+  "apps",
   "draft",
   "messaging",
   "comms",
