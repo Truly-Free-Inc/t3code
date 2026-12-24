@@ -59,9 +59,11 @@ import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
+import { isStudioPagePath } from "./studioWindowUrl.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
+import { trustRendererWindow } from "../ipc/trustedRendererWindows.ts";
 import connectingTemplate from "./connecting.html?raw";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
@@ -110,6 +112,7 @@ const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
+const STUDIO_WINDOW_SIZE = { width: 1400, height: 900 } as const;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -166,6 +169,8 @@ export class DesktopWindow extends Context.Service<
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
     readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
+    /** Lets the app's next `window.open` of its `/studio` page under `name` through. */
+    readonly allowStudioWindow: (name: string) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
@@ -406,6 +411,25 @@ export function isSameOriginRendererNavigation(input: {
   }
 }
 
+function isStudioPageUrl(input: {
+  readonly applicationUrl: string;
+  readonly url: string;
+}): boolean {
+  if (
+    !isSameOriginRendererNavigation({
+      applicationUrl: input.applicationUrl,
+      navigationUrl: input.url,
+    })
+  ) {
+    return false;
+  }
+  try {
+    return isStudioPagePath(new URL(input.url));
+  } catch {
+    return false;
+  }
+}
+
 function isRetryableDevelopmentRendererLoadFailure(input: {
   readonly applicationUrl: string;
   readonly errorCode: number;
@@ -532,6 +556,9 @@ export const make = Effect.gen(function* () {
   // process and state. One IPC call from the app's top frame buys one window with that name.
   const allowedThreadPopoutNames = new Set<string>();
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
+  // A Studio window loads its own page and client, so it lives apart from the main page's state.
+  const allowedStudioWindowNames = new Set<string>();
+  const studioWindows = new Map<string, Electron.BrowserWindow>();
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
 
@@ -563,7 +590,7 @@ export const make = Effect.gen(function* () {
       direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
     );
     if (environment.platform === "darwin") syncMacosWindowButtons(window);
-    for (const popout of threadPopouts.values()) {
+    for (const popout of [...threadPopouts.values(), ...studioWindows.values()]) {
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
     }
@@ -894,15 +921,18 @@ export const make = Effect.gen(function* () {
       return { action: "deny" } as const;
     };
     window.webContents.setWindowOpenHandler((details) => {
-      if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
-        return openWebLink(details);
-      }
+      const isStudio = isStudioPageUrl({ applicationUrl, url: details.url });
+      const admitted = isStudio
+        ? allowedStudioWindowNames.delete(details.frameName)
+        : details.url === "about:blank" && allowedThreadPopoutNames.delete(details.frameName);
+      if (!admitted) return openWebLink(details);
+      const size = isStudio ? STUDIO_WINDOW_SIZE : THREAD_POPOUT_SIZE;
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width),
-          height: Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height),
+          width: Math.min(size.width, workAreaSize.width),
+          height: Math.min(size.height, workAreaSize.height),
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,
@@ -910,6 +940,20 @@ export const make = Effect.gen(function* () {
           ...iconOption,
           // The chat draws its own header, like the main window.
           ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          // Electron gives a `window.open` child only the opener's security preferences, not its
+          // preload, and Studio's own client needs the desktop bridge.
+          ...(isStudio
+            ? {
+                webPreferences: {
+                  preload: environment.preloadPath,
+                  scrollBounce: true,
+                  contextIsolation: true,
+                  nodeIntegration: false,
+                  sandbox: true,
+                  disableHtmlFullscreenWindowResize: true,
+                },
+              }
+            : {}),
         },
       };
     });
@@ -958,14 +1002,14 @@ export const make = Effect.gen(function* () {
         ),
       watchKeyHold: environment.platform === "darwin" ? watchMacKeyHold : undefined,
       notify: (hint) => {
-        if (!window.isDestroyed()) {
-          window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
+        for (const target of [window, ...studioWindows.values()]) {
+          if (!target.isDestroyed()) target.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
         }
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => {
         concealPendingQuitWindow(window);
-        for (const popout of threadPopouts.values()) {
+        for (const popout of [...threadPopouts.values(), ...studioWindows.values()]) {
           concealPendingQuitWindow(popout);
         }
       },
@@ -973,7 +1017,51 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
-    window.webContents.on("did-create-window", (popout, { frameName }) => {
+    const adoptStudioWindow = (studio: Electron.BrowserWindow, frameName: string) => {
+      studioWindows.set(frameName, studio);
+      // Its top frame is this app's renderer with the preload, so its IPC is trusted too.
+      const untrust = trustRendererWindow(studio);
+      studio.webContents.setZoomLevel(window.webContents.getZoomLevel());
+      // Studio runs its own page, so it hears its own window's state, like the main window.
+      if (environment.platform === "darwin") {
+        syncMacosWindowButtons(studio);
+        studio.on("enter-full-screen", () => {
+          studio.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+        });
+        studio.on("leave-full-screen", () => {
+          syncMacosWindowButtons(studio);
+          studio.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+        });
+      }
+      if (environment.platform === "win32") {
+        const readStudioState = makeWindowStateReader(studio, null);
+        readStudioState();
+        studio.on("resize", readStudioState);
+        studio.on("move", readStudioState);
+        studio.on("maximize", readStudioState);
+        studio.on("unmaximize", readStudioState);
+        returnToDisplayAfterRestore(studio, readStudioState);
+      }
+      studio.webContents.setWindowOpenHandler(openWebLink);
+      studio.webContents.on("before-input-event", quitShortcutHandler);
+      if (isWsl) WslImagePaste.trackWslImagePaste(studio.webContents);
+      studio.webContents.on("will-navigate", (event, url) => {
+        if (isSameOriginRendererNavigation({ applicationUrl, navigationUrl: url })) return;
+        event.preventDefault();
+        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+      });
+      studio.once("closed", () => {
+        untrust();
+        if (studioWindows.get(frameName) === studio) studioWindows.delete(frameName);
+      });
+    };
+    window.webContents.on("did-create-window", (popout, { frameName, url }) => {
+      if (isStudioPageUrl({ applicationUrl, url })) {
+        adoptStudioWindow(popout, frameName);
+        return;
+      }
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
@@ -1455,7 +1543,7 @@ export const make = Effect.gen(function* () {
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
-    // Only the main renderer loads the app preload that listens on these channels.
+    // Menu actions and capture events belong to the main renderer, not to Studio windows.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
@@ -1551,6 +1639,11 @@ export const make = Effect.gen(function* () {
         allowedThreadPopoutNames.add(name);
       });
     }),
+    allowStudioWindow: Effect.fn("desktop.window.allowStudioWindow")(function* (name) {
+      yield* Effect.sync(() => {
+        allowedStudioWindowNames.add(name);
+      });
+    }),
     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {
       const popout = threadPopouts.get(name);
       if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
@@ -1575,7 +1668,7 @@ export const make = Effect.gen(function* () {
         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
-      for (const popout of threadPopouts.values()) {
+      for (const popout of [...threadPopouts.values(), ...studioWindows.values()]) {
         yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),

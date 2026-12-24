@@ -657,6 +657,15 @@ export const allowThreadPopout = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const allowStudioWindow = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.ALLOW_STUDIO_WINDOW_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.allowStudioWindow")(function* (name) {
+    yield* (yield* DesktopWindow.DesktopWindow).allowStudioWindow(name);
+  }),
+});
+
 export const revealThreadPopout = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL,
   payload: Schema.String,

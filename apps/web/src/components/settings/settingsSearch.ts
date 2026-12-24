@@ -683,6 +683,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "studio",
+    title: msg("Studio"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "beta studio craft photocraft vectorcraft figcraft filmcraft soundcraft pdfcraft design image editor video editor audio vector pdf",
+      ),
+    ],
+  },
+  {
     id: "bots-beta",
     title: msg("Bots"),
     to: "/settings/labs",
@@ -762,6 +773,14 @@ const SETTINGS_SEARCH_ITEMS = [
         "tandem pill voice speech dictation fragments pause silence partial sentence endpointing",
       ),
     ],
+  },
+  {
+    id: "desktop-control-realtime-voice",
+    title: msg("Real-time voice (experimental)"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem pill voice speech dictation real-time realtime live streaming")],
   },
   {
     id: "tandem-memory",

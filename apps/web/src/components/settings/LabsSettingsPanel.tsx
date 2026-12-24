@@ -70,6 +70,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <StudioRow />
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
@@ -335,6 +336,29 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+function StudioRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("studio")}
+      settingKeys={["studioEnabled"]}
+      description={gt`Edit images, vector art, interface designs, video, audio and PDFs with the Craft apps, in a Studio tab beside any thread or in its own window. Agents can drive the open app. Each app downloads once, the first time you open it.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["studioEnabled"]}
+          checked={settings.studioEnabled}
+          onCheckedChange={(checked) => updateSettings({ studioEnabled: Boolean(checked) })}
+          aria-label={gt`Studio`}
         />
       }
     />
@@ -607,10 +631,36 @@ function DesktopControlRow() {
               <ScopedSwitch
                 settingKeys={["desktopControlCarefulVoice"]}
                 checked={settings.desktopControlCarefulVoice}
-                onCheckedChange={(checked) =>
-                  updateSettings({ desktopControlCarefulVoice: Boolean(checked) })
-                }
+                onCheckedChange={(checked) => {
+                  const enabled = Boolean(checked);
+                  updateSettings(
+                    enabled
+                      ? { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false }
+                      : { desktopControlCarefulVoice: false },
+                  );
+                }}
                 aria-label={gt`Wait for finished sentences`}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            {...searchableSetting("desktop-control-realtime-voice")}
+            settingKeys={["desktopControlRealtimeVoice"]}
+            description={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
+            control={
+              <ScopedSwitch
+                settingKeys={["desktopControlRealtimeVoice"]}
+                checked={settings.desktopControlRealtimeVoice}
+                onCheckedChange={(checked) => {
+                  const enabled = Boolean(checked);
+                  updateSettings(
+                    enabled
+                      ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
+                      : { desktopControlRealtimeVoice: false },
+                  );
+                }}
+                aria-label={gt`Real-time voice (experimental)`}
               />
             }
           />

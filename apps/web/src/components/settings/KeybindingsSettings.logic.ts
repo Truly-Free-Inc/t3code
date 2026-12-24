@@ -620,6 +620,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "teamRelay.open": msg("Sidebar: Show Messaging"),
   "bots.open": msg("Sidebar: Show Bots"),
   "bots.new": msg("Bots: New Bot"),
+  "studio.open": msg("Studio: Open"),
   "theme.select": msg("Theme: Select"),
   "appearance.cycle": msg("Appearance: Cycle"),
   "themeEditor.toggle": msg("Theme Editor: Toggle"),

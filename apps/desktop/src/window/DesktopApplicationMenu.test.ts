@@ -111,6 +111,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     dispatchMenuAction: (action) => Deferred.succeed(selectedAction, action).pipe(Effect.asVoid),
     dispatchSnapShotEvent: () => Effect.void,
     allowThreadPopout: () => Effect.void,
+    allowStudioWindow: () => Effect.void,
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
     zoomMain: (direction) =>

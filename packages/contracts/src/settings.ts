@@ -1676,6 +1676,10 @@ export const ServerSettings = Schema.Struct({
   desktopControlCarefulVoice: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Experimental: Tandem starts on speech while it is spoken. */
+  desktopControlRealtimeVoice: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /**
    * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
    * off clicking by description. See docs/internals/19_desktop-control.md.
@@ -1813,6 +1817,8 @@ export const ServerSettings = Schema.Struct({
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Labs: the Studio surface (Craft apps) and its agent tools. Off hides both. */
+  studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
@@ -2564,6 +2570,7 @@ export const ServerSettingsPatch = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
+  desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2638,6 +2645,7 @@ export const ServerSettingsPatch = Schema.Struct({
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
+  studioEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   botsDefaultRuntimeMode: Schema.optionalKey(RuntimeMode),

@@ -165,6 +165,11 @@ import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
+import * as StudioBundles from "./studio/StudioBundles.ts";
+import * as StudioPacks from "./studio/StudioPacks.ts";
+import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
+import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
@@ -3530,6 +3535,10 @@ const layerWsRpc = (
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const studioBundles = yield* StudioBundles.StudioBundles;
+        const studioPacks = yield* StudioPacks.StudioPacks;
+        const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
+        const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
         const bots = yield* Bots.BotService;
         const routineImport = yield* RoutineImportService.RoutineImportService;
         const botRoutines = yield* BotRoutines.BotRoutines;
@@ -4245,6 +4254,18 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.applyEdits(input)),
             ),
+          [WS_METHODS.studioInstallApp]: (input) =>
+            Effect.annotateCurrentSpan({ "studio.app": input.appId }).pipe(
+              Effect.andThen(studioBundles.prepare(input.appId)),
+            ),
+          [WS_METHODS.studioCreateSaveUrl]: (input) => StudioSave.issueStudioSaveUrl(input),
+          // Read from disk: credits name what is installed, with or without the catalog.
+          [WS_METHODS.studioPackCredits]: (_input) =>
+            Effect.map(studioPacks.credits, (packs) => ({ packs })),
+          [WS_METHODS.studioAutomationConnect]: (input) => studioAutomation.connect(input),
+          [WS_METHODS.studioAutomationReport]: (input) => studioAutomation.report(input),
+          [WS_METHODS.studioAutomationRespond]: (input) => studioAutomation.respond(input),
+          [WS_METHODS.studioFigcraftSession]: (_input) => studioFigcraft.session,
           [WS_METHODS.homeWidgetsDelete]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),
@@ -5499,6 +5520,10 @@ export const layer = Layer.unwrap(
     const botConfigChanges = yield* BotConfigChanges.BotConfigChanges;
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const botBundles = yield* BotBundles.BotBundles;
+    const studioBundles = yield* StudioBundles.StudioBundles;
+    const studioPacks = yield* StudioPacks.StudioPacks;
+    const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
+    const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
     // server.ts provides it; tests that serve this layer alone run without an extension.
     const extensionHost = Option.getOrElse(
       yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
@@ -5537,6 +5562,13 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(StudioBundles.StudioBundles, studioBundles),
+                  Layer.succeed(StudioPacks.StudioPacks, studioPacks),
+                  Layer.succeed(StudioAutomationBroker.StudioAutomationBroker, studioAutomation),
+                ),
+              ),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
@@ -5550,6 +5582,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelay.TeamRelay, teamRelay),
                   Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                   Layer.succeed(TeamRelayPeople.TeamRelayPeople, teamRelayPeople),
+                  Layer.succeed(StudioFigcraftSession.StudioFigcraftSession, studioFigcraft),
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
                   Layer.succeed(TeamRelayThreadInvites.TeamRelayThreadInvites, teamRelayInvites),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),

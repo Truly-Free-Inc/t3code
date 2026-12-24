@@ -39,6 +39,7 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import { windowSlotIdForUrl } from "./studioWindowUrl.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
@@ -117,6 +118,7 @@ function makeFakeBrowserWindow() {
 
   const window = {
     close: vi.fn(),
+    destroy: vi.fn(),
     focus: vi.fn(),
     getBackgroundColor: vi.fn(() => "#000000"),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
@@ -982,6 +984,113 @@ describe("DesktopWindow", () => {
           return callback.mock.lastCall?.[0];
         });
         assert.deepEqual(answers, [false, true]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("opens the Studio page in its own window that outlives the main page's loads", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const studio = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const applicationUrl = vi.mocked(fakeWindow.window.loadURL).mock.lastCall?.[0];
+        const openHandler = vi.mocked(fakeWindow.window.webContents.setWindowOpenHandler).mock
+          .lastCall?.[0];
+        if (!applicationUrl || !openHandler) {
+          return yield* Effect.die("main window was not loaded");
+        }
+        const studioUrl = new URL("/studio?environmentId=env-1&app=app-1", applicationUrl).href;
+        const request = { url: studioUrl, frameName: "t3-studio:1" } as Electron.HandlerDetails;
+
+        assert.deepEqual(openHandler(request), { action: "deny" });
+        yield* desktopWindow.allowStudioWindow("t3-studio:1");
+        // The ticket holds only for the app's own /studio page under its exact name.
+        assert.deepEqual(openHandler({ ...request, frameName: "other" }), { action: "deny" });
+        assert.deepEqual(
+          openHandler({ ...request, url: new URL("/settings", applicationUrl).href }),
+          { action: "deny" },
+        );
+        assert.deepEqual(openHandler({ ...request, url: "https://example.com/studio" }), {
+          action: "deny",
+        });
+        const admitted = openHandler(request);
+        assert.strictEqual(admitted.action, "allow");
+        const options =
+          admitted.action === "allow" ? admitted.overrideBrowserWindowOptions : undefined;
+        assert.deepEqual(
+          [options?.width, options?.height, options?.titleBarStyle],
+          [1024, 900, "hiddenInset"],
+        );
+        // Electron does not pass the opener's preload on, and Studio's client needs the bridge.
+        assert.isString(options?.webPreferences?.preload);
+        assert.deepEqual(openHandler(request), { action: "deny" });
+        // Desktop routes with hash history, so the web side opens `#/studio?…`.
+        yield* desktopWindow.allowStudioWindow("t3-studio:2");
+        const hashRequest = {
+          url: new URL("/#/studio?environmentId=env-1", applicationUrl).href,
+          frameName: "t3-studio:2",
+        } as Electron.HandlerDetails;
+        assert.strictEqual(openHandler(hashRequest).action, "allow");
+        yield* desktopWindow.allowStudioWindow("t3-studio:3");
+        assert.deepEqual(
+          openHandler({
+            url: new URL("/#/studios", applicationUrl).href,
+            frameName: "t3-studio:3",
+          } as Electron.HandlerDetails),
+          { action: "deny" },
+        );
+        // The admitted page's preload reports its own split-layout slot, apart from the main window.
+        assert.deepEqual(
+          [
+            studioUrl,
+            hashRequest.url,
+            applicationUrl,
+            new URL("/#/studios", applicationUrl).href,
+          ].map(windowSlotIdForUrl),
+          ["studio", "studio", "main", "main"],
+        );
+
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        const didNavigate = fakeWindow.webContentsListeners.get("did-navigate");
+        if (!didCreateWindow || !didNavigate) {
+          return yield* Effect.die("main window listeners were not registered");
+        }
+        const setBackgroundThrottling = vi.mocked(
+          fakeWindow.window.webContents.setBackgroundThrottling,
+        );
+        setBackgroundThrottling.mockClear();
+        // Only the pop-out, which the main page draws, keeps that page from being throttled.
+        didCreateWindow(studio.window, { frameName: "t3-studio:1", url: studioUrl });
+        assert.deepEqual(setBackgroundThrottling.mock.calls, []);
+        didCreateWindow(popout.window, { frameName: "t3-thread-popout:1", url: "about:blank" });
+        assert.deepEqual(setBackgroundThrottling.mock.calls, [[false]]);
+
+        const studioNavigate = studio.webContentsListeners.get("will-navigate");
+        if (!studioNavigate) {
+          return yield* Effect.die("studio will-navigate listener was not registered");
+        }
+        const sameOrigin = { preventDefault: vi.fn() };
+        studioNavigate(sameOrigin, new URL("/studio?app=app-2", applicationUrl).href);
+        const external = { preventDefault: vi.fn() };
+        studioNavigate(external, "https://example.com/");
+        assert.deepEqual(
+          [sameOrigin.preventDefault.mock.calls.length, external.preventDefault.mock.calls.length],
+          [0, 1],
+        );
+
+        didNavigate();
+        assert.equal(vi.mocked(popout.window.destroy).mock.calls.length, 1);
+        assert.equal(vi.mocked(studio.window.destroy).mock.calls.length, 0);
       }).pipe(Effect.provide(layer));
     }),
   );

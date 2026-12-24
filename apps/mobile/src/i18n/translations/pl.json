@@ -3490,6 +3490,8 @@
   "527bcefa90d24de5": [
     ["count", "plural", { "few": ["Próbowano użyć sterowania urządzeniem ", ["count"], " razy"], "many": ["Próbowano użyć sterowania urządzeniem ", ["count"], " razy"], "one": ["Próbowano użyć sterowania urządzeniem ", ["count"], " raz"], "other": ["Próbowano użyć sterowania urządzeniem ", ["count"], " razy"] }]
   ],
+  "88ce43b22f469266": [["count", "plural", { "one": ["Used Studio ", ["count"], " time"], "other": ["Used Studio ", ["count"], " times"] }]],
+  "9232e09982c08e5e": [["count", "plural", { "one": ["Tried to use Studio ", ["count"], " time"], "other": ["Tried to use Studio ", ["count"], " times"] }]],
   "44ffe89f0d8b4186": [
     ["count", "plural", { "few": ["Sprawdzono możliwości orkiestracji ", ["count"], " razy"], "many": ["Sprawdzono możliwości orkiestracji ", ["count"], " razy"], "one": ["Sprawdzono możliwości orkiestracji ", ["count"], " raz"], "other": ["Sprawdzono możliwości orkiestracji ", ["count"], " razy"] }]
   ],
@@ -5763,6 +5765,11 @@
   "e302d19ce54a659b": "Otwórz urządzenie w panelu Device",
   "23556f5bd5185c9e": "Wykonaj zrzut ekranu urządzenia",
   "0cc9f1ce3cd262ed": "Zamknij urządzenie",
+  "44f288a1b9fda9b0": "Open an app in Studio",
+  "54ce80647d09a141": "Check Studio",
+  "fb37c32887da64b2": "Find Studio commands",
+  "ddceb22508393c75": "Run a Studio command",
+  "172ea073d6a4d158": "Inspect the Studio app",
   "db33e42cde6e999b": "Uruchom zaplanowane zadanie",
   "98523561eba124b7": "Zarządzaj wiadomościami w kolejce",
   "d2979ed0d123c217": "Obsłuż oczekujące pytania",
@@ -7037,6 +7044,7 @@
   "b97458947ebf9019": "klonuj do folderów hosta",
   "a9030c9eba6d00fd": "połącz maszynę",
   "1760c55a7a195c2c": "pamięć podręczna klonów",
+  "ab9933163a5b6745": "tandem real-time voice",
   "356b52cd742988fa": "kompaktowanie w tle",
   "e35396ecf826c594": "Nie udało się zaimportować udostępnionej treści",
   "e081de9587c0d7b0": "Nie udało się zapisać udostępnionej treści.",
@@ -8264,6 +8272,8 @@
   "9692f3ee02de4e1c": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
   "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
   "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
+  "f4c2443db8255c7b": "Tandem: real-time voice (experimental)",
+  "d3930e19b8c98a57": "Tandem starts on your words while you speak. Sends wait until you finish.",
   "f612e2a6bfb53f53": "Tandem answers on screen",
   "06334bf0d65bd424": "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
   "1c4623bdc82bba4d": "Tandem memory",
@@ -8353,6 +8363,5 @@
   "76d971e4bb0bb02c": "Nie udało się załadować logowania T3 Connect.",
   "55253b2649fa3c7a": "Nie udało się załadować logowania T3 Connect na tym urządzeniu",
   "c2ab471c74abf17c": "Odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
-  "9e2a4250338e7b0b": "Jeśli nadal się nie ładuje, zaloguj się ponownie do T3 Connect w Ustawieniach.",
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "9e2a4250338e7b0b": "Jeśli nadal się nie ładuje, zaloguj się ponownie do T3 Connect w Ustawieniach."
 }

@@ -88,14 +88,6 @@ func overlayPanel(frame: NSRect, levelOffset: Int) -> NSPanel {
 
 struct Stopped: Error {}
 
-final class StopSignal {
-  private let lock = NSLock()
-  private var reason: String?
-  var current: String? { lock.withLock { reason } }
-  func set(_ why: String) { lock.withLock { if reason == nil { reason = why } } }
-  func clear() { lock.withLock { reason = nil } }
-}
-
 let stopSignal = StopSignal()
 func stopRequested() -> Bool { stopSignal.current != nil }
 
@@ -116,8 +108,6 @@ final class Session {
   private var tracked = false
   private var idle: DispatchWorkItem?
   private static let quiet: TimeInterval = 20
-
-  var busy: Bool { onMain { running > 0 } }
 
   func begin(_ status: String) {
     idle?.cancel()
@@ -431,8 +421,8 @@ func run(step: [String: Any]) throws -> [String: Any] {
   return done()
 }
 
-func act(_ steps: [[String: Any]]) -> [String: Any] {
-  stopSignal.clear()
+func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
+  stopSignal.begin(generation: generation)
   // Pointer stays borrowed across the turn (not released between batches/flushes); only released on
   // Session.finish or immediate user physical mouse takeover.
   defer {
@@ -505,7 +495,7 @@ func handle(_ line: String) async {
     let steps = request["steps"] as? [[String: Any]] ?? []
     onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
     defer { DispatchQueue.main.async { session.end() } }
-    answer(act(steps))
+    answer(act(steps, generation: request["generation"] as? Int ?? 0))
   case "launcher":
     onMain { launcher.summon() }
     answer([:])
@@ -525,7 +515,16 @@ func handle(_ line: String) async {
     answer([:])
   case "voice":
     let careful = request["careful"] as? Bool ?? false
-    onMain { launcher.carefulVoice = careful }
+    let realtime = request["realtime"] as? Bool ?? false
+    onMain {
+      launcher.carefulVoice = careful
+      launcher.realtimeVoice = realtime
+    }
+    answer([:])
+  case "ack":
+    if let utteranceId = request["id"] as? String, let rev = request["rev"] as? Int {
+      onMain { launcher.acked(id: utteranceId, rev: rev) }
+    }
     answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
