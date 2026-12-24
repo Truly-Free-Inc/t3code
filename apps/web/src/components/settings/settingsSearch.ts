@@ -1406,7 +1406,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-failover",
-    title: msg("Switch provider automatically"),
+    title: msg("Switch harness automatically"),
     to: "/settings/providers",
     searchTerms: [
       msg("failover fallback usage rate limit quota credits sign in expired switch provider order"),
@@ -1427,7 +1427,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-auto-update",
-    title: msg("Automatically update provider CLIs"),
+    title: msg("Automatically update harness CLIs"),
     to: "/settings/providers",
     providerSettingsOnly: true,
   },
