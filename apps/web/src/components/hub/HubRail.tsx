@@ -6,7 +6,7 @@ import {
   LayoutGridIcon,
   MessagesSquareIcon,
   SettingsIcon,
-  SquareTerminalIcon,
+  createLucideIcon,
 } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -34,6 +34,14 @@ import { splitDragSourceProps } from "../split/useSplitDrag";
 import { T3Wordmark } from "../T3Wordmark";
 import { useSidebarMobile } from "../ui/sidebar";
 import { useHubRailSlot } from "./hubRail.logic";
+
+// Lucide's square-terminal. Imported from there, it is shared with a lazy page and becomes one more
+// file every page downloads at startup.
+const AgentsIcon = createLucideIcon("square-terminal", [
+  ["path", { d: "m7 11 2-2-2-2", key: "prompt" }],
+  ["path", { d: "M11 13h4", key: "input" }],
+  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2", key: "frame" }],
+]);
 
 const SETTINGS_TARGET: PaneTarget = { kind: "settings", section: "general" };
 
@@ -119,7 +127,7 @@ function HubRailSections({
     <>
       <HubRailButton
         {...sectionProps("code")}
-        icon={<SquareTerminalIcon />}
+        icon={<AgentsIcon />}
         label={gt`Agents`}
         badge={
           <CodeSwitcherBadge
