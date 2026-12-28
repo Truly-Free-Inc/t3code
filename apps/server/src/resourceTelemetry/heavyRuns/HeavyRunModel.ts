@@ -202,7 +202,7 @@ export interface QueuedRun {
 }
 
 /** How many runs share the cores: each one starts several workers of its own. */
-export const runPlaces = (cores: number) => Math.max(1, Math.floor(cores / 6));
+const runPlaces = (cores: number) => Math.max(1, Math.floor(cores / 6));
 
 /**
  * The waiting runs to start now, oldest first. With nothing running one always starts, so the
