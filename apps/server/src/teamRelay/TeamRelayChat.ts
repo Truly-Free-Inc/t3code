@@ -87,6 +87,7 @@ import {
   TYPING_THROTTLE_SECONDS,
   typingDraft,
 } from "./presence.ts";
+import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
 import { DELETED_TOPIC, HOST_TOPIC, parseInvite, redeemTags } from "./threadInvites.ts";
@@ -706,6 +707,11 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
+    const myPersonId = yield* relay.call("teamrelay.whoami", []).pipe(
+      Effect.flatMap(decodeIdentity),
+      Effect.map((identity): string | undefined => identity.personId),
+      Effect.orElseSucceed((): string | undefined => undefined),
+    );
     const hosts = hostStatus(hostBeats, now);
     // Owned shared threads name their local thread in the host's create event (9007).
     const owned = [
@@ -807,7 +813,17 @@ const make = Effect.gen(function* () {
     // Approval can precede the first profile. The directory also includes pending, disabled
     // and personal bots visible to the owner or an admin, never channel invite targets.
     const teamBots = new Set<string>();
+    // An Admin's bot list and profile list hold everyone's bots. A bot this person cannot message
+    // is left out of the people list entirely: its name, key and photo go to no client.
+    const allowedBots = messageableBotPubkeys(botDirectory, myPersonId);
+    for (const pubkey of bots) {
+      if (allowedBots.has(pubkey)) continue;
+      bots.delete(pubkey);
+      people.delete(pubkey);
+      pictures.delete(pubkey);
+    }
     for (const bot of botDirectory) {
+      if (!allowedBots.has(bot.pubkey)) continue;
       bots.add(bot.pubkey);
       if (bot.kind !== "team" || teamRelayBotState(bot) !== "live") continue;
       teamBots.add(bot.pubkey);
