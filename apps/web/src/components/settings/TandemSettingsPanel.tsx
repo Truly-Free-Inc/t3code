@@ -165,9 +165,25 @@ function ClickFinderRows() {
     <>
       <SettingsRow
         serverScoped
+        {...searchableSetting("tandem-click-finder-trusphere")}
+        settingKeys={["desktopControlClickFinderViaTruSphere"]}
+        description={gt`Route click-by-description lookups through your signed-in TruSphere account when no custom Click finder URL is set.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["desktopControlClickFinderViaTruSphere"]}
+            checked={settings.desktopControlClickFinderViaTruSphere}
+            onCheckedChange={(checked) =>
+              updateSettings({ desktopControlClickFinderViaTruSphere: Boolean(checked) })
+            }
+            aria-label={gt`Use TruSphere click finder`}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
         {...searchableSetting("tandem-click-finder-url")}
         settingKeys={["desktopControlClickFinderUrl"]}
-        description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}
+        description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Overrides TruSphere when set; leave empty to use TruSphere or turn this off.`}
         control={
           <DraftInput
             size="sm"

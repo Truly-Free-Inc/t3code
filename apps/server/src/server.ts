@@ -759,10 +759,12 @@ const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
 // The build's extension, signing its remote calls with the same binding.
 const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
 
-// Work feed tokens, fetched from TruSphere with the same binding.
-const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(
-  Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
+const layerTruSphereSignedHttp = SignedHttpClient.layerLive.pipe(
+  Layer.provide(layerTruSphereCredential),
 );
+
+// Work feed tokens, fetched from TruSphere with the same binding.
+const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(Layer.provide(layerTruSphereSignedHttp));
 const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
   Layer.provide(layerWorkUpdateToken),
 );
@@ -1693,6 +1695,7 @@ export const layerApplication = Layer.unwrap(
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
       Layer.provideMerge(DesktopControl.layerLauncher),
       Layer.provideMerge(TandemTaskLedger.layer),
+      Layer.provideMerge(layerTruSphereSignedHttp),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),

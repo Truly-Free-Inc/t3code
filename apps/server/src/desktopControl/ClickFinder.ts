@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 
 /** A JPEG frame of one display, as sent to the agent and to the click finder. */
 export interface Frame {
@@ -29,7 +30,8 @@ export class ClickFinderError extends Schema.TaggedError<ClickFinderError>()("Cl
 
 /**
  * Holo-3.1 turns "the Send button" into a point on a screenshot. It runs behind an OpenAI-style
- * chat API (docs/internals/19_desktop-control.md); its answer is 0–1000 on each axis.
+ * chat API (docs/internals/19_desktop-control.md), either directly at a configured URL or proxied
+ * through the signed-in TruSphere account; its answer is 0–1000 on each axis.
  */
 export class ClickFinder extends Context.Service<
   ClickFinder,
@@ -43,6 +45,8 @@ export class ClickFinder extends Context.Service<
     readonly prefetch: (frame: Frame) => Effect.Effect<void>;
   }
 >()("t3/desktopControl/ClickFinder") {}
+
+export const TRUSPHERE_CLICK_FINDER_PATH = "/api/v1/trucode/click-finder/v1/chat/completions";
 
 // H Company's grounding prompt and schema for Holo-3.1; the full schema gives cleaner JSON than
 // a short one.
@@ -103,27 +107,48 @@ const Completion = Schema.Struct({
   ),
 });
 const decodeCompletion = Schema.decodeUnknownEffect(Completion);
+const decodeCompletionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Completion));
 
 const LOCATE_TIMEOUT = Duration.seconds(30);
 const PREFETCH_TIMEOUT = Duration.seconds(15);
+const LOCATE_TIMEOUT_MS = 30_000;
+const PREFETCH_TIMEOUT_MS = 15_000;
+const textDecoder = new TextDecoder();
+
+type ClickFinderTarget =
+  | { readonly kind: "direct"; readonly url: string; readonly key: string }
+  | { readonly kind: "trusphere"; readonly client: SignedHttpClient.SignedHttpClient["Service"] };
 
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const settings = yield* ServerSettingsService;
+  const signedHttp = yield* Effect.serviceOption(SignedHttpClient.SignedHttpClient);
 
-  const endpoint = Effect.gen(function* () {
+  const endpoint: Effect.Effect<ClickFinderTarget | undefined> = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(Effect.option);
     if (Option.isNone(current)) return undefined;
+
+    // A configured direct URL always wins over the TruSphere proxy.
     const url = current.value.desktopControlClickFinderUrl.trim().replace(/\/+$/, "");
-    if (url === "" || !URL.canParse(url)) return undefined;
-    const key = yield* requireSettingsSecretLiteral(
-      current.value.desktopControlClickFinderKey,
-      current.value.secretProviders,
-    ).pipe(Effect.orElseSucceed(() => ""));
-    return { url: `${url}/v1/chat/completions`, key };
+    if (url !== "" && URL.canParse(url)) {
+      const key = yield* requireSettingsSecretLiteral(
+        current.value.desktopControlClickFinderKey,
+        current.value.secretProviders,
+      ).pipe(Effect.orElseSucceed(() => ""));
+      return { kind: "direct", url: `${url}/v1/chat/completions`, key } as const;
+    }
+
+    if (current.value.desktopControlClickFinderViaTruSphere && Option.isSome(signedHttp)) {
+      const base = yield* signedHttp.value.baseUrl.pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(base)) {
+        return { kind: "trusphere", client: signedHttp.value } as const;
+      }
+    }
+
+    return undefined;
   });
 
-  const post = (target: { url: string; key: string }, payload: unknown) =>
+  const postDirect = (target: { readonly url: string; readonly key: string }, payload: unknown) =>
     HttpClientRequest.post(target.url).pipe(
       HttpClientRequest.acceptJson,
       target.key === "" ? (request) => request : HttpClientRequest.bearerToken(target.key),
@@ -132,6 +157,19 @@ const make = Effect.gen(function* () {
       // A redirect could carry the key to another host.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
     );
+
+  const postTruSphere = (
+    client: SignedHttpClient.SignedHttpClient["Service"],
+    payload: unknown,
+    timeoutMillis: number,
+  ) =>
+    client.execute({
+      method: "POST",
+      path: TRUSPHERE_CLICK_FINDER_PATH,
+      json: payload,
+      timeoutMillis,
+      label: "tandem-click-finder",
+    });
 
   const configured = endpoint.pipe(Effect.map((target) => target !== undefined));
 
@@ -145,38 +183,76 @@ const make = Effect.gen(function* () {
     }
     const failed = (why: string) =>
       new ClickFinderError({ reason: `The click finder ${why}. Use X Y instead.` });
-    const response = yield* post(target, body(frame, description, false)).pipe(
-      Effect.timeoutOrElse({
-        duration: LOCATE_TIMEOUT,
-        orElse: () => Effect.fail(failed("took too long")),
-      }),
-      Effect.mapError((error) =>
-        isClickFinderError(error) ? error : failed("could not be reached"),
-      ),
-    );
-    if (response.status === 401 || response.status === 403) {
-      return yield* failed("refused The Hub's key");
+    const payload = body(frame, description, false);
+
+    let completion: typeof Completion.Type;
+    if (target.kind === "direct") {
+      const response = yield* postDirect(target, payload).pipe(
+        Effect.timeoutOrElse({
+          duration: LOCATE_TIMEOUT,
+          orElse: () => Effect.fail(failed("took too long")),
+        }),
+        Effect.mapError((error) =>
+          isClickFinderError(error) ? error : failed("could not be reached"),
+        ),
+      );
+      if (response.status === 401 || response.status === 403) {
+        return yield* failed("refused The Hub's key");
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return yield* failed(`answered ${response.status}`);
+      }
+      completion = yield* response.json.pipe(
+        Effect.flatMap(decodeCompletion),
+        Effect.mapError(() => failed("answered in a form The Hub does not read")),
+      );
+    } else {
+      const response = yield* postTruSphere(target.client, payload, LOCATE_TIMEOUT_MS).pipe(
+        Effect.timeoutOrElse({
+          duration: LOCATE_TIMEOUT,
+          orElse: () => Effect.fail(failed("took too long")),
+        }),
+        Effect.mapError((error) => {
+          if (isClickFinderError(error)) return error;
+          if (error.reason === "sign-in-required") {
+            return failed("refused The Hub's TruSphere sign-in");
+          }
+          if (error.reason === "not-configured") {
+            return failed("needs a TruSphere sign-in");
+          }
+          return failed("could not be reached");
+        }),
+      );
+      if (response.status === 401 || response.status === 403) {
+        return yield* failed("refused The Hub's TruSphere sign-in");
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return yield* failed(`answered ${response.status}`);
+      }
+      completion = yield* decodeCompletionJson(textDecoder.decode(response.body)).pipe(
+        Effect.mapError(() => failed("answered in a form The Hub does not read")),
+      );
     }
-    if (response.status < 200 || response.status >= 300) {
-      return yield* failed(`answered ${response.status}`);
-    }
-    const completion = yield* response.json.pipe(
-      Effect.flatMap(decodeCompletion),
-      Effect.mapError(() => failed("answered in a form The Hub does not read")),
-    );
+
     const text = completion.choices[0].message.content ?? "";
     const point = parsePoint(text);
     if (point === undefined) return yield* failed(`gave no point (it said "${text.slice(0, 80)}")`);
     return point;
   });
 
-  const prefetch = (frame: Frame) =>
+  const prefetch = (frame: Frame): Effect.Effect<void> =>
     endpoint.pipe(
-      Effect.flatMap((target) =>
-        target === undefined ? Effect.void : post(target, body(frame, "", true)),
-      ),
-      Effect.timeout(PREFETCH_TIMEOUT),
-      Effect.ignore,
+      Effect.flatMap((target): Effect.Effect<void> => {
+        if (target === undefined) return Effect.void;
+        const payload = body(frame, "", true);
+        if (target.kind === "direct") {
+          return postDirect(target, payload).pipe(Effect.timeout(PREFETCH_TIMEOUT), Effect.ignore);
+        }
+        return postTruSphere(target.client, payload, PREFETCH_TIMEOUT_MS).pipe(
+          Effect.timeout(PREFETCH_TIMEOUT),
+          Effect.ignore,
+        );
+      }),
     );
 
   return ClickFinder.of({ configured, locate, prefetch });
