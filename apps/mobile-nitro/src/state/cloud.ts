@@ -19,6 +19,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
+import {
+  finishTruSphereSignIn,
+  revokeTeamRelayKey,
+  startTruSphereSignIn,
+  TEAM_RELAY_SESSION_TOKEN,
+  type PendingTruSphereSignIn,
+  type TeamRelayAccount,
+} from "@t3tools/client-runtime/team-relay-account";
 import { useAtomValue } from "@effect/atom-react";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
@@ -30,9 +38,25 @@ import {
   setPushRegistrationSession,
   unregisterPushDevice,
 } from "../features/notifications/pushRegistration.ts";
-import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
+import {
+  CLERK_PUBLISHABLE_KEY,
+  CLERK_RELAY_JWT_TEMPLATE,
+  TEAM_RELAY_CONFIG,
+  TEAM_RELAY_RETURN_URL,
+} from "../cloud/config.ts";
+import { deleteDpopProofKey } from "../cloud/dpop.ts";
+import {
+  deleteStoredTeamRelayAccount,
+  getTeamRelayAccount,
+  loadStoredTeamRelayAccount,
+  registerTeamRelayInactiveHandler,
+  saveStoredTeamRelayAccount,
+  setTeamRelayAccountState,
+} from "../cloud/teamRelayStore.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
+import { clearMessagingPrefs } from "../features/messaging/messagingPrefsStore.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
+import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -174,8 +198,120 @@ function restoreClerkSession(): Promise<void> {
     .finally(() => markStartupPhase("Clerk restore finished"));
 }
 
-/** Configures Clerk and restores a stored session. Call once at app start; later calls share it. */
+const readTeamRelaySessionToken = async () => TEAM_RELAY_SESSION_TOKEN;
+
+function activateTeamRelay(account: TeamRelayAccount): void {
+  setTeamRelayAccountState(account);
+  setManagedRelaySession(appAtomRegistry, {
+    accountId: account.personId,
+    readClerkToken: readTeamRelaySessionToken,
+  });
+  rememberRelayAccount(account.personId, readTeamRelaySessionToken);
+  appAtomRegistry.set(cloudAccountAtom, {
+    userId: account.personId,
+    email: account.displayName.trim() ? account.displayName : null,
+  });
+}
+
+let pendingTruSphereSignIn: {
+  readonly pending: PendingTruSphereSignIn;
+  readonly onAccountSignedIn?: ((accountId: string) => void) | undefined;
+  readonly onDismiss?: (() => void) | undefined;
+} | null = null;
+
+const startTruSphereSignInCommand = createRuntimeCommand(relayAtomRuntime, {
+  label: "nitro:cloud:start-trusphere-sign-in",
+  execute: (input: Parameters<typeof startTruSphereSignIn>[0]) => startTruSphereSignIn(input),
+});
+
+const finishTruSphereSignInCommand = createRuntimeCommand(relayAtomRuntime, {
+  label: "nitro:cloud:finish-trusphere-sign-in",
+  execute: (input: Parameters<typeof finishTruSphereSignIn>[0]) => finishTruSphereSignIn(input),
+});
+
+const revokeTeamRelayKeyCommand = createRuntimeCommand(relayAtomRuntime, {
+  label: "nitro:cloud:revoke-team-relay-key",
+  execute: (account: TeamRelayAccount) => revokeTeamRelayKey(account),
+});
+
+/** Handles `<scheme>://auth/trusphere-return` links delivered by the system browser. */
+export async function handleTruSphereReturnUrl(url: string): Promise<boolean> {
+  if (!url.includes("://auth/trusphere-return")) return false;
+  const active = pendingTruSphereSignIn;
+  if (active === null) return true;
+  pendingTruSphereSignIn = null;
+  try {
+    const finished = await runAtomCommand(
+      appAtomRegistry,
+      finishTruSphereSignInCommand,
+      { pending: active.pending, link: url },
+      { reportFailure: false, reportDefect: false },
+    );
+    if (finished._tag !== "Success") return true;
+    const account = finished.value;
+    const previous = getTeamRelayAccount();
+    if (previous !== null && previous.personId !== account.personId) {
+      await removeTeamRelayEnvironmentsLocal();
+    }
+    if (previous !== null && previous.secretKey !== account.secretKey) {
+      void runAtomCommand(appAtomRegistry, revokeTeamRelayKeyCommand, previous, {
+        reportFailure: false,
+        reportDefect: false,
+      });
+    }
+    saveStoredTeamRelayAccount(account);
+    activateTeamRelay(account);
+    appAtomRegistry.set(cloudAccountLoadedAtom, true);
+    active.onAccountSignedIn?.(account.personId);
+  } catch {
+    // Sign-in failed or was cancelled; leave the previous state intact.
+  } finally {
+    active.onDismiss?.();
+  }
+  return true;
+}
+
+async function removeTeamRelayEnvironmentsLocal(): Promise<void> {
+  await clearMessagingPrefs();
+  for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
+    const result = await runAtomCommand(appAtomRegistry, command, undefined);
+    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  }
+}
+
+let activeTeamRelaySignOut: Promise<void> | null = null;
+
+registerTeamRelayInactiveHandler((account) => {
+  const current = getTeamRelayAccount();
+  if (current === null || current.secretKey !== account.secretKey) return;
+  if (activeTeamRelaySignOut !== null) return;
+  activeTeamRelaySignOut = (async () => {
+    setTeamRelayAccountState(null);
+    deactivate();
+    deleteStoredTeamRelayAccount();
+    deleteDpopProofKey(t3Platform());
+    await removeTeamRelayEnvironmentsLocal().catch(() => undefined);
+  })().finally(() => {
+    activeTeamRelaySignOut = null;
+  });
+});
+
+/** Configures the account provider and restores a stored session. Call once at app start. */
 export function startCloudAccount(): Promise<void> {
+  const teamRelayConfig = TEAM_RELAY_CONFIG;
+  if (teamRelayConfig !== null) {
+    started ??= Promise.resolve().then(() => {
+      const stored = loadStoredTeamRelayAccount();
+      if (stored !== null && stored.relayUrl === teamRelayConfig.relayUrl) {
+        activateTeamRelay(stored);
+      } else {
+        setTeamRelayAccountState(null);
+        deactivate();
+      }
+      appAtomRegistry.set(cloudAccountLoadedAtom, true);
+    });
+    return started;
+  }
   ensureRetryOnActive();
   started ??= restoreClerkSession()
     .then(() => {
@@ -190,8 +326,8 @@ export function startCloudAccount(): Promise<void> {
 }
 
 /**
- * Presents the T3 Account sheet (Clerk's sign-in, then its profile with `connectPage` as the
- * "T3 Connect" page). Signing out from the profile drops this device's relay state too.
+ * Presents the account sheet (Clerk, or TruSphere browser OAuth in Team Relay builds).
+ * Signing out drops this device's relay state too.
  * `onAccountSignedIn` runs once the sheet closes on an account that signed in while it was open.
  */
 export async function presentCloudAccount(
@@ -200,6 +336,28 @@ export async function presentCloudAccount(
   onDismiss?: () => void,
 ): Promise<void> {
   await startCloudAccount();
+  if (TEAM_RELAY_CONFIG !== null) {
+    const existing = getTeamRelayAccount();
+    if (existing !== null) {
+      await signOutOfConnect();
+      onDismiss?.();
+      return;
+    }
+    const startedResult = await runAtomCommand(
+      appAtomRegistry,
+      startTruSphereSignInCommand,
+      {
+        config: TEAM_RELAY_CONFIG,
+        returnUrl: TEAM_RELAY_RETURN_URL,
+      },
+      { reportFailure: false, reportDefect: false },
+    );
+    if (startedResult._tag !== "Success") throw squashAtomCommandFailure(startedResult);
+    const { pending, authorizeUrl } = startedResult.value;
+    pendingTruSphereSignIn = { pending, onAccountSignedIn, onDismiss };
+    await t3Platform().openURL(authorizeUrl);
+    return;
+  }
   const before = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
   nativeClerk().presentAccount(
     connectPage,
@@ -219,15 +377,32 @@ const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
     ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
 });
 
-/** Drops relay environments and relay tokens locally, then ends the Clerk session. */
+/** Drops relay environments and relay tokens locally, then ends the account session. */
 export async function signOutOfConnect(): Promise<void> {
+  if (TEAM_RELAY_CONFIG !== null) {
+    if (activeTeamRelaySignOut !== null) return activeTeamRelaySignOut;
+    const account = getTeamRelayAccount();
+    activeTeamRelaySignOut = (async () => {
+      if (account !== null) {
+        await runAtomCommand(appAtomRegistry, revokeTeamRelayKeyCommand, account, {
+          reportFailure: false,
+          reportDefect: false,
+        }).catch(() => undefined);
+      }
+      setTeamRelayAccountState(null);
+      deactivate();
+      deleteStoredTeamRelayAccount();
+      deleteDpopProofKey(t3Platform());
+      await removeTeamRelayEnvironmentsLocal();
+    })().finally(() => {
+      activeTeamRelaySignOut = null;
+    });
+    return activeTeamRelaySignOut;
+  }
   // Before the session ends, so the relay stops pushing to this device.
   await unregisterPushDevice(readRelayClerkToken).catch(() => undefined);
   deactivate();
-  for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
-    const result = await runAtomCommand(appAtomRegistry, command, undefined);
-    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-  }
+  await removeTeamRelayEnvironmentsLocal();
   await nativeClerk().signOut();
 }
 

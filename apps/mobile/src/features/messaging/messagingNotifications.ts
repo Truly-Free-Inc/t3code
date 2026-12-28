@@ -1,0 +1,149 @@
+import { messagingNotifyReason } from "@t3tools/client-runtime/state/team-relay-messaging";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Notifications from "expo-notifications";
+import { getMessages, msg } from "gt-react-native";
+import { Platform } from "react-native";
+
+import { environmentServerConfigsAtom } from "../../state/server";
+import { buildMessagingNotificationContent } from "./messagingNotificationContent";
+import { readMessagingPrefs } from "./messagingPrefsStore";
+import { messagingEnvironmentIdAtom, teamRelayEnvironment } from "./messagingState";
+
+const MESSAGING_ANDROID_CHANNEL_ID = "messaging-alerts";
+
+const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
+  AsyncResult.isSuccess(result) ? result.value : null;
+
+let androidChannelReady = false;
+
+async function ensureAndroidMessagingChannel(): Promise<void> {
+  if (Platform.OS !== "android" || androidChannelReady) return;
+  const resolve = await getMessages();
+  await Notifications.setNotificationChannelAsync(MESSAGING_ANDROID_CHANNEL_ID, {
+    name: resolve(msg("Messages")),
+    importance: Notifications.AndroidImportance.HIGH,
+  });
+  androidChannelReady = true;
+}
+
+async function scheduleLocalMessagingNotification(input: {
+  readonly environmentId: EnvironmentId;
+  readonly overview: TeamRelayChatOverview;
+  readonly conversationKey: string;
+  readonly message: TeamRelayChatMessage;
+}): Promise<void> {
+  const permissions = await Notifications.getPermissionsAsync();
+  if (!permissions.granted) return;
+  await ensureAndroidMessagingChannel();
+  const resolve = await getMessages();
+  const { title, body } = buildMessagingNotificationContent({
+    overview: input.overview,
+    conversationKey: input.conversationKey,
+    message: input.message,
+    resolve,
+  });
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title,
+      body,
+      sound: true,
+      ...(Platform.OS === "android" ? { channelId: MESSAGING_ANDROID_CHANNEL_ID } : {}),
+      // Opaque routing keys only; notificationPayload.ts routes these via messagingPushPath.
+      data: {
+        environmentId: input.environmentId,
+        conversationKey: input.conversationKey,
+        ...(input.message.rootId ? { rootId: input.message.rootId } : {}),
+      },
+    },
+    trigger: null,
+  });
+}
+
+/**
+ * Watches the active Messaging environment for incoming DMs and mentions and fires local OS
+ * notifications when notification permission is granted. Message text is never logged.
+ */
+export function installMessagingNotifications(registry: AtomRegistry.AtomRegistry): () => void {
+  let watching: { readonly environmentId: EnvironmentId; readonly stop: () => void } | null = null;
+  let overview: TeamRelayChatOverview | null = null;
+  let lastSequence = 0;
+
+  const stopWatching = () => {
+    watching?.stop();
+    watching = null;
+    overview = null;
+    lastSequence = 0;
+  };
+
+  const watchEnvironment = (environmentId: EnvironmentId) => {
+    stopWatching();
+    const stopOverview = registry.subscribe(
+      teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
+      (result) => {
+        overview = valueOf(result);
+      },
+      { immediate: true },
+    );
+    const stopIncoming = registry.subscribe(
+      teamRelayEnvironment.chatIncoming({
+        environmentId,
+        input: { conversation: null, incoming: true },
+      }),
+      (result) => {
+        const state = valueOf(result);
+        if (state === null || state.sequence <= lastSequence) return;
+        const fresh = state.events.filter((entry) => entry.sequence > lastSequence);
+        lastSequence = state.sequence;
+        if (overview === null || fresh.length === 0) return;
+        const serverConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
+        if (serverConfig?.settings.messagingDoNotDisturb === true) return;
+        const overrides = readMessagingPrefs().notifyOverrides;
+        const now = Date.now() / 1000;
+        for (const entry of fresh) {
+          const reason = messagingNotifyReason({
+            overview,
+            key: entry.key,
+            message: entry.message,
+            inThread: entry.inThread,
+            global: "dms-and-mentions",
+            overrides,
+            now,
+          });
+          if (reason === null) continue;
+          void scheduleLocalMessagingNotification({
+            environmentId,
+            overview,
+            conversationKey: entry.key,
+            message: entry.message,
+          }).catch(() => undefined);
+        }
+      },
+      { immediate: true },
+    );
+    watching = {
+      environmentId,
+      stop: () => {
+        stopOverview();
+        stopIncoming();
+      },
+    };
+  };
+
+  const stopEnvironment = registry.subscribe(
+    messagingEnvironmentIdAtom,
+    (environmentId) => {
+      if (environmentId === watching?.environmentId) return;
+      if (environmentId === null) stopWatching();
+      else watchEnvironment(environmentId);
+    },
+    { immediate: true },
+  );
+
+  return () => {
+    stopEnvironment();
+    stopWatching();
+  };
+}

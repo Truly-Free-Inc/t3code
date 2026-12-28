@@ -12,13 +12,14 @@ import {
   type BotKillSwitchResult,
   type BotRoutineSummary,
 } from "@t3tools/contracts/bots";
-import { type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -26,7 +27,6 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { NativeSwitch } from "../../components/ui/NativeSwitch";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
@@ -85,6 +85,7 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const navigation = useNavigation();
   const on = botRunState(bot) === "on";
 
   const send = async () => {
@@ -110,77 +111,81 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
   };
 
   return (
-    <ScreenScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: insets.bottom + 48 }}
-    >
-      <NativeStackScreenOptions options={{ title: bot.name }} />
-      <View className="gap-1 px-5 pb-4 pt-3">
-        <View className="flex-row items-center justify-between">
-          <Text
-            className={cn(
-              "font-t3-medium text-base",
-              on ? "text-primary" : "text-foreground-muted",
-            )}
-          >
-            {on ? gt`On` : gt`Off`}
-          </Text>
-          <NativeSwitch
-            accessibilityLabel={
-              on ? gt`Stop ${{ name: bot.name }}` : gt`Start ${{ name: bot.name }}`
-            }
-            value={bot.enabled}
-            onValueChange={(enabled) => void toggle(enabled)}
-          />
-        </View>
-        <Text className="text-sm text-foreground-muted">
-          {bot.kind === "team" ? gt`Team bot` : gt`Personal bot`}
-          {" · "}
-          {gt`Owner: ${{ owner: bot.owner }}`}
-        </Text>
-      </View>
-
-      <Section title={gt`Chat`}>
-        {bot.latestThreadId === undefined ? null : (
-          <View className="flex-row px-5 pb-2">
-            <Button
-              label={gt`Open last conversation`}
-              tone="secondary"
-              size="compact"
-              onPress={() => {
-                if (bot.latestThreadId !== undefined)
-                  openThread({ environmentId, threadId: bot.latestThreadId });
-              }}
+    <View className="flex-1 bg-background">
+      <AppBar title={bot.name} onBack={() => navigation.goBack()} />
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 48 }}
+      >
+        <View className="gap-1 px-5 pb-4 pt-3">
+          <View className="flex-row items-center justify-between">
+            <Text
+              className={cn(
+                "font-t3-medium text-base",
+                on ? "text-primary" : "text-foreground-muted",
+              )}
+            >
+              {on ? gt`On` : gt`Off`}
+            </Text>
+            <NativeSwitch
+              accessibilityLabel={
+                on ? gt`Stop ${{ name: bot.name }}` : gt`Start ${{ name: bot.name }}`
+              }
+              value={bot.enabled}
+              onValueChange={(enabled) => void toggle(enabled)}
             />
           </View>
-        )}
-        <View className="flex-row items-end gap-2 px-5">
-          <TextInput
-            accessibilityLabel={gt`Message ${{ name: bot.name }}`}
-            className="max-h-32 min-h-10 flex-1 rounded-2xl border border-border-subtle px-3 py-2 text-base text-foreground"
-            multiline
-            editable={on}
-            placeholder={on ? gt`Ask ${{ name: bot.name }} something` : gt`Turn the bot on to chat`}
-            value={draft}
-            onChangeText={setDraft}
-          />
-          <Button
-            label={gt`Send`}
-            size="compact"
-            disabled={!on || draft.trim().length === 0}
-            loading={sending}
-            onPress={() => void send()}
-          />
+          <Text className="text-sm text-foreground-muted">
+            {bot.kind === "team" ? gt`Team bot` : gt`Personal bot`}
+            {" · "}
+            {gt`Owner: ${{ owner: bot.owner }}`}
+          </Text>
         </View>
-        {failure === null ? null : (
-          <Text className="px-5 pt-2 text-sm text-danger-foreground">{failure}</Text>
-        )}
-      </Section>
 
-      <Routines environmentId={environmentId} bot={bot} />
-      <KillSwitch environmentId={environmentId} bot={bot} />
-      <AuditLog environmentId={environmentId} bot={bot} />
-    </ScreenScrollView>
+        <Section title={gt`Chat`}>
+          {bot.latestThreadId === undefined ? null : (
+            <View className="flex-row px-5 pb-2">
+              <Button
+                label={gt`Open last conversation`}
+                tone="secondary"
+                size="compact"
+                onPress={() => {
+                  if (bot.latestThreadId !== undefined)
+                    openThread({ environmentId, threadId: bot.latestThreadId });
+                }}
+              />
+            </View>
+          )}
+          <View className="flex-row items-end gap-2 px-5">
+            <TextInput
+              accessibilityLabel={gt`Message ${{ name: bot.name }}`}
+              className="max-h-32 min-h-10 flex-1 rounded-2xl border border-border-subtle px-3 py-2 text-base text-foreground"
+              multiline
+              editable={on}
+              placeholder={
+                on ? gt`Ask ${{ name: bot.name }} something` : gt`Turn the bot on to chat`
+              }
+              value={draft}
+              onChangeText={setDraft}
+            />
+            <Button
+              label={gt`Send`}
+              size="compact"
+              disabled={!on || draft.trim().length === 0}
+              loading={sending}
+              onPress={() => void send()}
+            />
+          </View>
+          {failure === null ? null : (
+            <Text className="px-5 pt-2 text-sm text-danger-foreground">{failure}</Text>
+          )}
+        </Section>
+
+        <Routines environmentId={environmentId} bot={bot} />
+        <KillSwitch environmentId={environmentId} bot={bot} />
+        <AuditLog environmentId={environmentId} bot={bot} />
+      </ScreenScrollView>
+    </View>
   );
 }
 
