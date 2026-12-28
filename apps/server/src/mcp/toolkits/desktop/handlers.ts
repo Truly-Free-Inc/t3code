@@ -4,11 +4,17 @@ import * as Effect from "effect/Effect";
 import { contextEpoch } from "../../../desktopControl/ContextEpoch.ts";
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../../../desktopControl/TandemMemory.ts";
+import * as TandemTaskLedger from "../../../desktopControl/TandemTaskLedger.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as DesktopSteps from "../../../desktopControl/Steps.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { DesktopActToolkit, DesktopObserveToolkit, DesktopStepToolkit } from "./tools.ts";
+import {
+  DesktopActToolkit,
+  DesktopObserveToolkit,
+  DesktopStepToolkit,
+  TandemTaskToolkit,
+} from "./tools.ts";
 
 const caller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.map((scope): DesktopControl.Caller => ({ threadId: scope.thread?.threadId })),
@@ -62,6 +68,24 @@ export const layerStep = McpToolAccess.toLayer(DesktopStepToolkit, {
       const from = yield* caller;
       const done = yield* DesktopSteps.run(input, from);
       return yield* withMemory(done, from.threadId);
+    }),
+  ),
+});
+
+export const layerTandemTasks = McpToolAccess.toLayer(TandemTaskToolkit, {
+  tandem_list_tasks: McpToolAccess.readsAsCaller((input) =>
+    Effect.flatMap(TandemTaskLedger.TandemTaskLedger, (ledger) => ledger.list(input)),
+  ),
+  tandem_create_task: McpToolAccess.actsAsCaller((input) =>
+    Effect.flatMap(TandemTaskLedger.TandemTaskLedger, (ledger) => ledger.add(input)),
+  ),
+  tandem_update_task: McpToolAccess.actsAsCaller((input) =>
+    Effect.flatMap(TandemTaskLedger.TandemTaskLedger, (ledger) => ledger.update(input)),
+  ),
+  tandem_show_answer: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const from = yield* caller;
+      return yield* (yield* DesktopControl.DesktopControl).show(input, from);
     }),
   ),
 });

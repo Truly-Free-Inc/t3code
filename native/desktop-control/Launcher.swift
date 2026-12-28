@@ -626,11 +626,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }()
   private let shadowView = GlassShadowView()
 
-  /// Just below the pill's left end, in global top-left points: where a reply in words hangs.
+  /// Where a reply in words hangs, in global top-left points: below the pill's left end when the pill
+  /// is on the display in use, else near the top centre of that display.
   var replyAnchor: CGPoint {
-    let frame = panel.frame
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? frame.maxY
-    return CGPoint(x: frame.minX + 4, y: primaryHeight - frame.minY - 6)
+    let bounds = activeDisplay().bounds
+    if panel.isVisible {
+      let frame = panel.frame
+      let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+      if bounds.contains(CGPoint(x: frame.midX, y: primaryHeight - frame.midY)) {
+        return CGPoint(x: frame.minX + 4, y: primaryHeight - frame.minY - 6)
+      }
+    }
+    return CGPoint(x: bounds.midX, y: bounds.minY + 64)
   }
 
   private lazy var panel: KeyPanel = {
@@ -1302,6 +1309,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let next = Array(text)
     if answerShown > next.count || Array(next.prefix(answerShown)) != Array(answer.prefix(answerShown)) {
       answerShown = 0
+      answerView.scroll(.zero)
     }
     answer = next
     if answer.isEmpty { return clearAnswer() }
@@ -1323,7 +1331,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
     answerShown = min(answerShown, answer.count)
     answerView.string = String(answer.prefix(answerShown))
     layout()
-    answerView.scrollToEndOfDocument(nil)
   }
 
   private func clearAnswer() {
@@ -1421,7 +1428,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       return
     }
     endpointer.heard(text, final: final, at: now)
-    stillTalking()
+    if isMeaningfulUtterance(text) { stillTalking() }
     let shown = endpointer.shown
     if !shown.isEmpty {
       heardText = String(shown.suffix(48))
@@ -1444,6 +1451,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .finalize:
       listener.finalize()
     case .send(let utterance):
+      guard isMeaningfulUtterance(utterance.text) else { return }
       if utterance.final { history.record(utterance.text) }
       sendUtterance(utterance)
     }
@@ -1454,6 +1462,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .finalize:
       listener.finalize()
     case .send(let text, let revises):
+      guard isMeaningfulUtterance(text) else { return }
       if endpointer.careful { heardText = "" }
       history.record(text)
       sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
