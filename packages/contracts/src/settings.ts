@@ -1707,12 +1707,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Shares what Tandem threads learn about this Mac with later ones. */
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Experimental: persistent Tandem task ledger, completion pings, and long-answer reader card. */
-  tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Persistent Tandem task ledger, completion pings, and long-answer reader card. */
+  tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Offers the `tandem_*` screen, window and tab tools (docs/internals/23_tandem-core-tools.md). */
-  tandemExtendedToolsEnabled: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
+  tandemExtendedToolsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Pill answers about something on screen are also drawn beside it. */
   tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** How the agent's cursor looks on this Mac; the helper derives every shade from the colour. */
