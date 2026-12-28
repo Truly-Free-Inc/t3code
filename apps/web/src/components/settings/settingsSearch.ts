@@ -825,6 +825,14 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "tandem-extended-tools",
+    title: msg("Extended tools"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem extended tools read screen windows tabs browser elements")],
+  },
+  {
     id: "tandem-actor-model",
     title: msg("Actor model"),
     to: "/settings/tandem",
@@ -2053,6 +2061,10 @@ const SETTINGS_SUBSECTIONS = {
   "tandem-answers": {
     title: msg("Answers & memory"),
     rows: ["tandem-answer-on-screen", "tandem-memory", "tandem-task-ledger"],
+  },
+  "tandem-tools": {
+    title: msg("Tools"),
+    rows: ["tandem-extended-tools"],
   },
   "tandem-models": {
     title: msg("Models"),
