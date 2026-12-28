@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { buildCatalog } from "./OpenUiIndex.ts";
-import { fixtureCatalog, rawIndex } from "./OpenUiFixtures.testkit.ts";
+import { buildCatalog } from "./DesignCatalogIndex.ts";
+import { fixtureCatalog, rawIndex } from "./DesignCatalogFixtures.testkit.ts";
 
-describe("OpenUi index", () => {
+describe("DesignCatalog index", () => {
   const catalog = fixtureCatalog();
 
   it("keeps every section and skips records without a reference code", () => {

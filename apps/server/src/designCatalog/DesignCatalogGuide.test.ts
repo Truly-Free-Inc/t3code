@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { excerptGuide, parseGuide, renderGuide } from "./OpenUiGuide.ts";
-import { guideMarkdown } from "./OpenUiFixtures.testkit.ts";
+import { excerptGuide, parseGuide, renderGuide } from "./DesignCatalogGuide.ts";
+import { guideMarkdown } from "./DesignCatalogFixtures.testkit.ts";
 
 const revision = "b".repeat(40);
 const path = "guides/references/1000000001/DESIGN.md";
 const parsed = parseGuide(guideMarkdown("1000000001"), revision, path);
 
-describe("OpenUi guide", () => {
+describe("DesignCatalog guide", () => {
   it("drops the nav line, thumbnails and the image-only section", () => {
     const { text } = renderGuide(parsed, true);
     expect(text).not.toContain("<img");

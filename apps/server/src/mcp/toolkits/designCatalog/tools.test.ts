@@ -5,9 +5,9 @@ import * as Context from "effect/Context";
 import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "../../advertisedJsonSchema.ts";
-import { OpenUiToolkit } from "./tools.ts";
+import { DesignCatalogToolkit } from "./tools.ts";
 
-const tools = Object.values(OpenUiToolkit.tools);
+const tools = Object.values(DesignCatalogToolkit.tools);
 
 it("exports strict top-level object schemas with every property described", () => {
   expect(tools).toHaveLength(7);
@@ -41,7 +41,7 @@ it("keeps every description within the house budget", () => {
 
 it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
   const definitions = tools.map((tool) => {
-    expect(tool.name).toMatch(/^openui_[a-z]+_[a-z]+$/);
+    expect(tool.name).toMatch(/^designcatalog_[a-z]+_[a-z]+$/);
     return {
       name: tool.name,
       title: Context.getOrUndefined(tool.annotations, Tool.Title),
@@ -60,7 +60,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "descriptionSha256": "5fa166e28ec6fdaf27b1827fb143a3964cd197004a076a9bc6798066fa70f67c",
         "destructive": false,
         "idempotent": true,
-        "name": "openui_find_patterns",
+        "name": "designcatalog_find_patterns",
         "openWorld": true,
         "readOnly": true,
         "title": "Find UI patterns for a task",
@@ -69,7 +69,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "descriptionSha256": "d3f2ec9f971b95717fdfd6765c049500c91324218a8b419684b1cd4dbf3c2b23",
         "destructive": false,
         "idempotent": true,
-        "name": "openui_search_interactions",
+        "name": "designcatalog_search_interactions",
         "openWorld": true,
         "readOnly": true,
         "title": "Search recorded interactions",
@@ -78,7 +78,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "descriptionSha256": "36eac195377aef4c7896df52cf41118707fa1cf1ad4cfdc0c4850aea7e72a2da",
         "destructive": false,
         "idempotent": true,
-        "name": "openui_get_guide",
+        "name": "designcatalog_get_guide",
         "openWorld": true,
         "readOnly": true,
         "title": "Get an interaction or app guide",
@@ -87,7 +87,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "descriptionSha256": "bf3de034656c6fe60cde22c62a5f1a108c58d89277326d417f0673d8301425f3",
         "destructive": false,
         "idempotent": true,
-        "name": "openui_get_media",
+        "name": "designcatalog_get_media",
         "openWorld": true,
         "readOnly": true,
         "title": "Get recording and screenshot links",
@@ -96,7 +96,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "descriptionSha256": "577c539271b8bf412f253c6d03b123de971a621802caacc13ce37d6110ed69d9",
         "destructive": false,
         "idempotent": true,
-        "name": "openui_list_apps",
+        "name": "designcatalog_list_apps",
         "openWorld": true,
         "readOnly": true,
         "title": "List apps in the catalog",
@@ -105,7 +105,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "descriptionSha256": "41ab2f2676e0cc19d10711e7cf2fa625e6b52ab609f0e0485a9d31631bbedc20",
         "destructive": false,
         "idempotent": true,
-        "name": "openui_list_tags",
+        "name": "designcatalog_list_tags",
         "openWorld": true,
         "readOnly": true,
         "title": "List tags or categories",
@@ -114,7 +114,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "descriptionSha256": "2f18e73f212c9cd0216682438b0b2af613d55a3193079278e7bb60a6c714615e",
         "destructive": false,
         "idempotent": true,
-        "name": "openui_refresh_catalog",
+        "name": "designcatalog_refresh_catalog",
         "openWorld": true,
         "readOnly": false,
         "title": "Refresh the Open UI catalog",

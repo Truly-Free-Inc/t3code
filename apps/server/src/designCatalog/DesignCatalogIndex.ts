@@ -1,11 +1,16 @@
-import { entryGuidePath } from "./OpenUiUrls.ts";
-import type { OpenUiApp, OpenUiCatalog, OpenUiEntry, OpenUiKind } from "./OpenUiTypes.ts";
+import { entryGuidePath } from "./DesignCatalogUrls.ts";
+import type {
+  DesignCatalogApp,
+  DesignCatalog,
+  DesignCatalogEntry,
+  DesignCatalogKind,
+} from "./DesignCatalogTypes.ts";
 
 const BEHAVIOR_LIMIT = 500;
 const SUMMARY_LIMIT = 300;
 
 /** The index files of the repository, as parsed JSON. Anything that is not the expected shape is skipped. */
-export interface OpenUiRawIndex {
+export interface DesignCatalogRawIndex {
   readonly shots: unknown;
   readonly appsites: unknown;
   readonly motion: unknown;
@@ -50,7 +55,7 @@ function mediaOf(record: Record<string, unknown>) {
   };
 }
 
-function groupsOf(record: Record<string, unknown>): OpenUiEntry["groups"] {
+function groupsOf(record: Record<string, unknown>): DesignCatalogEntry["groups"] {
   const groups = record.interaction_groups;
   if (!isRecord(groups)) return undefined;
   const parsed = {
@@ -64,9 +69,9 @@ function groupsOf(record: Record<string, unknown>): OpenUiEntry["groups"] {
 
 function entryOf(
   record: Record<string, unknown>,
-  kind: OpenUiKind,
+  kind: DesignCatalogKind,
   guides: Record<string, unknown>,
-): OpenUiEntry | undefined {
+): DesignCatalogEntry | undefined {
   const code = text(record.reference_code);
   const title = text(record.title);
   if (!/^\d{10}$/.test(code) || title === "") return undefined;
@@ -101,13 +106,13 @@ function entryOf(
  * motion pieces), and takes category and intro from the records where they exist.
  */
 export function buildCatalog(
-  raw: OpenUiRawIndex,
+  raw: DesignCatalogRawIndex,
   meta: { readonly revision: string; readonly fetchedAt: number },
-): OpenUiCatalog {
+): DesignCatalog {
   const guideIndex = isRecord(raw.guides) ? raw.guides : {};
   const entryGuides = isRecord(guideIndex.entries) ? guideIndex.entries : {};
   const appGuides = isRecord(guideIndex.apps) ? guideIndex.apps : {};
-  const sections: ReadonlyArray<readonly [OpenUiKind, unknown]> = [
+  const sections: ReadonlyArray<readonly [DesignCatalogKind, unknown]> = [
     ["shot", raw.shots],
     ["appsite", raw.appsites],
     ["motion", raw.motion],
@@ -122,7 +127,7 @@ export function buildCatalog(
     }),
   );
 
-  const apps = new Map<string, OpenUiApp>();
+  const apps = new Map<string, DesignCatalogApp>();
   for (const record of records(raw.apps)) {
     const name = text(record.app) || text(record.title);
     const code = text(record.reference_code);

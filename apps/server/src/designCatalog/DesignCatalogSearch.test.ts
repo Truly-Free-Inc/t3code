@@ -8,14 +8,14 @@ import {
   normalizeKey,
   pickPatterns,
   rankEntries,
-} from "./OpenUiSearch.ts";
-import { fixtureCatalog } from "./OpenUiFixtures.testkit.ts";
+} from "./DesignCatalogSearch.ts";
+import { fixtureCatalog } from "./DesignCatalogFixtures.testkit.ts";
 
 const catalog = fixtureCatalog();
 const codes = (ranked: ReadonlyArray<{ readonly entry: { readonly code: string } }>) =>
   ranked.map(({ entry }) => entry.code);
 
-describe("OpenUi search", () => {
+describe("DesignCatalog search", () => {
   it("ranks by title, tag and description words", () => {
     expect(codes(rankEntries(catalog, { query: "bottom sheet expand" }))[0]).toBe("1000000001");
     expect(codes(rankEntries(catalog, { query: "swipe onboarding cards" }))[0]).toBe("1000000003");

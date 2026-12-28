@@ -1,5 +1,5 @@
-import { blobUrl, rawUrl } from "./OpenUiUrls.ts";
-import { OPEN_UI_REPOSITORY } from "./OpenUiTypes.ts";
+import { blobUrl, rawUrl } from "./DesignCatalogUrls.ts";
+import { DESIGN_CATALOG_REPOSITORY } from "./DesignCatalogTypes.ts";
 
 export interface GuideSection {
   readonly name: string;
@@ -30,7 +30,7 @@ const decodeEntities = (value: string) =>
  */
 function absoluteLinks(markdown: string, revision: string, guidePath: string): string {
   const base = new URL(rawUrl(revision, guidePath));
-  const prefix = `/${OPEN_UI_REPOSITORY}/${revision}/`;
+  const prefix = `/${DESIGN_CATALOG_REPOSITORY}/${revision}/`;
   return markdown.replace(/\]\(([^)\s]+)\)/g, (match, target: string) => {
     if (/^(?:[a-z][a-z0-9+.-]*:|#)/i.test(target)) return match;
     let resolved: URL;

@@ -19,12 +19,12 @@ describe("T3 Studio routing", () => {
   });
 });
 
-describe("T3 Open UI routing", () => {
-  it("reaches only agents of a server with Open UI on", () => {
-    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "openui_find_patterns");
+describe("T3 design catalog routing", () => {
+  it("reaches only agents of a server with the design catalog on", () => {
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "designcatalog_find_patterns");
     assert.include(
-      t3CodeOrchestrationInstructions({ openUiRouting: true }),
-      "openui_find_patterns",
+      t3CodeOrchestrationInstructions({ designCatalogRouting: true }),
+      "designcatalog_find_patterns",
     );
   });
 });

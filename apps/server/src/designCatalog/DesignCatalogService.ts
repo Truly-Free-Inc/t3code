@@ -13,10 +13,15 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
-import { buildCatalog } from "./OpenUiIndex.ts";
-import { OPEN_UI_BRANCH, OPEN_UI_REPOSITORY, OpenUiCatalog, OpenUiError } from "./OpenUiTypes.ts";
-import { isoDay } from "./OpenUiFormat.ts";
-import { rawUrl } from "./OpenUiUrls.ts";
+import { buildCatalog } from "./DesignCatalogIndex.ts";
+import {
+  DESIGN_CATALOG_BRANCH,
+  DESIGN_CATALOG_REPOSITORY,
+  DesignCatalog,
+  DesignCatalogError,
+} from "./DesignCatalogTypes.ts";
+import { isoDay } from "./DesignCatalogFormat.ts";
+import { rawUrl } from "./DesignCatalogUrls.ts";
 
 const CATALOG_FILE = "catalog.json";
 const GUIDES_DIRECTORY = "guides";
@@ -38,9 +43,9 @@ const INDEX_FILES = {
   guides: "guides/index.json",
 } as const;
 
-export interface OpenUiStatus {
+export interface DesignCatalogStatus {
   /** Absent until a catalog has been downloaded. */
-  readonly catalog: OpenUiCatalog | undefined;
+  readonly catalog: DesignCatalog | undefined;
   readonly guidesCached: number;
   readonly refreshing: boolean;
 }
@@ -51,23 +56,23 @@ export interface OpenUiStatus {
  * downloads the index files and the server owns that download, so a caller that stops waiting
  * never wastes it. Nothing is fetched when the server starts.
  */
-export class OpenUiCatalogService extends Context.Service<
-  OpenUiCatalogService,
+export class DesignCatalogService extends Context.Service<
+  DesignCatalogService,
   {
     /** What is cached and whether a download is running. Reads no network. */
-    readonly status: Effect.Effect<OpenUiStatus>;
+    readonly status: Effect.Effect<DesignCatalogStatus>;
     /** The cached catalog, downloading it first when there is none. */
-    readonly catalog: Effect.Effect<OpenUiCatalog, OpenUiError>;
+    readonly catalog: Effect.Effect<DesignCatalog, DesignCatalogError>;
     /** Downloads a fresh catalog, keeping the cached one if that fails. */
-    readonly refresh: (wait: Duration.Input) => Effect.Effect<OpenUiCatalog, OpenUiError>;
+    readonly refresh: (wait: Duration.Input) => Effect.Effect<DesignCatalog, DesignCatalogError>;
     /** The DESIGN.md at `path` of the cached revision, fetched once and kept. */
-    readonly guide: (path: string) => Effect.Effect<string, OpenUiError>;
+    readonly guide: (path: string) => Effect.Effect<string, DesignCatalogError>;
   }
->()("t3/openUi/OpenUiCatalogService") {}
+>()("t3/designCatalog/DesignCatalogService") {}
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeCatalog = Schema.decodeUnknownOption(Schema.fromJsonString(OpenUiCatalog));
-const encodeCatalog = Schema.encodeEffect(Schema.fromJsonString(OpenUiCatalog));
+const decodeCatalog = Schema.decodeUnknownOption(Schema.fromJsonString(DesignCatalog));
+const encodeCatalog = Schema.encodeEffect(Schema.fromJsonString(DesignCatalog));
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -75,14 +80,15 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const config = yield* ServerConfig.ServerConfig;
   const serviceScope = yield* Effect.scope;
-  const root = path.join(config.stateDir, "open-ui");
+  const root = path.join(config.stateDir, "design-catalog");
   const catalogFile = path.join(root, CATALOG_FILE);
 
-  let memory: OpenUiCatalog | undefined;
+  let memory: DesignCatalog | undefined;
   let diskChecked = false;
-  let inflight: Deferred.Deferred<OpenUiCatalog, OpenUiError> | undefined;
+  let inflight: Deferred.Deferred<DesignCatalog, DesignCatalogError> | undefined;
 
-  const unavailable = (message: string) => new OpenUiError({ reason: "unavailable", message });
+  const unavailable = (message: string) =>
+    new DesignCatalogError({ reason: "unavailable", message });
 
   const readDisk = Effect.gen(function* () {
     if (memory !== undefined || diskChecked) return memory;
@@ -95,7 +101,10 @@ const make = Effect.gen(function* () {
   });
 
   /** A write another reader never sees half done: a temp file in the same directory, renamed. */
-  const writeAtomic = Effect.fn("OpenUi.writeAtomic")(function* (target: string, data: string) {
+  const writeAtomic = Effect.fn("DesignCatalog.writeAtomic")(function* (
+    target: string,
+    data: string,
+  ) {
     yield* fs.makeDirectory(path.dirname(target), { recursive: true, mode: 0o700 });
     const temp = yield* fs.makeTempFile({ directory: path.dirname(target), prefix: ".tmp-" });
     yield* fs.writeFileString(temp, data, { mode: 0o600 }).pipe(
@@ -112,14 +121,14 @@ const make = Effect.gen(function* () {
     );
 
   const resolveRevision = getText(
-    `https://api.github.com/repos/${OPEN_UI_REPOSITORY}/commits/${OPEN_UI_BRANCH}`,
+    `https://api.github.com/repos/${DESIGN_CATALOG_REPOSITORY}/commits/${DESIGN_CATALOG_BRANCH}`,
     REVISION_TIMEOUT,
     { accept: "application/vnd.github.sha" },
   ).pipe(
     Effect.map((sha) => sha.trim()),
     // Unpinned links still work; a pinned revision is only better.
-    Effect.map((sha) => (COMMIT.test(sha) ? sha : OPEN_UI_BRANCH)),
-    Effect.orElseSucceed(() => OPEN_UI_BRANCH),
+    Effect.map((sha) => (COMMIT.test(sha) ? sha : DESIGN_CATALOG_BRANCH)),
+    Effect.orElseSucceed(() => DESIGN_CATALOG_BRANCH),
   );
 
   const download = Effect.gen(function* () {
@@ -152,19 +161,19 @@ const make = Effect.gen(function* () {
     return catalog;
   });
 
-  const offline = (cached: OpenUiCatalog | undefined) =>
-    new OpenUiError({
+  const offline = (cached: DesignCatalog | undefined) =>
+    new DesignCatalogError({
       reason: "offline",
       message:
         cached === undefined
-          ? "Couldn't download the Open UI catalog from GitHub. Check the server's connection and call openui_refresh_catalog."
-          : `Couldn't refresh the Open UI catalog from GitHub; still using the copy fetched ${isoDay(cached.fetchedAt)}.`,
+          ? "Couldn't download the design catalog from GitHub. Check the server's connection and call designcatalog_refresh_catalog."
+          : `Couldn't refresh the design catalog from GitHub; still using the copy fetched ${isoDay(cached.fetchedAt)}.`,
     });
 
   /** Starts the one download there is, in a fiber the service owns. */
   const start = Effect.gen(function* () {
     if (inflight !== undefined) return inflight;
-    const done = yield* Deferred.make<OpenUiCatalog, OpenUiError>();
+    const done = yield* Deferred.make<DesignCatalog, DesignCatalogError>();
     inflight = done;
     yield* download.pipe(
       Effect.tap((catalog) =>
@@ -173,7 +182,7 @@ const make = Effect.gen(function* () {
         }),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning("Open UI catalog download failed", { cause }).pipe(
+        Effect.logWarning("Design catalog download failed", { cause }).pipe(
           Effect.flatMap(() => Effect.fail(offline(memory))),
         ),
       ),
@@ -190,19 +199,19 @@ const make = Effect.gen(function* () {
   });
 
   const waitFor = (
-    done: Deferred.Deferred<OpenUiCatalog, OpenUiError>,
+    done: Deferred.Deferred<DesignCatalog, DesignCatalogError>,
     wait: Duration.Input,
-  ): Effect.Effect<OpenUiCatalog, OpenUiError> =>
+  ): Effect.Effect<DesignCatalog, DesignCatalogError> =>
     Deferred.await(done).pipe(
       Effect.timeoutOption(wait),
       Effect.flatMap(
         Option.match({
           onNone: () =>
             Effect.fail(
-              new OpenUiError({
+              new DesignCatalogError({
                 reason: "downloading",
                 message:
-                  "The Open UI catalog is still downloading (about 20 MB, once). Call again in a minute; the download continues meanwhile.",
+                  "The design catalog is still downloading (about 20 MB, once). Call again in a minute; the download continues meanwhile.",
               }),
             ),
           onSome: Effect.succeed,
@@ -210,7 +219,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const refresh = Effect.fn("OpenUi.refresh")(function* (wait: Duration.Input) {
+  const refresh = Effect.fn("DesignCatalog.refresh")(function* (wait: Duration.Input) {
     yield* readDisk;
     return yield* start.pipe(Effect.flatMap((done) => waitFor(done, wait)));
   });
@@ -221,7 +230,7 @@ const make = Effect.gen(function* () {
     return yield* start.pipe(Effect.flatMap((done) => waitFor(done, FIRST_USE_WAIT)));
   });
 
-  const countGuides = Effect.fn("OpenUi.countGuides")(function* (revision: string) {
+  const countGuides = Effect.fn("DesignCatalog.countGuides")(function* (revision: string) {
     const directory = path.join(root, GUIDES_DIRECTORY, revision);
     const names = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
     return names.filter((name) => name.endsWith(".md")).length;
@@ -233,14 +242,15 @@ const make = Effect.gen(function* () {
       catalog: cached,
       guidesCached: cached === undefined ? 0 : yield* countGuides(cached.revision),
       refreshing: inflight !== undefined,
-    } satisfies OpenUiStatus;
+    } satisfies DesignCatalogStatus;
   });
 
-  const guide = Effect.fn("OpenUi.guide")(function* (guidePath: string) {
+  const guide = Effect.fn("DesignCatalog.guide")(function* (guidePath: string) {
     if (!GUIDE_PATH.test(guidePath)) {
-      return yield* new OpenUiError({
+      return yield* new DesignCatalogError({
         reason: "invalid-input",
-        message: "That is not an Open UI guide path. Use a code or app from the search tools.",
+        message:
+          "That is not a design catalog guide path. Use a code or app from the search tools.",
       });
     }
     const current = yield* catalog;
@@ -258,7 +268,7 @@ const make = Effect.gen(function* () {
     return body;
   });
 
-  return OpenUiCatalogService.of({ status, catalog, refresh, guide });
+  return DesignCatalogService.of({ status, catalog, refresh, guide });
 });
 
-export const layer = Layer.effect(OpenUiCatalogService, make);
+export const layer = Layer.effect(DesignCatalogService, make);

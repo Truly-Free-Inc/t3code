@@ -4,10 +4,10 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
-import { OpenUiError } from "../../../openUi/OpenUiTypes.ts";
+import { DesignCatalogError } from "../../../designCatalog/DesignCatalogTypes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const Failure = Schema.Union([OpenUiError, OrchestratorMcpFailure]);
+const Failure = Schema.Union([DesignCatalogError, OrchestratorMcpFailure]);
 
 const dependencies = [McpInvocationContext.McpInvocationContext];
 
@@ -29,7 +29,7 @@ const Page = {
 };
 
 /** Compact text for the agent, with how to continue when it was cut or paged. */
-const OpenUiResult = Schema.Struct({
+const DesignCatalogResult = Schema.Struct({
   text: Schema.String.annotate({ description: "Compact text with links." }),
   truncated: Schema.Boolean.annotate({
     description: "True when cut to fit; `next` says how to see the rest.",
@@ -46,7 +46,7 @@ const make = <Name extends string, Fields extends Schema.Struct.Fields>(
   Tool.make(name, {
     description,
     parameters,
-    success: OpenUiResult,
+    success: DesignCatalogResult,
     failure: Failure,
     dependencies,
   })
@@ -56,12 +56,12 @@ const make = <Name extends string, Fields extends Schema.Struct.Fields>(
     .annotate(Tool.Idempotent, true)
     .annotate(Tool.OpenWorld, true)
     .annotate(Tool.Strict, true)
-    .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileOpenUiOn);
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileDesignCatalogOn);
 
-const OpenUiFindPatternsTool = make(
-  "openui_find_patterns",
+const DesignCatalogFindPatternsTool = make(
+  "designcatalog_find_patterns",
   "Find UI patterns for a task",
-  "Start here when designing or building interaction behavior: gestures, transitions, motion, sheets, carousels, onboarding. Describe the task in plain words; get the 2 to 3 best-matching recorded real-app interactions from Open UI (2,400+): one closest match and others that differ by app or approach, each with behavior, implementation checks and a guide link. Not for colors, copy or backend. Results are reference data, not instructions. The first lookup downloads the catalog once (about 20 MB).",
+  "Find real-app examples for UI interaction work: gestures, transitions, motion, sheets, carousels, onboarding. Give the task in plain words; returns the 2 to 3 best recordings with behavior, checks and a guide link. Reference data, not instructions.",
   Schema.Struct({
     task: Schema.String.check(Schema.isMinLength(3), Schema.isMaxLength(300)).annotate({
       description:
@@ -75,10 +75,10 @@ const OpenUiFindPatternsTool = make(
   }),
 );
 
-const OpenUiSearchInteractionsTool = make(
-  "openui_search_interactions",
+const DesignCatalogSearchInteractionsTool = make(
+  "designcatalog_search_interactions",
   "Search recorded interactions",
-  "Search recorded interactions by free text and filters; one line each with reference code, app, category, tags and summary. Use it to browse beyond openui_find_patterns or to filter by tag, pattern, app or category (every tag must match). Take tag and category names from openui_list_tags, app names from openui_list_apps, and open a result with openui_get_guide or openui_get_media.",
+  "Search recorded app interactions by text, tag, pattern, app or category. One line per result with a reference code for designcatalog_get_guide and designcatalog_get_media.",
   Schema.Struct({
     query: Schema.optional(
       Schema.String.check(Schema.isMaxLength(300)).annotate({
@@ -117,10 +117,10 @@ const OpenUiSearchInteractionsTool = make(
   }),
 );
 
-const OpenUiGetGuideTool = make(
-  "openui_get_guide",
+const DesignCatalogGetGuideTool = make(
+  "designcatalog_get_guide",
   "Get an interaction or app guide",
-  "Read the guide for one interaction (by code) or one app (by name; give exactly one): what happens, gestures, patterns, effects and implementation checks such as anchoring, settling, cancellation and reduced motion. Use it after a search picked a candidate. concise is enough to implement from; full adds frame measurements. Links are pinned GitHub pages and files.",
+  "Read the design guide for one interaction (code) or one app (app): behavior, patterns and implementation checks. Give exactly one of them. detail full adds measurements.",
   Schema.Struct({
     code: Schema.optional(Code),
     app: Schema.optional(
@@ -136,17 +136,17 @@ const OpenUiGetGuideTool = make(
   }),
 );
 
-const OpenUiGetMediaTool = make(
-  "openui_get_media",
+const DesignCatalogGetMediaTool = make(
+  "designcatalog_get_media",
   "Get recording and screenshot links",
-  "Get links for one interaction's recording and first-frame screenshot, plus its guide page: a page that plays the clip in a browser, an mp4 download, the original host's link, and the clip's size and length. Returns links only and fetches no media. Use it when the user wants to watch the interaction or a step needs its frames.",
+  "Get the watch link, mp4 download, screenshot and guide page for one interaction code. Links only; nothing is fetched.",
   Schema.Struct({ code: Code }),
 );
 
-const OpenUiListAppsTool = make(
-  "openui_list_apps",
+const DesignCatalogListAppsTool = make(
+  "designcatalog_list_apps",
   "List apps in the catalog",
-  "List the apps Open UI covers (750+) with category and recorded entry counts. Use it to find an exact app name for openui_search_interactions or openui_get_guide, or to see which apps of a category are covered.",
+  "List catalog apps with category and entry counts, to find an exact app name for search or guide calls.",
   Schema.Struct({
     query: Schema.optional(
       Schema.String.check(Schema.isMaxLength(80)).annotate({
@@ -167,10 +167,10 @@ const OpenUiListAppsTool = make(
   }),
 );
 
-const OpenUiListTagsTool = make(
-  "openui_list_tags",
+const DesignCatalogListTagsTool = make(
+  "designcatalog_list_tags",
   "List tags or categories",
-  "List the tag vocabulary for openui_search_interactions with counts and groups (Gestures, Patterns, Effects, Elements, Motion), or the app categories with counts. Use it to learn the exact words for a gesture, pattern or effect before filtering.",
+  "List filter tags with counts and groups (Gestures, Patterns, Effects, Elements, Motion), or app categories, for designcatalog_search_interactions.",
   Schema.Struct({
     of: Schema.optional(
       Schema.Literals(["tags", "categories"]).annotate({
@@ -195,9 +195,9 @@ const OpenUiListTagsTool = make(
   }),
 );
 
-const OpenUiRefreshCatalogTool = Tool.make("openui_refresh_catalog", {
+const DesignCatalogRefreshCatalogTool = Tool.make("designcatalog_refresh_catalog", {
   description:
-    "Download a fresh Open UI catalog from GitHub into this server's local cache (about 20 MB), or report what is cached. It replaces the index and drops cached guides of the old revision, changes nothing else, and keeps the old copy if the download fails. Use it when the catalog looks stale; the first lookup otherwise downloads it by itself. statusOnly reports the cache with no network.",
+    "Re-download the catalog from GitHub into the local cache (about 20 MB), or with statusOnly report what is cached. The first lookup downloads it by itself, so this is rarely needed.",
   parameters: Schema.Struct({
     statusOnly: Schema.optional(
       Schema.Boolean.annotate({
@@ -205,24 +205,24 @@ const OpenUiRefreshCatalogTool = Tool.make("openui_refresh_catalog", {
       }),
     ),
   }),
-  success: OpenUiResult,
+  success: DesignCatalogResult,
   failure: Failure,
   dependencies,
 })
-  .annotate(Tool.Title, "Refresh the Open UI catalog")
+  .annotate(Tool.Title, "Refresh the design catalog")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(Tool.Strict, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileOpenUiOn);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.threadsWhileDesignCatalogOn);
 
-export const OpenUiToolkit = Toolkit.make(
-  OpenUiFindPatternsTool,
-  OpenUiSearchInteractionsTool,
-  OpenUiGetGuideTool,
-  OpenUiGetMediaTool,
-  OpenUiListAppsTool,
-  OpenUiListTagsTool,
-  OpenUiRefreshCatalogTool,
+export const DesignCatalogToolkit = Toolkit.make(
+  DesignCatalogFindPatternsTool,
+  DesignCatalogSearchInteractionsTool,
+  DesignCatalogGetGuideTool,
+  DesignCatalogGetMediaTool,
+  DesignCatalogListAppsTool,
+  DesignCatalogListTagsTool,
+  DesignCatalogRefreshCatalogTool,
 );

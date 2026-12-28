@@ -7,26 +7,32 @@ import * as Layer from "effect/Layer";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
-import { OpenUiCatalogService, type OpenUiStatus } from "../../../openUi/OpenUiCatalogService.ts";
-import { fixtureCatalog, guideMarkdown } from "../../../openUi/OpenUiFixtures.testkit.ts";
-import * as Operations from "../../../openUi/OpenUiOperations.ts";
-import { OpenUiError } from "../../../openUi/OpenUiTypes.ts";
+import {
+  DesignCatalogService,
+  type DesignCatalogStatus,
+} from "../../../designCatalog/DesignCatalogService.ts";
+import {
+  fixtureCatalog,
+  guideMarkdown,
+} from "../../../designCatalog/DesignCatalogFixtures.testkit.ts";
+import * as Operations from "../../../designCatalog/DesignCatalogOperations.ts";
+import { DesignCatalogError } from "../../../designCatalog/DesignCatalogTypes.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
-const scope = (openUi: boolean): McpInvocationContext.McpInvocationScope => ({
-  environmentId: EnvironmentId.make("environment-open-ui-test"),
-  requestNamespace: "provider-session-open-ui-test",
+const scope = (designCatalog: boolean): McpInvocationContext.McpInvocationScope => ({
+  environmentId: EnvironmentId.make("environment-design-catalog-test"),
+  requestNamespace: "provider-session-design-catalog-test",
   thread: {
-    threadId: ThreadId.make("thread-open-ui-test"),
-    providerSessionId: "provider-session-open-ui-test",
+    threadId: ThreadId.make("thread-design-catalog-test"),
+    providerSessionId: "provider-session-design-catalog-test",
     providerInstanceId: ProviderInstanceId.make("codex"),
   },
   client: undefined,
   capabilities: new Set(),
   issuedAt: 1,
-  openUi,
+  designCatalog,
 });
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -42,48 +48,48 @@ const client = McpSchema.McpServerClient.of({
 });
 
 const catalog = fixtureCatalog();
-const status: OpenUiStatus = { catalog, guidesCached: 2, refreshing: false };
+const status: DesignCatalogStatus = { catalog, guidesCached: 2, refreshing: false };
 const refreshes: Array<string> = [];
 
-const layerService = Layer.succeed(OpenUiCatalogService, {
+const layerService = Layer.succeed(DesignCatalogService, {
   status: Effect.succeed(status),
   catalog: Effect.succeed(catalog),
   refresh: () => Effect.sync(() => void refreshes.push("refresh")).pipe(Effect.as(catalog)),
   guide: (path) =>
     path.includes("9999999999")
-      ? Effect.fail(new OpenUiError({ reason: "offline", message: "offline" }))
+      ? Effect.fail(new DesignCatalogError({ reason: "offline", message: "offline" }))
       : Effect.succeed(guideMarkdown(path.split("/")[2] ?? "0000000000")),
 });
 
-const layerWith = (service: Layer.Layer<never> | Layer.Layer<OpenUiCatalogService>) =>
-  McpHttpServer.layerOpenUiToolkit.pipe(
+const layerWith = (service: Layer.Layer<never> | Layer.Layer<DesignCatalogService>) =>
+  McpHttpServer.layerDesignCatalogToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
     Layer.provideMerge(service),
   );
 
-const call = (name: string, args: Record<string, unknown>, openUi = true) =>
+const call = (name: string, args: Record<string, unknown>, designCatalog = true) =>
   Effect.flatMap(McpServer.McpServer, (server) => server.callTool({ name, arguments: args })).pipe(
-    Effect.provideService(McpInvocationContext.McpInvocationContext, scope(openUi)),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope(designCatalog)),
     Effect.provideService(McpSchema.McpServerClient, client),
   );
 
 const textOf = (result: McpSchema.CallToolResult) =>
   result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 
-describe("open ui tools through the MCP server", () => {
+describe("design catalog tools through the MCP server", () => {
   it.layer(layerWith(layerService))((it) => {
     it.effect("registers all seven and serves compact text with an output schema", () =>
       Effect.gen(function* () {
         const server = yield* McpServer.McpServer;
         expect(server.tools.map(({ tool }) => tool.name).toSorted()).toEqual([
-          "openui_find_patterns",
-          "openui_get_guide",
-          "openui_get_media",
-          "openui_list_apps",
-          "openui_list_tags",
-          "openui_refresh_catalog",
-          "openui_search_interactions",
+          "designcatalog_find_patterns",
+          "designcatalog_get_guide",
+          "designcatalog_get_media",
+          "designcatalog_list_apps",
+          "designcatalog_list_tags",
+          "designcatalog_refresh_catalog",
+          "designcatalog_search_interactions",
         ]);
         for (const { tool } of server.tools) {
           expect(tool.outputSchema, tool.name).toMatchObject({
@@ -92,7 +98,9 @@ describe("open ui tools through the MCP server", () => {
           });
         }
 
-        const found = yield* call("openui_find_patterns", { task: "bottom sheet that expands" });
+        const found = yield* call("designcatalog_find_patterns", {
+          task: "bottom sheet that expands",
+        });
         expect(found.isError).toBe(false);
         const text = (found.structuredContent as { text: string }).text;
         expect(text).toContain("closest match: 1000000001 · Orbit Plan Sheet Expand");
@@ -109,7 +117,7 @@ describe("open ui tools through the MCP server", () => {
 
     it.effect("searches, pages and filters", () =>
       Effect.gen(function* () {
-        const page = yield* call("openui_search_interactions", {
+        const page = yield* call("designcatalog_search_interactions", {
           tags: ["Drag"],
           limit: 1,
         });
@@ -118,31 +126,33 @@ describe("open ui tools through the MCP server", () => {
         expect(first.next).toContain("offset 1");
         expect(first.text).toContain("2 matches, showing 1-1.");
 
-        const none = yield* call("openui_search_interactions", { query: "zeppelin" });
-        expect((none.structuredContent as { text: string }).text).toContain("openui_list_tags");
+        const none = yield* call("designcatalog_search_interactions", { query: "zeppelin" });
+        expect((none.structuredContent as { text: string }).text).toContain(
+          "designcatalog_list_tags",
+        );
 
-        const tags = yield* call("openui_list_tags", { group: "Patterns", query: "sheet" });
+        const tags = yield* call("designcatalog_list_tags", { group: "Patterns", query: "sheet" });
         expect((tags.structuredContent as { text: string }).text).toBe("Patterns: Bottom Sheet 2");
-        const categories = yield* call("openui_list_tags", { of: "categories" });
+        const categories = yield* call("designcatalog_list_tags", { of: "categories" });
         expect((categories.structuredContent as { text: string }).text).toContain("Finance");
 
-        const apps = yield* call("openui_list_apps", { query: "air" });
+        const apps = yield* call("designcatalog_list_apps", { query: "air" });
         expect((apps.structuredContent as { text: string }).text).toContain("Air India");
       }),
     );
 
     it.effect("gets guides and media links", () =>
       Effect.gen(function* () {
-        const guide = yield* call("openui_get_guide", { code: "1000000001" });
+        const guide = yield* call("designcatalog_get_guide", { code: "1000000001" });
         const body = (guide.structuredContent as { text: string }).text;
         expect(body).toContain("## Implementation checks");
         expect(body).not.toContain("Video observations");
         expect(body).toContain("Guide page: https://github.com/21ar/open-ui/blob/");
 
-        const byApp = yield* call("openui_get_guide", { app: "orbit", detail: "full" });
+        const byApp = yield* call("designcatalog_get_guide", { app: "orbit", detail: "full" });
         expect((byApp.structuredContent as { text: string }).text).toContain("Video observations");
 
-        const media = yield* call("openui_get_media", { code: "1000000001" });
+        const media = yield* call("designcatalog_get_media", { code: "1000000001" });
         const links = (media.structuredContent as { text: string }).text;
         expect(links).toContain(
           "watch (plays in a browser): https://github.com/21ar/open-ui/blob/",
@@ -155,28 +165,28 @@ describe("open ui tools through the MCP server", () => {
 
     it.effect("answers bad input with an isError result that says what to do next", () =>
       Effect.gen(function* () {
-        const neither = yield* call("openui_get_guide", {});
+        const neither = yield* call("designcatalog_get_guide", {});
         expect(neither.isError).toBe(true);
         expect(textOf(neither)).toContain("Give exactly one of code or app");
 
-        const unknownCode = yield* call("openui_get_media", { code: "9999999999" });
+        const unknownCode = yield* call("designcatalog_get_media", { code: "9999999999" });
         expect(unknownCode.isError).toBe(true);
-        expect(textOf(unknownCode)).toContain("openui_search_interactions");
+        expect(textOf(unknownCode)).toContain("designcatalog_search_interactions");
 
-        const unknownApp = yield* call("openui_get_guide", { app: "Nonesuch" });
+        const unknownApp = yield* call("designcatalog_get_guide", { app: "Nonesuch" });
         expect(unknownApp.isError).toBe(true);
-        expect(textOf(unknownApp)).toContain("openui_list_apps");
+        expect(textOf(unknownApp)).toContain("designcatalog_list_apps");
       }),
     );
 
     it.effect("refreshes only when asked, and reports status without any download", () =>
       Effect.gen(function* () {
         refreshes.length = 0;
-        const checked = yield* call("openui_refresh_catalog", { statusOnly: true });
+        const checked = yield* call("designcatalog_refresh_catalog", { statusOnly: true });
         expect(refreshes).toEqual([]);
         const text = (checked.structuredContent as { text: string }).text;
         expect(text).toContain("4 shots, 1 app sites, 1 motion pieces, 3 apps. 2 guides cached.");
-        const refreshed = yield* call("openui_refresh_catalog", {});
+        const refreshed = yield* call("designcatalog_refresh_catalog", {});
         expect(refreshes).toEqual(["refresh"]);
         expect((refreshed.structuredContent as { text: string }).text).toContain("Refreshed.");
       }),
@@ -184,7 +194,7 @@ describe("open ui tools through the MCP server", () => {
 
     it.effect("hides every tool while the Labs flag is off", () =>
       Effect.gen(function* () {
-        for (const name of ["openui_find_patterns", "openui_refresh_catalog"]) {
+        for (const name of ["designcatalog_find_patterns", "designcatalog_refresh_catalog"]) {
           const off = yield* call(name, { task: "a sheet" }, false).pipe(Effect.flip);
           expect(off.message).toContain("not found");
         }
@@ -195,9 +205,10 @@ describe("open ui tools through the MCP server", () => {
   it.effect("keeps the index description when a guide cannot be fetched", () =>
     Effect.gen(function* () {
       const output = yield* Operations.findPatterns({ task: "bottom sheet expand" }).pipe(
-        Effect.provideService(OpenUiCatalogService, {
-          ...Context.get(yield* Layer.build(layerService), OpenUiCatalogService),
-          guide: () => Effect.fail(new OpenUiError({ reason: "offline", message: "offline" })),
+        Effect.provideService(DesignCatalogService, {
+          ...Context.get(yield* Layer.build(layerService), DesignCatalogService),
+          guide: () =>
+            Effect.fail(new DesignCatalogError({ reason: "offline", message: "offline" })),
         }),
       );
       expect(output.text).toContain("Behavior: Dragging the handle lifts the sheet; releasing");
@@ -208,7 +219,7 @@ describe("open ui tools through the MCP server", () => {
   it.layer(layerWith(Layer.empty))((it) => {
     it.effect("says so when the server build has no catalog service", () =>
       Effect.gen(function* () {
-        const result = yield* call("openui_list_apps", {});
+        const result = yield* call("designcatalog_list_apps", {});
         expect(result.isError).toBe(true);
         expect(textOf(result)).toContain("not available in this server build");
       }),

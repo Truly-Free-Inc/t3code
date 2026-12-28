@@ -72,7 +72,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <StudioRow />
-        <OpenUiRow />
+        <DesignCatalogRow />
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
@@ -430,7 +430,7 @@ function StudioRow() {
   );
 }
 
-function OpenUiRow() {
+function DesignCatalogRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -438,15 +438,15 @@ function OpenUiRow() {
   return (
     <SettingsRow
       serverScoped
-      {...searchableSetting("open-ui")}
-      settingKeys={["openUiEnabled"]}
-      description={gt`Give agents a catalog of 2,400+ real app interactions to study when they design or build UI: gestures, transitions and motion, with the guides behind each. The server downloads the catalog from GitHub the first time an agent uses it, then keeps a local copy. Turn off to hide the tools.`}
+      {...searchableSetting("design-catalog")}
+      settingKeys={["designCatalogEnabled"]}
+      description={gt`Agents can look up 2,400+ recorded real-app interactions, with guides, when they design or build UI: gestures, transitions and motion. The server downloads the catalog from GitHub the first time an agent uses it, then keeps a local copy. Turn off to hide the tools.`}
       control={
         <ScopedSwitch
-          settingKeys={["openUiEnabled"]}
-          checked={settings.openUiEnabled}
-          onCheckedChange={(checked) => updateSettings({ openUiEnabled: Boolean(checked) })}
-          aria-label={gt`Open UI design reference`}
+          settingKeys={["designCatalogEnabled"]}
+          checked={settings.designCatalogEnabled}
+          onCheckedChange={(checked) => updateSettings({ designCatalogEnabled: Boolean(checked) })}
+          aria-label={gt`Design pattern catalog`}
         />
       }
     />

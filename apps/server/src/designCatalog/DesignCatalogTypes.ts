@@ -1,10 +1,10 @@
 import * as Schema from "effect/Schema";
 
-export const OPEN_UI_REPOSITORY = "21ar/open-ui";
-export const OPEN_UI_BRANCH = "main";
+export const DESIGN_CATALOG_REPOSITORY = "21ar/open-ui";
+export const DESIGN_CATALOG_BRANCH = "main";
 
-export const OpenUiKind = Schema.Literals(["shot", "appsite", "motion"]);
-export type OpenUiKind = typeof OpenUiKind.Type;
+export const DesignCatalogKind = Schema.Literals(["shot", "appsite", "motion"]);
+export type DesignCatalogKind = typeof DesignCatalogKind.Type;
 
 const Groups = Schema.Struct({
   gestures: Schema.Array(Schema.String),
@@ -14,10 +14,10 @@ const Groups = Schema.Struct({
 });
 
 /** One recorded interaction, app site or motion piece, reduced to what search and display need. */
-export const OpenUiEntry = Schema.Struct({
+export const DesignCatalogEntry = Schema.Struct({
   /** The ten-digit reference code; the canonical identifier. */
   code: Schema.String,
-  kind: OpenUiKind,
+  kind: DesignCatalogKind,
   /** The source ID, kept as a string because it has leading zeros. */
   source: Schema.String,
   title: Schema.String,
@@ -38,9 +38,9 @@ export const OpenUiEntry = Schema.Struct({
   /** Repository path of this entry's DESIGN.md. */
   guide: Schema.String,
 });
-export type OpenUiEntry = typeof OpenUiEntry.Type;
+export type DesignCatalogEntry = typeof DesignCatalogEntry.Type;
 
-export const OpenUiApp = Schema.Struct({
+export const DesignCatalogApp = Schema.Struct({
   name: Schema.String,
   code: Schema.optionalKey(Schema.String),
   category: Schema.optionalKey(Schema.String),
@@ -48,32 +48,35 @@ export const OpenUiApp = Schema.Struct({
   /** Repository path of the app's DESIGN.md. */
   guide: Schema.String,
 });
-export type OpenUiApp = typeof OpenUiApp.Type;
+export type DesignCatalogApp = typeof DesignCatalogApp.Type;
 
-export const OpenUiCatalog = Schema.Struct({
+export const DesignCatalog = Schema.Struct({
   version: Schema.Literal(1),
   /** The commit every URL and guide of this catalog is pinned to. */
   revision: Schema.String,
   fetchedAt: Schema.Number,
-  entries: Schema.Array(OpenUiEntry),
-  apps: Schema.Array(OpenUiApp),
+  entries: Schema.Array(DesignCatalogEntry),
+  apps: Schema.Array(DesignCatalogApp),
 });
-export type OpenUiCatalog = typeof OpenUiCatalog.Type;
+export type DesignCatalog = typeof DesignCatalog.Type;
 
 /** Why a catalog read did not return what was asked; the message says what to do next. */
-export class OpenUiError extends Schema.TaggedError<OpenUiError>()("OpenUiError", {
-  reason: Schema.Literals([
-    "off",
-    "downloading",
-    "offline",
-    "not-found",
-    "invalid-input",
-    "unavailable",
-  ]),
-  message: Schema.String,
-}) {}
+export class DesignCatalogError extends Schema.TaggedError<DesignCatalogError>()(
+  "DesignCatalogError",
+  {
+    reason: Schema.Literals([
+      "off",
+      "downloading",
+      "offline",
+      "not-found",
+      "invalid-input",
+      "unavailable",
+    ]),
+    message: Schema.String,
+  },
+) {}
 
-export const KIND_LABEL: Readonly<Record<OpenUiKind, string>> = {
+export const KIND_LABEL: Readonly<Record<DesignCatalogKind, string>> = {
   shot: "shot",
   appsite: "app site",
   motion: "motion",

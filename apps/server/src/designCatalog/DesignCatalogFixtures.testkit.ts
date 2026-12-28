@@ -1,4 +1,4 @@
-import { buildCatalog, type OpenUiRawIndex } from "./OpenUiIndex.ts";
+import { buildCatalog, type DesignCatalogRawIndex } from "./DesignCatalogIndex.ts";
 
 /** Invented index files in the shape of the repository's. Nothing here is upstream content. */
 const media = (folder: string, withVideo = true) => [
@@ -52,7 +52,7 @@ const shot = (
   media: media(`${app}/shots/${id}-${title.toLowerCase().replaceAll(" ", "-")}`),
 });
 
-export const rawIndex: OpenUiRawIndex = {
+export const rawIndex: DesignCatalogRawIndex = {
   shots: [
     shot(
       "0393",

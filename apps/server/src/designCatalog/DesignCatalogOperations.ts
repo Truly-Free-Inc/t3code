@@ -9,14 +9,14 @@ import {
   formatSearch,
   formatStatus,
   formatTags,
-} from "./OpenUiFormat.ts";
+} from "./DesignCatalogFormat.ts";
 import {
   DEFAULT_GUIDE_CHARS,
   FULL_GUIDE_CHARS,
   excerptGuide,
   parseGuide,
   renderGuide,
-} from "./OpenUiGuide.ts";
+} from "./DesignCatalogGuide.ts";
 import {
   findApp,
   findApps,
@@ -25,13 +25,13 @@ import {
   listTags,
   pickPatterns,
   rankEntries,
-} from "./OpenUiSearch.ts";
-import { OpenUiCatalogService } from "./OpenUiCatalogService.ts";
-import { OpenUiError, type OpenUiKind } from "./OpenUiTypes.ts";
-import { blobUrl } from "./OpenUiUrls.ts";
+} from "./DesignCatalogSearch.ts";
+import { DesignCatalogService } from "./DesignCatalogService.ts";
+import { DesignCatalogError, type DesignCatalogKind } from "./DesignCatalogTypes.ts";
+import { blobUrl } from "./DesignCatalogUrls.ts";
 
-/** What every Open UI tool returns: compact text, and how to go on when it was cut or paged. */
-export interface OpenUiOutput {
+/** What every design catalog tool returns: compact text, and how to go on when it was cut or paged. */
+export interface DesignCatalogOutput {
   readonly text: string;
   readonly truncated: boolean;
   readonly next?: string;
@@ -42,17 +42,17 @@ const DEFAULT_LIMIT = 10;
 const DEFAULT_APP_LIMIT = 20;
 const DEFAULT_TAG_LIMIT = 60;
 
-const paged = (result: { readonly text: string; readonly next?: string }): OpenUiOutput => ({
+const paged = (result: { readonly text: string; readonly next?: string }): DesignCatalogOutput => ({
   text: result.text,
   truncated: result.next !== undefined,
   ...(result.next === undefined ? {} : { next: result.next }),
 });
 
-export const findPatterns = Effect.fn("OpenUi.findPatterns")(function* (input: {
+export const findPatterns = Effect.fn("DesignCatalog.findPatterns")(function* (input: {
   readonly task: string;
   readonly count?: number | undefined;
 }) {
-  const service = yield* OpenUiCatalogService;
+  const service = yield* DesignCatalogService;
   const catalog = yield* service.catalog;
   const picks = pickPatterns(catalog, input.task, input.count ?? 3);
   const detailed = yield* Effect.forEach(
@@ -78,17 +78,17 @@ export const findPatterns = Effect.fn("OpenUi.findPatterns")(function* (input: {
   return {
     text: formatPatterns(input.task, detailed),
     truncated: false,
-  } satisfies OpenUiOutput;
+  } satisfies DesignCatalogOutput;
 });
 
-const kindsOf = (kind: string | undefined): ReadonlyArray<OpenUiKind> | undefined =>
+const kindsOf = (kind: string | undefined): ReadonlyArray<DesignCatalogKind> | undefined =>
   kind === undefined
     ? undefined
     : kind === "any"
       ? ["shot", "appsite", "motion"]
-      : [kind as OpenUiKind];
+      : [kind as DesignCatalogKind];
 
-export const searchInteractions = Effect.fn("OpenUi.searchInteractions")(function* (input: {
+export const searchInteractions = Effect.fn("DesignCatalog.searchInteractions")(function* (input: {
   readonly query?: string | undefined;
   readonly tags?: ReadonlyArray<string> | undefined;
   readonly pattern?: string | undefined;
@@ -98,26 +98,26 @@ export const searchInteractions = Effect.fn("OpenUi.searchInteractions")(functio
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
 }) {
-  const catalog = yield* (yield* OpenUiCatalogService).catalog;
+  const catalog = yield* (yield* DesignCatalogService).catalog;
   const ranked = rankEntries(catalog, { ...input, kinds: kindsOf(input.kind) });
   return paged(
     formatSearch(ranked, { offset: input.offset ?? 0, limit: input.limit ?? DEFAULT_LIMIT }),
   );
 });
 
-export const getGuide = Effect.fn("OpenUi.getGuide")(function* (input: {
+export const getGuide = Effect.fn("DesignCatalog.getGuide")(function* (input: {
   readonly code?: string | undefined;
   readonly app?: string | undefined;
   readonly detail?: "concise" | "full" | undefined;
 }) {
   if ((input.code === undefined) === (input.app === undefined)) {
-    return yield* new OpenUiError({
+    return yield* new DesignCatalogError({
       reason: "invalid-input",
       message:
-        "Give exactly one of code or app. Find a code with openui_find_patterns or openui_search_interactions, an app name with openui_list_apps.",
+        "Give exactly one of code or app. Find a code with designcatalog_find_patterns or designcatalog_search_interactions, an app name with designcatalog_list_apps.",
     });
   }
-  const service = yield* OpenUiCatalogService;
+  const service = yield* DesignCatalogService;
   const catalog = yield* service.catalog;
   const entry = input.code === undefined ? undefined : findEntry(catalog, input.code);
   const app =
@@ -126,12 +126,12 @@ export const getGuide = Effect.fn("OpenUi.getGuide")(function* (input: {
       : findApp(catalog, input.app ?? "");
   const guidePath = entry?.guide ?? app?.guide;
   if (guidePath === undefined) {
-    return yield* new OpenUiError({
+    return yield* new DesignCatalogError({
       reason: "not-found",
       message:
         input.code === undefined
-          ? `No app is named "${(input.app ?? "").slice(0, 60)}". Call openui_list_apps with a query to see the names that exist.`
-          : `No entry or app has code ${input.code}. Call openui_search_interactions to find a code.`,
+          ? `No app is named "${(input.app ?? "").slice(0, 60)}". Call designcatalog_list_apps with a query to see the names that exist.`
+          : `No entry or app has code ${input.code}. Call designcatalog_search_interactions to find a code.`,
     });
   }
   const markdown = yield* service.guide(guidePath);
@@ -141,7 +141,7 @@ export const getGuide = Effect.fn("OpenUi.getGuide")(function* (input: {
   const limit = full ? FULL_GUIDE_CHARS : DEFAULT_GUIDE_CHARS;
   return {
     text: `${rendered.text}\n\nGuide page: ${page}${
-      entry === undefined ? "" : "\nLinks to the recording: openui_get_media"
+      entry === undefined ? "" : "\nLinks to the recording: designcatalog_get_media"
     }`,
     truncated: rendered.truncated,
     ...(rendered.truncated
@@ -151,28 +151,31 @@ export const getGuide = Effect.fn("OpenUi.getGuide")(function* (input: {
             : "Call again with detail full for every section, up to a larger limit.",
         }
       : {}),
-  } satisfies OpenUiOutput;
+  } satisfies DesignCatalogOutput;
 });
 
-export const getMedia = Effect.fn("OpenUi.getMedia")(function* (code: string) {
-  const catalog = yield* (yield* OpenUiCatalogService).catalog;
+export const getMedia = Effect.fn("DesignCatalog.getMedia")(function* (code: string) {
+  const catalog = yield* (yield* DesignCatalogService).catalog;
   const entry = findEntry(catalog, code);
   if (entry === undefined) {
-    return yield* new OpenUiError({
+    return yield* new DesignCatalogError({
       reason: "not-found",
-      message: `No interaction has code ${code}. Call openui_search_interactions to find a code; app codes have no recording.`,
+      message: `No interaction has code ${code}. Call designcatalog_search_interactions to find a code; app codes have no recording.`,
     });
   }
-  return { text: formatMedia(entry, catalog.revision), truncated: false } satisfies OpenUiOutput;
+  return {
+    text: formatMedia(entry, catalog.revision),
+    truncated: false,
+  } satisfies DesignCatalogOutput;
 });
 
-export const listApps = Effect.fn("OpenUi.listApps")(function* (input: {
+export const listApps = Effect.fn("DesignCatalog.listApps")(function* (input: {
   readonly query?: string | undefined;
   readonly category?: string | undefined;
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
 }) {
-  const catalog = yield* (yield* OpenUiCatalogService).catalog;
+  const catalog = yield* (yield* DesignCatalogService).catalog;
   return paged(
     formatApps(findApps(catalog, input), {
       offset: input.offset ?? 0,
@@ -181,26 +184,26 @@ export const listApps = Effect.fn("OpenUi.listApps")(function* (input: {
   );
 });
 
-export const listTagsOrCategories = Effect.fn("OpenUi.listTags")(function* (input: {
+export const listTagsOrCategories = Effect.fn("DesignCatalog.listTags")(function* (input: {
   readonly of?: "tags" | "categories" | undefined;
   readonly group?: string | undefined;
   readonly query?: string | undefined;
   readonly limit?: number | undefined;
 }) {
-  const catalog = yield* (yield* OpenUiCatalogService).catalog;
+  const catalog = yield* (yield* DesignCatalogService).catalog;
   if (input.of === "categories") {
     return {
       text: formatCategories(listCategories(catalog)),
       truncated: false,
-    } satisfies OpenUiOutput;
+    } satisfies DesignCatalogOutput;
   }
   return paged(formatTags(listTags(catalog, input), input.limit ?? DEFAULT_TAG_LIMIT));
 });
 
-export const refreshCatalog = Effect.fn("OpenUi.refreshCatalog")(function* (
+export const refreshCatalog = Effect.fn("DesignCatalog.refreshCatalog")(function* (
   statusOnly: boolean | undefined,
 ) {
-  const service = yield* OpenUiCatalogService;
+  const service = yield* DesignCatalogService;
   if (statusOnly !== true) yield* service.refresh(REFRESH_WAIT);
   const status = yield* service.status;
   return {
@@ -208,5 +211,5 @@ export const refreshCatalog = Effect.fn("OpenUi.refreshCatalog")(function* (
       status.refreshing ? "\nA download is running." : ""
     }`,
     truncated: false,
-  } satisfies OpenUiOutput;
+  } satisfies DesignCatalogOutput;
 });

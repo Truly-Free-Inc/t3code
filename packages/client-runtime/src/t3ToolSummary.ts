@@ -1932,15 +1932,15 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
-    case "open-ui": {
+    case "design-catalog": {
       const count = selected.length;
       label = done
         ? resolve(
             msg`${plural(
               { count },
               {
-                one: part`Used Open UI ${{ count }} time`,
-                other: part`Used Open UI ${{ count }} times`,
+                one: part`Looked up design patterns ${{ count }} time`,
+                other: part`Looked up design patterns ${{ count }} times`,
               },
             )}`,
           )
@@ -1948,8 +1948,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to use Open UI ${{ count }} time`,
-                other: part`Tried to use Open UI ${{ count }} times`,
+                one: part`Tried to look up design patterns ${{ count }} time`,
+                other: part`Tried to look up design patterns ${{ count }} times`,
               },
             )}`,
           );

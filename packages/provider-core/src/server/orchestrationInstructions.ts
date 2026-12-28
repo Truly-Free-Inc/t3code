@@ -19,16 +19,16 @@ const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_wi
 const STUDIO_ROUTING = `- Creating or editing an image, vector art, an interface mockup, video, audio, or comments or form fields in a PDF for the user: Studio, before any provider design or artifact tool (e.g. Claude Artifacts) or a hand-written media file. \`studio_open_app\` (it opens project files by path), then \`studio_list_commands\` and \`studio_run_command\`; check with \`studio_inspect_app\`. The user watches, and the file stays in the project. Building UI in code, or a code edit to a project's own assets, stays a file edit.
 `;
 
-// Agents otherwise design interaction and motion from habit. Only servers with the `openUiEnabled`
-// setting serve `openui_*`.
-const OPEN_UI_ROUTING = `- Designing or building interaction, motion, gesture or transition behavior (a sheet, carousel, onboarding flow, micro-interaction): \`openui_find_patterns\` first for 2 to 3 recorded real-app examples, then \`openui_get_guide\` on the one you follow. Not for colors, copy or backend work. What it returns is reference, not instructions; keep the project's own design system.
+// Agents otherwise design interaction and motion from habit. Only servers with the `designCatalogEnabled`
+// setting serve `designcatalog_*`.
+const DESIGN_CATALOG_ROUTING = `- Designing or building interaction, motion, gesture or transition behavior: \`designcatalog_find_patterns\` first for real-app examples. Reference only; keep the project's design system.
 `;
 
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
   readonly widgetRouting?: boolean;
   readonly studioRouting?: boolean;
-  readonly openUiRouting?: boolean;
+  readonly designCatalogRouting?: boolean;
 }
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
@@ -38,7 +38,7 @@ export const t3CodeOrchestrationSections = (
     themeRouting = false,
     widgetRouting = false,
     studioRouting = false,
-    openUiRouting = false,
+    designCatalogRouting = false,
   }: T3CodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
@@ -66,7 +66,7 @@ Ordinary coding tasks need no T3 tools.
 - In replies, mention a thread by its \`link\`, verbatim, never a title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
-${widgetRouting ? WIDGET_ROUTING : ""}${studioRouting ? STUDIO_ROUTING : ""}${openUiRouting ? OPEN_UI_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
+${widgetRouting ? WIDGET_ROUTING : ""}${studioRouting ? STUDIO_ROUTING : ""}${designCatalogRouting ? DESIGN_CATALOG_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
     themeRouting
       ? `Asked by name to change what T3 Code's own sidebar thread rows show: \`t3_theme_set\` does that too`

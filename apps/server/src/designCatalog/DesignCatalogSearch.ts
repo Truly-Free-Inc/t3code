@@ -1,4 +1,9 @@
-import type { OpenUiApp, OpenUiCatalog, OpenUiEntry, OpenUiKind } from "./OpenUiTypes.ts";
+import type {
+  DesignCatalogApp,
+  DesignCatalog,
+  DesignCatalogEntry,
+  DesignCatalogKind,
+} from "./DesignCatalogTypes.ts";
 
 const STOPWORDS: ReadonlySet<string> = new Set([
   "a",
@@ -61,7 +66,7 @@ const tokenize = (value: string): ReadonlyArray<string> =>
     .filter((word) => word.length > 1 && !STOPWORDS.has(word))
     .map(stem);
 
-const DEFAULT_KINDS: ReadonlyArray<OpenUiKind> = ["shot", "appsite"];
+const DEFAULT_KINDS: ReadonlyArray<DesignCatalogKind> = ["shot", "appsite"];
 
 export interface SearchInput {
   readonly query?: string | undefined;
@@ -71,11 +76,11 @@ export interface SearchInput {
   readonly pattern?: string | undefined;
   readonly app?: string | undefined;
   readonly category?: string | undefined;
-  readonly kinds?: ReadonlyArray<OpenUiKind> | undefined;
+  readonly kinds?: ReadonlyArray<DesignCatalogKind> | undefined;
 }
 
 export interface Ranked {
-  readonly entry: OpenUiEntry;
+  readonly entry: DesignCatalogEntry;
   readonly score: number;
 }
 
@@ -90,9 +95,9 @@ interface Prepared {
   readonly patternKeys: ReadonlySet<string>;
 }
 
-const prepared = new WeakMap<OpenUiEntry, Prepared>();
+const prepared = new WeakMap<DesignCatalogEntry, Prepared>();
 
-function prepare(entry: OpenUiEntry): Prepared {
+function prepare(entry: DesignCatalogEntry): Prepared {
   const cached = prepared.get(entry);
   if (cached !== undefined) return cached;
   const patternTags = entry.groups?.patterns ?? [];
@@ -119,7 +124,11 @@ const TEXT_WEIGHT = 1;
 const PHRASE_BONUS = 6;
 
 /** How well `entry` answers `query`; 0 when no word of it appears. */
-function scoreEntry(entry: OpenUiEntry, words: ReadonlyArray<string>, queryKey: string): number {
+function scoreEntry(
+  entry: DesignCatalogEntry,
+  words: ReadonlyArray<string>,
+  queryKey: string,
+): number {
   if (words.length === 0) return 0;
   const parts = prepare(entry);
   let score = 0;
@@ -138,7 +147,7 @@ function scoreEntry(entry: OpenUiEntry, words: ReadonlyArray<string>, queryKey: 
   return score;
 }
 
-function passesFilters(entry: OpenUiEntry, input: SearchInput): boolean {
+function passesFilters(entry: DesignCatalogEntry, input: SearchInput): boolean {
   const kinds = input.kinds ?? DEFAULT_KINDS;
   if (!kinds.includes(entry.kind)) return false;
   const parts = prepare(entry);
@@ -159,7 +168,7 @@ function passesFilters(entry: OpenUiEntry, input: SearchInput): boolean {
 }
 
 /** Entries that pass every filter, best first. With no query they keep the catalog's order. */
-export function rankEntries(catalog: OpenUiCatalog, input: SearchInput): ReadonlyArray<Ranked> {
+export function rankEntries(catalog: DesignCatalog, input: SearchInput): ReadonlyArray<Ranked> {
   const words = tokenize(input.query ?? "");
   const queryKey = normalizeKey(input.query ?? "");
   const hasQuery = words.length > 0;
@@ -172,7 +181,7 @@ export function rankEntries(catalog: OpenUiCatalog, input: SearchInput): Readonl
   return ranked.toSorted((a, b) => b.score - a.score);
 }
 
-const tagSimilarity = (a: OpenUiEntry, b: OpenUiEntry) => {
+const tagSimilarity = (a: DesignCatalogEntry, b: DesignCatalogEntry) => {
   const left = new Set(a.tags.map(normalizeKey));
   const right = new Set(b.tags.map(normalizeKey));
   if (left.size === 0 || right.size === 0) return 0;
@@ -182,20 +191,20 @@ const tagSimilarity = (a: OpenUiEntry, b: OpenUiEntry) => {
 };
 
 export interface PatternPick {
-  readonly entry: OpenUiEntry;
+  readonly entry: DesignCatalogEntry;
   readonly role: "closest match" | "different angle";
 }
 
 /**
  * The best match for a task, then entries that cover it differently: another app, and tags that
- * mostly do not repeat what is already picked. Open UI's own guide says to read one close match
+ * mostly do not repeat what is already picked. The upstream library's own guide says to read one close match
  * and one example that handles a different constraint.
  */
 export function pickPatterns(
-  catalog: OpenUiCatalog,
+  catalog: DesignCatalog,
   task: string,
   count: number,
-  kinds?: ReadonlyArray<OpenUiKind>,
+  kinds?: ReadonlyArray<DesignCatalogKind>,
 ): ReadonlyArray<PatternPick> {
   const ranked = rankEntries(catalog, { query: task, kinds });
   const first = ranked[0];
@@ -226,7 +235,7 @@ export type TagGroup = (typeof GROUPS)[number] | "Motion" | "Other";
 
 /** Tags with the group they belong to and how many entries carry them, most used first. */
 export function listTags(
-  catalog: OpenUiCatalog,
+  catalog: DesignCatalog,
   options: { readonly group?: string | undefined; readonly query?: string | undefined },
 ): ReadonlyArray<TaxonomyRow> {
   const counts = new Map<string, { name: string; group: TagGroup; count: number }>();
@@ -266,7 +275,7 @@ export interface CategoryRow {
   readonly interactions: number;
 }
 
-export function listCategories(catalog: OpenUiCatalog): ReadonlyArray<CategoryRow> {
+export function listCategories(catalog: DesignCatalog): ReadonlyArray<CategoryRow> {
   const rows = new Map<string, { name: string; apps: number; interactions: number }>();
   const row = (name: string) => {
     const key = normalizeKey(name);
@@ -284,13 +293,13 @@ export function listCategories(catalog: OpenUiCatalog): ReadonlyArray<CategoryRo
 }
 
 export interface AppRow {
-  readonly app: OpenUiApp;
+  readonly app: DesignCatalogApp;
   readonly interactions: number;
 }
 
 /** Apps matching `query` and `category`, with how many catalog entries each has. */
 export function findApps(
-  catalog: OpenUiCatalog,
+  catalog: DesignCatalog,
   options: { readonly query?: string | undefined; readonly category?: string | undefined },
 ): ReadonlyArray<AppRow> {
   const perApp = new Map<string, number>();
@@ -319,10 +328,10 @@ export function findApps(
     .map(({ app, interactions }) => ({ app, interactions }));
 }
 
-export const findEntry = (catalog: OpenUiCatalog, code: string) =>
+export const findEntry = (catalog: DesignCatalog, code: string) =>
   catalog.entries.find((entry) => entry.code === code);
 
-export const findApp = (catalog: OpenUiCatalog, name: string) => {
+export const findApp = (catalog: DesignCatalog, name: string) => {
   const key = normalizeKey(name);
   return (
     catalog.apps.find((app) => normalizeKey(app.name) === key) ??

@@ -1,9 +1,15 @@
 import * as DateTime from "effect/DateTime";
 
-import type { OpenUiCatalog, OpenUiEntry } from "./OpenUiTypes.ts";
-import { KIND_LABEL } from "./OpenUiTypes.ts";
-import type { AppRow, CategoryRow, PatternPick, Ranked, TaxonomyRow } from "./OpenUiSearch.ts";
-import { blobUrl, libraryPath, rawUrl } from "./OpenUiUrls.ts";
+import type { DesignCatalog, DesignCatalogEntry } from "./DesignCatalogTypes.ts";
+import { KIND_LABEL } from "./DesignCatalogTypes.ts";
+import type {
+  AppRow,
+  CategoryRow,
+  PatternPick,
+  Ranked,
+  TaxonomyRow,
+} from "./DesignCatalogSearch.ts";
+import { blobUrl, libraryPath, rawUrl } from "./DesignCatalogUrls.ts";
 
 const clip = (value: string, limit: number) =>
   value.length <= limit ? value : `${value.slice(0, limit - 1).trimEnd()}…`;
@@ -15,7 +21,7 @@ const tagLine = (tags: ReadonlyArray<string>) =>
     ? tags.join(", ")
     : `${tags.slice(0, TAGS_SHOWN).join(", ")}, +${tags.length - TAGS_SHOWN}`;
 
-const heading = (entry: OpenUiEntry) =>
+const heading = (entry: DesignCatalogEntry) =>
   entry.title.toLowerCase().startsWith(entry.app.toLowerCase())
     ? entry.title
     : `${entry.app}: ${entry.title}`;
@@ -23,7 +29,7 @@ const heading = (entry: OpenUiEntry) =>
 export const isoDay = (epochMillis: number) =>
   DateTime.formatIso(DateTime.makeUnsafe(epochMillis)).slice(0, 10);
 
-const entryLine = (entry: OpenUiEntry) =>
+const entryLine = (entry: DesignCatalogEntry) =>
   `${entry.code} · ${KIND_LABEL[entry.kind]} · ${heading(entry)}${
     entry.category === undefined ? "" : ` · ${entry.category}`
   }\n   ${tagLine(entry.tags)}${entry.tags.length > 0 && entry.summary !== "" ? ". " : ""}${clip(entry.summary, 140)}`;
@@ -42,7 +48,7 @@ export function formatSearch(
     return {
       text:
         total === 0
-          ? "No interaction matches. Loosen a filter, or call openui_list_tags to see the tag names that exist."
+          ? "No interaction matches. Loosen a filter, or call designcatalog_list_tags to see the tag names that exist."
           : `Nothing past ${total} results.`,
     };
   }
@@ -66,7 +72,7 @@ export function formatPatterns(
   }>,
 ): string {
   if (picks.length === 0) {
-    return `Nothing in the catalog matches "${clip(task, 80)}". Try the pattern's usual name (carousel, bottom sheet, pull to refresh) or call openui_list_tags.`;
+    return `Nothing in the catalog matches "${clip(task, 80)}". Try the pattern's usual name (carousel, bottom sheet, pull to refresh) or call designcatalog_list_tags.`;
   }
   const blocks = picks.map(({ pick, behavior, checks, guideUrl }, index) => {
     const { entry } = pick;
@@ -80,11 +86,11 @@ export function formatPatterns(
   });
   return [
     ...blocks,
-    "Next: openui_get_guide for the full guide, openui_get_media for the recording. Before coding, settle the trigger, what stays anchored between the start and end states, and how the motion settles; keep the target project's own design system.",
+    "Next: designcatalog_get_guide for the full guide, designcatalog_get_media for the recording. Before coding, settle the trigger, what stays anchored between the start and end states, and how the motion settles; keep the target project's own design system.",
   ].join("\n\n");
 }
 
-const dimensions = (entry: OpenUiEntry) =>
+const dimensions = (entry: DesignCatalogEntry) =>
   [
     entry.width !== undefined && entry.height !== undefined
       ? `${entry.width}x${entry.height}`
@@ -94,7 +100,7 @@ const dimensions = (entry: OpenUiEntry) =>
     .filter((part) => part !== undefined)
     .join(", ");
 
-export function formatMedia(entry: OpenUiEntry, revision: string): string {
+export function formatMedia(entry: DesignCatalogEntry, revision: string): string {
   const lines = [`${entry.code} · ${heading(entry)}`];
   if (entry.video === undefined && entry.poster === undefined) {
     lines.push("No recording or screenshot is indexed for this entry.");
@@ -158,14 +164,14 @@ export function formatTags(
 export const formatCategories = (rows: ReadonlyArray<CategoryRow>) =>
   rows.map((row) => `${row.name} · ${row.apps} apps · ${row.interactions} interactions`).join("\n");
 
-export function formatStatus(catalog: OpenUiCatalog | undefined, guidesCached: number): string {
+export function formatStatus(catalog: DesignCatalog | undefined, guidesCached: number): string {
   if (catalog === undefined) {
-    return "No catalog is cached yet. It downloads from GitHub (about 20 MB) the first time an Open UI tool needs it; openui_refresh_catalog starts it now.";
+    return "No catalog is cached yet. It downloads from GitHub (about 20 MB) the first time a design catalog tool needs it; designcatalog_refresh_catalog starts it now.";
   }
   const counts = { shot: 0, appsite: 0, motion: 0 };
   for (const entry of catalog.entries) counts[entry.kind] += 1;
   return [
-    `Open UI catalog at commit ${catalog.revision.slice(0, 10)}, fetched ${isoDay(catalog.fetchedAt)}.`,
+    `Design catalog at commit ${catalog.revision.slice(0, 10)}, fetched ${isoDay(catalog.fetchedAt)}.`,
     `${counts.shot} shots, ${counts.appsite} app sites, ${counts.motion} motion pieces, ${catalog.apps.length} apps. ${guidesCached} guides cached.`,
   ].join("\n");
 }

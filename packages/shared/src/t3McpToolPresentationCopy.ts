@@ -87,7 +87,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Get interaction recording links", msg("Get interaction recording links")],
   ["List reference apps", msg("List reference apps")],
   ["List interaction tags", msg("List interaction tags")],
-  ["Refresh the Open UI catalog", msg("Refresh the Open UI catalog")],
+  ["Refresh the design catalog", msg("Refresh the design catalog")],
   ["Run a scheduled task", msg("Run a scheduled task")],
   ["Manage queued messages", msg("Manage queued messages")],
   ["Handle pending questions", msg("Handle pending questions")],

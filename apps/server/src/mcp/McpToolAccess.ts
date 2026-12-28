@@ -503,7 +503,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.ownerThreadsWhileTandemMemoryOn,
   McpInvocationContext.ownerThreadsWithTandemActor,
   McpInvocationContext.threadsWhileStudioOn,
-  McpInvocationContext.threadsWhileOpenUiOn,
+  McpInvocationContext.threadsWhileDesignCatalogOn,
 ]);
 
 /**

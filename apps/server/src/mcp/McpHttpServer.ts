@@ -156,8 +156,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
-import * as OpenUiHandlers from "./toolkits/openUi/handlers.ts";
-import { OpenUiToolkit } from "./toolkits/openUi/tools.ts";
+import * as DesignCatalogHandlers from "./toolkits/designCatalog/handlers.ts";
+import { DesignCatalogToolkit } from "./toolkits/designCatalog/tools.ts";
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import {
   StudioInspectAppMetadata,
@@ -403,7 +403,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory: settings.tandemMemoryEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
-      openUi: settings.openUiEnabled,
+      designCatalog: settings.designCatalogEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -413,7 +413,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory: false,
       tandemActor: false,
       studio: false,
-      openUi: false,
+      designCatalog: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -567,7 +567,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory,
       tandemActor,
       studio,
-      openUi,
+      designCatalog,
     } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
@@ -590,7 +590,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory,
       tandemActor,
       studio,
-      openUi,
+      designCatalog,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1976,8 +1976,11 @@ export const layerStudioToolkit = Layer.mergeAll(
   imageToolRegistration(registerStudioRunCommand(), StudioHandlers.layerRunCommand),
 );
 
-/** Open UI's agent tools; hidden unless Labs has Open UI on (`threadsWhileOpenUiOn`). */
-export const layerOpenUiToolkit = servedToolkitRegistration(OpenUiToolkit, OpenUiHandlers.layer);
+/** The design catalog's agent tools; hidden unless Labs has it on (`threadsWhileDesignCatalogOn`). */
+export const layerDesignCatalogToolkit = servedToolkitRegistration(
+  DesignCatalogToolkit,
+  DesignCatalogHandlers.layer,
+);
 
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
@@ -2094,7 +2097,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerStudioToolkit,
-  layerOpenUiToolkit,
+  layerDesignCatalogToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,

@@ -12,8 +12,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
-import { guideMarkdown, rawIndex } from "./OpenUiFixtures.testkit.ts";
-import * as Service from "./OpenUiCatalogService.ts";
+import { guideMarkdown, rawIndex } from "./DesignCatalogFixtures.testkit.ts";
+import * as Service from "./DesignCatalogService.ts";
 
 const SHA = "c".repeat(40);
 const FILES: Readonly<Record<string, unknown>> = {
@@ -31,7 +31,7 @@ interface Switches {
   revision: string;
 }
 
-const makeHarness = Effect.fn("test.makeOpenUi")(function* () {
+const makeHarness = Effect.fn("test.makeDesignCatalog")(function* () {
   const requests: Array<string> = [];
   const switches: Switches = { failing: false, revision: SHA };
   const client = HttpClient.make((request) =>
@@ -57,19 +57,19 @@ const makeHarness = Effect.fn("test.makeOpenUi")(function* () {
     }),
   );
   const base = yield* Layer.build(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-open-ui-test-" }).pipe(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-design-catalog-test-" }).pipe(
       Layer.provideMerge(NodeServices.layer),
     ),
   );
   /** A fresh service over the same state directory, as after a server restart. */
-  const start = Effect.fn("test.startOpenUi")(function* () {
+  const start = Effect.fn("test.startDesignCatalog")(function* () {
     const context = yield* Layer.build(
       Service.layer.pipe(
         Layer.provide(Layer.succeedContext(base)),
         Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
       ),
     );
-    return Context.get(context, Service.OpenUiCatalogService);
+    return Context.get(context, Service.DesignCatalogService);
   });
   const config = Context.get(base, ServerConfig.ServerConfig);
   return { start, requests, switches, stateDirectory: config.stateDir };
@@ -81,7 +81,7 @@ const test = <A, E>(
   body: Effect.Effect<A, E, NodeServices.NodeServices | Scope.Scope>,
 ) => it.live(name, () => body.pipe(Effect.scoped, Effect.provide(NodeServices.layer)));
 
-describe("OpenUiCatalogService", () => {
+describe("DesignCatalogService", () => {
   test(
     "makes no request when it is built or asked its status",
     Effect.gen(function* () {
@@ -114,7 +114,9 @@ describe("OpenUiCatalogService", () => {
       expect(requests.every((url) => url.includes(SHA) || url.includes("api.github.com"))).toBe(
         true,
       );
-      expect(yield* fs.exists(path.join(stateDirectory, "open-ui", "catalog.json"))).toBe(true);
+      expect(yield* fs.exists(path.join(stateDirectory, "design-catalog", "catalog.json"))).toBe(
+        true,
+      );
 
       const before = requests.length;
       const restarted = yield* start();
