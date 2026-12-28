@@ -1707,6 +1707,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Shares what Tandem threads learn about this Mac with later ones. */
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Experimental: persistent Tandem task ledger, completion pings, and long-answer reader card. */
+  tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Pill answers about something on screen are also drawn beside it. */
   tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** How the agent's cursor looks on this Mac; the helper derives every shade from the colour. */
@@ -1840,6 +1842,11 @@ export const ServerSettings = Schema.Struct({
   studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: the design pattern catalog (recorded interaction and motion patterns) as agent tools. On by default; off hides them. */
   designCatalogEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Labs: agents answer informational or interactive replies with OpenUI blocks, and chat draws
+   * them as cards, tables, steps and forms. Off teaches agents nothing and shows blocks as code.
+   */
+  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
@@ -2594,6 +2601,7 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemTaskLedgerEnabled: Schema.optionalKey(Schema.Boolean),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
   tandemCursorStyle: Schema.optionalKey(TandemCursorStyle),
   tandemCursorColor: Schema.optionalKey(TandemCursorColor),
@@ -2668,6 +2676,7 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   studioEnabled: Schema.optionalKey(Schema.Boolean),
   designCatalogEnabled: Schema.optionalKey(Schema.Boolean),
+  openUiEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   botsDefaultRuntimeMode: Schema.optionalKey(RuntimeMode),

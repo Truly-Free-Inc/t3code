@@ -727,6 +727,17 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "openui",
+    title: msg("Rich answers"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "beta openui rich answers generative ui cards tables steps forms charts buttons agent reply chat",
+      ),
+    ],
+  },
+  {
     id: "bots-beta",
     title: msg("Bots"),
     to: "/settings/labs",
@@ -822,6 +833,18 @@ const SETTINGS_ROWS = [
     scope: "environment",
     tandemEnabledOnly: true,
     searchTerms: [msg("tandem memory remember learn notes mac apps shortcuts agents")],
+  },
+  {
+    id: "tandem-task-ledger",
+    title: msg("Task ledger & reader card (experimental)"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [
+      msg(
+        "tandem task ledger todo completion pings threads reader card long answer tandem_show_answer",
+      ),
+    ],
   },
   {
     id: "tandem-actor-model",
@@ -2051,7 +2074,7 @@ const SETTINGS_SUBSECTIONS = {
   },
   "tandem-answers": {
     title: msg("Answers & memory"),
-    rows: ["tandem-answer-on-screen", "tandem-memory"],
+    rows: ["tandem-answer-on-screen", "tandem-memory", "tandem-task-ledger"],
   },
   "tandem-models": {
     title: msg("Models"),

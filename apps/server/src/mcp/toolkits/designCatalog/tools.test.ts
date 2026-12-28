@@ -57,7 +57,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
   expect(definitions).toMatchInlineSnapshot(`
     [
       {
-        "descriptionSha256": "5fa166e28ec6fdaf27b1827fb143a3964cd197004a076a9bc6798066fa70f67c",
+        "descriptionSha256": "1c4926e437483ba4179d8703abf2fa21041a83b7cf1a50db09a29c1812eedc1d",
         "destructive": false,
         "idempotent": true,
         "name": "designcatalog_find_patterns",
@@ -66,7 +66,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Find UI patterns for a task",
       },
       {
-        "descriptionSha256": "d3f2ec9f971b95717fdfd6765c049500c91324218a8b419684b1cd4dbf3c2b23",
+        "descriptionSha256": "0a2e3a16dde8db14f54fee1a5bfdcab5a495aa76d3d1bd7f2c7ea7ab4ff91ea5",
         "destructive": false,
         "idempotent": true,
         "name": "designcatalog_search_interactions",
@@ -75,7 +75,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Search recorded interactions",
       },
       {
-        "descriptionSha256": "36eac195377aef4c7896df52cf41118707fa1cf1ad4cfdc0c4850aea7e72a2da",
+        "descriptionSha256": "a1326e9517bb5553216f259a189adee0938c78547b0d08692d2d3e95031b2a46",
         "destructive": false,
         "idempotent": true,
         "name": "designcatalog_get_guide",
@@ -84,7 +84,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Get an interaction or app guide",
       },
       {
-        "descriptionSha256": "bf3de034656c6fe60cde22c62a5f1a108c58d89277326d417f0673d8301425f3",
+        "descriptionSha256": "335b17f6ec678dfe83a7968fa8d1a7de2ca7179654aa8a8d2d5b5c95dc73cafa",
         "destructive": false,
         "idempotent": true,
         "name": "designcatalog_get_media",
@@ -93,7 +93,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "Get recording and screenshot links",
       },
       {
-        "descriptionSha256": "577c539271b8bf412f253c6d03b123de971a621802caacc13ce37d6110ed69d9",
+        "descriptionSha256": "117d20e86ae89cd940464d1c4a458062d62a160a8b094681e9a592f8125869c3",
         "destructive": false,
         "idempotent": true,
         "name": "designcatalog_list_apps",
@@ -102,7 +102,7 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "List apps in the catalog",
       },
       {
-        "descriptionSha256": "41ab2f2676e0cc19d10711e7cf2fa625e6b52ab609f0e0485a9d31631bbedc20",
+        "descriptionSha256": "191224a13fced0dc996785a4d151f914d9951918c393ee4df86e630f1ca5e8c1",
         "destructive": false,
         "idempotent": true,
         "name": "designcatalog_list_tags",
@@ -111,13 +111,13 @@ it("names, titles and annotates every tool (REVIEW-09 snapshot)", () => {
         "title": "List tags or categories",
       },
       {
-        "descriptionSha256": "2f18e73f212c9cd0216682438b0b2af613d55a3193079278e7bb60a6c714615e",
+        "descriptionSha256": "13cbe0761312629232316969072735797810135a5594e9c43f0e4c3483f808a0",
         "destructive": false,
         "idempotent": true,
         "name": "designcatalog_refresh_catalog",
         "openWorld": true,
         "readOnly": false,
-        "title": "Refresh the Open UI catalog",
+        "title": "Refresh the design catalog",
       },
     ]
   `);
