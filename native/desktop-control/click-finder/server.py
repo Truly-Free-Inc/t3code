@@ -19,6 +19,9 @@ Tiles live only in memory: at most FRAMES_PER_MACHINE per person and machine, go
 FRAME_IDLE_SECONDS without an upload, never written to disk or logged. A chat request with
 "truhub_frame_id" and "truhub_machine_id" asks about one without sending it again; 410 means it
 is gone. HOLO_MAX_FPS, if set, is sent as X-Max-Fps to ask Macs to upload less often.
+
+A background keep-alive thread sends a tiny text-only ping when idle so macOS does not
+page the model weights out to swap.
 """
 
 import base64, hmac, json, os, threading, time, urllib.error, urllib.request
@@ -33,12 +36,14 @@ TOKENS_FILE = os.environ["HOLO_TOKENS_FILE"]
 MAX_BODY = 16 * 1024 * 1024
 MAX_TOKENS = 256
 MAX_FPS = os.environ.get("HOLO_MAX_FPS", "")
+KEEPALIVE_SEC = int(os.environ.get("HOLO_KEEPALIVE_SEC", "300"))
 FRAMES_PER_MACHINE = 10
 FRAME_IDLE_SECONDS = 30
 FRAME_HEADERS = ("X-Display-Id", "X-Tile-Id", "X-Frame-Id", "X-Tile-Rect",
                  "X-Frame-Width", "X-Frame-Height", "X-Captured-At")
 
 lock = threading.Lock()
+last_model_use = 0.0
 # Apart from the model's lock, so uploads never wait for or start inference.
 frames_lock = threading.Lock()
 machines = {}  # (who, machine id) -> {"seen": monotonic, "frames": [oldest first]}
@@ -86,6 +91,47 @@ def tokens():
             if len(parts) == 2 and not parts[0].startswith("#"):
                 found[parts[0]] = parts[1].encode()
     return found
+
+
+def ping_backend():
+    global last_model_use
+    payload = {
+        "model": BACKEND_MODEL,
+        "messages": [{"role": "user", "content": "ok"}],
+        "temperature": 0,
+        "max_tokens": 1,
+        "enable_thinking": False,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "stream": False,
+    }
+    request = urllib.request.Request(
+        f"{BACKEND}/v1/chat/completions",
+        json.dumps(payload).encode(),
+        {"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=90) as response:
+        response.read()
+    last_model_use = time.monotonic()
+
+
+def keepalive_loop():
+    if KEEPALIVE_SEC <= 0:
+        return
+    # Wait briefly for mlx_vlm to finish starting, then run one initial warm ping.
+    time.sleep(5)
+    while True:
+        idle = time.monotonic() - last_model_use
+        if last_model_use == 0.0 or idle >= KEEPALIVE_SEC:
+            if lock.acquire(blocking=False):
+                try:
+                    t0 = time.perf_counter()
+                    ping_backend()
+                    print(f"keepalive ok ({time.perf_counter() - t0:.2f}s)", flush=True)
+                except Exception as err:
+                    print(f"keepalive skipped: {err}", flush=True)
+                finally:
+                    lock.release()
+        time.sleep(min(30, max(5, KEEPALIVE_SEC // 10)))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -154,6 +200,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, {"ok": True})
 
     def do_POST(self):
+        global last_model_use
         if not self.authorized():
             return
         if self.path != "/v1/chat/completions":
@@ -196,6 +243,7 @@ class Handler(BaseHTTPRequestHandler):
             with urllib.request.urlopen(request, timeout=120) as response:
                 result = json.load(response)
             seconds = time.perf_counter() - started
+            last_model_use = time.monotonic()
         except urllib.error.HTTPError as error:
             return self.send(502, {"error": {"message": f"model returned {error.code}"}})
         except Exception:
@@ -208,5 +256,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 threading.Thread(target=sweep_frames, daemon=True).start()
-print(f"front door for {BACKEND} on {HOST}:{PORT}", flush=True)
+threading.Thread(target=keepalive_loop, daemon=True).start()
+print(f"front door for {BACKEND} on {HOST}:{PORT} (keepalive={KEEPALIVE_SEC}s)", flush=True)
 ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

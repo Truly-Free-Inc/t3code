@@ -59,6 +59,7 @@ Needs an Apple silicon Mac with about 25 GB of free GPU memory for the 35B model
      need the checkpoints, or the first click after a read-ahead misses the cache.
    - the front door: `venv/bin/python server.py`, with `HOLO_HOST` (the host's tailnet address),
      `HOLO_PORT=8091`, `HOLO_TOKENS_FILE=<folder>/tokens` and `HOLO_BACKEND=http://127.0.0.1:8092`.
+     `HOLO_KEEPALIVE_SEC` (default 300, 0 for off) pings an idle model so macOS keeps it in memory.
 5. Check it: `curl http://<host>:8091/health` answers without a token.
 
 ## Give someone access
