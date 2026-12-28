@@ -19,10 +19,10 @@ Two launchd daemons on the host:
 
 ## Listening stream
 
-A Mac whose **Listening screen stream** setting is 1 or 2 fps sends the changed tiles of its
-active display to the front door while the pill's mic is on, and asks about them by id instead of
-uploading them again. A display wider than 1.85:1 is two tiles side by side, one taller than
-1:0.7 is two stacked, and any other is one.
+A Mac whose **Listening screen stream** setting is 1 or 2 fps (2 fps by default when a click
+finder URL is configured) sends the changed tiles of its active display to the front door while
+the pill's mic is on, and asks about them by id instead of uploading them again. A display wider
+than 1.85:1 is two tiles side by side, one taller than 1:0.7 is two stacked, and any other is one.
 
 What the host holds, which is what to tell anyone who turns it on:
 

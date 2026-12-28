@@ -66,6 +66,10 @@ export function TandemSettingsPanel() {
       </SettingsSection>
       <SettingsSection {...subsection("tandem-answers")}>
         <TandemMemorySettings />
+        <TaskLedgerRow />
+      </SettingsSection>
+      <SettingsSection {...subsection("tandem-tools")}>
+        <ExtendedToolsRow />
       </SettingsSection>
       <SettingsSection {...subsection("tandem-models")}>
         <TandemModelSettings />
@@ -125,6 +129,31 @@ function VoiceRows() {
         }
       />
     </>
+  );
+}
+
+function TaskLedgerRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-task-ledger")}
+      settingKeys={["tandemTaskLedgerEnabled"]}
+      description={gt`Tandem keeps a task list that survives across conversations and hears when the threads it dispatched finish. Pill replies stay under 100 characters, and longer answers open in a scrollable reader card.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemTaskLedgerEnabled"]}
+          checked={settings.tandemTaskLedgerEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ tandemTaskLedgerEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Task ledger & reader card (experimental)`}
+        />
+      }
+    />
   );
 }
 
@@ -218,5 +247,30 @@ function ClickFinderRows() {
         }
       />
     </>
+  );
+}
+
+function ExtendedToolsRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-extended-tools")}
+      settingKeys={["tandemExtendedToolsEnabled"]}
+      description={gt`Gives agents tools that read the screen as text and work with controls, windows and browser tabs by name, instead of working from screenshots.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemExtendedToolsEnabled"]}
+          checked={settings.tandemExtendedToolsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ tandemExtendedToolsEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Extended tools`}
+        />
+      }
+    />
   );
 }

@@ -16,11 +16,11 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of The Hub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
 
 - **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
-- **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").
-- **Talk instead of typing:** press the microphone. Listening stays on until you press it again. What you say is sent once you stop talking; the pill waits longer when you trail off mid-sentence ("the question was for…"). Speech is turned into text on your Mac.
-- **Half a sentence:** **Wait for finished sentences** is on by default (in Settings → Tandem; turn it off there and the pill sends what you've said once you stop talking). The pill sends a request only once you've finished the sentence and paused, and waits longer after "um", "and" or a comma. Press Return or the send button to send what you've said right away. If a request still goes out before you finish and you carry on within a few seconds, the whole thing is sent again as one request. The agent is told it replaces the cut-off one, and stops work on that one if it can. The cut-off message stays in the thread. Tandem starts on its best guess at what you mean while you're still talking, and adjusts or drops that work as the rest arrives. If it can't guess yet, nothing shows under the pill; once you've been quiet for a few seconds, it asks you a short question.
+- **An agent is working:** your request goes to that agent straight away. What it is doing on screen finishes first, unless you say to stop ("stop", "cancel", "wait", "hold on", "never mind", "don't") or correct what you just said.
+- **Talk instead of typing:** press the microphone. Listening stays on until you press it again. While you talk with nothing typed, the pill shrinks to a small one; click it to type, and press Return or Escape to shrink it again. What you say is sent once you stop talking; the pill waits longer when you trail off mid-sentence ("the question was for…"). Speech is turned into text on your Mac.
+- **Half a sentence:** **Wait for finished sentences** is on by default (in Settings → Tandem; turn it off there and the pill sends what you've said once you stop talking). The pill sends a request only once you've finished the sentence and paused, and waits longer after "um", "and" or a comma. Press Return or the send button to send what you've said right away. If a request still goes out before you finish and you carry on within a few seconds, the whole thing is sent again as one request. The agent is told it replaces the cut-off one, and stops work on that one if it can. The cut-off message stays in the thread. Tandem starts on its best guess at what you mean while you're still talking, and adjusts or drops that work as the rest arrives. Openers on their own, such as "um" or "can you", are held until you say more (or press Return). If it can't guess yet, nothing shows under the pill; once you've been quiet for a few seconds, it asks you a short question.
 - **Ask it to tell another thread:** "tell the rollout thread to update the waypoint" goes to that thread as your own message, so its agent acts on it without asking you to confirm there. Messages that agents send each other on their own still say they came from an agent.
-- **It speaks up only when it needs to:** when Tandem just does what you asked, the pill says Done. When you ask a question, or it needs something from you, a short answer is typed out under the pill. It stays until your next request or until you close the pill.
+- **It speaks up only when it needs to:** when Tandem just does what you asked, the pill says nothing: the work stopping is the sign it's done. When you ask a question, something fails, it needs something from you, or the result isn't visible on screen, a short reply is typed out under the pill, and it can read it aloud if you ask. Everything else it writes stays in the thread. If the answer is too long for the card, choose **Show full answer**.
 
 The pill stays open until you close it, showing what the agent is doing. Drag it anywhere (dropping it near the top snaps to left, centre, or right along the top rail); double-click it to put it back at top centre. The agent can move it too, and clicks pass right through it when needed.
 
@@ -30,9 +30,9 @@ With a click finder set up, agents can click things by name, such as "the Send b
 
 ### Stream your screen while you talk
 
-With a click finder set up, set **Settings → Tandem → Listening screen stream** to **1 fps** or **2 fps** and the click finder already has your screen when the agent wants to click. It is off unless you turn it on.
+When a click finder is set up, **Settings → Tandem → Listening screen stream** is on by default at **2 fps**, so the click finder already has your screen when the agent wants to click. You can switch it between **Off**, **1 fps**, and **2 fps** there at any time. Without a click finder URL configured, nothing is captured or sent.
 
-- Your Mac sends the active display only while the pill's mic is on, and only the parts that changed.
+- Your Mac sends the active display only while the pill's mic is on, and only the parts that changed. While frames are being sent, the pill shows a small display indicator.
 - The click finder keeps the last 10 pieces for your Mac in memory only. It erases them when the mic goes off, or after 30 seconds without a new one.
 - They are never saved to disk or logged, no person views them, and they are not used for training.
 
@@ -49,7 +49,7 @@ Choose one of six colors, or the dashed circle for any color you like. The chang
 
 ## Answers on screen
 
-The reply under the pill is small and easy to miss. With **Settings → Tandem → Answers on screen** on (the default), when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card right beside it, without covering what you're reading, and the pill shows just a short title. Short answers to general questions stay under the pill.
+The reply under the pill is small and easy to miss. With **Settings → Tandem → Answers on screen** on (the default), when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card right beside it, without covering what you're reading, and the pill shows just a short title. Answers to general questions stay under the pill.
 
 ## Memory
 
@@ -63,9 +63,21 @@ Looking at screenshots is the slow, costly part of Tandem. With an **Actor model
 
 The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
+## Extended tools
+
+With **Settings → Tandem → Extended tools** on (the default), agents can read your screen as text, press buttons and fill fields by name, arrange windows across displays, and list, open and switch tabs in Brave, Chrome and Safari. They then need screenshots far less often. Turn it off there at any time.
+
+The first time an agent works with browser tabs, macOS asks whether The Hub may control that browser. Window titles, on-screen text and tab addresses the agent reads go to your model provider.
+
 ## Real-time voice (experimental)
 
-**Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, waits for your finished utterance before sending, deleting, buying, or changing roles, and keeps pill replies quiet. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
+**Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, and waits for your finished utterance before sending, deleting, buying, or changing roles. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
+
+## Task ledger and reader card
+
+With **Settings → Tandem → Task ledger & reader card** on (the default), Tandem keeps a to-do list across conversations (turn it off there at any time). When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
+
+To see the list, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
 
 ## What to know
 

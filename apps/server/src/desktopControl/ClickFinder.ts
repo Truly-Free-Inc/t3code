@@ -125,7 +125,7 @@ export class ClickFinder extends Context.Service<
       description: string,
     ) => Effect.Effect<{ readonly x: number; readonly y: number }, ClickFinderError>;
     /** Reads a frame ahead of a click so the click finds it cached. Never fails or waits long. */
-    readonly prefetch: (frame: Frame) => Effect.Effect<void>;
+    readonly prefetch: (source: Frame | CachedTile) => Effect.Effect<void>;
     /**
      * Puts a changed tile in the click finder's memory. Dropped, never queued, while the tile's
      * last upload is still going or the server says it is busy. Never fails.
@@ -327,6 +327,9 @@ const make = Effect.gen(function* () {
   const tiles = (displayId: number) =>
     Effect.sync(() => [...held.values()].filter((tile) => tile.displayId === displayId));
 
+  const asking = (source: Frame | CachedTile) =>
+    "data" in source ? source : { frameId: source.frameId, machineId };
+
   /** Asks about a frame sent inline, or one the server holds, which is none when it has gone. */
   const ask = Effect.fn("ClickFinder.ask")(function* (
     source: Frame | CachedTile,
@@ -341,8 +344,7 @@ const make = Effect.gen(function* () {
     }
     const failed = (why: string) =>
       new ClickFinderError({ reason: `The click finder ${why}. Use X Y instead.` });
-    const asked = "data" in source ? source : { frameId: source.frameId, machineId };
-    const response = yield* post(target, body(asked, description, false)).pipe(
+    const response = yield* post(target, body(asking(source), description, false)).pipe(
       Effect.timeoutOrElse({
         duration: LOCATE_TIMEOUT,
         orElse: () => Effect.fail(failed("took too long")),
@@ -377,10 +379,10 @@ const make = Effect.gen(function* () {
     return Option.getOrThrow(point);
   });
 
-  const prefetch = (frame: Frame) =>
+  const prefetch = (source: Frame | CachedTile) =>
     endpoint.pipe(
       Effect.flatMap((target) =>
-        target === undefined ? Effect.void : post(target, body(frame, "", true)),
+        target === undefined ? Effect.void : post(target, body(asking(source), "", true)),
       ),
       Effect.timeout(PREFETCH_TIMEOUT),
       Effect.ignore,

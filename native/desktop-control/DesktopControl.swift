@@ -13,8 +13,11 @@
 //   - InkEngine.swift: per-display LocalAnnotationBoard, Liquid Glass interactive platters,
 //     Dynamic Type + SF Symbol labels, CPU physics-brushed RasterInk, InkCursor nib, blur-dissolve
 //     removal, and hover InkClosePanel.
+//   - ReaderPanel.swift: floating, scrollable Liquid Glass card for long text (`reader` op).
 //   - BlossomView.swift: Metal optical-refraction Blossom orb.
 //   - ConfirmPill.swift: interactive Liquid Glass ClickPausePill + active Tab-swallowing tap.
+//   - AccessibilityEngine.swift, TandemBrowserTabs.swift, TandemGeometry.swift: the core tools
+//     that read and drive windows, controls and browser tabs by name.
 //   - Launcher.swift: Liquid Glass pill, multiline growing editor, 100-entry history, Option+Space /
 //     Cmd+Shift+. shortcuts, voice chimes, FFT SpeechEnvelope, and Mission Control awareness.
 
@@ -65,6 +68,33 @@ func cocoaPoint(_ p: CGPoint) -> NSPoint {
 
 func pointerLocation() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
+/// Where the user is working: their pointer's display, else the front app's window, else the main one.
+func activeDisplay() -> Display {
+  let all = displays()
+  func display(at p: CGPoint) -> Display? { all.first { $0.bounds.contains(p) } }
+  if let found = display(at: pointer.userLocation) { return found }
+  if let center = frontWindowCenter(), let found = display(at: center) { return found }
+  let main = CGMainDisplayID()
+  return Display(id: main, bounds: CGDisplayBounds(main), main: true)
+}
+
+/// Centre of the frontmost app's topmost ordinary (layer 0) window.
+private func frontWindowCenter() -> CGPoint? {
+  guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]]
+  else { return nil }
+  for window in windows {
+    guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
+      window[kCGWindowLayer as String] as? Int == 0,
+      let dictionary = window[kCGWindowBounds as String] as? NSDictionary,
+      let bounds = CGRect(dictionaryRepresentation: dictionary)
+    else { continue }
+    return CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+  return nil
+}
+
 func point(_ value: Any?) -> CGPoint? {
   guard let d = value as? [String: Any], let x = d["x"] as? Double, let y = d["y"] as? Double
   else { return nil }
@@ -96,6 +126,7 @@ func stopRequested() -> Bool { stopSignal.current != nil }
 func requestStop(_ why: String) {
   guard session.active else { return }
   stopSignal.set(why)
+  launcher.speak("")
   confirmPill.cancel()
   reply(["event": "stop", "reason": why])
   session.finish("Stopped")
@@ -462,6 +493,10 @@ func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
   return output()
 }
 
+private let tandemOps: Set<String> = [
+  "read_screen", "act_element", "list_windows", "manage_window", "list_tabs", "manage_tab",
+]
+
 func handle(_ line: String) async {
   guard let data = line.data(using: .utf8),
     let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -509,10 +544,19 @@ func handle(_ line: String) async {
     let text = request["text"] as? String ?? ""
     onMain { launcher.agentAnswered(text) }
     answer([:])
+  case "speak":
+    let text = request["text"] as? String ?? ""
+    onMain { launcher.speak(text) }
+    answer([:])
   case "answer":
     let name = request["name"] as? String ?? "answer"
     let text = request["text"] as? String ?? ""
     onMain { inkEngine.answer(text, name: name, below: launcher.replyAnchor) }
+    answer([:])
+  case "reader":
+    let title = request["title"] as? String ?? ""
+    let text = request["text"] as? String ?? ""
+    onMain { readerPanel.show(title: title, text: text) }
     answer([:])
   case "voice":
     let careful = request["careful"] as? Bool ?? false
@@ -523,13 +567,21 @@ func handle(_ line: String) async {
     }
     answer([:])
   case "stream":
-    frameStreamer.configure(fps: request["fps"] as? Int ?? 0)
+    let fps = min(max(request["fps"] as? Int ?? 0, 0), 2)
+    frameStreamer.configure(fps: fps)
+    onMain { launcher.streamFps = fps }
     answer([:])
   case "ack":
     if let utteranceId = request["id"] as? String, let rev = request["rev"] as? Int {
       onMain { launcher.acked(id: utteranceId, rev: rev) }
     }
     answer([:])
+  case let op? where tandemOps.contains(op):
+    let writes = !["read_screen", "list_windows", "list_tabs"].contains(op)
+    onMain { session.begin(writes ? "Working" : "Looking") }
+    defer { DispatchQueue.main.async { session.end() } }
+    if writes { stopSignal.begin(generation: request["generation"] as? Int ?? 0) }
+    answer(tandemRequest(op, request))
   case "cursor":
     let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)
     onMain { cursorEngine.setLook(prefs) }
@@ -574,6 +626,7 @@ struct DesktopControlHelper {
         }
         finished.wait()
       }
+      frameStreamer.setListening(false)
       captureEngine.stopStream()
       pointer.release()
       DispatchQueue.main.async { exit(0) }

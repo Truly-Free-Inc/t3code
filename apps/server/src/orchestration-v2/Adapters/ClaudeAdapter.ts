@@ -3162,6 +3162,10 @@ export function makeClaudeQueryOptions(input: {
   readonly homeWidgetsAvailable?: boolean;
   /** The server serves `studio_*` because `studioEnabled` is on. */
   readonly studioAvailable?: boolean;
+  /** The server serves `designcatalog_*` because `designCatalogEnabled` is on. */
+  readonly designCatalogAvailable?: boolean;
+  /** The `openUiEnabled` setting is on. */
+  readonly openUiAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3356,6 +3360,8 @@ export function makeClaudeQueryOptions(input: {
             : t3CodeOrchestrationInstructions({
                 widgetRouting: input.homeWidgetsAvailable === true,
                 studioRouting: input.studioAvailable === true,
+                designCatalogRouting: input.designCatalogAvailable === true,
+                openUiRouting: input.openUiAvailable === true,
               }) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
@@ -17737,6 +17743,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   Effect.orElseSucceed(() => false),
                 )
               : false,
+            designCatalogAvailable: Option.isSome(serverSettings)
+              ? yield* serverSettings.value.getSettings.pipe(
+                  Effect.map((settings) => settings.designCatalogEnabled),
+                  Effect.orElseSucceed(() => false),
+                )
+              : false,
+            openUiAvailable: turnInput.openUi === true,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

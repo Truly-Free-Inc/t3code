@@ -29,6 +29,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
 import { TandemCursorSections } from "./TandemCursorSections.tsx";
+import { TandemOpenTasksSection } from "./TandemOpenTasksSection.tsx";
 
 interface TandemEnvironment {
   readonly environmentId: EnvironmentId;
@@ -162,6 +163,30 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
           onChange={(value) => save({ tandemMemoryEnabled: value })}
         />
       </GroupedSection>
+      <GroupedSection
+        key="task-ledger"
+        title={m(msg`Tandem task ledger on ${{ machine: label }}`)}
+        footer={m(
+          msg(
+            "Tandem keeps a task list that survives across conversations and hears when the threads it dispatched finish. Pill replies stay under 100 characters, and longer answers open in a scrollable reader card.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Task ledger & reader card (experimental)"))}
+          {...note("tandemTaskLedgerEnabled")}
+          value={settings.tandemTaskLedgerEnabled}
+          disabled={locked("tandemTaskLedgerEnabled")}
+          onChange={(value) => save({ tandemTaskLedgerEnabled: value })}
+        />
+      </GroupedSection>
+      {settings.tandemTaskLedgerEnabled ? (
+        <TandemOpenTasksSection
+          key={`open-tasks:${environmentId}`}
+          environmentId={environmentId}
+          label={label}
+        />
+      ) : null}
       {settings.tandemMemoryEnabled ? (
         <TandemMemorySection
           key="memory"
@@ -171,6 +196,23 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
           onSave={(tandemMemory) => save({ tandemMemory })}
         />
       ) : null}
+      <GroupedSection
+        key="tools"
+        title={m(msg`Tandem tools on ${{ machine: label }}`)}
+        footer={m(
+          msg(
+            "Gives agents tools that read the screen as text and work with controls, windows and browser tabs by name, instead of working from screenshots.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Extended tools"))}
+          {...note("tandemExtendedToolsEnabled")}
+          value={settings.tandemExtendedToolsEnabled}
+          disabled={locked("tandemExtendedToolsEnabled")}
+          onChange={(value) => save({ tandemExtendedToolsEnabled: value })}
+        />
+      </GroupedSection>
       {liveConfig === null ? null : (
         <GroupedSection
           key="models"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Replays recorded pill speech through VoiceEndpointing.swift, and checks StopSignal.swift,
-# CursorStyle.swift and FrameTiling.swift. macOS only.
+# CursorStyle.swift, FrameTiling.swift and TandemGeometry.swift. macOS only.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 output=$(mktemp -d)
@@ -8,6 +8,7 @@ trap 'rm -rf "$output"' EXIT
 xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
   "$root/VoiceEndpointing.swift" "$root/StopSignal.swift" "$root/CursorStyle.swift" \
   "$root/FrameTiling.swift" \
-  "$root/CursorSprites.swift" "$root/NamedPointerSprite.swift" "$root/tests/CursorStyleTests.swift" \
+  "$root/CursorSprites.swift" "$root/NamedPointerSprite.swift" "$root/TandemGeometry.swift" \
+  "$root/tests/CursorStyleTests.swift" \
   "$root/tests/main.swift" -o "$output/helper-tests"
 "$output/helper-tests"
