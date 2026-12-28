@@ -50,6 +50,7 @@ const setup = (options: {
       return isUnavailable(result) ? Effect.fail(result) : Effect.succeed(result);
     },
     openLauncher: Effect.void,
+    speakReply: () => Effect.die("desktop_step never replies"),
   });
   const actor = Layer.succeed(Actor.Actor, {
     configured: Effect.succeed(options.configured ?? true),

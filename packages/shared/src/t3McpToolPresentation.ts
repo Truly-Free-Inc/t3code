@@ -498,6 +498,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   desktop_act: tool(["Use", "Using", "Used", "your screen"], "desktop"),
   desktop_remember: tool(["Update", "Updating", "Updated", "Tandem memory"], "desktop-memory"),
   desktop_step: tool(["Use", "Using", "Used", "your screen"], "desktop"),
+  tandem_speak_reply: tool(["Reply", "Replying", "Replied", "on your Mac"], "desktop"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),

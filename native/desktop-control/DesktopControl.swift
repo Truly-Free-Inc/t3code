@@ -95,6 +95,7 @@ func stopRequested() -> Bool { stopSignal.current != nil }
 func requestStop(_ why: String) {
   guard session.active else { return }
   stopSignal.set(why)
+  launcher.speak("")
   confirmPill.cancel()
   reply(["event": "stop", "reason": why])
   session.finish("Stopped")
@@ -507,6 +508,10 @@ func handle(_ line: String) async {
   case "reply":
     let text = request["text"] as? String ?? ""
     onMain { launcher.agentAnswered(text) }
+    answer([:])
+  case "speak":
+    let text = request["text"] as? String ?? ""
+    onMain { launcher.speak(text) }
     answer([:])
   case "answer":
     let name = request["name"] as? String ?? "answer"

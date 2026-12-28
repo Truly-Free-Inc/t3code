@@ -900,6 +900,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   func dismiss() {
+    speaker.stopSpeaking(at: .immediate)
     reply(["event": "closed"])
     clearAnswer()
     composing = false
@@ -1231,10 +1232,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func sendPrompt(_ text: String, revises: Bool = false, voice: (start: TimeInterval, end: TimeInterval)? = nil) {
     failed = false
+    speaker.stopSpeaking(at: .immediate)
+    let interrupt = VoiceIntent.interrupts(text, revises: revises)
     var event: [String: Any] = [
       "event": "prompt",
       "text": text,
-      "generation": stopSignal.request(),
+      "interrupt": interrupt,
+      "generation": stopSignal.request(interrupt: interrupt),
       "sentAt": ProcessInfo.processInfo.systemUptime,
     ]
     if revises { event["revises"] = true }
@@ -1252,6 +1256,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func sendUtterance(_ utterance: RealtimeVoiceEndpointer.Utterance) {
     failed = false
+    speaker.stopSpeaking(at: .immediate)
     let now = ProcessInfo.processInfo.systemUptime
     var event: [String: Any] = [
       "event": "utterance",
@@ -1260,7 +1265,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
       "final": utterance.final,
       "continuation": utterance.continuation,
       "text": utterance.text,
-      "generation": stopSignal.request(interrupt: !utterance.continuation),
+      "interrupt": utterance.interrupt,
+      "generation": stopSignal.request(interrupt: utterance.interrupt),
       "sentAt": now,
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
@@ -1329,12 +1335,24 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if panel.isVisible { layout() }
   }
 
+  // MARK: Speaking
+
+  private let speaker = AVSpeechSynthesizer()
+
+  /// Reads a reply aloud, cutting off the one before. Empty only cuts it off.
+  func speak(_ text: String) {
+    speaker.stopSpeaking(at: .immediate)
+    if !text.isEmpty { speaker.speak(AVSpeechUtterance(string: text)) }
+  }
+
   // MARK: Listening (Audio Chimes + FFT SpeechEnvelope + Responsive Silence Heuristic)
 
   func toggleListening() {
     if listening {
       stopListening()
     } else {
+      // The microphone would hear a reply being read aloud.
+      speaker.stopSpeaking(at: .immediate)
       listening = true
       realtimeActive = realtimeVoice
       endpointer = VoiceEndpointer(careful: carefulVoice)
