@@ -93,6 +93,7 @@ export type T3McpToolSummaryAction =
   | "ci-rerun"
   | "browser"
   | "device"
+  | "studio"
   | "html-preview"
   | "html-render"
   | "desktop"
@@ -377,6 +378,12 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "device",
   ),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
+  studio_open_app: tool(["Open", "Opening", "Opened", "an app in Studio"], "studio"),
+  studio_get_status: tool(["Check", "Checking", "Checked", "Studio"], "studio"),
+  studio_list_commands: tool(["Find", "Finding", "Found", "Studio commands"], "studio"),
+  studio_list_packs: tool(["List", "Listing", "Listed", "instrument packs"], "studio"),
+  studio_run_command: tool(["Run", "Running", "Ran", "a Studio command"], "studio"),
+  studio_inspect_app: tool(["Inspect", "Inspecting", "Inspected", "the Studio app"], "studio"),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",
@@ -491,6 +498,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   desktop_act: tool(["Use", "Using", "Used", "your screen"], "desktop"),
   desktop_remember: tool(["Update", "Updating", "Updated", "Tandem memory"], "desktop-memory"),
   desktop_step: tool(["Use", "Using", "Used", "your screen"], "desktop"),
+  tandem_list_tasks: tool(["Read", "Reading", "Read", "Tandem tasks"], "desktop"),
+  tandem_create_task: tool(["Create", "Creating", "Created", "a Tandem task"], "desktop"),
+  tandem_update_task: tool(["Update", "Updating", "Updated", "a Tandem task"], "desktop"),
+  tandem_show_answer: tool(["Show", "Showing", "Showed", "a Tandem answer"], "desktop"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
@@ -594,6 +605,19 @@ export function resolveT3McpToolDefinition(
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
   if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (
+    name === "t3_thread_configure" &&
+    fields &&
+    (fields.modelSelection ?? asSummaryInput(fields.args)?.modelSelection) === undefined
+  ) {
+    return T3_MCP_TOOLS.t3_thread_configuration!;
+  }
+  if (
+    name === "schedule_task" &&
+    (fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId) != null
+  ) {
+    return T3_MCP_TOOLS.update_scheduled_task!;
+  }
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)
@@ -601,25 +625,11 @@ export function resolveT3McpToolDefinition(
     : T3_MCP_TOOLS[name]!;
 }
 
-/** Tools whose summary depends on which fields a call sets. */
-const ACTION_SUMMARIES: Readonly<
-  Record<string, (input: SummaryInput) => T3McpToolSummaryAction | undefined>
-> = {
-  t3_thread_configure: ({ modelSelection }) =>
-    modelSelection === undefined ? "thread-configuration" : "thread-configure",
-  schedule_task: ({ scheduledTaskId }) =>
-    scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
-};
-
 export function resolveT3McpSummaryAction(
   toolName: string | null | undefined,
   input: unknown,
 ): T3McpToolSummaryAction | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
-  if (definition === null) return null;
-  const summarize = ACTION_SUMMARIES[resolveT3McpToolName(toolName!) ?? ""];
-  const fields = asSummaryInput(input);
-  return (fields && summarize?.(fields)) ?? definition.summaryAction;
+  return resolveT3McpToolDefinition(toolName, input)?.summaryAction ?? null;
 }
 
 export function resolveT3McpToolPresentation(

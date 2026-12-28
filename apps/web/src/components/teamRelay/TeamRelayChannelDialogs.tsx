@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayChatChannel,
   TeamRelayChatOverview,
   TeamRelayConversation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon, BotIcon, HashIcon, LockIcon, UserMinusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -717,11 +717,11 @@ export function TeamRelayNewDmDialog({
           <DialogTitle>
             <T>New message</T>
           </DialogTitle>
-          <DialogDescription>
-            {useConfidential
-              ? gt`Only you and this person can read it. It isn't covered by your org's records.`
-              : gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
-          </DialogDescription>
+          {useConfidential ? (
+            <DialogDescription>
+              {gt`Only you and this person can read it. It isn't covered by your org's records.`}
+            </DialogDescription>
+          ) : null}
           <Input
             autoFocus
             className="mt-2"

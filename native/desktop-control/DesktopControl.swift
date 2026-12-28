@@ -12,6 +12,7 @@
 //   - InkEngine.swift: per-display LocalAnnotationBoard, Liquid Glass interactive platters,
 //     Dynamic Type + SF Symbol labels, CPU physics-brushed RasterInk, InkCursor nib, blur-dissolve
 //     removal, and hover InkClosePanel.
+//   - ReaderPanel.swift: floating, scrollable Liquid Glass card for long text (`reader` op).
 //   - BlossomView.swift: Metal optical-refraction Blossom orb.
 //   - ConfirmPill.swift: interactive Liquid Glass ClickPausePill + active Tab-swallowing tap.
 //   - Launcher.swift: Liquid Glass pill, multiline growing editor, 100-entry history, Option+Space /
@@ -64,6 +65,33 @@ func cocoaPoint(_ p: CGPoint) -> NSPoint {
 
 func pointerLocation() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
+/// Where the user is working: their pointer's display, else the front app's window, else the main one.
+func activeDisplay() -> Display {
+  let all = displays()
+  func display(at p: CGPoint) -> Display? { all.first { $0.bounds.contains(p) } }
+  if let found = display(at: pointer.userLocation) { return found }
+  if let center = frontWindowCenter(), let found = display(at: center) { return found }
+  let main = CGMainDisplayID()
+  return Display(id: main, bounds: CGDisplayBounds(main), main: true)
+}
+
+/// Centre of the frontmost app's topmost ordinary (layer 0) window.
+private func frontWindowCenter() -> CGPoint? {
+  guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]]
+  else { return nil }
+  for window in windows {
+    guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
+      window[kCGWindowLayer as String] as? Int == 0,
+      let dictionary = window[kCGWindowBounds as String] as? NSDictionary,
+      let bounds = CGRect(dictionaryRepresentation: dictionary)
+    else { continue }
+    return CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+  return nil
+}
+
 func point(_ value: Any?) -> CGPoint? {
   guard let d = value as? [String: Any], let x = d["x"] as? Double, let y = d["y"] as? Double
   else { return nil }
@@ -88,14 +116,6 @@ func overlayPanel(frame: NSRect, levelOffset: Int) -> NSPanel {
 
 struct Stopped: Error {}
 
-final class StopSignal {
-  private let lock = NSLock()
-  private var reason: String?
-  var current: String? { lock.withLock { reason } }
-  func set(_ why: String) { lock.withLock { if reason == nil { reason = why } } }
-  func clear() { lock.withLock { reason = nil } }
-}
-
 let stopSignal = StopSignal()
 func stopRequested() -> Bool { stopSignal.current != nil }
 
@@ -116,8 +136,6 @@ final class Session {
   private var tracked = false
   private var idle: DispatchWorkItem?
   private static let quiet: TimeInterval = 20
-
-  var busy: Bool { onMain { running > 0 } }
 
   func begin(_ status: String) {
     idle?.cancel()
@@ -372,14 +390,17 @@ func run(step: [String: Any]) throws -> [String: Any] {
   case "press":
     try press(keyCode: CGKeyCode(step["keyCode"] as? Int ?? 0), flags: UInt64(step["flags"] as? Int ?? 0))
   case "open":
+    notePosted()
     if let failure = openApp(step["app"] as? String ?? "") { return ["status": "failed", "detail": failure] }
   case "wait":
     try pause(step["seconds"] as? Double ?? 0)
   case "ink":
+    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
     let id = onMain { inkEngine.add(step, points: points) }
     return done(id)
   case "raster":
+    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
     onMain { inkEngine.addRaster(step, points: points) }
   case "hold":
@@ -428,8 +449,8 @@ func run(step: [String: Any]) throws -> [String: Any] {
   return done()
 }
 
-func act(_ steps: [[String: Any]]) -> [String: Any] {
-  stopSignal.clear()
+func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
+  stopSignal.begin(generation: generation)
   // Pointer stays borrowed across the turn (not released between batches/flushes); only released on
   // Session.finish or immediate user physical mouse takeover.
   defer {
@@ -437,7 +458,11 @@ func act(_ steps: [[String: Any]]) -> [String: Any] {
     pointerPassthrough.endClickThrough()
   }
   var results: [[String: Any]] = []
-  func stopped() -> [String: Any] { ["results": results, "stopped": stopSignal.current ?? "button"] }
+  firstPostedAt = nil
+  func output() -> [String: Any] {
+    firstPostedAt.map { ["results": results, "postedAt": $0] } ?? ["results": results]
+  }
+  func stopped() -> [String: Any] { output().merging(["stopped": stopSignal.current ?? "button"]) { a, _ in a } }
   for step in steps {
     if stopRequested() { return stopped() }
     pointer.renew()
@@ -461,7 +486,7 @@ func act(_ steps: [[String: Any]]) -> [String: Any] {
       break
     }
   }
-  return ["results": results]
+  return output()
 }
 
 func handle(_ line: String) async {
@@ -484,13 +509,13 @@ func handle(_ line: String) async {
         else { return nil }
         return CGRect(x: x, y: y, width: w, height: h)
       }
-      let data = try await captureEngine.capture(
+      let frame = try await captureEngine.capture(
         display: CGDirectDisplayID(request["display"] as? Int ?? 0),
         width: request["width"] as? Int ?? 0,
         height: request["height"] as? Int ?? 0,
         jpeg: request["jpeg"] as? Bool ?? false,
         rect: rect)
-      answer(["data": data])
+      answer(["data": frame.data, "capturedAt": frame.capturedAt])
     } catch {
       reply(["id": id, "ok": false, "error": error.localizedDescription])
     }
@@ -498,7 +523,7 @@ func handle(_ line: String) async {
     let steps = request["steps"] as? [[String: Any]] ?? []
     onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
     defer { DispatchQueue.main.async { session.end() } }
-    answer(act(steps))
+    answer(act(steps, generation: request["generation"] as? Int ?? 0))
   case "launcher":
     onMain { launcher.summon() }
     answer([:])
@@ -511,9 +536,32 @@ func handle(_ line: String) async {
     let text = request["text"] as? String ?? ""
     onMain { launcher.agentAnswered(text) }
     answer([:])
+  case "answer":
+    let name = request["name"] as? String ?? "answer"
+    let text = request["text"] as? String ?? ""
+    onMain { inkEngine.answer(text, name: name, below: launcher.replyAnchor) }
+    answer([:])
+  case "reader":
+    let title = request["title"] as? String ?? ""
+    let text = request["text"] as? String ?? ""
+    onMain { readerPanel.show(title: title, text: text) }
+    answer([:])
   case "voice":
     let careful = request["careful"] as? Bool ?? false
-    onMain { launcher.carefulVoice = careful }
+    let realtime = request["realtime"] as? Bool ?? false
+    onMain {
+      launcher.carefulVoice = careful
+      launcher.realtimeVoice = realtime
+    }
+    answer([:])
+  case "ack":
+    if let utteranceId = request["id"] as? String, let rev = request["rev"] as? Int {
+      onMain { launcher.acked(id: utteranceId, rev: rev) }
+    }
+    answer([:])
+  case "cursor":
+    let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)
+    onMain { cursorEngine.setLook(prefs) }
     answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])

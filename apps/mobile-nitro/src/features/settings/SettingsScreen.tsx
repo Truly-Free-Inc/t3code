@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import { SUPPORTED_LOCALES, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
@@ -23,7 +24,7 @@ import {
 } from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
@@ -37,6 +38,7 @@ import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -83,6 +85,11 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environment":
     case "AddEnvironment":
       return "environments";
+    case "Access":
+    case "AccessPermissions":
+    case "AccessClient":
+    case "PairingLink":
+      return "access";
     case "Notifications":
       return "notifications";
     case "General":
@@ -103,6 +110,28 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "ProviderEnvironments":
+    case "Provider":
+    case "ProviderModels":
+    case "CustomModel":
+    case "CustomModelOption":
+    case "CustomModelChoice":
+    case "CustomModelCopy":
+    case "ProviderSecret":
+    case "ProviderSessions":
+    case "ProviderVariable":
+    case "UsageSource":
+    case "UsageSourceForm":
+    case "TextGenerator":
+    case "TextGeneratorForm":
+    case "TextGeneratorModels":
+    case "AddProvider":
+    case "AddProviderEnvironments":
+    case "AddProviderAgent":
+    case "AddProviderDetails":
+    case "AddProviderVariable":
+    case "AddProviderSecret":
+    case "AddProviderSignIn":
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
@@ -110,6 +139,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTask":
       return "scheduled-tasks";
     case "Tools":
+    case "ToolsServer":
+    case "McpServer":
+    case "McpServerVariable":
       return "tools";
     case "HomeWidgets":
       return "home-widgets";
@@ -118,6 +150,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "projects";
     case "Labs":
       return "labs";
+    case "Tandem":
+      return "tandem";
     case "About":
     case "ClientStorage":
     case "Diagnostics":
@@ -171,7 +205,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
-  readonly hasToolsSettings: boolean;
+  readonly hasTandemEnabled: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -225,6 +259,22 @@ function settingsSections(input: {
           open: openPage("Environments"),
         },
         {
+          id: "access",
+          icon: "person.2",
+          title: m(msg("Sharing & access")),
+          disabled: input.environmentCount === 0,
+          terms: [
+            msg({ context: "settings search keyword" })`pair`,
+            msg({ context: "settings search keyword" })`pairing link`,
+            msg({ context: "settings search keyword" })`QR code`,
+            msg({ context: "settings search keyword" })`authorized clients`,
+            msg({ context: "settings search keyword" })`devices`,
+            msg({ context: "settings search keyword" })`revoke`,
+            msg({ context: "settings search keyword" })`permissions`,
+          ],
+          open: openPage("Access"),
+        },
+        {
           id: "notifications",
           icon: "bell.badge",
           title: m(msg("Notifications")),
@@ -247,6 +297,7 @@ function settingsSections(input: {
           terms: [
             msg({ context: "settings search keyword" })`language`,
             msg({ context: "settings search keyword" })`locale`,
+            ...languageSearchTerms(SUPPORTED_LOCALES),
             msg({ context: "settings search keyword" })`project grouping`,
             msg({ context: "settings search keyword" })`group projects`,
             msg({ context: "settings search keyword" })`organization`,
@@ -261,6 +312,11 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg({
+              context: "settings row for the typeface of code, diffs, and the terminal",
+            })`Monospace font`,
+            msg("Color scheme"),
+            msg("Themes"),
             msg({ context: "settings search keyword" })`show usage consumed`,
             msg({ context: "settings search keyword" })`usage limits`,
             msg({ context: "settings search keyword" })`usage bars`,
@@ -369,11 +425,14 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Model memory"),
+            msg("Unload now"),
             msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
             msg({ context: "settings search keyword" })`transcription model`,
+            msg("Local model"),
             msg({ context: "settings search keyword" })`on-device`,
           ],
           open: openPage("Voice"),
@@ -389,13 +448,28 @@ function settingsSections(input: {
           title: m(msg("Providers")),
           disabled: noServer,
           terms: [
+            msg("Show in Usage"),
+            msg("Native sessions"),
+            msg({ context: "settings field, the program a provider runs" })`Command`,
+            msg("Display name"),
+            msg("Config folder"),
+            msg("Account folder"),
+            msg("Name"),
+            msg("Automatic updates"),
+            msg("Status checks"),
+            msg("Compact idle threads"),
             msg({ context: "settings search keyword" })`provider accounts`,
             "codex",
             "claude",
             "cursor",
             "opencode",
+            "copilot",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
+            msg({ context: "settings search keyword" })`environment variables`,
+            msg({ context: "settings search keyword" })`API key`,
+            msg({ context: "settings search keyword" })`binary path`,
+            msg({ context: "settings search keyword" })`models`,
           ],
           open: openPage("Providers"),
         },
@@ -405,10 +479,13 @@ function settingsSections(input: {
           title: m(msg("Threads")),
           disabled: noServer,
           terms: [
+            msg("Auto-settle"),
+            msg("Usage limits"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
             msg({ context: "settings search keyword" })`response streaming`,
+            msg("Agent browser access"),
             msg({ context: "settings search keyword" })`browser access`,
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
@@ -430,23 +507,49 @@ function settingsSections(input: {
           ],
           open: openPage("ScheduledTasks"),
         },
-        ...(input.hasToolsSettings
+        {
+          id: "tools",
+          icon: "wrench.and.screwdriver",
+          title: m(msg("Tools")),
+          disabled: noServer,
+          terms: [
+            msg("Found in your agents"),
+            "mcp",
+            msg({ context: "settings search keyword" })`MCP servers`,
+            msg({ context: "settings search keyword" })`sign in`,
+            msg({ context: "settings search keyword" })`sign out`,
+            "oauth",
+            msg({ context: "settings search keyword" })`gateway`,
+            msg({ context: "settings search keyword" })`connector`,
+          ],
+          open: openPage("Tools"),
+        },
+        ...(input.hasTandemEnabled
           ? [
               {
-                id: "tools",
-                icon: "wrench.and.screwdriver",
-                title: m(msg("Tools")),
-                disabled: noServer,
+                id: "tandem",
+                icon: "cursorarrow.click",
+                title: m(msg("Tandem")),
                 terms: [
-                  "mcp",
-                  msg({ context: "settings search keyword" })`MCP servers`,
-                  msg({ context: "settings search keyword" })`sign in`,
-                  msg({ context: "settings search keyword" })`sign out`,
-                  "oauth",
-                  msg({ context: "settings search keyword" })`gateway`,
-                  msg({ context: "settings search keyword" })`connector`,
+                  msg({ context: "settings search keyword" })`desktop control`,
+                  msg({ context: "settings search keyword" })`cursor`,
+                  msg({ context: "settings search keyword" })`cursor style`,
+                  msg({ context: "settings search keyword" })`cursor color`,
+                  msg({ context: "settings search keyword" })`voice`,
+                  msg("Wait for finished sentences"),
+                  msg("Real-time voice (experimental)"),
+                  msg("Answers on screen"),
+                  msg("Tandem memory"),
+                  msg("What Tandem remembers"),
+                  msg({ context: "settings search keyword" })`task ledger`,
+                  msg({ context: "settings search keyword" })`reader card`,
+                  msg("Click finder URL"),
+                  msg("Click finder key"),
+                  msg("Actor model"),
+                  msg("Planner model"),
+                  msg({ context: "settings search keyword" })`pill`,
                 ],
-                open: openPage("Tools"),
+                open: openPage("Tandem"),
               },
             ]
           : []),
@@ -471,8 +574,10 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`overview`,
             msg({ context: "settings search keyword" })`checkouts`,
             msg({ context: "settings search keyword" })`delete project`,
+            msg("Remove project"),
             msg({ context: "settings search keyword" })`pin`,
             msg({ context: "settings search keyword" })`archive`,
+            msg("Archive project"),
           ],
           open: openPage("Projects"),
         },
@@ -482,6 +587,7 @@ function settingsSections(input: {
           title: m(msg("Source control & issues")),
           disabled: noServer,
           terms: [
+            msg("Source control providers"),
             "git",
             msg({ context: "settings search keyword" })`pull requests`,
             msg({ context: "settings search keyword" })`agent credits`,
@@ -496,6 +602,8 @@ function settingsSections(input: {
           title: m(msg("Worktrees")),
           disabled: noServer,
           terms: [
+            msg("Worktree branch naming"),
+            msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
@@ -537,6 +645,10 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
+            msg("Fold background updates"),
+            msg("Delete old tool calls"),
+            "tandem",
+            msg({ context: "settings search keyword" })`desktop control`,
           ],
           open: openPage("Labs"),
         },
@@ -602,7 +714,12 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback, hasToolsSettings } = environmentMenu;
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const hasTandemEnabled = [...presentations.values()].some(
+    (presentation) =>
+      presentation.connection.phase === "connected" && isTandemEnabled(presentation.serverConfig),
+  );
+  const { noServerTargets, hasAgentFeedback } = environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -612,7 +729,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
-        hasToolsSettings,
+        hasTandemEnabled,
         m,
       }),
     [
@@ -622,7 +739,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
-      hasToolsSettings,
+      hasTandemEnabled,
       m,
     ],
   );

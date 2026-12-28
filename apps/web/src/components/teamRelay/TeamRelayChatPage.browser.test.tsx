@@ -1,15 +1,14 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
-  EnvironmentId,
-  TeamRelayError,
-  ThreadId,
   type TeamRelayChatHistory,
   type TeamRelayChatOverview,
   type TeamRelayThreadSharing,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 import { describe, expect, it, vi, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -304,16 +303,10 @@ describe("TeamRelayChatPage", () => {
     expect(state.run).toHaveBeenCalledWith(post("hi Bob"));
   });
 
-  it("says the org can read a standard DM and hides confidential DMs without confidential mode", async () => {
+  it("shows no retention notice on a standard DM and hides confidential DMs without confidential mode", async () => {
     setup();
     await using _ = await renderAt("g:dm-1");
-    await expect
-      .element(
-        page.getByText(
-          "Your org can read standard DMs. Messages are kept forever and legal holds apply.",
-        ),
-      )
-      .toBeVisible();
+    expect(page.getByText(/Your org can read standard DMs/).elements()).toHaveLength(0);
     expect(page.getByText("Confidential", { exact: true }).elements()).toHaveLength(0);
   });
 

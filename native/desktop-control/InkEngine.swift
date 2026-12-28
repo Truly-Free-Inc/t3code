@@ -139,7 +139,7 @@ struct Mark {
   var points: [CGPoint]
   let radius: Double
   let size: CGSize
-  let text: String?
+  var text: String?
   let color: String?
   let fill: String?
   let background: String?
@@ -152,6 +152,8 @@ struct Mark {
   let font: String?
   let bold: Bool
   let outline: Bool
+  /// A bubble that hangs below its anchor, such as a reply under the pill.
+  let below: Bool
   let wrap: Double?
   let corner: Double?
   let born: CFTimeInterval
@@ -177,6 +179,7 @@ struct Mark {
     font = step["font"] as? String
     bold = step["bold"] as? Bool ?? false
     outline = step["outline"] as? Bool ?? false
+    below = step["below"] as? Bool ?? false
     wrap = step["wrap"] as? Double
     corner = step["corner"] as? Double
     born = CACurrentMediaTime()
@@ -400,7 +403,9 @@ final class InkCursorLayer {
 
 /// Where a callout card goes: beside its anchor (right, then left, then below, then above),
 /// never covering it, kept on the display.
-func calloutFrame(card: NSSize, beside anchor: NSRect, within bounds: NSRect) -> NSRect {
+func calloutFrame(
+  card: NSSize, beside anchor: NSRect, within bounds: NSRect, keeping side: Int? = nil
+) -> (rect: NSRect, side: Int) {
   let gap: CGFloat = 16
   let margin: CGFloat = 8
   let usable = bounds.insetBy(dx: margin, dy: margin)
@@ -416,12 +421,68 @@ func calloutFrame(card: NSSize, beside anchor: NSRect, within bounds: NSRect) ->
       y: min(max(r.minY, usable.minY), usable.maxY - r.height),
       width: r.width, height: r.height)
   }
+  // A card growing as its answer streams in keeps its side, so it never jumps across the anchor.
+  if let side, candidates.indices.contains(side) { return (clamp(candidates[side]), side) }
   // Prefer a side that fits as-is; otherwise the side that covers the least of the anchor once clamped.
-  if let fits = candidates.first(where: { usable.contains($0) }) { return fits }
-  return candidates.map(clamp).min { a, b in
-    a.intersection(anchor).width * a.intersection(anchor).height
-      < b.intersection(anchor).width * b.intersection(anchor).height
-  } ?? clamp(candidates[0])
+  if let fits = candidates.firstIndex(where: { usable.contains($0) }) { return (candidates[fits], fits) }
+  let covered = { (r: NSRect) -> CGFloat in r.intersection(anchor).width * r.intersection(anchor).height }
+  let best = candidates.indices.min { covered(clamp(candidates[$0])) < covered(clamp(candidates[$1])) } ?? 0
+  return (clamp(candidates[best]), best)
+}
+
+/// A callout's words and the card that fits them.
+func calloutLayout(_ mark: Mark, text: String) -> (
+  attributed: NSAttributedString, textOrigin: CGPoint, textSize: CGSize, card: NSSize
+) {
+  var font = NSFont.preferredFont(forTextStyle: dynamicTextStyle(mark.textStyle) ?? .title3)
+  if let pt = mark.fontSize { font = NSFont.systemFont(ofSize: CGFloat(pt), weight: .semibold) }
+  if let customName = mark.font, let custom = NSFont(name: customName, size: font.pointSize) {
+    font = custom
+  }
+  if mark.bold { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+  let attributed = buildRichAttributedString(
+    text, font: font, foreground: resolveColor(mark.color) ?? .labelColor, shadow: nil)
+  let measured = attributed.boundingRect(
+    with: NSSize(width: CGFloat(mark.wrap ?? 360), height: 10_000),
+    options: [.usesLineFragmentOrigin, .usesFontLeading])
+  let padX = max(14, font.pointSize * 0.8)
+  let padY = max(10, font.pointSize * 0.55)
+  let textSize = CGSize(width: ceil(measured.width) + 4, height: ceil(measured.height) + 4)
+  return (
+    attributed, CGPoint(x: padX, y: padY), textSize,
+    NSSize(width: textSize.width + padX * 2, height: textSize.height + padY * 2)
+  )
+}
+
+/// Skydive answers in a solid white speech bubble at its cursor: dark words, readable over anything.
+func bubbleLayout(_ text: String) -> (attributed: NSAttributedString, textSize: CGSize, card: NSSize) {
+  let font = NSFont.systemFont(ofSize: 22, weight: .medium)
+  let attributed = buildRichAttributedString(
+    text, font: font, foreground: NSColor(white: 0.08, alpha: 1), shadow: nil)
+  let measured = attributed.boundingRect(
+    with: NSSize(width: 420, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+  let textSize = CGSize(width: ceil(measured.width) + 4, height: ceil(measured.height) + 4)
+  return (attributed, textSize, NSSize(width: textSize.width + 36, height: textSize.height + 20))
+}
+
+/// The bubble's frame beside the cursor. `side` bit 0 puts it left of the cursor, bit 1 below it;
+/// a growing bubble keeps its side and the corner nearest the cursor.
+func bubbleFrame(card: NSSize, cursor: CGPoint, within bounds: NSRect, keeping side: Int? = nil) -> (
+  rect: NSRect, side: Int
+) {
+  let gap: CGFloat = 14
+  let usable = bounds.insetBy(dx: 8, dy: 8)
+  let chosen =
+    side
+    ?? ((cursor.x + gap + card.width > usable.maxX ? 1 : 0)
+      | (cursor.y - gap - card.height < usable.minY ? 2 : 0))
+  let x = chosen & 1 == 0 ? cursor.x + gap : cursor.x - gap - card.width
+  let y = chosen & 2 == 0 ? cursor.y - gap - card.height : cursor.y + gap
+  let rect = NSRect(
+    x: min(max(x, usable.minX), usable.maxX - card.width),
+    y: min(max(y, usable.minY), usable.maxY - card.height),
+    width: card.width, height: card.height)
+  return (rect, chosen)
 }
 
 // MARK: - Interactive Liquid Glass Platter View (draggable + hover-dismissable)
@@ -432,17 +493,15 @@ final class InteractivePlatterView: NSView {
   /** The glass's content view: layers added here draw on top of the glass, not under it. */
   let inner = NSView()
   var onDragged: ((CGPoint) -> Void)?
-  private var dragOriginWindow: NSPoint = .zero
-  private var dragOriginFrame: NSRect = .zero
+  private var lastDragScreen: NSPoint = .zero
 
-  init(markID: Int, frame: NSRect, tint: NSColor?, cornerRadius: CGFloat) {
+  init(markID: Int, size: NSSize, tint: NSColor?, cornerRadius: CGFloat) {
     self.markID = markID
-    // -40 pt bleed container so Liquid Glass glow/shadow never clips (matches Skydive PlatterGlassView).
-    super.init(frame: frame.insetBy(dx: -40, dy: -40))
+    super.init(frame: NSRect(origin: .zero, size: size))
     wantsLayer = true
-    glass.frame = CGRect(x: 40, y: 40, width: frame.width, height: frame.height)
+    glass.frame = bounds
     glass.style = .regular
-    glass.cornerRadius = min(cornerRadius, min(frame.width, frame.height) / 2)
+    glass.cornerRadius = min(cornerRadius, min(size.width, size.height) / 2)
     glass.tintColor = tint
     inner.frame = glass.bounds
     inner.wantsLayer = true
@@ -452,32 +511,33 @@ final class InteractivePlatterView: NSView {
 
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Resizes the glass without animating, for a card whose words grow in place.
+  func reshape(to size: NSSize, cornerRadius: CGFloat) {
+    frame = NSRect(origin: .zero, size: size)
+    glass.frame = bounds
+    glass.cornerRadius = min(cornerRadius, min(size.width, size.height) / 2)
+    inner.frame = glass.bounds
+  }
+
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    let local = convert(point, from: superview)
-    return glass.frame.contains(local) ? self : nil
-  }
-
   override func mouseDown(with event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
-    dragOriginWindow = event.locationInWindow
-    dragOriginFrame = frame
+    lastDragScreen = NSEvent.mouseLocation
   }
 
   override func mouseDragged(with event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
-    let cur = event.locationInWindow
-    let dx = cur.x - dragOriginWindow.x
-    // In flipped coordinates inside a non-flipped window, Y is inverted relative to locationInWindow.
-    let dy = -(cur.y - dragOriginWindow.y)
-    frame = NSRect(
-      x: dragOriginFrame.origin.x + dx,
-      y: dragOriginFrame.origin.y + dy,
-      width: dragOriginFrame.width,
-      height: dragOriginFrame.height)
-    onDragged?(CGPoint(x: dx, y: dy))
+    let cur = NSEvent.mouseLocation
+    let dx = cur.x - lastDragScreen.x
+    let dyCocoa = cur.y - lastDragScreen.y
+    lastDragScreen = cur
+    if let window {
+      window.setFrameOrigin(
+        NSPoint(x: window.frame.origin.x + dx, y: window.frame.origin.y + dyCocoa))
+    }
+    onDragged?(CGPoint(x: dx, y: -dyCocoa))
   }
 }
 
@@ -511,9 +571,9 @@ final class InkClosePanel {
 
   var windowNumber: Int { shown ? panel.windowNumber : 0 }
 
-  func show(for mark: Mark) {
+  func show(for mark: Mark, bounds: CGRect? = nil) {
     targetMarkID = mark.id
-    let b = mark.globalBounds
+    let b = bounds ?? mark.globalBounds
     let topRight = CGPoint(x: b.maxX - 10, y: b.minY - 10)
     let cocoa = cocoaPoint(topRight)
     panel.setFrameOrigin(NSPoint(x: cocoa.x - 13, y: cocoa.y - 13))
@@ -681,11 +741,17 @@ final class LocalAnnotationBoard {
     let strokeLayer: CAShapeLayer?
     let strokePathPoints: [CGPoint]
     let platterView: InteractivePlatterView?
+    /// Each interactive platter gets its own card-sized panel so the full-display ink panel stays
+    /// `ignoresMouseEvents = true` and never swallows clicks outside the card.
+    var platterPanel: NSPanel? = nil
     let textLayer: CATextLayer?
-    let fullAttributed: NSAttributedString?
+    var fullAttributed: NSAttributedString?
+    /// Which side of its anchor a callout chose (see calloutFrame).
+    var calloutSide = 0
   }
 
   fileprivate var nodes: [MarkNode] = []
+  private var pointerPassthroughActive = false
   private var displayLink: CADisplayLink?
   private var activeRasterJob: (
     tool: String, points: [CGPoint], color: NSColor, size: Double, speed: Double,
@@ -713,14 +779,50 @@ final class LocalAnnotationBoard {
   }
 
   var isEmpty: Bool { nodes.isEmpty && !raster.hasInk && activeRasterJob == nil }
-  var hasInteractivePlatters: Bool { nodes.contains { $0.platterView != nil } }
+  var platterWindowNumbers: [Int] {
+    nodes.compactMap { node in
+      guard let p = node.platterPanel, p.windowNumber > 0 else { return nil }
+      return p.windowNumber
+    }
+  }
 
   private func local(_ p: CGPoint) -> CGPoint {
     CGPoint(x: p.x - display.bounds.origin.x, y: p.y - display.bounds.origin.y)
   }
 
+  private func cocoaFrame(forLocal rect: NSRect) -> NSRect {
+    let globalMinX = display.bounds.origin.x + rect.minX
+    let globalMaxY = display.bounds.origin.y + rect.maxY
+    return NSRect(origin: cocoaPoint(CGPoint(x: globalMinX, y: globalMaxY)), size: rect.size)
+  }
+
+  private func globalBounds(of panel: NSPanel) -> CGRect {
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let f = panel.frame
+    return CGRect(x: f.minX, y: mainHeight - f.maxY, width: f.width, height: f.height)
+  }
+
+  private func makePlatterPanel(localRect: NSRect, view: InteractivePlatterView, levelOffset: Int) -> NSPanel {
+    let p = overlayPanel(frame: cocoaFrame(forLocal: localRect), levelOffset: levelOffset)
+    p.isExcludedFromWindowsMenu = true
+    p.ignoresMouseEvents = pointerPassthroughActive
+    p.contentView = view
+    return p
+  }
+
   func setPointerPassthrough(_ on: Bool) {
-    panel.ignoresMouseEvents = on || !hasInteractivePlatters
+    pointerPassthroughActive = on
+    // Full-display ink panel stays `ignoresMouseEvents = true` unconditionally; only card panels toggle.
+    for node in nodes {
+      node.platterPanel?.ignoresMouseEvents = on
+    }
+  }
+
+  func closeAllPanels() {
+    panel.orderOut(nil)
+    for node in nodes {
+      node.platterPanel?.orderOut(nil)
+    }
   }
 
   func add(mark: Mark) {
@@ -731,25 +833,33 @@ final class LocalAnnotationBoard {
 
     let node = buildNode(for: mark)
     nodes.append(node)
-    if let platterView = node.platterView {
-      rootView.addSubview(platterView)
-      // Subview layers land above the hand-added ink layers, so words drawn on a platter would sit
-      // under the glass and blur. Glass stays at the back; labels and arrows draw on top of it.
-      platterView.layer?.zPosition = -1
-      // Keep interactive platters clickable unless pointerPassthrough is active.
-      panel.ignoresMouseEvents = false
+    // Typing and tracing run on rootView's display link, which only fires while this panel is on
+    // screen. Ordered before a card's own panel, so the card stays on top.
+    panel.orderFrontRegardless()
+    if let platterPanel = node.platterPanel {
+      platterPanel.ignoresMouseEvents = pointerPassthroughActive
+      platterPanel.orderFrontRegardless()
+      if mark.duration > 0 {
+        platterPanel.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0.20
+          ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
+          platterPanel.animator().alphaValue = 1
+        }
+      }
     } else {
       rootView.layer?.insertSublayer(node.layer, below: inkCursor.root)
     }
-    panel.orderFrontRegardless()
 
     // Start InkCursor nib tracing if the mark has an animated stroke or label.
     if mark.duration > 0 {
-      let nibColor = resolveColor(mark.color) ?? inkColor
-      if let first = node.strokePathPoints.first {
-        inkCursor.show(at: first, color: nibColor, radius: CGFloat(max(4, (mark.stroke ?? 4) * 0.75)))
-      } else if let first = mark.points.first {
-        inkCursor.show(at: local(first), color: nibColor, radius: 5.5)
+      if node.platterPanel == nil {
+        let nibColor = resolveColor(mark.color) ?? inkColor
+        if let first = node.strokePathPoints.first {
+          inkCursor.show(at: first, color: nibColor, radius: CGFloat(max(4, (mark.stroke ?? 4) * 0.75)))
+        } else if let first = mark.points.first {
+          inkCursor.show(at: local(first), color: nibColor, radius: 5.5)
+        }
       }
       ensureDisplayLink()
     }
@@ -795,6 +905,48 @@ final class LocalAnnotationBoard {
     ensureDisplayLink()
   }
 
+  /// New words for the named callout, grown in place: same card, same side, no new animation.
+  func updateCallout(name: String, text: String) -> Bool {
+    if let idx = nodes.lastIndex(where: { $0.mark.name == name && $0.mark.shape == "bubble" }),
+      let tl = nodes[idx].textLayer
+    {
+      let layout = bubbleLayout(text)
+      let (rect, _) = bubbleFrame(
+        card: layout.card, cursor: local(nodes[idx].mark.points[0]),
+        within: NSRect(origin: .zero, size: display.bounds.size), keeping: nodes[idx].calloutSide)
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      nodes[idx].layer.frame = rect
+      nodes[idx].layer.cornerRadius = min(22, rect.height / 2)
+      tl.frame = CGRect(origin: CGPoint(x: 18, y: 10), size: layout.textSize)
+      tl.string = layout.attributed
+      CATransaction.commit()
+      nodes[idx].mark.text = text
+      nodes[idx].fullAttributed = layout.attributed
+      return true
+    }
+    guard let idx = nodes.lastIndex(where: { $0.mark.name == name && $0.mark.shape == "callout" }),
+      let platter = nodes[idx].platterView, let platterPanel = nodes[idx].platterPanel,
+      let tl = nodes[idx].textLayer
+    else { return false }
+    let mark = nodes[idx].mark
+    let layout = calloutLayout(mark, text: text)
+    let anchor = NSRect(origin: local(mark.points[0]), size: mark.size)
+    let (rect, _) = calloutFrame(
+      card: layout.card, beside: anchor, within: NSRect(origin: .zero, size: display.bounds.size),
+      keeping: nodes[idx].calloutSide)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    platterPanel.setFrame(cocoaFrame(forLocal: rect), display: true)
+    platter.reshape(to: rect.size, cornerRadius: CGFloat(mark.corner ?? 18))
+    tl.frame = CGRect(origin: layout.textOrigin, size: layout.textSize)
+    tl.string = layout.attributed
+    CATransaction.commit()
+    nodes[idx].mark.text = text
+    nodes[idx].fullAttributed = layout.attributed
+    return true
+  }
+
   func clear(id: Int?, name: String?) -> Bool {
     var removed = false
     if id == nil && name == nil {
@@ -816,19 +968,19 @@ final class LocalAnnotationBoard {
       }
     }
     if isEmpty {
-      panel.ignoresMouseEvents = true
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
         if self?.isEmpty == true { self?.panel.orderOut(nil) }
       }
-    } else {
-      panel.ignoresMouseEvents = !hasInteractivePlatters
     }
     return removed
   }
 
-  func mark(at globalPoint: CGPoint) -> Mark? {
-    for node in nodes.reversed() where node.mark.globalBounds.contains(globalPoint) {
-      return node.mark
+  func mark(at globalPoint: CGPoint) -> (mark: Mark, bounds: CGRect)? {
+    for node in nodes.reversed() {
+      let bounds = node.platterPanel.map { globalBounds(of: $0) } ?? node.mark.globalBounds
+      if bounds.contains(globalPoint) {
+        return (node.mark, bounds)
+      }
     }
     return nil
   }
@@ -836,17 +988,18 @@ final class LocalAnnotationBoard {
   /// Blur-dissolve removal (`DrawingRemovalContent` parity): snapshots retiring layer and dissolves with blur+fade.
   private func retireNode(at index: Int, animated: Bool) {
     let node = nodes.remove(at: index)
-    if let platter = node.platterView {
+    if let platterPanel = node.platterPanel {
+      platterPanel.ignoresMouseEvents = true
       if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         NSAnimationContext.runAnimationGroup({ ctx in
           ctx.duration = 0.22
           ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
-          platter.animator().alphaValue = 0
+          platterPanel.animator().alphaValue = 0
         }) {
-          platter.removeFromSuperview()
+          platterPanel.orderOut(nil)
         }
       } else {
-        platter.removeFromSuperview()
+        platterPanel.orderOut(nil)
       }
       return
     }
@@ -925,15 +1078,9 @@ final class LocalAnnotationBoard {
       let rect = NSRect(origin: o, size: mark.size)
       let tint = mark.background == "none" ? nil : resolveColor(mark.background)
       let corner = CGFloat(mark.corner ?? 16)
-      let platter = InteractivePlatterView(markID: mark.id, frame: rect, tint: tint, cornerRadius: corner)
-      platter.alphaValue = mark.duration > 0 ? 0 : 1
-      if mark.duration > 0 {
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0.20
-          ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
-          platter.animator().alphaValue = 1
-        }
-      }
+      let platter = InteractivePlatterView(markID: mark.id, size: rect.size, tint: tint, cornerRadius: corner)
+      // Sits one level below the full-display ink panel (levelOffset 1) so labels/arrows draw on top.
+      let platterPanel = makePlatterPanel(localRect: rect, view: platter, levelOffset: 0)
       platter.onDragged = { [weak self] delta in
         guard let self, let idx = self.nodes.firstIndex(where: { $0.mark.id == mark.id }) else { return }
         let old = self.nodes[idx].mark.points[0]
@@ -941,44 +1088,26 @@ final class LocalAnnotationBoard {
       }
       return MarkNode(
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
-        strokePathPoints: [], platterView: platter, textLayer: nil, fullAttributed: nil)
+        strokePathPoints: [], platterView: platter, platterPanel: platterPanel,
+        textLayer: nil, fullAttributed: nil)
 
     case "callout":
       let anchor = NSRect(origin: local(mark.points[0]), size: mark.size)
-      var font = NSFont.preferredFont(forTextStyle: dynamicTextStyle(mark.textStyle) ?? .title3)
-      if let pt = mark.fontSize { font = NSFont.systemFont(ofSize: CGFloat(pt), weight: .semibold) }
-      if let customName = mark.font, let custom = NSFont(name: customName, size: font.pointSize) {
-        font = custom
-      }
-      if mark.bold { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
-      let attributed = buildRichAttributedString(
-        mark.text ?? "", font: font, foreground: resolveColor(mark.color) ?? .labelColor, shadow: nil)
-      let measured = attributed.boundingRect(
-        with: NSSize(width: CGFloat(mark.wrap ?? 360), height: 10_000),
-        options: [.usesLineFragmentOrigin, .usesFontLeading])
-      let padX = max(14, font.pointSize * 0.8)
-      let padY = max(10, font.pointSize * 0.55)
-      let textSize = CGSize(width: ceil(measured.width) + 4, height: ceil(measured.height) + 4)
-      let card = NSSize(width: textSize.width + padX * 2, height: textSize.height + padY * 2)
-      let rect = calloutFrame(card: card, beside: anchor, within: NSRect(origin: .zero, size: display.bounds.size))
+      let layout = calloutLayout(mark, text: mark.text ?? "")
+      let (rect, side) = calloutFrame(
+        card: layout.card, beside: anchor, within: NSRect(origin: .zero, size: display.bounds.size))
+      let attributed = layout.attributed
       let tint = mark.background == "none" ? nil : resolveColor(mark.background)
       let platter = InteractivePlatterView(
-        markID: mark.id, frame: rect, tint: tint, cornerRadius: CGFloat(mark.corner ?? 18))
+        markID: mark.id, size: rect.size, tint: tint, cornerRadius: CGFloat(mark.corner ?? 18))
       let tl = CATextLayer()
-      tl.frame = CGRect(origin: CGPoint(x: padX, y: padY), size: textSize)
+      tl.frame = CGRect(origin: layout.textOrigin, size: layout.textSize)
       tl.isWrapped = true
       tl.truncationMode = .none
       tl.contentsScale = scale
       tl.string = mark.duration > 0 ? NSAttributedString(string: "") : attributed
       platter.inner.layer?.addSublayer(tl)
-      platter.alphaValue = mark.duration > 0 ? 0 : 1
-      if mark.duration > 0 {
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0.20
-          ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
-          platter.animator().alphaValue = 1
-        }
-      }
+      let platterPanel = makePlatterPanel(localRect: rect, view: platter, levelOffset: 1)
       platter.onDragged = { [weak self] delta in
         guard let self, let idx = self.nodes.firstIndex(where: { $0.mark.id == mark.id }) else { return }
         let old = self.nodes[idx].mark.points[0]
@@ -986,7 +1115,32 @@ final class LocalAnnotationBoard {
       }
       return MarkNode(
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
-        strokePathPoints: [], platterView: platter, textLayer: tl, fullAttributed: attributed)
+        strokePathPoints: [], platterView: platter, platterPanel: platterPanel,
+        textLayer: tl, fullAttributed: attributed, calloutSide: side)
+
+    case "bubble":
+      let layout = bubbleLayout(mark.text ?? "")
+      let (rect, side) = bubbleFrame(
+        card: layout.card, cursor: local(mark.points[0]),
+        within: NSRect(origin: .zero, size: display.bounds.size), keeping: mark.below ? 2 : nil)
+      let bubble = CALayer()
+      bubble.frame = rect
+      bubble.backgroundColor = NSColor.white.cgColor
+      bubble.cornerRadius = min(22, rect.height / 2)
+      bubble.shadowColor = NSColor.black.cgColor
+      bubble.shadowOpacity = 0.25
+      bubble.shadowRadius = 8
+      bubble.shadowOffset = CGSize(width: 0, height: 2)
+      let tl = CATextLayer()
+      tl.frame = CGRect(origin: CGPoint(x: 18, y: 10), size: layout.textSize)
+      tl.isWrapped = true
+      tl.truncationMode = .none
+      tl.contentsScale = scale
+      tl.string = mark.duration > 0 ? NSAttributedString(string: "") : layout.attributed
+      bubble.addSublayer(tl)
+      return MarkNode(
+        mark: mark, layer: bubble, strokeLayer: nil, strokePathPoints: [], platterView: nil,
+        textLayer: tl, fullAttributed: layout.attributed, calloutSide: side)
 
     case "circle", "arc":
       let c = local(mark.points[0])
@@ -1260,7 +1414,7 @@ final class LocalAnnotationBoard {
   }
 }
 
-/// Flipped container view that lets clicks pass through everywhere except interactive subviews (platters).
+/// Flipped root view for the click-through full-display ink panel.
 private final class FlippedPassthroughView: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1287,7 +1441,7 @@ final class InkEngine {
   }
 
   var interactiveWindowNumbers: [Int] {
-    var ids: [Int] = boards.values.filter(\.hasInteractivePlatters).map { $0.panel.windowNumber }
+    var ids: [Int] = boards.values.flatMap(\.platterWindowNumbers)
     let cw = closePanel.windowNumber
     if cw > 0 { ids.append(cw) }
     return ids
@@ -1301,7 +1455,7 @@ final class InkEngine {
 
   func rebuild() {
     let existingMarks = marks
-    for board in boards.values { board.panel.orderOut(nil) }
+    for board in boards.values { board.closeAllPanels() }
     boards.removeAll()
     for display in displays() {
       boards[display.id] = LocalAnnotationBoard(display: display)
@@ -1359,6 +1513,21 @@ final class InkEngine {
     return removed
   }
 
+  func updateCallout(name: String, text: String) -> Bool {
+    boards.values.contains { $0.updateCallout(name: name, text: text) }
+  }
+
+  /// The agent's reply in words: into the callout it opened with this name, else a white bubble
+  /// below the pill, grown in place as words arrive. Empty text takes it away.
+  func answer(_ text: String, name: String, below anchor: CGPoint) {
+    if text.isEmpty {
+      _ = clear(id: nil, name: name)
+      return
+    }
+    if updateCallout(name: name, text: text) { return }
+    _ = add(["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor])
+  }
+
   func setPointerPassthrough(_ on: Bool) {
     for board in boards.values { board.setPointerPassthrough(on) }
     if on { closePanel.hide() }
@@ -1371,7 +1540,7 @@ final class InkEngine {
     }
     if closePanel.contains(globalPoint) { return }
     if let board = board(for: globalPoint), let hit = board.mark(at: globalPoint) {
-      closePanel.show(for: hit)
+      closePanel.show(for: hit.mark, bounds: hit.bounds)
     } else {
       closePanel.hide()
     }

@@ -29,7 +29,8 @@ later keeps its notice in the file that holds it.
   too: `desktop_step` hands routine steps to it
   ([20_tandem-planner-actor.md](20_tandem-planner-actor.md)).
 - **Helper.** `native/desktop-control/` (`DesktopControl.swift`, `PointerEngine.swift`,
-  `CaptureEngine.swift`, `CursorEngine.swift`, `InkEngine.swift`, `BlossomView.swift`,
+  `CaptureEngine.swift`, `CursorEngine.swift` (with `CursorStyle.swift`, `CursorSprites.swift`,
+  `NamedPointerSprite.swift`), `InkEngine.swift`, `BlossomView.swift`,
   `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped only in
   the macOS desktop app. The server starts it on first use and keeps it running, because the
   overlay, persistent `SCStream` capture buffer, and per-turn borrowed pointer outlive a single
@@ -63,20 +64,22 @@ on screen with a `callout` beside it, and only a short title under the pill. As 
 words sit on a Liquid Glass card. The agent gives only the box of the thing asked about; the helper
 sizes the card to the words and places it beside that box (right, left, below, above), never over
 it, because models guessed platter sizes and empty space badly. Words go in the glass's content
-view, and platters sit at `zPosition` -1: platters are AppKit subviews whose layers stack above
-hand-added ink, so a label drawn on one rendered under the glass and blurred. Unboxed words with
+view, and each platter or callout owns its own card-sized panel: standalone platters sit one
+window level below the full-display ink panel so labels and arrows draw on top of them, while the
+full-display ink panel stays `ignoresMouseEvents = true` so clicks outside a card always reach the
+app underneath. Unboxed words with
 the default soft shadow blend into text behind them; `outline` is the option for those.
 
 ## Memory
 
 Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
 browser is installed, which app name `open` needs, which shortcut is fastest). Tandem memory is
-one short note per server that every thread using the desktop reads and adds to. It is off until
-the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
+one short note per server that every thread using the desktop reads and adds to. It is on by
+default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
 
 - **Where it lives.** The `tandemMemory` server setting: plain Markdown in the server's
   `settings.json`. A server runs on one Mac for one owner, so per server is per user and per
-  machine. Settings already sync to every client, so the owner reads and edits it in Settings > Labs > Tandem
+  machine. Settings already sync to every client, so the owner reads and edits it in Settings → Tandem
   with no new RPC or file path. Claude's per-project memory was not used because each pill
   thread starts in its own scratch folder and other providers never read it.
 - **Data model.** Two headings, `## This Mac` (app names, displays, where apps live, this
@@ -114,6 +117,22 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   pointer size, warps only on acquire and restore (glides post pure HID events with delta fields
   4/5 and 170/171 and await session-tap delivery), and hands control back immediately on physical
   user mouse movement > 1 pt or at turn end. Clicked windows come to the front.
+- **The cursor's look is Settings', its motion is the engine's.** `tandemCursorStyle` and
+  `tandemCursorColor` reach the helper through the `cursor` op, sent with `voice` whenever the
+  helper starts or either setting changes, so a restart or an edit applies without restarting
+  the helper (after any running `act` batch, since the helper reads one line at a time). `CursorEngine`
+  keeps the glide physics, Blossom crossing and ripples; each style is a sprite whose root layer's
+  `anchorPoint` sits on the click point, so press, tilt and squash never move where it clicks.
+  Every shade comes from one colour: `CursorStyle.swift` and `client-runtime`'s
+  `tandemCursorPalette.ts` are twins pinned to the same vectors, so change both. The helper picks
+  the light or dark variant from the Mac's appearance, not the pixels underneath, so each variant
+  keeps a contrast ring that reads on both. Idle effects are Core Animation loops (no display-link
+  ticks at rest), stopped while hidden and under Reduce Motion; the named pointer's gas is a
+  `CAEmitterLayer` in screen space so it stays behind as the arrow moves, kept under 10% opacity
+  because the owner found a stronger one distracting. The orb lens has no accessibility hit-test:
+  it treats "arrived and slow" as being over a target. A physical takeover plays the style's
+  hand-back exit where the cursor is (`CursorEngine.handBack`); a normal turn end still flies it
+  home into the Blossom.
 - **Background cursor APIs are optional private symbols**, resolved with `dlsym` (`SetsCursorInBackground`,
   `CGCursorIsVisible`, `CoreCursorSetAndReturnSeed` + `_coreCursorType` for pill hover cursors,
   `IgnoreForScreencaptureWindowSelection`). Missing symbols degrade gracefully. A one-second lease
@@ -135,6 +154,12 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
   stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
+- **A request can land while no batch runs.** The agent is then already choosing its next batch
+  from the old request, and sending the new one to the thread does not mean the agent has read it.
+  So the helper numbers requests, and each `act` carries the newest number its agent had read when
+  it called, judged by the steer's read receipt (`hasUnreadSteer`) or whether a queued/restarted
+  turn has started yet, not by dispatch. The helper stops a batch that is behind before its first
+  step; generation state resets when the helper stops or restarts.
 - **Volatile speech is never final, and result gaps are not silence.** Apple's `SpeechTranscriber`
   reports the whole unfinished segment again with every volatile result, so sending volatile text
   and clearing it produces a longer copy on the next result, not the rest of the sentence. Without
@@ -148,7 +173,8 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   retract a message, so the cut-off one stays in the thread, and the new one says it replaces it. The same setting tells the agent to start on its best guess and let later
   pieces steer it, and to answer a piece it can't guess from with only "…", which the pill never
   shows; that turn ends with no status word. The pill reports `heard` at most once a second while
-  the user talks, and the server asks a waiting agent to clarify after 4 s without one.
+  the user talks, and the server asks a waiting agent to clarify after 4 s without one,
+  once until the user says more or the agent replies in words.
   `native/desktop-control/tests/run.sh` replays recorded sessions through both rules.
 - **What the pill asks for reaches other threads as the user's.** A `t3_thread_send` from a run
   that carries a pill message is stored as the user's, with its sender thread kept, and

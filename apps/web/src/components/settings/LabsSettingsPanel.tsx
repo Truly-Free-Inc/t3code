@@ -3,44 +3,39 @@ import {
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { FlaskConicalIcon } from "lucide-react";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { isElectron } from "~/env";
 import {
-  persistClientSettingsUpdate,
+  updateClientSettings,
   useClientSettings,
   useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
+import { isMacPlatform } from "~/lib/utils";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
-import { XIcon } from "lucide-react";
-
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
-import { DraftInput } from "../ui/draft-input";
 import { BotsSection } from "./BotsSettings";
 import { BotsProactiveGateRows } from "./BotsProactiveGateSettings";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
-import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
-import { SecretInput } from "./SecretInput";
-import { TandemMemorySettings } from "./TandemMemorySettings";
-import { TandemModelSettings } from "./TandemModelSettings";
 import {
   SettingResetButton,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -48,9 +43,10 @@ import {
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
+import { useNotificationMode } from "./useNotificationMode";
 
-/** Features still settling in. */
 /** Messaging serves one relay server; bots on any other server stay managed here. */
 function useCommsManagesBots() {
   const { environment } = useSettingsScope();
@@ -59,100 +55,61 @@ function useCommsManagesBots() {
 }
 
 export function LabsSettingsPanel() {
-  const hydrationStatus = useClientSettingsHydrationStatus();
-  const accepted = useClientSettings((settings) => settings.labsWarningAccepted);
-  // The settings behind the warning consume a link's #setting target, so the latest one is
-  // kept and replayed on accept.
-  const hash = useLocation({ select: (location) => location.hash });
-  const [targetHash, setTargetHash] = useState(hash);
-  if (hash !== "" && hash !== targetHash) setTargetHash(hash);
-  if (hydrationStatus === "pending") return null;
-  if (accepted) return <LabsSettings />;
-  return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <div inert aria-hidden className="flex min-h-0 flex-1 flex-col opacity-40 blur-xs">
-        <LabsSettings />
-      </div>
-      <LabsWarning targetHash={targetHash} />
-    </div>
-  );
-}
-
-/** Shown once per device so nobody turns on a Labs feature without knowing it is unfinished. */
-function LabsWarning({ targetHash }: { readonly targetHash: string }) {
-  const navigate = useNavigate();
-  const gt = useGT();
-  const accept = async () => {
-    try {
-      await persistClientSettingsUpdate((current) => ({ ...current, labsWarningAccepted: true }));
-    } catch {
-      toastManager.add({ type: "error", title: gt`Couldn't save. Try again.` });
-      return;
-    }
-    if (targetHash !== "") void navigate({ to: ".", hash: targetHash, replace: true });
-  };
-  return (
-    <div className="absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10">
-      <section
-        role="dialog"
-        aria-labelledby="labs-warning-title"
-        aria-describedby="labs-warning-description"
-        className="dialog-glass w-full max-w-md rounded-2xl border p-6"
-      >
-        <FlaskConicalIcon className="size-6 text-muted-foreground" aria-hidden />
-        <h2 id="labs-warning-title" className="mt-4 text-lg leading-tight font-semibold">
-          <T>Labs features are not stable</T>
-        </h2>
-        <div id="labs-warning-description" className="mt-2 space-y-2 text-sm text-muted-foreground">
-          <p>
-            <T>
-              Everything in Labs is still being built. Features here can change, break, or go away
-              in any update, and some act on your threads and machines.
-            </T>
-          </p>
-          <p>
-            <T>Turn on only what you want to try. You can turn any of them off here later.</T>
-          </p>
-        </div>
-        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="outline" onClick={() => void navigate({ to: "/settings/general" })}>
-            <T>Go back</T>
-          </Button>
-          <Button autoFocus onClick={() => void accept()}>
-            <T>I understand</T>
-          </Button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function LabsSettings() {
-  const gt = useGT();
+  const subsection = useSettingsSubsection();
   const settings = useScopedSettings();
   const commsManagesBots = useCommsManagesBots();
   return (
-    <SettingsPageContainer>
-      <SettingsSection id="beta" title={gt`Beta`}>
+    <SettingsPageContainer banner={<LabsNotice />}>
+      <SettingsSection {...subsection("beta")}>
         <BoringSidebarRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+        <FoldBackgroundUpdatesRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <StudioRow />
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
-        <McpGatewayRow />
-        <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <DesktopControlRow />
+        {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
+        <DeleteOldToolCallsRow />
       </SettingsSection>
       {settings.botsEnabled && !commsManagesBots ? <BotsSection /> : null}
     </SettingsPageContainer>
+  );
+}
+
+function LabsNotice() {
+  const gt = useGT();
+  const hydrationStatus = useClientSettingsHydrationStatus();
+  const dismissed = useClientSettings((settings) => settings.labsWarningAccepted);
+  if (hydrationStatus === "pending" || dismissed) return null;
+  return (
+    <Alert variant="warning" controlAlignment="first-line">
+      <TriangleAlertIcon />
+      <AlertTitle>
+        <T>These are EXPERIMENTAL features.</T>
+      </AlertTitle>
+      <AlertDescription>
+        <T>Things here can break, change and disappear at any point</T>
+      </AlertDescription>
+      <AlertAction>
+        <Button
+          aria-label={gt`Dismiss`}
+          onClick={() => void updateClientSettings({ labsWarningAccepted: true })}
+          size="icon-xs"
+          variant="ghost-muted"
+        >
+          <XIcon />
+        </Button>
+      </AlertAction>
+    </Alert>
   );
 }
 
@@ -274,6 +231,49 @@ function BroadcastModeRow() {
   );
 }
 
+function KeepRunningInTrayRow() {
+  const searchableSetting = useSearchableSetting();
+  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("keep-running-in-tray")}
+      devicePreference
+      description={
+        navigator.platform.toLowerCase().includes("linux")
+          ? gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon. If your desktop has no system tray, closing the window quits T3 Code.`
+          : gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`
+      }
+      status={permissionMessage}
+      control={
+        <>
+          {settings.keepRunningInTray && !hasDesktopNotifications(mode) ? (
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={requesting}
+              onClick={() =>
+                void setMode(
+                  hasNotificationSound(mode) ? "notifications-and-sound" : "notifications",
+                )
+              }
+            >
+              <T>Turn on notifications</T>
+            </Button>
+          ) : null}
+          <Switch
+            checked={settings.keepRunningInTray}
+            onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
+            aria-label={gt`Keep running in tray`}
+          />
+        </>
+      }
+    />
+  );
+}
+
 function ThreadPopoutWindowsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -291,6 +291,27 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+function FoldBackgroundUpdatesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("fold-background-updates")}
+      devicePreference
+      description={gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
+      control={
+        <Switch
+          checked={settings.foldBackgroundUpdates}
+          onCheckedChange={(checked) => updateSettings({ foldBackgroundUpdates: Boolean(checked) })}
+          aria-label={gt`Fold background updates`}
         />
       }
     />
@@ -379,6 +400,29 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+function StudioRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("studio")}
+      settingKeys={["studioEnabled"]}
+      description={gt`Edit images, vector art, interface designs, video, audio and PDFs with the Craft apps, in a Studio tab beside any thread or in its own window. Agents can drive the open app. Each app downloads once, the first time you open it. Turn off to hide Studio and its agent tools.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["studioEnabled"]}
+          checked={settings.studioEnabled}
+          onCheckedChange={(checked) => updateSettings({ studioEnabled: Boolean(checked) })}
+          aria-label={gt`Studio`}
         />
       }
     />
@@ -503,72 +547,7 @@ function BackgroundCompactionRow() {
   );
 }
 
-function McpGatewayRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("mcp-gateway-beta")}
-      settingKeys={["mcpGatewayEnabled"]}
-      description={gt`T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
-      control={
-        <ScopedSwitch
-          settingKeys={["mcpGatewayEnabled"]}
-          checked={settings.mcpGatewayEnabled}
-          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
-          aria-label={gt`MCP gateway`}
-        />
-      }
-    />
-  );
-}
-
-function SimlockHostsRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("simlock-hosts")}
-      settingKeys={["simlockDeviceHostsEnabled"]}
-      description={
-        <T>
-          Let the Device panel lease simulators and emulators from your own{" "}
-          <a
-            href="https://incubator.callstack.com/simlock/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-2"
-          >
-            Simlock
-          </a>{" "}
-          pool, added in{" "}
-          <Link to="/settings/devices" className="underline underline-offset-2">
-            Devices
-          </Link>
-          . An alpha that may change or break. T3 Code never installs Simlock.
-        </T>
-      }
-      control={
-        <ScopedSwitch
-          settingKeys={["simlockDeviceHostsEnabled"]}
-          checked={settings.simlockDeviceHostsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ simlockDeviceHostsEnabled: Boolean(checked) })
-          }
-          aria-label={gt`Simlock device hosts`}
-        />
-      }
-    />
-  );
-}
-
-/** Shows only when every machine in scope is a Mac, since only macOS servers honor it. */
+/** Shows only when every machine in scope honors it; older Windows and Linux servers do not. */
 function FastWorktreeCheckoutRow() {
   const searchableSetting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
@@ -590,7 +569,7 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+      description={gt`On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}
@@ -619,97 +598,66 @@ function DesktopControlRow() {
     )
   )
     return null;
-  const keySaved =
-    typeof settings.desktopControlClickFinderKey !== "string" ||
-    settings.desktopControlClickFinderKey !== "";
+  const description = gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.`;
   return (
-    <>
-      <SettingsRow
-        serverScoped
-        {...searchableSetting("desktop-control")}
-        settingKeys={["enableDesktopControl"]}
-        description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.`}
-        control={
-          <ScopedSwitch
-            settingKeys={["enableDesktopControl"]}
-            checked={settings.enableDesktopControl}
-            onCheckedChange={(checked) =>
-              updateSettings({ enableDesktopControl: Boolean(checked) })
-            }
-            aria-label={gt`Tandem`}
-          />
-        }
-      />
-      {settings.enableDesktopControl ? (
-        <>
-          <SettingsRow
-            serverScoped
-            {...searchableSetting("desktop-control-careful-voice")}
-            settingKeys={["desktopControlCarefulVoice"]}
-            description={gt`When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.`}
-            control={
-              <ScopedSwitch
-                settingKeys={["desktopControlCarefulVoice"]}
-                checked={settings.desktopControlCarefulVoice}
-                onCheckedChange={(checked) =>
-                  updateSettings({ desktopControlCarefulVoice: Boolean(checked) })
-                }
-                aria-label={gt`Wait for finished sentences`}
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            title={gt`Click finder URL`}
-            settingKeys={["desktopControlClickFinderUrl"]}
-            description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}
-            control={
-              <DraftInput
-                size="sm"
-                className="w-full @min-[32rem]/settings-row:w-56"
-                value={settings.desktopControlClickFinderUrl}
-                placeholder="http://host:8091"
-                spellCheck={false}
-                aria-label={gt`Click finder URL`}
-                onCommit={(next) => updateSettings({ desktopControlClickFinderUrl: next.trim() })}
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            title={gt`Click finder key`}
-            settingKeys={["desktopControlClickFinderKey"]}
-            description={gt`Sent as a bearer token to the click finder above. Kept in this server's secret store.`}
-            control={
-              <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
-                <SecretInput
-                  size="sm"
-                  className="min-w-0 flex-1"
-                  configured={keySaved}
-                  value=""
-                  aria-label={gt`Click finder key`}
-                  onCommit={(desktopControlClickFinderKey) =>
-                    updateSettings({ desktopControlClickFinderKey })
-                  }
-                />
-                {keySaved ? (
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost-destructive"
-                    onClick={() => updateSettings({ desktopControlClickFinderKey: "" })}
-                    aria-label={gt`Clear click finder key`}
-                  >
-                    <XIcon className="size-3.5" />
-                  </Button>
-                ) : null}
-              </div>
-            }
-          />
-          <TandemMemorySettings />
-          <TandemModelSettings />
-        </>
-      ) : null}
-    </>
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("desktop-control")}
+      settingKeys={["enableDesktopControl"]}
+      description={
+        settings.enableDesktopControl ? (
+          <>
+            {description}{" "}
+            <Link to="/settings/tandem" className="underline underline-offset-2">
+              <T>Configure Tandem</T>
+            </Link>
+          </>
+        ) : (
+          description
+        )
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["enableDesktopControl"]}
+          checked={settings.enableDesktopControl}
+          onCheckedChange={(checked) => updateSettings({ enableDesktopControl: Boolean(checked) })}
+          aria-label={gt`Tandem`}
+        />
+      }
+    />
+  );
+}
+
+function DeleteOldToolCallsRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.deleteOldToolCalls !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("delete-old-tool-calls")}
+      settingKeys={["deleteOldToolCalls"]}
+      description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["deleteOldToolCalls"]}
+          checked={settings.deleteOldToolCalls}
+          onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: Boolean(checked) })}
+          aria-label={gt`Delete old tool calls`}
+        />
+      }
+    />
   );
 }

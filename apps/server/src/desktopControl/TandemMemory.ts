@@ -2,10 +2,9 @@ import {
   DesktopControlUnavailableError,
   type DesktopRememberInput,
   type DesktopRememberResult,
-  type RunId,
   type TandemMemoryAbout,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
+import { type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -127,7 +126,7 @@ const make = Effect.gen(function* () {
       const before = yield* current;
       if (!before.tandemMemoryEnabled) {
         return yield* refuse(
-          "Tandem memory is turned off in The Hub's Settings > Labs > Tandem. Carry on without it.",
+          "Tandem memory is turned off in The Hub's Settings → Tandem. Carry on without it.",
         );
       }
       const next = rememberIn(before.tandemMemory, input);

@@ -323,6 +323,9 @@ final class Pointer {
 
   var isHeld: Bool { lock.withLock { held } }
 
+  /// Where the user's own mouse is: parked while the agent borrows the pointer.
+  var userLocation: CGPoint { lock.withLock { held ? parked : nil } ?? pointerLocation() }
+
   /// Persistent agent cursor position across steps and turns, so glides never teleport back to the user's mouse.
   var agentLocation: CGPoint {
     get { lock.withLock { _agentLocation } ?? pointerLocation() }
@@ -372,6 +375,7 @@ final class Pointer {
     show()
     DispatchQueue.main.async {
       parkedCursor.hide()
+      cursorEngine.handBack()
       stopSignal.set("user-input")
     }
   }
@@ -532,8 +536,11 @@ final class PointerPassthrough {
         passthroughActive = true
         launcher.setPointerPassthrough(true)
         inkEngine.setPointerPassthrough(true)
+        readerPanel.setPointerPassthrough(true)
       }
-      return Set(launcher.ownWindowNumbers + inkEngine.interactiveWindowNumbers)
+      return Set(
+        launcher.ownWindowNumbers + inkEngine.interactiveWindowNumbers
+          + readerPanel.interactiveWindowNumbers)
     }
     guard !ownIDs.isEmpty else { return }
     let cocoa = cocoaPoint(point)
@@ -551,6 +558,7 @@ final class PointerPassthrough {
       passthroughActive = false
       launcher.setPointerPassthrough(false)
       inkEngine.setPointerPassthrough(false)
+      readerPanel.setPointerPassthrough(false)
     }
   }
 
@@ -869,8 +877,16 @@ func setMouseDeltas(_ event: CGEvent?, dx: Double, dy: Double) {
   event.setIntegerValueField(unacceleratedDeltaYField, value: iy)
 }
 
+/// When the current `act` batch first posted input, for the timing log.
+var firstPostedAt: TimeInterval?
+
+func notePosted() {
+  if firstPostedAt == nil { firstPostedAt = ProcessInfo.processInfo.systemUptime }
+}
+
 func postMouse(_ event: CGEvent?, waitForDelivery: Bool = true) {
   guard let event else { return }
+  notePosted()
   let ts = DispatchTime.now().uptimeNanoseconds
   event.timestamp = ts
   event.setIntegerValueField(.eventSourceUserData, value: eventTag)
@@ -883,6 +899,7 @@ func postMouse(_ event: CGEvent?, waitForDelivery: Bool = true) {
 /// Posts a keyboard event; routes to frontmost app PID while the Tandem pill holds keyboard focus.
 func postKey(_ event: CGEvent?) {
   guard let event else { return }
+  notePosted()
   event.timestamp = DispatchTime.now().uptimeNanoseconds
   event.setIntegerValueField(.eventSourceUserData, value: eventTag)
   let target = onMain { launcher.hasKeyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil }

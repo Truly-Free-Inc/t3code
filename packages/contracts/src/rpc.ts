@@ -1,4 +1,10 @@
-import { DesktopControlUnavailableError } from "./desktopControl.ts";
+import {
+  DesktopControlUnavailableError,
+  TandemTaskListInput,
+  TandemTaskListResult,
+  TandemTaskUpdateInput,
+  TandemTaskUpdateResult,
+} from "./desktopControl.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -253,6 +259,7 @@ import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
+  GuestShareListResult,
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
@@ -470,6 +477,10 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerSetTelemetryTierInput,
+  ServerReportClientErrorInput,
+  ServerTelemetryStatus,
+  TelemetryLockedError,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -486,6 +497,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -613,6 +625,21 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
+import {
+  StudioAutomationConnectInput,
+  StudioAutomationReportInput,
+  StudioAutomationRespondInput,
+  StudioAutomationStreamEvent,
+  StudioCreateSaveUrlInput,
+  StudioCreateSaveUrlResult,
+  StudioError,
+  StudioFigcraftSessionInput,
+  StudioFigcraftSessionResult,
+  StudioInstallAppInput,
+  StudioInstallAppResult,
+  StudioPackCreditsInput,
+  StudioPackCreditsResult,
+} from "./studio.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -768,6 +795,8 @@ export const WS_METHODS = {
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   desktopOpenLauncher: "desktop.openLauncher",
+  desktopTandemTasksList: "desktop.tandemTasksList",
+  desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunStorageCleanup: "server.runStorageCleanup",
@@ -810,12 +839,15 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+  serverSetTelemetryTier: "server.setTelemetryTier",
+  serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverGetWrappedHistory: "server.getWrappedHistory",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -868,6 +900,13 @@ export const WS_METHODS = {
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
+  studioInstallApp: "studio.installApp",
+  studioCreateSaveUrl: "studio.createSaveUrl",
+  studioPackCredits: "studio.packCredits",
+  studioAutomationConnect: "studio.automationConnect",
+  studioAutomationReport: "studio.automationReport",
+  studioAutomationRespond: "studio.automationRespond",
+  studioFigcraftSession: "studio.figcraftSession",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -878,6 +917,7 @@ export const WS_METHODS = {
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
+  guestShareList: "guestShare.list",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
@@ -1204,6 +1244,18 @@ const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
+const WsDesktopTandemTasksListRpc = Rpc.make(WS_METHODS.desktopTandemTasksList, {
+  payload: TandemTaskListInput,
+  success: TandemTaskListResult,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopTandemTasksUpdateRpc = Rpc.make(WS_METHODS.desktopTandemTasksUpdate, {
+  payload: TandemTaskUpdateInput,
+  success: TandemTaskUpdateResult,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
 const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
   payload: AgentToolsListInput,
   success: AgentToolsList,
@@ -1512,6 +1564,19 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerSetTelemetryTierRpc = Rpc.make(WS_METHODS.serverSetTelemetryTier, {
+  payload: ServerSetTelemetryTierInput,
+  success: ServerTelemetryStatus,
+  error: Schema.Union([TelemetryLockedError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** Answers whether the report was queued; false below Full or when throttled. */
+const WsServerReportClientErrorRpc = Rpc.make(WS_METHODS.serverReportClientError, {
+  payload: ServerReportClientErrorInput,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
   payload: ListTextGeneratorModelsInput,
   success: ListTextGeneratorModelsResult,
@@ -1534,6 +1599,12 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   payload: Schema.Struct({}),
   success: UsagePricing,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetWrappedHistoryRpc = Rpc.make(WS_METHODS.serverGetWrappedHistory, {
+  payload: Schema.Struct({}),
+  success: WrappedHistory,
+  error: Schema.Union([EnvironmentAuthorizationError, WrappedReadError]),
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -3292,6 +3363,47 @@ const WsHomeWidgetsDeleteRpc = Rpc.make(WS_METHODS.homeWidgetsDelete, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsStudioInstallAppRpc = Rpc.make(WS_METHODS.studioInstallApp, {
+  payload: StudioInstallAppInput,
+  success: StudioInstallAppResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioCreateSaveUrlRpc = Rpc.make(WS_METHODS.studioCreateSaveUrl, {
+  payload: StudioCreateSaveUrlInput,
+  success: StudioCreateSaveUrlResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioPackCreditsRpc = Rpc.make(WS_METHODS.studioPackCredits, {
+  payload: StudioPackCreditsInput,
+  success: StudioPackCreditsResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioAutomationConnectRpc = Rpc.make(WS_METHODS.studioAutomationConnect, {
+  payload: StudioAutomationConnectInput,
+  success: StudioAutomationStreamEvent,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsStudioAutomationReportRpc = Rpc.make(WS_METHODS.studioAutomationReport, {
+  payload: StudioAutomationReportInput,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioAutomationRespondRpc = Rpc.make(WS_METHODS.studioAutomationRespond, {
+  payload: StudioAutomationRespondInput,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioFigcraftSessionRpc = Rpc.make(WS_METHODS.studioFigcraftSession, {
+  payload: StudioFigcraftSessionInput,
+  success: StudioFigcraftSessionResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
 const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   payload: HomeWidgetApplyEditsInput,
   success: HomeWidgetApplyEditsResult,
@@ -3302,6 +3414,12 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
+});
+
+const WsGuestShareListRpc = Rpc.make(WS_METHODS.guestShareList, {
+  payload: Schema.Struct({}),
+  success: GuestShareListResult,
+  error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
 });
 
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
@@ -3398,6 +3516,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayMyProfileRpc,
   WsTeamRelayUpdateMyProfileRpc,
   WsGuestShareCreateRpc,
+  WsGuestShareListRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
@@ -3424,6 +3543,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsDesktopOpenLauncherRpc,
+  WsDesktopTandemTasksListRpc,
+  WsDesktopTandemTasksUpdateRpc,
   WsServerUpsertKeybindingRpc,
   WsServerRemoveKeybindingRpc,
   WsServerRunStorageCleanupRpc,
@@ -3467,10 +3588,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsServerSetTelemetryTierRpc,
+  WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
+  WsServerGetWrappedHistoryRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
@@ -3486,6 +3610,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsStudioInstallAppRpc,
+  WsStudioCreateSaveUrlRpc,
+  WsStudioPackCreditsRpc,
+  WsStudioAutomationConnectRpc,
+  WsStudioAutomationReportRpc,
+  WsStudioAutomationRespondRpc,
+  WsStudioFigcraftSessionRpc,
   WsScheduledTasksUpsertRpc,
   WsBotsListRpc,
   WsBotsUpsertRpc,

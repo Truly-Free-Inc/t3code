@@ -5,8 +5,8 @@ import {
   DesktopControlUnavailableError,
   type DesktopStep,
   type DesktopStepInput,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -50,6 +50,7 @@ const setup = (options: {
       return isUnavailable(result) ? Effect.fail(result) : Effect.succeed(result);
     },
     openLauncher: Effect.void,
+    show: () => Effect.die("Steps never show a reader card."),
   });
   const actor = Layer.succeed(Actor.Actor, {
     configured: Effect.succeed(options.configured ?? true),

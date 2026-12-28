@@ -1,3 +1,4 @@
+import { DesktopControlError } from "@t3tools/contracts/desktopControl";
 import type { ExtensionTool } from "@t3tools/extension-api/server";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Cache from "effect/Cache";
@@ -21,21 +22,23 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
-import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import {
-  AuthSessionId,
-  DesktopControlError,
-  DeviceToolError,
-  managedCapabilityDenial,
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  ProviderInteractionMode,
-  type RunId,
-  RuntimeMode,
-  OrchestrationV2LinkedSender,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as AiError from "effect/ai/AiError";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { DeviceToolError } from "@t3tools/contracts/device";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
@@ -44,6 +47,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -103,10 +107,12 @@ import {
   DesktopStepToolkit,
   DesktopObserveTool,
   DesktopObserveToolkit,
+  TandemTaskToolkit,
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
+import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -152,6 +158,17 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as StudioHandlers from "./toolkits/studio/handlers.ts";
+import {
+  StudioInspectAppMetadata,
+  StudioInspectAppTool,
+  StudioInspectToolkit,
+  StudioRunCommandMetadata,
+  StudioRunCommandTool,
+  StudioRunCommandToolkit,
+  StudioStandardToolkit,
+  StudioToolError,
+} from "./toolkits/studio/tools.ts";
 import * as BotMemoryHandlers from "./toolkits/botMemory/handlers.ts";
 import { BotMemoryToolkit } from "./toolkits/botMemory/tools.ts";
 import * as BotSkillsHandlers from "./toolkits/botSkills/handlers.ts";
@@ -384,7 +401,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
+      tandemTaskLedger: settings.tandemTaskLedgerEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
+      studio: settings.studioEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -392,12 +411,35 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: false,
       bots: false,
       tandemMemory: false,
+      tandemTaskLedger: false,
       tandemActor: false,
+      studio: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  // The descriptor reads files, and every forwarded call passes here.
+  const environmentLabel = yield* Effect.cachedWithTTL(
+    Option.isNone(environment)
+      ? Effect.undefined
+      : Effect.map(environment.value.getDescriptor, ({ label }) => label),
+    "1 minute",
+  );
+  /** Names this environment to the agent that gets the linked thread's message. */
+  const withReceiverLabel = Effect.fnUntraced(function* (
+    invocation: McpInvocationContext.McpInvocationScope,
+  ) {
+    const client = invocation.client;
+    if (client?.senderThread === undefined) return invocation;
+    const receiverLabel = yield* environmentLabel;
+    if (receiverLabel === undefined) return invocation;
+    return {
+      ...invocation,
+      client: { ...client, senderThread: { ...client.senderThread, receiverLabel } },
+    };
+  });
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -512,13 +554,21 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withLinkLabel(yield* withReceiverLabel(withSenderThread(invocation, request)), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor } =
-      yield* settingsFlags;
+    const {
+      agentFeedback,
+      workflows,
+      threadGroups,
+      bots,
+      tandemMemory,
+      tandemTaskLedger,
+      tandemActor,
+      studio,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -538,7 +588,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       bots,
       tandemMemory,
+      tandemTaskLedger,
       tandemActor,
+      studio,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -759,24 +811,47 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
 const MAX_NAMED_ARGUMENTS = 5;
 const MAX_ARGUMENT_NAME_CHARS = 64;
 
+const unknownArgumentsMessage = (unknown: ReadonlyArray<string>, acceptedText: string) => {
+  const named = unknown
+    .slice(0, MAX_NAMED_ARGUMENTS)
+    .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
+  const more = unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
+  return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+};
+
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 /**
- * Rejects top-level arguments the advertised schema does not list, naming them. Nested objects stay lenient:
- * the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
+ * Rejects top-level arguments the advertised schema does not list, naming them, and the same inside
+ * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
+ * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
   const acceptedText = [...accepted].join(", ") || "none";
+  const targetSchema =
+    tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
+  const acceptedTarget =
+    Predicate.isObject(targetSchema) && Predicate.isObject(targetSchema.properties)
+      ? new Set(Object.keys(targetSchema.properties).map((key) => `target.${key}`))
+      : undefined;
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
-      if (unknown.length === 0) return undefined;
-      const named = unknown
-        .slice(0, MAX_NAMED_ARGUMENTS)
-        .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
-      const more =
-        unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
-      return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+      if (unknown.length > 0) return unknownArgumentsMessage(unknown, acceptedText);
+      if (acceptedTarget === undefined) return undefined;
+      const target =
+        typeof input.target === "string"
+          ? Option.getOrUndefined(decodeJsonText(input.target))
+          : input.target;
+      if (!Predicate.isObject(target)) return undefined;
+      const unknownTarget = Object.keys(target)
+        .map((key) => `target.${key}`)
+        .filter((key) => !acceptedTarget.has(key));
+      return unknownTarget.length === 0
+        ? undefined
+        : unknownArgumentsMessage(unknownTarget, [...acceptedTarget].join(", "));
     }),
   );
 };
@@ -980,12 +1055,20 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  /** Absent when a tool that can return an image, such as studio_inspect_app, returned JSON instead. */
+  readonly screenshot?: {
     readonly mimeType: "image/png";
     readonly data: string;
     readonly width: number;
     readonly height: number;
   };
+  /** Images and audio a tool took out of its JSON; the structured content keeps the rest. */
+  readonly media?: ReadonlyArray<{
+    readonly type: "image" | "audio";
+    readonly mimeType: string;
+    readonly data: string;
+    readonly [key: string]: unknown;
+  }>;
   readonly [key: string]: unknown;
 }
 
@@ -1034,6 +1117,39 @@ const imageToolFailure =
     }).pipe(Effect.as(result));
   };
 
+/** The structured content without bytes, mirrored as text, then each media block and the screenshot. */
+const imageToolResult = ({ screenshot, media = [], ...fields }: ImageToolResult) => {
+  const metadata = {
+    ...fields,
+    ...(media.length === 0 ? {} : { media: media.map(({ data: _bytes, ...meta }) => meta) }),
+    ...(screenshot === undefined
+      ? {}
+      : {
+          screenshot: {
+            mimeType: screenshot.mimeType,
+            width: screenshot.width,
+            height: screenshot.height,
+          },
+        }),
+  };
+  const blocks = [
+    ...media,
+    ...(screenshot === undefined ? [] : [{ type: "image", ...screenshot }]),
+  ];
+  return new McpSchema.CallToolResult({
+    isError: false,
+    structuredContent: metadata,
+    content: [
+      { type: "text", text: JSON.stringify(metadata) },
+      ...blocks.map((block) => ({
+        type: block.type as "image" | "audio",
+        data: new Uint8Array(Buffer.from(block.data, "base64")),
+        mimeType: block.mimeType,
+      })),
+    ],
+  });
+};
+
 /**
  * `McpServer.toolkit` serializes every result as JSON text, which is the wrong
  * shape for a screenshot: the model needs image content.
@@ -1054,13 +1170,19 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   >,
   operation: string,
   failureText: string | ((error: E) => string),
+  /** The structured content without the image bytes; a tool that declares it fails without structured content. */
+  metadataSchema?: Schema.Top,
 ) {
   const server = yield* McpServer.McpServer;
+  const onFailure = imageToolFailure(tool.name, operation, failureText);
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: tool.name,
       description: Tool.getDescription(tool),
       inputSchema: advertisedJsonSchema(tool),
+      ...(metadataSchema === undefined
+        ? {}
+        : { outputSchema: Tool.getJsonSchemaFromSchema(metadataSchema) }),
       annotations: {
         ...Context.getOption(tool.annotations, Tool.Title).pipe(
           Option.map((title) => ({ title })),
@@ -1082,32 +1204,17 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
         return provide(handle(payload)).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
-            onFailure: imageToolFailure(tool.name, operation, failureText),
-            onSuccess: ({ encodedResult }) => {
-              const { screenshot, ...rest } = encodedResult as ImageToolResult;
-              const metadata = {
-                ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-              };
-              return Effect.succeed(
-                new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: metadata,
-                  content: [
-                    { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
-                  ],
-                }),
-              );
-            },
+            onFailure:
+              metadataSchema === undefined
+                ? onFailure
+                : (cause: Cause.Cause<E>) =>
+                    Effect.map(
+                      onFailure(cause),
+                      ({ structuredContent: _omitted, ...result }) =>
+                        new McpSchema.CallToolResult(result),
+                    ),
+            onSuccess: ({ encodedResult }) =>
+              Effect.succeed(imageToolResult(encodedResult as ImageToolResult)),
           }),
         );
       }),
@@ -1136,15 +1243,65 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
           ? error.message
           : (parameterValidationMessage(error) ?? "Device screenshot failed.");
       }
-      return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
-        ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
-        : error.message;
+      if (error._tag !== "DeviceOperationError" || error.operation !== "screenshot") {
+        return error.message;
+      }
+      return [
+        error.message,
+        ...(error.reason === "hub_rejected"
+          ? [
+              "Call device_list to check the device state, and device_open if it needs to be reopened.",
+            ]
+          : []),
+        "If the device is still open, try once with the agent-device command device_open returned: screenshot <path> (after open <app>), then read the file. If that fails too, report both failures and stop.",
+      ].join(" ");
     },
   );
 });
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
+const isStudioToolError = Schema.is(StudioToolError);
+
+const registerStudioRunCommand = Effect.fn("McpHttpServer.registerStudioRunCommand")(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(StudioRunCommandToolkit);
+  yield* registerImageTool(
+    StudioRunCommandTool,
+    (payload) =>
+      built
+        .handle("studio_run_command", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, threads)),
+    "run",
+    (error) =>
+      isStudioToolError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ??
+          "Studio command failed. Call studio_get_status, then retry."),
+    StudioRunCommandMetadata,
+  );
+});
+
+const registerStudioInspect = Effect.fn("McpHttpServer.registerStudioInspect")(function* () {
+  const built = yield* decodeAsAdvertised(StudioInspectToolkit);
+  yield* registerImageTool(
+    StudioInspectAppTool,
+    (payload) =>
+      built
+        .handle("studio_inspect_app", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) => effect,
+    "inspect",
+    (error) =>
+      isStudioToolError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ??
+          "Studio inspect failed. Call studio_get_status, then retry."),
+    StudioInspectAppMetadata,
+  );
+});
 const isDesktopControlError = Schema.is(DesktopControlError);
 
 const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
@@ -1434,6 +1591,8 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
   "html_preview",
+  "studio_inspect_app",
+  "studio_run_command",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1810,6 +1969,13 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
+/** Studio's agent tools; hidden unless Studio is on (`threadsWhileStudioOn`). */
+export const layerStudioToolkit = Layer.mergeAll(
+  servedToolkitRegistration(StudioStandardToolkit, StudioHandlers.layerStandard),
+  imageToolRegistration(registerStudioInspect(), StudioHandlers.layerInspect),
+  imageToolRegistration(registerStudioRunCommand(), StudioHandlers.layerRunCommand),
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -1822,10 +1988,16 @@ const layerDesktopToolkit = Layer.unwrap(
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
+          toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
         ).pipe(
           Layer.provide(
-            Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+            Layer.mergeAll(
+              DesktopControl.layer,
+              TandemMemory.layer,
+              TandemTaskLedger.layer,
+              DesktopActor.layer,
+            ),
           ),
         )
       : Layer.empty,
@@ -1924,6 +2096,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerStudioToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,
@@ -2038,6 +2211,18 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           typeof payload === "object" && payload !== null && !Array.isArray(payload)
             ? (payload as Record<string, unknown>)
             : undefined;
+        const unknownKeys = record
+          ? Object.keys(record).filter(
+              (key) => key !== "name" && key !== "arguments" && key !== "toolSummary",
+            )
+          : [];
+        if (unknownKeys.length > 0) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: unknownArgumentsMessage(unknownKeys, "name, arguments"),
+            }),
+          );
+        }
         const name = typeof record?.name === "string" ? record.name.trim() : "";
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));

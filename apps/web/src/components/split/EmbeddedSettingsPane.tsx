@@ -42,7 +42,9 @@ const ProjectsSettings = lazy(() =>
   import("../settings/ProjectsSettings").then((m) => ({ default: m.ProjectsSettings })),
 );
 const ProviderSettingsPanel = lazy(() =>
-  import("../settings/ProviderSettingsPanel").then((m) => ({ default: m.ProviderSettingsPanel })),
+  import("../settings/ScopedProviderSettingsPanel").then((m) => ({
+    default: m.ScopedProviderSettingsPanel,
+  })),
 );
 const ToolsSettingsPanel = lazy(() =>
   import("../settings/ToolsSettingsPanel").then((m) => ({ default: m.ToolsSettingsPanel })),
@@ -69,6 +71,9 @@ const VoiceSettingsPanel = lazy(() =>
 );
 const SnapShotSettings = lazy(() =>
   import("../settings/SnapShotSettings").then((m) => ({ default: m.SnapShotSettings })),
+);
+const TandemSettingsPanel = lazy(() =>
+  import("../settings/TandemSettingsPanel").then((m) => ({ default: m.TandemSettingsPanel })),
 );
 const SecretsSettingsPanel = lazy(() =>
   import("../settings/SecretsSettings").then((m) => ({ default: m.SecretsSettingsPanel })),
@@ -138,6 +143,8 @@ function renderSettingsSection(section: string) {
       return <VoiceSettingsPanel />;
     case "snap-shot":
       return <SnapShotSettings />;
+    case "tandem":
+      return <TandemSettingsPanel />;
     case "secrets":
       return <SecretsSettingsPanel />;
     case "archived":
