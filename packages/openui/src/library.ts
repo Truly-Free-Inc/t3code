@@ -8,15 +8,10 @@ import {
 import { z } from "zod/v4";
 
 /**
- * The one component library agents may use in a Hub answer.
- *
- * It is deliberately small: every component costs prompt tokens on every turn, and each one is
- * drawn by hand in the web client (`apps/web/src/components/openui`), so model output can only
- * ever become these elements. Nothing here takes HTML, or a URL that loads by itself (no images,
- * frames or embeds), or a tool call.
- *
- * Prop order is the positional argument order the model writes, so reordering a prop breaks
- * answers that are already stored.
+ * The one component library agents may use in a Hub answer, kept small because every component
+ * costs prompt tokens each turn and is drawn by hand in the web client. Nothing here takes HTML,
+ * a self-loading URL or a tool call. Prop order is the positional argument order, so reordering
+ * a prop breaks stored answers.
  */
 
 const tone = z.enum(["info", "success", "warning", "danger"]);
@@ -115,11 +110,7 @@ const leafBlocks = [
   Button.ref,
 ] as const;
 
-const Tab = def(
-  "Tab",
-  z.object({ label: z.string(), children: z.array(z.union(leafBlocks)) }),
-  "",
-);
+const Tab = def("Tab", z.object({ label: z.string(), children: z.array(z.union(leafBlocks)) }), "");
 const Tabs = def("Tabs", z.object({ items: z.array(Tab.ref) }), "");
 const Form = def(
   "Form",
@@ -157,7 +148,9 @@ const COMPONENTS = {
 
 export type HubOpenUiComponentName = keyof typeof COMPONENTS;
 
-export const HUB_OPENUI_COMPONENT_NAMES = Object.keys(COMPONENTS) as ReadonlyArray<HubOpenUiComponentName>;
+export const HUB_OPENUI_COMPONENT_NAMES = Object.keys(
+  COMPONENTS,
+) as ReadonlyArray<HubOpenUiComponentName>;
 
 export const HUB_OPENUI_ROOT = "Card";
 
@@ -171,9 +164,9 @@ export const HUB_OPENUI_PROPS = Object.fromEntries(
  * writes the prompt); a client passes one renderer per component, so the schemas the model is
  * taught and the renderers that draw its answer cannot drift apart.
  */
-export function createHubOpenUiLibrary<C>(
-  renderers: { readonly [K in HubOpenUiComponentName]: C },
-): Library<C> {
+export function createHubOpenUiLibrary<C>(renderers: {
+  readonly [K in HubOpenUiComponentName]: C;
+}): Library<C> {
   const components = HUB_OPENUI_COMPONENT_NAMES.map(
     (name): DefinedComponent<z.ZodObject, C> =>
       ({ ...COMPONENTS[name], component: renderers[name] }) as DefinedComponent<z.ZodObject, C>,

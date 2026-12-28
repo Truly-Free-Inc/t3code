@@ -2,19 +2,16 @@ import { hubOpenUiPromptLibrary } from "./library.ts";
 import { HUB_OPENUI_FENCE } from "./blocks.ts";
 
 /**
- * The agent instructions for rich answers, as sections that each stand alone.
- *
- * lang-core's own `generateSystemPrompt` writes 5.5 KB of grammar for a reply that is nothing but
- * OpenUI, which is the wrong shape for a chat answer that is mostly prose and sometimes one
- * block, and is over the 4,000-byte entry Codex keeps whole. So only the component signatures
- * come from lang-core (they follow the library, which is the point); the rules around them are
- * ours.
+ * Only the signatures come from lang-core; its own `generateSystemPrompt` is 5.5 KB for a reply
+ * that is all OpenUI, over the 4,000-byte entry Codex keeps whole. The rules around them are ours.
  */
 
 const signatures = () => {
   const { components } = hubOpenUiPromptLibrary.toSpec();
   return Object.values(components)
-    .map(({ signature, description }) => (description ? `${signature} — ${description}` : signature))
+    .map(({ signature, description }) =>
+      description ? `${signature} - ${description}` : signature,
+    )
     .join("\n");
 };
 
