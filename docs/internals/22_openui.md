@@ -58,7 +58,7 @@ the flag is off, the program does not parse, or it is too large.
     runtime telemetry is opt-in (`OPENUI_RUNTIME_TELEMETRY_ENABLED`) and stays off.
   - `@openuidev/react-lang` auto-mounts a devtools widget in development that downloads a CDN build.
     apps/web aliases `@openuidev/devtools` to an empty stub.
-  Tests assert zero network calls while a block renders and while the prompt is generated.
+    Tests assert zero network calls while a block renders and while the prompt is generated.
 
 ## Tandem (planned, not built)
 
