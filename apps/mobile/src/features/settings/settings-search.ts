@@ -295,6 +295,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`what Tandem remembers`,
     msg({ context: "settings search keyword" })`task ledger`,
     msg({ context: "settings search keyword" })`reader card`,
+    msg({ context: "settings search keyword" })`extended tools`,
     msg({ context: "settings search keyword" })`actor model`,
     msg({ context: "settings search keyword" })`planner model`,
     msg({ context: "settings search keyword" })`click finder URL`,
@@ -305,6 +306,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`provider updates`,
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
+    msg({ context: "settings search keyword" })`queue heavy runs`,
   ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,

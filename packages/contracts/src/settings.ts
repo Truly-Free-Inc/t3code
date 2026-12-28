@@ -1707,8 +1707,15 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Shares what Tandem threads learn about this Mac with later ones. */
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Experimental: persistent Tandem task ledger, completion pings, and long-answer reader card. */
-  tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Agents' tests, checks, builds and installs take turns across threads, as many at once as free
+   * memory allows; the rest pause until then. macOS only.
+   */
+  heavyRunQueueEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Persistent Tandem task ledger, completion pings, and long-answer reader card. */
+  tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Offers the `tandem_*` screen, window and tab tools (docs/internals/23_tandem-core-tools.md). */
+  tandemExtendedToolsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Pill answers about something on screen are also drawn beside it. */
   tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** How the agent's cursor looks on this Mac; the helper derives every shade from the colour. */
@@ -1840,6 +1847,8 @@ export const ServerSettings = Schema.Struct({
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: the Studio surface (Craft apps) and its agent tools. Off hides both. */
   studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Labs: the design pattern catalog (recorded interaction and motion patterns) as agent tools. On by default; off hides them. */
+  designCatalogEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * Labs: agents answer informational or interactive replies with OpenUI blocks, and chat draws
    * them as cards, tables, steps and forms. On by default; off teaches agents nothing and shows
@@ -2594,6 +2603,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
+  heavyRunQueueEnabled: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
@@ -2601,6 +2611,7 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemTaskLedgerEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemExtendedToolsEnabled: Schema.optionalKey(Schema.Boolean),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
   tandemCursorStyle: Schema.optionalKey(TandemCursorStyle),
   tandemCursorColor: Schema.optionalKey(TandemCursorColor),
@@ -2674,6 +2685,7 @@ export const ServerSettingsPatch = Schema.Struct({
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   studioEnabled: Schema.optionalKey(Schema.Boolean),
+  designCatalogEnabled: Schema.optionalKey(Schema.Boolean),
   openUiEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),

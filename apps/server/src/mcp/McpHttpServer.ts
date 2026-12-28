@@ -1,4 +1,5 @@
 import { DesktopControlError } from "@t3tools/contracts/desktopControl";
+import { TandemReadScreenResult, TandemToolError } from "@t3tools/contracts/tandemCoreTools";
 import type { ExtensionTool } from "@t3tools/extension-api/server";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Cache from "effect/Cache";
@@ -110,7 +111,15 @@ import {
   TandemTaskToolkit,
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
+import * as TandemHandlers from "./toolkits/desktop/tandemHandlers.ts";
+import {
+  TandemListToolkit,
+  TandemReadScreenTool,
+  TandemReadScreenToolkit,
+  TandemWriteToolkit,
+} from "./toolkits/desktop/tandemTools.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as TandemCoreTools from "../desktopControl/TandemCoreTools.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
@@ -158,6 +167,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as DesignCatalogHandlers from "./toolkits/designCatalog/handlers.ts";
+import { DesignCatalogToolkit } from "./toolkits/designCatalog/tools.ts";
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import {
   StudioInspectAppMetadata,
@@ -402,8 +413,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
       tandemTaskLedger: settings.tandemTaskLedgerEnabled,
+      tandemExtendedTools: settings.tandemExtendedToolsEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
+      designCatalog: settings.designCatalogEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -412,8 +425,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots: false,
       tandemMemory: false,
       tandemTaskLedger: false,
+      tandemExtendedTools: false,
       tandemActor: false,
       studio: false,
+      designCatalog: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -566,8 +581,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots,
       tandemMemory,
       tandemTaskLedger,
+      tandemExtendedTools,
       tandemActor,
       studio,
+      designCatalog,
     } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
@@ -589,8 +606,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots,
       tandemMemory,
       tandemTaskLedger,
+      tandemExtendedTools: tandemExtendedTools,
       tandemActor,
       studio,
+      designCatalog,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1303,6 +1322,7 @@ const registerStudioInspect = Effect.fn("McpHttpServer.registerStudioInspect")(f
   );
 });
 const isDesktopControlError = Schema.is(DesktopControlError);
+const isTandemToolError = Schema.is(TandemToolError);
 
 const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
   const desktop = yield* DesktopControl.DesktopControl;
@@ -1328,6 +1348,30 @@ const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")
       isDesktopControlError(error) || isOrchestratorMcpFailure(error)
         ? error.message
         : (parameterValidationMessage(error) ?? "Desktop screenshot failed."),
+  );
+});
+
+const registerTandemReadScreen = Effect.fn("McpHttpServer.registerTandemReadScreen")(function* () {
+  const tools = yield* TandemCoreTools.TandemCoreTools;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(TandemReadScreenToolkit);
+  yield* registerImageTool(
+    TandemReadScreenTool,
+    (payload) =>
+      built
+        .handle("tandem_read_screen", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(TandemCoreTools.TandemCoreTools, tools),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "read-screen",
+    (error) =>
+      isTandemToolError(error) || isDesktopControlError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Reading the screen failed."),
+    TandemReadScreenResult,
   );
 });
 
@@ -1976,6 +2020,12 @@ export const layerStudioToolkit = Layer.mergeAll(
   imageToolRegistration(registerStudioRunCommand(), StudioHandlers.layerRunCommand),
 );
 
+/** The design catalog's agent tools; hidden unless Labs has it on (`threadsWhileDesignCatalogOn`). */
+export const layerDesignCatalogToolkit = servedToolkitRegistration(
+  DesignCatalogToolkit,
+  DesignCatalogHandlers.layer,
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -1990,7 +2040,11 @@ const layerDesktopToolkit = Layer.unwrap(
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
           toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
+          servedToolkitRegistration(TandemListToolkit, TandemHandlers.layerList),
+          servedToolkitRegistration(TandemWriteToolkit, TandemHandlers.layerWrite),
+          imageToolRegistration(registerTandemReadScreen(), TandemHandlers.layerReadScreen),
         ).pipe(
+          Layer.provide(TandemCoreTools.layer),
           Layer.provide(
             Layer.mergeAll(
               DesktopControl.layer,
@@ -2097,6 +2151,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerStudioToolkit,
+  layerDesignCatalogToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,

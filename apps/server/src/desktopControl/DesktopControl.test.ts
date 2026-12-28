@@ -16,7 +16,7 @@ import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
-import { capPillReply, classifyPillRequest } from "./PillAnswer.ts";
+import { classifyPillRequest } from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 const info: DesktopControl.HelperInfo = {
@@ -43,6 +43,7 @@ const setup = (options: {
   readonly realtimeVoice?: boolean;
   readonly canSteer?: boolean;
   readonly platform?: NodeJS.Platform;
+  readonly info?: DesktopControl.HelperInfo;
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
@@ -59,6 +60,8 @@ const setup = (options: {
   readonly calls?: Queue.Queue<string>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
+  /** Frame payloads returned in turn; unset yields a distinct string per capture. */
+  readonly frames?: ReadonlyArray<string>;
 }) => {
   const captures: Array<DesktopControl.CaptureOptions | undefined> = [];
   const asked: Array<{ readonly width: number; readonly description: string }> = [];
@@ -106,16 +109,17 @@ const setup = (options: {
   /** The thread's context epoch, which a compaction or a new provider session changes. */
   const context = { epoch: "provider-thread:0" };
   const helper = DesktopControl.MacHelper.of({
-    info: Effect.succeed(info),
+    info: Effect.succeed(options.info ?? info),
     capture: (_display, _size, captureOptions) =>
       Effect.sync(() => {
         captures.push(captureOptions);
         return {
-          data: `frame${captures.length}`,
+          data: options.frames?.[captures.length - 1] ?? `frame${captures.length}`,
           ...(options.capturedAt === undefined ? {} : { capturedAt: options.capturedAt }),
         };
       }),
     stop: Effect.void,
+    extended: () => Effect.succeed({ result: {} }),
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
@@ -794,35 +798,74 @@ describe("DesktopControl", () => {
   });
 
   it.effect(
-    "finds a description on the screen the lines before it left, closer on an ultrawide",
+    "skips zoom pass on 3440x1440 first click, zooms 800x600 on an unchanged retry, and zooms 800x600 above 2.5x shrink",
     () => {
       const { sent, captures, asked, layer } = setup({
+        frames: ["same-frame", "same-frame", "zoomed-frame"],
         found: [
+          { x: 500, y: 500 },
           { x: 500, y: 500 },
           { x: 250, y: 100 },
         ],
       });
       return Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
-        const result = yield* desktop.act(
+        const first = yield* desktop.act(
           { display: 1, commands: 'press cmd+n\nclick "the Send button"\ntype "hi"' },
           thread,
         );
-        // The press runs alone, then the frame is taken, then the click and typing run together.
+        // The press runs alone, then one frame is taken, then click and typing run together.
         expect(sent.map((steps) => steps.map((step) => step.kind))).toEqual([
           ["press"],
           ["click", "type"],
         ]);
-        // The ultrawide frame is 1568 wide, so the finder looks again at the half around its guess.
-        expect(asked.map((question) => question.width)).toEqual([1568, 1568]);
-        expect(captures[1]).toEqual({ rect: { x: 860, y: 0, width: 1720, height: 1440 } });
-        const click = sent[1]![0]!;
-        expect(click.kind === "click" && click.at).toEqual({ x: -2150, y: -263 });
-        expect(result.results.map((line) => line.status)).toEqual(["done", "done", "done"]);
-        expect(result.results[1]!.found).toEqual({ x: 588, y: 65 });
+        // 3440 / 1568 = 2.19 < 2.5, so the first pass skips zoom.
+        expect(asked.map((question) => question.width)).toEqual([1568]);
+        expect(captures).toHaveLength(1);
+        const firstClick = sent[1]![0]!;
+        expect(firstClick.kind === "click" && firstClick.at).toEqual({ x: -1720, y: 313 });
+        expect(first.results.map((line) => line.status)).toEqual(["done", "done", "done"]);
+        expect(first.results[1]!.found).toEqual({ x: 784, y: 328 });
+
+        // Retrying the same target when the screen did not change runs an 800x600 zoom pass.
+        const retry = yield* desktop.act(
+          { display: 1, commands: 'click "the Send button"' },
+          thread,
+        );
+        expect(asked.map((question) => question.width)).toEqual([1568, 1568, 800]);
+        expect(captures[2]).toEqual({ rect: { x: 1320, y: 420, width: 800, height: 600 } });
+        const retryClick = sent[2]![0]!;
+        expect(retryClick.kind === "click" && retryClick.at).toEqual({ x: -1920, y: 73 });
+        expect(retry.results[0]!.status).toBe("done");
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("zooms to 800x600 immediately when display shrink is at least 2.5x", () => {
+    const superUltrawide: DesktopControl.HelperInfo = {
+      ...info,
+      displays: [info.displays[0]!, { id: 2, x: 0, y: 0, width: 5120, height: 1440, main: false }],
+    };
+    const { sent, captures, asked, layer } = setup({
+      info: superUltrawide,
+      found: [
+        { x: 500, y: 500 },
+        { x: 250, y: 100 },
+      ],
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const result = yield* desktop.act(
+        { display: 1, commands: 'click "the Send button"' },
+        thread,
+      );
+      expect(asked.map((question) => question.width)).toEqual([1568, 800]);
+      expect(captures[1]).toEqual({ rect: { x: 2160, y: 420, width: 800, height: 600 } });
+      const click = sent[0]![0]!;
+      expect(click.kind === "click" && click.at).toEqual({ x: 2360, y: 480 });
+      expect(result.results[0]!.status).toBe("done");
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("a description click without a click finder fails its line and skips the rest", () => {
     const { sent, layer } = setup({});
@@ -1044,10 +1087,10 @@ describe("DesktopControl", () => {
         expect(answered).toEqual(["Sent to Bryant.", "Which calendar?"]);
         expect(spoken).toEqual(["Which calendar?"]);
 
-        for (const text of ["  ", "x".repeat(241)]) {
+        for (const text of ["  ", "x".repeat(601)]) {
           const error = yield* Effect.flip(desktop.speakReply({ text }, thread));
           expect(error._tag).toBe("DesktopControlUnavailableError");
-          expect(error.message).toContain("1 to 240 characters");
+          expect(error.message).toContain("1 to 600 characters");
         }
         expect(answered).toHaveLength(2);
       }).pipe(Effect.provide(layer));
@@ -1264,11 +1307,10 @@ describe("DesktopControl", () => {
         expect(answered).toEqual([]);
         expect(readers).toEqual([]);
 
-        // A long tandem_speak_reply caps the bubble and opens the full text in the reader card.
+        // A long tandem_speak_reply shows in full on the callout or bubble, with no reader card.
         yield* desktop.speakReply({ text: long }, { threadId: session });
-        yield* called(calls, "reader");
-        expect(answered).toEqual([capPillReply(long)]);
-        expect(readers).toEqual([{ id: "reply", title: "Summarize this", text: long }]);
+        expect(answered).toEqual([long]);
+        expect(readers).toEqual([]);
 
         shell.run = RunId.make("run-2");
         const shown = yield* desktop.show(
@@ -1277,9 +1319,7 @@ describe("DesktopControl", () => {
         );
         expect(shown).toEqual({ shown: true, id: "answer-k1" });
         yield* called(calls, "reader");
-        // Once tandem_show_answer opened a card in this run, tandem_speak_reply leaves it alone.
-        yield* desktop.speakReply({ text: long }, { threadId: session });
-        expect(readers.map((card) => card.id)).toEqual(["reply", "answer-k1"]);
+        expect(readers.map((card) => card.id)).toEqual(["answer-k1"]);
 
         const tooLong = yield* desktop
           .show({ title: "Summary", text: "x".repeat(16_001) }, thread)

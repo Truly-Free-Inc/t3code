@@ -716,6 +716,17 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "design-catalog",
+    title: msg("Design pattern catalog"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "labs design pattern catalog open-ui interaction motion gesture transition animation patterns ux agent tools catalog",
+      ),
+    ],
+  },
+  {
     id: "openui",
     title: msg("Rich answers"),
     to: "/settings/labs",
@@ -834,6 +845,14 @@ const SETTINGS_ROWS = [
         "tandem task ledger todo completion pings threads reader card long answer tandem_show_answer",
       ),
     ],
+  },
+  {
+    id: "tandem-extended-tools",
+    title: msg("Extended tools"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem extended tools read screen windows tabs browser elements")],
   },
   {
     id: "tandem-actor-model",
@@ -1271,6 +1290,13 @@ const SETTINGS_ROWS = [
     to: "/settings/maintenance",
     scope: "environment-defaults",
     searchTerms: [msg("caffeinate sleep prevent stay awake power laptop lid inhibit")],
+  },
+  {
+    id: "heavy-run-queue",
+    title: msg("Queue heavy runs"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("memory ram test build check install typecheck limit parallel agents pause")],
   },
   {
     id: "background-activity",
@@ -2065,6 +2091,10 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Answers & memory"),
     rows: ["tandem-answer-on-screen", "tandem-memory", "tandem-task-ledger"],
   },
+  "tandem-tools": {
+    title: msg("Tools"),
+    rows: ["tandem-extended-tools"],
+  },
   "tandem-models": {
     title: msg("Models"),
     rows: ["tandem-actor-model", "tandem-planner-model"],
@@ -2145,7 +2175,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   background: {
     title: msg("Background activity"),
-    rows: ["background-activity", "keep-awake-while-agents-work", "git-fetch-interval"],
+    rows: [
+      "background-activity",
+      "keep-awake-while-agents-work",
+      "heavy-run-queue",
+      "git-fetch-interval",
+    ],
   },
   "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
   browser: {
