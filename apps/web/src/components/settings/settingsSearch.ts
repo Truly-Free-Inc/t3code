@@ -813,6 +813,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem memory remember learn notes mac apps shortcuts agents")],
   },
   {
+    id: "tandem-routines",
+    title: msg("Routines and screen capture"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem routines record replay macro screenshot screen clip capture file")],
+  },
+  {
     id: "tandem-actor-model",
     title: msg("Actor model"),
     to: "/settings/tandem",
@@ -2041,6 +2049,10 @@ const SETTINGS_SUBSECTIONS = {
   "tandem-answers": {
     title: msg("Answers & memory"),
     rows: ["tandem-answer-on-screen", "tandem-memory"],
+  },
+  "tandem-routines": {
+    title: msg("Routines and capture"),
+    rows: ["tandem-routines"],
   },
   "tandem-models": {
     title: msg("Models"),

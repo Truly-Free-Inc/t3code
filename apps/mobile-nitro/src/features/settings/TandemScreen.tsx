@@ -170,6 +170,23 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
           onSave={(tandemMemory) => save({ tandemMemory })}
         />
       ) : null}
+      <GroupedSection
+        key="routines"
+        title={m(msg`Tandem routines and capture on ${{ machine: label }}`)}
+        footer={m(
+          msg(
+            "Agents can save and replay named desktop routines, and save screenshots or short screen clips as files.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Routines and screen capture"))}
+          {...note("tandemRoutinesEnabled")}
+          value={settings.tandemRoutinesEnabled}
+          disabled={locked("tandemRoutinesEnabled")}
+          onChange={(value) => save({ tandemRoutinesEnabled: value })}
+        />
+      </GroupedSection>
       {liveConfig === null ? null : (
         <GroupedSection
           key="models"

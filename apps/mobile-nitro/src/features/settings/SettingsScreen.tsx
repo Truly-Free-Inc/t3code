@@ -541,6 +541,7 @@ function settingsSections(input: {
                   msg("Answers on screen"),
                   msg("Tandem memory"),
                   msg("What Tandem remembers"),
+                  msg("Routines and screen capture"),
                   msg("Click finder URL"),
                   msg("Click finder key"),
                   msg("Actor model"),

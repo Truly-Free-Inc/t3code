@@ -182,6 +182,8 @@ export interface McpInvocationScope {
   readonly bots?: boolean;
   /** True while Settings → Tandem → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemMemory?: boolean;
+  /** True while Settings → Tandem → Routines and capture is on here; `/mcp` reads it per request. Unset is off. */
+  readonly tandemRoutines?: boolean;
   /** True while Settings → Tandem has an actor model here; `/mcp` reads it per request. Unset is off. */
   readonly tandemActor?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
@@ -283,6 +285,13 @@ export const ownerThreadsWhileTandemMemoryOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (ownerThreadsOnly() && scope.tandemMemory === true);
+};
+
+/** `ownerThreadsOnly`, while Tandem routines and capture are on. Discovery only: the service refuses too. */
+export const ownerThreadsWhileTandemRoutinesOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.tandemRoutines === true);
 };
 
 /** `ownerThreadsOnly`, and hidden while Tandem has no actor model. Discovery only. */

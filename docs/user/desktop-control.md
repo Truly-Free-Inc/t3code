@@ -59,6 +59,14 @@ The actor must be a model API you add in **Settings → Providers**, such as Cla
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, waits for your finished utterance before sending, deleting, buying, or changing roles, and keeps pill replies quiet. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
+## Routines and screen capture
+
+Turn on **Settings → Tandem → Routines and screen capture** (off by default).
+
+- **Routines:** after an agent has done something on your Mac, ask it to "save that as a routine called datto components". Later, ask it to run that routine, list your routines, or change or remove one. Stopping the agent stops a running routine too.
+- **Capture:** ask for a screenshot or a short screen clip (up to 15 seconds, no sound) as a file, to attach or send somewhere. The Hub keeps the latest 50 captures, up to 100 MB.
+- **Android phones:** a phone connected to your Mac over wireless debugging shows up with the other devices, and agents use it the same way. One thread at a time can drive it.
+
 ## What to know
 
 - **The agent has its own cursor.** While it works, your real pointer is hidden and a parked copy stays where you left it while Tandem's cursor launches out of the pill and returns when finished. Move your mouse at any moment to take control right back. Windows the agent clicks come to the front.

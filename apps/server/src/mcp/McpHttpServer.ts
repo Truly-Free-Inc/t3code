@@ -111,7 +111,11 @@ import {
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
+import * as TandemRoutines from "../desktopControl/TandemRoutines.ts";
+import * as TandemRoutineHandlers from "./toolkits/desktop/routineHandlers.ts";
+import { TandemRoutinesToolkit } from "./toolkits/desktop/routineTools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -399,6 +403,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
+      tandemRoutines: settings.tandemRoutinesEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
     })),
@@ -408,6 +413,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: false,
       bots: false,
       tandemMemory: false,
+      tandemRoutines: false,
       tandemActor: false,
       studio: false,
     })),
@@ -555,8 +561,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor, studio } =
-      yield* settingsFlags;
+    const {
+      agentFeedback,
+      workflows,
+      threadGroups,
+      bots,
+      tandemMemory,
+      tandemRoutines,
+      tandemActor,
+      studio,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -576,6 +590,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       bots,
       tandemMemory,
+      tandemRoutines,
       tandemActor,
       studio,
       origin,
@@ -1975,10 +1990,16 @@ const layerDesktopToolkit = Layer.unwrap(
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
+          toolkitRegistration(TandemRoutinesToolkit, TandemRoutineHandlers.layer),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
         ).pipe(
           Layer.provide(
-            Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+            TandemRoutines.layer.pipe(
+              Layer.provide(ProcessRunner.layer),
+              Layer.provideMerge(
+                Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+              ),
+            ),
           ),
         )
       : Layer.empty,

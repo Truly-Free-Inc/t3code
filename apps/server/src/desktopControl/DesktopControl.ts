@@ -390,14 +390,18 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // context gets them back), never with every utterance: copies grow the conversation and blur with speech.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then reply: your reply streams into that card.`;
 
-const pillRules = (patient: boolean, answerOnScreen: boolean, realtime = false) =>
+// Phones have their own tools already; the pill's agent only needs to be told to use them.
+const ROUTINES_RULES =
+  " Connected Android and iOS phones are driven with device_list, device_open, device_screenshot and device_close; DEVICE_IN_USE means another thread holds that phone, so wait or pick another. For a named routine use tandem_list_routines and tandem_run_routine, and tandem_capture_media for a screenshot or clip file.";
+
+const pillRules = (patient: boolean, answerOnScreen: boolean, realtime = false, routines = false) =>
   `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     realtime
       ? ` I speak into the pill live: read past likely transcription errors and fillers. Speech arrives as drafts ([Tandem <id> · draft N]) until a message with the same id says finished. Start reads, looks, and reversible navigation or prep right away on drafts, and adjust if the finished words change. Never send messages, delete, buy, or change roles until the finished message arrives. Keep replies quiet: reply "Done." or a title of at most 5 words; never narrate.`
       : patient
         ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
         : ""
-  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}]`;
+  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${routines ? ROUTINES_RULES : ""}]`;
 
 const fromPill = (text: string, rules: string | undefined) =>
   `${rules ?? "[From the Tandem pill.]"}\n\n${text}`;
@@ -576,7 +580,12 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       const id = yield* random.uuidV4();
       const careful = yield* patient;
       const realtime = current?.desktopControlRealtimeVoice === true;
-      const rules = pillRules(careful, current?.tandemAnswerOnScreen === true, realtime);
+      const rules = pillRules(
+        careful,
+        current?.tandemAnswerOnScreen === true,
+        realtime,
+        current?.tandemRoutinesEnabled === true,
+      );
       const messageId =
         utterance === undefined
           ? MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`)
@@ -681,6 +690,15 @@ export interface Caller {
   readonly threadId?: ThreadId | undefined;
 }
 
+export interface DesktopSnapshot {
+  /** Index into the displays, 0 being the main one. */
+  readonly display: number;
+  /** A JPEG, base64. */
+  readonly data: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 export class DesktopControl extends Context.Service<
   DesktopControl,
   {
@@ -688,6 +706,11 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined },
       caller: Caller,
     ) => Effect.Effect<DesktopObserveResult, DesktopControlError>;
+    /** One display's frame for a file, under `observe`'s rules but without its turn notes. */
+    readonly snapshot: (
+      input: { readonly display?: number | undefined },
+      caller: Caller,
+    ) => Effect.Effect<DesktopSnapshot, DesktopControlError>;
     readonly act: (
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
@@ -929,6 +952,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current?.desktopControlCarefulVoice === true,
         current?.tandemAnswerOnScreen === true,
         current?.desktopControlRealtimeVoice === true,
+        current?.tandemRoutinesEnabled === true,
       ),
     };
   });
@@ -1510,7 +1534,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     };
   });
 
-  const observe = Effect.fn("DesktopControl.observe")(function* (
+  const look = Effect.fn("DesktopControl.look")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
   ) {
@@ -1524,6 +1548,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (caller.threadId !== undefined && shot.capturedAt !== undefined) {
       yield* voiceTiming.observed(caller.threadId, shot.capturedAt);
     }
+    return { info, displayIndex, display, size, shot };
+  });
+
+  const snapshot = Effect.fn("DesktopControl.snapshot")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { displayIndex, shot } = yield* look(input, caller);
+    return { display: displayIndex, data: shot.data, width: shot.width, height: shot.height };
+  });
+
+  const observe = Effect.fn("DesktopControl.observe")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { info, displayIndex, display, size, shot } = yield* look(input, caller);
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
@@ -1792,7 +1832,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
-  return DesktopControl.of({ observe, act, openLauncher });
+  return DesktopControl.of({ observe, snapshot, act, openLauncher });
 });
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
