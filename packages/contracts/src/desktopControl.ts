@@ -64,9 +64,9 @@ export const DesktopObserveResult = Schema.Struct({
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   /** Monotonic uptime in seconds when this frame was captured. */
   monotonicSeconds: Schema.optional(Schema.Number),
-  /** Tandem memory, when this is the turn's first desktop call. */
+  /** Tandem memory, when the thread has not been sent it as it stands. */
   memory: Schema.optional(Schema.String),
-  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  /** How to work for the Tandem pill, when a pill thread's context may not have them. */
   tandemRules: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
@@ -101,9 +101,9 @@ export const DesktopActResult = Schema.Struct({
   results: Schema.Array(DesktopActLineResult),
   /** Why the batch ended early: the user stopped desktop control. */
   stopped: Schema.optional(Schema.String),
-  /** Tandem memory, when this is the turn's first desktop call. */
+  /** Tandem memory, when the thread has not been sent it as it stands. */
   memory: Schema.optional(Schema.String),
-  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  /** How to work for the Tandem pill, when a pill thread's context may not have them. */
   tandemRules: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
@@ -175,8 +175,39 @@ export const DesktopStepResult = Schema.Struct({
   /** Why the batch ended early: the user stopped, steered or took the mouse. */
   stopped: Schema.optional(Schema.String),
   memory: Schema.optional(Schema.String),
+  /** As on desktop_act, when a step's call was due them. */
+  tandemRules: Schema.optional(Schema.String),
 });
 export type DesktopStepResult = typeof DesktopStepResult.Type;
+
+export const TandemSpeakReplyInput = Schema.Struct({
+  text: Schema.String.annotate({
+    description:
+      "A short reply of 1 to 240 characters, shown in the Tandem pill's bubble on the user's active display.",
+  }),
+  aloud: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Also read the text aloud on this Mac. Defaults to false.",
+    }),
+  ),
+  idempotencyKey: Schema.optional(
+    Schema.String.annotate({
+      description: "Your key for this reply, so a retry does not show or speak it again.",
+    }),
+  ),
+});
+export type TandemSpeakReplyInput = typeof TandemSpeakReplyInput.Type;
+
+export const TandemSpeakReplyResult = Schema.Struct({
+  spoken: Schema.Boolean.annotate({ description: "Whether the text was read aloud." }),
+  shown: Schema.Boolean.annotate({ description: "Whether the text was shown in the pill." }),
+  deduplicated: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "True when this idempotencyKey was already used, so nothing was repeated.",
+    }),
+  ),
+});
+export type TandemSpeakReplyResult = typeof TandemSpeakReplyResult.Type;
 
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",
@@ -264,3 +295,180 @@ export const TandemCursorColor = Schema.String.check(Schema.isPattern(/^#[0-9a-f
 
 /** Ids of unfinished real-time voice drafts; outward forwarding waits until a non-draft final arrives. */
 export const TANDEM_DRAFT_MESSAGE_ID_PREFIX = `${TANDEM_MESSAGE_ID_PREFIX}draft:`;
+
+const TANDEM_TASK_STATUSES = [
+  "open",
+  "waiting-on-user",
+  "waiting-on-thread",
+  "done",
+  "blocked",
+] as const;
+export const TandemTaskStatus = Schema.Literals(TANDEM_TASK_STATUSES);
+export type TandemTaskStatus = typeof TandemTaskStatus.Type;
+
+export const TandemTask = Schema.Struct({
+  id: Schema.String.annotate({ description: "Stable task identifier, e.g. 't-1'." }),
+  title: Schema.String.annotate({ description: "Short human-readable task title." }),
+  status: TandemTaskStatus.annotate({
+    description: "Current task state: open, waiting-on-user, waiting-on-thread, done, or blocked.",
+  }),
+  revision: Schema.Int.annotate({
+    description:
+      "Monotonic integer revision starting at 1; pass as expectedRevision to tandem_update_task for safe retries.",
+  }),
+  note: Schema.optional(Schema.String).annotate({
+    description: "Optional short status note or next action.",
+  }),
+  threadIds: Schema.Array(Schema.String).annotate({
+    description: "Linked T3 thread identifiers watched for completion, failure, or input pings.",
+  }),
+  prLinks: Schema.Array(Schema.String).annotate({
+    description: "Linked pull request URLs associated with this task.",
+  }),
+  createdAt: Schema.String.annotate({
+    description:
+      "ISO-8601 UTC timestamp when the task was created, e.g. '2026-12-28T20:00:00.000Z'.",
+  }),
+  updatedAt: Schema.String.annotate({
+    description: "ISO-8601 UTC timestamp of the last update, e.g. '2026-12-28T20:05:00.000Z'.",
+  }),
+});
+export type TandemTask = typeof TandemTask.Type;
+
+export const TandemTaskAddInput = Schema.Struct({
+  title: Schema.String.annotate({
+    description: "Short task title, e.g. 'Ship Tandem task ledger PR'.",
+  }),
+  status: Schema.optional(TandemTaskStatus).annotate({
+    description:
+      "Initial status: 'open' (default), 'waiting-on-user', 'waiting-on-thread', 'done', or 'blocked'.",
+  }),
+  note: Schema.optional(Schema.String).annotate({
+    description: "Optional brief status note or next step (under 300 characters).",
+  }),
+  threadIds: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description:
+      "Linked T3 thread ids to watch for completion, failure, or user-input pings, e.g. ['thread:project:...'].",
+  }),
+  prLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description:
+      "Linked pull request URLs associated with this task, e.g. ['https://github.com/org/repo/pull/123'].",
+  }),
+  idempotencyKey: Schema.optional(Schema.String).annotate({
+    description:
+      "Optional caller-supplied deduplication key, e.g. 'create-pr-155'. Retrying with the same key returns the existing task instead of creating a duplicate.",
+  }),
+});
+export type TandemTaskAddInput = typeof TandemTaskAddInput.Type;
+
+export const TandemTaskAddResult = Schema.Struct({
+  task: TandemTask.annotate({ description: "The created (or idempotently matched) Tandem task." }),
+  deduplicated: Schema.optional(Schema.Boolean).annotate({
+    description: "True when an existing task matched idempotencyKey.",
+  }),
+});
+export type TandemTaskAddResult = typeof TandemTaskAddResult.Type;
+
+export const TandemTaskUpdateInput = Schema.Struct({
+  id: Schema.String.annotate({
+    description: "Task id to update, e.g. 't-1'. Call tandem_list_tasks to see existing ids.",
+  }),
+  expectedRevision: Schema.optional(Schema.Int).annotate({
+    description:
+      "Optional optimistic concurrency check matching task.revision (e.g. 2). If the task changed concurrently, the call returns an isError conflict with the current revision.",
+  }),
+  title: Schema.optional(Schema.String).annotate({
+    description: "Replacement short task title, e.g. 'Verify Tandem PR #155'.",
+  }),
+  status: Schema.optional(TandemTaskStatus).annotate({
+    description:
+      "New status: 'open', 'waiting-on-user', 'waiting-on-thread', 'done', or 'blocked'.",
+  }),
+  note: Schema.optional(Schema.NullOr(Schema.String)).annotate({
+    description: "Updated status note (under 300 characters); pass null to clear the note.",
+  }),
+  threadIds: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Replaces the task's linked T3 thread ids when provided.",
+  }),
+  addThreadIds: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Appends linked T3 thread ids without overwriting existing ones.",
+  }),
+  prLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Replaces the task's linked pull request URLs when provided.",
+  }),
+  addPrLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Appends linked pull request URLs without overwriting existing ones.",
+  }),
+  remove: Schema.optional(Schema.Boolean).annotate({
+    description: "Set true to permanently delete the task from the ledger.",
+  }),
+});
+export type TandemTaskUpdateInput = typeof TandemTaskUpdateInput.Type;
+
+export const TandemTaskUpdateResult = Schema.Struct({
+  task: Schema.optional(TandemTask).annotate({
+    description: "Updated task after the write; omitted when removed is true.",
+  }),
+  removed: Schema.Boolean.annotate({
+    description: "True when the task was deleted from the ledger.",
+  }),
+});
+export type TandemTaskUpdateResult = typeof TandemTaskUpdateResult.Type;
+
+export const TandemTaskListInput = Schema.Struct({
+  status: Schema.optional(TandemTaskStatus).annotate({
+    description:
+      "Filter by a single status ('open', 'waiting-on-user', 'waiting-on-thread', 'done', or 'blocked'). Omit to return all non-done tasks.",
+  }),
+  includeDone: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "When true, include completed ('done') tasks alongside open/waiting/blocked tasks (default false unless status is 'done').",
+  }),
+  limit: Schema.optional(Schema.Int).annotate({
+    description:
+      "Maximum number of tasks to return (1–50, default 25) to keep tool output bounded.",
+  }),
+});
+export type TandemTaskListInput = typeof TandemTaskListInput.Type;
+
+export const TandemTaskListResult = Schema.Struct({
+  tasks: Schema.Array(TandemTask).annotate({
+    description: "Matching tasks ordered oldest waiting-on-user/waiting-on-thread first.",
+  }),
+  total: Schema.Int.annotate({
+    description: "Total matching tasks before applying limit.",
+  }),
+  truncated: Schema.Boolean.annotate({
+    description: "True when more matching tasks exist than returned by limit.",
+  }),
+});
+export type TandemTaskListResult = typeof TandemTaskListResult.Type;
+
+export const TandemShowInput = Schema.Struct({
+  title: Schema.String.annotate({
+    description: "Short heading shown at the top of the scrollable reader card, e.g. 'PR summary'.",
+  }),
+  text: Schema.String.annotate({
+    description:
+      "Full answer text to display in the scrollable reader card on the user's active display (max 16,000 characters; opens scrolled to the top). Pass empty string to dismiss the card.",
+  }),
+  id: Schema.optional(Schema.String).annotate({
+    description:
+      "Optional card id, e.g. 'answer-1'. Reusing an id updates the open reader card in place.",
+  }),
+  idempotencyKey: Schema.optional(Schema.String).annotate({
+    description:
+      "Optional caller-supplied key for safe retries; maps to the card id when id is omitted so retries update in place.",
+  }),
+});
+export type TandemShowInput = typeof TandemShowInput.Type;
+
+export const TandemShowResult = Schema.Struct({
+  shown: Schema.Boolean.annotate({
+    description: "True when the reader card is displayed on screen; false when dismissed.",
+  }),
+  id: Schema.String.annotate({
+    description: "Identifier of the reader card that was opened, updated, or dismissed.",
+  }),
+});
+export type TandemShowResult = typeof TandemShowResult.Type;

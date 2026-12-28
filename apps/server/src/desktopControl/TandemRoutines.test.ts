@@ -23,9 +23,8 @@ const setup = (options: { readonly enabled?: boolean } = {}) => {
   const acted: Array<string> = [];
   const commands: Array<ReadonlyArray<string>> = [];
   const next: { results?: DesktopActResult["results"] } = {};
-  const desktop = Layer.succeed(DesktopControl.DesktopControl, {
-    observe: () => Effect.die("unused"),
-    openLauncher: Effect.void,
+  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- only `snapshot` and `act` are this service's dependencies
+  const desktop = Layer.mock(DesktopControl.DesktopControl)({
     snapshot: () =>
       Effect.succeed({
         display: 1,

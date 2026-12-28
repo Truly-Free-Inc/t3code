@@ -36,6 +36,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { TandemOpenTasksSection } from "./components/TandemOpenTasksSection";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
@@ -237,6 +238,38 @@ function TandemMacSettings({
           </View>
         ) : null}
       </SettingsSection>
+      <SettingsSection title={title(gt`Tools`)} footer={footer(null, "tandemExtendedToolsEnabled")}>
+        <SettingsSwitchRow
+          icon="desktopcomputer"
+          label={gt`Extended tools`}
+          subtitle={gt`Agents read the screen as text and arrange windows and browser tabs by name.`}
+          value={settings.tandemExtendedToolsEnabled}
+          disabled={locked("tandemExtendedToolsEnabled")}
+          onValueChange={(value) => void save({ tandemExtendedToolsEnabled: value })}
+        />
+      </SettingsSection>
+      <SettingsSection
+        title={title(gt`Task ledger`)}
+        footer={footer(
+          gt`Tandem keeps a task list that survives across conversations and hears when the threads it dispatched finish. Pill replies stay under 100 characters, and longer answers open in a scrollable reader card.`,
+          "tandemTaskLedgerEnabled",
+        )}
+      >
+        <SettingsSwitchRow
+          icon="checkmark.circle"
+          label={gt`Task ledger & reader card (experimental)`}
+          value={settings.tandemTaskLedgerEnabled}
+          disabled={locked("tandemTaskLedgerEnabled")}
+          onValueChange={(value) => void save({ tandemTaskLedgerEnabled: value })}
+        />
+      </SettingsSection>
+      {settings.tandemTaskLedgerEnabled ? (
+        <TandemOpenTasksSection
+          key={mac.environmentId}
+          environmentId={mac.environmentId}
+          title={title(gt`Open tasks`)}
+        />
+      ) : null}
       <SettingsSection
         title={title(gt`Routines and capture`)}
         footer={footer(null, "tandemRoutinesEnabled")}

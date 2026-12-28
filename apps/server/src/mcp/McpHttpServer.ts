@@ -1,4 +1,5 @@
 import { DesktopControlError } from "@t3tools/contracts/desktopControl";
+import { TandemReadScreenResult, TandemToolError } from "@t3tools/contracts/tandemCoreTools";
 import type { ExtensionTool } from "@t3tools/extension-api/server";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Cache from "effect/Cache";
@@ -107,10 +108,20 @@ import {
   DesktopStepToolkit,
   DesktopObserveTool,
   DesktopObserveToolkit,
+  TandemTaskToolkit,
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
+import * as TandemHandlers from "./toolkits/desktop/tandemHandlers.ts";
+import {
+  TandemListToolkit,
+  TandemReadScreenTool,
+  TandemReadScreenToolkit,
+  TandemWriteToolkit,
+} from "./toolkits/desktop/tandemTools.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as TandemCoreTools from "../desktopControl/TandemCoreTools.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
+import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
 import * as TandemRoutines from "../desktopControl/TandemRoutines.ts";
@@ -403,6 +414,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
+      tandemTaskLedger: settings.tandemTaskLedgerEnabled,
+      tandemExtendedTools: settings.tandemExtendedToolsEnabled,
       tandemRoutines: settings.tandemRoutinesEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
@@ -413,6 +426,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: false,
       bots: false,
       tandemMemory: false,
+      tandemTaskLedger: false,
+      tandemExtendedTools: false,
       tandemRoutines: false,
       tandemActor: false,
       studio: false,
@@ -567,6 +582,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       bots,
       tandemMemory,
+      tandemTaskLedger,
+      tandemExtendedTools,
       tandemRoutines,
       tandemActor,
       studio,
@@ -590,6 +607,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       bots,
       tandemMemory,
+      tandemTaskLedger,
+      tandemExtendedTools,
       tandemRoutines,
       tandemActor,
       studio,
@@ -1305,6 +1324,7 @@ const registerStudioInspect = Effect.fn("McpHttpServer.registerStudioInspect")(f
   );
 });
 const isDesktopControlError = Schema.is(DesktopControlError);
+const isTandemToolError = Schema.is(TandemToolError);
 
 const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
   const desktop = yield* DesktopControl.DesktopControl;
@@ -1330,6 +1350,30 @@ const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")
       isDesktopControlError(error) || isOrchestratorMcpFailure(error)
         ? error.message
         : (parameterValidationMessage(error) ?? "Desktop screenshot failed."),
+  );
+});
+
+const registerTandemReadScreen = Effect.fn("McpHttpServer.registerTandemReadScreen")(function* () {
+  const tools = yield* TandemCoreTools.TandemCoreTools;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(TandemReadScreenToolkit);
+  yield* registerImageTool(
+    TandemReadScreenTool,
+    (payload) =>
+      built
+        .handle("tandem_read_screen", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(TandemCoreTools.TandemCoreTools, tools),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "read-screen",
+    (error) =>
+      isTandemToolError(error) || isDesktopControlError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Reading the screen failed."),
+    TandemReadScreenResult,
   );
 });
 
@@ -1990,14 +2034,24 @@ const layerDesktopToolkit = Layer.unwrap(
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
+          toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),
           toolkitRegistration(TandemRoutinesToolkit, TandemRoutineHandlers.layer),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
+          servedToolkitRegistration(TandemListToolkit, TandemHandlers.layerList),
+          servedToolkitRegistration(TandemWriteToolkit, TandemHandlers.layerWrite),
+          imageToolRegistration(registerTandemReadScreen(), TandemHandlers.layerReadScreen),
         ).pipe(
+          Layer.provide(TandemCoreTools.layer),
           Layer.provide(
             TandemRoutines.layer.pipe(
               Layer.provide(ProcessRunner.layer),
               Layer.provideMerge(
-                Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+                Layer.mergeAll(
+                  DesktopControl.layer,
+                  TandemMemory.layer,
+                  TandemTaskLedger.layer,
+                  DesktopActor.layer,
+                ),
               ),
             ),
           ),

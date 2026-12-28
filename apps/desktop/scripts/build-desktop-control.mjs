@@ -35,8 +35,12 @@ if (hostPlatform !== "darwin") {
     "InkEngine.swift",
     "BlossomView.swift",
     "ConfirmPill.swift",
+    "ReaderPanel.swift",
     "Launcher.swift",
     "VoiceEndpointing.swift",
+    "TandemGeometry.swift",
+    "TandemBrowserTabs.swift",
+    "AccessibilityEngine.swift",
   ].map((file) => NodePath.resolve(root, file));
   // Embedded so the bare helper has a bundle identity; macOS shows menu bar items only for those.
   const infoPlist = NodePath.resolve(root, "Info.plist");
