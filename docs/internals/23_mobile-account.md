@@ -115,5 +115,5 @@ because requests are signed instead.
 Tunnel base URLs have a path. Code that joins an environment URL uses `environmentEndpointUrl`,
 which keeps the base path; setting `url.pathname` or resolving `/x` against the base drops it.
 
-Messaging and Bots are read from a connected environment with a Team Relay account, so they need
+Ping and Bots are read from a connected environment with a Team Relay account, so they need
 one of the person's machines online. Tabs with nothing behind them are hidden.
