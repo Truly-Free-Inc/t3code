@@ -10,9 +10,12 @@ const LIBRARY = "t3-macos-process-environment";
 // sys/proc_info.h: `proc_pidinfo(PROC_PIDTBSDINFO)` fills a `proc_bsdinfo`.
 const PROC_PIDTBSDINFO = 3;
 const BSDINFO_BYTES = 136;
+const BSDINFO_STATUS = 4;
 const BSDINFO_PPID = 16;
 const BSDINFO_START_SECONDS = 120;
 const BSDINFO_START_MICROS = 128;
+// sys/proc.h: a stopped process.
+const SSTOP = 4;
 // sys/resource.h: `rusage_info_v2`.
 const RUSAGE_INFO_V2 = 2;
 const RUSAGE_BYTES = 256;
@@ -23,6 +26,7 @@ export interface ProcessInfo {
   readonly ppid: number;
   /** Epoch microseconds: with the pid it names one process, however pids are reused. */
   readonly startedAtMicros: number;
+  readonly stopped: boolean;
 }
 
 /** In-process reads of this user's macOS processes; none of them starts a process. */
@@ -93,6 +97,7 @@ const make = Effect.fn("makeMacProcesses")(function* () {
       });
       if (read !== BSDINFO_BYTES) return undefined;
       return {
+        stopped: infoBuffer.readUInt32LE(BSDINFO_STATUS) === SSTOP,
         ppid: infoBuffer.readUInt32LE(BSDINFO_PPID),
         startedAtMicros:
           Number(infoBuffer.readBigUInt64LE(BSDINFO_START_SECONDS)) * 1_000_000 +

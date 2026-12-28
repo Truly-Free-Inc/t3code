@@ -27,6 +27,9 @@ const SETTLE_MS = 5_000;
 const NOTICE_AFTER_MS = 20_000;
 /** An agent whose tool call timed out starts the command again and keeps its turn. */
 const KEEP_TURN_MS = 2 * 60_000;
+/** How often waiting runs are checked for a stopped turn, and how long that lets them run. */
+const STOPPED_TURN_CHECK_MS = 3_000;
+const STOPPED_TURN_RELEASE_MS = 5_000;
 const HELD_FILE = "held-runs.json";
 
 const Held = Schema.fromJsonString(
@@ -45,6 +48,13 @@ interface HeavyRun {
   readonly pid: number;
   readonly startedAtMicros: number;
   readonly parent: number;
+  /**
+   * The shells between the command and the one its tool call started, outermost first. They are
+   * paused with it: a zsh subshell resumes a child it sees stopped.
+   */
+  readonly shells: ReadonlyArray<number>;
+  /** Who started the outermost of `shells`. */
+  readonly shellsParent: number;
   readonly label: string;
   readonly threadId: string | undefined;
   readonly queuedAt: number;
@@ -52,20 +62,27 @@ interface HeavyRun {
   /** The paused processes, by pid, with when each started. */
   readonly paused: Map<number, number>;
   told: boolean;
+  /** The stopped turn this run was let go for, and until when. */
+  releasedFor: string | undefined;
+  releasedUntil: number;
 }
 
-/** Tells a thread's running turn that its command waits; `runId` makes a repeat harmless. */
-type Notify = (note: {
-  readonly runId: string;
-  readonly threadId: string;
-  readonly text: string;
-}) => Effect.Effect<void>;
+interface HeavyRunThreads {
+  /** Tells a thread's running turn that its command waits; `runId` makes a repeat harmless. */
+  readonly notify: (note: {
+    readonly runId: string;
+    readonly threadId: string;
+    readonly text: string;
+  }) => Effect.Effect<void>;
+  /** The thread's latest turn, if it was stopped. */
+  readonly stoppedTurn: (threadId: string) => Effect.Effect<string | undefined>;
+}
 
 const runId = (pid: number, info: ProcessInfo) => `${pid}:${info.startedAtMicros}`;
 
 const make = Effect.fn("makeHeavyRunQueue")(function* (
   processes: MacProcessesShape,
-  notify: Notify,
+  threads: HeavyRunThreads,
 ) {
   const { processes: agents } = yield* AgentScope;
   const fs = yield* FileSystem.FileSystem;
@@ -81,6 +98,7 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
   const runs = new Map<string, HeavyRun>();
   const recentlyLeft = new Map<string, { readonly queuedAt: number; readonly leftAt: number }>();
   let lastStartedAt = 0;
+  let stoppedTurnsCheckedAt = 0;
 
   const turnKey = (run: Pick<HeavyRun, "threadId" | "label">) => `${run.threadId}\0${run.label}`;
 
@@ -158,6 +176,22 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
     return tree;
   };
 
+  const shellsAround = (pid: number) => {
+    const isShell = (entry: TrackedProcess | undefined) =>
+      entry?.command?.kind === "other" && entry.command.replaceable;
+    const shells: number[] = [];
+    let parent = table.get(pid)!.ppid;
+    for (
+      let shell = table.get(parent);
+      shell !== undefined && isShell(shell) && isShell(table.get(shell.ppid));
+      shell = table.get(parent)
+    ) {
+      shells.unshift(parent);
+      parent = shell.ppid;
+    }
+    return { shells, shellsParent: parent };
+  };
+
   /** Adds each heavy command under an agent. What it starts itself belongs to it. */
   const findRuns = (children: ReadonlyMap<number, ReadonlyArray<number>>, now: number) => {
     for (const [root, agent] of agents?.roots ?? []) {
@@ -177,6 +211,7 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
           pid,
           startedAtMicros: entry.startedAtMicros,
           parent: entry.ppid,
+          ...shellsAround(pid),
           label: command.label,
           threadId: agent.threadId ?? processes.launch(pid, AGENT_THREAD_ENV)?.value,
         };
@@ -186,6 +221,8 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
           runningSince: null,
           paused: new Map(),
           told: false,
+          releasedFor: undefined,
+          releasedUntil: 0,
         });
         recentlyLeft.delete(turnKey(run));
       }
@@ -219,7 +256,11 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
         // Killing the command leaves what it had started paused.
         resume(run.paused);
         if (waiting) recentlyLeft.set(turnKey(run), { queuedAt: run.queuedAt, leftAt: now });
-      } else if (waiting && info.ppid !== run.parent) {
+      } else if (
+        waiting &&
+        (info.ppid !== run.parent ||
+          (run.shells[0] !== undefined && processes.info(run.shells[0])?.ppid !== run.shellsParent))
+      ) {
         // Its shell gave up on it, and the signal that ends it only arrives once it runs.
         yield* start(run, now);
       }
@@ -230,26 +271,63 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
     run: HeavyRun,
     children: ReadonlyMap<number, ReadonlyArray<number>>,
   ) {
-    const added = treeOf(run.pid, children).filter((pid) => !run.paused.has(pid));
-    if (added.length === 0) return;
-    if (run.paused.size === 0) {
-      yield* Effect.logInfo("Heavy run waits for its turn", {
-        command: run.label,
-        threadId: run.threadId,
-      });
+    // Parents first: they cannot start more, or resume a child, while the rest is paused.
+    const members = [...run.shells, ...treeOf(run.pid, children)];
+    const added = members.filter((pid) => !run.paused.has(pid) && table.has(pid));
+    if (added.length > 0) {
+      if (run.paused.size === 0) {
+        yield* Effect.logInfo("Heavy run waits for its turn", {
+          command: run.label,
+          threadId: run.threadId,
+        });
+      }
+      for (const pid of added) run.paused.set(pid, table.get(pid)!.startedAtMicros);
+      // Saved first, so there is never a paused process no server knows about.
+      yield* saveHeld.pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            for (const pid of added) run.paused.delete(pid);
+          }),
+        ),
+      );
     }
-    for (const pid of added) run.paused.set(pid, table.get(pid)!.startedAtMicros);
-    // Saved first, so there is never a paused process no server knows about.
-    yield* saveHeld;
-    // The parent first: it cannot start more while its children are paused.
-    for (const pid of added) processes.signal(pid, "SIGSTOP");
+    for (const pid of members) {
+      const info = processes.info(pid);
+      // Something else may have resumed it, or the pid may be another process by now.
+      if (info !== undefined && !info.stopped && info.startedAtMicros === run.paused.get(pid)) {
+        processes.signal(pid, "SIGSTOP");
+      }
+    }
+  });
+
+  /**
+   * Stopping a turn signals its commands, but a paused process only gets the signal once it runs
+   * again. So its waiting commands are let go for a moment; one that survives waits again.
+   */
+  const releaseStopped = Effect.fnUntraced(function* (waiting: Iterable<HeavyRun>, now: number) {
+    if (now - stoppedTurnsCheckedAt < STOPPED_TURN_CHECK_MS) return;
+    stoppedTurnsCheckedAt = now;
+    const byThread = Map.groupBy(waiting, (run) => run.threadId);
+    for (const [threadId, held] of byThread) {
+      if (threadId === undefined) continue;
+      const turn = yield* threads
+        .stoppedTurn(threadId)
+        .pipe(Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.undefined }));
+      if (turn === undefined) continue;
+      for (const run of held) {
+        if (run.releasedFor === turn) continue;
+        run.releasedFor = turn;
+        run.releasedUntil = now + STOPPED_TURN_RELEASE_MS;
+        resume(run.paused);
+        run.paused.clear();
+      }
+    }
   });
 
   const tell = Effect.fnUntraced(function* (run: HeavyRun) {
-    run.told = true;
     if (run.threadId === undefined) return;
     const running = [...runs.values()].filter((other) => other.runningSince !== null);
-    yield* notify({
+    yield* threads.notify({
       runId: run.id,
       threadId: run.threadId,
       text: `The Hub paused \`${run.label}\` so this machine does not run out of memory: ${
@@ -293,14 +371,16 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
           }),
     );
     const releases = waiting.some((run) => starting.has(run.id) && run.paused.size > 0);
-    for (const run of waiting) {
-      if (starting.has(run.id)) {
-        yield* start(run, now);
-        continue;
-      }
+    for (const run of waiting) if (starting.has(run.id)) yield* start(run, now);
+    const held = waiting.filter((run) => !starting.has(run.id));
+    yield* releaseStopped(held, now);
+    for (const run of held) {
+      if (now < run.releasedUntil) continue;
       yield* pause(run, children);
       if (!run.told && now - run.queuedAt >= NOTICE_AFTER_MS) {
-        yield* tell(run);
+        run.told = true;
+        // Not waited for: a slow thread must not hold up the next scan.
+        yield* Effect.forkChild(tell(run));
       }
     }
     if (releases) yield* saveHeld;
@@ -331,7 +411,7 @@ const make = Effect.fn("makeHeavyRunQueue")(function* (
  *
  * macOS only: the other platforms have no `AgentScope.processes`.
  */
-export const layerNotifying = <R>(makeNotify: Effect.Effect<Notify, never, R>) =>
+export const layerWithThreads = <R>(makeThreads: Effect.Effect<HeavyRunThreads, never, R>) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const { processes: agents } = yield* AgentScope;
@@ -339,7 +419,7 @@ export const layerNotifying = <R>(makeNotify: Effect.Effect<Notify, never, R>) =
       const processes = yield* yield* MacProcesses;
       if (processes === undefined) return;
       const settings = yield* ServerSettingsService;
-      const queue = yield* make(processes, yield* makeNotify);
+      const queue = yield* make(processes, yield* makeThreads);
       const enabled = Stream.unwrap(
         Effect.gen(function* () {
           const changes = yield* settings.subscribeChanges;
@@ -367,29 +447,55 @@ export const layerNotifying = <R>(makeNotify: Effect.Effect<Notify, never, R>) =
     }),
   );
 
-const notifyThread = Effect.map(ThreadManagement.ThreadManagementService, (threads): Notify =>
-  Effect.fn("HeavyRunQueue.notifyThread")(
-    function* (note) {
-      const threadId = ThreadId.make(note.threadId);
-      const shell = yield* threads.getThreadShell(threadId);
-      // Only a turn that waits on the command has a use for this; it is not worth starting one.
-      if (shell === null || shell.activeRunId === null) return;
-      yield* threads.sendToThread({
-        projectId: shell.projectId,
-        commandId: CommandId.make(`heavy-run-queue:${note.runId}`),
-        threadId,
-        messageId: MessageId.make(`heavy-run-queue:${note.runId}`),
-        text: note.text,
-        attachments: [],
-        mode: "steer",
-        createdBy: "system",
-        creationSource: "server",
-      });
-    },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Could not tell a thread that its command waits", { cause }),
+const hubThreads = Effect.map(
+  ThreadManagement.ThreadManagementService,
+  (threads): HeavyRunThreads => ({
+    notify: Effect.fn("HeavyRunQueue.notify")(
+      function* (note) {
+        const threadId = ThreadId.make(note.threadId);
+        const shell = yield* threads.getThreadShell(threadId);
+        // Only a turn that waits on the command has a use for this; it is not worth starting one.
+        if (shell === null || shell.activeRunId === null) return;
+        const { providerSessions } = yield* threads.getThreadRecords(threadId, [
+          "providerSessions",
+        ]);
+        const turns = providerSessions.at(-1)?.capabilities.turns;
+        // Elsewhere the message would cancel the very command it is about.
+        if (
+          turns?.supportsActiveSteering !== true ||
+          turns.activeSteeringInterruptsTools === true
+        ) {
+          return;
+        }
+        yield* threads.sendToThread({
+          projectId: shell.projectId,
+          commandId: CommandId.make(`heavy-run-queue:${note.runId}`),
+          threadId,
+          messageId: MessageId.make(`heavy-run-queue:${note.runId}`),
+          text: note.text,
+          attachments: [],
+          mode: "steer",
+          createdBy: "system",
+          creationSource: "server",
+        });
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not tell a thread that its command waits", { cause }),
+      ),
     ),
-  ),
+    stoppedTurn: Effect.fn("HeavyRunQueue.stoppedTurn")(
+      function* (threadId) {
+        const shell = yield* threads.getThreadShell(ThreadId.make(threadId));
+        if (shell === null || shell.latestRunId === null) return undefined;
+        const stopped =
+          shell.latestRunStopRequested === true ||
+          shell.status === "interrupted" ||
+          shell.status === "cancelled";
+        return stopped ? shell.latestRunId : undefined;
+      },
+      Effect.catchCause(() => Effect.undefined),
+    ),
+  }),
 );
 
-export const layer = layerNotifying(notifyThread);
+export const layer = layerWithThreads(hubThreads);

@@ -31,8 +31,19 @@ describe("classifyCommand", () => {
     ["/Users/me/.cargo/bin/cargo build --release", "cargo build"],
     ["python3 -m pytest -q", "pytest"],
     ["scip-typescript index", "scip-typescript"],
+    ["make -j 8", "make"],
+    ["./gradlew :app:assembleDebug", "gradlew :app:assembleDebug"],
+    ["pnpm add -w serve", "pnpm add"],
+    ["vp run test:server", "vp run test:server"],
   ])("queues %s", (command, label) => {
     expect(classifyCommand(command.split(" "))).toEqual({ kind: "heavy", label });
+  });
+
+  it("reads the command line npm writes over its first argument", () => {
+    expect(classifyCommand(["npm run build", "", ""])).toEqual({
+      kind: "heavy",
+      label: "npm run build",
+    });
   });
 
   it.each([
@@ -40,7 +51,18 @@ describe("classifyCommand", () => {
     "pnpm run test:watch",
     "vitest --watch",
     "tsc -w",
+    "tsdown -w",
     "next dev",
+    "vitest watch",
+    "vp test watch",
+    "webpack serve",
+    "node /w/node_modules/.bin/oxlint --lsp",
+    "tsgo --lsp --stdio",
+    "npx knip --mcp",
+    "node scripts/test-server.mjs",
+    "make dev",
+    "./gradlew bootRun",
+    "mvn spring-boot:run",
   ])("lets %s and what it starts run", (command) => {
     expect(classifyCommand(command.split(" ")).kind).toBe("long-running");
   });
@@ -52,6 +74,7 @@ describe("classifyCommand", () => {
     "vitest --help",
     "npx some-mcp",
     "rg test",
+    "make deploy",
   ])("ignores %s", (command) => {
     expect(classifyCommand(command.split(" ")).kind).toBe("other");
   });
@@ -102,7 +125,7 @@ interface FakeProcess {
   readonly ppid: number;
   readonly command: string;
   readonly startedAtMicros: number;
-  paused: boolean;
+  stopped: boolean;
 }
 
 const AGENT = 100;
@@ -112,15 +135,19 @@ const setup = Effect.fn(function* (options: { readonly enabled?: boolean } = {})
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-heavy-runs-" });
   const table = new Map<number, FakeProcess>();
   const sent: Array<{ readonly threadId: string; readonly text: string }> = [];
+  const turn = { stopped: undefined as string | undefined };
   const signals = yield* Queue.unbounded<string>();
   const host = { pressured: true };
   const spawn = (pid: number, ppid: number, command: string) =>
-    table.set(pid, { ppid, command, startedAtMicros: pid, paused: false });
+    table.set(pid, { ppid, command, startedAtMicros: pid, stopped: false });
   spawn(AGENT, 1, "claude");
-  const paused = () => [...table].filter(([, { paused }]) => paused).map(([pid]) => pid);
+  const paused = () => [...table].filter(([, { stopped }]) => stopped).map(([pid]) => pid);
 
-  const layer = HeavyRunQueue.layerNotifying(
-    Effect.succeed((note) => Effect.sync(() => void sent.push(note))),
+  const layer = HeavyRunQueue.layerWithThreads(
+    Effect.succeed({
+      notify: (note) => Effect.sync(() => void sent.push(note)).pipe(Effect.andThen(Effect.never)),
+      stoppedTurn: () => Effect.sync(() => turn.stopped),
+    }),
   ).pipe(
     Layer.provide(
       ServerSettingsService.layerTest({ heavyRunQueueEnabled: options.enabled ?? true }),
@@ -147,7 +174,7 @@ const setup = Effect.fn(function* (options: { readonly enabled?: boolean } = {})
           signal: (pid, signal) => {
             const target = table.get(pid);
             if (target === undefined) return false;
-            target.paused = signal === "SIGSTOP";
+            target.stopped = signal === "SIGSTOP";
             Queue.offerUnsafe(signals, `${signal} ${pid}`);
             return true;
           },
@@ -155,7 +182,7 @@ const setup = Effect.fn(function* (options: { readonly enabled?: boolean } = {})
       ),
     ),
   );
-  return { table, spawn, paused, sent, signals, layer };
+  return { table, spawn, paused, sent, turn, signals, layer };
 });
 
 it.layer(NodeServices.layer)("HeavyRunQueue", (it) => {
@@ -206,6 +233,50 @@ it.layer(NodeServices.layer)("HeavyRunQueue", (it) => {
         expect(paused()).toEqual([303]);
       }).pipe(Effect.provide(layer));
       expect(paused()).toEqual([]);
+    }),
+  );
+
+  it.effect("pauses the subshells around a command, and pauses again what they resume", () =>
+    Effect.gen(function* () {
+      const { table, spawn, signals, layer } = yield* setup();
+      yield* Effect.gen(function* () {
+        spawn(201, AGENT, "vp test run");
+        yield* TestClock.adjust("2 seconds");
+        spawn(300, AGENT, "/bin/zsh -c y");
+        spawn(301, 300, "/bin/zsh -c y");
+        spawn(302, 301, "vp run knip");
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* Queue.takeN(signals, 2)).toEqual(["SIGSTOP 301", "SIGSTOP 302"]);
+        table.get(302)!.stopped = false;
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* Queue.take(signals)).toBe("SIGSTOP 302");
+        // The tool call's own shell is killed; the paused subshell cannot notice.
+        table.delete(300);
+        table.set(301, { ...table.get(301)!, ppid: 1 });
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* Queue.takeN(signals, 2)).toEqual(["SIGCONT 301", "SIGCONT 302"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("lets a waiting command receive the signal of a stopped turn, once", () =>
+    Effect.gen(function* () {
+      const { spawn, paused, turn, signals, layer } = yield* setup();
+      yield* Effect.gen(function* () {
+        spawn(201, AGENT, "vp test run");
+        yield* TestClock.adjust("2 seconds");
+        spawn(301, AGENT, "vp run knip");
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* Queue.take(signals)).toBe("SIGSTOP 301");
+        turn.stopped = "run-1";
+        yield* TestClock.adjust("4 seconds");
+        expect(yield* Queue.take(signals)).toBe("SIGCONT 301");
+        yield* TestClock.adjust("6 seconds");
+        expect(yield* Queue.take(signals)).toBe("SIGSTOP 301");
+        yield* TestClock.adjust("20 seconds");
+        expect(paused()).toEqual([301]);
+        expect(yield* Queue.size(signals)).toBe(0);
+      }).pipe(Effect.provide(layer));
     }),
   );
 
