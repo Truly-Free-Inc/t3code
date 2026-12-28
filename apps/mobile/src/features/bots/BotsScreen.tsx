@@ -16,17 +16,31 @@ import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
+import { useCloudAccount } from "../cloud/useCloudAccount";
+import { openAccount } from "../layout/account-presentation";
 import { botsEnvironment } from "./botsState";
 
 /** The Bots tab: every bot on each connected server, with a switch to stop or start it. */
 export function BotsScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { mode, isSignedIn } = useCloudAccount();
   const { environments, isReady } = useEnvironments();
   const connected = environments.filter(
     (environment) => environment.connection.phase === "connected",
   );
   if (isReady && connected.length === 0) {
+    if (mode === "team-relay" && !isSignedIn) {
+      return (
+        <EmptyState
+          variant="plain"
+          title={gt`Sign in to see your bots`}
+          detail={gt`Sign in with TruSphere to view your personal bots and team bots.`}
+          action={<TruSphereSignInButton onPress={openAccount} />}
+        />
+      );
+    }
     return (
       <EmptyState
         variant="plain"

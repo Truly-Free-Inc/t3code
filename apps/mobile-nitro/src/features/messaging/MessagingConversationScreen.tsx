@@ -3,11 +3,15 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
   channelTimeline,
+  completeMention,
   displayName,
   draftMentions,
   markUnreadAction,
+  mentionQuery,
   mergeConversation,
+  messagingConversationLevel,
   newClientOperationId,
+  otherPeople,
   parseConversationKey,
   reactionToggleAction,
   readCursorAction,
@@ -15,16 +19,31 @@ import {
   threadTimeline,
   type MessagingTimelineItem,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
+import {
+  formatQuoteReply,
+  messageReference,
+  messagingMessageLink,
+  parseQuotedReply,
+  quoteExcerpt,
+  type ForwardDestination,
+} from "@t3tools/client-runtime/state/team-relay-messaging-actions";
+import {
+  applyMessagingFormat,
+  insertMentionTrigger,
+  type MessagingFormatAction,
+} from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   TeamRelayChatAction,
+  TeamRelayChatHistory,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
+  TeamRelayChatSearchHit,
   TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -33,10 +52,21 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
+import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { confirmAlert, copyText, showToast } from "../../ui/uikit.ts";
+import { FormatRow, TypingStrip } from "./MessagingComposerParts.tsx";
+import { ConversationSettingsPanel, ForwardPickerPanel } from "./MessagingConversationPanels.tsx";
+import {
+  flipConversationMute,
+  flipPinnedConversation,
+  flipSavedMessage,
+  updateConversationNotifyLevel,
+  useMessagingPrefs,
+} from "./messagingPrefsStore.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
@@ -80,6 +110,7 @@ function Conversation(props: {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const prefs = useMessagingPrefs();
   const newest = AsyncResult.getOrElse(
     useAtomValue(teamRelayEnvironment.chatHistory({ environmentId, input: { conversation } })),
     () => null,
@@ -88,20 +119,38 @@ function Conversation(props: {
     useAtomValue(teamRelayEnvironment.chatLive({ environmentId, input: { conversation } })),
     () => null,
   );
-  const [selected, setSelected] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [composerKey, setComposerKey] = useState(0);
   const [alsoToChannel, setAlsoToChannel] = useState(false);
   const [operationId, setOperationId] = useState(newClientOperationId);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [forwardingMessage, setForwardingMessage] = useState<TeamRelayChatMessage | null>(null);
+  const [replyingTo, setReplyingTo] = useState<TeamRelayChatMessage | null>(null);
+  const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
   const lastReadSent = useRef<string | null>(null);
+  const lastTypedSent = useRef(0);
+  const [presenceNow, setPresenceNow] = useState(() => Date.now());
+
+  // Presence statuses lapse on this device's clock.
+  useEffect(() => {
+    const timer = setInterval(() => setPresenceNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const channel =
     conversation._tag === "group"
       ? overview.channels.find((candidate) => candidate.groupId === conversation.groupId)
       : undefined;
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
-  const items = mergeConversation(newest ? [newest] : [], live);
+  const confidential = conversation._tag === "confidential";
+  const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
+  const [rootPage, setRootPage] = useState<TeamRelayChatHistory | null>(null);
+  const rootFetched = useRef(false);
+  const items = mergeConversation(
+    [newest, rootPage].filter((page) => page !== null),
+    live,
+  );
   const shown: ReadonlyArray<MessagingTimelineItem> =
     rootId === null
       ? channelTimeline(items)
@@ -110,10 +159,34 @@ function Conversation(props: {
           id: message.id,
           message,
         }));
-  const title =
-    conversation._tag === "confidential"
-      ? displayName(conversation.peer, overview.people)
+  const title = confidential
+    ? displayName(conversation.peer, overview.people)
+    : channel?.kind === "dm"
+      ? channel.members
+          .filter((member) => member !== overview.me)
+          .map((member) => displayName(member, overview.people))
+          .join(", ")
       : (channel?.name ?? "");
+
+  const savedIds = new Set(prefs.savedMessages.map((entry) => entry.messageId));
+  const isMuted =
+    messagingConversationLevel({
+      key: props.conversationKey,
+      kind: conversationKind,
+      global: "dms-and-mentions",
+      overrides: prefs.notifyOverrides,
+    }) === "nothing";
+  const isPinned = prefs.pinnedConversations.includes(props.conversationKey);
+
+  const briefToast = (message: string) => {
+    const dismiss = showToast({
+      message,
+      actionTitle: "",
+      onAction: () => undefined,
+      onDismiss: () => undefined,
+    });
+    setTimeout(dismiss, 2000);
+  };
 
   const run = async (input: TeamRelayChatAction, fallback: string) => {
     setFailure(null);
@@ -130,10 +203,27 @@ function Conversation(props: {
     return result.value;
   };
 
+  const rootMissing =
+    rootId !== null &&
+    newest !== null &&
+    !items.some((item) => item.kind === "message" && item.message.id === rootId);
+  // A thread on an older message isn't in the newest page, so its page is fetched from the relay once.
+  useEffect(() => {
+    if (!rootMissing || rootId === null || rootFetched.current) return;
+    rootFetched.current = true;
+    void run(
+      {
+        _tag: "fetchAround",
+        around: { conversation, eventId: rootId, before: 0, after: 100 },
+      },
+      m(msg("Couldn't load this thread's first message.")),
+    ).then((result) => setRootPage(result?.around ?? null));
+  });
+
   const read = readCursorAction({ conversation, items, me: overview.me, channel });
   const readKey = read?._tag === "setReadCursor" ? (read.cursor?.eventId ?? null) : null;
+  // Moves the remote read cursor once per new newest message.
   useEffect(() => {
-    // `read` is rebuilt every render; only a new newest message sends it again.
     if (read === null || readKey === null || lastReadSent.current === readKey) return;
     lastReadSent.current = readKey;
     void runAtomCommand(
@@ -151,16 +241,107 @@ function Conversation(props: {
       thread: messageId,
     });
 
+  const searchConversation = async (
+    query: string,
+  ): Promise<ReadonlyArray<TeamRelayChatSearchHit>> => {
+    if (groupId === null) {
+      const lower = query.toLowerCase();
+      return items.flatMap((item) =>
+        item.kind === "message" && item.message.content.toLowerCase().includes(lower)
+          ? [{ groupId: props.conversationKey, message: item.message }]
+          : [],
+      );
+    }
+    const result = await run(
+      { _tag: "search", search: { query, groupIds: [groupId], limit: 50 } },
+      m(msg("Couldn't search messages.")),
+    );
+    return result?.found ?? [];
+  };
+
+  const forwardTo = async (destination: ForwardDestination) => {
+    if (forwardingMessage === null || groupId === null) return;
+    let targetGroupId: string | undefined;
+    if (destination._tag === "conversation") {
+      targetGroupId = destination.channel.groupId;
+    } else {
+      const started = await run(
+        { _tag: "startDm", people: [destination.person.pubkey] },
+        m(msg("Couldn't start direct message.")),
+      );
+      targetGroupId = started?.groupId;
+    }
+    if (targetGroupId === undefined) return;
+    const done = await run(
+      {
+        _tag: "forward",
+        sourceGroupId: groupId,
+        eventId: forwardingMessage.id,
+        groupId: targetGroupId,
+        clientOperationId: newClientOperationId(),
+      },
+      m(msg("Couldn't forward the message.")),
+    );
+    if (done !== null) {
+      setForwardingMessage(null);
+      briefToast(m(msg("Forwarded")));
+    }
+  };
+
+  const confirmDelete = async (message: TeamRelayChatMessage) => {
+    if (groupId === null) return;
+    const confirmed = await confirmAlert({
+      title: m(msg("Delete for everyone?")),
+      message: m(
+        msg(
+          "People in this conversation won't see it any more. Your organization keeps the original for its records.",
+        ),
+      ),
+      confirmTitle: m(msg("Delete")),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await run(
+      {
+        _tag: "delete",
+        groupId,
+        eventId: message.id,
+        clientOperationId: newClientOperationId(),
+      },
+      m(msg("Couldn't delete the message.")),
+    );
+  };
+
   const send = async () => {
     const content = draft.trim();
     if (content.length === 0) return;
+    if (editing !== null && groupId !== null) {
+      const done = await run(
+        { _tag: "edit", groupId, eventId: editing.id, content, clientOperationId: operationId },
+        m(msg("Couldn't save the edit.")),
+      );
+      if (done === null) return;
+      setEditing(null);
+      setDraft("");
+      setComposerKey((key) => key + 1);
+      setOperationId(newClientOperationId());
+      return;
+    }
+    const payload =
+      replyingTo !== null
+        ? formatQuoteReply(
+            displayName(replyingTo.author, overview.people),
+            replyingTo.content,
+            content,
+          )
+        : content;
     const sent =
       conversation._tag === "confidential"
         ? await run(
             {
               _tag: "sendConfidential",
               peer: conversation.peer,
-              content,
+              content: payload,
               clientOperationId: operationId,
             },
             m(msg("Couldn't send the message.")),
@@ -169,19 +350,26 @@ function Conversation(props: {
             {
               _tag: "post",
               groupId: conversation.groupId,
-              content,
+              content: payload,
               clientOperationId: operationId,
-              ...(conversation._tag === "group"
-                ? (() => {
-                    const mentions = draftMentions(content, overview);
-                    return mentions.length > 0 ? { mentions } : {};
-                  })()
-                : {}),
-              ...(rootId === null ? {} : { rootId, alsoToChannel }),
+              ...(() => {
+                const mentions = draftMentions(content, overview);
+                return mentions.length > 0 ? { mentions } : {};
+              })(),
+              ...(rootId === null
+                ? {}
+                : {
+                    rootId,
+                    alsoToChannel,
+                    ...(replyingTo !== null && replyingTo.id !== rootId
+                      ? { replyTo: replyingTo.id }
+                      : {}),
+                  }),
             },
             m(msg("Couldn't send the message.")),
           );
     if (sent === null) return;
+    setReplyingTo(null);
     setDraft("");
     setComposerKey((key) => key + 1);
     setOperationId(newClientOperationId());
@@ -189,14 +377,125 @@ function Conversation(props: {
 
   const readOnly = channel?.archived === true;
   const mustJoin = channel !== undefined && !channel.member;
+  const query = mentionQuery(draft);
+  const suggestions =
+    query === null || confidential
+      ? []
+      : otherPeople(overview)
+          .filter((person) => person.displayName.toLowerCase().startsWith(query.toLowerCase()))
+          .slice(0, 5);
+
+  const notifyTyping = () => {
+    if (groupId === null || readOnly || mustJoin) return;
+    const now = Date.now();
+    if (now - lastTypedSent.current < 3000) return;
+    lastTypedSent.current = now;
+    void runAtomCommand(
+      appAtomRegistry,
+      teamRelayEnvironment.chatAction,
+      { environmentId, input: { _tag: "typing", groupId } },
+      { reportFailure: false },
+    );
+  };
+
+  const applyFormat = (action: MessagingFormatAction) => {
+    const end = draft.length;
+    const formatted = applyMessagingFormat(draft, { start: end, end }, action);
+    setDraft(formatted.text);
+    setComposerKey((key) => key + 1);
+    notifyTyping();
+  };
+
+  const triggerMention = () => {
+    const end = draft.length;
+    const formatted = insertMentionTrigger(draft, { start: end, end });
+    setDraft(formatted.text);
+    setComposerKey((key) => key + 1);
+  };
+
+  if (settingsOpen) {
+    return (
+      <ConversationSettingsPanel
+        title={title}
+        conversationKey={props.conversationKey}
+        kind={conversationKind}
+        channel={channel}
+        overview={overview}
+        live={live}
+        presenceNow={presenceNow}
+        prefs={prefs}
+        onClose={() => setSettingsOpen(false)}
+        onToggleMute={() =>
+          flipConversationMute({
+            key: props.conversationKey,
+            kind: conversationKind,
+            global: "dms-and-mentions",
+          })
+        }
+        onTogglePin={() => flipPinnedConversation(props.conversationKey)}
+        onChooseNotify={(level) =>
+          updateConversationNotifyLevel({
+            key: props.conversationKey,
+            kind: conversationKind,
+            global: "dms-and-mentions",
+            level,
+          })
+        }
+        onSearch={searchConversation}
+      />
+    );
+  }
+
+  if (forwardingMessage !== null) {
+    return (
+      <ForwardPickerPanel
+        overview={overview}
+        onClose={() => setForwardingMessage(null)}
+        onSelect={(destination) => void forwardTo(destination)}
+      />
+    );
+  }
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {/* Single title with no duplicate "Online" text; `actions` stays open for a future Huddle button. */}
       <NavigationBar
         title={{ text: rootId === null ? title : m(msg({ context: "screen title" })`Thread`) }}
+        menu={
+          rootId === null
+            ? {
+                title: m(msg("Conversation settings")),
+                items: [
+                  {
+                    id: "settings",
+                    icon: "magnifyingglass",
+                    title: m(msg("Conversation settings & search")),
+                    onPress: () => setSettingsOpen(true),
+                  },
+                  {
+                    id: "mute",
+                    icon: isMuted ? "bell" : "bell.slash",
+                    title: isMuted ? m(msg("Unmute")) : m(msg("Mute")),
+                    onPress: () =>
+                      flipConversationMute({
+                        key: props.conversationKey,
+                        kind: conversationKind,
+                        global: "dms-and-mentions",
+                      }),
+                  },
+                  {
+                    id: "pin",
+                    icon: isPinned ? "pin.slash" : "pin",
+                    title: isPinned ? m(msg("Unpin conversation")) : m(msg("Pin conversation")),
+                    onPress: () => flipPinnedConversation(props.conversationKey),
+                  },
+                ],
+              }
+            : undefined
+        }
       />
       <ScrollPage gap={4} paddingTop={8} paddingBottom={16} paddingHorizontal={16}>
-        {conversation._tag === "confidential" ? (
+        {confidential ? (
           <Text key="e2ee" fontSize={13} color={theme.muted} numberOfLines={0}>
             {m(msg("End-to-end encrypted. Only you and this person can read it."))}
           </Text>
@@ -212,11 +511,33 @@ function Conversation(props: {
                   replies={
                     rootId === null && groupId !== null ? threadReplyCount(items, item.message) : 0
                   }
-                  selected={selected === item.id}
-                  canAct={!readOnly && groupId !== null}
-                  canThread={groupId !== null && rootId === null}
-                  onSelect={() => setSelected((current) => (current === item.id ? null : item.id))}
+                  saved={savedIds.has(item.message.id)}
+                  canReact={!readOnly && groupId !== null}
+                  canThread={!readOnly && groupId !== null && rootId === null}
+                  canForward={groupId !== null}
+                  canPin={!readOnly && groupId !== null}
+                  readOnly={readOnly}
                   onOpenThread={() => openThread(item.message.id)}
+                  onQuoteReply={() => {
+                    setEditing(null);
+                    setReplyingTo(item.message);
+                  }}
+                  onForward={() => setForwardingMessage(item.message)}
+                  onCopyText={() => {
+                    copyText(item.message.content);
+                    briefToast(m(msg("Copied")));
+                  }}
+                  onCopyLink={() => {
+                    copyText(
+                      messagingMessageLink({
+                        environmentId,
+                        conversationKey: props.conversationKey,
+                        messageId: item.message.id,
+                        rootId,
+                      }),
+                    );
+                    briefToast(m(msg("Link copied")));
+                  }}
                   onReact={(emoji) => {
                     if (groupId === null) return;
                     void run(
@@ -229,21 +550,42 @@ function Conversation(props: {
                       m(msg("Couldn't react.")),
                     );
                   }}
-                  onDelete={() => {
+                  onTogglePin={() => {
                     if (groupId === null) return;
-                    setSelected(null);
+                    const nextPinned = !item.message.pinned;
                     void run(
                       {
-                        _tag: "delete",
+                        _tag: "pin",
                         groupId,
                         eventId: item.message.id,
+                        pinned: nextPinned,
                         clientOperationId: newClientOperationId(),
                       },
-                      m(msg("Couldn't delete the message.")),
-                    );
+                      m(msg("Couldn't update pin.")),
+                    ).then((done) => {
+                      if (done !== null)
+                        briefToast(nextPinned ? m(msg("Pinned")) : m(msg("Unpinned")));
+                    });
                   }}
+                  onToggleSave={() => {
+                    const saved = flipSavedMessage({
+                      ...messageReference({
+                        message: item.message,
+                        conversationKey: props.conversationKey,
+                        overview,
+                      }),
+                      savedAt: Date.now(),
+                    });
+                    briefToast(saved ? m(msg("Saved")) : m(msg("Removed from saved")));
+                  }}
+                  onEdit={() => {
+                    setReplyingTo(null);
+                    setEditing(item.message);
+                    setDraft(item.message.content);
+                    setComposerKey((key) => key + 1);
+                  }}
+                  onDelete={() => void confirmDelete(item.message)}
                   onMarkUnread={() => {
-                    setSelected(null);
                     void run(
                       markUnreadAction({ conversation, items, messageId: item.message.id }),
                       m(msg("Couldn't mark it unread.")),
@@ -277,6 +619,8 @@ function Conversation(props: {
           {failure}
         </Text>
       )}
+      {/* Pinned directly above the composer so it never floats under the last message. */}
+      <TypingStrip live={live} overview={overview} />
       <View layout={{ gap: 8, padding: 12 }} style={{ background: theme.groupedCard }}>
         {readOnly ? (
           <Text fontSize={14} color={theme.muted} numberOfLines={0}>
@@ -292,10 +636,79 @@ function Conversation(props: {
           />
         ) : (
           <>
-            {rootId === null ? null : (
+            {editing === null ? null : (
+              <View
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text fontSize={12} color={theme.muted}>
+                  {m(msg("Editing message"))}
+                </Text>
+                <Button
+                  compact
+                  label={m(msg("Cancel"))}
+                  onPress={() => {
+                    setEditing(null);
+                    setDraft("");
+                    setComposerKey((key) => key + 1);
+                  }}
+                />
+              </View>
+            )}
+            {replyingTo === null || editing !== null ? null : (
+              <View
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: 8,
+                  gap: 8,
+                }}
+                style={{ background: theme.subtle, cornerRadius: 10 }}
+              >
+                <View layout={{ flex: 1, gap: 2 }}>
+                  <Text fontSize={12} fontWeight="semibold" color={theme.foreground}>
+                    {m(
+                      msg`Replying to ${{ name: displayName(replyingTo.author, overview.people) }}`,
+                    )}
+                  </Text>
+                  <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+                    {quoteExcerpt(replyingTo.content)}
+                  </Text>
+                </View>
+                <Pressable onPress={() => setReplyingTo(null)}>
+                  <Text fontSize={13} color={theme.muted}>
+                    {"✕"}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+            {suggestions.length === 0 ? null : (
+              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {suggestions.map((person) => (
+                  <Pressable
+                    key={person.pubkey}
+                    onPress={() => {
+                      setDraft(completeMention(draft, person.displayName));
+                      setComposerKey((key) => key + 1);
+                    }}
+                    layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 4, paddingBottom: 4 }}
+                    style={{ background: theme.subtle, cornerRadius: 14 }}
+                  >
+                    <Text fontSize={14} color={theme.foreground}>
+                      {`@${person.displayName}`}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            {rootId === null || editing !== null ? null : (
               <Pressable onPress={() => setAlsoToChannel((value) => !value)}>
                 <Text fontSize={14} color={theme.secondary}>
-                  {`${alsoToChannel ? "☑" : "☐"} ${m(msg("Also send to the channel"))}`}
+                  {`${alsoToChannel ? "☑" : "☐"} ${channel?.kind === "dm" ? m(msg("Also send to the conversation")) : m(msg("Also send to the channel"))}`}
                 </Text>
               </Pressable>
             )}
@@ -303,18 +716,27 @@ function Conversation(props: {
               <TextInput
                 key={composerKey}
                 multiline
+                defaultValue={draft}
                 placeholder={rootId === null ? m(msg("Message")) : m(msg("Reply"))}
-                onTextChanged={(change) => setDraft(change.text)}
+                onTextChanged={(change) => {
+                  setDraft(change.text);
+                  if (change.text.trim().length > 0) notifyTyping();
+                }}
                 layout={{ flex: 1, minHeight: 40 }}
               />
               <Button
                 compact
                 tone="primary"
-                label={m(msg("Send"))}
+                label={editing === null ? m(msg("Send")) : m(msg("Save"))}
                 disabled={draft.trim().length === 0}
                 onPress={() => void send()}
               />
             </View>
+            <FormatRow
+              canMention={!confidential}
+              onMention={triggerMention}
+              onFormat={applyFormat}
+            />
           </>
         )}
       </View>
@@ -326,12 +748,21 @@ function MessageBlock(props: {
   readonly message: TeamRelayChatMessage;
   readonly overview: TeamRelayChatOverview;
   readonly replies: number;
-  readonly selected: boolean;
-  readonly canAct: boolean;
+  readonly saved: boolean;
+  readonly canReact: boolean;
   readonly canThread: boolean;
-  readonly onSelect: () => void;
+  readonly canForward: boolean;
+  readonly canPin: boolean;
+  readonly readOnly: boolean;
   readonly onOpenThread: () => void;
+  readonly onQuoteReply: () => void;
+  readonly onForward: () => void;
+  readonly onCopyText: () => void;
+  readonly onCopyLink: () => void;
   readonly onReact: (emoji: string) => void;
+  readonly onTogglePin: () => void;
+  readonly onToggleSave: () => void;
+  readonly onEdit: () => void;
   readonly onDelete: () => void;
   readonly onMarkUnread: () => void;
   readonly onAnswer: (decision: "accept" | "decline") => void;
@@ -339,20 +770,62 @@ function MessageBlock(props: {
   const { message, overview } = props;
   const m = useMessages();
   const theme = useTheme();
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const mine = message.author === overview.me;
   const mentionsMe = message.mentions?.includes(overview.me) === true;
+  const quoted = parseQuotedReply(message.content);
+  const body = quoted === null ? message.content : quoted.body;
   const reactions = (message.reactions ?? [])
     .map((reaction) => `${reaction.emoji} ${reaction.count}`)
     .join("  ");
+
+  const menuItems = (): ReadonlyArray<MenuEntry> => [
+    ...(props.canReact
+      ? [
+          {
+            id: "react-group",
+            title: m(msg("React")),
+            children: QUICK_REACTIONS.map((emoji) => ({ id: `react:${emoji}`, title: emoji })),
+          },
+        ]
+      : []),
+    ...(!props.readOnly ? [{ id: "reply", title: m(msg("Reply")) }] : []),
+    ...(props.canThread ? [{ id: "thread", title: m(msg("Reply in thread")) }] : []),
+    ...(props.canForward ? [{ id: "forward", title: m(msg("Forward")) }] : []),
+    ...(message.content.trim().length > 0 ? [{ id: "copy", title: m(msg("Copy text")) }] : []),
+    { id: "copy-link", title: m(msg("Copy link")) },
+    ...(props.canPin
+      ? [{ id: "pin", title: message.pinned ? m(msg("Unpin message")) : m(msg("Pin message")) }]
+      : []),
+    { id: "save", title: props.saved ? m(msg("Remove from saved")) : m(msg("Save message")) },
+    { id: "unread", title: m(msg("Mark unread")) },
+    ...(mine && props.canReact
+      ? [
+          { id: "edit", title: m(msg("Edit")) },
+          { id: "delete", title: m(msg("Delete")), destructive: true },
+        ]
+      : []),
+  ];
+
+  const handleMenu = (id: string) => {
+    if (id.startsWith("react:")) return props.onReact(id.slice("react:".length));
+    if (id === "reply") return props.onQuoteReply();
+    if (id === "thread") return props.onOpenThread();
+    if (id === "forward") return props.onForward();
+    if (id === "copy") return props.onCopyText();
+    if (id === "copy-link") return props.onCopyLink();
+    if (id === "pin") return props.onTogglePin();
+    if (id === "save") return props.onToggleSave();
+    if (id === "unread") return props.onMarkUnread();
+    if (id === "edit") return props.onEdit();
+    if (id === "delete") return props.onDelete();
+  };
+
   return (
-    <View
-      layout={{ gap: 4, paddingTop: 8, paddingBottom: 8, paddingLeft: 8, paddingRight: 8 }}
-      style={
-        props.selected || mentionsMe ? { background: theme.subtle, cornerRadius: 12 } : undefined
-      }
-    >
-      <Pressable onPress={props.onSelect}>
+    <ContextMenu items={menuItems} onSelect={handleMenu}>
+      <View
+        layout={{ gap: 4, paddingTop: 8, paddingBottom: 8, paddingLeft: 8, paddingRight: 8 }}
+        style={mentionsMe ? { background: theme.subtle, cornerRadius: 12 } : undefined}
+      >
         <View layout={{ gap: 2 }}>
           <Text fontSize={14} fontWeight="semibold" color={theme.foreground}>
             {[
@@ -369,11 +842,32 @@ function MessageBlock(props: {
                     ),
                   ]
                 : []),
+              ...(message.pinned ? [m(msg("Pinned"))] : []),
+              ...(props.saved ? [m(msg("Saved"))] : []),
             ].join(" · ")}
           </Text>
-          {message.content.length > 0 ? (
+          {quoted === null ? null : (
+            <View
+              layout={{
+                gap: 2,
+                paddingLeft: 10,
+                paddingRight: 10,
+                paddingTop: 6,
+                paddingBottom: 6,
+              }}
+              style={{ background: theme.subtle, cornerRadius: 8 }}
+            >
+              <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+                {quoted.author}
+              </Text>
+              <Text fontSize={12} color={theme.muted} numberOfLines={2}>
+                {quoted.excerpt}
+              </Text>
+            </View>
+          )}
+          {body.length > 0 ? (
             <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
-              {message.content}
+              {body}
             </Text>
           ) : null}
           {message.attachments.map((attachment) => (
@@ -387,64 +881,33 @@ function MessageBlock(props: {
             </Text>
           ) : null}
         </View>
-      </Pressable>
-      {message.approval?.askers.includes(overview.me) === true ? (
-        <View layout={{ flexDirection: "row", gap: 8 }}>
-          <Button
-            compact
-            tone="primary"
-            label={m(msg("Approve"))}
-            onPress={() => props.onAnswer("accept")}
-          />
-          <Button compact label={m(msg("Decline"))} onPress={() => props.onAnswer("decline")} />
-        </View>
-      ) : null}
-      {props.replies > 0 ? (
-        <Pressable onPress={props.onOpenThread}>
-          <Text fontSize={14} color={theme.primary}>
-            {m(msg`${{ count: props.replies }} replies`)}
-          </Text>
-        </Pressable>
-      ) : null}
-      {props.selected && props.canAct ? (
-        <View layout={{ gap: 8, paddingTop: 4 }}>
-          <View layout={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-            {QUICK_REACTIONS.map((emoji) => (
-              <Pressable
-                key={emoji}
-                onPress={() => props.onReact(emoji)}
-                layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}
-                style={{ background: theme.groupedCard, cornerRadius: 14 }}
-              >
-                <Text fontSize={16}>{emoji}</Text>
-              </Pressable>
-            ))}
+        {message.approval?.askers.includes(overview.me) === true ? (
+          <View layout={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              compact
+              tone="primary"
+              label={m(msg("Approve"))}
+              onPress={() => props.onAnswer("accept")}
+            />
+            <Button compact label={m(msg("Decline"))} onPress={() => props.onAnswer("decline")} />
           </View>
-          <View layout={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            {props.canThread ? (
-              <Button compact label={m(msg("Reply in thread"))} onPress={props.onOpenThread} />
-            ) : null}
-            <Button compact label={m(msg("Mark unread"))} onPress={props.onMarkUnread} />
-            {mine ? (
-              <Button
-                compact
-                tone="danger"
-                label={confirmDelete ? m(msg("Delete for everyone?")) : m(msg("Delete"))}
-                onPress={() => (confirmDelete ? props.onDelete() : setConfirmDelete(true))}
-              />
-            ) : null}
-          </View>
-          {confirmDelete ? (
-            <Text fontSize={13} color={theme.muted} numberOfLines={0}>
+        ) : null}
+        {props.replies > 0 ? (
+          <Pressable onPress={props.onOpenThread}>
+            <Text fontSize={14} color={theme.primary}>
               {m(
-                msg(
-                  "People in this conversation won't see it any more. Your organization keeps the original for its records.",
-                ),
+                msg`${plural(
+                  { count: props.replies },
+                  {
+                    one: part`${{ count: props.replies }} reply`,
+                    other: part`${{ count: props.replies }} replies`,
+                  },
+                )}`,
               )}
             </Text>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
+          </Pressable>
+        ) : null}
+      </View>
+    </ContextMenu>
   );
 }

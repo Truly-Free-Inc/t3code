@@ -152,10 +152,10 @@ export type SettingsLinkScreen =
     };
 
 /** Custom schemes (`t3nitro`, `t3nitro-dev`, `t3code`, `t3code-dev`, `t3code-preview`) and hosted universal links. */
-const APP_SCHEME = /^(?:t3nitro(?:-dev)?|t3code(?:-dev|-preview)?):\/*/i;
+const APP_SCHEME = /^(?:t3nitro(?:-dev)?|(?:t3code|trucode|truhub)(?:-dev|-preview)?):\/*/i;
 const HOSTED_UNIVERSAL_LINK = /^https:\/\/app\.t3\.codes(?:\/|$|\?|#)/i;
 const IGNORED_LIFECYCLE_LINK =
-  /:\/\/(?:expo-development-client|expo-sharing|incoming-share)(?:\/|$|\?|#)/i;
+  /:\/\/(?:expo-development-client|expo-sharing|incoming-share|auth\/trusphere-return)(?:\/|$|\?|#)/i;
 
 const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "": { name: "Settings" },

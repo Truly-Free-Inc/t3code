@@ -26,6 +26,7 @@ import {
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
+import { handleTruSphereReturnUrl } from "../state/cloud.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
@@ -720,6 +721,10 @@ export function installAppLinks(): void {
   installed = true;
   const platform = t3Platform();
   platform.setOpenURLListener((url) => {
+    if (url.includes("://auth/trusphere-return")) {
+      void handleTruSphereReturnUrl(url);
+      return;
+    }
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);
   });
