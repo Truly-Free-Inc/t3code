@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { HUB_OPENUI_FENCE } from "./blocks.ts";
 import { HUB_OPENUI_COMPONENT_NAMES, hubOpenUiPromptLibrary } from "./library.ts";
 import { hubOpenUiProgramProblems } from "./check.ts";
-import { readFileSync } from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads a source file synchronously.
+import * as NodeFS from "node:fs";
 
 import { hubOpenUiInstructionSections } from "./prompt.ts";
 import { generateHubOpenUiInstructionSections } from "./promptGenerate.ts";
@@ -20,7 +21,7 @@ describe("Hub OpenUI instructions", () => {
   });
 
   it("are plain text the server reads without loading zod or lang-core", () => {
-    const source = readFileSync(new URL("./prompt.ts", import.meta.url), "utf8");
+    const source = NodeFS.readFileSync(new URL("./prompt.ts", import.meta.url), "utf8");
     expect(source).not.toMatch(/^\s*import\s/m);
   });
 

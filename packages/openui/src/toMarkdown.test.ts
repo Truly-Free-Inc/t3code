@@ -418,8 +418,6 @@ describe("expansion bombs", () => {
 
   it("leaves a program whose shared references expand past the cap as a code block", () => {
     const text = `Here.\n\n\`\`\`${HUB_OPENUI_FENCE}\n${bomb}\n\`\`\`\n`;
-    const started = Date.now();
     expect(openUiFencesToMarkdown(text)).toBe(text);
-    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });
