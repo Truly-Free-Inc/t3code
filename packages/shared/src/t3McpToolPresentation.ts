@@ -94,6 +94,7 @@ export type T3McpToolSummaryAction =
   | "browser"
   | "device"
   | "studio"
+  | "open-ui"
   | "html-preview"
   | "html-render"
   | "desktop"
@@ -384,6 +385,19 @@ const T3_MCP_TOOL_DEFINITIONS = {
   studio_list_packs: tool(["List", "Listing", "Listed", "instrument packs"], "studio"),
   studio_run_command: tool(["Run", "Running", "Ran", "a Studio command"], "studio"),
   studio_inspect_app: tool(["Inspect", "Inspecting", "Inspected", "the Studio app"], "studio"),
+  openui_find_patterns: tool(["Find", "Finding", "Found", "UI patterns"], "open-ui"),
+  openui_search_interactions: tool(
+    ["Search", "Searching", "Searched", "recorded interactions"],
+    "open-ui",
+  ),
+  openui_get_guide: tool(["Read", "Reading", "Read", "an interaction guide"], "open-ui"),
+  openui_get_media: tool(["Get", "Getting", "Got", "interaction recording links"], "open-ui"),
+  openui_list_apps: tool(["List", "Listing", "Listed", "reference apps"], "open-ui"),
+  openui_list_tags: tool(["List", "Listing", "Listed", "interaction tags"], "open-ui"),
+  openui_refresh_catalog: tool(
+    ["Refresh", "Refreshing", "Refreshed", "the Open UI catalog"],
+    "open-ui",
+  ),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",

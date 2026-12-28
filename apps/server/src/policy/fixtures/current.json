@@ -144,6 +144,7 @@
       "locked": true
     },
     "studioEnabled": { "value": false, "locked": true },
+    "openUiEnabled": { "value": false, "locked": true },
     "tandemMemory": { "value": "", "locked": true },
     "tandemAnswerOnScreen": { "value": true, "locked": true },
     "tandemCursorColor": { "value": "#6366f1", "locked": true },

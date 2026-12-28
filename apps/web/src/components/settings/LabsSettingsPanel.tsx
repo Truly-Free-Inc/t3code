@@ -72,6 +72,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <StudioRow />
+        <OpenUiRow />
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
@@ -423,6 +424,29 @@ function StudioRow() {
           checked={settings.studioEnabled}
           onCheckedChange={(checked) => updateSettings({ studioEnabled: Boolean(checked) })}
           aria-label={gt`Studio`}
+        />
+      }
+    />
+  );
+}
+
+function OpenUiRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("open-ui")}
+      settingKeys={["openUiEnabled"]}
+      description={gt`Give agents a catalog of 2,400+ real app interactions to study when they design or build UI: gestures, transitions and motion, with the guides behind each. The server downloads the catalog from GitHub the first time an agent uses it, then keeps a local copy. Turn off to hide the tools.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["openUiEnabled"]}
+          checked={settings.openUiEnabled}
+          onCheckedChange={(checked) => updateSettings({ openUiEnabled: Boolean(checked) })}
+          aria-label={gt`Open UI design reference`}
         />
       }
     />

@@ -19,6 +19,16 @@ describe("T3 Studio routing", () => {
   });
 });
 
+describe("T3 Open UI routing", () => {
+  it("reaches only agents of a server with Open UI on", () => {
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "openui_find_patterns");
+    assert.include(
+      t3CodeOrchestrationInstructions({ openUiRouting: true }),
+      "openui_find_patterns",
+    );
+  });
+});
+
 describe("T3 device instructions", () => {
   it.each([
     ["device", "## T3 Code devices"],

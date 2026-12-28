@@ -716,6 +716,17 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "open-ui",
+    title: msg("Open UI design reference"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "labs open ui design reference interaction motion gesture transition animation patterns ux agent tools catalog",
+      ),
+    ],
+  },
+  {
     id: "bots-beta",
     title: msg("Bots"),
     to: "/settings/labs",

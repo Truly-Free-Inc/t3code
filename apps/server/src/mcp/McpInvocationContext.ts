@@ -186,6 +186,8 @@ export interface McpInvocationScope {
   readonly tandemActor?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
   readonly studio?: boolean;
+  /** True while Labs → Open UI is on here; `/mcp` reads it per request. Unset is off. */
+  readonly openUi?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -297,6 +299,13 @@ export const threadsWhileStudioOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (scope.thread !== undefined && scope.studio === true);
+};
+
+/** `McpSchema.EnabledWhen` for Open UI tools: threads only, while Open UI is on. The handler refuses too. */
+export const threadsWhileOpenUiOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.openUi === true);
 };
 
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */

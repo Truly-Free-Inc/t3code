@@ -156,6 +156,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as OpenUiHandlers from "./toolkits/openUi/handlers.ts";
+import { OpenUiToolkit } from "./toolkits/openUi/tools.ts";
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import {
   StudioInspectAppMetadata,
@@ -401,6 +403,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory: settings.tandemMemoryEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
+      openUi: settings.openUiEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -410,6 +413,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory: false,
       tandemActor: false,
       studio: false,
+      openUi: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -555,8 +559,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor, studio } =
-      yield* settingsFlags;
+    const {
+      agentFeedback,
+      workflows,
+      threadGroups,
+      bots,
+      tandemMemory,
+      tandemActor,
+      studio,
+      openUi,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -578,6 +590,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory,
       tandemActor,
       studio,
+      openUi,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1963,6 +1976,9 @@ export const layerStudioToolkit = Layer.mergeAll(
   imageToolRegistration(registerStudioRunCommand(), StudioHandlers.layerRunCommand),
 );
 
+/** Open UI's agent tools; hidden unless Labs has Open UI on (`threadsWhileOpenUiOn`). */
+export const layerOpenUiToolkit = servedToolkitRegistration(OpenUiToolkit, OpenUiHandlers.layer);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -2078,6 +2094,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerStudioToolkit,
+  layerOpenUiToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,

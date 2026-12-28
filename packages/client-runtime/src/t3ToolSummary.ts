@@ -1932,6 +1932,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "open-ui": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Used Open UI ${{ count }} time`,
+                other: part`Used Open UI ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to use Open UI ${{ count }} time`,
+                other: part`Tried to use Open UI ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "capabilities": {
       const count = selected.length;
       label = done
