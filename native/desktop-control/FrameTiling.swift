@@ -1,5 +1,5 @@
 // FrameTiling.swift: pure geometry and change detection for the click finder's listening stream.
-// apps/server/src/desktopControl/ClickFinder.ts mirrors the layout and mapping math.
+// apps/server/src/desktopControl/ClickFinder.ts mirrors the mapping math.
 
 import Foundation
 
@@ -14,20 +14,16 @@ let frameTileMaxEdge: CGFloat = 1568
 /// Points that neighbouring tiles share, so a target on the seam is whole in one of them.
 let frameTileSeam: CGFloat = 240
 
+/// Up to this shrink the click finder reads a whole display well, and a click's first look needs the
+/// whole display. Matches ZOOM_ABOVE_SHRINK in apps/server/src/desktopControl/DesktopControl.ts.
+let frameTileMaxShrink: CGFloat = 2.5
+
 func frameTiles(width: CGFloat, height: CGFloat) -> [FrameTile] {
-  let aspect = width / height
-  if aspect > 1.85 {
+  if width / frameTileMaxEdge >= frameTileMaxShrink, width / height > 1.85 {
     let w = ((width + frameTileSeam) / 2).rounded()
     return [
       FrameTile(id: "left", rect: CGRect(x: 0, y: 0, width: w, height: height)),
       FrameTile(id: "right", rect: CGRect(x: width - w, y: 0, width: w, height: height)),
-    ]
-  }
-  if aspect < 0.7 {
-    let h = ((height + frameTileSeam) / 2).rounded()
-    return [
-      FrameTile(id: "top", rect: CGRect(x: 0, y: 0, width: width, height: h)),
-      FrameTile(id: "bottom", rect: CGRect(x: 0, y: height - h, width: width, height: h)),
     ]
   }
   return [FrameTile(id: "full", rect: CGRect(x: 0, y: 0, width: width, height: height))]

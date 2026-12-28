@@ -525,29 +525,32 @@ do {
     }
   }
 
-  let streamUltrawide = CGRect(x: 1728, y: -200, width: 3440, height: 1440)
+  let superUltrawide = CGRect(x: 1728, y: -200, width: 5120, height: 1440)
+  let ultrawide = CGRect(x: -3440, y: -382, width: 3440, height: 1440)
   let portrait = CGRect(x: -1440, y: 0, width: 1440, height: 2560)
   let laptop = CGRect(x: 0, y: 0, width: 1728, height: 1117)
   expectTiles(
-    streamUltrawide,
+    superUltrawide,
     [
-      ("left", CGRect(x: 0, y: 0, width: 1840, height: 1440), CGSize(width: 1568, height: 1227)),
-      ("right", CGRect(x: 1600, y: 0, width: 1840, height: 1440), CGSize(width: 1568, height: 1227)),
-    ], "an ultrawide splits left and right")
+      ("left", CGRect(x: 0, y: 0, width: 2680, height: 1440), CGSize(width: 1568, height: 843)),
+      ("right", CGRect(x: 2440, y: 0, width: 2680, height: 1440), CGSize(width: 1568, height: 843)),
+    ], "a display shrunk past 2.5x splits left and right")
+  expectTiles(
+    ultrawide,
+    [("full", CGRect(x: 0, y: 0, width: 3440, height: 1440), CGSize(width: 1568, height: 656))],
+    "a 3440-wide display is one tile, so a click's first look can use it")
   expectTiles(
     portrait,
-    [
-      ("top", CGRect(x: 0, y: 0, width: 1440, height: 1400), CGSize(width: 1440, height: 1400)),
-      ("bottom", CGRect(x: 0, y: 1160, width: 1440, height: 1400), CGSize(width: 1440, height: 1400)),
-    ], "a portrait display splits top and bottom")
+    [("full", CGRect(x: 0, y: 0, width: 1440, height: 2560), CGSize(width: 882, height: 1568))],
+    "a portrait display is one tile")
   expectTiles(
     laptop,
     [("full", CGRect(x: 0, y: 0, width: 1728, height: 1117), CGSize(width: 1568, height: 1014))],
     "a laptop display is one tile")
 
   for (display, x, y, expected, name) in [
-    (streamUltrawide, 500.0, 500.0, CGPoint(x: 4248, y: 520), "ultrawide right tile"),
-    (portrait, 1000.0, 1000.0, CGPoint(x: 0, y: 2560), "portrait bottom tile"),
+    (superUltrawide, 500.0, 500.0, CGPoint(x: 5508, y: 520), "super-ultrawide right tile"),
+    (portrait, 1000.0, 1000.0, CGPoint(x: 0, y: 2560), "portrait tile"),
     (laptop, 250.0, 500.0, CGPoint(x: 432, y: 558.5), "laptop tile"),
   ] {
     let tile = frameTiles(width: display.width, height: display.height).last!.rect

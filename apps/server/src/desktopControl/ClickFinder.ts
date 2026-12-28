@@ -50,31 +50,6 @@ export interface CachedTile extends Omit<StreamFrame, "jpeg"> {
   readonly takenAt: number;
 }
 
-const TILE_SEAM = 240;
-
-/** How the helper cuts a display into tiles; mirrors native/desktop-control/FrameTiling.swift. */
-export const tileLayout = (
-  width: number,
-  height: number,
-): ReadonlyArray<{ readonly id: string; readonly rect: TileRect }> => {
-  const aspect = width / height;
-  if (aspect > 1.85) {
-    const w = Math.round((width + TILE_SEAM) / 2);
-    return [
-      { id: "left", rect: { x: 0, y: 0, w, h: height } },
-      { id: "right", rect: { x: width - w, y: 0, w, h: height } },
-    ];
-  }
-  if (aspect < 0.7) {
-    const h = Math.round((height + TILE_SEAM) / 2);
-    return [
-      { id: "top", rect: { x: 0, y: 0, w: width, h } },
-      { id: "bottom", rect: { x: 0, y: height - h, w: width, h } },
-    ];
-  }
-  return [{ id: "full", rect: { x: 0, y: 0, w: width, h: height } }];
-};
-
 /** The click finder's 0–1000 answer on a tile, as a global display point. */
 export const tileToGlobal = (
   display: { readonly x: number; readonly y: number },

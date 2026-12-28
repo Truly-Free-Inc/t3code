@@ -21,8 +21,9 @@ Two launchd daemons on the host:
 
 A Mac whose **Listening screen stream** setting is 1 or 2 fps (2 fps by default when a click
 finder URL is configured) sends the changed tiles of its active display to the front door while
-the pill's mic is on, and asks about them by id instead of uploading them again. A display wider
-than 1.85:1 is two tiles side by side, one taller than 1:0.7 is two stacked, and any other is one.
+the pill's mic is on, and asks about them by id instead of uploading them again. A display is
+one tile, because a click's first look needs all of it. Only an ultrawide shrunk 2.5 times or more
+(such as 5120×1440) is cut into two side by side, which serve the second look.
 
 What the host holds, which is what to tell anyone who turns it on:
 
