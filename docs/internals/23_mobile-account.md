@@ -25,7 +25,7 @@ tunnel end-to-end encrypted would be a separate change on both ends.
 1. The phone makes a new Nostr key, `state`, `clientSessionId` and an S256 PKCE verifier, and opens
    `{truSphere}/api/v1/auth/relay/start` in the system browser with `purpose=bind`,
    `transport=mobile_scheme`, `envId=phone`, `pubkey`, `nonce`, `state`, `clientSessionId`,
-   `code_challenge`, `code_challenge_method=S256` and `return=<app scheme>://trusphere-sign-in`.
+   `code_challenge`, `code_challenge_method=S256` and `return=<app scheme>://auth/trusphere-return`.
 2. TruSphere returns a single-use code to that link. Only a code is ever in a URL.
 3. The phone posts `{code, state, clientSessionId, code_verifier}` to `/auth/relay/exchange`, signed
    with NIP-98 by the new key, and gets a Google ID token whose nonce names that key.
