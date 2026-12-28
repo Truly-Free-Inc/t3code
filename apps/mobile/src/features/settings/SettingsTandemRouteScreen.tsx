@@ -120,6 +120,10 @@ function TandemMacSettings({
   const keySaved =
     typeof settings.desktopControlClickFinderKey !== "string" ||
     settings.desktopControlClickFinderKey !== "";
+  const colorLabel = (color: string) => {
+    const preset = TANDEM_CURSOR_PRESETS.find((entry) => entry.hex === color.toLowerCase());
+    return preset ? tandemCursorColorLabel(preset.name, m) : color;
+  };
 
   return (
     <View className="gap-6">
@@ -306,11 +310,6 @@ function TandemMacSettings({
       </SettingsSection>
     </View>
   );
-
-  function colorLabel(color: string) {
-    const preset = TANDEM_CURSOR_PRESETS.find((entry) => entry.hex === color.toLowerCase());
-    return preset ? tandemCursorColorLabel(preset.name, m) : color;
-  }
 }
 
 function ModelRow(props: {

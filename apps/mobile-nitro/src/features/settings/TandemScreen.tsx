@@ -41,11 +41,6 @@ const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch
     input: { patch },
   });
 
-/** `isTandemEnabled` for a presentation's config, which leaves the providers out. */
-export function presentsTandem(config: EnvironmentServerConfig | null): boolean {
-  return config !== null && isTandemEnabled({ ...config, providers: [] });
-}
-
 /** Every Tandem setting, per connected Mac with Tandem on. The on/off switch stays in Labs. */
 export function TandemScreen() {
   const m = useMessages();
@@ -54,7 +49,7 @@ export function TandemScreen() {
   for (const [environmentId, presentation] of presentations) {
     const config = presentation.serverConfig;
     if (presentation.connection.phase !== "connected" || config === null) continue;
-    if (!presentsTandem(config)) continue;
+    if (!isTandemEnabled(config)) continue;
     environments.push({ environmentId, label: presentation.entry.target.label, config });
   }
   return (

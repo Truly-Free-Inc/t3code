@@ -38,7 +38,7 @@ import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
-import { presentsTandem } from "./TandemScreen.tsx";
+import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -713,8 +713,9 @@ export function SettingsScreen() {
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const hasTandemEnabled = [...presentations.values()].some((presentation) =>
-    presentsTandem(presentation.serverConfig),
+  const hasTandemEnabled = [...presentations.values()].some(
+    (presentation) =>
+      presentation.connection.phase === "connected" && isTandemEnabled(presentation.serverConfig),
   );
   const { noServerTargets, hasAgentFeedback } = environmentMenu;
   const allSections = useMemo(

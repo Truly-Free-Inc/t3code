@@ -8,11 +8,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
-import {
-  type EnvironmentPresentation,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
@@ -31,18 +27,12 @@ export function useHasSecretProvidersEnvironment() {
   );
 }
 
-export function isEnvironmentTandemEnabled(config: EnvironmentPresentation["serverConfig"]) {
-  // Presentation configs omit providers, which the shared check does not read.
-  return isTandemEnabled(config && { ...config, providers: [] });
-}
-
 /** Any connected environment with Tandem turned on; gates the Tandem page, nav and search. */
 export function useHasTandemEnabledEnvironment() {
   const { environments } = useEnvironments();
   return environments.some(
     (environment) =>
-      environment.connection.phase === "connected" &&
-      isEnvironmentTandemEnabled(environment.serverConfig),
+      environment.connection.phase === "connected" && isTandemEnabled(environment.serverConfig),
   );
 }
 

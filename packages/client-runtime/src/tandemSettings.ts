@@ -17,14 +17,11 @@ export interface TandemModelChoice {
   readonly selection: ModelSelection;
 }
 
-/** True when a Mac server was started with the desktopControl feature flag. */
-export function isTandemAvailable(config: ServerConfig | null | undefined): boolean {
-  return hasFeatureFlag(config, "desktopControl");
-}
+type TandemConfigLike = Pick<ServerConfig, "featureFlags" | "settings">;
 
 /** True when a Mac server offers Tandem and the user has it turned on. */
-export function isTandemEnabled(config: ServerConfig | null | undefined): boolean {
-  return isTandemAvailable(config) && config?.settings.enableDesktopControl === true;
+export function isTandemEnabled(config: TandemConfigLike | null | undefined): boolean {
+  return hasFeatureFlag(config, "desktopControl") && config?.settings.enableDesktopControl === true;
 }
 
 /** Careful voice and real-time voice are mutually exclusive. */
