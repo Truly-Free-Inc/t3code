@@ -265,7 +265,7 @@ export const TandemCursorColor = Schema.String.check(Schema.isPattern(/^#[0-9a-f
 /** Ids of unfinished real-time voice drafts; outward forwarding waits until a non-draft final arrives. */
 export const TANDEM_DRAFT_MESSAGE_ID_PREFIX = `${TANDEM_MESSAGE_ID_PREFIX}draft:`;
 
-export const TANDEM_TASK_STATUSES = [
+const TANDEM_TASK_STATUSES = [
   "open",
   "waiting-on-user",
   "waiting-on-thread",
