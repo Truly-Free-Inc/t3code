@@ -264,3 +264,118 @@ export const TandemCursorColor = Schema.String.check(Schema.isPattern(/^#[0-9a-f
 
 /** Ids of unfinished real-time voice drafts; outward forwarding waits until a non-draft final arrives. */
 export const TANDEM_DRAFT_MESSAGE_ID_PREFIX = `${TANDEM_MESSAGE_ID_PREFIX}draft:`;
+
+export const TANDEM_TASK_STATUSES = [
+  "open",
+  "waiting-on-user",
+  "waiting-on-thread",
+  "done",
+  "blocked",
+] as const;
+export const TandemTaskStatus = Schema.Literals(TANDEM_TASK_STATUSES);
+export type TandemTaskStatus = typeof TandemTaskStatus.Type;
+
+export const TandemTask = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  status: TandemTaskStatus,
+  note: Schema.optional(Schema.String),
+  threadIds: Schema.Array(Schema.String),
+  prLinks: Schema.Array(Schema.String),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type TandemTask = typeof TandemTask.Type;
+
+export const TandemTaskAddInput = Schema.Struct({
+  title: Schema.String.annotate({
+    description: "Short task title (e.g. 'Ship Tandem task ledger PR').",
+  }),
+  status: Schema.optional(TandemTaskStatus).annotate({
+    description:
+      "Initial status: open (default), waiting-on-user, waiting-on-thread, done, or blocked.",
+  }),
+  note: Schema.optional(Schema.String).annotate({
+    description: "Optional brief status note or next step.",
+  }),
+  threadIds: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Linked T3 thread ids to watch for completion, failure, or user-input pings.",
+  }),
+  prLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Linked pull request URLs associated with this task.",
+  }),
+});
+export type TandemTaskAddInput = typeof TandemTaskAddInput.Type;
+
+export const TandemTaskAddResult = Schema.Struct({
+  task: TandemTask,
+});
+export type TandemTaskAddResult = typeof TandemTaskAddResult.Type;
+
+export const TandemTaskUpdateInput = Schema.Struct({
+  id: Schema.String.annotate({
+    description: "Id of the task to update.",
+  }),
+  title: Schema.optional(Schema.String),
+  status: Schema.optional(TandemTaskStatus),
+  note: Schema.optional(Schema.NullOr(Schema.String)).annotate({
+    description: "Updated status note; pass null to clear.",
+  }),
+  threadIds: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Replaces the task's linked thread ids when provided.",
+  }),
+  addThreadIds: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Appends linked thread ids without overwriting existing ones.",
+  }),
+  prLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Replaces the task's linked PR URLs when provided.",
+  }),
+  addPrLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Appends linked PR URLs without overwriting existing ones.",
+  }),
+  remove: Schema.optional(Schema.Boolean).annotate({
+    description: "Set true to delete the task from the ledger.",
+  }),
+});
+export type TandemTaskUpdateInput = typeof TandemTaskUpdateInput.Type;
+
+export const TandemTaskUpdateResult = Schema.Struct({
+  task: Schema.optional(TandemTask),
+  removed: Schema.Boolean,
+});
+export type TandemTaskUpdateResult = typeof TandemTaskUpdateResult.Type;
+
+export const TandemTaskListInput = Schema.Struct({
+  status: Schema.optional(TandemTaskStatus).annotate({
+    description: "Filter by one status. Omit to list open/waiting/blocked tasks.",
+  }),
+  includeDone: Schema.optional(Schema.Boolean).annotate({
+    description: "Include completed tasks (default false unless status is 'done').",
+  }),
+});
+export type TandemTaskListInput = typeof TandemTaskListInput.Type;
+
+export const TandemTaskListResult = Schema.Struct({
+  tasks: Schema.Array(TandemTask),
+});
+export type TandemTaskListResult = typeof TandemTaskListResult.Type;
+
+export const TandemShowInput = Schema.Struct({
+  title: Schema.String.annotate({
+    description: "Short heading for the scrollable reader card.",
+  }),
+  text: Schema.String.annotate({
+    description:
+      "Full answer text to show in the scrollable reader card on the user's active display. Opens scrolled to the top.",
+  }),
+  id: Schema.optional(Schema.String).annotate({
+    description: "Optional card id; reusing an id updates the open reader card in place.",
+  }),
+});
+export type TandemShowInput = typeof TandemShowInput.Type;
+
+export const TandemShowResult = Schema.Struct({
+  shown: Schema.Boolean,
+  id: Schema.String,
+});
+export type TandemShowResult = typeof TandemShowResult.Type;
