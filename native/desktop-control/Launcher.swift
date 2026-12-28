@@ -691,7 +691,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var working = false
 
   private let listener = Listener()
-  private(set) var listening = false
+  private(set) var listening = false {
+    didSet { frameStreamer.setListening(listening) }
+  }
   private var endpointer = VoiceEndpointer(careful: false)
   private var realtimeActive = false
   private var realtimeEndpointer = RealtimeVoiceEndpointer()

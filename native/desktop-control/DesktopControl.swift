@@ -6,7 +6,8 @@
 //   - PointerEngine.swift: per-turn pointer borrowing, 60 Hz keep-hidden, parked user cursor,
 //     PointerPassthrough + delivery verification, physical user takeover, UCKeyTranslate typing,
 //     pixel scrolling, flagsChanged modifiers, and HID event delivery.
-//   - CaptureEngine.swift: persistent live ScreenCaptureKit SCStream ring buffer + screenshot fallback.
+//   - CaptureEngine.swift: persistent live ScreenCaptureKit SCStream ring buffer + screenshot
+//     fallback, and the listening stream of changed tiles (geometry in FrameTiling.swift).
 //   - CursorEngine.swift: full-display static overlay panels, 1000 Hz SkydiveCursorMotion physics,
 //     boolean-unioned liquid trails, pinned screen-space ripples, and Blossom flight/docking.
 //   - InkEngine.swift: per-display LocalAnnotationBoard, Liquid Glass interactive platters,
@@ -520,6 +521,9 @@ func handle(_ line: String) async {
       launcher.carefulVoice = careful
       launcher.realtimeVoice = realtime
     }
+    answer([:])
+  case "stream":
+    frameStreamer.configure(fps: request["fps"] as? Int ?? 0)
     answer([:])
   case "ack":
     if let utteranceId = request["id"] as? String, let rev = request["rev"] as? Int {

@@ -15,7 +15,28 @@ Two launchd daemons on the host:
 - **The front door**: [`native/desktop-control/click-finder/server.py`](../../native/desktop-control/click-finder/server.py),
   standard-library Python, on the tailnet address. It checks a bearer token per person, runs one
   request at a time, and drops read-ahead requests with 429 while the model is busy instead of
-  queueing them.
+  queueing them. It also holds the screen tiles Macs stream while their mic is on.
+
+## Listening stream
+
+A Mac whose **Listening screen stream** setting is 1 or 2 fps sends the changed tiles of its
+active display to the front door while the pill's mic is on, and asks about them by id instead of
+uploading them again. A display wider than 1.85:1 is two tiles side by side, one taller than
+1:0.7 is two stacked, and any other is one.
+
+What the host holds, which is what to tell anyone who turns it on:
+
+- Frames are sent only while the mic is on, and only of the active display.
+- The front door keeps at most 10 per person and machine, in memory only. They are erased when the
+  mic goes off, or after 30 seconds without an upload.
+- They are never written to disk or logged, no one views them, and nothing is trained on them.
+  The model reads the ones a click asks about, and its prefix cache is in memory too
+  (`APC_DISK_ENABLED=0`).
+
+`PUT /v1/frames` takes the JPEG as the body, described by `X-Machine-Id`, `X-Display-Id`,
+`X-Tile-Id`, `X-Frame-Id`, `X-Tile-Rect`, `X-Frame-Width`, `X-Frame-Height` and `X-Captured-At`;
+`DELETE /v1/frames` with `X-Machine-Id` erases them. Set `HOLO_MAX_FPS` to ask Macs for fewer
+uploads per tile.
 
 ## Set up a host
 

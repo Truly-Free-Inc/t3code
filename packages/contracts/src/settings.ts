@@ -1705,6 +1705,13 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("")),
     secretSetting,
   ),
+  /**
+   * Frames a second of the active display that the Mac sends the click finder while the pill's mic
+   * is on; 0 sends none.
+   */
+  desktopControlStreamFps: Schema.Literals([0, 1, 2]).pipe(
+    Schema.withDecodingDefault(Effect.succeed(0 as const)),
+  ),
   /** Shares what Tandem threads learn about this Mac with later ones. */
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Pill answers about something on screen are also drawn beside it. */
@@ -2591,6 +2598,7 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
+  desktopControlStreamFps: Schema.optionalKey(Schema.Literals([0, 1, 2])),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
   tandemCursorStyle: Schema.optionalKey(TandemCursorStyle),

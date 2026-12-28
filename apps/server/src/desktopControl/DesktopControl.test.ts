@@ -56,6 +56,10 @@ const setup = (options: {
   const finder = ClickFinder.ClickFinder.of({
     configured: Effect.succeed(options.found !== undefined),
     prefetch: () => Effect.void,
+    upload: () => Effect.void,
+    endStream: Effect.void,
+    tiles: () => Effect.succeed([]),
+    locateCached: () => Effect.succeedNone,
     locate: (frame, description) =>
       Effect.suspend(() => {
         asked.push({ width: frame.width, description });
@@ -103,6 +107,8 @@ const setup = (options: {
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
     openLauncher: Effect.void,
+    frames: Stream.never,
+    stream: () => Effect.void,
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
