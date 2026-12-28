@@ -50,13 +50,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import { contextEpoch } from "./ContextEpoch.ts";
-import {
-  ANSWER_CALLOUT,
-  capPillReply,
-  classifyPillRequest,
-  PILL_REPLY_MAX_CHARS,
-  pillTitle,
-} from "./PillAnswer.ts";
+import { ANSWER_CALLOUT, classifyPillRequest, pillTitle } from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -505,7 +499,10 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // may have lost them, never with every utterance or turn: copies grow the conversation.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then call tandem_speak_reply: its text fills that card.`;
 
-const LEDGER_RULES = ` Keep tandem_speak_reply under ${PILL_REPLY_MAX_CHARS} characters. Send any longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
+/** The longest reply tandem_speak_reply takes; the callout or bubble shows all of it. */
+const SPOKEN_REPLY_MAX_LENGTH = 600;
+
+const LEDGER_RULES = ` Put your answer in tandem_speak_reply (up to ${SPOKEN_REPLY_MAX_LENGTH} characters): it shows in full on the callout or bubble, never cut. Send only a longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
 
 const openTasks = (summary: string) => `[Open Tandem tasks:\n${summary}]`;
 
@@ -929,8 +926,11 @@ const FRAME_INTERVAL = Duration.seconds(1);
 const FRESH_FRAME_MS = 1200;
 /** Frames run while the pill is open, and stop this long after the agent's last desktop call. */
 const STREAM_IDLE_MS = 20_000;
-/** Above this shrink, as on an ultrawide, a description is found again on a closer look. */
-const ZOOM_ABOVE_SHRINK = 1.6;
+/** Above this shrink, as on a 5K super-ultrawide, a description is found again on a closer look. */
+const ZOOM_ABOVE_SHRINK = 2.5;
+/** Focused crop around the first-pass point when zooming in on a heavily shrunk display or retry. */
+const ZOOM_CROP_WIDTH = 800;
+const ZOOM_CROP_HEIGHT = 600;
 
 const STOPPED: Readonly<Record<StopReason, string>> = {
   escape: "The user pressed Escape twice",
@@ -956,7 +956,6 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
 const HELPER_RESTART = Duration.seconds(1);
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
 const CLARIFY_AFTER = Duration.seconds(4);
-const SPOKEN_REPLY_MAX_LENGTH = 240;
 
 const decodeActiveDisplay = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -977,8 +976,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.map((current) => current.tandemTaskLedgerEnabled),
     Effect.orElseSucceed(() => false),
   );
-  // Per thread, the run that last used the reader card.
-  const readerRuns = yield* Ref.make(new Map<ThreadId, RunId | null>());
   const permissionHolder =
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
@@ -1262,7 +1259,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const showAnswer = Effect.fn("DesktopControl.showAnswer")(function* (
     input: TandemShowInput,
-    caller: Caller,
+    _caller: Caller,
   ) {
     if (!(yield* ledgerOn)) {
       return yield* unavailable(
@@ -1288,11 +1285,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ? `answer-${yield* Clock.currentTimeMillis}`
         : `answer-${input.idempotencyKey}`);
     yield* helper.reader({ id, title: heading, text: dismiss ? "" : input.text });
-    const threadId = caller.threadId;
-    if (threadId !== undefined && !dismiss) {
-      const run = (yield* turns.current(threadId))?.run ?? null;
-      yield* Ref.update(readerRuns, (all) => bounded(all, threadId, run));
-    }
     return { shown: !dismiss, id };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 
@@ -1595,6 +1587,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   }
   const latest = yield* Ref.make<Shot | undefined>(undefined);
   const lastAction = yield* Ref.make(0);
+  const lastSinglePassLocate = yield* Ref.make<
+    { readonly displayId: number; readonly description: string; readonly data: string } | undefined
+  >(undefined);
   const lastCall = yield* Ref.make(0);
   const streamed = yield* Ref.make<HelperDisplay | undefined>(undefined);
   const streaming = yield* Ref.make(false);
@@ -1713,7 +1708,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
-  /** A description to global points: once on the frame, then zoomed in when it was shrunk a lot. */
+  /** A description to global points: once on the frame, then zoomed in when shrunk past 2.5x or on an unchanged retry. */
   const locate = Effect.fn("DesktopControl.locate")(function* (
     display: HelperDisplay,
     description: string,
@@ -1726,13 +1721,30 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const rough = yield* finder.locate(shot, description);
     const x = display.x + (rough.x / 1000) * display.width;
     const y = display.y + (rough.y / 1000) * display.height;
-    if (display.width / shot.width < ZOOM_ABOVE_SHRINK) return { x, y };
-    // An ultrawide shrunk to the image limit is too small to read, so look again at its half.
-    const width = display.width / 2;
+    const normalizedDescription = description.trim().toLowerCase();
+    const previous = yield* Ref.get(lastSinglePassLocate);
+    const retryUnchanged =
+      previous !== undefined &&
+      previous.displayId === display.id &&
+      previous.description === normalizedDescription &&
+      previous.data === shot.data;
+    if (display.width / shot.width < ZOOM_ABOVE_SHRINK && !retryUnchanged) {
+      yield* Ref.set(lastSinglePassLocate, {
+        displayId: display.id,
+        description: normalizedDescription,
+        data: shot.data,
+      });
+      return { x, y };
+    }
+    yield* Ref.set(lastSinglePassLocate, undefined);
+    // Focus on an ~800x600 crop around the first-pass point rather than half the display.
+    const width = Math.min(ZOOM_CROP_WIDTH, display.width);
+    const height = Math.min(ZOOM_CROP_HEIGHT, display.height);
     const left = Math.min(Math.max(x - display.x - width / 2, 0), display.width - width);
-    const size = imageSize({ width, height: display.height });
+    const top = Math.min(Math.max(y - display.y - height / 2, 0), display.height - height);
+    const size = imageSize({ width, height });
     const { data, capturedAt } = yield* helper.capture(display.id, size, {
-      rect: { x: left, y: 0, width, height: display.height },
+      rect: { x: left, y: top, width, height },
     });
     if (threadId !== undefined && capturedAt !== undefined) {
       yield* voiceTiming.observed(threadId, capturedAt);
@@ -1740,7 +1752,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const fine = yield* finder.locate({ data, ...size }, description);
     return {
       x: display.x + left + (fine.x / 1000) * width,
-      y: display.y + (fine.y / 1000) * display.height,
+      y: display.y + top + (fine.y / 1000) * height,
     };
   });
 
@@ -2072,7 +2084,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const text = input.text.trim();
     if (text === "" || text.length > SPOKEN_REPLY_MAX_LENGTH) {
       return yield* unavailable(
-        `Give text of 1 to ${SPOKEN_REPLY_MAX_LENGTH} characters; this one has ${text.length}. Say it in one or two short sentences and call again.`,
+        `Give text of 1 to ${SPOKEN_REPLY_MAX_LENGTH} characters; this one has ${text.length}. Shorten it and call again, or send it through tandem_show_answer.`,
       );
     }
     yield* ready;
@@ -2083,24 +2095,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const before = key === undefined ? undefined : (yield* Ref.get(spokenReplies)).get(key);
     const aloud = input.aloud === true;
     if (before === undefined) {
-      const ledgerEnabled = yield* ledgerOn;
-      yield* helper.answer(ledgerEnabled ? capPillReply(text) : text);
-      if (ledgerEnabled && text.length > PILL_REPLY_MAX_CHARS) {
-        const threadId = caller.threadId;
-        const run =
-          threadId === undefined ? undefined : ((yield* turns.current(threadId))?.run ?? null);
-        const alreadyShown =
-          threadId !== undefined && (yield* Ref.get(readerRuns)).get(threadId) === run;
-        if (!alreadyShown) {
-          yield* helper
-            .reader({
-              id: "reply",
-              title: (yield* Ref.get(title)) || "Tandem",
-              text,
-            })
-            .pipe(Effect.ignore);
-        }
-      }
+      // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
+      yield* helper.answer(text);
       if (aloud) yield* helper.speak(text);
       // Words the user can read end any wait for the rest of their request.
       if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);
