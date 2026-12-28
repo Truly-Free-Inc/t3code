@@ -1,8 +1,9 @@
 # Tandem routines and capture
 
-Behind `tandemRoutinesEnabled` (Settings → Tandem, off by default), on top of the `desktop_control`
-flag. The tools are in [routineTools.ts](../../apps/server/src/mcp/toolkits/desktop/routineTools.ts),
-the store and capture in [TandemRoutines.ts](../../apps/server/src/desktopControl/TandemRoutines.ts).
+Controlled by `tandemRoutinesEnabled` (on by default, with a switch to turn it off in Settings →
+Tandem), on top of the `desktop_control` flag. The tools are in
+[routineTools.ts](../../apps/server/src/mcp/toolkits/desktop/routineTools.ts), the store and capture
+in [TandemRoutines.ts](../../apps/server/src/desktopControl/TandemRoutines.ts).
 
 - A routine is `desktop_act` text, not a second automation language. It replays through
   `DesktopControl.act`, so the user's stop, pill steering and permissions apply unchanged.
