@@ -1,5 +1,6 @@
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
@@ -7,7 +8,11 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
@@ -23,6 +28,21 @@ export function useHasSecretProvidersEnvironment() {
   const { environments } = useEnvironments();
   return environments.some((environment) =>
     hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+}
+
+export function isEnvironmentTandemEnabled(config: EnvironmentPresentation["serverConfig"]) {
+  // Presentation configs omit providers, which the shared check does not read.
+  return isTandemEnabled(config && { ...config, providers: [] });
+}
+
+/** Any connected environment with Tandem turned on; gates the Tandem page, nav and search. */
+export function useHasTandemEnabledEnvironment() {
+  const { environments } = useEnvironments();
+  return environments.some(
+    (environment) =>
+      environment.connection.phase === "connected" &&
+      isEnvironmentTandemEnabled(environment.serverConfig),
   );
 }
 
@@ -70,6 +90,7 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasTandemEnabledEnvironment = useHasTandemEnabledEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -102,6 +123,7 @@ export function useAvailableSettingsSearchItems() {
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
     hasDesktopControlEnvironment,
+    hasTandemEnabledEnvironment,
     hasDeleteOldToolCallsEnvironment,
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
