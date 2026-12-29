@@ -563,6 +563,12 @@ describe("dispatchStudioAutomationRequest", () => {
     ).resolves.toEqual({ ok: true, result: { done: "engine.execute" } });
     // Ahead of the broker's own 5 s, so the window's answer, with its reason, arrives first.
     expect(call).toHaveBeenCalledWith("engine.execute", params, 3_500);
+    // A short call, such as a recovery read near its deadline, still gives the app a full second.
+    await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "request", threadId: "t1", method: "ui.inspect", timeoutMs: 1_200 }),
+    );
+    expect(call).toHaveBeenLastCalledWith("ui.inspect", undefined, 1_000);
     await expect(
       dispatchStudioAutomationRequest(
         win,

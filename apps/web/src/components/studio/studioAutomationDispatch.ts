@@ -575,7 +575,7 @@ async function runInTab(
       result = await entry.connection.request(
         method,
         request.params,
-        Math.max(1, request.timeoutMs - APP_TIMER_LEAD_MS),
+        Math.max(Math.min(request.timeoutMs, 1_000), request.timeoutMs - APP_TIMER_LEAD_MS),
       );
     } catch (error) {
       const message = errorMessage(error, "The app refused the request.");
