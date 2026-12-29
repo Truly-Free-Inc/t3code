@@ -11,6 +11,7 @@ import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
   type NavigationTab,
+  unavailableNavigationTabs,
 } from "../../navigation/navigationTabs.ts";
 import {
   type SelectedSplitDetail,
@@ -543,8 +544,10 @@ function settingsSections(input: {
                   msg("What Tandem remembers"),
                   msg({ context: "settings search keyword" })`task ledger`,
                   msg({ context: "settings search keyword" })`reader card`,
+                  msg("Routines and screen capture"),
                   msg("Click finder URL"),
                   msg("Click finder key"),
+                  msg("Extended tools"),
                   msg("Actor model"),
                   msg("Planner model"),
                   msg({ context: "settings search keyword" })`pill`,
@@ -630,6 +633,7 @@ function settingsSections(input: {
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : []),
             msg({ context: "settings search keyword" })`keep awake`,
+            msg({ context: "settings search keyword" })`queue heavy runs`,
           ],
           open: serverPage("maintenance"),
         },
@@ -706,7 +710,10 @@ export function SettingsScreen() {
   const [query, setQuery] = useState("");
   const overflowTabs = overflowNavigationTabs(
     preferences.navigationTabOrder,
-    preferences.hiddenNavigationTabs,
+    unavailableNavigationTabs(
+      preferences.hiddenNavigationTabs,
+      preferences.accessibleNavigationTabs,
+    ),
   );
   const accountLabel = !accountLoaded
     ? m(msg("Checking"))

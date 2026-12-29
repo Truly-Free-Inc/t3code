@@ -1040,7 +1040,8 @@ function pendingThreadTitleGenerationEffect(
 
 // Clients seed a new thread with its first message, and empty threads start as "New thread" or
 // an agent's placeholder. Any other title on a thread without messages was chosen on purpose.
-// A fork or side chat starts with a title its first message replaces, so only a rename keeps it.
+// A fork or side chat starts with a title its first message replaces, unless it was renamed or an
+// agent named the fork.
 function hasTitleSetBeforeFirstMessage(
   thread: OrchestrationV2AppThread,
   titleSeed: string | undefined,
@@ -15743,6 +15744,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
+    const agentNote = queuedMessage.context?.agentNote;
+    const editedContext = command.context
+      ? { context: { ...command.context, ...(agentNote === undefined ? {} : { agentNote }) } }
+      : {};
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
@@ -15757,7 +15762,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text,
         ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...editedContext,
         updatedAt: now,
       }),
     });
@@ -15773,7 +15778,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text,
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...editedContext,
           updatedAt: now,
         }),
       });

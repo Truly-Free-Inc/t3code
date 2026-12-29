@@ -1026,6 +1026,9 @@ describe("TeamRelayChat", () => {
           }),
         ]);
         expect(page.hasMore).toBe(false);
+        expect(
+          (yield* chat.overview).channels.find((room) => room.groupId === groupId)?.lastMessage,
+        ).toEqual({ author: ALICE, text: "hello, all" });
 
         yield* chat.act({ _tag: "delete", groupId: groupId!, eventId: posted.eventId! });
         expect(yield* Queue.take(live)).toMatchObject({ _tag: "deleted", ids: [posted.eventId] });
@@ -1095,6 +1098,17 @@ describe("TeamRelayChat", () => {
           expect((yield* chat.history({ conversation, before: NOW + 1 })).messages).toEqual([
             page.messages[0],
           ]);
+          // A thread older than the newest page loads by its first message, without its neighbours.
+          yield* chat.act({ _tag: "post", groupId, content: "unrelated" });
+          const thread = yield* chat.history({ conversation, threadRootId: rootId });
+          expect(thread.messages.map(({ id }) => id)).toEqual([rootId, replyTo, posted.eventId]);
+          expect(thread.messages[0]).toMatchObject({ replyCount: 2 });
+          expect(
+            (yield* chat.history({
+              conversation: { _tag: "group", groupId: "general" },
+              threadRootId: rootId,
+            })).messages,
+          ).toEqual([]);
           const live = yield* Queue.unbounded<unknown>();
           yield* chat.subscribe({ conversation }).pipe(
             Stream.runForEach((event) => Queue.offer(live, event)),
@@ -1834,7 +1848,9 @@ describe("TeamRelayChat", () => {
 
         const page = yield* chat.history({ conversation: { _tag: "confidential", peer: BOB } });
         expect(page.messages.map((m) => m.content)).toEqual(["secret"]);
-        expect((yield* chat.overview).confidentialPeers.map((p) => p.peer)).toEqual([BOB]);
+        expect((yield* chat.overview).confidentialPeers).toMatchObject([
+          { peer: BOB, lastMessage: { author: ALICE, text: "secret" } },
+        ]);
       }),
     );
   });
@@ -2825,10 +2841,8 @@ describe("TeamRelayBots", () => {
           asker: woke.asker,
         });
         const answer = yield* fake.next((e) => e.kind === KIND.chat && e.pubkey === helper);
-        // Every bot post says an AI posted it, and for whom.
-        expect(answer.content).toBe(
-          `Shipped.\n\n(posted by AI bot · on behalf of ${woke.asker.displayName})`,
-        );
+        // The text is the bot's own; the tag says an AI posted it, and for whom.
+        expect(answer.content).toBe("Shipped.");
         expect(answer.tags).toContainEqual(["ai", "bot", woke.asker.displayName]);
         expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
@@ -2953,7 +2967,7 @@ describe("TeamRelayBots", () => {
         expect(question.tags).toContainEqual(["p", BOB]);
         // The asker sees what they are approving, as T3's approval card says it.
         expect(question.content).toBe(
-          'Bob, may I go ahead with mcp__ops__deploy: {"service":"web"}? Answer Yes or No; no answer in 10 minutes is No.\n\n(posted by AI bot · on behalf of Bob)',
+          'Bob, may I go ahead with mcp__ops__deploy: {"service":"web"}? Answer Yes or No; no answer in 10 minutes is No.',
         );
         expect(question.tags).toContainEqual(["ai", "bot", "Bob"]);
         // Clients see who's a bot, and the question with the keys that may answer it.
@@ -3315,7 +3329,7 @@ describe("Thread invites", () => {
         const invite = lastInvite(fake);
         const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
         expect(invite.content).toBe(
-          'Come watch\n\nInvited this conversation to the thread "Fix the login bug" in The Hub (View & comment). Join from Messaging in The Hub.',
+          'Come watch\n\nInvited this conversation to the thread "Fix the login bug" in The Hub (View & comment). Join from Ping in The Hub.',
         );
         expect(fake.shares.get(groupId)?.size ?? 0).toBe(0);
 
@@ -3437,7 +3451,7 @@ describe("Thread invites", () => {
         });
         const event = lastInvite(fake);
         expect(event.content).toBe(
-          "Invited 1 person to a thread in The Hub (Can message agent). Join from Messaging in The Hub.",
+          "Invited 1 person to a thread in The Hub (Can message agent). Join from Ping in The Hub.",
         );
         expect(JSON.stringify(event.tags)).not.toContain("login");
         const invite = parseInvite(event)!;

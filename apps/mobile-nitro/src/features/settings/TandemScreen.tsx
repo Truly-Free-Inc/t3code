@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   formatTandemModelSelection,
@@ -8,6 +9,7 @@ import {
   type TandemModelChoice,
   tandemActorModelOptions,
   tandemPlannerModelOptions,
+  TANDEM_STREAM_FPS_OPTIONS,
   tandemVoiceModePatch,
 } from "@t3tools/client-runtime/tandem-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -17,10 +19,12 @@ import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { clickFinderStatus } from "../../state/clickFinderStatus.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -195,6 +199,40 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
           onSave={(tandemMemory) => save({ tandemMemory })}
         />
       ) : null}
+      <GroupedSection
+        key="tools"
+        title={m(msg`Tandem tools on ${{ machine: label }}`)}
+        footer={m(
+          msg(
+            "Gives agents tools that read the screen as text and work with controls, windows and browser tabs by name, instead of working from screenshots.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Extended tools"))}
+          {...note("tandemExtendedToolsEnabled")}
+          value={settings.tandemExtendedToolsEnabled}
+          disabled={locked("tandemExtendedToolsEnabled")}
+          onChange={(value) => save({ tandemExtendedToolsEnabled: value })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="routines"
+        title={m(msg`Tandem routines and capture on ${{ machine: label }}`)}
+        footer={m(
+          msg(
+            "Agents can save and replay named desktop routines, and save screenshots or short screen clips as files.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Routines and screen capture"))}
+          {...note("tandemRoutinesEnabled")}
+          value={settings.tandemRoutinesEnabled}
+          disabled={locked("tandemRoutinesEnabled")}
+          onChange={(value) => save({ tandemRoutinesEnabled: value })}
+        />
+      </GroupedSection>
       {liveConfig === null ? null : (
         <GroupedSection
           key="models"
@@ -223,11 +261,21 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
       )}
       <ClickFinderSection
         key="click-finder"
+        environmentId={environmentId}
         label={label}
+        viaTruSphere={settings.desktopControlClickFinderViaTruSphere}
+        viaTruSphereDisabled={locked("desktopControlClickFinderViaTruSphere")}
         savedUrl={settings.desktopControlClickFinderUrl}
         keySaved={keySaved}
         urlDisabled={locked("desktopControlClickFinderUrl")}
         keyDisabled={locked("desktopControlClickFinderKey")}
+        onSave={save}
+      />
+      <StreamSection
+        key="stream"
+        label={label}
+        fps={settings.desktopControlStreamFps}
+        disabled={locked("desktopControlStreamFps")}
         onSave={save}
       />
     </>
@@ -318,8 +366,54 @@ function TandemMemorySection(props: {
   );
 }
 
-function ClickFinderSection(props: {
+function StreamSection(props: {
   readonly label: string;
+  readonly fps: number;
+  readonly disabled: boolean;
+  readonly onSave: (patch: ServerSettingsPatch) => void;
+}) {
+  const m = useMessages();
+  const title = m(msg("Listening screen stream"));
+  const fpsLabel = (fps: number) => (fps === 0 ? m(msg("Off")) : m(msg`${{ fps }} fps`));
+  return (
+    <GroupedSection
+      title={m(msg`Tandem screen stream on ${{ machine: props.label }}`)}
+      footer={m(
+        msg(
+          "While the pill's mic is on, the changed parts of the active display go to the click finder, so clicks don't wait for an upload. It keeps the last 10 in memory only and erases them when the mic goes off. Only used with a click finder URL, never through TruSphere.",
+        ),
+      )}
+    >
+      <ValueRow
+        label={title}
+        value={fpsLabel(props.fps)}
+        chevron="down"
+        disabled={props.disabled}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={`${title}, ${fpsLabel(props.fps)}`}
+            items={TANDEM_STREAM_FPS_OPTIONS.map((fps) => ({
+              id: String(fps),
+              title: fpsLabel(fps),
+              group: "",
+              on: fps === props.fps,
+            }))}
+            onSelect={(id) => {
+              const fps = TANDEM_STREAM_FPS_OPTIONS.find((option) => String(option) === id);
+              if (fps !== undefined) props.onSave({ desktopControlStreamFps: fps });
+            }}
+          />
+        }
+      />
+    </GroupedSection>
+  );
+}
+
+function ClickFinderSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly viaTruSphere: boolean;
+  readonly viaTruSphereDisabled: boolean;
   readonly savedUrl: string;
   readonly keySaved: boolean;
   readonly urlDisabled: boolean;
@@ -330,6 +424,10 @@ function ClickFinderSection(props: {
   const [url, setUrl] = useState<string | null>(null);
   const [key, setKey] = useState("");
   const [revision, setRevision] = useState(0);
+  const status = AsyncResult.getOrElse(
+    useAtomValue(clickFinderStatus({ environmentId: props.environmentId, input: {} })),
+    () => null,
+  );
   const saveUrl = (next: string) => {
     props.onSave({ desktopControlClickFinderUrl: next.trim() });
     setUrl(null);
@@ -345,10 +443,18 @@ function ClickFinderSection(props: {
       title={m(msg`Tandem click finder on ${{ machine: props.label }}`)}
       footer={m(
         msg(
-          'A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave the URL empty to turn this off. The key is sent to it as a bearer token.',
+          'A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Without a URL it goes through your signed-in TruSphere account, where clicks take turns when several people click at once. The key is sent to the URL as a bearer token.',
         ),
       )}
     >
+      <ToggleRow
+        key="via-trusphere"
+        title={m(msg("Use TruSphere click finder"))}
+        {...(status === null ? {} : { description: clickFinderStatusLabel(status, m) })}
+        value={props.viaTruSphere}
+        disabled={props.viaTruSphereDisabled}
+        onChange={(value) => props.onSave({ desktopControlClickFinderViaTruSphere: value })}
+      />
       <FieldRow
         key={`url:${revision}:${props.savedUrl}`}
         label={m(msg("Click finder URL"))}
