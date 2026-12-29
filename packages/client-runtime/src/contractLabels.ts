@@ -321,6 +321,7 @@ const CLICK_FINDER_STATE_LABELS: Record<
   string | Msg
 > = {
   off: msg("No click finder is set up."),
+  "signed-out": msg("Sign in to TruSphere to use the click finder."),
   direct: msg("Using your click finder URL, which doesn't say how many people are on it."),
   offline: msg(
     "The click finder is offline. Agents click by looking at screenshots until it's back.",

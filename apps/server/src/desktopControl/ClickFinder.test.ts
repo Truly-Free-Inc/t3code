@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { SignedHttpError } from "@t3tools/extension-api";
 import * as Deferred from "effect/Deferred";
@@ -8,6 +10,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as KevBinding from "../bots/KevBinding.ts";
+import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import {
@@ -53,6 +58,14 @@ describe("parsePoint", () => {
     expect(parsePoint('{"x": 1200, "y": 5}')).toBeUndefined();
   });
 });
+
+/** This server's real TruSphere binding store, with nobody bound. */
+const unbound = KevBinding.layerLive.pipe(
+  Layer.provide(ServerSettingsService.layerTest({})),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-click-finder-test-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 describe("ClickFinder routing", () => {
   it.effect("uses the signed-in TruSphere proxy by default when no custom URL is set", () =>
@@ -197,6 +210,70 @@ describe("ClickFinder routing", () => {
         expect(told).toEqual([3]);
         yield* Deferred.succeed(answer, undefined);
         expect(yield* Fiber.join(click)).toEqual({ x: 1, y: 2 });
+      }).pipe(Effect.provide(withTruSphere(signedLayer)));
+    }),
+  );
+
+  it.effect(
+    "turns an unusable click finder URL off instead of sending the screen to TruSphere",
+    () =>
+      Effect.gen(function* () {
+        const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>
+          Effect.die("a mistyped URL must not send the screen elsewhere"),
+        );
+        const testLayer = layer.pipe(
+          Layer.provide(
+            ServerSettingsService.layerTest({ desktopControlClickFinderUrl: "192.168.1.5:8091" }),
+          ),
+          Layer.provide(signedLayer),
+        );
+        yield* Effect.gen(function* () {
+          const finder = yield* ClickFinder;
+          expect(yield* finder.configured).toBe(false);
+          expect(yield* finder.status).toEqual({ state: "off" });
+          yield* Effect.flip(finder.locate(SAMPLE_FRAME, "the Send button"));
+        }).pipe(Effect.provide(testLayer));
+      }),
+  );
+
+  it.effect("reads as signed out, not set up, without a TruSphere sign-in", () =>
+    Effect.gen(function* () {
+      const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>
+        Effect.die("nobody is signed in"),
+      );
+      yield* Effect.gen(function* () {
+        const finder = yield* ClickFinder;
+        expect(yield* finder.configured).toBe(false);
+        expect(yield* finder.status).toEqual({ state: "signed-out" });
+        const error = yield* Effect.flip(finder.locate(SAMPLE_FRAME, "the Send button"));
+        expect(error.reason).toContain("sign in to TruSphere");
+      }).pipe(Effect.provide(withTruSphere(signedLayer).pipe(Layer.provide(unbound))));
+    }),
+  );
+
+  it.effect("says in plain words why TruSphere did not answer", () =>
+    Effect.gen(function* () {
+      let status = 503;
+      let code = "CLICK_FINDER_UNAVAILABLE";
+      const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>
+        Effect.succeed({
+          status,
+          headers: {},
+          body: encoder.encode(JSON.stringify({ success: false, code })),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const reason = (yield* ClickFinder).locate(SAMPLE_FRAME, "the Send button").pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        );
+        expect(yield* reason).toContain("offline right now");
+        status = 429;
+        code = "RATE_LIMITED";
+        expect(yield* reason).toContain("too many requests");
+        status = 404;
+        code = "NOT_FOUND";
+        expect(yield* reason).toContain("not turned on");
       }).pipe(Effect.provide(withTruSphere(signedLayer)));
     }),
   );

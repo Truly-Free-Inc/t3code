@@ -5,6 +5,8 @@ import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -63,6 +65,8 @@ const setup = (options: {
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
   /** How many people the click finder says hold each click up; unset means it is not busy. */
   readonly busyWith?: number;
+  /** Runs while the click finder is looking, as things can happen before it answers. */
+  readonly whileFinding?: () => Effect.Effect<void>;
   /** Frame payloads returned in turn; unset yields a distinct string per capture. */
   readonly frames?: ReadonlyArray<string>;
   /** Listening stream events from the helper. */
@@ -105,6 +109,7 @@ const setup = (options: {
       }),
     locate: (frame, description, onBusy) =>
       Effect.gen(function* () {
+        if (options.whileFinding !== undefined) yield* options.whileFinding();
         if (options.busyWith !== undefined) yield* onBusy?.(options.busyWith) ?? Effect.void;
         asked.push({ width: frame.width, description });
         const answer = answers.shift();
@@ -899,6 +904,125 @@ describe("DesktopControl", () => {
       expect(notices).toEqual(["3 people clicking, slower than usual", ""]);
     }).pipe(Effect.provide(layer));
   });
+
+  const other = { threadId: ThreadId.make("thread-b") };
+  const acting = (times: number, found: ReadonlyArray<{ x: number; y: number }>) => {
+    let left = times;
+    let desktop: DesktopControl.DesktopControl["Service"] | undefined;
+    const made = setup({
+      found,
+      whileFinding: () =>
+        Effect.gen(function* () {
+          if (left-- <= 0 || desktop === undefined) return;
+          yield* TestClock.adjust("2 seconds");
+          yield* desktop.act({ commands: "press cmd+n" }, other).pipe(Effect.orDie);
+          yield* TestClock.adjust("1 second");
+        }),
+    });
+    const click = Effect.gen(function* () {
+      desktop = yield* DesktopControl.DesktopControl;
+      return yield* desktop.act({ display: 1, commands: 'click "Send"' }, thread);
+    }).pipe(Effect.provide(made.layer));
+    return { ...made, click };
+  };
+
+  it.effect("looks again when something acted on the screen before the answer came", () => {
+    const { sent, asked, click } = acting(1, [
+      { x: 100, y: 100 },
+      { x: 500, y: 500 },
+      { x: 500, y: 500 },
+    ]);
+    return Effect.gen(function* () {
+      const result = yield* click;
+      expect(result.results[0]!.status).toBe("done");
+      expect(asked.length).toBeGreaterThan(1);
+      const step = sent.at(-1)![0]!;
+      // The first answer, from before the other agent acted, would be far left of the middle.
+      expect(step.kind === "click" && step.at!.x).toBeGreaterThan(-2000);
+    });
+  });
+
+  it.effect("fails the click when the screen keeps being acted on", () => {
+    const { sent, click } = acting(
+      9,
+      Array.from({ length: 9 }, () => ({ x: 500, y: 500 })),
+    );
+    return Effect.gen(function* () {
+      const result = yield* click;
+      expect(result.results[0]).toMatchObject({ status: "failed" });
+      expect(result.results[0]!.detail).toContain("screen changed");
+      expect(sent.flat().some((step) => step.kind === "click")).toBe(false);
+    });
+  });
+
+  it.effect("does not click when the user stopped Tandem while the finder was looking", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const { sent, layer } = setup({
+        stops,
+        found: [{ x: 500, y: 500 }],
+        whileFinding: () =>
+          Queue.offer(stops, "escape").pipe(
+            Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 20 }))),
+          ),
+      });
+      const error = yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* Effect.yieldNow;
+        return yield* Effect.flip(desktop.act({ display: 1, commands: 'click "Send"' }, thread));
+      }).pipe(Effect.provide(layer));
+      expect(error.message).toContain("stopped Tandem");
+      expect(sent).toEqual([]);
+    }),
+  );
+
+  it.live("keeps the Mac helper when a pill notice is cut short", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      // Answers in order, a notice late; `front.pid` tells whether the same process is still running.
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+let last = Promise.resolve();
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, op } = JSON.parse(line);
+  const reply = { id, ok: true, displays: [], front: { pid: process.pid, name: "x" }, pointer: { x: 0, y: 0 }, accessibility: true, screenRecording: true, ink: [] };
+  if (op === "notice") console.log(JSON.stringify({ event: "opened" }));
+  last = last.then(() => new Promise((done) => setTimeout(() => {
+    console.log(JSON.stringify(reply));
+    done();
+  }, op === "notice" ? 150 : 0)));
+});
+`,
+      );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.gen(function* () {
+        const mac = yield* DesktopControl.MacHelper;
+        const before = yield* mac.info;
+        const received = yield* mac.prompts.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const notice = yield* mac.notice("3 people clicking").pipe(Effect.forkChild);
+        yield* Fiber.join(received);
+        yield* Fiber.interrupt(notice);
+        expect((yield* mac.info).front).toEqual(before.front);
+      }).pipe(
+        Effect.provide(
+          DesktopControl.layerMacHelper.pipe(
+            Layer.provide(
+              Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: helper }),
+            ),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect("zooms to 800x600 immediately when display shrink is at least 2.5x", () => {
     const superUltrawide: DesktopControl.HelperInfo = {

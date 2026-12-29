@@ -14,6 +14,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import * as KevBinding from "../bots/KevBinding.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 
@@ -235,35 +236,52 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const settings = yield* ServerSettingsService;
   const signedHttp = yield* Effect.serviceOption(SignedHttpClient.SignedHttpClient);
+  const binding = yield* Effect.serviceOption(KevBinding.KevBinding);
 
-  const endpoint: Effect.Effect<ClickFinderTarget | undefined> = Effect.gen(function* () {
-    const current = yield* settings.getSettings.pipe(Effect.option);
-    if (Option.isNone(current)) return undefined;
-
-    // A configured direct URL always wins over the TruSphere proxy.
-    const url = current.value.desktopControlClickFinderUrl.trim().replace(/\/+$/, "");
-    if (url !== "" && URL.canParse(url)) {
-      const key = yield* requireSettingsSecretLiteral(
-        current.value.desktopControlClickFinderKey,
-        current.value.secretProviders,
-      ).pipe(Effect.orElseSucceed(() => ""));
-      return {
-        kind: "direct",
-        url: `${url}/v1/chat/completions`,
-        frames: `${url}/v1/frames`,
-        key,
-      } as const;
-    }
-
-    if (current.value.desktopControlClickFinderViaTruSphere && Option.isSome(signedHttp)) {
-      const base = yield* signedHttp.value.baseUrl.pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(base)) {
-        return { kind: "trusphere", client: signedHttp.value } as const;
-      }
-    }
-
-    return undefined;
+  const signedIn = Option.match(binding, {
+    onNone: () => Effect.succeed(true),
+    onSome: ({ account }) => Effect.map(account, Option.isSome),
   });
+
+  /** Where clicks go: undefined when nowhere, "signed-out" when a sign-in would do. */
+  const route: Effect.Effect<ClickFinderTarget | "signed-out" | undefined> = Effect.gen(
+    function* () {
+      const current = yield* settings.getSettings.pipe(Effect.option);
+      if (Option.isNone(current)) return undefined;
+
+      // A configured direct URL always wins over the TruSphere proxy.
+      const url = current.value.desktopControlClickFinderUrl.trim().replace(/\/+$/, "");
+      if (url !== "") {
+        // A mistyped address must not send the screen to TruSphere instead.
+        if (!URL.canParse(url)) return undefined;
+        const key = yield* requireSettingsSecretLiteral(
+          current.value.desktopControlClickFinderKey,
+          current.value.secretProviders,
+        ).pipe(Effect.orElseSucceed(() => ""));
+        return {
+          kind: "direct",
+          url: `${url}/v1/chat/completions`,
+          frames: `${url}/v1/frames`,
+          key,
+        } as const;
+      }
+
+      if (current.value.desktopControlClickFinderViaTruSphere && Option.isSome(signedHttp)) {
+        const base = yield* signedHttp.value.baseUrl.pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (Option.isSome(base)) {
+          if (!(yield* signedIn)) return "signed-out";
+          return { kind: "trusphere", client: signedHttp.value } as const;
+        }
+      }
+
+      return undefined;
+    },
+  );
+  const endpoint = route.pipe(
+    Effect.map((target) => (target === "signed-out" ? undefined : target)),
+  );
 
   const send = (request: HttpClientRequest.HttpClientRequest, key: string) =>
     request.pipe(
@@ -314,9 +332,10 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed((): DesktopClickFinderStatus => ({ state: "unreachable" })),
       );
 
-  const status = endpoint.pipe(
+  const status = route.pipe(
     Effect.flatMap((target): Effect.Effect<DesktopClickFinderStatus> => {
       if (target === undefined) return Effect.succeed({ state: "off" });
+      if (target === "signed-out") return Effect.succeed({ state: "signed-out" });
       return target.kind === "direct"
         ? Effect.succeed({ state: "direct" })
         : statusFrom(target.client);
@@ -415,7 +434,13 @@ const make = Effect.gen(function* () {
     description: string,
     onBusy: (people: number) => Effect.Effect<void> = () => Effect.void,
   ) {
-    const target = yield* endpoint;
+    const target = yield* route;
+    if (target === "signed-out") {
+      return yield* new ClickFinderError({
+        reason:
+          "Clicking by description needs the user to sign in to TruSphere in The Hub. Use X Y instead.",
+      });
+    }
     if (target === undefined) {
       return yield* new ClickFinderError({
         reason:
@@ -494,6 +519,9 @@ const make = Effect.gen(function* () {
             "The click finder is busy with other people's clicks, and this one waited too long for its turn. It is not broken: tell the user it is busy, then try again or use X Y.",
         });
       }
+      if (response.status === 429) return yield* failed("is getting too many requests right now");
+      if (response.status === 503) return yield* failed("is offline right now");
+      if (response.status === 404) return yield* failed("is not turned on for this user yet");
       if (response.status < 200 || response.status >= 300) {
         return yield* failed(`answered ${response.status}`);
       }

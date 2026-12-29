@@ -228,7 +228,9 @@ export const DesktopClickFinderStatus = Schema.Union([
     people: Schema.Int,
     waiting: Schema.Int,
   }),
-  Schema.Struct({ state: Schema.Literals(["off", "direct", "offline", "unreachable"]) }),
+  Schema.Struct({
+    state: Schema.Literals(["off", "signed-out", "direct", "offline", "unreachable"]),
+  }),
 ]);
 export type DesktopClickFinderStatus = typeof DesktopClickFinderStatus.Type;
 

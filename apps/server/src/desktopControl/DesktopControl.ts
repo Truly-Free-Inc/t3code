@@ -981,6 +981,8 @@ const STOPPED: Readonly<Record<StopReason, string>> = {
 };
 
 /** A pill request stopped the batch; it is the thread's next message. */
+const STOPPED_THIS_TURN =
+  "The user stopped Tandem for this turn. Don't use it again until they send a new message.";
 const STEERED =
   "The user sent you a new request from the Tandem pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
 const USER_INTERRUPTED =
@@ -1551,9 +1553,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (map.has(threadId)) {
       const current = yield* turns.current(threadId);
       if (current !== null && current.run === map.get(threadId)) {
-        return yield* unavailable(
-          "The user stopped Tandem for this turn. Don't use it again until they send a new message.",
-        );
+        return yield* unavailable(STOPPED_THIS_TURN);
       }
       yield* Ref.update(stopped, (all) => {
         const next = new Map(all);
@@ -1562,6 +1562,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       });
     }
     yield* Ref.set(owner, threadId);
+  });
+
+  /** Fails when the user stopped Tandem since `admit` let this call in, which cleared older stops. */
+  const stillAdmitted = Effect.fn("DesktopControl.stillAdmitted")(function* (caller: Caller) {
+    if (caller.threadId === undefined || !(yield* Ref.get(stopped)).has(caller.threadId)) return;
+    return yield* unavailable(STOPPED_THIS_TURN);
   });
 
   const ready = Effect.gen(function* () {
@@ -1808,8 +1814,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         );
     });
 
-  /** A description to global points: once on the frame, then zoomed in when shrunk past 2.5x or on an unchanged retry. */
-  const locate = Effect.fn("DesktopControl.locate")(function* (
+  /** A description to global points, and when the frame it was found on was taken: once on the frame, then zoomed in when shrunk past 2.5x or on an unchanged retry. */
+  const locateOnce = Effect.fn("DesktopControl.locateOnce")(function* (
     display: HelperDisplay,
     description: string,
     threadId: ThreadId | undefined,
@@ -1830,6 +1836,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       return {
         point: ClickFinder.tileToGlobal(display, tile.rect, found),
         width: tile.width,
+        takenAt: tile.takenAt,
         frameKey: `tile:${tile.frameId}`,
       };
     });
@@ -1845,10 +1852,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           y: display.y + (found.y / 1000) * display.height,
         },
         width: shot.width,
+        takenAt: shot.takenAt,
         frameKey: shot.data,
       };
     }
     const { x, y } = rough.point;
+    const { takenAt } = rough;
     const normalizedDescription = description.trim().toLowerCase();
     const previous = yield* Ref.get(lastSinglePassLocate);
     const retryUnchanged =
@@ -1862,7 +1871,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         description: normalizedDescription,
         data: rough.frameKey,
       });
-      return { x, y };
+      return { point: { x, y }, takenAt };
     }
     yield* Ref.set(lastSinglePassLocate, undefined);
     // Prefer a fresh streamed sub-tile on heavily shrunk displays before capturing a crop.
@@ -1873,7 +1882,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           { x: x - display.x, y: y - display.y },
         ),
       );
-      if (closer !== undefined) return closer.point;
+      if (closer !== undefined) {
+        return { point: closer.point, takenAt: Math.min(takenAt, closer.takenAt) };
+      }
     }
     // Focus on an ~800x600 crop around the first-pass point rather than half the display.
     const width = Math.min(ZOOM_CROP_WIDTH, display.width);
@@ -1887,9 +1898,32 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* observed(capturedAt);
     const fine = yield* find({ data, ...size }, description);
     return {
-      x: display.x + left + (fine.x / 1000) * width,
-      y: display.y + top + (fine.y / 1000) * height,
+      point: {
+        x: display.x + left + (fine.x / 1000) * width,
+        y: display.y + top + (fine.y / 1000) * height,
+      },
+      // The crop was placed by the first look, so it is only as good as that one.
+      takenAt,
     };
+  });
+
+  /**
+   * `locateOnce`, looking again once if something acted on the screen before the answer came: the
+   * point is where the thing was then.
+   */
+  const locate = Effect.fn("DesktopControl.locate")(function* (
+    display: HelperDisplay,
+    description: string,
+    threadId: ThreadId | undefined,
+  ) {
+    for (let look = 0; look < 2; look++) {
+      const { point, takenAt } = yield* locateOnce(display, description, threadId);
+      if ((yield* Ref.get(lastAction)) <= takenAt) return point;
+    }
+    return yield* new ClickFinder.ClickFinderError({
+      reason:
+        "The screen changed while the click finder was looking, twice. Look at the screen, then try again.",
+    });
   });
 
   const look = Effect.fn("DesktopControl.look")(function* (
@@ -2155,6 +2189,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       const started = yield* Clock.currentTimeMillis;
       const point = yield* locate(display, described, caller.threadId).pipe(Effect.result);
       const ms = (yield* Clock.currentTimeMillis) - started;
+      yield* stillAdmitted(caller);
       if (point._tag === "Failure") {
         const failure = point.failure;
         results[index] = {
@@ -2450,7 +2485,15 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
 
   // The helper answers one request at a time, in order, so a request is one line out and the next
   // line back.
-  const request = (body: Record<string, unknown>, timeout: Duration.Input | undefined) =>
+  /**
+   * `whole` finishes once sent, even if its caller is interrupted: a reply nobody took would answer
+   * the next request, which ends the helper.
+   */
+  const request = (
+    body: Record<string, unknown>,
+    timeout: Duration.Input | undefined,
+    whole = false,
+  ) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
         const running = Option.getOrUndefined(yield* Ref.get(current)) ?? (yield* start);
@@ -2486,7 +2529,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
           );
         }
         return value;
-      }),
+      }).pipe(whole ? Effect.uninterruptible : (exchange) => exchange),
     );
 
   const unreadable = () =>
@@ -2533,7 +2576,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const status = (working: boolean, text: string) =>
     request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
   const notice = (text: string) =>
-    request({ op: "notice", text }, Duration.seconds(5)).pipe(Effect.flatMap(done));
+    request({ op: "notice", text }, Duration.seconds(5), true).pipe(Effect.flatMap(done));
   const reply = (text: string) =>
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
@@ -2579,8 +2622,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   });
 });
 
+export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());
+
 export const layer = Layer.effect(DesktopControl, make()).pipe(
-  Layer.provide(Layer.effect(MacHelper, makeMacHelper())),
+  Layer.provide(layerMacHelper),
   Layer.provide(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
   Layer.provide(TandemTaskLedger.layer),
