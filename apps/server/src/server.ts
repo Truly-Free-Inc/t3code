@@ -1705,8 +1705,10 @@ export const layerApplication = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
-      Layer.provideMerge(MemoryMonitor.layer),
-      Layer.provideMerge(DesktopControl.layerLauncher),
+      // Grouped with the memory monitor, which pings that pill, to stay within pipe's 20 steps.
+      Layer.provideMerge(
+        MemoryMonitor.layer.pipe(Layer.provideMerge(DesktopControl.layerLauncher)),
+      ),
       Layer.provideMerge(Layer.merge(TandemTaskLedger.layer, ClickFinder.layer)),
       Layer.provideMerge(Layer.merge(layerTruSphereSignedHttp, KevBinding.layerLive)),
       Layer.provideMerge(layerRuntimeServices),
