@@ -65,9 +65,7 @@ export function TruSphereAccountView(props: { readonly onClose: () => void }) {
       props.onClose();
       return;
     }
-    if (!result.cancelled && result.error) {
-      setError(result.error);
-    }
+    if (result.error !== null) setError(m(result.error));
   };
 
   const handleSignOut = () => {
@@ -87,7 +85,9 @@ export function TruSphereAccountView(props: { readonly onClose: () => void }) {
           })
           .catch(() => {
             setBusy(null);
-            setError(gt`Could not finish signing out. Please try again.`);
+            setError(
+              gt`Some of your account is still on this phone. Restart the app to finish signing out.`,
+            );
           });
       },
     });

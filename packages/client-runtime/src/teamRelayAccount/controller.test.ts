@@ -1,15 +1,13 @@
-import {
-  TEAM_RELAY_SESSION_TOKEN,
-  type PendingTruSphereSignIn,
-  type TeamRelayAccount,
-} from "@t3tools/client-runtime/team-relay-account";
 import * as Exit from "effect/Exit";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { TeamRelayAccount } from "./account.ts";
 import {
   createTeamRelayAccountController,
   type TeamRelayAccountControllerDeps,
-} from "./teamRelayAccountController";
+} from "./controller.ts";
+import { TEAM_RELAY_SESSION_TOKEN } from "./managedRelay.ts";
+import type { PendingTruSphereSignIn } from "./signIn.ts";
 
 const CONFIG = {
   relayUrl: "https://chat.example.test",
@@ -103,7 +101,6 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
     clearOnboarding: () => {
       onboardingCleared += 1;
     },
-    resolveMessage: async () => (value) => (typeof value === "string" ? value : String(value)),
     ...overrides,
   };
 
@@ -200,5 +197,77 @@ describe("createTeamRelayAccountController", () => {
     expect(s.stored).toBeNull();
     expect(s.dpopDeletions).toBe(1);
     expect(s.cleaned).toEqual(["person-sam"]);
+  });
+
+  const asSam: Partial<TeamRelayAccountControllerDeps> = {
+    finishSignIn: async () => Exit.succeed(ACCOUNT_SAM),
+  };
+
+  it("lets nobody else in while the last person's data can't be removed", async () => {
+    let blocked = true;
+    const cleaned: Array<string | null> = [];
+    const h = createHarness({
+      ...asSam,
+      cleanUpAccountData: async (accountId) => {
+        if (blocked) throw new Error("drafts could not be archived");
+        cleaned.push(accountId);
+      },
+    });
+    await h.controller.restore();
+    h.seed(ACCOUNT_PAT);
+
+    await expect(h.controller.signOut()).rejects.toThrow();
+    expect(h.state().stored).toBeNull();
+
+    expect(await h.controller.signIn()).toMatchObject({ ok: false, error: expect.anything() });
+    expect(h.state()).toMatchObject({ current: null, stored: null, session: null });
+    // The key Sam just got is no use to anyone, so it doesn't stay valid.
+    expect(h.state().revoked).toEqual(["person-pat", "person-sam"]);
+
+    blocked = false;
+    expect(await h.controller.signIn()).toEqual({ ok: true, account: ACCOUNT_SAM });
+    expect(cleaned).toHaveLength(1);
+  });
+
+  it("finishes a sign-out the app was closed in the middle of", async () => {
+    const h = createHarness({ getDraftOwner: async () => "person-pat" });
+    await h.controller.restore();
+    expect(h.state()).toMatchObject({ current: null, loaded: true, cleaned: ["person-pat"] });
+  });
+
+  it("keeps the account when secure storage is only unreadable for now", async () => {
+    let locked = true;
+    const h = createHarness({
+      loadStoredAccount: async () => {
+        if (locked) throw new Error("locked");
+        return ACCOUNT_PAT;
+      },
+    });
+    await h.controller.restore();
+    expect(h.state()).toMatchObject({ current: null, cleaned: [], dpopDeletions: 0 });
+
+    locked = false;
+    await h.controller.restore();
+    expect(h.state().current).toEqual(ACCOUNT_PAT);
+  });
+
+  it("reports a browser or storage failure and revokes a key it couldn't save", async () => {
+    const noBrowser = createHarness({
+      openBrowserAuth: async () => {
+        throw new Error("no browser");
+      },
+    });
+    expect(await noBrowser.controller.signIn()).toMatchObject({
+      ok: false,
+      error: expect.anything(),
+    });
+
+    const noStorage = createHarness({
+      saveStoredAccount: async () => {
+        throw new Error("keychain");
+      },
+    });
+    expect(await noStorage.controller.signIn()).toMatchObject({ ok: false });
+    expect(noStorage.state()).toMatchObject({ current: null, revoked: ["person-pat"] });
   });
 });

@@ -126,8 +126,12 @@ function Conversation(props: {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const prefs = useMessagingPrefs();
+  const historyInput = {
+    conversation,
+    ...(rootId !== null ? { threadRootId: rootId } : {}),
+  };
   const newest = useEnvironmentQuery(
-    teamRelayEnvironment.chatHistory({ environmentId, input: { conversation } }),
+    teamRelayEnvironment.chatHistory({ environmentId, input: historyInput }),
   );
   const live = useEnvironmentQuery(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation } }),
@@ -151,7 +155,6 @@ function Conversation(props: {
   const [toast, setToast] = useState<string | null>(null);
   const lastReadSent = useRef<string | null>(null);
   const lastTypedSent = useRef(0);
-  const rootFetched = useRef(false);
   const presenceNow = usePresenceClock();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the transient action toast after 2 seconds.
@@ -209,33 +212,12 @@ function Conversation(props: {
     void act({ environmentId, input: read });
   }, [act, environmentId, lastReadSent, read, readKey]);
 
-  const rootMissing =
-    rootId !== null &&
-    newest.data !== null &&
-    !items.some((item) => item.kind === "message" && item.message.id === rootId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a thread on an older message isn't in the newest page, so its page is fetched from the relay once.
-  useEffect(() => {
-    if (!rootMissing || rootId === null || rootFetched.current) return;
-    rootFetched.current = true;
-    void act({
-      environmentId,
-      input: {
-        _tag: "fetchAround",
-        around: { conversation, eventId: rootId, before: 0, after: 100 },
-      },
-    }).then((result) => {
-      const page = result._tag === "Success" ? result.value.around : undefined;
-      if (page === undefined) setFailure(gt`Couldn't load this thread's first message.`);
-      else setOlder((pagesSoFar) => [...pagesSoFar, page]);
-    });
-  }, [act, conversation, environmentId, gt, rootFetched, rootId, rootMissing]);
-
   const loadOlder = async () => {
-    const oldest = items.find((item) => item.kind === "message");
+    const oldest = items.find((item) => item.kind === "message" && item.message.id !== rootId);
     const result = await fetchPage({
       environmentId,
       input: {
-        conversation,
+        ...historyInput,
         ...(oldest?.kind === "message" ? { before: oldest.message.createdAt } : {}),
         ...(lastPage?.nextCursor ? { cursor: lastPage.nextCursor } : {}),
       },
@@ -281,6 +263,8 @@ function Conversation(props: {
       environmentId,
       input: { _tag: "search", search: { query, groupIds: [groupId], limit: 50 } },
     });
+    const error = chatFailure(result, gt`Couldn't search messages.`);
+    if (error !== null) setFailure(error);
     return result._tag === "Success" ? (result.value.found ?? []) : [];
   };
 
@@ -407,7 +391,7 @@ function Conversation(props: {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingBottom: 16 }}
       >
-        {lastPage?.hasMore && rootId === null ? (
+        {lastPage?.hasMore ? (
           <View className="items-center py-3">
             <Button
               label={gt`Load earlier`}
@@ -617,7 +601,6 @@ function Conversation(props: {
         canReact={groupId !== null}
         canThread={groupId !== null && rootId === null}
         canForward={groupId !== null}
-        canPin={groupId !== null}
         isSaved={menuMessage !== null && savedIds.has(menuMessage.id)}
         readOnly={readOnly}
         onReact={(emoji) => {
@@ -650,22 +633,6 @@ function Conversation(props: {
         }}
         onCopyLink={() => {
           if (menuMessage !== null) void copyMessageLink(menuMessage);
-        }}
-        onTogglePin={() => {
-          if (groupId === null || menuMessage === null) return;
-          const nextPinned = !menuMessage.pinned;
-          void run(
-            {
-              _tag: "pin",
-              groupId,
-              eventId: menuMessage.id,
-              pinned: nextPinned,
-              clientOperationId: newClientOperationId(),
-            },
-            gt`Couldn't update pin.`,
-          ).then((done) => {
-            if (done !== null) setToast(nextPinned ? gt`Pinned` : gt`Unpinned`);
-          });
         }}
         onToggleSave={() => {
           if (menuMessage !== null) toggleSave(menuMessage);

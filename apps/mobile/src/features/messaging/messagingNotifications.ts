@@ -13,6 +13,7 @@ import { readMessagingPrefs } from "./messagingPrefsStore";
 import { messagingEnvironmentIdAtom, teamRelayEnvironment } from "./messagingState";
 
 const MESSAGING_ANDROID_CHANNEL_ID = "messaging-alerts";
+const HANDLED_LIMIT = 500;
 
 const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.isSuccess(result) ? result.value : null;
@@ -50,7 +51,6 @@ async function scheduleLocalMessagingNotification(input: {
       title,
       body,
       sound: true,
-      ...(Platform.OS === "android" ? { channelId: MESSAGING_ANDROID_CHANNEL_ID } : {}),
       // Opaque routing keys only; notificationPayload.ts routes these via messagingPushPath.
       data: {
         environmentId: input.environmentId,
@@ -58,8 +58,18 @@ async function scheduleLocalMessagingNotification(input: {
         ...(input.message.rootId ? { rootId: input.message.rootId } : {}),
       },
     },
-    trigger: null,
+    trigger: Platform.OS === "android" ? { channelId: MESSAGING_ANDROID_CHANNEL_ID } : null,
   });
+}
+
+/** Signing out: message alerts and due reminders already in the tray show the account's messages. */
+export async function dismissMessagingNotifications(): Promise<void> {
+  const presented = await Notifications.getPresentedNotificationsAsync();
+  await Promise.all(
+    presented
+      .filter(({ request }) => typeof request.content.data?.conversationKey === "string")
+      .map(({ request }) => Notifications.dismissNotificationAsync(request.identifier)),
+  );
 }
 
 /**
@@ -70,6 +80,8 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
   let watching: { readonly environmentId: EnvironmentId; readonly stop: () => void } | null = null;
   let overview: TeamRelayChatOverview | null = null;
   let lastSequence = 0;
+  // Reconnecting replays recent messages, so what was already handled is remembered by id.
+  const handled = new Set<string>();
 
   const stopWatching = () => {
     watching?.stop();
@@ -95,9 +107,16 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       (result) => {
         const state = valueOf(result);
         if (state === null || state.sequence <= lastSequence) return;
-        const fresh = state.events.filter((entry) => entry.sequence > lastSequence);
+        const fresh = state.events.filter(
+          (entry) => entry.sequence > lastSequence && !handled.has(entry.message.id),
+        );
         lastSequence = state.sequence;
         if (overview === null || fresh.length === 0) return;
+        for (const entry of fresh) handled.add(entry.message.id);
+        for (const id of handled) {
+          if (handled.size <= HANDLED_LIMIT) break;
+          handled.delete(id);
+        }
         const serverConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
         if (serverConfig?.settings.messagingDoNotDisturb === true) return;
         const overrides = readMessagingPrefs().notifyOverrides;
