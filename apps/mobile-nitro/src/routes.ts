@@ -1,6 +1,7 @@
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
@@ -63,13 +64,18 @@ export type AddProjectRoutes = {
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
   /** apps/mobile's MessagingConversation; `thread` opens one thread in it. */
+  NewMessage: { readonly environmentId: EnvironmentId };
   MessagingConversation: {
+    readonly focusComposer?: boolean;
     readonly environmentId: EnvironmentId;
     readonly conversationKey: string;
     readonly thread?: string;
   };
-  /** apps/mobile's BotDetail: status, chat, routines (read-only), kill switch and audit log. */
-  BotDetail: { readonly environmentId: EnvironmentId; readonly botId: string };
+  BotDetail: {
+    readonly page?: "chat" | "raw";
+    readonly environmentId: EnvironmentId;
+    readonly botId: string;
+  };
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
@@ -80,6 +86,7 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
   Thread: {
+    readonly botId?: string;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly title: string;
@@ -331,9 +338,12 @@ export type DetailRoutes = AddProjectRoutes & {
 
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
+export type WritingInstructions = "sourceControlWritingStyle" | "reviewGuideInstructions";
+
 export type SettingsRoutes = {
   Settings: undefined;
   Tandem: undefined;
+  Integrations: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
   Access: undefined;
@@ -400,10 +410,31 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  /** A long text of the Source control page, for everything the Settings filter selects. */
+  WritingInstructions: { readonly setting: WritingInstructions };
+  /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
+  TextSetting: {
+    readonly setting: TextSettingKey;
+    readonly draft?: {
+      readonly text: string;
+      readonly opened: { readonly keys: ReadonlyArray<string>; readonly saved: string | null };
+      readonly tried: boolean;
+    };
+  };
+  /** One forge for every environment the Settings filter selects. */
+  SourceControlHost: { readonly kind: SourceControlProviderKind };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;
   };
+  /** One of a forge's tokens or fields, over its page. Null adds a token. */
+  SourceControlCredential: {
+    readonly environmentId: EnvironmentId;
+    readonly kind: SourceControlProviderKind;
+    readonly credentialId: string | null;
+  };
+  /** One tracker for every environment the Settings filter selects. */
+  IssueTrackerOverview: { readonly tracker: string; readonly name: string };
   IssueTracker: {
     readonly environmentId: EnvironmentId;
     readonly tracker: string;

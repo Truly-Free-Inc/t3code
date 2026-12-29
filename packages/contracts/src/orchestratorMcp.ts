@@ -959,6 +959,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Set when a message has `context`, so an older receiver refuses instead of dropping it. */
   messageContext: Schema.optional(Schema.Boolean),
+  /** Set when the moved thread (or an ancestor) read personal Slack, so sharing stays blocked. */
+  personalSlackTainted: Schema.optional(Schema.Boolean),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
 });
@@ -1238,12 +1240,14 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
       description:
         "Owner-only file with the value. Read it inside commands and never print it. Deleted after 24 hours.",
     }),
+    note: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     status: Schema.Literal("saved"),
     files: Schema.Record(Schema.String, Schema.String).annotate({
       description: "One file per field name, used like `file`.",
     }),
+    note: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     status: Schema.Literals(["declined", "cancelled", "timed_out"]).annotate({
