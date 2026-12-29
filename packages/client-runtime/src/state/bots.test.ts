@@ -5,6 +5,7 @@ import { BotSecretRequestError, type BotSecretRequest } from "@t3tools/contracts
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  botActivityLabel,
   botKillSwitchRows,
   botKillSwitchSettled,
   botSecretRequestFailure,
@@ -113,5 +114,39 @@ describe("botSecretRequestFailure", () => {
     ]) {
       expect(botSecretRequestFailure(failure)).toBe("Could not save the secret. Try again.");
     }
+  });
+});
+
+describe("botActivityLabel", () => {
+  it("keeps credentials and internal tool names out of activity summaries", () => {
+    expect(
+      botActivityLabel({ kind: "admin", subject: "secret:GITHUB_SYNC_TOKEN", outcome: "used" }),
+    ).toBe("Accessed a saved credential");
+    expect(
+      botActivityLabel({
+        kind: "tool",
+        subject: "dynamic_tool:mcp__t3-code__unwatch_pull_request",
+        outcome: "completed",
+      }),
+    ).toBe("Stopped watching a pull request");
+    expect(
+      botActivityLabel({
+        kind: "future_action",
+        subject: "secret:PRIVATE",
+        outcome: "private-path",
+      }),
+    ).toBe("Other bot activity");
+  });
+
+  it("only describes a successful operation when it completed", () => {
+    const action = { kind: "tool", subject: "pull_request_create:162", outcome: "completed" };
+    expect(botActivityLabel(action)).toBe("Opened PR #162");
+    expect(botActivityLabel({ ...action, outcome: "failed" })).toBe("An action failed");
+    expect(botActivityLabel({ ...action, subject: "dynamic_tool:mcp__git__sync_upstream" })).toBe(
+      "Synced with upstream",
+    );
+    expect(botActivityLabel({ ...action, kind: "approval", outcome: "asked" })).toBe(
+      "Asked for approval",
+    );
   });
 });
