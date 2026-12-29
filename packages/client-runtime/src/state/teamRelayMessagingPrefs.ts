@@ -35,7 +35,7 @@ interface ConversationNotifyInput {
 export interface MessagingPrefsDevice {
   /** Synchronous, so a change made right after launch can't overwrite the saved file. */
   readonly read: () => string | null;
-  readonly write: (json: string) => void;
+  readonly write: (json: string) => Promise<void>;
   /** Resolves false when this phone won't show the notification. */
   readonly scheduleReminder?: (input: {
     readonly id: string;
@@ -72,11 +72,13 @@ export function createMessagingPrefsStore(
     load();
     return registry.get(atom);
   };
-  const save = (next: MessagingConversationPrefs) => {
+  const write = async (next: MessagingConversationPrefs) => {
     registry.set(atom, next);
     const json = encodePrefs(next);
-    if (Option.isSome(json)) device.write(json.value);
+    if (Option.isSome(json)) await device.write(json.value);
   };
+  /** A choice that couldn't be saved still holds until the app closes. */
+  const save = (next: MessagingConversationPrefs) => void write(next).catch(() => undefined);
 
   return {
     atom,
@@ -112,14 +114,18 @@ export function createMessagingPrefsStore(
       save(addMessageReminder(read(), input.reminder, nowMs));
       return true;
     },
-    /** Signing out: the next person on this phone must not see or be reminded of these messages. */
+    /**
+     * Signing out: the next person on this phone must not see or be reminded of these messages.
+     * Rejects when the saved file still has them.
+     */
     clear: async (): Promise<void> => {
       signOuts += 1;
       const { reminders } = read();
-      save(EMPTY_MESSAGING_PREFS);
-      await Promise.allSettled(
-        reminders.map((reminder) => device.cancelReminder?.(reminderId(reminder.messageId))),
-      );
+      const [emptied] = await Promise.allSettled([
+        write(EMPTY_MESSAGING_PREFS),
+        ...reminders.map((reminder) => device.cancelReminder?.(reminderId(reminder.messageId))),
+      ]);
+      if (emptied.status === "rejected") throw emptied.reason;
     },
   };
 }

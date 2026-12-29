@@ -70,8 +70,6 @@ export const createProof = Effect.fn("DpopProof.createProof")(function* (input: 
 export const layerSigner = <E, R>(options: {
   readonly keyStore: ManagedRelayDpopKeyLoadError["keyStore"];
   readonly loadOrCreateKey: Effect.Effect<DpopProofKey, E, R>;
-  /** Bumping this drops the cached key so sign-out can rotate it without restarting the runtime. */
-  readonly keyGeneration?: () => number;
 }) =>
   Layer.effect(
     ManagedRelayDpopSigner,
@@ -80,7 +78,7 @@ export const layerSigner = <E, R>(options: {
       const digest = yield* Digest.Digest;
       const context = yield* Effect.context<R>();
       const keyCache = yield* Cache.makeWith(
-        (_generation: number) =>
+        () =>
           options.loadOrCreateKey.pipe(
             Effect.flatMap((key) =>
               thumbprint(key.publicJwk).pipe(Effect.map((value) => ({ key, thumbprint: value }))),
@@ -93,7 +91,7 @@ export const layerSigner = <E, R>(options: {
           timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
         },
       );
-      const loadKey = Effect.suspend(() => Cache.get(keyCache, options.keyGeneration?.() ?? 0));
+      const loadKey = Cache.get(keyCache, undefined);
       return ManagedRelayDpopSigner.of({
         thumbprint: loadKey.pipe(
           Effect.map((loaded) => loaded.thumbprint),

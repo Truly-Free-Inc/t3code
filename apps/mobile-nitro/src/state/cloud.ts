@@ -45,13 +45,14 @@ import {
   TEAM_RELAY_CONFIG,
   TEAM_RELAY_RETURN_URL,
 } from "../cloud/config.ts";
-import { deleteDpopProofKey } from "../cloud/dpop.ts";
 import {
   deleteStoredTeamRelayAccount,
   getTeamRelayAccount,
   loadStoredTeamRelayAccount,
+  loadTeamRelayDataOwner,
   registerTeamRelayInactiveHandler,
   saveStoredTeamRelayAccount,
+  saveTeamRelayDataOwner,
   setTeamRelayAccountState,
 } from "../cloud/teamRelayStore.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
@@ -258,13 +259,18 @@ const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
     ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
 });
 
+/** Runs every step even when one fails, then rejects if any did. */
 async function removeAccountDataLocal(): Promise<void> {
-  await clearMessagingPrefs();
   await savePreferences({ accessibleNavigationTabs: [] }).catch(() => undefined);
-  for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
-    const result = await runAtomCommand(appAtomRegistry, command, undefined);
+  const [prefs, ...results] = await Promise.all([
+    Promise.allSettled([clearMessagingPrefs()]),
+    runAtomCommand(appAtomRegistry, environmentCatalog.removeRelayEnvironments, undefined),
+    runAtomCommand(appAtomRegistry, resetRelayTokenCache, undefined),
+  ]);
+  for (const result of results) {
     if (result._tag !== "Success") throw squashAtomCommandFailure(result);
   }
+  if (prefs[0].status === "rejected") throw prefs[0].reason;
 }
 
 const truSphereAccount = createTeamRelayAccountController({
@@ -289,7 +295,8 @@ const truSphereAccount = createTeamRelayAccountController({
   loadStoredAccount: async () => loadStoredTeamRelayAccount(),
   saveStoredAccount: async (account) => saveStoredTeamRelayAccount(account),
   deleteStoredAccount: async () => deleteStoredTeamRelayAccount(),
-  deleteDpopProofKey: async () => deleteDpopProofKey(t3Platform()),
+  loadDataOwner: async () => loadTeamRelayDataOwner(),
+  saveDataOwner: async (accountId) => saveTeamRelayDataOwner(accountId),
   startSignIn: (input) => commandValue(runAtomCommand(appAtomRegistry, startSignInCommand, input)),
   openBrowserAuth: async (authorizeUrl) => {
     waitingForReturn?.resolve({ type: "cancel" });
@@ -302,7 +309,6 @@ const truSphereAccount = createTeamRelayAccountController({
   finishSignIn: (input) =>
     commandValue(runAtomCommand(appAtomRegistry, finishSignInCommand, input)),
   revokeKey: (account) => commandValue(runAtomCommand(appAtomRegistry, revokeKeyCommand, account)),
-  getDraftOwner: async () => null,
   restoreDrafts: async () => undefined,
   cleanUpAccountData: removeAccountDataLocal,
   requestOnboarding: () => undefined,

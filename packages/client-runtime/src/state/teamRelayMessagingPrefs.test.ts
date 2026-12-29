@@ -10,13 +10,17 @@ const REFERENCE = {
   excerpt: "Check this",
 };
 
-function makePhone(options: { readonly notificationsAllowed: boolean }) {
+function makePhone(options: {
+  readonly notificationsAllowed: boolean;
+  readonly diskFull?: () => boolean;
+}) {
   let file: string | null = null;
   const scheduled = new Set<string>();
   const open = () =>
     createMessagingPrefsStore(AtomRegistry.make(), {
       read: () => file,
-      write: (json) => {
+      write: async (json) => {
+        if (options.diskFull?.()) throw new Error("disk full");
         file = json;
       },
       scheduleReminder: async ({ id }) => {
@@ -52,6 +56,17 @@ describe("createMessagingPrefsStore", () => {
     const next = phone.open().read();
     expect(next.savedMessages).toEqual([]);
     expect(next.reminders).toEqual([]);
+    expect(phone.scheduled.size).toBe(0);
+  });
+
+  it("says so when the last person's messages are still on disk", async () => {
+    let diskFull = false;
+    const phone = makePhone({ notificationsAllowed: true, diskFull: () => diskFull });
+    const store = phone.open();
+    store.toggleSaved({ ...REFERENCE, savedAt: 1 });
+    await store.remind(REMINDER);
+    diskFull = true;
+    await expect(store.clear()).rejects.toThrow("disk full");
     expect(phone.scheduled.size).toBe(0);
   });
 

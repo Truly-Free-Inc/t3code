@@ -31,6 +31,8 @@ async function ensureAndroidMessagingChannel(): Promise<void> {
 }
 
 async function scheduleLocalMessagingNotification(input: {
+  /** False once the person signed out, which can happen while this waits. */
+  readonly stillWatching: () => boolean;
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly conversationKey: string;
@@ -46,6 +48,7 @@ async function scheduleLocalMessagingNotification(input: {
     message: input.message,
     resolve,
   });
+  if (!input.stillWatching()) return;
   await Notifications.scheduleNotificationAsync({
     content: {
       title,
@@ -133,6 +136,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
           });
           if (reason === null) continue;
           void scheduleLocalMessagingNotification({
+            stillWatching: () => watching?.environmentId === environmentId,
             environmentId,
             overview,
             conversationKey: entry.key,

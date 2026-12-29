@@ -35,6 +35,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   TeamRelayChatAction,
+  TeamRelayChatHistory,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
   TeamRelayChatSearchHit,
@@ -110,11 +111,15 @@ function Conversation(props: {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const prefs = useMessagingPrefs();
+  const historyInput = {
+    conversation,
+    ...(rootId !== null ? { threadRootId: rootId } : {}),
+  };
   const newest = AsyncResult.getOrElse(
     useAtomValue(
       teamRelayEnvironment.chatHistory({
         environmentId,
-        input: { conversation, ...(rootId !== null ? { threadRootId: rootId } : {}) },
+        input: historyInput,
       }),
     ),
     () => null,
@@ -135,6 +140,9 @@ function Conversation(props: {
   const lastReadSent = useRef<string | null>(null);
   const lastTypedSent = useRef(0);
   const forwarding = useRef(false);
+  /** One id per message and destination, so trying again can't post it twice. */
+  const forwardOperations = useRef(new Map<string, string>());
+  const [older, setOlder] = useState<ReadonlyArray<TeamRelayChatHistory>>([]);
   const [presenceNow, setPresenceNow] = useState(() => Date.now());
 
   // Presence statuses lapse on this device's clock.
@@ -150,7 +158,8 @@ function Conversation(props: {
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
   const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
-  const items = mergeConversation(newest === null ? [] : [newest], live);
+  const items = mergeConversation(newest === null ? older : [newest, ...older], live);
+  const lastPage = older.at(-1) ?? newest;
   const shown: ReadonlyArray<MessagingTimelineItem> =
     rootId === null
       ? channelTimeline(items)
@@ -217,6 +226,25 @@ function Conversation(props: {
     );
   }, [environmentId, lastReadSent, read, readKey]);
 
+  const loadOlder = async () => {
+    const oldest = items.find((item) => item.kind === "message" && item.message.id !== rootId);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      teamRelayEnvironment.chatHistoryPage,
+      {
+        environmentId,
+        input: {
+          ...historyInput,
+          ...(oldest?.kind === "message" ? { before: oldest.message.createdAt } : {}),
+          ...(lastPage?.nextCursor ? { cursor: lastPage.nextCursor } : {}),
+        },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") setOlder((pages) => [...pages, result.value]);
+    else setFailure(m(msg("Couldn't load earlier messages.")));
+  };
+
   const openThread = (messageId: string) =>
     navigation.push("MessagingConversation", {
       environmentId,
@@ -255,17 +283,21 @@ function Conversation(props: {
       targetGroupId = started?.groupId;
     }
     if (targetGroupId === undefined) return;
+    const forwardKey = `${forwardingMessage.id}:${targetGroupId}`;
+    const operation = forwardOperations.current.get(forwardKey) ?? newClientOperationId();
+    forwardOperations.current.set(forwardKey, operation);
     const done = await run(
       {
         _tag: "forward",
         sourceGroupId: groupId,
         eventId: forwardingMessage.id,
         groupId: targetGroupId,
-        clientOperationId: newClientOperationId(),
+        clientOperationId: operation,
       },
       m(msg("Couldn't forward the message.")),
     );
     if (done !== null) {
+      forwardOperations.current.delete(forwardKey);
       setForwardingMessage(null);
       briefToast(m(msg("Forwarded")));
     }
@@ -484,6 +516,14 @@ function Conversation(props: {
         }
       />
       <ScrollPage gap={4} paddingTop={8} paddingBottom={16} paddingHorizontal={16}>
+        {lastPage?.hasMore === true ? (
+          <Button
+            key="older"
+            compact
+            label={m(msg("Load earlier"))}
+            onPress={() => void loadOlder()}
+          />
+        ) : null}
         {confidential ? (
           <Text key="e2ee" fontSize={13} color={theme.muted} numberOfLines={0}>
             {m(msg("End-to-end encrypted. Only you and this person can read it."))}

@@ -601,6 +601,24 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
+    case "conversation": {
+      const params = {
+        environmentId: EnvironmentId.make(link.environmentId),
+        conversationKey: link.conversationKey,
+        ...(link.thread ? { thread: link.thread } : {}),
+      };
+      showDetailInTab(
+        hasTab("MessagingTab") ? "MessagingTab" : "SettingsTab",
+        { name: "MessagingConversation", params },
+        [],
+        (route) =>
+          route.name === "MessagingConversation" &&
+          routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).conversationKey === link.conversationKey &&
+          routeParams(route).thread === link.thread,
+      );
+      return;
+    }
     case "settings": {
       if (link.screen.name === "ScheduledTaskNew") {
         const environmentId = resolveScheduledTaskEnvironmentId(link.screen.environmentId);

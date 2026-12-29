@@ -1260,7 +1260,12 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const entry = yield* userEntry(environmentId);
               const remaining = routesAfterSignOut(connectionRoutes(entry));
-              if (remaining.length === 0) return yield* removeLocked(environmentId);
+              if (remaining.length === 0) {
+                // While a cache can't be cleared its entry stays, so cleanup finds it again.
+                yield* closeServiceScope(environmentId);
+                yield* cache.clear(environmentId);
+                return yield* removeLocked(environmentId);
+              }
               yield* replaceRoutesLocked(entry, remaining);
             }),
           ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),

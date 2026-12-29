@@ -7,7 +7,7 @@ import {
 import { t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 
-let writes: Promise<void> = Promise.resolve();
+let lastWrite: Promise<unknown> = Promise.resolve();
 
 const store = createMessagingPrefsStore(appAtomRegistry, {
   read: () => {
@@ -18,9 +18,9 @@ const store = createMessagingPrefsStore(appAtomRegistry, {
     }
   },
   write: (json) => {
-    writes = writes
-      .then(() => t3Platform().writeCacheFile(MESSAGING_PREFS_FILE, json))
-      .catch(() => undefined);
+    const write = lastWrite.then(() => t3Platform().writeCacheFile(MESSAGING_PREFS_FILE, json));
+    lastWrite = write.catch(() => undefined);
+    return write;
   },
 });
 

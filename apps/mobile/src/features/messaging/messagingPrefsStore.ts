@@ -20,14 +20,10 @@ const store = createMessagingPrefsStore(appAtomRegistry, {
       return null;
     }
   },
-  write: (json) => {
-    try {
-      const file = new File(Paths.document, MESSAGING_PREFS_FILE);
-      file.create({ intermediates: true, overwrite: true });
-      file.write(json);
-    } catch {
-      // Non-fatal: in-memory state still reflects the user's choice for this session.
-    }
+  write: async (json) => {
+    const file = new File(Paths.document, MESSAGING_PREFS_FILE);
+    file.create({ intermediates: true, overwrite: true });
+    file.write(json);
   },
   scheduleReminder: async ({ id, environmentId, reminder, title, body }) => {
     const permission = await runtime.runPromiseExit(requestAgentNotificationPermission);

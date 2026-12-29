@@ -9,6 +9,7 @@ import * as SecureStore from "expo-secure-store";
 import { appAtomRegistry } from "../../state/atom-registry";
 
 const TEAM_RELAY_ACCOUNT_STORAGE_KEY = "t3code.teamRelay.account.v1";
+const DATA_OWNER_STORAGE_KEY = "t3code.teamRelay.data-owner.v1";
 
 const decodeStoredAccount = Schema.decodeUnknownSync(TeamRelayAccountJson);
 const encodeStoredAccount = Schema.encodeSync(TeamRelayAccountJson);
@@ -61,6 +62,19 @@ export async function saveStoredTeamRelayAccount(account: TeamRelayAccount): Pro
 
 export async function deleteStoredTeamRelayAccount(): Promise<void> {
   await SecureStore.deleteItemAsync(TEAM_RELAY_ACCOUNT_STORAGE_KEY, secureStoreOptions());
+}
+
+/** The person whose computers, threads and messages are on this phone, signed in or not. */
+export async function loadTeamRelayDataOwner(): Promise<string | null> {
+  return (await SecureStore.getItemAsync(DATA_OWNER_STORAGE_KEY, secureStoreOptions())) || null;
+}
+
+export async function saveTeamRelayDataOwner(personId: string | null): Promise<void> {
+  if (personId === null) {
+    await SecureStore.deleteItemAsync(DATA_OWNER_STORAGE_KEY, secureStoreOptions());
+  } else {
+    await SecureStore.setItemAsync(DATA_OWNER_STORAGE_KEY, personId, secureStoreOptions());
+  }
 }
 
 type InactiveHandler = (account: TeamRelayAccount) => void;

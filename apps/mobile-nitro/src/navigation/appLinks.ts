@@ -83,6 +83,12 @@ export type AppLink =
       readonly issueKey: string;
       readonly host?: string;
     }
+  | {
+      readonly kind: "conversation";
+      readonly environmentId: string;
+      readonly conversationKey: string;
+      readonly thread?: string;
+    }
   | { readonly kind: "settings"; readonly screen: SettingsLinkScreen };
 
 export type SettingsLinkScreen =
@@ -353,6 +359,15 @@ export function parseAppLink(href: string): AppLink | null {
         { kind: "issue" as const, environmentId, projectId, tracker, scope, issueKey },
         host,
       );
+    }
+    case "messaging": {
+      const environmentId = decode(segments[1]);
+      const conversationKey = decode(segments[2]);
+      if (!environmentId || !conversationKey || segments.length !== 3) return null;
+      const thread = query.get("thread");
+      return thread
+        ? { kind: "conversation", environmentId, conversationKey, thread }
+        : { kind: "conversation", environmentId, conversationKey };
     }
     case "connect-onboarding":
       return segments.length === 1

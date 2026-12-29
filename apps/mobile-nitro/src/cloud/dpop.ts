@@ -37,7 +37,6 @@ export const DPOP_PROOF_KEY_STORAGE_KEY = "t3code.cloud.dpop-proof-key";
 export interface DpopNative {
   getSecureItem(key: string): string | undefined;
   setSecureItem(key: string, value: string): void;
-  removeSecureItem?(key: string): void;
   /** A 32-byte private scalar followed by its 65-byte uncompressed public point. */
   generateDpopKey(): ArrayBuffer;
   dpopKeyMatches(privateKey: ArrayBuffer, publicKey: ArrayBuffer): boolean;
@@ -112,17 +111,6 @@ const loadOrCreatePrivateJwk = Effect.fn("dpop.loadOrCreatePrivateJwk")(function
   });
   return jwk;
 });
-
-let dpopKeyGeneration = 0;
-
-export function getDpopKeyGeneration(): number {
-  return dpopKeyGeneration;
-}
-
-export function deleteDpopProofKey(native: Pick<DpopNative, "removeSecureItem">): void {
-  dpopKeyGeneration += 1;
-  native.removeSecureItem?.(DPOP_PROOF_KEY_STORAGE_KEY);
-}
 
 export const makeLoadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* (
   native: DpopNative,

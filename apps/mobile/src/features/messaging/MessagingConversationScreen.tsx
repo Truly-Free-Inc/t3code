@@ -155,6 +155,9 @@ function Conversation(props: {
   const [toast, setToast] = useState<string | null>(null);
   const lastReadSent = useRef<string | null>(null);
   const lastTypedSent = useRef(0);
+  const forwarding = useRef(false);
+  /** One id per message and destination, so trying again can't post it twice. */
+  const forwardOperations = useRef(new Map<string, string>());
   const presenceNow = usePresenceClock();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the transient action toast after 2 seconds.
@@ -281,17 +284,21 @@ function Conversation(props: {
       targetGroupId = started?.groupId;
     }
     if (targetGroupId === undefined) return;
+    const forwardKey = `${forwardingMessage.id}:${targetGroupId}`;
+    const operation = forwardOperations.current.get(forwardKey) ?? newClientOperationId();
+    forwardOperations.current.set(forwardKey, operation);
     const done = await run(
       {
         _tag: "forward",
         sourceGroupId: groupId,
         eventId: forwardingMessage.id,
         groupId: targetGroupId,
-        clientOperationId: newClientOperationId(),
+        clientOperationId: operation,
       },
       gt`Couldn't forward the message.`,
     );
     if (done !== null) {
+      forwardOperations.current.delete(forwardKey);
       setForwardingMessage(null);
       setToast(gt`Forwarded`);
     }
@@ -662,7 +669,13 @@ function Conversation(props: {
         overview={overview}
         busy={busy}
         onClose={() => setForwardingMessage(null)}
-        onSelect={(destination) => void forwardTo(destination)}
+        onSelect={(destination) => {
+          if (forwarding.current) return;
+          forwarding.current = true;
+          void forwardTo(destination).finally(() => {
+            forwarding.current = false;
+          });
+        }}
       />
     </View>
   );

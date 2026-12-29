@@ -46,10 +46,10 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
     readonly accountId: string;
     readonly readClerkToken: () => Promise<string | null>;
   } | null = null;
-  let dpopDeletions = 0;
+  let owner: string | null = null;
   let onboardingCleared = 0;
   const onboarded: Array<string> = [];
-  const cleaned: Array<string | null> = [];
+  const cleaned: Array<string> = [];
   const restored: Array<string> = [];
   const revoked: Array<string> = [];
 
@@ -72,8 +72,9 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
     deleteStoredAccount: async () => {
       stored = null;
     },
-    deleteDpopProofKey: async () => {
-      dpopDeletions += 1;
+    loadDataOwner: async () => owner,
+    saveDataOwner: async (accountId) => {
+      owner = accountId;
     },
     startSignIn: async () =>
       Exit.succeed({
@@ -88,7 +89,6 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
     revokeKey: async (account) => {
       revoked.push(account.personId);
     },
-    getDraftOwner: async () => null,
     restoreDrafts: async (accountId) => {
       restored.push(accountId);
     },
@@ -111,7 +111,7 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
       stored,
       loaded,
       session,
-      dpopDeletions,
+      owner,
       onboardingCleared,
       onboarded,
       cleaned,
@@ -121,6 +121,11 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
     seed: (account: TeamRelayAccount) => {
       current = account;
       stored = account;
+      owner = account.personId;
+    },
+    /** The account's data is on the phone, but its key is gone: a sign-out that was cut short. */
+    leaveDataOf: (accountId: string) => {
+      owner = accountId;
     },
   };
 }
@@ -153,7 +158,6 @@ describe("createTeamRelayAccountController", () => {
         url: `${CONFIG.returnUrl}?code=two&state=state-2`,
       }),
       finishSignIn: async () => Exit.succeed(ACCOUNT_SAM),
-      getDraftOwner: async () => "person-pat",
     });
     h.seed(ACCOUNT_PAT);
 
@@ -165,7 +169,7 @@ describe("createTeamRelayAccountController", () => {
     expect(s.session?.accountId).toBe("person-sam");
   });
 
-  it("revokes the key, deletes both stored keys, and removes environments on sign-out", async () => {
+  it("revokes the key, deletes it, and removes environments on sign-out", async () => {
     const h = createHarness();
     h.seed(ACCOUNT_PAT);
 
@@ -176,7 +180,7 @@ describe("createTeamRelayAccountController", () => {
     expect(s.stored).toBeNull();
     expect(s.session).toBeNull();
     expect(s.revoked).toEqual(["person-pat"]);
-    expect(s.dpopDeletions).toBe(1);
+    expect(s.owner).toBeNull();
     expect(s.onboardingCleared).toBe(1);
     expect(s.cleaned).toEqual(["person-pat"]);
   });
@@ -187,15 +191,14 @@ describe("createTeamRelayAccountController", () => {
 
     h.controller.handleInactiveKey(ACCOUNT_PAT);
     expect(h.state().current).toEqual(ACCOUNT_SAM);
-    expect(h.state().dpopDeletions).toBe(0);
+    expect(h.state().cleaned).toEqual([]);
 
     h.controller.handleInactiveKey(ACCOUNT_SAM);
-    // Joins the wipe already under way.
+    // Waits its turn behind the wipe already under way, and finds nothing left to do.
     await h.controller.signOut();
     const s = h.state();
     expect(s.current).toBeNull();
     expect(s.stored).toBeNull();
-    expect(s.dpopDeletions).toBe(1);
     expect(s.cleaned).toEqual(["person-sam"]);
   });
 
@@ -205,7 +208,7 @@ describe("createTeamRelayAccountController", () => {
 
   it("lets nobody else in while the last person's data can't be removed", async () => {
     let blocked = true;
-    const cleaned: Array<string | null> = [];
+    const cleaned: Array<string> = [];
     const h = createHarness({
       ...asSam,
       cleanUpAccountData: async (accountId) => {
@@ -226,13 +229,72 @@ describe("createTeamRelayAccountController", () => {
 
     blocked = false;
     expect(await h.controller.signIn()).toEqual({ ok: true, account: ACCOUNT_SAM });
-    expect(cleaned).toHaveLength(1);
+    expect(cleaned).toEqual(["person-pat"]);
   });
 
   it("finishes a sign-out the app was closed in the middle of", async () => {
-    const h = createHarness({ getDraftOwner: async () => "person-pat" });
+    const h = createHarness();
+    h.leaveDataOf("person-pat");
     await h.controller.restore();
-    expect(h.state()).toMatchObject({ current: null, loaded: true, cleaned: ["person-pat"] });
+    expect(h.state()).toMatchObject({
+      current: null,
+      loaded: true,
+      cleaned: ["person-pat"],
+      owner: null,
+    });
+  });
+
+  it("leaves the phone alone when it opens without anyone ever having signed in", async () => {
+    const h = createHarness();
+    await h.controller.restore();
+    expect(h.state()).toMatchObject({ current: null, loaded: true, cleaned: [] });
+  });
+
+  it("signs nobody in while the saved account can't be read", async () => {
+    const h = createHarness({
+      ...asSam,
+      loadStoredAccount: async () => {
+        throw new Error("locked");
+      },
+    });
+    h.leaveDataOf("person-pat");
+    expect(await h.controller.signIn()).toMatchObject({ ok: false, error: expect.anything() });
+    expect(h.state()).toMatchObject({ current: null, stored: null, owner: "person-pat" });
+  });
+
+  it("keeps the new account when the old key is found inactive during the switch", async () => {
+    let releaseCleanup = () => {};
+    const cleaning = new Promise<void>((resolve) => {
+      releaseCleanup = resolve;
+    });
+    let cleanupStarted = () => {};
+    const started = new Promise<void>((resolve) => {
+      cleanupStarted = resolve;
+    });
+    const h = createHarness({
+      ...asSam,
+      cleanUpAccountData: async () => {
+        cleanupStarted();
+        await cleaning;
+      },
+    });
+    await h.controller.restore();
+    h.seed(ACCOUNT_PAT);
+
+    const signingIn = h.controller.signIn();
+    await started;
+    h.controller.handleInactiveKey(ACCOUNT_PAT);
+    releaseCleanup();
+
+    expect(await signingIn).toEqual({ ok: true, account: ACCOUNT_SAM });
+    // Takes its turn after the stale report, so that has been handled by now.
+    await h.controller.signIn();
+    expect(h.state()).toMatchObject({
+      onboardingCleared: 0,
+      current: ACCOUNT_SAM,
+      stored: ACCOUNT_SAM,
+      owner: "person-sam",
+    });
   });
 
   it("keeps the account when secure storage is only unreadable for now", async () => {
@@ -244,7 +306,7 @@ describe("createTeamRelayAccountController", () => {
       },
     });
     await h.controller.restore();
-    expect(h.state()).toMatchObject({ current: null, cleaned: [], dpopDeletions: 0 });
+    expect(h.state()).toMatchObject({ current: null, cleaned: [] });
 
     locked = false;
     await h.controller.restore();

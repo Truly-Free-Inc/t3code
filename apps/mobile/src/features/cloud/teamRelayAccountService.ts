@@ -18,22 +18,20 @@ import * as WebBrowser from "expo-web-browser";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  getComposerCloudAccountId,
-  restoreCloudComposerDrafts,
-} from "../../state/use-composer-drafts";
+import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
 import { dismissMessagingNotifications } from "../messaging/messagingNotifications";
 import { clearMessagingPrefs } from "../messaging/messagingPrefsStore";
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
-import { deleteDpopProofKey } from "./dpop";
 import { resolveTeamRelayPublicConfig } from "./publicConfig";
 import {
   deleteStoredTeamRelayAccount,
   getTeamRelayAccount,
   loadStoredTeamRelayAccount,
+  loadTeamRelayDataOwner,
   registerTeamRelayInactiveHandler,
   saveStoredTeamRelayAccount,
+  saveTeamRelayDataOwner,
   setTeamRelayAccountLoaded,
   setTeamRelayAccountState,
 } from "./teamRelayAccountStore";
@@ -51,18 +49,21 @@ const controller = createTeamRelayAccountController({
   },
   saveStoredAccount: saveStoredTeamRelayAccount,
   deleteStoredAccount: deleteStoredTeamRelayAccount,
-  deleteDpopProofKey,
+  loadDataOwner: async () => {
+    await whenProtectedDataAvailable();
+    return loadTeamRelayDataOwner();
+  },
+  saveDataOwner: saveTeamRelayDataOwner,
   startSignIn: (input) => runtime.runPromiseExit(startTruSphereSignIn(input)),
   openBrowserAuth: (authorizeUrl, returnUrl) =>
     WebBrowser.openAuthSessionAsync(authorizeUrl, returnUrl),
   finishSignIn: (input) => runtime.runPromiseExit(finishTruSphereSignIn(input)),
   revokeKey: (account) => runtime.runPromiseExit(revokeTeamRelayKey(account)),
-  getDraftOwner: getComposerCloudAccountId,
   restoreDrafts: restoreCloudComposerDrafts,
   cleanUpAccountData: async (accountId) => {
     const [prefs, removal, reset] = await Promise.all([
       settleAsyncResult(async () => {
-        await Promise.all([clearMessagingPrefs(), dismissMessagingNotifications()]);
+        await clearMessagingPrefs();
         return Exit.void;
       }),
       runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
@@ -75,10 +76,17 @@ const controller = createTeamRelayAccountController({
         ),
       ),
     ]);
-    for (const result of [prefs, removal, reset]) {
+    // Last: until its computer is removed, a message can still raise an alert.
+    const alerts = await settleAsyncResult(async () => {
+      await dismissMessagingNotifications();
+      return Exit.void;
+    });
+    for (const result of [prefs, removal, reset, alerts]) {
       reportAtomCommandResult(result, { label: "team relay account cleanup" });
     }
-    if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
+    for (const result of [prefs, removal]) {
+      if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+    }
   },
   requestOnboarding: requestConnectOnboarding,
   clearOnboarding: clearConnectOnboardingRequest,

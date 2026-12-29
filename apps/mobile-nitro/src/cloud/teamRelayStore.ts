@@ -9,6 +9,7 @@ import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 
 const TEAM_RELAY_ACCOUNT_STORAGE_KEY = "t3code.teamRelay.account.v1";
+const DATA_OWNER_STORAGE_KEY = "t3code.teamRelay.data-owner.v1";
 
 const decodeStoredAccount = Schema.decodeUnknownSync(TeamRelayAccountJson);
 const encodeStoredAccount = Schema.encodeSync(TeamRelayAccountJson);
@@ -42,6 +43,16 @@ export function saveStoredTeamRelayAccount(account: TeamRelayAccount): void {
 
 export function deleteStoredTeamRelayAccount(): void {
   t3Platform().removeSecureItem(TEAM_RELAY_ACCOUNT_STORAGE_KEY);
+}
+
+/** The person whose computers, threads and messages are on this phone, signed in or not. */
+export function loadTeamRelayDataOwner(): string | null {
+  return t3Platform().getSecureItem(DATA_OWNER_STORAGE_KEY) || null;
+}
+
+export function saveTeamRelayDataOwner(personId: string | null): void {
+  if (personId === null) t3Platform().removeSecureItem(DATA_OWNER_STORAGE_KEY);
+  else t3Platform().setSecureItem(DATA_OWNER_STORAGE_KEY, personId);
 }
 
 type InactiveHandler = (account: TeamRelayAccount) => void;

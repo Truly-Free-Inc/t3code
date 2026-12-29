@@ -176,19 +176,6 @@ const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
 // Every connection signs with this key, but the connect path first asks for it after its route
 // checks, and the read and check then queue behind the launch render (~2 s on a mid-range phone).
 let prewarmedKeyPair: Promise<Exit.Exit<DpopProofKeyPair | null, CloudDpopError>> | null = null;
-let dpopKeyGeneration = 0;
-
-/** Incremented when the DPoP key is deleted so the signer drops its cached copy at once. */
-export function getDpopKeyGeneration(): number {
-  return dpopKeyGeneration;
-}
-
-/** Deletes the stored DPoP proof key so sign-out leaves no device signing key behind. */
-export async function deleteDpopProofKey(): Promise<void> {
-  prewarmedKeyPair = null;
-  dpopKeyGeneration += 1;
-  await SecureStore.deleteItemAsync(DPOP_PROOF_KEY_STORAGE_KEY);
-}
 
 /** Starts reading the stored key at launch. It only reads; a missing key is created on first use. */
 export function prewarmDpopProofKeyPair(): void {

@@ -28,7 +28,12 @@ export interface TeamRelayAccountControllerDeps {
   readonly loadStoredAccount: () => Promise<TeamRelayAccount | null>;
   readonly saveStoredAccount: (account: TeamRelayAccount) => Promise<void>;
   readonly deleteStoredAccount: () => Promise<void>;
-  readonly deleteDpopProofKey: () => Promise<void>;
+  /**
+   * Whose data is on the phone, saved from before their first sign-in until cleanup has succeeded.
+   * Reads reject when it can't be known right now.
+   */
+  readonly loadDataOwner: () => Promise<string | null>;
+  readonly saveDataOwner: (accountId: string | null) => Promise<void>;
   readonly startSignIn: (input: {
     readonly config: TeamRelayAccountConfig;
     readonly returnUrl: string;
@@ -44,10 +49,9 @@ export interface TeamRelayAccountControllerDeps {
     readonly link: string;
   }) => Promise<Exit.Exit<TeamRelayAccount, unknown>>;
   readonly revokeKey: (account: TeamRelayAccount) => Promise<unknown>;
-  readonly getDraftOwner: () => Promise<string | null>;
   readonly restoreDrafts: (accountId: string) => Promise<void>;
   /** Removes the account's computers, threads and messages. Must reject if any of it stays. */
-  readonly cleanUpAccountData: (accountId: string | null) => Promise<void>;
+  readonly cleanUpAccountData: (accountId: string) => Promise<void>;
   readonly requestOnboarding: (accountId: string) => void;
   readonly clearOnboarding: () => void;
 }
@@ -79,14 +83,20 @@ function signInFailure(cause: Cause.Cause<unknown>): TruSphereSignInResult {
 }
 
 /**
- * The phone's TruSphere account. One rule holds throughout: nobody is signed in while an earlier
- * account's data may still be on the phone. Cleanup that failed or was cut short runs again at
- * the next launch and before the next sign-in, and blocks that sign-in until it succeeds.
+ * The phone's TruSphere account. Nobody is signed in while another person's data may still be here:
+ * its owner stays saved until cleanup succeeds, which is tried at each launch and sign-in.
+ * The DPoP key stays, because computers paired by link are bound to it too.
  */
 export function createTeamRelayAccountController(deps: TeamRelayAccountControllerDeps) {
-  let activeSignOut: Promise<void> | null = null;
-  let restoring: Promise<void> | null = null;
-  let cleanupPending = false;
+  let restoring: Promise<boolean> | null = null;
+  let lastTurn: Promise<unknown> = Promise.resolve();
+
+  /** Restoring, saving a sign-in and wiping each finish before the next one starts. */
+  const inTurn = <A>(run: () => Promise<A>): Promise<A> => {
+    const turn = lastTurn.then(run);
+    lastTurn = turn.catch(() => undefined);
+    return turn;
+  };
 
   const activate = (account: TeamRelayAccount) => {
     deps.setCurrentAccount(account);
@@ -98,89 +108,66 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
     deps.setManagedSession(null);
   };
 
-  const draftOwner = () => deps.getDraftOwner().catch(() => null);
-
-  const cleanUp = async (accountId: string | null) => {
-    cleanupPending = true;
-    await deps.cleanUpAccountData(accountId);
-    cleanupPending = false;
-  };
-
-  const wipe = async (accountId: string | null) => {
+  const wipe = async (account: TeamRelayAccount | null) => {
     deps.clearOnboarding();
     deactivate();
-    const [stored] = await Promise.allSettled([
-      deps.deleteStoredAccount(),
-      deps.deleteDpopProofKey(),
-    ]);
-    await cleanUp(accountId ?? (await draftOwner()));
-    if (stored.status === "rejected") throw stored.reason;
+    const [deleted] = await Promise.allSettled([deps.deleteStoredAccount()]);
+    const owner = account?.personId ?? (await deps.loadDataOwner());
+    if (owner !== null) await deps.cleanUpAccountData(owner);
+    if (deleted.status === "rejected") throw deleted.reason;
+    await deps.saveDataOwner(null);
   };
 
-  const restoreOnce = async (): Promise<{ readonly readable: boolean }> => {
+  /** Resolves false when secure storage couldn't be read. */
+  const restoreOnce = async (): Promise<boolean> => {
     const config = deps.getConfig();
     if (config === null) {
       deactivate();
-      return { readable: true };
+      return true;
     }
     let stored: TeamRelayAccount | null;
+    let owner: string | null;
     try {
-      stored = await deps.loadStoredAccount();
+      [stored, owner] = await Promise.all([deps.loadStoredAccount(), deps.loadDataOwner()]);
     } catch {
       deactivate();
-      return { readable: false };
+      return false;
     }
     if (stored === null || stored.relayUrl !== config.relayUrl) {
-      // Also finishes a sign-out that was cut short after the key was deleted.
-      await wipe(null).catch(() => undefined);
-      return { readable: true };
+      if (stored === null && owner === null) deactivate();
+      else await wipe(stored).catch(() => undefined);
+      return true;
     }
-    const owner = await draftOwner();
-    if (owner !== null && owner !== stored.personId) {
+    if (owner !== stored.personId) {
       try {
-        await cleanUp(owner);
+        if (owner !== null) await deps.cleanUpAccountData(owner);
+        await deps.saveDataOwner(stored.personId);
       } catch {
         deactivate();
-        return { readable: true };
+        return true;
       }
     }
     await deps.restoreDrafts(stored.personId).catch(() => undefined);
     activate(stored);
-    return { readable: true };
+    return true;
   };
 
   /** Runs once, or again after secure storage couldn't be read. */
-  const restore = (): Promise<void> => {
-    restoring ??= restoreOnce().then(({ readable }) => {
+  const restore = (): Promise<boolean> => {
+    restoring ??= inTurn(restoreOnce).then((readable) => {
       if (!readable) restoring = null;
       deps.setLoaded(true);
+      return readable;
     });
     return restoring;
   };
 
-  const attemptSignIn = async (): Promise<TruSphereSignInResult> => {
-    const config = deps.getConfig();
-    if (config === null) return failed(msg("TruSphere sign-in is not configured in this build."));
-    await restore();
-    const started = await deps.startSignIn({
-      config: { relayUrl: config.relayUrl, truSphereUrl: config.truSphereUrl },
-      returnUrl: config.returnUrl,
-    });
-    if (Exit.isFailure(started)) return failed(msg("Could not start TruSphere sign-in."));
-    const { pending, authorizeUrl } = started.value;
-    const browser = await deps.openBrowserAuth(authorizeUrl, config.returnUrl);
-    if (browser.type !== "success" || !browser.url) return failed(null);
-    const finished = await deps.finishSignIn({ pending, link: browser.url });
-    if (Exit.isFailure(finished)) return signInFailure(finished.cause);
-
-    const account = finished.value;
-    await activeSignOut?.catch(() => undefined);
+  const saveSignIn = async (account: TeamRelayAccount): Promise<TruSphereSignInResult> => {
     const previous = deps.getCurrentAccount();
     try {
-      const previousId = previous?.personId ?? (await draftOwner());
-      if (cleanupPending || (previousId !== null && previousId !== account.personId)) {
-        await cleanUp(previousId);
-      }
+      const owner = (await deps.loadDataOwner()) ?? previous?.personId ?? null;
+      if (owner !== null && owner !== account.personId) await deps.cleanUpAccountData(owner);
+      await deps.saveDataOwner(account.personId);
       await deps.saveStoredAccount(account);
     } catch {
       void deps.revokeKey(account).catch(() => undefined);
@@ -198,27 +185,51 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
     return { ok: true, account };
   };
 
+  const attemptSignIn = async (): Promise<TruSphereSignInResult> => {
+    const config = deps.getConfig();
+    if (config === null) return failed(msg("TruSphere sign-in is not configured in this build."));
+    if (!(await restore())) {
+      return failed(
+        msg("Couldn't set up your account on this phone. Restart the app and try again."),
+      );
+    }
+    const started = await deps.startSignIn({
+      config: { relayUrl: config.relayUrl, truSphereUrl: config.truSphereUrl },
+      returnUrl: config.returnUrl,
+    });
+    if (Exit.isFailure(started)) return failed(msg("Could not start TruSphere sign-in."));
+    const { pending, authorizeUrl } = started.value;
+    const browser = await deps.openBrowserAuth(authorizeUrl, config.returnUrl);
+    if (browser.type !== "success" || !browser.url) return failed(null);
+    const finished = await deps.finishSignIn({ pending, link: browser.url });
+    if (Exit.isFailure(finished)) return signInFailure(finished.cause);
+    return inTurn(() => saveSignIn(finished.value));
+  };
+
   const signIn = (): Promise<TruSphereSignInResult> =>
     attemptSignIn().catch(() => failed(msg("Could not finish signing in with TruSphere.")));
 
-  const startWipe = (account: TeamRelayAccount | null, revoke: boolean): Promise<void> => {
-    activeSignOut ??= (async () => {
-      if (revoke && account !== null) await deps.revokeKey(account).catch(() => undefined);
-      await wipe(account?.personId ?? null);
-    })().finally(() => {
-      activeSignOut = null;
-    });
-    return activeSignOut;
-  };
-
   /** Rejects when some of the account's data is still on the phone. */
-  const signOut = (): Promise<void> => startWipe(deps.getCurrentAccount(), true);
+  const signOut = (): Promise<void> =>
+    inTurn(async () => {
+      const account = deps.getCurrentAccount();
+      if (account !== null) await deps.revokeKey(account).catch(() => undefined);
+      await wipe(account);
+    });
 
   /** The relay said this key no longer has access. */
   const handleInactiveKey = (account: TeamRelayAccount): void => {
-    if (deps.getCurrentAccount()?.secretKey !== account.secretKey) return;
-    void startWipe(account, false).catch(() => undefined);
+    void inTurn(async () => {
+      if (deps.getCurrentAccount()?.secretKey === account.secretKey) await wipe(account);
+    }).catch(() => undefined);
   };
 
-  return { restore, signIn, signOut, handleInactiveKey };
+  return {
+    restore: async (): Promise<void> => {
+      await restore();
+    },
+    signIn,
+    signOut,
+    handleInactiveKey,
+  };
 }

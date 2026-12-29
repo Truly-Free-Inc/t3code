@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { RELAY_URL, TEAM_RELAY_CONFIG } from "../cloud/config.ts";
-import { getDpopKeyGeneration, makeLoadOrCreateProofKey } from "../cloud/dpop.ts";
+import { makeLoadOrCreateProofKey } from "../cloud/dpop.ts";
 import { getTeamRelayAccount, notifyTeamRelayKeyInactive } from "../cloud/teamRelayStore.ts";
 import { t3Platform } from "../platform/native.ts";
 
@@ -13,7 +13,6 @@ import { t3Platform } from "../platform/native.ts";
 const layerDpopSigner = DpopProof.layerSigner({
   keyStore: "expo-secure-store",
   loadOrCreateKey: Effect.suspend(() => makeLoadOrCreateProofKey(t3Platform())),
-  keyGeneration: getDpopKeyGeneration,
 });
 
 export const layer = (
