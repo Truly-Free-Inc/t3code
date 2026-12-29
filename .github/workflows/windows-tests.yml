@@ -132,3 +132,34 @@ jobs:
           name: desktop-control-win-capture
           path: native/desktop-control-win/capture.jpg
           if-no-files-found: ignore
+
+  # The release cross-builds the helper on Linux (scripts/build-desktop-artifact.ts); prove that path.
+  desktop-control-xwin:
+    name: Tandem Windows helper cross-build
+    if: ${{ inputs.desktop-control-smoke }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.cargo/
+            /native/desktop-control-win/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install cargo-xwin
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-xwin@0.23.1
+
+      - name: Cross-build helper
+        run: |
+          cargo xwin build --locked --release --manifest-path native/desktop-control-win/Cargo.toml --target x86_64-pc-windows-msvc
+          file native/desktop-control-win/target/x86_64-pc-windows-msvc/release/t3-desktop-control.exe | tee /dev/stderr | grep -q 'PE32+'

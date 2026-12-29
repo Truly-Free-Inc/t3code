@@ -180,6 +180,9 @@ def main(exe):
     check("type, press, scroll and click run", [r["status"] for r in typed["results"]] == ["done"] * 4, str(typed))
     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
 
+    held = helper.call("act", steps=[{"kind": "hold", "flags": 0x20000}, {"kind": "wait", "seconds": 0.2}], generation=0)
+    check("hold shift runs and lets go at the batch end", [r["status"] for r in held["results"]] == ["done", "done"] and not (user32.GetAsyncKeyState(0x10) & 0x8000), str(held))
+
     missing = helper.call("act", steps=[{"kind": "open", "app": "no-such-app-anywhere"}, {"kind": "wait", "seconds": 0}], generation=0)
     check("a missing app fails its line and ends the batch", len(missing["results"]) == 1 and missing["results"][0]["status"] == "failed", str(missing))
 
