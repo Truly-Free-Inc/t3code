@@ -396,7 +396,8 @@ fn glide(to: (f64, f64), options: &Glide) -> Result<(), Halt> {
             to.1
         },
     );
-    let target = clamp_to_displays(raw.0, raw.1);
+    // The server aims at pixel centres (x + 0.5); the pixel is the one that centre is in.
+    let target = clamp_to_displays(raw.0.floor(), raw.1.floor());
     let (sx, sy) = (start.0 as f64, start.1 as f64);
     let distance = (target.0 - sx).hypot(target.1 - sy);
     let duration = move_duration(distance, options.pace, options.speed, options.ms);
