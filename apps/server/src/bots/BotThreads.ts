@@ -177,16 +177,13 @@ export const ownerGatewayTurn = (asker: BotAsker) =>
 type MessageSource = Pick<
   OrchestrationV2ConversationMessage,
   "creationSource" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
-> & {
-  readonly createdBy?: OrchestrationV2ConversationMessage["createdBy"] | undefined;
-};
+>;
 
 /** Messages that originated from another agent or linked peer, rather than the owner's own UI. */
 export const isExternalOrigin = (source: MessageSource) =>
   source.creationSource === "mcp" ||
   source.senderThreadId !== undefined ||
-  source.linkedSender !== undefined ||
-  (source.createdBy !== undefined && source.createdBy !== "user");
+  source.linkedSender !== undefined;
 
 export const isExternalMessage = (source: MessageSource) =>
   isExternalOrigin(source) || source.scheduledTaskId !== undefined;

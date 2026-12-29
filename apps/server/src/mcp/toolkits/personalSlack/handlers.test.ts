@@ -6,6 +6,7 @@ import {
   BotId,
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
   RunId,
   ScheduledTaskId,
@@ -67,9 +68,14 @@ interface HarnessOptions {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly steeredMessages?: ReadonlyArray<{
     readonly id: MessageId;
-    readonly createdBy: "user" | "agent";
-    readonly creationSource: "web" | "mcp" | "server";
+    readonly createdBy: "user" | "agent" | "system";
+    readonly creationSource: "web" | "mcp" | "server" | "provider";
     readonly scheduledTaskId?: ScheduledTaskId;
+    readonly delegatedCompletion?: {
+      readonly parentRunId: RunId;
+      readonly generation: number;
+      readonly taskIds: ReadonlyArray<NodeId>;
+    };
   }>;
   readonly guestShare?: boolean;
   readonly teamRelayShare?: boolean;
@@ -597,6 +603,97 @@ it.effect(
         ),
       );
       assert.strictEqual(agentSteered.code, "capability_denied");
+
+      // A helper result joining the owner's live turn leaves Slack working as live (reads and sends).
+      const helperTriggers: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const status = expectOk(yield* callTool("slack_get_status", {}));
+        assert.strictEqual(status.trigger, "live");
+        assert.strictEqual(status.canSendLive, true);
+
+        expectOk(yield* callTool("slack_list_conversations", {}));
+        assert.deepStrictEqual(helperTriggers, ["live"]);
+
+        const sent = expectOk(
+          yield* callTool("slack_send_message", {
+            channelId: "D0123456789",
+            text: "Helper finished, sending live update",
+            idempotencyKey: "helper-steered-live-send-1234",
+          }),
+        );
+        assert.strictEqual(sent.channelId, "D0123456789");
+        assert.strictEqual(sent.ts, "1700000000.000100");
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            conversationKey: "main",
+            asker: BotThreads.T3_OWNER_ASKER,
+            statusResponse: {
+              connected: true,
+              slackUserId: "U0123456789",
+              slackTeamId: "T0123456789",
+              scopes: [
+                "channels:read",
+                "groups:read",
+                "im:read",
+                "mpim:read",
+                "channels:history",
+                "groups:history",
+                "im:history",
+                "mpim:history",
+                "search:read",
+                "chat:write",
+              ],
+              routineBotIds: [],
+            },
+            steeredMessages: [
+              {
+                id: MessageId.make("msg-helper-result"),
+                createdBy: "agent",
+                creationSource: "server",
+                delegatedCompletion: {
+                  parentRunId: RUN_ID,
+                  generation: 1,
+                  taskIds: [NodeId.make("node:helper-1")],
+                },
+              },
+            ],
+            onSignedPost: (path, body) => {
+              const rec = body as { trigger?: string };
+              if (rec.trigger) helperTriggers.push(rec.trigger);
+              if (path.endsWith("/history")) {
+                return Effect.succeed({
+                  success: true,
+                  data: {
+                    conversation: {
+                      id: "D0123456789",
+                      name: null,
+                      type: "im",
+                      peerSlackUserId: "U9999999999",
+                      isPrivate: true,
+                      isExternal: false,
+                    },
+                    messages: [],
+                    people: { U9999999999: "Alex Coworker" },
+                    hasMore: false,
+                    nextCursor: null,
+                  },
+                });
+              }
+              if (path.endsWith("/messages")) {
+                return Effect.succeed({
+                  success: true,
+                  data: { channelId: "D0123456789", ts: "1700000000.000100" },
+                });
+              }
+              return Effect.succeed({
+                success: true,
+                data: { conversations: [], people: {}, nextCursor: null },
+              });
+            },
+          }),
+        ),
+      );
     }),
 );
 
