@@ -3,10 +3,12 @@ import {
   displayName,
   markUnreadAction,
   mergeConversation,
+  messageAvatars,
   newClientOperationId,
   parseConversationKey,
   reactionToggleAction,
   readCursorAction,
+  startsMessageRun,
   threadReplyCount,
   threadTimeline,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -70,7 +72,7 @@ import {
   updateConversationNotifyLevel,
   useMessagingPrefs,
 } from "./messagingPrefsStore";
-import { chatFailure, teamRelayEnvironment } from "./messagingState";
+import { chatFailure, teamRelayEnvironment, useTruSphereCards } from "./messagingState";
 import { SwipeToThreadRow } from "./SwipeToThreadRow";
 
 export type MessagingConversationParams = {
@@ -159,6 +161,8 @@ function Conversation(props: {
   /** One id per message and destination, so trying again can't post it twice. */
   const forwardOperations = useRef(new Map<string, string>());
   const presenceNow = usePresenceClock();
+  const cards = useTruSphereCards(environmentId, overview.people);
+  const avatarOf = messageAvatars(overview.people, cards);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the transient action toast after 2 seconds.
   useEffect(() => {
@@ -442,7 +446,7 @@ function Conversation(props: {
                 {gt`No messages yet.`}
               </Text>
             }
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <SwipeToThreadRow
                 enabled={groupId !== null && rootId === null && !readOnly}
                 onSwipeToThread={() => openThread(item.message.id)}
@@ -450,6 +454,12 @@ function Conversation(props: {
                 <MessageRow
                   message={item.message}
                   overview={overview}
+                  avatar={avatarOf(item.message.author)}
+                  startsRun={startsMessageRun(
+                    shown[index - 1]?.message,
+                    item.message,
+                    overview.people,
+                  )}
                   replies={
                     rootId === null && groupId !== null ? threadReplyCount(items, item.message) : 0
                   }
