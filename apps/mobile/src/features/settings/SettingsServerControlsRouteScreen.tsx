@@ -936,11 +936,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       managed("memoryMonitorMode") ??
                       gt`"Warn" messages the agent whose test run, build or dev server uses too much memory; "limit" also stops that run when the machine is about to run out; only processes started by The Hub's agents are ever stopped.`
                     }
-                    trailing={
-                      pendingWrites === 0 && uniform("memoryMonitorMode") === null ? (
-                        <MixedValuesLabel projectSelected={projectSelected} />
-                      ) : null
-                    }
                   >
                     {MEMORY_MONITOR_CHOICES.map((choice, index) => (
                       <SettingsChoiceRow
