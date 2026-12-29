@@ -179,15 +179,15 @@ final class GeminiLiveTransport: LiveVoiceTransport {
   }
 
   private func sendAudioLocked(_ pcm: Data) {
-      let frame: [String: Any] = [
-        "realtimeInput": [
-          "audio": [
-            "mimeType": "audio/pcm;rate=16000",
-            "data": pcm.base64EncodedString(),
-          ],
+    let frame: [String: Any] = [
+      "realtimeInput": [
+        "audio": [
+          "mimeType": "audio/pcm;rate=16000",
+          "data": pcm.base64EncodedString(),
         ],
-      ]
-      sendJsonLocked(frame)
+      ],
+    ]
+    sendJsonLocked(frame)
   }
 
   private func sendWhenReadyLocked(_ frame: [String: Any]) {

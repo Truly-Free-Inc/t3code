@@ -1553,47 +1553,47 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func startListening() {
-      // The microphone would hear a reply being read aloud.
-      speaker.stopSpeaking(at: .immediate)
-      listening = true
-      realtimeActive = realtimeVoice
-      endpointer = VoiceEndpointer(careful: carefulVoice)
-      realtimeEndpointer = RealtimeVoiceEndpointer()
-      heardText = ""
-      VoiceSounds.shared.playStart()
-      blossom.setState(voice: true, thinking: working, speech: 0)
-      present(anchorAgain: !panel.isVisible)
-      if composing && !typed { collapse() }
-      endpointTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-        self?.endpoint()
-      }
-      listener.start(
-        fast: realtimeActive || endpointer.careful,
-        onLevel: { [weak self] level in
-          DispatchQueue.main.async {
-            guard let self else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            if self.realtimeActive {
-              self.realtimeEndpointer.level(Double(level), at: now)
-            } else {
-              self.endpointer.level(Double(level), at: now)
-              if Double(level) >= VoiceEndpointer.speakingLevel { self.stillTalking() }
-            }
-            self.meter.level(level)
-            self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
+    // The microphone would hear a reply being read aloud.
+    speaker.stopSpeaking(at: .immediate)
+    listening = true
+    realtimeActive = realtimeVoice
+    endpointer = VoiceEndpointer(careful: carefulVoice)
+    realtimeEndpointer = RealtimeVoiceEndpointer()
+    heardText = ""
+    VoiceSounds.shared.playStart()
+    blossom.setState(voice: true, thinking: working, speech: 0)
+    present(anchorAgain: !panel.isVisible)
+    if composing && !typed { collapse() }
+    endpointTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+      self?.endpoint()
+    }
+    listener.start(
+      fast: realtimeActive || endpointer.careful,
+      onLevel: { [weak self] level in
+        DispatchQueue.main.async {
+          guard let self else { return }
+          let now = ProcessInfo.processInfo.systemUptime
+          if self.realtimeActive {
+            self.realtimeEndpointer.level(Double(level), at: now)
+          } else {
+            self.endpointer.level(Double(level), at: now)
+            if Double(level) >= VoiceEndpointer.speakingLevel { self.stillTalking() }
           }
-        },
-        onText: { [weak self] text, final in DispatchQueue.main.async { self?.heard(text, final: final) } },
-        onFailure: { [weak self] message in
-          DispatchQueue.main.async {
-            self?.listening = false
-            self?.endpointTimer?.invalidate()
-            self?.endpointTimer = nil
-            self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
-            self?.restoreComposer()
-            self?.problem(message)
-          }
-        })
+          self.meter.level(level)
+          self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
+        }
+      },
+      onText: { [weak self] text, final in DispatchQueue.main.async { self?.heard(text, final: final) } },
+      onFailure: { [weak self] message in
+        DispatchQueue.main.async {
+          self?.listening = false
+          self?.endpointTimer?.invalidate()
+          self?.endpointTimer = nil
+          self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
+          self?.restoreComposer()
+          self?.problem(message)
+        }
+      })
   }
 
   // MARK: Listening through a live voice provider
