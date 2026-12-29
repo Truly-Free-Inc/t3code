@@ -4,6 +4,7 @@ import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Wire contract shared with the team-relay repo: docs/internals/23_mobile-account.md. */
 export const TEAM_RELAY_TUNNEL_HOST_PATH = "/tunnel/host";
+export const TEAM_RELAY_TUNNEL_ENVIRONMENTS_PATH = "/tunnel/environments";
 export const TEAM_RELAY_CONNECT_PATH = "/api/team-relay/connect";
 
 export const TUNNEL_FRAME = {
@@ -51,6 +52,8 @@ export const TeamRelayTunnelEnvironments = Schema.Struct({
 export type TeamRelayTunnelEnvironments = typeof TeamRelayTunnelEnvironments.Type;
 
 export const TeamRelayConnectRequest = Schema.Struct({
+  /** The environment the phone means to reach, so a request signed for one is no use at another. */
+  environmentId: EnvironmentId,
   clientProofKeyThumbprint: TrimmedNonEmptyString,
 });
 export type TeamRelayConnectRequest = typeof TeamRelayConnectRequest.Type;

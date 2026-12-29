@@ -36,6 +36,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import * as ClickFinder from "./desktopControl/ClickFinder.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
 import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
 import * as TruSphereVoiceClient from "./desktopControl/TruSphereVoiceClient.ts";
@@ -754,20 +755,24 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
-// Turn identity and sign-in share the relay that holds this environment's account binding.
-const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
-
 const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
   Layer.provide(KevBinding.layerLive),
+);
+
+const layerTruSphereSignedHttp = SignedHttpClient.layerLive.pipe(
+  Layer.provide(layerTruSphereCredential),
+);
+
+// Turn identity and sign-in share the relay that holds this environment's account binding.
+const layerTeamRelay = TeamRelay.layer.pipe(
+  Layer.provide(Layer.merge(KevBinding.layerLive, layerTruSphereSignedHttp)),
 );
 
 // The build's extension, signing its remote calls with the same binding.
 const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
 
 // Work feed tokens, fetched from TruSphere with the same binding.
-const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(
-  Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
-);
+const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(Layer.provide(layerTruSphereSignedHttp));
 const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
   Layer.provide(layerWorkUpdateToken),
 );
@@ -1701,8 +1706,10 @@ export const layerApplication = Layer.unwrap(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
       Layer.provideMerge(DesktopControl.layerLauncher),
-      Layer.provideMerge(TandemTaskLedger.layer),
-      Layer.provideMerge(TruSphereVoiceClient.layer.pipe(Layer.provide(KevBinding.layerLive))),
+      Layer.provideMerge(
+        Layer.mergeAll(TandemTaskLedger.layer, ClickFinder.layer, TruSphereVoiceClient.layer),
+      ),
+      Layer.provideMerge(Layer.merge(layerTruSphereSignedHttp, KevBinding.layerLive)),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),

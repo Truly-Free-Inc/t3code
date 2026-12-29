@@ -922,6 +922,10 @@ export const CodexSettings = makeProviderSettingsSchema(
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    /** The user moved it off its ChatGPT connection, so clients offer the way back. */
+    switchedFromChatGpt: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -1702,8 +1706,16 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("apple" as const)),
   ),
   /**
-   * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
-   * off clicking by description. See docs/internals/19_desktop-control.md.
+   * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set.
+   * On by default so signed-in Hub users outside the office network can click by description.
+   */
+  desktopControlClickFinderViaTruSphere: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  /**
+   * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty falls
+   * back to TruSphere when signed in and `desktopControlClickFinderViaTruSphere` is on. See
+   * docs/internals/19_desktop-control.md.
    */
   desktopControlClickFinderUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   desktopControlClickFinderKey: SettingsSecretValue.pipe(
@@ -2624,6 +2636,7 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlVoiceProvider: Schema.optionalKey(TandemVoiceProvider),
+  desktopControlClickFinderViaTruSphere: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   desktopControlStreamFps: Schema.optionalKey(Schema.Literals([0, 1, 2])),
@@ -2870,7 +2883,14 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      // The relay says whose phones may connect, and TruSphere says who this server's person is.
+      key === "teamRelayUrl" ||
+      key === "teamRelayTruSphereUrl" ||
+      key === "teamRelayRemoteAccess"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

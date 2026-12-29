@@ -33,7 +33,12 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthSessionId,
+  ThreadId,
+  type ProjectId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
@@ -60,6 +65,8 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as KevBinding from "../bots/KevBinding.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
   type AgentThread,
@@ -196,6 +203,12 @@ import * as ServerExtensionHost from "../extensions/ServerExtensionHost.ts";
 import { extensionHandlers, extensionToolkit } from "./toolkits/extension/tools.ts";
 import * as MessagingHandlers from "./toolkits/messaging/handlers.ts";
 import { MessagingToolkit } from "./toolkits/messaging/tools.ts";
+import * as PersonalSlackHandlers from "./toolkits/personalSlack/handlers.ts";
+import {
+  PERSONAL_SLACK_TOOL_NAMES,
+  PersonalSlackToolkit,
+  SLACK_SEND_MESSAGE_TOOL,
+} from "./toolkits/personalSlack/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -485,18 +498,32 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
   };
   const lookupScope = yield* Effect.scope;
+  // Sibling threads can connect together. Share the running project check, never its
+  // completed answer. Retire the shared handle after one wait so a hung CLI cannot
+  // strand every new thread in that project.
+  const projectChecks = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: FORGE_LOOKUP_WAIT,
+    lookup: (projectId: ProjectId) =>
+      Effect.cachedWithTTL(
+        Option.isSome(pullRequests)
+          ? pullRequests.value.servesProject(projectId)
+          : Effect.undefined,
+        Duration.zero,
+      ),
+  });
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
     lookup: (threadId: ThreadId): Effect.Effect<boolean | undefined> =>
-      Option.isNone(pullRequests) || Option.isNone(projections)
+      Option.isNone(projections)
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
             Effect.flatMap((thread) =>
               thread === null
                 ? Effect.undefined
-                : pullRequests.value.servesProject(thread.projectId),
+                : Cache.get(projectChecks, thread.projectId).pipe(Effect.flatten),
             ),
             Effect.orElseSucceed(() => undefined),
           ),
@@ -2406,7 +2433,12 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
-const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([BOT_ROUTINES_TOOL, ...configureToolNames]);
+const PERSONAL_SLACK_TOOLS: ReadonlySet<string> = new Set(PERSONAL_SLACK_TOOL_NAMES);
+const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  BOT_ROUTINES_TOOL,
+  ...configureToolNames,
+  ...PERSONAL_SLACK_TOOL_NAMES,
+]);
 
 /**
  * A bot's thread lists and calls only the T3 tools its policy allows. `tool_call` would reach the
@@ -2438,6 +2470,13 @@ const layerBotToolFence = McpServer.visibility(
       // Changing The Hub, or messaging the owner's other threads, is for the owner's own turns of
       // their enabled personal bot, never a helper's.
       const qualified = mcpToolName(T3_MCP_SERVER_NAME, target);
+      if (PERSONAL_SLACK_TOOLS.has(target)) {
+        if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
+        if (method === "tools/list") {
+          return target !== SLACK_SEND_MESSAGE_TOOL || botToolAllowed(bot.toolPolicy, qualified);
+        }
+        return true;
+      }
       if (BOT_OWNER_CONFIGURE_TOOLS.has(qualified) || qualified === BOT_THREAD_SEND_TOOL) {
         if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
         if (method === "tools/list") return true;
@@ -2604,8 +2643,21 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+/** Personal Slack through TruSphere: private owner personal-bot tools only. */
+const layerPersonalSlack = toolkitRegistration(
+  PersonalSlackToolkit,
+  PersonalSlackHandlers.layer,
+).pipe(
+  Layer.provide(
+    SignedHttpClient.layerLive.pipe(
+      Layer.provide(KevBinding.layerSignedHttpCredential),
+      Layer.provide(KevBinding.layerLive),
+    ),
+  ),
+);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerPersonalSlack, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(Layer.merge(ToolFailures.layer, McpCallBudget.layer)),
   ),
 );

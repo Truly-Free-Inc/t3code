@@ -184,7 +184,7 @@ export type DesktopStepResult = typeof DesktopStepResult.Type;
 
 export const TandemSpeakReplyInput = Schema.Struct({
   text: Schema.String.annotate({
-    description: "1 to 240 characters.",
+    description: "1 to 600 characters.",
   }),
   aloud: Schema.optional(
     Schema.Boolean.annotate({
@@ -235,6 +235,22 @@ export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopCo
     return this.reason;
   }
 }
+
+/**
+ * How the click finder is doing. `people` counts everyone whose Hub used the shared one in the last
+ * minute, and `waiting` the clicks in line; only the TruSphere route reports them.
+ */
+export const DesktopClickFinderStatus = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("online"),
+    people: Schema.Int,
+    waiting: Schema.Int,
+  }),
+  Schema.Struct({
+    state: Schema.Literals(["off", "signed-out", "direct", "offline", "unreachable"]),
+  }),
+]);
+export type DesktopClickFinderStatus = typeof DesktopClickFinderStatus.Type;
 
 /** A command line that does not parse. Nothing in its batch ran. */
 export class DesktopCommandError extends Schema.TaggedError<DesktopCommandError>()(

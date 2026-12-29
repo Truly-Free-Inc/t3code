@@ -1,5 +1,6 @@
 import {
   DesktopControlUnavailableError,
+  DesktopClickFinderStatus,
   TandemTaskListInput,
   TandemTasksSnapshot,
   TandemTaskUpdateInput,
@@ -265,6 +266,8 @@ import {
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
+  PersonalSlackAction,
+  PersonalSlackResult,
   TeamRelayAdminAction,
   TeamRelayTruSphereSignIn,
   TeamRelayTruSphereSignInCancel,
@@ -797,6 +800,7 @@ export const WS_METHODS = {
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   desktopOpenLauncher: "desktop.openLauncher",
+  desktopClickFinderStatus: "desktop.clickFinderStatus",
   desktopUseThread: "desktop.useThread",
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
@@ -988,6 +992,7 @@ export const WS_METHODS = {
   teamRelayRotateKey: "teamRelay.rotateKey",
   teamRelayStartTruSphereSignIn: "teamRelay.startTruSphereSignIn",
   teamRelayConnectTruSphere: "teamRelay.connectTruSphere",
+  teamRelayPersonalSlack: "teamRelay.personalSlack",
   teamRelayCompleteTruSphereSignIn: "teamRelay.completeTruSphereSignIn",
   teamRelayCancelTruSphereSignIn: "teamRelay.cancelTruSphereSignIn",
   teamRelayOrg: "teamRelay.org",
@@ -1245,6 +1250,13 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
 /** Opens desktop control's pill on the Mac the server runs on, ready to type to. */
 const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
   payload: Schema.Struct({}),
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Whether the click finder is up and how busy it is, for Settings. */
+const WsDesktopClickFinderStatusRpc = Rpc.make(WS_METHODS.desktopClickFinderStatus, {
+  payload: Schema.Struct({}),
+  success: DesktopClickFinderStatus,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -2023,6 +2035,12 @@ const WsTeamRelayRotateKeyRpc = Rpc.make(WS_METHODS.teamRelayRotateKey, {
 const WsTeamRelayConnectTruSphereRpc = Rpc.make(WS_METHODS.teamRelayConnectTruSphere, {
   payload: Schema.Struct({}),
   success: TeamRelayTruSphereConnect,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPersonalSlackRpc = Rpc.make(WS_METHODS.teamRelayPersonalSlack, {
+  payload: PersonalSlackAction,
+  success: PersonalSlackResult,
   error: TeamRelayRpcError,
 });
 
@@ -3515,6 +3533,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayRotateKeyRpc,
   WsTeamRelayStartTruSphereSignInRpc,
   WsTeamRelayConnectTruSphereRpc,
+  WsTeamRelayPersonalSlackRpc,
   WsTeamRelayCompleteTruSphereSignInRpc,
   WsTeamRelayCancelTruSphereSignInRpc,
   WsTeamRelayOrgRpc,
@@ -3560,6 +3579,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsDesktopOpenLauncherRpc,
+  WsDesktopClickFinderStatusRpc,
   WsDesktopUseThreadRpc,
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,

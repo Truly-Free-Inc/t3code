@@ -163,6 +163,16 @@ describe("searchSettings", () => {
         "git-fetch-interval",
       ]);
     }
+    expect(ids("microphone shortcut")).toContain("dictation-shortcut-mode");
+    expect(ids("recognition")).toEqual(
+      expect.arrayContaining([
+        "speech-translate-to-english",
+        "speech-silence-filtering",
+        "remove-filler-words",
+        "speech-streaming",
+        "speech-hardware",
+      ]),
+    );
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
     expect(ids("checkouts")).toContain("project-overview");
     expect(ids("browsing")).toEqual(
@@ -267,5 +277,23 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+
+  it("includes Slack integrations and routine switches in settings search", () => {
+    const items = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: true,
+      hasThreadAutoSettlement: true,
+      hasPrimaryEnvironment: true,
+    });
+    expect(items.some((item) => item.id === "slack" && item.to === "/settings/integrations")).toBe(
+      true,
+    );
+    expect(
+      items.some((item) => item.id === "slack-routines" && item.to === "/settings/integrations"),
+    ).toBe(true);
   });
 });

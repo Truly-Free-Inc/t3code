@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { createClickFinderStatusQuery } from "@t3tools/client-runtime/state/click-finder-status";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -15,6 +16,8 @@ const desktopOpenLauncher = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:desktop:open-launcher",
   tag: WS_METHODS.desktopOpenLauncher,
 });
+
+export const clickFinderStatus = createClickFinderStatusQuery(connectionAtomRuntime);
 
 const desktopUseThread = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:desktop:use-thread",

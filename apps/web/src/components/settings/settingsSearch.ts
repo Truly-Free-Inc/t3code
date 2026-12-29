@@ -8,6 +8,7 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import {
   sourceControlClients,
   type SourceControlDefinition,
+  sourceControlProviderName,
 } from "@t3tools/client-runtime/source-control-clients";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
@@ -31,6 +32,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/tools"
+  | "/settings/integrations"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -125,6 +127,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/tandem": msg("Tandem"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
+  "/settings/integrations": msg("Integrations"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -174,6 +177,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/integrations",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -258,14 +262,17 @@ function sourceControlHostSearchItems(
 > {
   return definitions.flatMap((definition) => {
     if (!definition.settings) return [];
-    const names = [definition.label, ...(definition.searchKeywords ?? [])].join(" ");
+    const names = [
+      sourceControlProviderName(definition.kind),
+      ...(definition.searchKeywords ?? []),
+    ].join(" ");
     const { credentials } = definition;
     return [
       {
         id: sourceControlHostSettingsSearchId(definition.kind),
         title: credentials
-          ? msg`${{ label: definition.label }} accounts and token`
-          : msg`${{ label: definition.label }} credentials`,
+          ? msg`${{ label: sourceControlProviderName(definition.kind) }} accounts and token`
+          : msg`${{ label: sourceControlProviderName(definition.kind) }} credentials`,
         to: "/settings/source-control" as const,
         searchTerms: [
           credentials
@@ -363,6 +370,7 @@ const SETTINGS_ROWS = [
       msg("Checkouts"),
       msg("Archive"),
       msg({ context: "verb, archives a project" })`Archive`,
+      msg("Unarchive"),
       msg("Pin"),
       msg("Pinned projects come first in project pickers."),
       msg("Remove project"),
@@ -889,6 +897,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem planner model pill requests default model desktop control")],
   },
   {
+    id: "tandem-click-finder-trusphere",
+    title: msg("Use TruSphere click finder"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem click finder trusphere proxy signed in holo remote")],
+  },
+  {
     id: "tandem-click-finder-url",
     title: msg("Click finder URL"),
     to: "/settings/tandem",
@@ -955,7 +971,7 @@ const SETTINGS_ROWS = [
     id: "dictation-shortcut-mode",
     title: msg("Dictation shortcut"),
     to: "/settings/voice",
-    searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
+    searchTerms: [msg("Microphone"), msg("speech voice keyboard hotkey hold toggle auto")],
   },
   {
     id: "speech-language",
@@ -967,6 +983,7 @@ const SETTINGS_ROWS = [
     id: "speech-translate-to-english",
     title: msg("Translate to English"),
     to: "/settings/voice",
+    searchTerms: [msg("Recognition")],
   },
   {
     id: "speech-dictionary",
@@ -1004,13 +1021,13 @@ const SETTINGS_ROWS = [
     id: "speech-silence-filtering",
     title: msg("Silence filtering"),
     to: "/settings/voice",
-    searchTerms: [msg("voice speech vad silero pauses noise")],
+    searchTerms: [msg("Recognition"), msg("voice speech vad silero pauses noise")],
   },
   {
     id: "remove-filler-words",
     title: msg("Remove filler words"),
     to: "/settings/voice",
-    searchTerms: [msg("voice speech transcription hesitation um uh cleanup")],
+    searchTerms: [msg("Recognition"), msg("voice speech transcription hesitation um uh cleanup")],
   },
   {
     id: "speech-post-processing",
@@ -1044,6 +1061,7 @@ const SETTINGS_ROWS = [
     title: msg("Transcription hardware and model unloading"),
     to: "/settings/voice",
     searchTerms: [
+      msg("Recognition"),
       msg("Unload model"),
       msg("Model memory"),
       msg("Unload now"),
@@ -1055,6 +1073,7 @@ const SETTINGS_ROWS = [
     title: msg("Streaming transcription"),
     to: "/settings/voice",
     searchTerms: [
+      msg("Recognition"),
       msg("speech voice stt advanced native live preview batch after stopping slow lag"),
     ],
   },
@@ -2076,6 +2095,24 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "slack",
+    title: msg("Personal Slack"),
+    to: "/settings/integrations",
+    targetId: "slack",
+    searchTerms: [
+      msg(
+        "slack personal dm channels threads mentions search routines trusphere connect disconnect",
+      ),
+    ],
+  },
+  {
+    id: "slack-routines",
+    title: msg("Routine Slack access"),
+    to: "/settings/integrations",
+    targetId: "slack-routines",
+    searchTerms: [msg("slack inbox triage scheduled routines bot toggle switch")],
+  },
+  {
     id: "trusphere-connection",
     title: msg("TruSphere connection"),
     to: "/settings/ping",
@@ -2151,7 +2188,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   "tandem-click-finder": {
     title: msg("Click finder"),
-    rows: ["tandem-click-finder-url", "tandem-click-finder-key", "tandem-stream-fps"],
+    rows: [
+      "tandem-click-finder-trusphere",
+      "tandem-click-finder-url",
+      "tandem-click-finder-key",
+      "tandem-stream-fps",
+    ],
   },
   workspace: { title: msg("Workspace"), rows: ["workspace-focus"] },
   notifications: {
@@ -2410,6 +2452,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/ping": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
+  "/settings/integrations": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
@@ -2417,7 +2460,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
 };
 
 const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
-  ["/settings/integrations", "/settings/browser"],
   ["/settings/storage", "/settings/maintenance"],
   ["/settings/beta", "/settings/labs"],
   ["/settings/messaging", "/settings/ping"],

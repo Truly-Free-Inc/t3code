@@ -114,7 +114,7 @@ When it asks an operator, they can also choose **Allow for 15 min**, **1 hour**,
 Bots act on their own, within a few limits that no setting lifts:
 
 - **No HR, payroll or payment tools.** A bot can't call tools from HR or payroll systems, or tools that pay, sign contracts, submit expenses or place orders. The refusal is recorded in the bot's audit log.
-- **Labeled messages.** Every message a bot posts in Team Relay ends with "posted by AI bot · on behalf of <the person who asked>".
+- **Labeled messages.** Every message a bot posts in Team Relay carries an AI-bot tag naming the person who asked, so clients can badge it.
 - **Memory per person.** When anyone but the bot's owner or an operator asks it something, the bot can read its shared notes but can only write notes about that person, which only their conversations see. Those turns can't use the shell. Only the owner can change the bot's routines directly. Anyone else, operators included, proposes changes for the owner to approve.
 - **Operators keep every limit on this list.** No setting lets an operator use the tools in the first item, start other agents or scheduled tasks, use the kill switch, or read your Ping conversations.
 - **Only fresh, signed messages wake a bot.** A bot answers messages sent in the last ten minutes, never `@channel` or `@here`. A bot connected to a TruSphere gateway sends the asker's own signed message with each request, so TruSphere can confirm who asked.
@@ -133,6 +133,12 @@ Run `trucode bot-connect slack BOT_ID --clear` or `trucode bot-connect gmail BOT
 
 ## Where it works
 
-Ping, sharing and Ping settings are on web and desktop, and Ping chat is also available in the mobile app.
+Sharing and Ping settings are on web and desktop. The mobile app has your conversations, bots, threads and computers.
+
+### On your phone
+
+Choose **Sign in with TruSphere** in the app. Your computers, threads, conversations and bots appear, as long as at least one of your computers is on and signed in to Ping. Signing out removes all of it from the phone.
+
+In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. Muted and pinned conversations, saved messages and reminders stay on that phone.
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key belongs to the server, so it applies to the desktop app as well. A compliance session stays in the browser where you started it.
