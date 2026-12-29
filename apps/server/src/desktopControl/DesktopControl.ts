@@ -916,6 +916,8 @@ export class DesktopControl extends Context.Service<
     readonly useThread: (
       threadId: ThreadId | undefined,
     ) => Effect.Effect<TandemUseThreadResult, DesktopControlError>;
+    /** The thread the pill talks to, or last talked to since the server started. */
+    readonly pillThread: Effect.Effect<ThreadId | undefined>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
     /** Puts a long answer in the reader card; empty text dismisses it. */
@@ -2320,6 +2322,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     speakReply,
     setListening,
     useThread,
+    pillThread: Ref.get(pillThread),
     openLauncher,
     show: showAnswer,
   });
@@ -2651,6 +2654,7 @@ export class DesktopLauncher extends Context.Service<
     readonly useThread: (
       threadId: ThreadId,
     ) => Effect.Effect<TandemUseThreadResult, DesktopControlUnavailableError>;
+    readonly pillThread: Effect.Effect<ThreadId | undefined>;
   }
 >()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
 
@@ -2677,6 +2681,12 @@ export const useThread = (
     onSome: (found) => found.useThread(threadId),
   });
 
+export const pillThread = (launcher: Option.Option<DesktopLauncher["Service"]>) =>
+  Option.match(launcher, {
+    onNone: () => Effect.undefined,
+    onSome: (found) => found.pillThread,
+  });
+
 /** Built at startup, so the helper and its pill are up whenever desktop control is on. */
 export const layerLauncher = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
@@ -2686,6 +2696,7 @@ export const layerLauncher = Layer.unwrap(
           Effect.map(DesktopControl, (desktop) =>
             DesktopLauncher.of({
               open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)),
+              pillThread: desktop.pillThread,
               useThread: Effect.fn("DesktopLauncher.useThread")(function* (threadId) {
                 return yield* desktop.useThread(threadId).pipe(Effect.mapError(toUnavailable));
               }),
@@ -2696,6 +2707,7 @@ export const layerLauncher = Layer.unwrap(
           DesktopLauncher,
           DesktopLauncher.of({
             open: Effect.fail(launcherOff()),
+            pillThread: Effect.undefined,
             useThread: Effect.fn("DesktopLauncher.useThread")(function* () {
               return yield* launcherOff();
             }),

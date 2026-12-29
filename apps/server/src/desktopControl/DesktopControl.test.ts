@@ -1364,6 +1364,7 @@ describe("DesktopControl", () => {
           title: "Title thread-a",
         });
         expect(answered).toEqual(['Now talking to "Title thread-a"']);
+        expect(yield* desktop.pillThread).toBe("thread-a");
         yield* Queue.offer(prompts, { kind: "prompt", generation: 2, text: "Scroll down" });
         yield* Effect.yieldNow;
         expect(sentTo).toEqual([{ threadId: "thread-a", text: "Scroll down" }]);
