@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { T, useGT, useMessages } from "gt-react";
 import { Columns2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useStore } from "zustand";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import {
@@ -11,8 +12,8 @@ import {
   isSplitPaneThread,
   MAX_TOTAL_PANES,
   paneCurrentTarget,
-  useSplitViewStore,
 } from "../../splitViewStore";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { botsEnvironment } from "../../state/bots";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -33,6 +34,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Toggle } from "../ui/toggle";
 import { openTargetBeside } from "./openInSplit";
+import { useSplitViewStoreApi } from "./splitViewContext";
 import { PaneTargetIcon } from "./paneDisplay";
 import { paneTargetKey, type PaneTarget } from "./paneTargets";
 
@@ -40,17 +42,19 @@ const PICKER_LIMIT = 60;
 
 interface SplitPickerListener {
   readonly anchorPaneId: string | undefined;
+  readonly view: Window;
   readonly open: () => boolean;
 }
 
 const splitPickerListeners = new Set<SplitPickerListener>();
 
 /**
- * Opens the mounted SplitViewButton for `anchorPaneId` (or the focused/only picker).
- * Returns true if a mounted SplitViewButton handled the request.
+ * Opens the mounted SplitViewButton for `anchorPaneId` (or the focused/only picker) in `view`,
+ * the main window unless a thread pop-out asks. Returns true if a mounted SplitViewButton
+ * handled the request.
  */
-export function requestOpenSplitPicker(anchorPaneId?: string): boolean {
-  const listeners = [...splitPickerListeners];
+export function requestOpenSplitPicker(anchorPaneId?: string, view: Window = window): boolean {
+  const listeners = [...splitPickerListeners].filter((listener) => listener.view === view);
   const exact = anchorPaneId
     ? listeners.find((listener) => listener.anchorPaneId === anchorPaneId)
     : undefined;
@@ -80,7 +84,9 @@ export function SplitViewButton(props: {
   const visible = props.allowIntermediate ? tabletEnough : wideEnough;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const columns = useSplitViewStore((state) => state.columns);
+  const layout = useSplitViewStoreApi();
+  const view = useOwnerWindow();
+  const columns = useStore(layout, (state) => state.columns);
   const full = countSplitPanes(columns) >= MAX_TOTAL_PANES;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this mounted split picker so Mod+Alt+\ can open it imperatively
@@ -88,8 +94,9 @@ export function SplitViewButton(props: {
     if (!visible) return;
     const listener: SplitPickerListener = {
       anchorPaneId: props.anchorPaneId,
+      view,
       open: () => {
-        if (countSplitPanes(useSplitViewStore.getState().columns) >= MAX_TOTAL_PANES) {
+        if (countSplitPanes(layout.getState().columns) >= MAX_TOTAL_PANES) {
           return false;
         }
         setQuery("");
@@ -101,7 +108,7 @@ export function SplitViewButton(props: {
     return () => {
       splitPickerListeners.delete(listener);
     };
-  }, [props.anchorPaneId, visible]);
+  }, [layout, props.anchorPaneId, view, visible]);
   const threads = useVisibleThreadShells(open);
   const projects = useProjects();
   const relayEnvId = useTeamRelayChatEnvironmentId();
@@ -257,10 +264,11 @@ export function SplitViewButton(props: {
       onValueChange={(item) => {
         if (item === null) return;
         setOpen(false);
-        openTargetBeside(
-          item.target,
-          props.anchorPaneId ? { anchorPaneId: props.anchorPaneId } : undefined,
-        );
+        openTargetBeside(item.target, {
+          layout,
+          view,
+          ...(props.anchorPaneId ? { anchorPaneId: props.anchorPaneId } : {}),
+        });
       }}
     >
       <SharedTooltipTrigger render={<span className="flex shrink-0" />} label={label} side="bottom">

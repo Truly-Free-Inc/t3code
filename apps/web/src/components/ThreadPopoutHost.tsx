@@ -6,8 +6,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, use, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useStore } from "zustand";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
@@ -20,6 +21,12 @@ import {
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
+import { installPopoutSplitCommands } from "../shortcuts/splitCommands";
+import {
+  createPopoutSplitViewStore,
+  findPaneByTargetKey,
+  type SplitViewStore,
+} from "../splitViewStore";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
@@ -44,6 +51,13 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { dispatchPreviewAction, type PreviewAction } from "./preview/previewActionBus";
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
+import { paneTargetKey, type PaneTarget } from "./split/paneTargets";
+import {
+  SplitViewActiveContext,
+  SplitViewStoreContext,
+  WorkspacePaneContext,
+} from "./split/splitViewContext";
+import { WorkspaceSplitHost } from "./split/WorkspaceSplitHost";
 
 /**
  * The router as a pop-out's chat uses it. The app has one router, and its location is what the
@@ -84,7 +98,7 @@ const MAIN_WINDOW_COMMANDS = [
  * A pop-out window's own keys and focus: moving between its areas, and the app-wide commands,
  * which run in the main window. The chat registers its thread's commands itself.
  */
-function startPopoutWindow(view: Window): () => void {
+function startPopoutWindow(view: Window, layout: SplitViewStore): () => void {
   const commands: CommandHandlers = {};
   for (const command of MAIN_WINDOW_COMMANDS) {
     commands[command] = (event) => {
@@ -131,16 +145,33 @@ function startPopoutWindow(view: Window): () => void {
       { view, capture: true },
     ),
     registerOpenFavoriteEditorCommand(view),
+    installPopoutSplitCommands(view, layout),
   ];
   return () => {
     for (const stop of stops) stop();
   };
 }
 
+function popoutPaneTarget(threadRef: ScopedThreadRef): PaneTarget {
+  return { kind: "thread", environmentId: threadRef.environmentId, threadId: threadRef.threadId };
+}
+
+/** The pop-out's own thread in its pane, which pins its corner controls while panes sit beside. */
+function PopoutThreadPane({ children }: { readonly children: ReactNode }) {
+  const inSplit = use(WorkspacePaneContext)?.isSplit === true;
+  return <SplitViewActiveContext value={inSplit}>{children}</SplitViewActiveContext>;
+}
+
 function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const { threadRef, ChatView } = popout;
   const router = useRouter();
   const [popoutRouter] = useState(() => createPopoutRouter(router));
+  const ownPaneKey = paneTargetKey(popoutPaneTarget(threadRef));
+  const [layout] = useState(() => createPopoutSplitViewStore(popoutPaneTarget(threadRef)));
+  const ownPaneOpen = useStore(
+    layout,
+    (state) => findPaneByTargetKey(state.columns, ownPaneKey) !== null,
+  );
   const shell = useQuietThreadShell(threadRef);
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
   // An archived or deleted thread leaves the shell, so its own detail says which it was.
@@ -161,12 +192,12 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
       unlistedThreadDetail: unlistedDetail,
       draftThreadExists: false,
     }) === "missing";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its thread is deleted, archived or hidden by a tag filter
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its thread is deleted, archived, hidden by a tag filter, or its pane is closed
   useEffect(() => {
-    if (gone) closeThreadPopout(threadRef);
-  }, [gone, threadRef]);
+    if (gone || !ownPaneOpen) closeThreadPopout(threadRef);
+  }, [gone, ownPaneOpen, threadRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
-  useEffect(() => startPopoutWindow(popout.window), [popout.window]);
+  useEffect(() => startPopoutWindow(popout.window, layout), [layout, popout.window]);
   const panelAnimations = usePanelAnimationSettings();
   const broadcasting = useBroadcastMode(popout.window);
   const composerRef = useRef<ChatComposerHandle | null>(null);
@@ -185,13 +216,23 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
           <PortalContainerContext value={popout.popups}>
             <ConfirmDialogHost />
             <SharedTooltipProvider>
-              <ComposerHandleContext value={composerRef}>
-                <ChatView
-                  environmentId={threadRef.environmentId}
-                  threadId={threadRef.threadId}
-                  routeKind="server"
+              <SplitViewStoreContext value={layout}>
+                <WorkspaceSplitHost
+                  renderPaneBody={(target) =>
+                    paneTargetKey(target) === ownPaneKey ? (
+                      <PopoutThreadPane>
+                        <ComposerHandleContext value={composerRef}>
+                          <ChatView
+                            environmentId={threadRef.environmentId}
+                            threadId={threadRef.threadId}
+                            routeKind="server"
+                          />
+                        </ComposerHandleContext>
+                      </PopoutThreadPane>
+                    ) : undefined
+                  }
                 />
-              </ComposerHandleContext>
+              </SplitViewStoreContext>
             </SharedTooltipProvider>
           </PortalContainerContext>
         </OwnerWindowContext>

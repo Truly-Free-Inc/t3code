@@ -174,17 +174,19 @@ export function useThreadActionMenu(input: {
         // With Labs off, an open window still offers its way back.
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
-        canOpenInSplit: canOpenInSplitViewport() && isSplitPaneThread(thread),
-        splitMenuItems: isSplitPaneThread(thread)
-          ? buildSplitContextMenuItems(
-              {
-                kind: "thread",
-                environmentId: threadRef.environmentId,
-                threadId: threadRef.threadId,
-              },
-              { includeIcons: true },
-            )
-          : [],
+        // In the main window's layout, a popped-out thread shows only its placeholder.
+        canOpenInSplit: !wasPoppedOut && canOpenInSplitViewport() && isSplitPaneThread(thread),
+        splitMenuItems:
+          !wasPoppedOut && isSplitPaneThread(thread)
+            ? buildSplitContextMenuItems(
+                {
+                  kind: "thread",
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                },
+                { includeIcons: true },
+              )
+            : [],
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
         branch: thread.branch ?? null,
