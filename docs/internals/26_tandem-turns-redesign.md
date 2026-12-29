@@ -21,8 +21,11 @@ Braden's decisions (2026-12-29):
   itself and sends each one, early at a pause, to a warm fast model on the user's subscription.
 - **Rollout:** Braden and a few others first, then wider.
 
-A spike thread is measuring hardware, latency and capacity for the cluster path. Numbers marked
-"from the spike" wait for it.
+A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
+(M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
+Its bottom line: once a pause is detected, speech-to-text, model and TruSphere together take about
+300 to 400 ms, so **how long we wait before deciding the user has stopped now matters more than any
+model**. Full tables are in the "Spike results" section of Braden's live notes page.
 
 ## What went wrong on 2026-12-29
 
@@ -156,9 +159,16 @@ fallback that needs neither the cluster nor a thread.
 is the reference: Nova Control runs `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` (about 0.1 to
 0.3 s per finished request on its machine), and The Hub already ships Parakeet for composer
 dictation in `SpeechService` (`apps/server/src/speech`, default `parakeet-unified-en-0.6b`, Q8 GGUF,
-731 MB, with streaming partial text). The spike picks the cluster build. A message ends after about
-a 1.1 s pause, Nova Control's setting, which leaves room for "uh" and "um" (today's endpointer ends
-at 600 ms after a period).
+731 MB, with streaming partial text). A message ends after about a 1.1 s pause, Nova Control's
+setting, which leaves room for "uh" and "um" (today's endpointer ends at 600 ms after a period).
+That wait is now the largest part of the delay, and the right value is unmeasured (open
+question 15).
+
+Measured: Parakeet TDT v2 (Nova's model) on the mini's CPU, re-reading the audio every 300 ms, shows
+a word about 100 ms after it is spoken (p50; p95 ~1,050 ms, from early words being rewritten in a
+long sentence) and has the final transcript 150 / 210 ms after the pause. The true streaming
+Parakeet builds were slower (465 / 630 ms with 560 ms chunks; the 240 ms build falls behind real
+time). One mini's CPU keeps up with 8 people talking at the same moment and falls behind at 12.
 
 **Words into the model's memory.** The orchestrator's context is one append-only stream, so its
 cache only grows at the end:
@@ -182,8 +192,45 @@ shown and spoken), `ignore`. A generation at a pause start whose pause does not 
 the next one; only reversible actions (`start` an unarmed bubble, `ignore`) apply before the pause
 completes.
 
-**Model.** A small instruct model we host, chosen by the spike for latency at the expected number of
-concurrent calls per box. Speech-to-text and the model share a box so a call is one hop.
+**Model.** Qwen3-8B (Q4) on a llama.cpp server, one slot per caller (16 slots on a mini), fed each
+word as it arrives. The reply is forced to start with the tool-call opening, so the model can only
+pick an action. **The session acts on the action name as soon as it is decoded** and the arguments
+follow; for `steer` that means the bubble's slice is cancelled before the fix text is complete.
+Arguments stay short, because the full tool call is what slows down first under load. Speech-to-text
+runs on the same box's CPU, so a call is one hop.
+
+Measured (50 runs per condition; small board 730 tokens, busy board 1,800 tokens):
+
+| Qwen3-8B, time to first token            | Small board | Busy board    |
+| ---------------------------------------- | ----------- | ------------- |
+| Cold                                     | 652 / 688   | 1,456 / 1,534 |
+| Board kept in memory, words not yet seen | 101 / 113   | 106 / 109     |
+| Words streamed in as spoken              | 60 / 60     | 64 / 65       |
+
+With words streamed in, the model reads only about 15 tokens at the pause (by the server's own
+counters). The action name is ready at 79 / 98 ms and the full tool call at 441 / 756 ms. The right
+action was chosen 100% of the time on the small board and 90% on the busy one; every miss was "add
+to payments" read as `steer`, which would interrupt a bubble that should only have been told more,
+so the evals must cover add-versus-steer on busy boards. Qwen3-4B, streamed: first token 42 ms,
+action name 56 / 67, full call 301 / 413, 100% right on the small board; it is the option for more
+callers once it passes the busy-board test.
+
+**Capacity on one mini** (every caller talking nonstop with 1 to 4 s pauses, p95): Qwen3-8B first
+token is 86 / 116 / 192 / 289 / 533 / 698 ms at 4 / 8 / 12 / 16 / 24 / 32 callers, and its action
+name 432 ms at 16. Qwen3-4B's first token is 369 ms at 32 callers and its action name 408 ms at 24.
+So the 500 ms bar is reached at about 16 callers on 8B and about 24 on 4B. The full tool call slows
+much sooner (8B: 1.3 s at 8 callers). Speech-to-text caps a mini at about 8 people talking at once,
+so in practice one mini serves one rollout group.
+
+**Boxes.** mini-1 runs the orchestrator and speech-to-text. mini-4 can be a second orchestrator once
+memory is freed (it runs two large llama-servers and is already swapping). mini-2 (Holo, GPU 88 to
+98% busy) and mini-3 (camera vision) stay as they are. tf-ai-02, tf-ai-01 and the CPU-only Ollama VM
+are not suitable, and vLLM is out with no free NVIDIA GPU.
+
+**Running it.** launchd services with KeepAlive; an outbound wss bridge from the box to TruSphere,
+like the click-finder worker; callers stay on the same slot so their cache survives; health checks
+and `/metrics` in Grafana with an alert on p95 time to first token; fall back to the subscription
+path when a box is full or down; never log transcripts.
 
 **Through TruSphere.** One live connection per user, granted and relayed by TruSphere the way Gemini
 Live sessions are (#186). The click finder's TruSphere lane serves one lookup at a time for
@@ -207,8 +254,10 @@ to someone else while the pill listens; "tell her I'll be late" (for Tandem, abo
 TV dialogue that sounds like a command.
 
 **First acknowledgement.** The pill's status changes the moment actionable words are heard, with no
-model. With everything prefilled, an action at a pause should follow within a few hundred
-milliseconds (unmeasured; the spike's numbers set the target).
+model. After a pause is detected, the first action follows in about 300 to 400 ms: 150 to 210 ms
+for the final transcript, under 100 ms for the action name, and the network. Home to TruSphere
+measured 40 ms per request on an open connection; an outside user through TruSphere to the cluster
+and back is estimated at 80 to 150 ms per pause.
 
 ## Fallback: events on the user's subscription
 
@@ -397,8 +446,8 @@ The board, event and action contracts go in `packages/contracts` so every client
 
 ## External dependencies
 
-- **Our AI cluster (tf-ai mini boxes):** streaming speech-to-text and the orchestrator model per
-  call. Hardware, model and capacity come from the spike.
+- **Our AI cluster:** mini-1 (M5 Pro, 64 GB) with Parakeet TDT v2 on CPU and Qwen3-8B Q4 on
+  llama.cpp, 16 slots; mini-4 as a second box once its memory is freed.
 - **TruSphere:** call grants (the rollout list), a concurrent live relay lane, refusals when full.
 - **The user's subscription:** every bubble, and the fallback orchestrator.
 - **Kokoro** for speaking back; **local Parakeet** (`SpeechService`) or **Apple
@@ -412,28 +461,31 @@ The board, event and action contracts go in `packages/contracts` so every client
 Scripted live set on the Mac, recorded, baseline first (today's thread path), then each phase. All
 times from the helper's monotonic clock and the `tandem.voice` log.
 
-| Measure                                                   | Target                                       |
-| --------------------------------------------------------- | -------------------------------------------- |
-| First acknowledgement (pill state) after actionable words | under 500 ms                                 |
-| Word spoken to word in the call's transcript              | from the spike; no target yet                |
-| Pause start to first action, on the call                  | from the spike; a few hundred ms expected    |
-| Correction word to `steer` applied, on the call           | from the spike                               |
-| Concurrent calls per box at those latencies               | from the spike                               |
-| Board judgement on the fallback (decision engine)         | measured: 351 ms median warm, 5 of 5 correct |
-| Text actions on the fallback (subscription model)         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target) |
-| Share of speech on the fallback, and why                  | reported, not targeted                       |
-| Correction to wrong bubble stopped                        | p90 ≤ 0.5 s if driving, ≤ 1.5 s otherwise    |
-| Addition delivered to its bubble                          | p90 ≤ one slice                              |
-| Clicks and navigation, sends, on-screen answers           | doc 21's targets hold                        |
-| Agent turns started by drafts                             | 0                                            |
-| Filler replies ("Listening.", "…")                        | 0                                            |
-| Interrupts that were not conflicts                        | 0                                            |
-| Side talk acted on (outward)                              | 0; any action ≤ 1 in 20                      |
-| Relevant steering dropped                                 | ≤ 1 in 20                                    |
-| Wrong early actions                                       | ≤ 1 in 20 (doc 21's bar)                     |
-| Replies still on screen after a subject change            | 0                                            |
-| Turns started by task pings                               | only when the orchestrator chose one         |
-| Utterances that fell back to the thread path, and why     | reported, not targeted                       |
+| Measure                                                   | Target                                                                   |
+| --------------------------------------------------------- | ------------------------------------------------------------------------ |
+| First acknowledgement (pill state) after actionable words | under 500 ms                                                             |
+| Word spoken to word in the call's transcript              | spike: ~100 ms p50 (p95 ~1,050 with rewrites)                            |
+| Pause detected to first action, on the call               | spike: ~300–400 ms estimated end to end; target p95 ≤ 500 ms             |
+| Action name decoded after the pause (8B)                  | spike: 79 / 98 ms; ≤ 500 ms p95 up to 16 callers                         |
+| Correction word to `steer` applied, on the call           | not measured                                                             |
+| Right action on a busy board                              | spike: 90% (misses were add read as steer); target set from a larger set |
+| Concurrent calls per mini                                 | spike: ~8 talking at once (speech-to-text), ~16 (8B model)               |
+| Outside user through TruSphere                            | not measured; estimated 80–150 ms per pause                              |
+| Board judgement on the fallback (decision engine)         | measured: 351 ms median warm, 5 of 5 correct                             |
+| Text actions on the fallback (subscription model)         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target)                             |
+| Share of speech on the fallback, and why                  | reported, not targeted                                                   |
+| Correction to wrong bubble stopped                        | p90 ≤ 0.5 s if driving, ≤ 1.5 s otherwise                                |
+| Addition delivered to its bubble                          | p90 ≤ one slice                                                          |
+| Clicks and navigation, sends, on-screen answers           | doc 21's targets hold                                                    |
+| Agent turns started by drafts                             | 0                                                                        |
+| Filler replies ("Listening.", "…")                        | 0                                                                        |
+| Interrupts that were not conflicts                        | 0                                                                        |
+| Side talk acted on (outward)                              | 0; any action ≤ 1 in 20                                                  |
+| Relevant steering dropped                                 | ≤ 1 in 20                                                                |
+| Wrong early actions                                       | ≤ 1 in 20 (doc 21's bar)                                                 |
+| Replies still on screen after a subject change            | 0                                                                        |
+| Turns started by task pings                               | only when the orchestrator chose one                                     |
+| Utterances that fell back to the thread path, and why     | reported, not targeted                                                   |
 
 Unit tests where the logic is pure: event cutting, action handling, merge and pop, lease order, the ping dedupe.
 Evals for the orchestrator's prompt and `tandem_orchestrate` description, per `evals/README.md`,
@@ -459,8 +511,12 @@ phases in this doc; each ships behind the setting and a person turns it on.
    seed `pullRequests` from current snapshots at startup (or persist it) so a restart does not
    re-sight everything. Keep `updatedAt` in the key, so checks failing a second time still ping.
    Failing test first.
-1. **The call, for the first few.** The spike's numbers pick hardware and model. TruSphere grants
-   and relays calls. The cluster runs speech-to-text and the orchestrator with incremental prefill.
+1. **The call, for the first few.** mini-1 with Parakeet TDT v2 and Qwen3-8B (16 slots), launchd,
+   an outbound wss bridge to TruSphere, Grafana metrics. TruSphere grants and relays calls. First,
+   measure what the spike could not: the real outside path through TruSphere, real microphones and
+   accents, speech-to-text and the model loaded together, live partials whose words change feeding
+   the model, Qwen3-4B on the busy board, capacity on an otherwise empty box, MLX or speech-to-text
+   on the GPU, and how long a pause means the user has stopped.
    `TandemSession` shows the transcript and applies `reply` and `ignore`; an end of message goes to
    today's planner thread as a single bubble. Measure every call-path row in the table above.
 2. **Actions and the fallback.** All actions, explicit-stop-only interrupts, `steer` as cancel and
@@ -485,8 +541,10 @@ phases in this doc; each ships behind the setting and a person turns it on.
 
 ## Open questions for Braden
 
-1. **Cluster sizing:** once the spike reports, how many concurrent calls per box is acceptable, and
-   what latency is the bar for widening the rollout?
+1. **Cluster sizing:** one mini holds about 8 people talking at once (speech-to-text) and about 16
+   callers under 500 ms (8B model). Is that enough for the first group, when do we free mini-4, and
+   is p95 pause-to-action ≤ 500 ms the bar for widening the rollout? Qwen3-8B, or Qwen3-4B for more
+   callers once it passes the busy-board test?
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the cluster inside the call's audio, or on the Mac?
@@ -513,3 +571,5 @@ phases in this doc; each ships behind the setting and a person turns it on.
     persist a board snapshot?
 14. **Audio to our cluster:** any notice on the pill while a call streams (Gemini Live shows "To
     Google")? This would be new, so it is not in the design unless you ask.
+15. **How long a pause ends a message:** now the largest delay. Start at Nova's 1.1 s and tune from
+    real use, or measure first?
