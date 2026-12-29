@@ -9,7 +9,7 @@ import {
 } from "./preview.ts";
 
 describe("previewPdfAssetUrl", () => {
-  it.each(["https://host.tailnet.test"])(
+  it.each(["https://host.tailnet.test", "https://relay.test/tunnel/e/r1"])(
     "loads PDF bytes through the client's connection at %s",
     (base) => {
       expect(
@@ -39,6 +39,8 @@ describe("previewPdfAssetUrl", () => {
   it("keeps URLs from the connected environment", () => {
     const source = "https://environment.test/api/assets/token/guide.pdf#page=2";
     expect(previewPdfAssetUrl(source, "https://environment.test")).toBe(source);
+    const tunnelled = "https://relay.test/tunnel/e/r1/api/assets/token/guide.pdf";
+    expect(previewPdfAssetUrl(tunnelled, "https://relay.test/tunnel/e/r1/")).toBe(tunnelled);
   });
 });
 
@@ -103,6 +105,8 @@ describe("resolveAddressBarInput", () => {
       "http://alice@xn--caf-dma.localhost/",
     );
     expect(resolveAddressBarInput("alice@127.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@127.0.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@10.0.1")).toBe("https://alice@10.0.0.1/");
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
   });
 
@@ -127,6 +131,15 @@ describe("resolveAddressBarInput", () => {
   });
 
   it("searches for text that is not an address", () => {
+    expect(resolveAddressBarInput("lodash@4.17.21")).toBe(
+      "https://duckduckgo.com/?q=lodash%404.17.21",
+    );
+    expect(resolveAddressBarInput("esbuild@0.21.5")).toBe(
+      "https://duckduckgo.com/?q=esbuild%400.21.5",
+    );
+    expect(resolveAddressBarInput("vite@8.0.0-beta")).toBe(
+      "https://duckduckgo.com/?q=vite%408.0.0-beta",
+    );
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");
     expect(resolveAddressBarInput("//eslint-disable-next-line")).toBe(
       "https://duckduckgo.com/?q=%2F%2Feslint-disable-next-line",

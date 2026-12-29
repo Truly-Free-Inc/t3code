@@ -11,6 +11,7 @@ import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
   type NavigationTab,
+  unavailableNavigationTabs,
 } from "../../navigation/navigationTabs.ts";
 import {
   type SelectedSplitDetail,
@@ -133,6 +134,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddProviderSecret":
     case "AddProviderSignIn":
       return "providers";
+    case "TextSetting":
+      return "threads";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
@@ -143,6 +146,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "McpServer":
     case "McpServerVariable":
       return "tools";
+    case "Integrations":
+      return "integrations";
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
@@ -491,6 +496,11 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            msg({ context: "settings search keyword" })`default model`,
+            msg({ context: "settings search keyword" })`fallback model`,
+            msg({ context: "settings search keyword" })`thread titles`,
+            msg({ context: "settings search keyword" })`new projects`,
+            msg("Base folder"),
           ],
           open: serverPage("threads"),
         },
@@ -524,6 +534,21 @@ function settingsSections(input: {
           ],
           open: openPage("Tools"),
         },
+        {
+          id: "integrations",
+          icon: "link",
+          title: m(msg("Integrations")),
+          disabled: noServer,
+          terms: [
+            "slack",
+            msg({ context: "settings search keyword" })`personal slack`,
+            msg({ context: "settings search keyword" })`routines`,
+            msg({ context: "settings search keyword" })`channels`,
+            msg({ context: "settings search keyword" })`direct messages`,
+            "trusphere",
+          ],
+          open: openPage("Integrations"),
+        },
         ...(input.hasTandemEnabled
           ? [
               {
@@ -543,6 +568,7 @@ function settingsSections(input: {
                   msg("What Tandem remembers"),
                   msg({ context: "settings search keyword" })`task ledger`,
                   msg({ context: "settings search keyword" })`reader card`,
+                  msg("Routines and screen capture"),
                   msg("Click finder URL"),
                   msg("Click finder key"),
                   msg("Extended tools"),
@@ -579,6 +605,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`pin`,
             msg({ context: "settings search keyword" })`archive`,
             msg("Archive project"),
+            msg("Unarchive project"),
           ],
           open: openPage("Projects"),
         },
@@ -590,7 +617,16 @@ function settingsSections(input: {
           terms: [
             msg("Source control providers"),
             "git",
+            "jj jujutsu",
+            msg("Version control"),
+            msg("Accounts"),
             msg({ context: "settings search keyword" })`pull requests`,
+            msg("Commits & pull requests"),
+            msg("Conventional Commits"),
+            msg("PR templates"),
+            msg("Writing model"),
+            msg("Review guides"),
+            msg({ context: "settings search keyword" })`merge method`,
             msg({ context: "settings search keyword" })`agent credits`,
             msg({ context: "settings search keyword" })`default branch`,
             msg({ context: "settings search keyword" })`automatically pull`,
@@ -606,6 +642,9 @@ function settingsSections(input: {
             msg("Worktree branch naming"),
             msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,
+            msg({ context: "settings search keyword" })`worktree cleanup`,
+            msg({ context: "settings search keyword" })`delete worktrees`,
+            msg("Worktree location"),
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
             msg({ context: "settings search keyword" })`submodules`,
@@ -709,7 +748,10 @@ export function SettingsScreen() {
   const [query, setQuery] = useState("");
   const overflowTabs = overflowNavigationTabs(
     preferences.navigationTabOrder,
-    preferences.hiddenNavigationTabs,
+    unavailableNavigationTabs(
+      preferences.hiddenNavigationTabs,
+      preferences.accessibleNavigationTabs,
+    ),
   );
   const accountLabel = !accountLoaded
     ? m(msg("Checking"))

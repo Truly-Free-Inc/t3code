@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DesktopCommandError,
   type DesktopActLineResult,
@@ -11,10 +11,12 @@ import {
   TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
   type TandemCursorStyle,
+  type TandemListeningResult,
   type TandemShowInput,
   type TandemShowResult,
   type TandemSpeakReplyInput,
   type TandemSpeakReplyResult,
+  type TandemUseThreadResult,
 } from "@t3tools/contracts/desktopControl";
 import {
   type OrchestrationV2DomainEvent,
@@ -23,6 +25,7 @@ import {
 import type { PullRequestChecksState, PullRequestState } from "@t3tools/contracts/pullRequest";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
@@ -50,13 +53,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import { contextEpoch } from "./ContextEpoch.ts";
-import {
-  ANSWER_CALLOUT,
-  capPillReply,
-  classifyPillRequest,
-  PILL_REPLY_MAX_CHARS,
-  pillTitle,
-} from "./PillAnswer.ts";
+import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
+import { openTasks, pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -131,12 +129,23 @@ const HelperUtterance = Schema.Struct({
 const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
 const HelperOpened = Schema.Struct({ event: Schema.Literal("opened") });
 const HelperHeard = Schema.Struct({ event: Schema.Literal("heard") });
+const HelperFrame = Schema.Struct({
+  event: Schema.Literal("frame"),
+  displayId: Schema.Number,
+  tileId: Schema.String,
+  frameId: Schema.String,
+  rect: Schema.Struct({ x: Schema.Number, y: Schema.Number, w: Schema.Number, h: Schema.Number }),
+  width: Schema.Number,
+  height: Schema.Number,
+  capturedAt: Schema.Number,
+  jpeg: Schema.String,
+});
+const HelperStreamStopped = Schema.Struct({ event: Schema.Literal("stream-stopped") });
+/** The listening stream: a changed tile, or its end when the mic goes off. */
+export type StreamEvent =
+  | { readonly kind: "frame"; readonly frame: ClickFinder.StreamFrame }
+  | { readonly kind: "stopped" };
 export type UtteranceAckOutcome = "dispatched" | "duplicate" | "superseded" | "dropped";
-export interface UtteranceRevision {
-  readonly id: string;
-  readonly rev: number;
-  readonly final: boolean;
-}
 /** From the pill: the user opening it, a request they typed or said, or closing it, which ends its session. */
 export type PillEvent =
   | { readonly kind: "opened" }
@@ -337,6 +346,10 @@ export class MacHelper extends Context.Service<
     readonly prompts: Stream.Stream<PillEvent>;
     /** The helper ended without being asked to, as on a crash. */
     readonly exits: Stream.Stream<void>;
+    /** What the helper sends the click finder while the mic is on. */
+    readonly frames: Stream.Stream<StreamEvent>;
+    /** Frames a second to stream while listening; 0 streams none. */
+    readonly stream: (fps: number) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Opens the pill's composer. */
     readonly openLauncher: Effect.Effect<void, DesktopControlUnavailableError>;
     /** The agent's turn, for the pill: working, or over with a last word. */
@@ -344,6 +357,8 @@ export class MacHelper extends Context.Service<
       working: boolean,
       text: string,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** What the pill says while a step is held up; empty goes back to "Thinking". */
+    readonly notice: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** The answer card under the pill, which Tandem now only clears (empty), as Skydive has none. */
     readonly reply: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /**
@@ -364,6 +379,10 @@ export class MacHelper extends Context.Service<
       careful: boolean,
       realtime: boolean,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Turns the pill's microphone on or off; undefined when the pill can't be seen to turn it on. */
+    readonly listening: (
+      on: boolean,
+    ) => Effect.Effect<boolean | undefined, DesktopControlUnavailableError>;
     /** How the agent cursor looks: a TandemCursorStyle and a `#rrggbb` colour. */
     readonly cursor: (
       style: TandemCursorStyle,
@@ -476,6 +495,11 @@ export class Turns extends Context.Service<
       like: ThreadId | undefined,
       utterance?: UtteranceRevision,
     ) => Effect.Effect<Delivery & { readonly threadId: ThreadId }, DesktopControlUnavailableError>;
+    /** The thread's title; null when it is gone or archived. */
+    readonly titleOf: (threadId: ThreadId) => Effect.Effect<string | null>;
+    /** The pill's thread, kept across server restarts. */
+    readonly savedSession: Effect.Effect<ThreadId | undefined>;
+    readonly saveSession: (threadId: ThreadId | undefined) => Effect.Effect<void>;
     /** A system note to a thread: it steers the running turn, or starts the next one. */
     readonly ping: (threadId: ThreadId, text: string) => Effect.Effect<void>;
     /** Finished runs, pending requests and pull request changes, on every thread. */
@@ -505,9 +529,14 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // may have lost them, never with every utterance or turn: copies grow the conversation.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then call tandem_speak_reply: its text fills that card.`;
 
-const LEDGER_RULES = ` Keep tandem_speak_reply under ${PILL_REPLY_MAX_CHARS} characters. Send any longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
+// Phones have their own tools already; the pill's agent only needs to be told to use them.
+const ROUTINES_RULES =
+  " Connected Android and iOS phones are driven with device_list, device_open, device_screenshot and device_close; DEVICE_IN_USE means another thread holds that phone, so wait or pick another. For a named routine use tandem_list_routines and tandem_run_routine, and tandem_capture_media for a screenshot or clip file.";
 
-const openTasks = (summary: string) => `[Open Tandem tasks:\n${summary}]`;
+/** The longest reply tandem_speak_reply takes; the callout or bubble shows all of it. */
+const SPOKEN_REPLY_MAX_LENGTH = 600;
+
+const LEDGER_RULES = ` Put your answer in tandem_speak_reply (up to ${SPOKEN_REPLY_MAX_LENGTH} characters): it shows in full on the callout or bubble, never cut. Send only a longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
 
 /** `ledger` is set while the task ledger is on, with its open tasks if there are any. */
 const pillRules = (
@@ -515,6 +544,7 @@ const pillRules = (
   answerOnScreen: boolean,
   realtime = false,
   ledger?: { readonly summary: string | undefined },
+  routines = false,
 ) =>
   `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     realtime
@@ -528,24 +558,7 @@ const pillRules = (
       : " Each message is marked [Tandem · quick] or [Tandem · research]; for research the one or two sentence limit is off: answer in full, as it goes in a long-form card on screen, not a short pill bubble."
   } Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
     ledger === undefined ? "" : LEDGER_RULES
-  }]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
-
-const requestMarker = (request: string) => `[Tandem · ${classifyPillRequest(request)}]`;
-
-const fromPill = (text: string, rules: string | undefined, preface = "") =>
-  `${rules ?? "[From the Tandem pill.]"}\n\n${requestMarker(text)}\n\n${preface}${text}`;
-
-const utteranceFromPill = (
-  text: string,
-  utterance: UtteranceRevision,
-  rules: string | undefined,
-) => {
-  const marker = utterance.final
-    ? `[Tandem ${utterance.id} · finished: you may now send, delete, buy or change roles]`
-    : `[Tandem ${utterance.id} · draft ${utterance.rev}]`;
-  const header = `${marker} ${requestMarker(text)}`;
-  return `${rules === undefined ? header : `${rules}\n\n${header}`}\n\n${text}`;
-};
+  }${routines ? ROUTINES_RULES : ""}]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
 
 const utteranceMessageId = (utterance: UtteranceRevision) =>
   MessageId.make(
@@ -555,14 +568,6 @@ const utteranceMessageId = (utterance: UtteranceRevision) =>
 const utteranceCommandId = (utterance: UtteranceRevision) =>
   CommandId.make(
     `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.rev}`,
-  );
-
-// Orchestration cannot take back a sent message, so the agent is told which request this replaces.
-const revisedFromPill = (text: string, rules: string | undefined) =>
-  fromPill(
-    text,
-    rules,
-    "[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n",
   );
 
 const CLARIFY =
@@ -576,6 +581,11 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
   const settings = yield* ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const sessionFile = path.join(stateDir, "tandem-pill-thread");
   const shellOf = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
@@ -639,6 +649,28 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         ? null
         : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
     }),
+    titleOf: Effect.fn("Turns.titleOf")(function* (threadId) {
+      const shell = yield* shellOf(threadId);
+      return shell === null || shell.archivedAt !== null ? null : shell.title;
+    }),
+    savedSession: fs.readFileString(sessionFile).pipe(
+      Effect.map((text) => (text.trim() === "" ? undefined : ThreadId.make(text.trim()))),
+      Effect.orElseSucceed(() => undefined),
+    ),
+    saveSession: Effect.fn("Turns.saveSession")(function* (threadId) {
+      yield* (
+        threadId === undefined
+          ? fs.remove(sessionFile, { force: true })
+          : writeFileStringAtomically({ filePath: sessionFile, contents: threadId })
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.catch((cause) =>
+          Effect.logWarning("Desktop control could not save the pill's thread", { cause }),
+        ),
+      );
+    }),
     send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
@@ -652,19 +684,12 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           utterance === undefined
             ? CommandId.make(`desktop-pill:${id}`)
             : utteranceCommandId(utterance);
-        const summary = yield* ledger.summaryForPrompt;
-        const body =
-          utterance !== undefined
-            ? utteranceFromPill(text, utterance, undefined)
-            : revises === true
-              ? revisedFromPill(text, undefined)
-              : fromPill(text, undefined);
         yield* threads.sendToThread({
           projectId: shell.projectId,
           commandId,
           threadId,
           messageId,
-          text: summary === undefined ? body : `${openTasks(summary)}\n\n${body}`,
+          ...pillMessage({ text, utterance, revises, tasks: yield* ledger.summaryForPrompt }),
           attachments: [],
           mode,
           createdBy: "user",
@@ -754,6 +779,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         current?.tandemTaskLedgerEnabled === true
           ? { summary: yield* ledger.summaryForPrompt }
           : undefined,
+        current?.tandemRoutinesEnabled === true,
       );
       const messageId =
         utterance === undefined
@@ -777,10 +803,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId,
-            text:
-              utterance === undefined
-                ? fromPill(text, rules)
-                : utteranceFromPill(text, utterance, rules),
+            ...pillMessage({ text, utterance, rules }),
             attachments: [],
           },
           createdBy: "user",
@@ -843,6 +866,15 @@ export interface Caller {
   readonly threadId?: ThreadId | undefined;
 }
 
+export interface DesktopSnapshot {
+  /** Index into the displays, 0 being the main one. */
+  readonly display: number;
+  /** A JPEG, base64. */
+  readonly data: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 export class DesktopControl extends Context.Service<
   DesktopControl,
   {
@@ -850,6 +882,11 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined },
       caller: Caller,
     ) => Effect.Effect<DesktopObserveResult, DesktopControlError>;
+    /** One display's frame for a file, under `observe`'s rules but without its turn notes. */
+    readonly snapshot: (
+      input: { readonly display?: number | undefined },
+      caller: Caller,
+    ) => Effect.Effect<DesktopSnapshot, DesktopControlError>;
     readonly act: (
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
@@ -869,6 +906,20 @@ export class DesktopControl extends Context.Service<
       input: TandemSpeakReplyInput,
       caller: Caller,
     ) => Effect.Effect<TandemSpeakReplyResult, DesktopControlError>;
+    /** Turns the pill's microphone on or off, always visibly. */
+    readonly setListening: (
+      on: boolean,
+      caller: Caller,
+    ) => Effect.Effect<TandemListeningResult, DesktopControlError>;
+    /**
+     * Makes a thread the one the pill talks to, until the pill closes. The thread it leaves keeps
+     * working, so this also gets the pill away from a busy thread.
+     */
+    readonly useThread: (
+      threadId: ThreadId | undefined,
+    ) => Effect.Effect<TandemUseThreadResult, DesktopControlError>;
+    /** The thread the pill talks to, or last talked to since the server started. */
+    readonly pillThread: Effect.Effect<ThreadId | undefined>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
     /** Puts a long answer in the reader card; empty text dismisses it. */
@@ -931,8 +982,11 @@ const FRAME_INTERVAL = Duration.seconds(1);
 const FRESH_FRAME_MS = 1200;
 /** Frames run while the pill is open, and stop this long after the agent's last desktop call. */
 const STREAM_IDLE_MS = 20_000;
-/** Above this shrink, as on an ultrawide, a description is found again on a closer look. */
-const ZOOM_ABOVE_SHRINK = 1.6;
+/** Above this shrink, as on a 5K super-ultrawide, a description is found again on a closer look. */
+const ZOOM_ABOVE_SHRINK = 2.5;
+/** Focused crop around the first-pass point when zooming in on a heavily shrunk display or retry. */
+const ZOOM_CROP_WIDTH = 800;
+const ZOOM_CROP_HEIGHT = 600;
 
 const STOPPED: Readonly<Record<StopReason, string>> = {
   escape: "The user pressed Escape twice",
@@ -941,6 +995,8 @@ const STOPPED: Readonly<Record<StopReason, string>> = {
 };
 
 /** A pill request stopped the batch; it is the thread's next message. */
+const STOPPED_THIS_TURN =
+  "The user stopped Tandem for this turn. Don't use it again until they send a new message.";
 const STEERED =
   "The user sent you a new request from the Tandem pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
 const USER_INTERRUPTED =
@@ -958,7 +1014,6 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
 const HELPER_RESTART = Duration.seconds(1);
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
 const CLARIFY_AFTER = Duration.seconds(4);
-const SPOKEN_REPLY_MAX_LENGTH = 240;
 
 const decodeActiveDisplay = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -979,16 +1034,30 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.map((current) => current.tandemTaskLedgerEnabled),
     Effect.orElseSucceed(() => false),
   );
-  // Per thread, the run that last used the reader card.
-  const readerRuns = yield* Ref.make(new Map<ThreadId, RunId | null>());
   const permissionHolder =
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
       : "the app that started The Hub server (for example your terminal)";
 
-  // The thread that last used the desktop, and per stopped thread the run the user stopped.
-  const owner = yield* Ref.make<ThreadId | undefined>(undefined);
+  // While the pill is open, its requests go to one thread; closing it ends that. The thread is kept
+  // on disk, so a restart, which closes nothing, carries on in it.
+  const restored = yield* turns.savedSession;
+  const session = yield* Ref.make(restored);
+  const setSession = Effect.fn("DesktopControl.setSession")(function* (
+    threadId: ThreadId | undefined,
+  ) {
+    const before = yield* Ref.getAndSet(session, threadId);
+    if (before !== threadId) yield* turns.saveSession(threadId);
+    return before;
+  });
+  // The last thread the pill spoke to, kept after it closes, and the last to use the desktop. Any
+  // thread can be the second, so it decides only whom a stop reaches, never where requests go.
+  const pillThread = yield* Ref.make(restored);
+  const desktopThread = yield* Ref.make<ThreadId | undefined>(undefined);
+  // Per stopped thread, the run the user stopped.
   const stopped = yield* Ref.make(new Map<ThreadId, RunId | null>());
+  // Per thread, how often the user stopped it. A new run clears `stopped` but never this.
+  const stopCounts = yield* Ref.make(new Map<ThreadId, number>());
 
   // A batch belongs to the newest pill request its agent had read when it called. `routed` is the
   // newest request that has gone to its thread; `requests` is the last one each thread was sent.
@@ -1025,19 +1094,30 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   // A stop ends the agent's turn. Its later calls in that turn are refused, so a model that keeps
   // going anyway cannot touch the desktop again until the user sends a new message.
-  const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
-    const threadId = yield* Ref.get(owner);
-    if (threadId === undefined) return;
+  const stopThread = Effect.fn("DesktopControl.stopThread")(function* (
+    threadId: ThreadId,
+    reason: StopReason,
+  ) {
     const current = yield* turns.current(threadId);
     if (current === null) return;
     yield* Ref.update(stopped, (map) => new Map(map).set(threadId, current.run));
+    yield* Ref.update(stopCounts, (map) =>
+      new Map(map).set(threadId, (map.get(threadId) ?? 0) + 1),
+    );
     yield* Ref.update(delivered, (all) => {
       if (!all.has(threadId)) return all;
       const next = new Map(all);
       next.delete(threadId);
       return next;
     });
+    if (!current.running) return;
     yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
+  });
+  const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
+    const threads = new Set([yield* Ref.get(pillThread), yield* Ref.get(desktopThread)]);
+    for (const threadId of threads) {
+      if (threadId !== undefined) yield* stopThread(threadId, reason);
+    }
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
 
@@ -1051,7 +1131,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const keep = Effect.gen(function* () {
     if (!(yield* wanted)) {
       yield* resetGenerations;
-      return yield* helper.stop;
+      yield* helper.stop;
+      return yield* finder.endStream;
     }
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     yield* helper
@@ -1060,6 +1141,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current?.desktopControlRealtimeVoice === true,
       )
       .pipe(Effect.ignore);
+    const streamFps = (yield* finder.streams) ? (current?.desktopControlStreamFps ?? 0) : 0;
+    yield* helper.stream(streamFps).pipe(Effect.ignore);
+    if (streamFps === 0) yield* finder.endStream;
     yield* helper
       .cursor(
         current?.tandemCursorStyle ?? "named",
@@ -1074,6 +1158,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current.enableDesktopControl,
         current.desktopControlCarefulVoice,
         current.desktopControlRealtimeVoice,
+        current.desktopControlClickFinderUrl,
+        current.desktopControlClickFinderViaTruSphere,
+        current.desktopControlStreamFps,
         current.tandemCursorStyle,
         current.tandemCursorColor,
       ].join(":"),
@@ -1084,12 +1171,29 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   );
   yield* helper.exits.pipe(
     Stream.runForEach(() =>
-      resetGenerations.pipe(Effect.andThen(Effect.sleep(HELPER_RESTART)), Effect.andThen(keep)),
+      resetGenerations.pipe(
+        Effect.andThen(finder.endStream),
+        Effect.andThen(Effect.sleep(HELPER_RESTART)),
+        Effect.andThen(keep),
+      ),
     ),
     Effect.forkScoped,
   );
 
-  // The pill shows the owner's turn. Only changes reach the helper, which queues behind a batch.
+  // Forked so a slow upload holds back neither later tiles nor the wipe when the mic goes off;
+  // started at once so they reach the click finder's bookkeeping in order.
+  yield* helper.frames.pipe(
+    Stream.runForEach((event) =>
+      Effect.forkIn(
+        event.kind === "frame" ? finder.upload(event.frame) : finder.endStream,
+        layerScope,
+        { startImmediately: true },
+      ),
+    ),
+    Effect.forkScoped,
+  );
+
+  // The pill shows its thread's turn. Only changes reach the helper, which queues behind a batch.
   const shown = yield* Ref.make<string | undefined>(undefined);
   const show = Effect.fn("DesktopControl.show")(function* (working: boolean, text: string) {
     const key = `${working}:${text}`;
@@ -1097,8 +1201,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* helper.status(working, text).pipe(Effect.ignore);
   });
   const voiceTiming = yield* VoiceTiming.make();
-  // While the pill is open, its requests go to one thread (see onPrompt); closing it ends that.
-  const session = yield* Ref.make<ThreadId | undefined>(undefined);
   // What the pill says it is working on: the latest request, so a revision visibly replaces it.
   const title = yield* Ref.make("");
   // Threads the pill has spoken to, and the rules each was last sent, in which epoch of its context.
@@ -1115,6 +1217,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       current?.tandemAnswerOnScreen === true,
       current?.desktopControlRealtimeVoice === true,
       current?.tandemTaskLedgerEnabled === true ? { summary } : undefined,
+      current?.tandemRoutinesEnabled === true,
     );
   });
   const joinPill = Effect.fn("DesktopControl.joinPill")(function* (
@@ -1180,7 +1283,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         if (word !== undefined) {
           yield* setWait(threadId, (wait) => (wait?.run === runId ? wait : undefined));
         }
-        if (threadId !== (yield* Ref.get(owner))) return;
+        const onPill =
+          threadId === (yield* Ref.get(pillThread)) ||
+          ((yield* Ref.get(session)) === undefined && threadId === (yield* Ref.get(desktopThread)));
+        if (!onPill) return;
         const realtime = yield* isRealtime;
         if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
         if (realtime) {
@@ -1264,7 +1370,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const showAnswer = Effect.fn("DesktopControl.showAnswer")(function* (
     input: TandemShowInput,
-    caller: Caller,
+    _caller: Caller,
   ) {
     if (!(yield* ledgerOn)) {
       return yield* unavailable(
@@ -1290,11 +1396,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ? `answer-${yield* Clock.currentTimeMillis}`
         : `answer-${input.idempotencyKey}`);
     yield* helper.reader({ id, title: heading, text: dismiss ? "" : input.text });
-    const threadId = caller.threadId;
-    if (threadId !== undefined && !dismiss) {
-      const run = (yield* turns.current(threadId))?.run ?? null;
-      yield* Ref.update(readerRuns, (all) => bounded(all, threadId, run));
-    }
     return { shown: !dismiss, id };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 
@@ -1316,16 +1417,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
     yield* Ref.set(title, pillTitle(text));
-    const using = yield* Ref.get(owner);
-    const running = using !== undefined && (yield* turns.current(using))?.running === true;
-    const current = yield* Ref.get(session);
-    const target = running ? using : current;
+    const target = yield* Ref.get(session);
     if (target !== undefined) yield* setWait(target, () => undefined);
-    // The cut-off request went to the session's thread; anywhere else the revision is a new request.
     const sent =
       target === undefined
         ? undefined
-        : yield* turns.send(target, text, revises === true && target === current).pipe(
+        : yield* turns.send(target, text, revises === true).pipe(
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
@@ -1339,7 +1436,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (
         sent !== undefined && target !== undefined
           ? Effect.succeed(sent)
-          : turns.launch(text, using)
+          : turns.launch(text, yield* Ref.get(pillThread))
       )
         // Also when it could not be sent: no agent will read it, so no batch waits for it.
         .pipe(Effect.ensuring(Ref.set(routed, generation)))
@@ -1350,7 +1447,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       revises: revises === true,
       timing: { ...timing, receivedAt },
     });
-    yield* Ref.set(session, threadId);
+    yield* setSession(threadId);
     yield* Ref.update(delivered, (all) => {
       if (!all.has(threadId)) return all;
       const next = new Map(all);
@@ -1358,7 +1455,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       return next;
     });
     yield* joinPill(threadId, sent === undefined);
-    yield* Ref.set(owner, threadId);
+    yield* Ref.set(pillThread, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Thinking");
   });
 
@@ -1374,11 +1471,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       return;
     }
     const receivedAt = event.timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
-    const using = yield* Ref.get(owner);
-    const running = using !== undefined && (yield* turns.current(using))?.running === true;
-    const current = yield* Ref.get(session);
     // An utterance stays pinned to the thread its first revision went to.
-    const target = existing?.threadId ?? (running ? using : current);
+    const target = existing?.threadId ?? (yield* Ref.get(session));
     if (!event.final && target !== undefined && !(yield* turns.canSteer(target))) {
       yield* Ref.update(routed, (n) => Math.max(n, event.generation));
       yield* ackUtterance(event.id, event.rev, "dropped");
@@ -1402,7 +1496,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const deliveredResult = yield* (
       sent !== undefined && target !== undefined
         ? Effect.succeed(sent)
-        : turns.launch(event.text, using, revision)
+        : turns.launch(event.text, yield* Ref.get(pillThread), revision)
     ).pipe(Effect.ensuring(Ref.update(routed, (n) => Math.max(n, event.generation))));
     const { threadId } = deliveredResult;
     yield* Ref.update(utterances, (all) =>
@@ -1422,9 +1516,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         final: event.final,
       },
     });
-    yield* Ref.set(session, threadId);
+    yield* setSession(threadId);
     yield* joinPill(threadId, sent === undefined);
-    yield* Ref.set(owner, threadId);
+    yield* Ref.set(pillThread, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Listening");
     yield* ackUtterance(event.id, event.rev, "dispatched");
   });
@@ -1487,16 +1581,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     );
   });
 
+  const stopCountOf = (caller: Caller) =>
+    Ref.get(stopCounts).pipe(
+      Effect.map((all) => (caller.threadId === undefined ? 0 : (all.get(caller.threadId) ?? 0))),
+    );
+
+  /** Lets a call in, and answers how often its thread had been stopped, for `stillAdmitted`. */
   const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
+    const stops = yield* stopCountOf(caller);
     const threadId = caller.threadId;
-    if (threadId === undefined) return;
+    if (threadId === undefined) return stops;
     const map = yield* Ref.get(stopped);
     if (map.has(threadId)) {
       const current = yield* turns.current(threadId);
       if (current !== null && current.run === map.get(threadId)) {
-        return yield* unavailable(
-          "The user stopped Tandem for this turn. Don't use it again until they send a new message.",
-        );
+        return yield* unavailable(STOPPED_THIS_TURN);
       }
       yield* Ref.update(stopped, (all) => {
         const next = new Map(all);
@@ -1504,7 +1603,17 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         return next;
       });
     }
-    yield* Ref.set(owner, threadId);
+    yield* Ref.set(desktopThread, threadId);
+    return stops;
+  });
+
+  /** Fails when the user stopped Tandem since `admit` let this call in, even if a new run began. */
+  const stillAdmitted = Effect.fn("DesktopControl.stillAdmitted")(function* (
+    caller: Caller,
+    stops: number,
+  ) {
+    if ((yield* stopCountOf(caller)) === stops) return;
+    return yield* unavailable(STOPPED_THIS_TURN);
   });
 
   const ready = Effect.gen(function* () {
@@ -1597,10 +1706,36 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   }
   const latest = yield* Ref.make<Shot | undefined>(undefined);
   const lastAction = yield* Ref.make(0);
+  /** Batches and writes running now: the screen is changing until they end. */
+  const acting = yield* Ref.make(0);
+  /** Runs something that changes the screen, so a frame from before or during it is out of date. */
+  const changingScreen = <A, E, R>(action: Effect.Effect<A, E, R>) => {
+    const mark = Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Ref.set(lastAction, now)));
+    return Effect.acquireUseRelease(
+      Ref.update(acting, (count) => count + 1).pipe(Effect.andThen(mark)),
+      () => action,
+      () => mark.pipe(Effect.andThen(Ref.update(acting, (count) => count - 1))),
+    );
+  };
+  const lastSinglePassLocate = yield* Ref.make<
+    { readonly displayId: number; readonly description: string; readonly data: string } | undefined
+  >(undefined);
   const lastCall = yield* Ref.make(0);
   const streamed = yield* Ref.make<HelperDisplay | undefined>(undefined);
   const streaming = yield* Ref.make(false);
   const pillOpen = yield* Ref.make(false);
+
+  const lastPrefetched = yield* Ref.make<string | undefined>(undefined);
+
+  /** Tiles the click finder holds of the display, unless something has acted on the screen since. */
+  const freshTiles = Effect.fn("DesktopControl.freshTiles")(function* (display: HelperDisplay) {
+    const acted = yield* Ref.get(lastAction);
+    return (yield* finder.tiles(display.id)).filter((tile) => tile.takenAt > acted);
+  });
+  const coversDisplay =
+    (display: HelperDisplay) =>
+    ({ rect }: ClickFinder.CachedTile) =>
+      rect.w >= display.width && rect.h >= display.height;
 
   const shoot = Effect.fn("DesktopControl.shoot")(function* (
     display: HelperDisplay,
@@ -1616,8 +1751,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       displayId: display.id,
       takenAt: yield* Clock.currentTimeMillis,
     };
-    const previous = yield* Ref.getAndSet(latest, shot);
-    if (previous?.data !== data) yield* Effect.forkIn(finder.prefetch(shot), layerScope);
+    yield* Ref.set(latest, shot);
+    // Read ahead whichever image a click would ask about, so that one is in the prefix cache.
+    const source = (yield* freshTiles(display)).find(coversDisplay(display)) ?? shot;
+    const key = "data" in source ? source.data : source.frameId;
+    if ((yield* Ref.getAndSet(lastPrefetched, key)) !== key) {
+      yield* Effect.forkIn(finder.prefetch(source), layerScope);
+    }
     return shot;
   });
 
@@ -1684,7 +1824,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           : event.kind === "closed"
             ? Ref.set(pillOpen, false).pipe(
                 Effect.andThen(
-                  Ref.getAndSet(session, undefined).pipe(
+                  setSession(undefined).pipe(
                     Effect.flatMap((closedThread) =>
                       closedThread === undefined
                         ? Effect.void
@@ -1715,38 +1855,156 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
-  /** A description to global points: once on the frame, then zoomed in when it was shrunk a lot. */
-  const locate = Effect.fn("DesktopControl.locate")(function* (
+  interface Seeker {
+    readonly caller: Caller;
+    /** From `admit`. */
+    readonly stops: number;
+    /** Set for a move: TruSphere gets screenshots for clicks only. */
+    readonly directOnly: boolean;
+  }
+
+  /** Asks the click finder, and has the pill say so when other people's clicks hold this one up. */
+  const find = Effect.fn("DesktopControl.find")(function* (
+    frame: ClickFinder.Frame,
+    description: string,
+    seeker: Seeker,
+  ) {
+    const admitted = stillAdmitted(seeker.caller, seeker.stops);
+    yield* admitted;
+    let told = false;
+    // Once the user has stopped Tandem, a notice would only bring its pill back.
+    const notice = (text: string) =>
+      admitted.pipe(Effect.andThen(helper.notice(text)), Effect.ignore);
+    return yield* finder
+      .locate(
+        frame,
+        description,
+        (people) => {
+          told = true;
+          return notice(`${people} people clicking, slower than usual`);
+        },
+        seeker.directOnly,
+      )
+      .pipe(Effect.ensuring(Effect.suspend(() => (told ? notice("") : Effect.void))));
+  });
+
+  /** A description to global points, and when the frame it was found on was taken: once on the frame, then zoomed in when shrunk past 2.5x or on an unchanged retry. */
+  const locateOnce = Effect.fn("DesktopControl.locateOnce")(function* (
     display: HelperDisplay,
     description: string,
-    threadId: ThreadId | undefined,
+    seeker: Seeker,
   ) {
-    const shot = yield* frameOf(display);
-    if (threadId !== undefined && shot.capturedAt !== undefined) {
-      yield* voiceTiming.observed(threadId, shot.capturedAt);
-    }
-    const rough = yield* finder.locate(shot, description);
-    const x = display.x + (rough.x / 1000) * display.width;
-    const y = display.y + (rough.y / 1000) * display.height;
-    if (display.width / shot.width < ZOOM_ABOVE_SHRINK) return { x, y };
-    // An ultrawide shrunk to the image limit is too small to read, so look again at its half.
-    const width = display.width / 2;
-    const left = Math.min(Math.max(x - display.x - width / 2, 0), display.width - width);
-    const size = imageSize({ width, height: display.height });
-    const { data, capturedAt } = yield* helper.capture(display.id, size, {
-      rect: { x: left, y: 0, width, height: display.height },
+    const { threadId } = seeker.caller;
+    yield* stillAdmitted(seeker.caller, seeker.stops);
+    // Tiles the click finder already holds save a capture and an upload.
+    const tiles = yield* freshTiles(display);
+    const observed = (capturedAt: number | undefined) =>
+      threadId !== undefined && capturedAt !== undefined
+        ? voiceTiming.observed(threadId, capturedAt)
+        : Effect.void;
+    const onTile = Effect.fn("DesktopControl.locateOnTile")(function* (
+      tile: ClickFinder.CachedTile | undefined,
+    ) {
+      if (tile === undefined) return undefined;
+      const found = Option.getOrUndefined(yield* finder.locateCached(tile, description));
+      if (found === undefined) return undefined;
+      yield* observed(tile.capturedAt);
+      return {
+        point: ClickFinder.tileToGlobal(display, tile.rect, found),
+        width: tile.width,
+        takenAt: tile.takenAt,
+        frameKey: `tile:${tile.frameId}`,
+      };
     });
-    if (threadId !== undefined && capturedAt !== undefined) {
-      yield* voiceTiming.observed(threadId, capturedAt);
+    const isWhole = coversDisplay(display);
+    let rough = yield* onTile(tiles.find(isWhole));
+    if (rough === undefined) {
+      const shot = yield* frameOf(display);
+      yield* observed(shot.capturedAt);
+      const found = yield* find(shot, description, seeker);
+      rough = {
+        point: {
+          x: display.x + (found.x / 1000) * display.width,
+          y: display.y + (found.y / 1000) * display.height,
+        },
+        width: shot.width,
+        takenAt: shot.takenAt,
+        frameKey: shot.data,
+      };
     }
-    const fine = yield* finder.locate({ data, ...size }, description);
+    const { x, y } = rough.point;
+    const { takenAt } = rough;
+    const normalizedDescription = description.trim().toLowerCase();
+    const previous = yield* Ref.get(lastSinglePassLocate);
+    const retryUnchanged =
+      previous !== undefined &&
+      previous.displayId === display.id &&
+      previous.description === normalizedDescription &&
+      previous.data === rough.frameKey;
+    if (display.width / rough.width < ZOOM_ABOVE_SHRINK && !retryUnchanged) {
+      yield* Ref.set(lastSinglePassLocate, {
+        displayId: display.id,
+        description: normalizedDescription,
+        data: rough.frameKey,
+      });
+      return { point: { x, y }, takenAt };
+    }
+    yield* Ref.set(lastSinglePassLocate, undefined);
+    yield* stillAdmitted(seeker.caller, seeker.stops);
+    // Prefer a fresh streamed sub-tile on heavily shrunk displays before capturing a crop.
+    if (!retryUnchanged) {
+      const closer = yield* onTile(
+        ClickFinder.tileAround(
+          tiles.filter((tile) => !isWhole(tile)),
+          { x: x - display.x, y: y - display.y },
+        ),
+      );
+      if (closer !== undefined) {
+        return { point: closer.point, takenAt: Math.min(takenAt, closer.takenAt) };
+      }
+    }
+    // Focus on an ~800x600 crop around the first-pass point rather than half the display.
+    const width = Math.min(ZOOM_CROP_WIDTH, display.width);
+    const height = Math.min(ZOOM_CROP_HEIGHT, display.height);
+    const left = Math.min(Math.max(x - display.x - width / 2, 0), display.width - width);
+    const top = Math.min(Math.max(y - display.y - height / 2, 0), display.height - height);
+    const size = imageSize({ width, height });
+    const { data, capturedAt } = yield* helper.capture(display.id, size, {
+      rect: { x: left, y: top, width, height },
+    });
+    yield* observed(capturedAt);
+    const fine = yield* find({ data, ...size }, description, seeker);
     return {
-      x: display.x + left + (fine.x / 1000) * width,
-      y: display.y + (fine.y / 1000) * display.height,
+      point: {
+        x: display.x + left + (fine.x / 1000) * width,
+        y: display.y + top + (fine.y / 1000) * height,
+      },
+      // The crop was placed by the first look, so it is only as good as that one.
+      takenAt,
     };
   });
 
-  const observe = Effect.fn("DesktopControl.observe")(function* (
+  /**
+   * `locateOnce`, looking again once if something acted on the screen before the answer came: the
+   * point is where the thing was then.
+   */
+  const locate = Effect.fn("DesktopControl.locate")(function* (
+    display: HelperDisplay,
+    description: string,
+    seeker: Seeker,
+  ) {
+    for (let look = 0; look < 2; look++) {
+      const { point, takenAt } = yield* locateOnce(display, description, seeker);
+      const still = (yield* Ref.get(acting)) === 0;
+      if (still && (yield* Ref.get(lastAction)) <= takenAt) return point;
+    }
+    return yield* new ClickFinder.ClickFinderError({
+      reason:
+        "The screen changed while the click finder was looking, twice. Look at the screen, then try again.",
+    });
+  });
+
+  const look = Effect.fn("DesktopControl.look")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
   ) {
@@ -1760,6 +2018,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (caller.threadId !== undefined && shot.capturedAt !== undefined) {
       yield* voiceTiming.observed(caller.threadId, shot.capturedAt);
     }
+    return { info, displayIndex, display, size, shot };
+  });
+
+  const snapshot = Effect.fn("DesktopControl.snapshot")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { displayIndex, shot } = yield* look(input, caller);
+    return { display: displayIndex, data: shot.data, width: shot.width, height: shot.height };
+  });
+
+  const observe = Effect.fn("DesktopControl.observe")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { info, displayIndex, display, size, shot } = yield* look(input, caller);
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
@@ -1790,7 +2064,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     input: { readonly display?: number | undefined; readonly commands: string },
     caller: Caller,
   ) {
-    yield* admit(caller);
+    const stops = yield* admit(caller);
     const generation = yield* generationOf(caller);
     const info = yield* ready;
     const { display } = yield* pickDisplay(info, input.display);
@@ -1939,11 +2213,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       if (pending.length === 0) return true;
       const run = pending;
       pending = [];
-      const output = yield* helper.act(
-        run.map(({ step }) => step),
-        generation,
+      const output = yield* changingScreen(
+        helper.act(
+          run.map(({ step }) => step),
+          generation,
+        ),
       );
-      yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
       if (caller.threadId !== undefined && output.postedAt !== undefined) {
         const usesFrame = run.some(
           ({ step }) =>
@@ -1991,8 +2266,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       }
       if (!(yield* flush)) break;
       const started = yield* Clock.currentTimeMillis;
-      const point = yield* locate(display, described, caller.threadId).pipe(Effect.result);
+      const point = yield* locate(display, described, {
+        caller,
+        stops,
+        directOnly: command.kind === "move",
+      }).pipe(Effect.result);
       const ms = (yield* Clock.currentTimeMillis) - started;
+      yield* stillAdmitted(caller, stops);
       if (point._tag === "Failure") {
         const failure = point.failure;
         results[index] = {
@@ -2042,12 +2322,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       );
     }
     if (options?.screenshot && !info.screenRecording) return yield* noScreenRecording();
-    const reply = yield* helper.extended(op, {
+    const request = helper.extended(op, {
       ...params,
       generation,
       hubApp: INSTALL_IDENTITY.productName,
     });
-    if (TANDEM_WRITES.has(op)) yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
+    const reply = yield* TANDEM_WRITES.has(op) ? changingScreen(request) : request;
     if (!options?.screenshot) return reply;
     const read = Option.getOrUndefined(decodeActiveDisplay(reply));
     const display = info.displays.find((d) => d.id === read?.result.activeDisplay.id);
@@ -2074,7 +2354,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const text = input.text.trim();
     if (text === "" || text.length > SPOKEN_REPLY_MAX_LENGTH) {
       return yield* unavailable(
-        `Give text of 1 to ${SPOKEN_REPLY_MAX_LENGTH} characters; this one has ${text.length}. Say it in one or two short sentences and call again.`,
+        `Give text of 1 to ${SPOKEN_REPLY_MAX_LENGTH} characters; this one has ${text.length}. Shorten it and call again, or send it through tandem_show_answer.`,
       );
     }
     yield* ready;
@@ -2085,24 +2365,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const before = key === undefined ? undefined : (yield* Ref.get(spokenReplies)).get(key);
     const aloud = input.aloud === true;
     if (before === undefined) {
-      const ledgerEnabled = yield* ledgerOn;
-      yield* helper.answer(ledgerEnabled ? capPillReply(text) : text);
-      if (ledgerEnabled && text.length > PILL_REPLY_MAX_CHARS) {
-        const threadId = caller.threadId;
-        const run =
-          threadId === undefined ? undefined : ((yield* turns.current(threadId))?.run ?? null);
-        const alreadyShown =
-          threadId !== undefined && (yield* Ref.get(readerRuns)).get(threadId) === run;
-        if (!alreadyShown) {
-          yield* helper
-            .reader({
-              id: "reply",
-              title: (yield* Ref.get(title)) || "Tandem",
-              text,
-            })
-            .pipe(Effect.ignore);
-        }
-      }
+      // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
+      yield* helper.answer(text);
       if (aloud) yield* helper.speak(text);
       // Words the user can read end any wait for the rest of their request.
       if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);
@@ -2128,11 +2392,52 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* turns.ping(target, text);
   });
 
+  const setListening = Effect.fn("DesktopControl.setListening")(function* (
+    on: boolean,
+    caller: Caller,
+  ) {
+    yield* admit(caller);
+    yield* ready;
+    const listening = yield* helper.listening(on);
+    if (listening === undefined) {
+      return yield* unavailable(
+        "The pill can't be shown right now, for example during Mission Control, and the microphone never goes on without it. Try again later, or ask the user to press the pill's microphone.",
+      );
+    }
+    yield* Effect.logInfo("tandem_listening", { threadId: caller.threadId, on, listening });
+    return { listening };
+  });
+
+  const useThread = Effect.fn("DesktopControl.useThread")(function* (
+    threadId: ThreadId | undefined,
+  ) {
+    yield* ready;
+    const name = threadId === undefined ? null : yield* turns.titleOf(threadId);
+    if (threadId === undefined || name === null) {
+      return yield* unavailable(
+        "There is no open thread with that id. Find it with t3_thread_list, then try again.",
+      );
+    }
+    yield* setSession(threadId);
+    yield* joinPill(threadId, false);
+    yield* Ref.set(pillThread, threadId);
+    // The pill may still show the thread it left as working.
+    const working = (yield* turns.current(threadId))?.running === true;
+    yield* Ref.set(title, "");
+    yield* show(working, working ? "Working" : "");
+    yield* helper.answer(`Now talking to "${name}"`).pipe(Effect.ignore);
+    return { threadId, title: name };
+  });
+
   return DesktopControl.of({
     observe,
+    snapshot,
     act,
     extended,
     speakReply,
+    setListening,
+    useThread,
+    pillThread: Ref.get(pillThread),
     openLauncher,
     show: showAnswer,
     pingPill,
@@ -2141,6 +2446,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
 const decodeAct = Schema.decodeUnknownEffect(HelperActOutput);
+const decodeListening = Schema.decodeUnknownEffect(
+  Schema.Struct({ listening: Schema.optional(Schema.Boolean) }),
+);
 const decodeCapture = Schema.decodeUnknownEffect(
   Schema.Struct({ data: Schema.String, capturedAt: Schema.optional(Schema.Number) }),
 );
@@ -2156,6 +2464,8 @@ const isHelperUtterance = Schema.is(HelperUtterance);
 const isHelperClosed = Schema.is(HelperClosed);
 const isHelperOpened = Schema.is(HelperOpened);
 const isHelperHeard = Schema.is(HelperHeard);
+const isHelperFrame = Schema.is(HelperFrame);
+const isHelperStreamStopped = Schema.is(HelperStreamStopped);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const HELPER_NAME = "t3-desktop-control";
@@ -2179,6 +2489,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
+  const frames = yield* PubSub.unbounded<StreamEvent>();
   let nextId = 1;
 
   // An override, the path the desktop app passes, then a build in this checkout (dev servers).
@@ -2277,7 +2588,11 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                   ? PubSub.publish(prompts, { kind: "opened" })
                   : isHelperHeard(value)
                     ? PubSub.publish(prompts, { kind: "heard" })
-                    : Queue.offer(replies, Option.some(value)),
+                    : isHelperFrame(value)
+                      ? PubSub.publish(frames, { kind: "frame", frame: value })
+                      : isHelperStreamStopped(value)
+                        ? PubSub.publish(frames, { kind: "stopped" })
+                        : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
@@ -2303,7 +2618,15 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
 
   // The helper answers one request at a time, in order, so a request is one line out and the next
   // line back.
-  const request = (body: Record<string, unknown>, timeout: Duration.Input | undefined) =>
+  /**
+   * `whole` finishes once sent, even if its caller is interrupted: a reply nobody took would answer
+   * the next request, which ends the helper.
+   */
+  const request = (
+    body: Record<string, unknown>,
+    timeout: Duration.Input | undefined,
+    whole = false,
+  ) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
         const running = Option.getOrUndefined(yield* Ref.get(current)) ?? (yield* start);
@@ -2339,7 +2662,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
           );
         }
         return value;
-      }),
+      }).pipe(whole ? Effect.uninterruptible : (exchange) => exchange),
     );
 
   const unreadable = () =>
@@ -2385,6 +2708,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const openLauncher = request({ op: "launcher" }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const status = (working: boolean, text: string) =>
     request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
+  const notice = (text: string) =>
+    request({ op: "notice", text }, Duration.seconds(5), true).pipe(Effect.flatMap(done));
   const reply = (text: string) =>
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
@@ -2399,6 +2724,18 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ).pipe(Effect.flatMap(done));
   const voice = (careful: boolean, realtime: boolean) =>
     request({ op: "voice", careful, realtime }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const listening = (on: boolean) =>
+    request({ op: "listening", on }, Duration.seconds(10)).pipe(
+      Effect.tap(done),
+      Effect.flatMap((value) =>
+        decodeListening(value).pipe(
+          Effect.map((decoded) => decoded.listening),
+          Effect.mapError(unreadable),
+        ),
+      ),
+    );
+  const stream = (fps: number) =>
+    request({ op: "stream", fps }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const cursor = (style: TandemCursorStyle, color: string) =>
     request({ op: "cursor", style, color }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const ack = (id: string, rev: number, outcome: UtteranceAckOutcome) =>
@@ -2413,20 +2750,26 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     stops: Stream.fromPubSub(stops),
     prompts: Stream.fromPubSub(prompts),
     exits: Stream.fromPubSub(exits),
+    frames: Stream.fromPubSub(frames),
+    stream,
     openLauncher,
     status,
+    notice,
     reply,
     answer,
     speak,
     reader,
     voice,
+    listening,
     cursor,
     ack,
   });
 });
 
+export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());
+
 export const layer = Layer.effect(DesktopControl, make()).pipe(
-  Layer.provide(Layer.effect(MacHelper, makeMacHelper())),
+  Layer.provide(layerMacHelper),
   Layer.provide(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
   Layer.provide(TandemTaskLedger.layer),
@@ -2438,6 +2781,10 @@ export class DesktopLauncher extends Context.Service<
   {
     readonly open: Effect.Effect<void, DesktopControlUnavailableError>;
     readonly pingPill: (text: string) => Effect.Effect<void>;
+    readonly useThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<TandemUseThreadResult, DesktopControlUnavailableError>;
+    readonly pillThread: Effect.Effect<ThreadId | undefined>;
   }
 >()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
 
@@ -2454,6 +2801,22 @@ export const openLauncher = (launcher: Option.Option<DesktopLauncher["Service"]>
     onSome: (found) => found.open,
   });
 
+/** Makes a thread the pill's, from The Hub's own interface. */
+export const useThread = (
+  launcher: Option.Option<DesktopLauncher["Service"]>,
+  threadId: ThreadId,
+) =>
+  Option.match(launcher, {
+    onNone: () => Effect.fail(launcherOff()),
+    onSome: (found) => found.useThread(threadId),
+  });
+
+export const pillThread = (launcher: Option.Option<DesktopLauncher["Service"]>) =>
+  Option.match(launcher, {
+    onNone: () => Effect.undefined,
+    onSome: (found) => found.pillThread,
+  });
+
 /** Built at startup, so the helper and its pill are up whenever desktop control is on. */
 export const layerLauncher = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
@@ -2464,6 +2827,10 @@ export const layerLauncher = Layer.unwrap(
             DesktopLauncher.of({
               open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)),
               pingPill: desktop.pingPill,
+              pillThread: desktop.pillThread,
+              useThread: Effect.fn("DesktopLauncher.useThread")(function* (threadId) {
+                return yield* desktop.useThread(threadId).pipe(Effect.mapError(toUnavailable));
+              }),
             }),
           ),
         ).pipe(Layer.provide(layer))
@@ -2472,6 +2839,10 @@ export const layerLauncher = Layer.unwrap(
           DesktopLauncher.of({
             open: Effect.fail(launcherOff()),
             pingPill: Effect.fn("DesktopLauncher.pingPill")(() => Effect.void),
+            pillThread: Effect.undefined,
+            useThread: Effect.fn("DesktopLauncher.useThread")(function* () {
+              return yield* launcherOff();
+            }),
           }),
         ),
   ),

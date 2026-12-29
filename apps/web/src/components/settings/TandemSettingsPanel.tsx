@@ -1,13 +1,22 @@
-import { tandemVoiceModePatch } from "@t3tools/client-runtime/tandem-settings";
+import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
+import {
+  isTandemEnabled,
+  TANDEM_STREAM_FPS_OPTIONS,
+  tandemVoiceModePatch,
+} from "@t3tools/client-runtime/tandem-settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
+import { clickFinderStatus } from "../../state/desktopControl";
+import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SecretInput } from "./SecretInput";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { TandemCursorSettings } from "./TandemCursorSettings";
 import { TandemMemorySettings } from "./TandemMemorySettings";
@@ -67,6 +76,9 @@ export function TandemSettingsPanel() {
       <SettingsSection {...subsection("tandem-tools")}>
         <ExtendedToolsRow />
       </SettingsSection>
+      <SettingsSection {...subsection("tandem-routines")}>
+        <RoutineRows />
+      </SettingsSection>
       <SettingsSection {...subsection("tandem-models")}>
         <TandemModelSettings />
       </SettingsSection>
@@ -82,6 +94,29 @@ function TandemNotice({ children }: { readonly children: ReactNode }) {
     <SettingsPageContainer>
       <p className="text-sm text-muted-foreground">{children}</p>
     </SettingsPageContainer>
+  );
+}
+
+function RoutineRows() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-routines")}
+      settingKeys={["tandemRoutinesEnabled"]}
+      description={gt`Agents can save and replay named desktop routines, and save screenshots or short screen clips as files.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemRoutinesEnabled"]}
+          checked={settings.tandemRoutinesEnabled}
+          onCheckedChange={(checked) => updateSettings({ tandemRoutinesEnabled: Boolean(checked) })}
+          aria-label={gt`Routines and screen capture`}
+        />
+      }
+    />
   );
 }
 
@@ -153,7 +188,26 @@ function TaskLedgerRow() {
   );
 }
 
+/** Says how many people share the click finder, so a slow click doesn't look like a broken one. */
+function ClickFinderStatus({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+}) {
+  const m = useMessages();
+  const { data } = useEnvironmentQuery(clickFinderStatus({ environmentId, input: {} }));
+  if (data === null) return null;
+  const text = clickFinderStatusLabel(data, m);
+  return <span className="block tabular-nums">{label === null ? text : `${label}: ${text}`}</span>;
+}
+
 function ClickFinderRows() {
+  const { connectedEnvironments } = useSettingsScope();
+  const macs = connectedEnvironments.filter((environment) =>
+    isTandemEnabled(environment.serverConfig),
+  );
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -161,13 +215,37 @@ function ClickFinderRows() {
   const keySaved =
     typeof settings.desktopControlClickFinderKey !== "string" ||
     settings.desktopControlClickFinderKey !== "";
+  const fpsLabel = (fps: number) => (fps === 0 ? gt`Off` : gt`${{ fps }} fps`);
   return (
     <>
       <SettingsRow
         serverScoped
+        {...searchableSetting("tandem-click-finder-trusphere")}
+        settingKeys={["desktopControlClickFinderViaTruSphere"]}
+        description={gt`Route click-by-description lookups through your signed-in TruSphere account when no custom Click finder URL is set. When several people click at once, clicks take turns.`}
+        status={macs.map(({ environmentId, label }) => (
+          <ClickFinderStatus
+            key={environmentId}
+            environmentId={environmentId}
+            label={macs.length > 1 ? label : null}
+          />
+        ))}
+        control={
+          <ScopedSwitch
+            settingKeys={["desktopControlClickFinderViaTruSphere"]}
+            checked={settings.desktopControlClickFinderViaTruSphere}
+            onCheckedChange={(checked) =>
+              updateSettings({ desktopControlClickFinderViaTruSphere: Boolean(checked) })
+            }
+            aria-label={gt`Use TruSphere click finder`}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
         {...searchableSetting("tandem-click-finder-url")}
         settingKeys={["desktopControlClickFinderUrl"]}
-        description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}
+        description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Overrides TruSphere when set; leave empty to use TruSphere or turn this off.`}
         control={
           <DraftInput
             size="sm"
@@ -209,6 +287,36 @@ function ClickFinderRows() {
               </Button>
             ) : null}
           </div>
+        }
+      />
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("tandem-stream-fps")}
+        settingKeys={["desktopControlStreamFps"]}
+        description={gt`While the pill's mic is on, the changed parts of the active display go to the click finder, so clicks don't wait for an upload. It keeps the last 10 in memory only and erases them when the mic goes off. Only used with a click finder URL, never through TruSphere.`}
+        control={
+          <Select
+            value={String(settings.desktopControlStreamFps)}
+            onValueChange={(next) => {
+              const fps = TANDEM_STREAM_FPS_OPTIONS.find((option) => String(option) === next);
+              if (fps !== undefined) updateSettings({ desktopControlStreamFps: fps });
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-24 shrink-0"
+              aria-label={gt`Listening screen stream`}
+            >
+              <SelectValue>{fpsLabel(settings.desktopControlStreamFps)}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {TANDEM_STREAM_FPS_OPTIONS.map((fps) => (
+                <SelectItem hideIndicator key={fps} value={String(fps)}>
+                  {fpsLabel(fps)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
         }
       />
     </>

@@ -1,4 +1,5 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { BotsScreen } from "../bots/BotsScreen.tsx";
 import { MessagingScreen } from "../messaging/MessagingScreen.tsx";
 import { msg } from "gt-i18n";
@@ -73,9 +74,18 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import {
+  IssueTrackerOverviewScreen,
+  IssueTrackerScreen,
+  SourceControlHostScreen,
+  SourceControlProviderScreen,
+} from "./SourceControlScreens.tsx";
+import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
+import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
+import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
+import { IntegrationsScreen } from "./IntegrationsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
   CloudVoiceScreen,
@@ -113,7 +123,9 @@ const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
+const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
+const StandardIssueTrackerOverviewScreen = standardSettings(IssueTrackerOverviewScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
@@ -126,6 +138,7 @@ const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
 const StandardTandemScreen = standardSettings(TandemScreen);
+const StandardIntegrationsScreen = standardSettings(IntegrationsScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -379,13 +392,34 @@ export function SettingsTab() {
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
       />
       <SettingsStack.Screen
+        name="WritingInstructions"
+        component={WritingInstructionsScreen}
+        options={{ title: m(msg("Instructions")) }}
+      />
+      <SettingsStack.Screen
+        name="TextSetting"
+        component={TextSettingScreen}
+        options={({ route }) => ({ title: m(TEXT_SETTINGS[route.params.setting].title) })}
+      />
+      <SettingsStack.Screen
+        name="SourceControlHost"
+        component={StandardSourceControlHostScreen}
+        options={({ route }) => ({ title: sourceControlProviderName(route.params.kind) })}
+      />
+      <SettingsStack.Screen
         name="SourceControlProvider"
         component={StandardSourceControlProviderScreen}
-        options={({ route }) => ({
-          title:
-            sourceControlClients.find(route.params.kind)?.label ??
-            m(msg({ context: "settings page of one source control provider" })`Provider`),
-        })}
+        options={({ route }) => ({ title: sourceControlProviderName(route.params.kind) })}
+      />
+      <SettingsStack.Screen
+        name="SourceControlCredential"
+        component={SourceControlCredentialScreen}
+        options={{ title: m(msg("Credentials")) }}
+      />
+      <SettingsStack.Screen
+        name="IssueTrackerOverview"
+        component={StandardIssueTrackerOverviewScreen}
+        options={({ route }) => ({ title: route.params.name })}
       />
       <SettingsStack.Screen
         name="IssueTracker"
@@ -503,6 +537,12 @@ export function SettingsTab() {
         options={{ title: m(msg("Tandem")) }}
       />
       <SettingsStack.Screen
+        name="Integrations"
+        component={StandardIntegrationsScreen}
+        getId={() => "Integrations"}
+        options={{ title: m(msg("Integrations")) }}
+      />
+      <SettingsStack.Screen
         name="Archive"
         component={ArchiveScreen}
         getId={() => "Archive"}
@@ -512,7 +552,7 @@ export function SettingsTab() {
         name="OverflowChats"
         component={HomeScreen}
         getId={() => "OverflowChats"}
-        options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
+        options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Threads`) }}
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"
@@ -536,7 +576,7 @@ export function SettingsTab() {
         name="OverflowMessaging"
         component={MessagingScreen}
         getId={() => "OverflowMessaging"}
-        options={{ title: m(msg({ context: "navigation tab" })`Messaging`) }}
+        options={{ title: m(msg({ context: "navigation tab" })`Ping`) }}
       />
       <SettingsStack.Screen
         name="OverflowBots"

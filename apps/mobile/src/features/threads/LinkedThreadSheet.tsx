@@ -1,3 +1,4 @@
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import {
   StackActions,
   useIsFocused,
@@ -179,7 +180,7 @@ function LinkedThreadEntry(props: {
   if (entry.type === "sent-message") {
     return (
       <SelectableMarkdownText
-        markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+        markdown={markdownWithCodexArtifactTemplateNames(openUiFencesToMarkdown(entry.text), m)}
         textStyle={styles.nativeTextStyle}
       />
     );
@@ -193,7 +194,10 @@ function LinkedThreadEntry(props: {
     </View>
   ) : (
     <SelectableMarkdownText
-      markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+      markdown={markdownWithCodexArtifactTemplateNames(
+        openUiFencesToMarkdown(entry.message.text),
+        m,
+      )}
       textStyle={styles.nativeTextStyle}
     />
   );
@@ -439,6 +443,7 @@ export function LinkedThreadView(props: {
   const connect = async () => {
     const outcome = await connection.connect();
     if (outcome.type === "unreachable" || !shown.current) return;
+    if (!inInspector && !navigation.isFocused()) return;
     // The read-only view gives way either way: the thread opens where the app is now connected,
     // or the add-environment screen takes its place. In the inspector the thread replaces it there.
     if (outcome.type === "connected") {

@@ -26,6 +26,7 @@ import {
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
+import { handleTruSphereReturnUrl } from "../state/cloud.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
@@ -257,7 +258,8 @@ export function openScheduledTask(environmentId: EnvironmentId, taskId: Schedule
 /** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
 export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
   if (container === null || !container.isReady()) return;
-  pushInTab(tab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
+  const targetTab: keyof TabRoutes = hasTab(tab) ? tab : "SettingsTab";
+  pushInTab(targetTab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
     if (route.name !== name) return false;
     return JSON.stringify(route.params ?? {}) === JSON.stringify(params ?? {});
   });
@@ -406,7 +408,16 @@ export function openAppLink(link: AppLink): void {
   }
   switch (link.kind) {
     case "chats":
-      container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
+      if (hasTab("Chats")) {
+        container.navigate("Tabs", { screen: "Chats" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowChats" },
+          [],
+          (route) => route.name === "OverflowChats",
+        );
+      }
       return;
     case "wrapped":
       if (hasTab("UsageTab")) {
@@ -434,10 +445,17 @@ export function openAppLink(link: AppLink): void {
       }
       return;
     case "workflows":
-      selectForgeList("workflows");
-      container.navigate("Tabs", {
-        screen: hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
-      });
+      if (hasTab("PullRequests")) {
+        selectForgeList("workflows");
+        container.navigate("Tabs", { screen: "PullRequests" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "Workflows" },
+          [],
+          (route) => route.name === "Workflows",
+        );
+      }
       return;
     case "workflow-run": {
       const params = {
@@ -600,6 +618,24 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
+    case "conversation": {
+      const params = {
+        environmentId: EnvironmentId.make(link.environmentId),
+        conversationKey: link.conversationKey,
+        ...(link.thread ? { thread: link.thread } : {}),
+      };
+      showDetailInTab(
+        hasTab("MessagingTab") ? "MessagingTab" : "SettingsTab",
+        { name: "MessagingConversation", params },
+        [],
+        (route) =>
+          route.name === "MessagingConversation" &&
+          routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).conversationKey === link.conversationKey &&
+          routeParams(route).thread === link.thread,
+      );
+      return;
+    }
     case "settings": {
       if (link.screen.name === "ScheduledTaskNew") {
         const environmentId = resolveScheduledTaskEnvironmentId(link.screen.environmentId);
@@ -720,6 +756,7 @@ export function installAppLinks(): void {
   installed = true;
   const platform = t3Platform();
   platform.setOpenURLListener((url) => {
+    if (handleTruSphereReturnUrl(url)) return;
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);
   });

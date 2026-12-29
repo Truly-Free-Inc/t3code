@@ -126,7 +126,9 @@ import {
 import { SettingsPairingLinkRouteScreen } from "./features/settings/access/SettingsPairingLinkRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
+  SettingsIssueTrackerOverviewRouteScreen,
   SettingsIssueTrackerRouteScreen,
+  SettingsSourceControlHostRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
@@ -153,6 +155,8 @@ import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
+import { SettingsModelPickerRouteScreen } from "./features/settings/SettingsModelPickerRouteScreen";
+import { SettingsModelRouteScreen } from "./features/settings/ModelSetting";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import {
@@ -169,7 +173,9 @@ import { SettingsProjectOverviewRouteScreen } from "./features/settings/Settings
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { NewMessageScreen } from "./features/messaging/MessagingScreen";
 import { MessagingConversationRouteScreen } from "./features/messaging/MessagingConversationScreen";
+import { NewBotChatScreen } from "./features/bots/BotChat";
 import { BotDetailRouteScreen } from "./features/bots/BotDetailRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
@@ -177,6 +183,7 @@ import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNo
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsTandemRouteScreen } from "./features/settings/SettingsTandemRouteScreen";
+import { SettingsIntegrationsRouteScreen } from "./features/settings/SettingsIntegrationsRouteScreen";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
@@ -200,6 +207,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   MessagingConversation: msg({ context: "screen title, a Messaging conversation" })`Conversation`,
+  NewBotChat: msg`Bot chat`,
   BotDetail: msg({ context: "screen title, one bot" })`Bot`,
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
@@ -209,14 +217,19 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsPairingLink: msg("New pairing link"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
+  SettingsSourceControlHost: msg({
+    context: "settings page of one source control provider",
+  })`Provider`,
   SettingsSourceControlProvider: msg({
     context: "settings page of one source control provider",
   })`Provider`,
+  SettingsIssueTrackerOverview: msg("Issue tracker"),
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsTandem: msg("Tandem"),
+  SettingsIntegrations: msg("Integrations"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
   SettingsUsageSource: msg("Usage source"),
@@ -332,8 +345,16 @@ const SETTINGS_SCREENS = {
     linking: "settings/source-control",
     options: settingsPage(),
   }),
+  SettingsSourceControlHost: createNativeStackScreen({
+    screen: SettingsSourceControlHostRouteScreen,
+    options: settingsPage(),
+  }),
   SettingsSourceControlProvider: createNativeStackScreen({
     screen: SettingsSourceControlProviderRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsIssueTrackerOverview: createNativeStackScreen({
+    screen: SettingsIssueTrackerOverviewRouteScreen,
     options: settingsPage(),
   }),
   SettingsIssueTracker: createNativeStackScreen({
@@ -358,6 +379,11 @@ const SETTINGS_SCREENS = {
   SettingsTandem: createNativeStackScreen({
     screen: SettingsTandemRouteScreen,
     linking: "settings/tandem",
+    options: settingsPage(),
+  }),
+  SettingsIntegrations: createNativeStackScreen({
+    screen: SettingsIntegrationsRouteScreen,
+    linking: "settings/integrations",
     options: settingsPage(),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
@@ -515,6 +541,14 @@ const SETTINGS_SCREENS = {
   SettingsScheduledTaskThread: createNativeStackScreen({
     screen: ScheduledTaskThreadPickerRouteScreen,
     options: settingsPage(),
+  }),
+  SettingsModelPicker: createNativeStackScreen({
+    screen: SettingsModelPickerRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsModel: createNativeStackScreen({
+    screen: SettingsModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({
     screen: ScheduledTaskModelPickerRouteScreen,
@@ -909,11 +943,13 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
+    NewMessage: createNativeStackScreen({ screen: NewMessageScreen, options: pageRoute() }),
     MessagingConversation: createNativeStackScreen({
       screen: MessagingConversationRouteScreen,
       linking: { path: "messaging/:environmentId/:conversationKey" },
       options: pageRoute(),
     }),
+    NewBotChat: createNativeStackScreen({ screen: NewBotChatScreen, options: pageRoute() }),
     BotDetail: createNativeStackScreen({
       screen: BotDetailRouteScreen,
       linking: { path: "bots/:environmentId/:botId" },

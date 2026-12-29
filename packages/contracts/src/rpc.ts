@@ -1,9 +1,11 @@
 import {
   DesktopControlUnavailableError,
+  DesktopClickFinderStatus,
   TandemTaskListInput,
-  TandemTaskListResult,
+  TandemTasksSnapshot,
   TandemTaskUpdateInput,
   TandemTaskUpdateResult,
+  TandemUseThreadResult,
 } from "./desktopControl.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -263,6 +265,8 @@ import {
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
+  PersonalSlackAction,
+  PersonalSlackResult,
   TeamRelayAdminAction,
   TeamRelayTruSphereSignIn,
   TeamRelayTruSphereSignInCancel,
@@ -797,6 +801,8 @@ export const WS_METHODS = {
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   desktopOpenLauncher: "desktop.openLauncher",
+  desktopClickFinderStatus: "desktop.clickFinderStatus",
+  desktopUseThread: "desktop.useThread",
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
@@ -987,6 +993,7 @@ export const WS_METHODS = {
   teamRelayRotateKey: "teamRelay.rotateKey",
   teamRelayStartTruSphereSignIn: "teamRelay.startTruSphereSignIn",
   teamRelayConnectTruSphere: "teamRelay.connectTruSphere",
+  teamRelayPersonalSlack: "teamRelay.personalSlack",
   teamRelayCompleteTruSphereSignIn: "teamRelay.completeTruSphereSignIn",
   teamRelayCancelTruSphereSignIn: "teamRelay.cancelTruSphereSignIn",
   teamRelayOrg: "teamRelay.org",
@@ -1247,9 +1254,23 @@ const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
+/** Whether the click finder is up and how busy it is, for Settings. */
+const WsDesktopClickFinderStatusRpc = Rpc.make(WS_METHODS.desktopClickFinderStatus, {
+  payload: Schema.Struct({}),
+  success: DesktopClickFinderStatus,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Makes a thread the one the Tandem pill talks to. */
+const WsDesktopUseThreadRpc = Rpc.make(WS_METHODS.desktopUseThread, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: TandemUseThreadResult,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
 const WsDesktopTandemTasksListRpc = Rpc.make(WS_METHODS.desktopTandemTasksList, {
   payload: TandemTaskListInput,
-  success: TandemTaskListResult,
+  success: TandemTasksSnapshot,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -2015,6 +2036,12 @@ const WsTeamRelayRotateKeyRpc = Rpc.make(WS_METHODS.teamRelayRotateKey, {
 const WsTeamRelayConnectTruSphereRpc = Rpc.make(WS_METHODS.teamRelayConnectTruSphere, {
   payload: Schema.Struct({}),
   success: TeamRelayTruSphereConnect,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPersonalSlackRpc = Rpc.make(WS_METHODS.teamRelayPersonalSlack, {
+  payload: PersonalSlackAction,
+  success: PersonalSlackResult,
   error: TeamRelayRpcError,
 });
 
@@ -3507,6 +3534,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayRotateKeyRpc,
   WsTeamRelayStartTruSphereSignInRpc,
   WsTeamRelayConnectTruSphereRpc,
+  WsTeamRelayPersonalSlackRpc,
   WsTeamRelayCompleteTruSphereSignInRpc,
   WsTeamRelayCancelTruSphereSignInRpc,
   WsTeamRelayOrgRpc,
@@ -3552,6 +3580,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsDesktopOpenLauncherRpc,
+  WsDesktopClickFinderStatusRpc,
+  WsDesktopUseThreadRpc,
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,
   WsServerUpsertKeybindingRpc,

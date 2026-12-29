@@ -44,6 +44,7 @@ import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -4756,7 +4757,18 @@ it.effect.each<{
                     strength: "strong" as const,
                   },
                 };
-              }),
+                // A slow copy must not cost the start its idle session, nor keep other turns on the
+                // checkout from starting.
+              }).pipe(
+                Effect.tap(() => TestClock.adjust("5 minutes")),
+                Effect.tap(() =>
+                  withTurnStartLease("/repo", Effect.succeed("checkout free")).pipe(
+                    Effect.timeoutOption("3 seconds"),
+                    TestClock.withLive,
+                    Effect.map((lease) => providerCalls.push(Option.getOrNull(lease))),
+                  ),
+                ),
+              ),
             startTurn: (turn) =>
               Effect.sync(() => {
                 providerCalls.push({
@@ -4772,6 +4784,13 @@ it.effect.each<{
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
       const { threadId, run } = yield* forkSourceThread();
+      yield* sql`INSERT INTO projection_projects (
+          project_id, title, has_custom_title, workspace_root, default_thread_env_mode, auto_pull,
+          scripts_json, tracked_folders_json, created_at, updated_at
+        ) VALUES (
+          'project:fork-source', 'Fork source', 0, '/repo', 'local', 0,
+          '[]', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
       (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
       SELECT 'before-source', thread_id, provider_thread_id, node_id, 1, status,
@@ -4849,8 +4868,108 @@ it.effect.each<{
           forkedFromTurnId: "provider-turn:fork-source",
           sourceTurnIds: ["before-source", "provider-turn:fork-source"],
         },
+        "checkout free",
         { startedText: "What changed?", nativeThreadId: "native:forked" },
       ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "gives the agent a message's note, stores only its words, and keeps the note on edit",
+  () => {
+    const prompts: Array<string> = [];
+    const layer = makeTestLayer(undefined, {
+      ...liveSessionAdapter,
+      openSession: (input) =>
+        liveSessionAdapter.openSession(input).pipe(
+          Effect.map((session) => ({
+            ...session,
+            ensureThread: (native) =>
+              Effect.succeed({
+                id: ProviderThreadId.make("provider-thread:agent-note"),
+                driver: adapter.driver,
+                providerInstanceId: instanceId,
+                providerSessionId: input.providerSessionId,
+                appThreadId: native.threadId,
+                ownerNodeId: null,
+                nativeThreadRef: {
+                  driver: adapter.driver,
+                  nativeId: "native:agent-note",
+                  strength: "strong" as const,
+                },
+                nativeConversationHeadRef: null,
+                status: "idle" as const,
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                pendingBackgroundTasks: [],
+                contextUsage: null,
+                nativeMetadata: null,
+                goal: null,
+                createdAt: session.providerSession.createdAt,
+                updatedAt: session.providerSession.createdAt,
+              }),
+            startTurn: (turn) => Effect.sync(() => void prompts.push(turn.message.text)),
+          })),
+        ),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:agent-note");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-agent-note"),
+        threadId,
+        projectId: ProjectId.make("project:agent-note"),
+        title: "Agent note",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const send = (
+        id: string,
+        dispatchMode: { type: "start_immediately" | "queue_after_active" },
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId,
+          messageId: MessageId.make(id),
+          text: "Open my calendar",
+          context: { version: 1, records: [], agentNote: "[Tandem u-1 · draft 1]" },
+          attachments: [],
+          dispatchMode,
+          createdBy: "user",
+          creationSource: "server",
+        });
+      yield* send("agent-note-1", { type: "start_immediately" });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(prompts, ["[Tandem u-1 · draft 1]\n\nOpen my calendar"]);
+
+      yield* send("agent-note-2", { type: "queue_after_active" });
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("agent-note-edit"),
+        threadId,
+        runId: runs.at(-1)!.id,
+        text: "Open my mail",
+        context: { version: 1, records: [] },
+      });
+      const { messages } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        messages.map(({ text, context }) => [text, context?.agentNote]),
+        [
+          ["Open my calendar", "[Tandem u-1 · draft 1]"],
+          ["Open my mail", "[Tandem u-1 · draft 1]"],
+        ],
+      );
     }).pipe(Effect.provide(layer));
   },
 );
