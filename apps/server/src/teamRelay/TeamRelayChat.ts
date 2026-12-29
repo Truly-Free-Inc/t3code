@@ -682,6 +682,7 @@ const make = Effect.gen(function* () {
       botDirectory,
       directory,
       hostBeats,
+      myPersonId,
     ] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.groupMetadata] }]),
@@ -690,7 +691,11 @@ const make = Effect.gen(function* () {
         s.connection.query([{ kinds: [KIND.profile] }]),
         s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
         relay.myPermissions,
-        relay.bots.pipe(Effect.orElseSucceed(() => [])),
+        relay.bots.pipe(
+          // Without the directory every bot is dropped below, so say so rather than show none quietly.
+          Effect.tapError((error) => Effect.logWarning("Team Relay bot directory failed", error)),
+          Effect.orElseSucceed(() => []),
+        ),
         loadDirectory(relay),
         // Shared threads' host liveness and deletion (kind 4011 `host` activity).
         s.connection
@@ -703,14 +708,14 @@ const make = Effect.gen(function* () {
             { kinds: [KIND.threadActivity], "#t": [DELETED_TOPIC] },
           ])
           .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
+        relay.call("teamrelay.whoami", []).pipe(
+          Effect.flatMap(decodeIdentity),
+          Effect.map((identity): string | undefined => identity.personId),
+          Effect.orElseSucceed((): string | undefined => undefined),
+        ),
         loadConfidential(s),
       ],
       { concurrency: "unbounded" },
-    );
-    const myPersonId = yield* relay.call("teamrelay.whoami", []).pipe(
-      Effect.flatMap(decodeIdentity),
-      Effect.map((identity): string | undefined => identity.personId),
-      Effect.orElseSucceed((): string | undefined => undefined),
     );
     const hosts = hostStatus(hostBeats, now);
     // Owned shared threads name their local thread in the host's create event (9007).
