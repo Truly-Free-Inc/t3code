@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/tandem-settings";
 import {
   TANDEM_VOICE_SPEED_OPTIONS,
-  tandemKokoroStatus,
+  tandemSpeechModelStatus,
   tandemReplyEngineChoice,
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
@@ -175,7 +175,11 @@ function PreviewRow(props: {
       title={m(msg("Preview"))}
       busy={busy}
       problem={problem}
-      line={props.kokoro && state !== null ? tandemKokoroStatus(state.kokoro, m) : undefined}
+      line={
+        props.kokoro && state !== null
+          ? tandemSpeechModelStatus("Kokoro", state.kokoro, m)
+          : undefined
+      }
       onPress={async () => {
         setBusy(true);
         setProblem(undefined);

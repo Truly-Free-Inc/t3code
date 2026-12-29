@@ -1,7 +1,7 @@
 /** Settings > Tandem > Voice on every client: who reads replies aloud, and in which voice. */
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type {
-  TandemKokoroInstall,
+  TandemSpeechModelInstall,
   TandemKokoroVoice,
   TruSphereVoiceAvailability,
 } from "@t3tools/contracts/tandemVoice";
@@ -61,23 +61,28 @@ export function tandemReplyEnginePatch(choice: TandemReplyEngineChoice): ServerS
 
 const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
 
-export function tandemKokoroStatus(install: TandemKokoroInstall, resolve: M = mSource): string {
+/** One local speech model's install state (Kokoro today; Parakeet can share the row). */
+export function tandemSpeechModelStatus(
+  name: string,
+  install: TandemSpeechModelInstall,
+  resolve: M = mSource,
+): string {
   switch (install.state) {
     case "installed":
-      return resolve(msg("Kokoro runs on this machine."));
+      return resolve(msg`${{ name }} runs on this machine.`);
     case "downloading": {
       const percent =
         install.totalBytes && install.downloadedBytes !== undefined
           ? Math.floor((install.downloadedBytes / install.totalBytes) * 100)
           : 0;
-      return resolve(msg`Downloading Kokoro… ${{ percent }}%`);
+      return resolve(msg`Downloading ${{ name }}… ${{ percent }}%`);
     }
     case "downloadable": {
       const size = megabytes(install.totalBytes ?? 0);
       return resolve(msg`Downloads ${{ size }} MB the first time it is used.`);
     }
     case "unavailable":
-      return install.reason ?? resolve(msg("Kokoro does not run on this machine."));
+      return install.reason ?? resolve(msg`${{ name }} does not run on this machine.`);
   }
 }
 

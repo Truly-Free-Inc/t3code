@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   TANDEM_VOICE_SPEED_OPTIONS,
-  tandemKokoroStatus,
+  tandemSpeechModelStatus,
   tandemReplyEngineChoice,
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
@@ -137,7 +137,7 @@ function KokoroStatus({ environmentId }: { readonly environmentId: EnvironmentId
   if (data === null) return null;
   return (
     <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
-      {tandemKokoroStatus(data.kokoro, m)}
+      {tandemSpeechModelStatus("Kokoro", data.kokoro, m)}
     </Text>
   );
 }

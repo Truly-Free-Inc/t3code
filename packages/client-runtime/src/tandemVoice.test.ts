@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  tandemKokoroStatus,
+  tandemSpeechModelStatus,
   tandemReplyEngineChoice,
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
@@ -73,20 +73,22 @@ describe("tandemReplyEnginePatch", () => {
 
 describe("tandemKokoroStatus", () => {
   it("says what Kokoro needs before it can speak", () => {
-    expect(tandemKokoroStatus({ state: "downloadable", totalBytes: 226_845_969 })).toBe(
-      "Downloads 227 MB the first time it is used.",
-    );
     expect(
-      tandemKokoroStatus({
+      tandemSpeechModelStatus("Kokoro", { state: "downloadable", totalBytes: 226_845_969 }),
+    ).toBe("Downloads 227 MB the first time it is used.");
+    expect(
+      tandemSpeechModelStatus("Kokoro", {
         state: "downloading",
         downloadedBytes: 113_500_000,
         totalBytes: 226_845_969,
       }),
     ).toBe("Downloading Kokoro… 50%");
-    expect(tandemKokoroStatus({ state: "installed" })).toBe("Kokoro runs on this machine.");
-    expect(tandemKokoroStatus({ state: "unavailable", reason: "Not on linux-riscv64." })).toBe(
-      "Not on linux-riscv64.",
+    expect(tandemSpeechModelStatus("Kokoro", { state: "installed" })).toBe(
+      "Kokoro runs on this machine.",
     );
+    expect(
+      tandemSpeechModelStatus("Kokoro", { state: "unavailable", reason: "Not on linux-riscv64." }),
+    ).toBe("Not on linux-riscv64.");
   });
 });
 

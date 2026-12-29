@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/tandem-settings";
 import {
   TANDEM_VOICE_SPEED_OPTIONS,
-  tandemKokoroStatus,
+  tandemSpeechModelStatus,
   tandemReplyEngineChoice,
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
@@ -203,7 +203,9 @@ function KokoroStatus({ environmentId }: { readonly environmentId: EnvironmentId
   }, [downloading, refresh]);
   if (data === undefined || data === null) return null;
   return (
-    <span className="text-xs text-muted-foreground">{tandemKokoroStatus(data.kokoro, m)}</span>
+    <span className="text-xs text-muted-foreground">
+      {tandemSpeechModelStatus("Kokoro", data.kokoro, m)}
+    </span>
   );
 }
 

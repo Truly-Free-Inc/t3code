@@ -11,7 +11,7 @@ import {
   TANDEM_KOKORO_VOICES,
   TANDEM_VOICE_SPEED_MAX,
   TANDEM_VOICE_SPEED_MIN,
-  type TandemKokoroInstall,
+  type TandemSpeechModelInstall,
   type TandemVoiceInput,
   type TandemVoicePreviewInput,
   type TandemVoiceState,
@@ -80,14 +80,14 @@ const make = Effect.gen(function* () {
       return {
         state: "unavailable",
         reason: catalog.error ?? "Local speech models do not run on this machine.",
-      } satisfies TandemKokoroInstall;
+      } satisfies TandemSpeechModelInstall;
     }
     const { state, size, downloaded } = model.install;
     return {
       state: state === "verifying" ? "downloading" : state,
       ...(state === "installed" ? {} : { totalBytes: size }),
       ...(downloaded === undefined || state === "installed" ? {} : { downloadedBytes: downloaded }),
-    } satisfies TandemKokoroInstall;
+    } satisfies TandemSpeechModelInstall;
   });
 
   // Fetches the weights in the background, then loads them so the first reply starts quickly.

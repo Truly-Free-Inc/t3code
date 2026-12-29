@@ -163,13 +163,14 @@ export const TandemVoiceInput = Schema.Struct({
 });
 export type TandemVoiceInput = typeof TandemVoiceInput.Type;
 
-export const TandemKokoroInstall = Schema.Struct({
+/** A local speech model's install state; Kokoro's today, and the shape a local listener reuses. */
+export const TandemSpeechModelInstall = Schema.Struct({
   state: Schema.Literals(["installed", "downloading", "downloadable", "unavailable"]),
   downloadedBytes: Schema.optional(Schema.Number),
   totalBytes: Schema.optional(Schema.Number),
   reason: Schema.optional(Schema.String),
 });
-export type TandemKokoroInstall = typeof TandemKokoroInstall.Type;
+export type TandemSpeechModelInstall = typeof TandemSpeechModelInstall.Type;
 
 export const TandemVoiceState = Schema.Struct({
   enabled: Schema.Boolean.annotate({ description: "Whether every reply is read aloud." }),
@@ -179,7 +180,7 @@ export const TandemVoiceState = Schema.Struct({
   liveVoice: Schema.Boolean.annotate({
     description: "Gemini Live listens and answers aloud itself while its conversation runs.",
   }),
-  kokoro: TandemKokoroInstall,
+  kokoro: TandemSpeechModelInstall,
   voices: Schema.optional(Schema.Array(TandemKokoroVoice)),
 });
 export type TandemVoiceState = typeof TandemVoiceState.Type;
