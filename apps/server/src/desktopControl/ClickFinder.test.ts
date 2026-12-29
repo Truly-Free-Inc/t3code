@@ -10,7 +10,14 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
-import { ClickFinder, layer, parsePoint, TRUSPHERE_CLICK_FINDER_PATH } from "./ClickFinder.ts";
+import {
+  ClickFinder,
+  layer,
+  parsePoint,
+  tileAround,
+  tileToGlobal,
+  TRUSPHERE_CLICK_FINDER_PATH,
+} from "./ClickFinder.ts";
 
 const SAMPLE_FRAME = { data: "dGVzdA==", width: 1568, height: 656 } as const;
 const encoder = new TextEncoder();
@@ -230,4 +237,56 @@ describe("ClickFinder routing", () => {
       }).pipe(Effect.provide(withTruSphere(signedLayer)));
     }),
   );
+
+  it.effect("never sends a listening-stream tile to TruSphere", () =>
+    Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), (request) => {
+        sent.push(request.path);
+        return Effect.die("a stream tile must stay on our own network");
+      });
+      const { jpeg, ...meta } = {
+        displayId: 1,
+        tileId: "whole",
+        frameId: "frame-1",
+        rect: { x: 0, y: 0, w: 1568, h: 656 },
+        width: 1568,
+        height: 656,
+        capturedAt: 1,
+        jpeg: SAMPLE_FRAME.data,
+      };
+      const tile = { ...meta, takenAt: 1 };
+      yield* Effect.gen(function* () {
+        const finder = yield* ClickFinder;
+        expect(yield* finder.configured).toBe(true);
+        expect(yield* finder.streams).toBe(false);
+        yield* finder.upload({ ...meta, jpeg });
+        expect(yield* finder.tiles(1)).toEqual([]);
+        yield* finder.prefetch(tile);
+        expect(yield* finder.locateCached(tile, "the Send button")).toEqual(Option.none());
+        yield* finder.endStream;
+      }).pipe(Effect.provide(withTruSphere(signedLayer)));
+      expect(sent).toEqual([]);
+    }),
+  );
+});
+
+describe("tiles", () => {
+  // A 5120x1440 display, as the helper cuts it.
+  const left = { id: "left", rect: { x: 0, y: 0, w: 2680, h: 1440 } };
+  const right = { id: "right", rect: { x: 2440, y: 0, w: 2680, h: 1440 } };
+
+  it("maps a tile's 0-1000 answer to global display points", () => {
+    expect(tileToGlobal({ x: 1728, y: -200 }, right.rect, { x: 500, y: 500 })).toEqual({
+      x: 5508,
+      y: 520,
+    });
+  });
+
+  it("looks closer on the tile that holds the point best", () => {
+    const tiles = [left, right];
+    expect(tileAround(tiles, { x: 2540, y: 700 })?.id).toBe("left");
+    expect(tileAround(tiles, { x: 2580, y: 700 })?.id).toBe("right");
+    expect(tileAround(tiles, { x: 6000, y: 700 })).toBeUndefined();
+  });
 });

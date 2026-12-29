@@ -1,5 +1,9 @@
 import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
-import { isTandemEnabled, tandemVoiceModePatch } from "@t3tools/client-runtime/tandem-settings";
+import {
+  isTandemEnabled,
+  TANDEM_STREAM_FPS_OPTIONS,
+  tandemVoiceModePatch,
+} from "@t3tools/client-runtime/tandem-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
@@ -12,6 +16,7 @@ import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SecretInput } from "./SecretInput";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { TandemCursorSettings } from "./TandemCursorSettings";
 import { TandemMemorySettings } from "./TandemMemorySettings";
@@ -71,6 +76,9 @@ export function TandemSettingsPanel() {
       <SettingsSection {...subsection("tandem-tools")}>
         <ExtendedToolsRow />
       </SettingsSection>
+      <SettingsSection {...subsection("tandem-routines")}>
+        <RoutineRows />
+      </SettingsSection>
       <SettingsSection {...subsection("tandem-models")}>
         <TandemModelSettings />
       </SettingsSection>
@@ -86,6 +94,29 @@ function TandemNotice({ children }: { readonly children: ReactNode }) {
     <SettingsPageContainer>
       <p className="text-sm text-muted-foreground">{children}</p>
     </SettingsPageContainer>
+  );
+}
+
+function RoutineRows() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-routines")}
+      settingKeys={["tandemRoutinesEnabled"]}
+      description={gt`Agents can save and replay named desktop routines, and save screenshots or short screen clips as files.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemRoutinesEnabled"]}
+          checked={settings.tandemRoutinesEnabled}
+          onCheckedChange={(checked) => updateSettings({ tandemRoutinesEnabled: Boolean(checked) })}
+          aria-label={gt`Routines and screen capture`}
+        />
+      }
+    />
   );
 }
 
@@ -184,6 +215,7 @@ function ClickFinderRows() {
   const keySaved =
     typeof settings.desktopControlClickFinderKey !== "string" ||
     settings.desktopControlClickFinderKey !== "";
+  const fpsLabel = (fps: number) => (fps === 0 ? gt`Off` : gt`${{ fps }} fps`);
   return (
     <>
       <SettingsRow
@@ -255,6 +287,36 @@ function ClickFinderRows() {
               </Button>
             ) : null}
           </div>
+        }
+      />
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("tandem-stream-fps")}
+        settingKeys={["desktopControlStreamFps"]}
+        description={gt`While the pill's mic is on, the changed parts of the active display go to the click finder, so clicks don't wait for an upload. It keeps the last 10 in memory only and erases them when the mic goes off. Only used with a click finder URL, never through TruSphere.`}
+        control={
+          <Select
+            value={String(settings.desktopControlStreamFps)}
+            onValueChange={(next) => {
+              const fps = TANDEM_STREAM_FPS_OPTIONS.find((option) => String(option) === next);
+              if (fps !== undefined) updateSettings({ desktopControlStreamFps: fps });
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-24 shrink-0"
+              aria-label={gt`Listening screen stream`}
+            >
+              <SelectValue>{fpsLabel(settings.desktopControlStreamFps)}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {TANDEM_STREAM_FPS_OPTIONS.map((fps) => (
+                <SelectItem hideIndicator key={fps} value={String(fps)}>
+                  {fpsLabel(fps)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
         }
       />
     </>

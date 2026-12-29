@@ -30,6 +30,14 @@ With a click finder set up, agents can click things by name, such as "the Send b
 
 Everyone on TruSphere shares one click finder, so when several people click at once, clicks take turns and are slower than usual. The pill says so while a click is waiting, and **Settings → Tandem** shows how many people are using it.
 
+### Stream your screen while you talk
+
+When a click finder is set up, **Settings → Tandem → Listening screen stream** is on by default at **2 fps**, so the click finder already has your screen when the agent wants to click. You can switch it between **Off**, **1 fps**, and **2 fps** there at any time. Without a click finder URL configured, this stream captures and sends nothing. It never goes through TruSphere.
+
+- Your Mac sends the active display only while the pill's mic is on, and only the parts that changed. While frames are being sent, the pill shows a small display indicator.
+- The click finder keeps the last 10 pieces for your Mac in memory only. It erases them when the mic goes off, or after 30 seconds without a new one.
+- They are never saved to disk or logged, no person views them, and they are not used for training.
+
 ## Choose how the agent's cursor looks
 
 In **Settings → Tandem**, pick a **Cursor style** and a **Cursor color**. The cards show each style in your chosen color.
@@ -72,6 +80,14 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 With **Settings → Tandem → Task ledger & reader card** on (the default), Tandem keeps a to-do list across conversations (turn it off there at any time). When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
 
 To see the list, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
+
+## Routines and screen capture
+
+**Settings → Tandem → Routines and screen capture** is on by default (turn it off there at any time).
+
+- **Routines:** after an agent has done something on your Mac, ask it to "save that as a routine called datto components". Later, ask it to run that routine, list your routines, or change or remove one. Stopping the agent stops a running routine too.
+- **Capture:** ask for a screenshot or a short screen clip (up to 15 seconds, no sound) as a file, to attach or send somewhere. The Hub keeps the latest 50 captures, up to 100 MB.
+- **Android phones:** a phone connected to your Mac over wireless debugging shows up with the other devices, and agents use it the same way. One thread at a time can drive it.
 
 ## What to know
 
