@@ -1,7 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2RunStatus,
+  withMessageSenderNote,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -20,6 +23,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import { classifyPillRequest } from "./PillAnswer.ts";
+import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 const info: DesktopControl.HelperInfo = {
@@ -132,7 +136,7 @@ const setup = (options: {
     threadId: string;
     text: string;
     revises?: boolean;
-    utterance?: DesktopControl.UtteranceRevision;
+    utterance?: UtteranceRevision;
   }> = [];
   const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
@@ -146,7 +150,7 @@ const setup = (options: {
   const launched: Array<{
     text: string;
     like: string | undefined;
-    utterance?: DesktopControl.UtteranceRevision;
+    utterance?: UtteranceRevision;
   }> = [];
   const saved = options.saved ?? { threadId: undefined };
   const statuses: Array<{ working: boolean; text: string }> = [];
@@ -1182,6 +1186,26 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }),
   );
 
+  it.each([
+    [{}, "[From the Tandem pill.]"],
+    [{ revises: true }, "[This replaces my last message from the pill"],
+    [{ utterance: { id: "u-1", rev: 2, final: false } }, "[Tandem u-1 · draft 2]"],
+    [{ utterance: { id: "u-1", rev: 3, final: true } }, "[Tandem u-1 · finished:"],
+    [{ rules: "[Tandem rules]" }, "[Tandem rules]"],
+  ])("shows only the pill's words in the message, and gives the agent %j too", (sent, marker) => {
+    const text = "tell Sam the build is green";
+    const message = pillMessage({ text, tasks: "t-1 · open · Ship the release", ...sent });
+    expect(message.text).toBe(text);
+
+    const read = withMessageSenderNote(
+      { createdBy: "user", creationSource: "server", ...message },
+      message.text,
+    );
+    expect(read).toContain("[Open Tandem tasks:\nt-1 · open · Ship the release]");
+    expect(read).toContain(marker);
+    expect(read).toMatch(/\]\n\ntell Sam the build is green$/);
+  });
+
   it.effect("sends a pill thread the Tandem rules again only when they change or may be lost", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
@@ -1481,6 +1505,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           title: "Title thread-a",
         });
         expect(answered).toEqual(['Now talking to "Title thread-a"']);
+        expect(yield* desktop.pillThread).toBe("thread-a");
         yield* Queue.offer(prompts, { kind: "prompt", generation: 2, text: "Scroll down" });
         yield* Effect.yieldNow;
         expect(sentTo).toEqual([{ threadId: "thread-a", text: "Scroll down" }]);
