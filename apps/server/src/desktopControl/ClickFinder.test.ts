@@ -58,11 +58,8 @@ describe("ClickFinder routing", () => {
   it.effect("uses the signed-in TruSphere proxy by default when no custom URL is set", () =>
     Effect.gen(function* () {
       const seenPaths: Array<string> = [];
-      const seenPrefetch: Array<boolean> = [];
       const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), (req) => {
         seenPaths.push(req.path);
-        const body = req.json as { truhub_prefetch?: boolean };
-        seenPrefetch.push(Boolean(body.truhub_prefetch));
         return Effect.succeed({
           status: 200,
           headers: {},
@@ -80,15 +77,16 @@ describe("ClickFinder routing", () => {
       const { isConfigured, point } = yield* Effect.gen(function* () {
         const finder = yield* ClickFinder;
         const isConfigured = yield* finder.configured;
+        // Screenshots go to TruSphere for clicks only, never ahead of one.
         yield* finder.prefetch(SAMPLE_FRAME);
+        expect(seenPaths).toEqual([]);
         const point = yield* finder.locate(SAMPLE_FRAME, "the Send button");
         return { isConfigured, point };
       }).pipe(Effect.provide(testLayer));
 
       expect(isConfigured).toBe(true);
       expect(point).toEqual({ x: 321, y: 654 });
-      expect(seenPaths).toEqual([TRUSPHERE_CLICK_FINDER_PATH, TRUSPHERE_CLICK_FINDER_PATH]);
-      expect(seenPrefetch).toEqual([true, false]);
+      expect(seenPaths).toEqual([TRUSPHERE_CLICK_FINDER_PATH]);
     }),
   );
 

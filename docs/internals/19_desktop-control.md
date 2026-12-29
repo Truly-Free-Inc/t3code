@@ -52,13 +52,15 @@ later keeps its notice in the file that holds it.
   [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
 - **Through TruSphere.** Without a URL, a signed-in server asks TruSphere, which holds the model's
   key and passes the request to the Mac that runs it. The model answers one lookup at a time for
-  everyone, so clicks wait their turn there, and a read-ahead is refused instead of waiting. A click
+  everyone, so clicks wait their turn there. It gets a screenshot only for a click: nothing is read
+  ahead, and TruSphere refuses a `truhub_prefetch`. A click
   still unanswered after a second asks how many people are on it, and the pill says so while other
   people's clicks hold it up. The wait has to end before Google's 30 s limit on a request.
 - **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
   pill opens (of the display the pointer is on), and while an agent works with a click finder set,
   the service takes a quiet frame every second and has the click finder read it ahead
-  (`truhub_prefetch`). A look within 1.2 s of a frame, with nothing done since, reuses it, and a
+  (`truhub_prefetch`), except through TruSphere, where the frame stays on the Mac until a click
+  asks about it. A look within 1.2 s of a frame, with nothing done since, reuses it, and a
   click usually finds its image cached (about 0.4 s instead of 1.1 s). Quiet frames don't touch
   the pill; they stop when it closes, or 20 s after the agent's last call.
 - **Listening screen stream.** `desktopControlStreamFps` (Settings → Tandem: Off / 1 fps / 2 fps;

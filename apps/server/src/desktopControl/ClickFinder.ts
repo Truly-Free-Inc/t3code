@@ -104,7 +104,10 @@ export class ClickFinder extends Context.Service<
       /** Told, while the answer is taking long, that other people's clicks are the reason. */
       onBusy?: (people: number) => Effect.Effect<void>,
     ) => Effect.Effect<{ readonly x: number; readonly y: number }, ClickFinderError>;
-    /** Reads a frame ahead of a click so the click finds it cached. Never fails or waits long. */
+    /**
+     * Reads a frame ahead of a click so the click finds it cached. Never fails or waits long.
+     * Does nothing for TruSphere, which gets screenshots for clicks only.
+     */
     readonly prefetch: (source: Frame | CachedTile) => Effect.Effect<void>;
     /** Never fails: a TruSphere that cannot be asked is `unreachable`. */
     readonly status: Effect.Effect<DesktopClickFinderStatus>;
@@ -222,7 +225,6 @@ const LOCATE_TIMEOUT = Duration.seconds(30);
 const PREFETCH_TIMEOUT = Duration.seconds(15);
 const UPLOAD_TIMEOUT = Duration.seconds(10);
 const LOCATE_TIMEOUT_MS = 30_000;
-const PREFETCH_TIMEOUT_MS = 15_000;
 const textDecoder = new TextDecoder();
 
 type ClickFinderTarget =
@@ -519,11 +521,8 @@ const make = Effect.gen(function* () {
   const prefetch = Effect.fn("ClickFinder.prefetch")(
     function* (source: Frame | CachedTile) {
       const target = yield* endpoint;
-      if (target === undefined) return;
-      const payload = body(asking(source), "", true);
-      if (target.kind === "direct") yield* postDirect(target, payload);
-      // TruSphere holds no tiles.
-      else if ("data" in source) yield* postTruSphere(target.client, payload, PREFETCH_TIMEOUT_MS);
+      if (target?.kind !== "direct") return;
+      yield* postDirect(target, body(asking(source), "", true));
     },
     Effect.timeout(PREFETCH_TIMEOUT),
     (reading) => Effect.ignore(reading),
