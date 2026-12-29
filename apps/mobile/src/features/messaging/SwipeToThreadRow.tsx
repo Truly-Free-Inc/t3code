@@ -10,7 +10,7 @@ import Animated, {
   withSpring,
 } from "react-native-reanimated";
 
-import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 
 /**
  * Touches starting closer than this to the screen's left edge belong to the navigation drawer /
@@ -29,6 +29,8 @@ export function SwipeToThreadRow(props: {
   readonly onSwipeToThread: () => void;
   readonly children: ReactNode;
 }) {
+  // The gesture's worklets copy what they close over: this callback, never the row in `props`.
+  const { enabled, onSwipeToThread } = props;
   const translateX = useSharedValue(0);
   const eligible = useSharedValue(false);
   const triggered = useSharedValue(false);
@@ -39,7 +41,7 @@ export function SwipeToThreadRow(props: {
 
   // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.
   const pan = Gesture.Pan()
-    .enabled(props.enabled)
+    .enabled(enabled)
     .activeOffsetX(16)
     .failOffsetX(-12)
     .failOffsetY([-12, 12])
@@ -64,7 +66,7 @@ export function SwipeToThreadRow(props: {
       eligible.value = false;
       triggered.value = false;
       translateX.value = withSpring(0, { damping: 20, stiffness: 260 });
-      if (shouldOpen) runOnJS(props.onSwipeToThread)();
+      if (shouldOpen) runOnJS(onSwipeToThread)();
     })
     .onFinalize(() => {
       eligible.value = false;
@@ -85,7 +87,7 @@ export function SwipeToThreadRow(props: {
     ],
   }));
 
-  if (!props.enabled) return props.children;
+  if (!enabled) return props.children;
 
   return (
     <GestureDetector gesture={pan}>
@@ -96,7 +98,11 @@ export function SwipeToThreadRow(props: {
           className="absolute bottom-0 left-3 top-0 items-center justify-center"
         >
           <View className="h-7 w-7 items-center justify-center rounded-full bg-subtle">
-            <Text className="text-sm text-primary">↩</Text>
+            <SymbolView
+              name="arrowshape.turn.up.left"
+              size={14}
+              tintColorClassName="accent-primary"
+            />
           </View>
         </Animated.View>
         <Animated.View style={rowStyle}>{props.children}</Animated.View>

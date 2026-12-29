@@ -30,6 +30,7 @@ import {
 import {
   applyMessagingFormat,
   insertMentionTrigger,
+  messageMarkdown,
   type MessagingFormatAction,
 } from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -50,7 +51,9 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -58,6 +61,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, copyText, showToast } from "../../ui/uikit.ts";
+import { Markdown } from "../markdown/Markdown.tsx";
 import { FormatRow, TypingStrip } from "./MessagingComposerParts.tsx";
 import { ConversationSettingsPanel, ForwardPickerPanel } from "./MessagingConversationPanels.tsx";
 import {
@@ -68,6 +72,11 @@ import {
   useMessagingPrefs,
 } from "./messagingPrefsStore.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
+
+/** Other people write these links, so only web, mail and phone ones open. */
+function openMessageLink(url: string) {
+  if (/^(?:https?|mailto|tel):/i.test(url)) openUrl(url);
+}
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
 
@@ -109,6 +118,7 @@ function Conversation(props: {
   const { environmentId, conversation, overview, rootId } = props;
   const m = useMessages();
   const theme = useTheme();
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const prefs = useMessagingPrefs();
   const historyInput = {
@@ -515,7 +525,155 @@ function Conversation(props: {
             : undefined
         }
       />
-      <ScrollPage gap={4} paddingTop={8} paddingBottom={16} paddingHorizontal={16}>
+      <ScrollPage
+        gap={4}
+        paddingTop={8}
+        paddingBottom={16}
+        paddingHorizontal={16}
+        footer={
+          <View>
+            {failure === null ? null : (
+              <Text
+                fontSize={14}
+                color={theme.danger}
+                numberOfLines={0}
+                layout={{ paddingLeft: 16, paddingRight: 16 }}
+              >
+                {failure}
+              </Text>
+            )}
+            {/* Pinned directly above the composer so it never floats under the last message. */}
+            <TypingStrip live={live} overview={overview} />
+            <View
+              layout={{ gap: 8, padding: 12, paddingBottom: 12 + bottomInset }}
+              style={{ background: theme.groupedCard }}
+            >
+              {readOnly ? (
+                <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+                  {m(msg("This channel is archived. Its messages are kept, but no one can post."))}
+                </Text>
+              ) : mustJoin && groupId !== null ? (
+                <Button
+                  tone="primary"
+                  label={m(msg("Join channel"))}
+                  onPress={() =>
+                    void run({ _tag: "join", groupId }, m(msg("Couldn't join the channel.")))
+                  }
+                />
+              ) : (
+                <>
+                  {editing === null ? null : (
+                    <View
+                      layout={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <Text fontSize={12} color={theme.muted}>
+                        {m(msg("Editing message"))}
+                      </Text>
+                      <Button
+                        compact
+                        label={m(msg("Cancel"))}
+                        onPress={() => {
+                          setEditing(null);
+                          setDraft("");
+                          setComposerKey((key) => key + 1);
+                        }}
+                      />
+                    </View>
+                  )}
+                  {replyingTo === null || editing !== null ? null : (
+                    <View
+                      layout={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: 8,
+                        gap: 8,
+                      }}
+                      style={{ background: theme.subtle, cornerRadius: 10 }}
+                    >
+                      <View layout={{ flex: 1, gap: 2 }}>
+                        <Text fontSize={12} fontWeight="semibold" color={theme.foreground}>
+                          {m(
+                            msg`Replying to ${{ name: displayName(replyingTo.author, overview.people) }}`,
+                          )}
+                        </Text>
+                        <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+                          {quoteExcerpt(replyingTo.content)}
+                        </Text>
+                      </View>
+                      <Pressable onPress={() => setReplyingTo(null)}>
+                        <Text fontSize={13} color={theme.muted}>
+                          {"✕"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )}
+                  {suggestions.length === 0 ? null : (
+                    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      {suggestions.map((person) => (
+                        <Pressable
+                          key={person.pubkey}
+                          onPress={() => {
+                            setDraft(completeMention(draft, person.displayName));
+                            setComposerKey((key) => key + 1);
+                          }}
+                          layout={{
+                            paddingLeft: 10,
+                            paddingRight: 10,
+                            paddingTop: 4,
+                            paddingBottom: 4,
+                          }}
+                          style={{ background: theme.subtle, cornerRadius: 14 }}
+                        >
+                          <Text fontSize={14} color={theme.foreground}>
+                            {`@${person.displayName}`}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  )}
+                  {rootId === null || editing !== null ? null : (
+                    <Pressable onPress={() => setAlsoToChannel((value) => !value)}>
+                      <Text fontSize={14} color={theme.secondary}>
+                        {`${alsoToChannel ? "☑" : "☐"} ${channel?.kind === "dm" ? m(msg("Also send to the conversation")) : m(msg("Also send to the channel"))}`}
+                      </Text>
+                    </Pressable>
+                  )}
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <TextInput
+                      key={composerKey}
+                      multiline
+                      defaultValue={draft}
+                      placeholder={rootId === null ? m(msg("Message")) : m(msg("Reply"))}
+                      onTextChanged={(change) => {
+                        setDraft(change.text);
+                        if (change.text.trim().length > 0) notifyTyping();
+                      }}
+                      layout={{ flex: 1, minHeight: 40 }}
+                    />
+                    <Button
+                      compact
+                      tone="primary"
+                      label={editing === null ? m(msg("Send")) : m(msg("Save"))}
+                      disabled={draft.trim().length === 0}
+                      onPress={() => void send()}
+                    />
+                  </View>
+                  <FormatRow
+                    canMention={!confidential}
+                    onMention={triggerMention}
+                    onFormat={applyFormat}
+                  />
+                </>
+              )}
+            </View>
+          </View>
+        }
+      >
         {lastPage?.hasMore === true ? (
           <Button
             key="older"
@@ -620,137 +778,6 @@ function Conversation(props: {
               ],
         )}
       </ScrollPage>
-      {failure === null ? null : (
-        <Text
-          fontSize={14}
-          color={theme.danger}
-          numberOfLines={0}
-          layout={{ paddingLeft: 16, paddingRight: 16 }}
-        >
-          {failure}
-        </Text>
-      )}
-      {/* Pinned directly above the composer so it never floats under the last message. */}
-      <TypingStrip live={live} overview={overview} />
-      <View layout={{ gap: 8, padding: 12 }} style={{ background: theme.groupedCard }}>
-        {readOnly ? (
-          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-            {m(msg("This channel is archived. Its messages are kept, but no one can post."))}
-          </Text>
-        ) : mustJoin && groupId !== null ? (
-          <Button
-            tone="primary"
-            label={m(msg("Join channel"))}
-            onPress={() =>
-              void run({ _tag: "join", groupId }, m(msg("Couldn't join the channel.")))
-            }
-          />
-        ) : (
-          <>
-            {editing === null ? null : (
-              <View
-                layout={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <Text fontSize={12} color={theme.muted}>
-                  {m(msg("Editing message"))}
-                </Text>
-                <Button
-                  compact
-                  label={m(msg("Cancel"))}
-                  onPress={() => {
-                    setEditing(null);
-                    setDraft("");
-                    setComposerKey((key) => key + 1);
-                  }}
-                />
-              </View>
-            )}
-            {replyingTo === null || editing !== null ? null : (
-              <View
-                layout={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: 8,
-                  gap: 8,
-                }}
-                style={{ background: theme.subtle, cornerRadius: 10 }}
-              >
-                <View layout={{ flex: 1, gap: 2 }}>
-                  <Text fontSize={12} fontWeight="semibold" color={theme.foreground}>
-                    {m(
-                      msg`Replying to ${{ name: displayName(replyingTo.author, overview.people) }}`,
-                    )}
-                  </Text>
-                  <Text fontSize={12} color={theme.muted} numberOfLines={1}>
-                    {quoteExcerpt(replyingTo.content)}
-                  </Text>
-                </View>
-                <Pressable onPress={() => setReplyingTo(null)}>
-                  <Text fontSize={13} color={theme.muted}>
-                    {"✕"}
-                  </Text>
-                </Pressable>
-              </View>
-            )}
-            {suggestions.length === 0 ? null : (
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {suggestions.map((person) => (
-                  <Pressable
-                    key={person.pubkey}
-                    onPress={() => {
-                      setDraft(completeMention(draft, person.displayName));
-                      setComposerKey((key) => key + 1);
-                    }}
-                    layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 4, paddingBottom: 4 }}
-                    style={{ background: theme.subtle, cornerRadius: 14 }}
-                  >
-                    <Text fontSize={14} color={theme.foreground}>
-                      {`@${person.displayName}`}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            )}
-            {rootId === null || editing !== null ? null : (
-              <Pressable onPress={() => setAlsoToChannel((value) => !value)}>
-                <Text fontSize={14} color={theme.secondary}>
-                  {`${alsoToChannel ? "☑" : "☐"} ${channel?.kind === "dm" ? m(msg("Also send to the conversation")) : m(msg("Also send to the channel"))}`}
-                </Text>
-              </Pressable>
-            )}
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <TextInput
-                key={composerKey}
-                multiline
-                defaultValue={draft}
-                placeholder={rootId === null ? m(msg("Message")) : m(msg("Reply"))}
-                onTextChanged={(change) => {
-                  setDraft(change.text);
-                  if (change.text.trim().length > 0) notifyTyping();
-                }}
-                layout={{ flex: 1, minHeight: 40 }}
-              />
-              <Button
-                compact
-                tone="primary"
-                label={editing === null ? m(msg("Send")) : m(msg("Save"))}
-                disabled={draft.trim().length === 0}
-                onPress={() => void send()}
-              />
-            </View>
-            <FormatRow
-              canMention={!confidential}
-              onMention={triggerMention}
-              onFormat={applyFormat}
-            />
-          </>
-        )}
-      </View>
     </View>
   );
 }
@@ -871,9 +898,11 @@ function MessageBlock(props: {
             </View>
           )}
           {body.length > 0 ? (
-            <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
-              {body}
-            </Text>
+            <Markdown
+              variant="chatMessage"
+              text={messageMarkdown(body)}
+              onLinkPress={openMessageLink}
+            />
           ) : null}
           {message.attachments.map((attachment) => (
             <Text key={attachment.sha256} fontSize={14} color={theme.secondary}>

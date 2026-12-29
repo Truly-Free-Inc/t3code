@@ -78,12 +78,18 @@ export function ScrollPage(props: {
   readonly lazy?: boolean;
   /** Scrolls a `lazy` page to the child with this key, once for each new object. */
   readonly scrollTo?: { readonly key: string } | null;
+  /**
+   * Makes the page a chat: it opens at its end and follows new blocks while resting there. This is
+   * the message box below it, which rides the keyboard.
+   */
+  readonly footer?: ReactNode;
 }) {
   const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
   // A ScrollView renders the whole page in the screen's own commit. A List renders each block
   // later, one synchronous bind at a time, which holds the push until the blocks are drawn.
-  const eager = props.refreshControl === undefined && props.lazy !== true;
+  const isChat = props.footer !== undefined;
+  const eager = props.refreshControl === undefined && props.lazy !== true && !isChat;
   const [rows, setRows] = useState<ListDataSource<Blocks> | null>(() =>
     eager ? null : createScrollPageDataSource(),
   );
@@ -139,7 +145,7 @@ export function ScrollPage(props: {
   }
 
   return (
-    <KeyboardInset layout={{ flex: 1 }}>
+    <KeyboardInset anchorsToEnd={isChat} layout={{ flex: 1 }}>
       <List
         dataSource={rows}
         renderers={renderers}
@@ -159,7 +165,7 @@ export function ScrollPage(props: {
         {...(props.background === undefined ? {} : { style: { background: props.background } })}
       />
       {/* KeyboardInset rides its last child on the keyboard; an empty one leaves only the inset. */}
-      <View layout={{ height: 0 }} />
+      {isChat ? props.footer : <View layout={{ height: 0 }} />}
     </KeyboardInset>
   );
 }

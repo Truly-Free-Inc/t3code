@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyMessagingFormat, insertMentionTrigger } from "./teamRelayMessagingFormatting.ts";
+import {
+  applyMessagingFormat,
+  insertMentionTrigger,
+  messageMarkdown,
+} from "./teamRelayMessagingFormatting.ts";
 
 describe("applyMessagingFormat", () => {
   it("wraps selected text with bold, italic, strike, and inline code", () => {
@@ -63,5 +67,20 @@ describe("applyMessagingFormat", () => {
       text: "@",
       selection: { start: 1, end: 1 },
     });
+  });
+});
+
+describe("messageMarkdown", () => {
+  it("never leaves image syntax, even where odd backticks look like code", () => {
+    for (const text of [
+      "![x](https://a.test/p.png)",
+      "a ``` b ![x](https://a.test/p.png)",
+      "\\` ![x][ref] `",
+    ]) {
+      expect(messageMarkdown(text)).not.toContain("![");
+    }
+    expect(messageMarkdown("**bold** and [a link](https://a.test)")).toBe(
+      "**bold** and [a link](https://a.test)",
+    );
   });
 });

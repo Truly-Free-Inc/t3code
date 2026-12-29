@@ -9,7 +9,6 @@ import {
   readCursorAction,
   threadReplyCount,
   threadTimeline,
-  type MessagingTimelineItem,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
   formatQuoteReply,
@@ -32,23 +31,25 @@ import {
 } from "@t3tools/contracts/teamRelayChat";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { File, Paths } from "expo-file-system";
+import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { EmptyState } from "../../components/ui/EmptyState";
+import { ScreenEmptyState } from "../../components/ui/ScreenEmptyState";
 import { Notice } from "../../components/ui/Notice";
-import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Toast } from "../../components/ui/Toast";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { shareFileFromSource } from "../../lib/shareFileFromSource";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { MessagingComposer } from "./MessagingComposer";
 import {
   MessagingConversationBar,
@@ -90,8 +91,7 @@ export function MessagingConversationRouteScreen({
   );
   if (conversation === null) {
     return (
-      <EmptyState
-        variant="plain"
+      <ScreenEmptyState
         title={gt`Conversation not found`}
         detail={gt`This link doesn't point to a conversation.`}
       />
@@ -99,7 +99,7 @@ export function MessagingConversationRouteScreen({
   }
   if (overview.data === null) {
     return overview.error === null ? null : (
-      <EmptyState variant="plain" title={gt`Ping is unavailable`} detail={overview.error} />
+      <ScreenEmptyState title={gt`Ping is unavailable`} detail={overview.error} />
     );
   }
   return (
@@ -366,9 +366,9 @@ function Conversation(props: {
     );
   };
 
-  const shown: ReadonlyArray<MessagingTimelineItem> =
+  const shown =
     rootId === null
-      ? channelTimeline(items)
+      ? channelTimeline(items).filter((item) => item.kind === "message")
       : threadTimeline(items, rootId).map((message) => ({
           kind: "message" as const,
           id: message.id,
@@ -387,296 +387,320 @@ function Conversation(props: {
       : undefined;
 
   return (
-    <View className="flex-1 bg-background">
-      <MessagingConversationBar
-        title={title}
-        presence={peerPresence}
-        inThread={rootId !== null}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
-      <ScreenScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingBottom: 16 }}
-      >
-        {lastPage?.hasMore ? (
-          <View className="items-center py-3">
-            <Button
-              label={gt`Load earlier`}
-              tone="text"
-              size="compact"
-              onPress={() => void loadOlder()}
-            />
-          </View>
-        ) : null}
-        {confidential ? (
-          <Text className="px-5 py-2 text-xs text-foreground-muted">
-            {gt`End-to-end encrypted. Only you and this person can read it.`}
-          </Text>
-        ) : null}
-        {shown.length === 0 && newest.data !== null ? (
-          <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
-            {gt`No messages yet.`}
-          </Text>
-        ) : null}
-        {shown.map((item) =>
-          item.kind === "activity" ? null : (
-            <SwipeToThreadRow
-              key={item.id}
-              enabled={groupId !== null && rootId === null && !readOnly}
-              onSwipeToThread={() => openThread(item.message.id)}
-            >
-              <MessageRow
-                message={item.message}
-                overview={overview}
-                replies={
-                  rootId === null && groupId !== null ? threadReplyCount(items, item.message) : 0
-                }
-                saved={savedIds.has(item.message.id)}
-                onLongPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-                    () => undefined,
-                  );
-                  setMenuMessage(item.message);
-                }}
-                onOpenThread={() => openThread(item.message.id)}
-                onDownload={(attachment) => void download(attachment)}
-                onAnswer={(decision) => {
-                  const approval = item.message.approval;
-                  if (approval === undefined) return;
-                  void run(
-                    {
-                      _tag: "threadAction",
-                      groupId: approval.groupId,
-                      action: "answer_approval",
-                      requestId: approval.requestId,
-                      decision,
-                    },
-                    gt`Couldn't send your answer.`,
-                  );
-                }}
-              />
-            </SwipeToThreadRow>
-          ),
-        )}
-      </ScreenScrollView>
-      {failure === null ? null : (
-        <Notice
-          tone="danger"
-          message={failure}
-          onDismiss={() => setFailure(null)}
-          dismissLabel={gt`Dismiss`}
+    // The bottom inset is the home indicator's, which the keyboard covers.
+    <KeyboardAvoidingView
+      behavior="padding"
+      keyboardVerticalOffset={-insets.bottom}
+      style={{ flex: 1 }}
+    >
+      <View className="flex-1 bg-background">
+        <MessagingConversationBar
+          title={title}
+          presence={peerPresence}
+          inThread={rootId !== null}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
-      )}
-      {toast === null ? null : (
-        <View pointerEvents="none" className="absolute inset-x-0 bottom-24 items-center px-5">
-          <Toast message={toast} />
-        </View>
-      )}
-      <View style={{ paddingBottom: insets.bottom }} className="border-t border-border-subtle">
-        {/* Pinned directly above the composer so it never floats mid-stream under the last message. */}
-        <TypingStrip live={live.data} overview={overview} />
-        {readOnly ? (
-          <Text className="px-5 py-3 text-sm text-foreground-muted">
-            {gt`This channel is archived. Its messages are kept, but no one can post.`}
-          </Text>
-        ) : mustJoin && groupId !== null ? (
-          <View className="px-5 py-3">
-            <Button
-              label={gt`Join channel`}
-              loading={busy}
-              onPress={() => void run({ _tag: "join", groupId }, gt`Couldn't join the channel.`)}
-            />
-          </View>
+        {shown.length === 0 && newest.data === null ? (
+          <View className="flex-1" />
         ) : (
-          <MessagingComposer
-            key={editing?.id ?? "new"}
-            overview={overview}
-            confidential={confidential}
-            inThread={rootId !== null}
-            directMessage={channel?.kind === "dm"}
-            editing={editing}
-            replyingTo={replyingTo}
-            busy={busy}
-            onTyping={onTyping}
-            onCancelEdit={() => setEditing(null)}
-            onCancelReply={() => setReplyingTo(null)}
-            onUpload={async (file) =>
-              groupId === null
-                ? null
-                : ((await run({ _tag: "upload", groupId, ...file }, gt`Couldn't attach the file.`))
-                    ?.attachment ?? null)
+          <LegendList
+            data={shown}
+            extraData={{ overview, prefs, items }}
+            keyExtractor={(item) => item.id}
+            estimatedItemSize={72}
+            style={{ flex: 1 }}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={{ paddingBottom: 16 }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            renderScrollComponent={NativeScrollView}
+            recycleItems={false}
+            initialScrollAtEnd
+            maintainScrollAtEnd
+            maintainVisibleContentPosition
+            ListHeaderComponent={
+              <>
+                {lastPage?.hasMore ? (
+                  <View className="items-center py-3">
+                    <Button
+                      label={gt`Load earlier`}
+                      tone="text"
+                      size="compact"
+                      onPress={() => void loadOlder()}
+                    />
+                  </View>
+                ) : null}
+                {confidential ? (
+                  <Text className="px-5 py-2 text-xs text-foreground-muted">
+                    {gt`End-to-end encrypted. Only you and this person can read it.`}
+                  </Text>
+                ) : null}
+              </>
             }
-            onSend={async ({
-              content,
-              attachments,
-              mentions,
-              alsoToChannel,
-              clientOperationId,
-            }) => {
-              const payload =
-                replyingTo !== null && editing === null
-                  ? formatQuoteReply(
-                      displayName(replyingTo.author, overview.people),
-                      replyingTo.content,
-                      content,
-                    )
-                  : content;
-              if (editing !== null && groupId !== null) {
-                const done = await run(
-                  { _tag: "edit", groupId, eventId: editing.id, content, clientOperationId },
-                  gt`Couldn't save the edit.`,
-                );
-                if (done !== null) setEditing(null);
-                return done !== null;
+            ListEmptyComponent={
+              <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
+                {gt`No messages yet.`}
+              </Text>
+            }
+            renderItem={({ item }) => (
+              <SwipeToThreadRow
+                enabled={groupId !== null && rootId === null && !readOnly}
+                onSwipeToThread={() => openThread(item.message.id)}
+              >
+                <MessageRow
+                  message={item.message}
+                  overview={overview}
+                  replies={
+                    rootId === null && groupId !== null ? threadReplyCount(items, item.message) : 0
+                  }
+                  saved={savedIds.has(item.message.id)}
+                  onLongPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
+                      () => undefined,
+                    );
+                    setMenuMessage(item.message);
+                  }}
+                  onOpenThread={() => openThread(item.message.id)}
+                  onDownload={(attachment) => void download(attachment)}
+                  onAnswer={(decision) => {
+                    const approval = item.message.approval;
+                    if (approval === undefined) return;
+                    void run(
+                      {
+                        _tag: "threadAction",
+                        groupId: approval.groupId,
+                        action: "answer_approval",
+                        requestId: approval.requestId,
+                        decision,
+                      },
+                      gt`Couldn't send your answer.`,
+                    );
+                  }}
+                />
+              </SwipeToThreadRow>
+            )}
+          />
+        )}
+        {failure === null ? null : (
+          <Notice
+            tone="danger"
+            message={failure}
+            onDismiss={() => setFailure(null)}
+            dismissLabel={gt`Dismiss`}
+          />
+        )}
+        {toast === null ? null : (
+          <View pointerEvents="none" className="absolute inset-x-0 bottom-24 items-center px-5">
+            <Toast message={toast} />
+          </View>
+        )}
+        <View style={{ paddingBottom: insets.bottom }} className="border-t border-border-subtle">
+          {/* Pinned directly above the composer so it never floats mid-stream under the last message. */}
+          <TypingStrip live={live.data} overview={overview} />
+          {readOnly ? (
+            <Text className="px-5 py-3 text-sm text-foreground-muted">
+              {gt`This channel is archived. Its messages are kept, but no one can post.`}
+            </Text>
+          ) : mustJoin && groupId !== null ? (
+            <View className="px-5 py-3">
+              <Button
+                label={gt`Join channel`}
+                loading={busy}
+                onPress={() => void run({ _tag: "join", groupId }, gt`Couldn't join the channel.`)}
+              />
+            </View>
+          ) : (
+            <MessagingComposer
+              key={editing?.id ?? "new"}
+              overview={overview}
+              confidential={confidential}
+              inThread={rootId !== null}
+              directMessage={channel?.kind === "dm"}
+              editing={editing}
+              replyingTo={replyingTo}
+              busy={busy}
+              onTyping={onTyping}
+              onCancelEdit={() => setEditing(null)}
+              onCancelReply={() => setReplyingTo(null)}
+              onUpload={async (file) =>
+                groupId === null
+                  ? null
+                  : ((
+                      await run({ _tag: "upload", groupId, ...file }, gt`Couldn't attach the file.`)
+                    )?.attachment ?? null)
               }
-              if (conversation._tag === "confidential") {
+              onSend={async ({
+                content,
+                attachments,
+                mentions,
+                alsoToChannel,
+                clientOperationId,
+              }) => {
+                const payload =
+                  replyingTo !== null && editing === null
+                    ? formatQuoteReply(
+                        displayName(replyingTo.author, overview.people),
+                        replyingTo.content,
+                        content,
+                      )
+                    : content;
+                if (editing !== null && groupId !== null) {
+                  const done = await run(
+                    { _tag: "edit", groupId, eventId: editing.id, content, clientOperationId },
+                    gt`Couldn't save the edit.`,
+                  );
+                  if (done !== null) setEditing(null);
+                  return done !== null;
+                }
+                if (conversation._tag === "confidential") {
+                  const sent =
+                    (await run(
+                      {
+                        _tag: "sendConfidential",
+                        peer: conversation.peer,
+                        content: payload,
+                        clientOperationId,
+                      },
+                      gt`Couldn't send the message.`,
+                    )) !== null;
+                  if (sent) setReplyingTo(null);
+                  return sent;
+                }
                 const sent =
                   (await run(
                     {
-                      _tag: "sendConfidential",
-                      peer: conversation.peer,
+                      _tag: "post",
+                      groupId: conversation.groupId,
                       content: payload,
                       clientOperationId,
+                      ...(attachments.length > 0 ? { attachments } : {}),
+                      ...(mentions.length > 0 ? { mentions } : {}),
+                      ...(rootId === null
+                        ? {}
+                        : {
+                            rootId,
+                            alsoToChannel,
+                            ...(replyingTo !== null && replyingTo.id !== rootId
+                              ? { replyTo: replyingTo.id }
+                              : {}),
+                          }),
                     },
                     gt`Couldn't send the message.`,
                   )) !== null;
                 if (sent) setReplyingTo(null);
                 return sent;
-              }
-              const sent =
-                (await run(
-                  {
-                    _tag: "post",
-                    groupId: conversation.groupId,
-                    content: payload,
-                    clientOperationId,
-                    ...(attachments.length > 0 ? { attachments } : {}),
-                    ...(mentions.length > 0 ? { mentions } : {}),
-                    ...(rootId === null
-                      ? {}
-                      : {
-                          rootId,
-                          alsoToChannel,
-                          ...(replyingTo !== null && replyingTo.id !== rootId
-                            ? { replyTo: replyingTo.id }
-                            : {}),
-                        }),
-                  },
-                  gt`Couldn't send the message.`,
-                )) !== null;
-              if (sent) setReplyingTo(null);
-              return sent;
-            }}
-          />
-        )}
+              }}
+            />
+          )}
+        </View>
+
+        <ConversationSettingsSheet
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          title={title}
+          conversationKey={props.conversationKey}
+          kind={conversationKind}
+          channel={channel}
+          overview={overview}
+          live={live.data}
+          presenceNow={presenceNow}
+          prefs={prefs}
+          onToggleMute={() =>
+            flipConversationMute({
+              key: props.conversationKey,
+              kind: conversationKind,
+              global: "dms-and-mentions",
+            })
+          }
+          onTogglePin={() => flipPinnedConversation(props.conversationKey)}
+          onChooseNotify={(level) =>
+            updateConversationNotifyLevel({
+              key: props.conversationKey,
+              kind: conversationKind,
+              global: "dms-and-mentions",
+              level,
+            })
+          }
+          onSearch={searchConversation}
+        />
+
+        <MessageActionSheet
+          message={menuMessage}
+          onClose={() => setMenuMessage(null)}
+          overview={overview}
+          canReact={groupId !== null}
+          canThread={groupId !== null && rootId === null}
+          canForward={groupId !== null}
+          isSaved={menuMessage !== null && savedIds.has(menuMessage.id)}
+          readOnly={readOnly}
+          onReact={(emoji) => {
+            if (groupId === null || menuMessage === null) return;
+            void run(
+              reactionToggleAction({
+                groupId,
+                message: menuMessage,
+                emoji,
+                clientOperationId: newClientOperationId(),
+              }),
+              gt`Couldn't react.`,
+            );
+          }}
+          onQuoteReply={() => {
+            if (menuMessage === null) return;
+            setEditing(null);
+            setReplyingTo(menuMessage);
+          }}
+          onReplyInThread={() => {
+            if (menuMessage === null) return;
+            openThread(menuMessage.id);
+          }}
+          onForward={() => {
+            if (menuMessage === null) return;
+            setForwardingMessage(menuMessage);
+          }}
+          onCopyText={() => {
+            if (menuMessage !== null) void copyMessageText(menuMessage);
+          }}
+          onCopyLink={() => {
+            if (menuMessage !== null) void copyMessageLink(menuMessage);
+          }}
+          onToggleSave={() => {
+            if (menuMessage !== null) toggleSave(menuMessage);
+          }}
+          onRemind={(preset) => {
+            if (menuMessage !== null) void setReminder(menuMessage, preset);
+          }}
+          onMarkUnread={() => {
+            if (menuMessage === null) return;
+            void run(
+              markUnreadAction({ conversation, items, messageId: menuMessage.id }),
+              gt`Couldn't mark it unread.`,
+            );
+          }}
+          onEdit={() => {
+            if (menuMessage === null) return;
+            setReplyingTo(null);
+            setEditing(menuMessage);
+          }}
+          onDelete={() => {
+            if (menuMessage !== null) confirmDelete(menuMessage);
+          }}
+        />
+
+        <ForwardPickerSheet
+          message={forwardingMessage}
+          overview={overview}
+          busy={busy}
+          onClose={() => setForwardingMessage(null)}
+          onSelect={(destination) => {
+            if (forwarding.current) return;
+            forwarding.current = true;
+            void forwardTo(destination).finally(() => {
+              forwarding.current = false;
+            });
+          }}
+        />
       </View>
-
-      <ConversationSettingsSheet
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        title={title}
-        conversationKey={props.conversationKey}
-        kind={conversationKind}
-        channel={channel}
-        overview={overview}
-        live={live.data}
-        presenceNow={presenceNow}
-        prefs={prefs}
-        onToggleMute={() =>
-          flipConversationMute({
-            key: props.conversationKey,
-            kind: conversationKind,
-            global: "dms-and-mentions",
-          })
-        }
-        onTogglePin={() => flipPinnedConversation(props.conversationKey)}
-        onChooseNotify={(level) =>
-          updateConversationNotifyLevel({
-            key: props.conversationKey,
-            kind: conversationKind,
-            global: "dms-and-mentions",
-            level,
-          })
-        }
-        onSearch={searchConversation}
-      />
-
-      <MessageActionSheet
-        message={menuMessage}
-        onClose={() => setMenuMessage(null)}
-        overview={overview}
-        canReact={groupId !== null}
-        canThread={groupId !== null && rootId === null}
-        canForward={groupId !== null}
-        isSaved={menuMessage !== null && savedIds.has(menuMessage.id)}
-        readOnly={readOnly}
-        onReact={(emoji) => {
-          if (groupId === null || menuMessage === null) return;
-          void run(
-            reactionToggleAction({
-              groupId,
-              message: menuMessage,
-              emoji,
-              clientOperationId: newClientOperationId(),
-            }),
-            gt`Couldn't react.`,
-          );
-        }}
-        onQuoteReply={() => {
-          if (menuMessage === null) return;
-          setEditing(null);
-          setReplyingTo(menuMessage);
-        }}
-        onReplyInThread={() => {
-          if (menuMessage === null) return;
-          openThread(menuMessage.id);
-        }}
-        onForward={() => {
-          if (menuMessage === null) return;
-          setForwardingMessage(menuMessage);
-        }}
-        onCopyText={() => {
-          if (menuMessage !== null) void copyMessageText(menuMessage);
-        }}
-        onCopyLink={() => {
-          if (menuMessage !== null) void copyMessageLink(menuMessage);
-        }}
-        onToggleSave={() => {
-          if (menuMessage !== null) toggleSave(menuMessage);
-        }}
-        onRemind={(preset) => {
-          if (menuMessage !== null) void setReminder(menuMessage, preset);
-        }}
-        onMarkUnread={() => {
-          if (menuMessage === null) return;
-          void run(
-            markUnreadAction({ conversation, items, messageId: menuMessage.id }),
-            gt`Couldn't mark it unread.`,
-          );
-        }}
-        onEdit={() => {
-          if (menuMessage === null) return;
-          setReplyingTo(null);
-          setEditing(menuMessage);
-        }}
-        onDelete={() => {
-          if (menuMessage !== null) confirmDelete(menuMessage);
-        }}
-      />
-
-      <ForwardPickerSheet
-        message={forwardingMessage}
-        overview={overview}
-        busy={busy}
-        onClose={() => setForwardingMessage(null)}
-        onSelect={(destination) => {
-          if (forwarding.current) return;
-          forwarding.current = true;
-          void forwardTo(destination).finally(() => {
-            forwarding.current = false;
-          });
-        }}
-      />
-    </View>
+    </KeyboardAvoidingView>
   );
 }

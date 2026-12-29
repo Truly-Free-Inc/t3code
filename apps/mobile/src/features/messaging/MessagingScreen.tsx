@@ -18,6 +18,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Notice } from "../../components/ui/Notice";
+import { ScreenEmptyState } from "../../components/ui/ScreenEmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { useEnvironmentQuery } from "../../state/query";
@@ -45,8 +46,7 @@ export function MessagingScreen() {
   if (environmentId === null) {
     if (mode === "team-relay" && !isSignedIn) {
       return (
-        <EmptyState
-          variant="plain"
+        <ScreenEmptyState
           title={gt`Sign in to see your messages`}
           detail={gt`Sign in with TruSphere to view your channels, direct messages, and mentions.`}
           action={<TruSphereSignInButton onPress={openAccount} />}
@@ -54,8 +54,7 @@ export function MessagingScreen() {
       );
     }
     return (
-      <EmptyState
-        variant="plain"
+      <ScreenEmptyState
         title={gt`Ping isn't set up here`}
         detail={gt`Connect to a computer running The Hub that has Ping turned on. Its relay is set in Settings → Ping on that computer.`}
       />
@@ -89,7 +88,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
 
   if (overview.data === null) {
     return overview.error === null ? null : (
-      <EmptyState variant="plain" title={gt`Ping is unavailable`} detail={overview.error} />
+      <ScreenEmptyState title={gt`Ping is unavailable`} detail={overview.error} />
     );
   }
   const data = overview.data;

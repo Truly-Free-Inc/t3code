@@ -139,3 +139,12 @@ export function insertMentionTrigger(text: string, selection: TextSelection): Fo
   const cursor = start + inserted.length;
   return { text: next, selection: { start: cursor, end: cursor } };
 }
+
+/**
+ * A message as the Markdown to draw. Anyone in a conversation writes these, so an embedded image
+ * must not make the phone fetch its address: a zero-width space turns `![alt](url)` into a link.
+ * It applies inside code too, where it is invisible, so odd backticks can't hide an image.
+ */
+export function messageMarkdown(content: string): string {
+  return content.replaceAll("![", "!\u200b[");
+}

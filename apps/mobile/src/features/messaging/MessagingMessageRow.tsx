@@ -1,5 +1,6 @@
 import { displayName } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { parseQuotedReply } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
+import { messageMarkdown } from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
 import type {
   TeamRelayAttachment,
   TeamRelayChatMessage,
@@ -12,6 +13,9 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 
 export function MessageRow(props: {
   readonly message: TeamRelayChatMessage;
@@ -25,6 +29,9 @@ export function MessageRow(props: {
 }) {
   const { message, overview } = props;
   const gt = useGT();
+  const markdown = useMarkdownPreviewStyles();
+  const sent = new Date(message.createdAt * 1000);
+  const sentAt = sent.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   const author = displayName(message.author, overview.people);
   const mentionsMe = message.mentions?.includes(overview.me) === true;
   const canAnswer = message.approval?.askers.includes(overview.me) === true;
@@ -35,6 +42,8 @@ export function MessageRow(props: {
     <View className={cn("px-5 py-2", mentionsMe && "bg-subtle")}>
       <Pressable
         accessibilityRole="button"
+        // The native Markdown view adds nothing to the row's own label.
+        accessibilityLabel={[author, sentAt, quoted?.excerpt, body].filter(Boolean).join(", ")}
         accessibilityHint={gt`Long press for message actions`}
         onLongPress={props.onLongPress}
         className="gap-1 active:opacity-80"
@@ -42,7 +51,7 @@ export function MessageRow(props: {
         <View className="flex-row flex-wrap items-baseline gap-2">
           <Text className="font-t3-bold text-sm text-foreground">{author}</Text>
           <Text className="text-xs text-foreground-muted">
-            <RelativeTime timestamp={new Date(message.createdAt * 1000).toISOString()} />
+            <RelativeTime timestamp={sent.toISOString()} />
             {message.edited
               ? ` · ${gt({ context: "label on a message that was changed" })`edited`}`
               : ""}
@@ -64,9 +73,13 @@ export function MessageRow(props: {
           </View>
         )}
         {body.length > 0 ? (
-          <Text selectable className="text-base text-foreground">
-            {body}
-          </Text>
+          <SelectableMarkdownText
+            markdown={messageMarkdown(body)}
+            textStyle={markdown.nativeTextStyle}
+            selectable={false}
+            preserveSoftBreaks
+            onLinkPress={(href) => void tryOpenWebLink(href, "markdown-link")}
+          />
         ) : null}
       </Pressable>
       {message.attachments.map((attachment) => (

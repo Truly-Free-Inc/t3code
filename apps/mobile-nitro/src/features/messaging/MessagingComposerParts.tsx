@@ -8,20 +8,21 @@ import { useEffect, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
-const FORMAT_BUTTONS: ReadonlyArray<{
-  readonly id: MessagingFormatAction;
-  readonly glyph: string;
-}> = [
+/** Bold, italic, strikethrough and code block have no Android icon in this app, so they are drawn. */
+const FORMAT_BUTTONS: ReadonlyArray<
+  { readonly id: MessagingFormatAction } & ({ readonly glyph: string } | { readonly icon: string })
+> = [
   { id: "bold", glyph: "B" },
   { id: "italic", glyph: "I" },
   { id: "strike", glyph: "S" },
-  { id: "code", glyph: "</>" },
-  { id: "link", glyph: "🔗" },
-  { id: "bulletList", glyph: "•" },
-  { id: "numberedList", glyph: "1." },
+  { id: "code", icon: "chevron.left.forwardslash.chevron.right" },
+  { id: "link", icon: "link" },
+  { id: "bulletList", icon: "list.bullet" },
+  { id: "numberedList", icon: "list.number" },
   { id: "codeBlock", glyph: "{ }" },
 ];
 
@@ -51,13 +52,17 @@ export function FormatRow(props: {
           layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}
           style={{ background: theme.subtle, cornerRadius: 8 }}
         >
-          <Text
-            fontSize={13}
-            fontWeight={item.id === "bold" ? "semibold" : "regular"}
-            color={theme.secondary}
-          >
-            {item.glyph}
-          </Text>
+          {"icon" in item ? (
+            <Icon name={item.icon} size={15} color={theme.secondary} />
+          ) : (
+            <Text
+              fontSize={13}
+              fontWeight={item.id === "bold" ? "semibold" : "regular"}
+              color={theme.secondary}
+            >
+              {item.glyph}
+            </Text>
+          )}
         </Pressable>
       ))}
     </View>

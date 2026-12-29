@@ -2,8 +2,7 @@ import type { MessagingFormatAction } from "@t3tools/client-runtime/state/team-r
 import { useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
-import { cn } from "../../lib/cn";
+import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 
 /**
  * Compact Slack-style formatting and insert bar for the Ping composer.
@@ -19,18 +18,17 @@ export function MessagingFormatBar(props: {
   const gt = useGT();
   const actions: ReadonlyArray<{
     readonly id: MessagingFormatAction;
-    readonly glyph: string;
+    readonly icon: AppSymbolName;
     readonly label: string;
-    readonly textClassName?: string;
   }> = [
-    { id: "bold", glyph: "B", label: gt`Bold`, textClassName: "font-t3-bold" },
-    { id: "italic", glyph: "I", label: gt`Italic`, textClassName: "italic" },
-    { id: "strike", glyph: "S", label: gt`Strikethrough`, textClassName: "line-through" },
-    { id: "code", glyph: "</>", label: gt`Inline code`, textClassName: "font-mono text-xs" },
-    { id: "link", glyph: "🔗", label: gt`Insert link` },
-    { id: "bulletList", glyph: "•", label: gt`Bulleted list` },
-    { id: "numberedList", glyph: "1.", label: gt`Numbered list`, textClassName: "text-xs" },
-    { id: "codeBlock", glyph: "{ }", label: gt`Code block`, textClassName: "font-mono text-xs" },
+    { id: "bold", icon: "bold", label: gt`Bold` },
+    { id: "italic", icon: "italic", label: gt`Italic` },
+    { id: "strike", icon: "strikethrough", label: gt`Strikethrough` },
+    { id: "code", icon: "chevron.left.forwardslash.chevron.right", label: gt`Inline code` },
+    { id: "link", icon: "link", label: gt`Insert link` },
+    { id: "bulletList", icon: "list.bullet", label: gt`Bulleted list` },
+    { id: "numberedList", icon: "list.number", label: gt`Numbered list` },
+    { id: "codeBlock", icon: "curlybraces", label: gt`Code block` },
   ];
 
   return (
@@ -41,10 +39,10 @@ export function MessagingFormatBar(props: {
       contentContainerClassName="flex-row items-center gap-1"
     >
       {props.canAttach ? (
-        <FormatPill label={gt`Attach a file`} glyph="+" onPress={props.onAttach} />
+        <FormatPill label={gt`Attach a file`} icon="paperclip" onPress={props.onAttach} />
       ) : null}
       {props.canMention ? (
-        <FormatPill label={gt`Mention someone`} glyph="@" onPress={props.onMention} />
+        <FormatPill label={gt`Mention someone`} icon="at" onPress={props.onMention} />
       ) : null}
       {props.canAttach || props.canMention ? (
         <View className="mx-1 h-4 w-px bg-border-subtle" />
@@ -53,8 +51,7 @@ export function MessagingFormatBar(props: {
         <FormatPill
           key={action.id}
           label={action.label}
-          glyph={action.glyph}
-          textClassName={action.textClassName}
+          icon={action.icon}
           onPress={() => props.onFormat(action.id)}
         />
       ))}
@@ -64,8 +61,7 @@ export function MessagingFormatBar(props: {
 
 function FormatPill(props: {
   readonly label: string;
-  readonly glyph: string;
-  readonly textClassName?: string;
+  readonly icon: AppSymbolName;
   readonly onPress: () => void;
 }) {
   return (
@@ -73,11 +69,9 @@ function FormatPill(props: {
       accessibilityRole="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      className="min-h-8 min-w-8 items-center justify-center rounded-lg px-2 py-1 active:bg-subtle"
+      className="h-9 w-9 items-center justify-center rounded-lg active:bg-subtle"
     >
-      <Text className={cn("text-sm text-foreground-secondary", props.textClassName)}>
-        {props.glyph}
-      </Text>
+      <SymbolView name={props.icon} size={17} tintColorClassName="accent-foreground-secondary" />
     </Pressable>
   );
 }

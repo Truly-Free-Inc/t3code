@@ -23,7 +23,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { EmptyState } from "../../components/ui/EmptyState";
+import { ScreenEmptyState } from "../../components/ui/ScreenEmptyState";
 import { NativeSwitch } from "../../components/ui/NativeSwitch";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
@@ -62,8 +62,7 @@ export function BotDetailRouteScreen({ route }: StaticScreenProps<BotDetailParam
   const bot = list.data?.bots.find((candidate) => candidate.id === route.params.botId);
   if (bot === undefined) {
     return list.data === null && list.error === null ? null : (
-      <EmptyState
-        variant="plain"
+      <ScreenEmptyState
         title={gt`Bot not found`}
         detail={list.error ?? gt`It may have been deleted on its computer.`}
       />
