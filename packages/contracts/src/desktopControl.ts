@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { ThreadId } from "./baseSchemas.ts";
+
 const DisplayIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
   description:
     "Display from `displays`; 0 is the main display. Defaults to the display under the pointer.",
@@ -208,6 +210,19 @@ export const TandemSpeakReplyResult = Schema.Struct({
   ),
 });
 export type TandemSpeakReplyResult = typeof TandemSpeakReplyResult.Type;
+
+export const TandemUseThreadInput = Schema.Struct({
+  threadId: Schema.optional(
+    ThreadId.annotate({ description: "The thread to use. Defaults to the thread you are in." }),
+  ),
+});
+export type TandemUseThreadInput = typeof TandemUseThreadInput.Type;
+
+export const TandemUseThreadResult = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+});
+export type TandemUseThreadResult = typeof TandemUseThreadResult.Type;
 
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",
