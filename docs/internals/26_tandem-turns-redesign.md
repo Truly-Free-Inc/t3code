@@ -6,15 +6,23 @@ Status: design, phase 1 of the work. Nothing here is built. It starts from the c
 [21_tandem-realtime-voice.md](21_tandem-realtime-voice.md) and
 [22_tandem-task-ledger.md](22_tandem-task-ledger.md).
 
-The proposal, from Braden: Tandem stops being a thread. It becomes an always-on live session inside
-The Hub's server. Voice streams into it continuously, so drafts never become turns. The session
-holds the orchestrator, the bubble board and the control queue. Bubbles do their heavy work in
-normal threads, which stay as the record you can open later. The pill and the screen show live
-status, answers and the board, with no chat to scroll.
+Braden's decisions (2026-12-29):
 
-Decided by Braden on 2026-12-29: hearing is a fast speech-to-text model we host ourselves (on the
-user's machine or on our AI cluster), and the orchestrator receives events, not tokens. Both are
-written up below as decisions; the open questions are at the end.
+- **Tandem stops being a thread.** It becomes an always-on live session inside The Hub's server.
+  The session holds the bubble board and the control queue. Bubbles do their heavy work in normal
+  threads on the user's own subscription models, and those threads are the record. The pill and the
+  screen show live status, answers and the board, with no chat to scroll.
+- **The main path is a phone call to our AI cluster.** Self-hosted streaming speech-to-text and a
+  small self-hosted orchestrator model run on the cluster (the tf-ai mini boxes). Words stream into
+  the model's memory one by one (incremental prefill with prefix caching), so it is ready the moment
+  the user pauses, and a correction can cut in mid-sentence. Everyone reaches it through TruSphere
+  over one live connection, as the click finder is reached today.
+- **The fallback is the earlier design.** When the cluster is busy or down, the session cuts events
+  itself and sends each one, early at a pause, to a warm fast model on the user's subscription.
+- **Rollout:** Braden and a few others first, then wider.
+
+A spike thread is measuring hardware, latency and capacity for the cluster path. Numbers marked
+"from the spike" wait for it.
 
 ## What went wrong on 2026-12-29
 
@@ -47,7 +55,7 @@ message that asks the agent to check and reply, which wakes the pill's thread.
 Six pieces, from Braden's description, now hosted by the live session:
 
 1. **Orchestrator (surface).** Always listening, fast, never does the heavy thinking, so it answers
-   at once. Code plus a warm fast model.
+   at once. A small model on our cluster, fed word by word; a warm subscription model on the fallback.
 2. **Bubbles (workers).** A bubble spawns as soon as an idea shows up in speech, drafts included.
    Before the utterance is finished a bubble only reads and prepares (Tandem's rule: no sends,
    deletes, purchases or role changes until finished). Bubbles with the same goal merge and share
@@ -82,165 +90,153 @@ is never busy, and only bubbles wait for their next step.
 
 ## Why a live session and not a thread
 
-**Drafts stop being turns by construction.** Speech goes into the session's live transcript, not
-into a thread. Nothing becomes a turn until the orchestrator answers an event with `start`, `add` or
-`steer`, and events are cut at pauses, new ideas and corrections, not on every word. "Listening." replies to half-sentences have
-no path to happen: there is no agent turn to reply.
+**Drafts stop being turns by construction.** Speech goes into the call, not into a thread. Nothing
+becomes a turn until the orchestrator emits `start`, `add` or `steer`. "Listening." replies to
+half-sentences have no path to happen: there is no agent turn to reply.
 
 **Steers stop queueing behind work.** The user never steers a busy agent. Everything they say goes
-to the orchestrator, whose calls are short and never wait behind a tool. It acknowledges at once and
-routes: an addition becomes a steer into one bubble at its next slice, a correction becomes cancel
-and restart (`steer`), side talk is `ignore`d. The wait for a busy model still exists, but it is the bubble's,
-and the user sees the session answer meanwhile.
+to the orchestrator, which is listening, not working. It routes: an addition becomes `add` into one
+bubble at its next slice, a correction becomes cancel and restart (`steer`), side talk is
+`ignore`d. The wait for a busy model still exists, but it is the bubble's, and the user hears the
+orchestrator meanwhile.
 
-**Interrupts become a decision, not a pattern match.** The helper no longer decides from words.
-A correction word only cuts an event; the orchestrator, which sees every bubble, decides whether
-anything stops.
+**Corrections cut in mid-sentence.** On the cluster path the orchestrator has every word in memory
+as it is said, so "no, not that one" can produce `steer` before the sentence ends. This does not
+break the honest limit: the orchestrator is not generating while it listens, it is reading
+(prefill). It generates only a short list of actions, and if a word arrives while it does, that
+generation is cut and redone on the longer prefix, which is cheap because the prefix is cached.
 
-**What it does not fix by itself.** A message end that lands mid-sentence still arms bubbles
-early; the 1.1 s pause makes that rarer, and it changes only what a bubble may do, not whether it
-starts. Relevance still needs the filter.
+**Interrupts become a decision, not a pattern match.** The helper no longer decides from words. The
+orchestrator, which sees every bubble, decides whether anything stops.
 
-**The strongest case against.** It is a rewrite of the surface. Today the pill's thread gives
-Tandem durability (event sourcing), history, remote and mobile visibility, and every provider's
-plumbing for free. The session's state is in memory, so a server restart loses the live board (its
-bubbles' threads and ledger tasks survive). Every client needs a board view, which is new UI on web,
-desktop, `apps/mobile` and `apps/mobile-nitro`. And the warm model still needs a provider session,
-which in today's code lives on a thread (see below). The answer is to migrate behind a setting with
-today's thread path as the fallback, not to cut over.
+**What it does not fix by itself.** A message end that lands mid-sentence still arms bubbles early;
+the 1.1 s pause makes that rarer, and it changes only what a bubble may do, not whether it starts.
+
+**The strongest case against.** Two parts.
+
+- **The surface rewrite.** Today the pill's thread gives Tandem durability (event sourcing),
+  history, remote and mobile visibility, and every provider's plumbing for free. The session's state
+  is in memory, so a server restart loses the live board (bubbles' threads and ledger tasks
+  survive). Every client needs a board view: new UI on web, desktop, `apps/mobile` and
+  `apps/mobile-nitro`.
+- **The cluster dependency.** Tandem's main path depends on our cluster and on TruSphere being up
+  and having room, and every user's microphone audio goes to our boxes. How many calls a box holds
+  at once is unknown until the spike reports.
+
+The answer to both is the same: migrate behind a setting, roll out to a few people, and keep a
+fallback that needs neither the cluster nor a thread.
 
 ## Boundaries
 
-- **Pill (Swift helper).** Captures the microphone and streams audio to the session's hearing
-  (local or cluster), shows the live transcript and status, draws. It stops deciding what words
-  mean: `VoiceIntent.interrupts` shrinks to an explicit stop (a standalone "stop" or the Stop
-  button).
+- **Pill (Swift helper).** Captures the microphone, holds the call's live connection to TruSphere
+  (as it holds the Gemini Live connection since #186, so audio never crosses the server's single
+  request lane), shows the live transcript and status, and draws. Transcript and actions from the
+  call reach the server as helper events. It stops deciding what words mean:
+  `VoiceIntent.interrupts` shrinks to an explicit stop (a standalone "stop" or the Stop button).
+  Whether the helper or the server owns the connection is open question 2.
+- **The call (cluster).** Streaming speech-to-text and the orchestrator model on the same box, per
+  user. Emits the live transcript and actions. Never touches the screen or a thread.
+- **TruSphere.** Grants each call (the rollout list lives here), relays the one live connection, and
+  says no when the cluster is full, which sends the session to the fallback.
 - **Live session (`TandemSession`, a new server service next to `DesktopControl`).** One per server,
-  started with Tandem, alive while desktop control is on. Holds the live transcript, the
-  orchestrator, the board, the control queue and what is on screen. Publishes the board to clients.
-  Its operations are service methods, so MCP tools and scheduled tasks reach them too.
-- **Orchestrator (inside the session).** Code that cuts events and makes the cheap decisions
-  (filler, echo, explicit stop, dedupe), plus a warm fast model that turns each event packet into
-  actions. Never drives the screen, never runs a long tool.
-- **Bubble.** A worker that does the task: a normal thread running the planner model with the
-  Tandem rules, one per goal. It drives the screen only through the control queue. Its thread is the
-  record.
+  alive while desktop control is on. Holds the transcript it is shown, the board, the control queue
+  and what is on screen. Applies actions and runs the fallback. Publishes the board to clients. Its
+  operations are service methods, so MCP tools and scheduled tasks reach them too.
+- **Bubble.** A normal thread running the planner model on the user's subscription, with the Tandem
+  rules, one per goal. It drives the screen only through the control queue.
 - **Control queue (in the session, in front of `DesktopControl.act`).** Owns the screen lease and
   slices.
 - **What the server enforces.** Stops, the lease and, as today, the `t3_thread_send` forwarding
   gate. Outward GUI actions before "finished" stay agent policy, as in doc 21, which rejected a
   global blocker in the helper. A server gate for them would be a new safeguard (open question 9).
 
-## Hearing (decided)
+## The call: orchestrator on our cluster (decided)
 
-A fast speech-to-text model that we host ourselves, with no cloud speech vendor. Gemini Live (#186)
-is not the session's input; it stays as today's optional pill voice on the thread path. The
-transcript updates live as words arrive. A message ends after about a 1.1 s pause, Nova Control's
-setting, which leaves room for "uh" and "um" thinking pauses (today's endpointer ends at 600 ms
-after a period).
+**Hearing.** Self-hosted streaming speech-to-text on the cluster, no cloud speech vendor. Parakeet
+is the reference: Nova Control runs `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` (about 0.1 to
+0.3 s per finished request on its machine), and The Hub already ships Parakeet for composer
+dictation in `SpeechService` (`apps/server/src/speech`, default `parakeet-unified-en-0.6b`, Q8 GGUF,
+731 MB, with streaming partial text). The spike picks the cluster build. A message ends after about
+a 1.1 s pause, Nova Control's setting, which leaves room for "uh" and "um" (today's endpointer ends
+at 600 ms after a period).
 
-The model is Parakeet, as in Nova Control (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` there, about
-0.1 to 0.3 s per finished request on its machine). The Hub already ships a local Parakeet: the
-server's `SpeechService` (`apps/server/src/speech`) streams audio with partial text for composer
-dictation, and its default model is `parakeet-unified-en-0.6b` (Q8 GGUF, 731 MB; the catalog's
-benchmark is 1.2 s per 30 s of audio accelerated, 2.1 s on CPU). Tandem's hearing reuses that service
-and its model store rather than adding a second runtime. Kokoro is installed the same way, for
-speaking back.
+**Words into the model's memory.** The orchestrator's context is one append-only stream, so its
+cache only grows at the end:
 
-Two places it can run, designed for both; the default is open question 1.
+1. the rules (fixed, cached for every call),
+2. at call start, the board and a one-line screen summary,
+3. then, as they happen: each word as it settles, board changes, bubble reports and screen-summary
+   changes.
 
-|                  | On the user's machine                                                                | On our AI cluster (the tf-ai mini boxes)                                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| How it's reached | `SpeechService` in the server, no network                                            | Like the Holo click finder: a direct URL on our network, or through TruSphere for remote users                                                                                                                             |
-| Latency          | No network; model time only, which depends on the machine (CPU-only PCs are slowest) | Fast boxes, plus the network: small on our network, more through TruSphere's relay. TruSphere's click-finder proxy serves one request at a time for everyone; continuous audio would need its own lane                     |
-| Install size     | About 0.7 GB for Parakeet, plus Kokoro, per machine, and RAM while loaded            | Nothing on the user's machine                                                                                                                                                                                              |
-| Privacy          | Audio never leaves the machine                                                       | Audio leaves the machine for our cluster, never a third party. For the click finder, screen tiles stay on our network and are dropped for TruSphere targets; continuous mic audio through TruSphere is a new policy choice |
-| Distance         | None                                                                                 | Users near the cluster get the LAN path; remote users go through TruSphere and pay its round trip on every partial                                                                                                         |
-| Load             | Each machine pays for its own                                                        | Shared boxes must handle everyone's always-on streams at once                                                                                                                                                              |
+Speech-to-text revises its partials. Words are appended once they settle; when a settled word is
+revised anyway, the cache is cut back to the last unchanged token and refilled, which costs only
+the tail. At quiet moments the call rebuilds its context from the rules, the current board and the
+last ~30 s of transcript, so it stays small.
 
-The session sees one interface either way (live partial text in, an end-of-message signal), so the
-choice is a setting, and a machine can fall back from one to the other.
+**When it speaks.** The model generates only on triggers that plain code on the call detects: the
+start of a pause, a correction word ("no", "not", "wait"), a new idea (a clause boundary that starts
+a request), the end of a message, and a bubble report. Each generation is a short structured list
+of actions: `start` (a bubble), `add` (to a bubble at its next safe step), `steer` (a conflict:
+cancel the bubble's slice and restart it with the fix), `merge`, `pop`, `reply` (a brief answer,
+shown and spoken), `ignore`. A generation at a pause start whose pause does not last is replaced by
+the next one; only reversible actions (`start` an unarmed bubble, `ignore`) apply before the pause
+completes.
 
-## Events, not tokens (decided)
+**Model.** A small instruct model we host, chosen by the spike for latency at the expected number of
+concurrent calls per box. Speech-to-text and the model share a box so a call is one hop.
 
-The orchestrator never sees the token stream. Plain session code, no model, cuts the live transcript
-into **events** at:
+**Through TruSphere.** One live connection per user, granted and relayed by TruSphere the way Gemini
+Live sessions are (#186). The click finder's TruSphere lane serves one lookup at a time for
+everyone; calls need their own concurrent lane. The grant carries the rollout list. Users on our
+network may later get a direct path, as the click finder has.
 
-- a natural pause,
-- a new idea (a clause boundary that starts a new request),
-- a correction word ("no", "not", "wait"); this cuts an event, it does not interrupt anything,
-- the end of a message (the 1.1 s pause).
-
-Each event sends **one packet** to the warm orchestrator session:
-
-1. the rules (unchanged between packets, so the provider's prompt cache holds them),
-2. the bubble board,
-3. the last ~30 s of transcript,
-4. a one-line summary of the screen,
-5. the new event.
-
-The orchestrator replies with **structured actions**: `start` (a bubble), `add` (to a bubble at its
-next safe step), `steer` (a conflict: cancel the bubble's slice and restart it with the fix),
-`merge`, `pop`, `reply` (a brief answer, shown and spoken), `ignore`. **Bubble reports are events
-too**: a bubble that lands, fails, or needs a decision sends an event, and the orchestrator decides
-what the user hears.
-
-Optional speed trick: send the packet early, when a pause starts, and replace it if the user keeps
-talking. A replaced packet's actions are dropped unless already applied; only reversible actions
-(`start` an unarmed bubble, `ignore`) can apply before the pause completes.
-
-This is also the usage control: one packet per event, not per word.
-
-## The orchestrator
-
-**Model and session.** Braden's direction (2026-12-29): most people already use The Hub with a
-subscription (Claude, Codex, Gemini through Antigravity) and are always online, so cost and internet
-access are not the constraint. The orchestrator's model is a fast hosted model on the user's own
-provider: Haiku through Claude, Gemini Flash through Antigravity, or a GPT mini through Codex,
-whichever they have. That is the default. No separate local model.
-
-- **One warm, reused provider session.** Agent providers cost seconds to start a session (doc 20
-  rules them out as the actor for this reason), so the session keeps one alive and reuses it. In
-  today's code a provider session belongs to a thread, so the first build runs it on an internal,
-  hidden thread used only as transport: the user never talks in it, and it is not Tandem's surface.
-  A thread-less provider session would be cleaner and is a follow-up if the hidden thread costs too
-  much. Its context stays small and rolls over at quiet moments (a new provider session bumps
-  `ContextEpoch`).
-- **Actions are structured.** The model answers each event packet with one tool call
-  (`tandem_orchestrate`, backed by a `TandemSession` method), never free text the server parses.
-- **Usage caps.** Subscriptions have limits; one packet per event (see Events) is the control.
-- **The decision engine as the gate (candidate).** TruSphere's decision engine (Kev's "System One",
-  `apps/server/src/bots/Kev.ts`, `KevBinding.ts`) already gates bots' proactive turns: it returns an
-  engage probability and fails open. Its flag is now on in production. It is a natural first gate in
-  front of the warm model ("does this event need the model?"), which saves subscription usage. A separate
-  thread is adding a Hub tool for it and will report real latency; until those numbers arrive it is
-  a candidate only (open question 11).
-- **Fallback.** When the model is slow (no actions within a deadline) or the provider reports it is
-  near its limit, the session falls back to today's path for that utterance: the finished text goes
-  to the planner thread as in doc 21. Per utterance, logged, visible in the timing log.
-- **Local filter, later and only if needed.** If a warm hosted session cannot meet the latency
-  target, add a small local relevance filter in front of it, as Nova Control does.
-
-**First acknowledgement.** A model reply in under 500 ms is unlikely for a hosted model even with a
-warm session (unmeasured; measuring warm-session latency per provider is the first task of phase 1,
-and decides whether the local filter is needed). The sub-500 ms acknowledgement is the session's
-own: the pill's status changes the moment actionable words are heard, with no model. A `reply`
-action, if any, follows.
+**Speaking back.** `reply` text is spoken with Kokoro, self-hosted (where it runs is open
+question 3). Its text feeds the echo filter.
 
 **Relevance, borrowed from Nova Control.** Nova's gate (`bridge/src/novacontrol/relevance.py`) is a
 cheap rule pass, then a model: drop hesitations and one-word acknowledgements unless it just asked a
 question, drop echoes of its own speech (word overlap with what it last said), then ask the model
 with one of two prompts, "mid-turn" (is this steering the current task, or someone else, TV or
 thinking aloud?) and "after reply" (is the owner talking to the assistant or to someone in the
-room?). Unreachable model: fall back to cue words. Tandem takes the rule pass as orchestrator code
-(echo uses the last spoken or shown reply), and the two prompts as guidance for the `ignore`
-action.
-Nova's ~110 ms is for `qwen2.5:1.5b` on CPU on its own machine, on finished utterances behind a wake
-word. It is not a target for a hosted model on drafts.
+room?). Unreachable model: fall back to cue words. Tandem keeps the rule pass as code and the two
+prompts as guidance for `ignore`, on both paths. Nova's ~110 ms is for `qwen2.5:1.5b` on CPU on its
+own machine, behind a wake word; a reference, not a target.
 
 Hard cases to keep in the test set: a question to a family member in the room; dictating a message
 to someone else while the pill listens; "tell her I'll be late" (for Tandem, about someone else);
 TV dialogue that sounds like a command.
+
+**First acknowledgement.** The pill's status changes the moment actionable words are heard, with no
+model. With everything prefilled, an action at a pause should follow within a few hundred
+milliseconds (unmeasured; the spike's numbers set the target).
+
+## Fallback: events on the user's subscription
+
+When TruSphere refuses a call (cluster busy, down, or the user not on the rollout list) or the
+connection drops, the session runs the earlier design for as long as needed:
+
+- **Hearing** moves to the Mac: local Parakeet through `SpeechService` if installed, else Apple
+  `SpeechTranscriber` as today (open question 4). The session keeps the transcript it was shown, so
+  a drop mid-sentence continues where it was.
+- **Events.** Session code cuts the transcript at the same triggers as the call. Each event sends one
+  packet to the fallback orchestrator: the rules (cached by the provider), the board, the last
+  ~30 s of transcript, a one-line screen summary and the event. It answers with the same actions.
+  Packets sent at a pause start are replaced if the user keeps talking.
+- **Model.** A fast hosted model on the user's own subscription: Haiku through Claude, Gemini Flash
+  through Antigravity, or a GPT mini through Codex. One warm, reused provider session, because agent
+  providers cost seconds to start one (doc 20). In today's code a provider session belongs to a
+  thread, so it runs on an internal, hidden thread used only as transport (open question 12). The
+  model answers with one tool call (`tandem_orchestrate`, backed by a `TandemSession` method). One
+  packet per event is the usage control.
+- **Decision engine (candidate).** TruSphere's decision engine (Kev's "System One",
+  `apps/server/src/bots/Kev.ts`, `KevBinding.ts`), now on in production, could gate which events
+  reach the subscription model at all. It fails open. Its real latency is pending from a separate
+  thread (open question 11).
+- **Last resort.** If the subscription model is slow or near its limit too, the finished text goes
+  to today's Tandem thread as in doc 21.
+
+Bubbles, the board and the queue do not change between paths. Which path is live is shown on the
+pill and logged.
 
 ## Bubbles
 
@@ -253,7 +249,7 @@ cannot be steered or popped on its own, so it is not the default.
 
 Threads are heavy: event-sourced history, a provider session and subscription usage each, and a
 sidebar row. Mitigations: bubbles live in a snoozed group, start only on a `start` action (not per draft),
-and a cap on live bubbles is open question 5.
+and a cap on live bubbles is open question 7.
 
 **Before finished.** A bubble spawned on a draft is unarmed: it may read, look, search, open and
 navigate, and type into a field without submitting. As today, the rules tell it so and the server
@@ -313,21 +309,21 @@ the session's state over the existing connection, so a phone can watch and stop 
 
 ## Today's Tandem-thread plumbing: replaced and reused
 
-| Today                                                                                                                                               | In the live session                                                                                                         |
-| --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| The pill's thread: `pillThread`, `session`, `savedSession` / `saveSession`, `Turns.launch` in the scratch project, `joinPill`                       | **Replaced** by `TandemSession`. Bubble threads are launched the same way.                                                  |
-| `onPrompt`, `dispatchUtterance`, `onUtterance`, `pillMessage` markers; Apple `SpeechTranscriber` and `VoiceEndpointing.swift` for Tandem            | **Replaced.** Audio goes to self-hosted hearing (`SpeechService`); session code cuts events; only actions reach threads.    |
-| The "…" wait and nudge (`setWait`, `askLater`, `CLARIFY`)                                                                                           | **Removed.** Nobody waits on a half-sentence.                                                                               |
-| `requests`, `routed`, `generationOf`, `Turns.unread`                                                                                                | **Per bubble**, inside the queue.                                                                                           |
-| Task pings via `turns.ping` into the pill's thread                                                                                                  | **Go to the board**; the session wakes a bubble only if the orchestrator decides to. A ping no longer costs a turn.         |
-| `LiveVoiceBridge` (Gemini Live handoffs to the thread)                                                                                              | **Not used by the session.** Stays on the thread path as today's optional pill voice.                                       |
-| `pillRules`, `ContextEpoch` resends                                                                                                                 | **Reused** for bubble threads, minus the voice-draft rules.                                                                 |
-| `MacHelper` and every helper op, `desktop_observe` / `desktop_act` / `desktop_step`, `Steps.ts`, `Actor.ts`, `ClickFinder.ts`, core tools, routines | **Reused**, behind the lease.                                                                                               |
-| `tandem_speak_reply`, `answer`, reader card, ink                                                                                                    | **Reused**, tagged by bubble.                                                                                               |
-| `StopSignal`, the user's stops (`onStop`, `stopThread`)                                                                                             | **Reused.** A stop stops every bubble. Speech stops only by explicit stop.                                                  |
-| The `tandem.voice` timing log                                                                                                                       | **Reused**, extended with event, action and bubble timings (ids and timings only).                                          |
-| Task ledger                                                                                                                                         | **Reused** as the board's durable part: long bubbles become tasks.                                                          |
-| `t3_thread_send` forwarding gate (pill message id)                                                                                                  | **Reused**: messages the session sends to bubbles carry pill message ids, so a bubble's forward still counts as the user's. |
+| Today                                                                                                                                               | In the live session                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The pill's thread: `pillThread`, `session`, `savedSession` / `saveSession`, `Turns.launch` in the scratch project, `joinPill`                       | **Replaced** by `TandemSession`. Bubble threads are launched the same way.                                                                                             |
+| `onPrompt`, `dispatchUtterance`, `onUtterance`, `pillMessage` markers; Apple `SpeechTranscriber` and `VoiceEndpointing.swift` for Tandem            | **Replaced.** Audio goes to the call; on the fallback, to local hearing with session event cutting. Only actions reach threads.                                        |
+| The "…" wait and nudge (`setWait`, `askLater`, `CLARIFY`)                                                                                           | **Removed.** Nobody waits on a half-sentence.                                                                                                                          |
+| `requests`, `routed`, `generationOf`, `Turns.unread`                                                                                                | **Per bubble**, inside the queue.                                                                                                                                      |
+| Task pings via `turns.ping` into the pill's thread                                                                                                  | **Go to the board**; the session wakes a bubble only if the orchestrator decides to. A ping no longer costs a turn.                                                    |
+| `LiveVoiceBridge` and the helper's Gemini Live client (#186)                                                                                        | **The pattern is reused** for the call: helper-held live connection, TruSphere grant and relay, resumption, usage counts. Gemini Live itself stays on the thread path. |
+| `pillRules`, `ContextEpoch` resends                                                                                                                 | **Reused** for bubble threads, minus the voice-draft rules.                                                                                                            |
+| `MacHelper` and every helper op, `desktop_observe` / `desktop_act` / `desktop_step`, `Steps.ts`, `Actor.ts`, `ClickFinder.ts`, core tools, routines | **Reused**, behind the lease.                                                                                                                                          |
+| `tandem_speak_reply`, `answer`, reader card, ink                                                                                                    | **Reused**, tagged by bubble.                                                                                                                                          |
+| `StopSignal`, the user's stops (`onStop`, `stopThread`)                                                                                             | **Reused.** A stop stops every bubble. Speech stops only by explicit stop.                                                                                             |
+| The `tandem.voice` timing log                                                                                                                       | **Reused**, extended with event, action and bubble timings (ids and timings only).                                                                                     |
+| Task ledger                                                                                                                                         | **Reused** as the board's durable part: long bubbles become tasks.                                                                                                     |
+| `t3_thread_send` forwarding gate (pill message id)                                                                                                  | **Reused**: messages the session sends to bubbles carry pill message ids, so a bubble's forward still counts as the user's.                                            |
 
 ## Data model
 
@@ -336,8 +332,10 @@ restart loses the live board but not threads or tasks.
 
 ```ts
 type TandemSessionState = {
-  transcript: Array<{ text: string; at: number }>; // live; the last ~30 s go in each packet
-  pending?: { eventId: string; sentAt: number }; // an early packet that may still be replaced
+  path: "call" | "fallback" | "thread";
+  call?: { grantId: string; connectedAt: number }; // the live connection, when on the call
+  transcript: Array<{ text: string; at: number }>; // as shown; the fallback cuts events from it
+  pending?: { eventId: string; sentAt: number }; // a fallback packet that may still be replaced
   bubbles: Map<string, Bubble>;
   queue: Array<QueueEntry>;
   lease?: { bubbleId: string; since: number };
@@ -367,7 +365,7 @@ type QueueEntry = {
 
 type TandemEvent =
   | {
-      kind: "pause" | "new-idea" | "correction" | "end";
+      kind: "pause" | "new-idea" | "correction" | "end"; // fallback packets; decode triggers on the call
       id: string;
       text: string;
     }
@@ -387,14 +385,15 @@ The board, event and action contracts go in `packages/contracts` so every client
 
 ## External dependencies
 
-- **Orchestrator model:** the user's provider subscription (Haiku, Gemini Flash, GPT mini), through
-  the existing provider adapters and one warm session.
-- **Decision engine (candidate gate):** TruSphere's, through the existing Kev binding; needs a
-  signed-in server and fails open.
-- **Self-hosted hearing:** Parakeet through `SpeechService`, on the user's machine or on the tf-ai
-  cluster (direct or through TruSphere). **Kokoro** speaks back, installed alongside it.
-- **Holo click finder:** direct URL or through TruSphere, as today. TruSphere's single queue caps
-  how much interleaving helps clicks.
+- **Our AI cluster (tf-ai mini boxes):** streaming speech-to-text and the orchestrator model per
+  call. Hardware, model and capacity come from the spike.
+- **TruSphere:** call grants (the rollout list), a concurrent live relay lane, refusals when full.
+- **The user's subscription:** every bubble, and the fallback orchestrator.
+- **Kokoro** for speaking back; **local Parakeet** (`SpeechService`) or **Apple
+  `SpeechTranscriber`** for fallback hearing.
+- **Decision engine (candidate gate on the fallback):** TruSphere's, through the existing Kev
+  binding; needs a signed-in server and fails open.
+- **Holo click finder:** direct URL or through TruSphere, as today.
 
 ## How we will know it works
 
@@ -404,8 +403,12 @@ times from the helper's monotonic clock and the `tandem.voice` log.
 | Measure                                                   | Target                                       |
 | --------------------------------------------------------- | -------------------------------------------- |
 | First acknowledgement (pill state) after actionable words | under 500 ms                                 |
-| Speech to live transcript (local and cluster, separately) | measured in phase 1; no target yet           |
-| Orchestrator actions after an event                       | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target) |
+| Word spoken to word in the call's transcript              | from the spike; no target yet                |
+| Pause start to first action, on the call                  | from the spike; a few hundred ms expected    |
+| Correction word to `steer` applied, on the call           | from the spike                               |
+| Concurrent calls per box at those latencies               | from the spike                               |
+| Event to actions, on the fallback                         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target) |
+| Share of speech on the fallback, and why                  | reported, not targeted                       |
 | Correction to wrong bubble stopped                        | p90 ≤ 0.5 s if driving, ≤ 1.5 s otherwise    |
 | Addition delivered to its bubble                          | p90 ≤ one slice                              |
 | Clicks and navigation, sends, on-screen answers           | doc 21's targets hold                        |
@@ -433,25 +436,23 @@ not in this design PR.
 ## Migration and phases
 
 The session runs alongside today's Tandem thread behind one server setting (`tandemLiveSession`,
-default off, with controls on every client like the other Tandem settings). Off, nothing changes.
-On, pill events route to the session; any utterance the session cannot handle (model slow, near its
-limit, error) falls back to today's thread path. The thread path is removed only when Braden
-decides. Braden asked for the phases in this doc; each ships behind the setting and a person turns
-it on.
+default off, with controls on every client like the other Tandem settings), and TruSphere's call
+grant decides who gets the cluster path: Braden and a few others first, then wider. Off, nothing
+changes. On without a grant, the session uses the fallback. Speech the session cannot handle goes to
+today's thread path. The thread path is removed only when Braden decides. Braden asked for the
+phases in this doc; each ships behind the setting and a person turns it on.
 
 0. **Stop the ping flood**, on today's path. A first sighting of a merged or closed PR is not news;
    seed `pullRequests` from current snapshots at startup (or persist it) so a restart does not
    re-sight everything. Keep `updatedAt` in the key, so checks failing a second time still ping.
    Failing test first.
-1. **The session shell and hearing.** `TandemSession` with self-hosted Parakeet (local first, the
-   cluster behind the same interface), the live transcript, event cutting, the instant pill
-   acknowledgement and the board. Drafts never become turns; an end event goes to today's planner
-   thread as a single bubble. Measure transcript latency (local and cluster), warm-session latency
-   per provider and the decision engine's. Cost: until bubbles ship, an idle planner loses doc 21's
-   early start on drafts.
-2. **Orchestrator actions.** Event packets to the warm model, relevance rule pass and `ignore`,
-   explicit-stop-only interrupts, `steer` as cancel and restart, the helper's `cancel` reader,
-   `reply` with subject-change clear through Kokoro, bubble reports and pings as events.
+1. **The call, for the first few.** The spike's numbers pick hardware and model. TruSphere grants
+   and relays calls. The cluster runs speech-to-text and the orchestrator with incremental prefill.
+   `TandemSession` shows the transcript and applies `reply` and `ignore`; an end of message goes to
+   today's planner thread as a single bubble. Measure every call-path row in the table above.
+2. **Actions and the fallback.** All actions, explicit-stop-only interrupts, `steer` as cancel and
+   restart, the helper's `cancel` reader, subject-change clear, pings to the board. The fallback
+   path (local hearing, events, early packets, the warm subscription model) behind the same actions.
 3. **Bubbles.** Worker threads with a warm spare, unarmed until final, merge and pop, findings,
    landing, ledger tasks for long jobs. Board views on all clients.
 4. **Control queue.** Lease, slices, per-lease pointer, pre-planned described steps with re-look,
@@ -460,37 +461,41 @@ it on.
 ## Decided
 
 - Tandem becomes a live session in the server, not a thread, migrated behind a setting.
-- Hearing is a self-hosted fast speech-to-text model (Parakeet), no cloud speech vendor; a message
-  ends after about a 1.1 s pause. Kokoro speaks back.
-- The orchestrator gets events, not tokens: session code cuts events, each event sends one packet,
-  the orchestrator answers with structured actions, and bubble reports are events. So the
-  orchestrator decides conflicts.
-- The orchestrator's model is a fast hosted model on the user's own subscription, in a warm session.
+- The main path is a phone-call-style session on our AI cluster: self-hosted streaming
+  speech-to-text and a small self-hosted orchestrator model with incremental prefill, reached
+  through TruSphere over one live connection. A message ends after about a 1.1 s pause.
+- Bubbles' heavy work stays on the user's own subscription models, in threads.
+- The fallback, when the cluster is busy or down, is events with early send to a warm fast model on
+  the user's subscription.
+- The orchestrator decides conflicts; on the call, corrections cut in mid-sentence.
+- Rollout: Braden and a few others first, then wider.
 
 ## Open questions for Braden
 
-1. **Where hearing runs by default:** on the user's machine (no network, about 0.7 GB plus Kokoro,
-   audio stays local) or on the tf-ai cluster (nothing installed, audio goes to our boxes, remote
-   users through TruSphere)? And may continuous mic audio go through TruSphere at all?
-2. **The early-packet speed trick:** on by default, or only after measuring?
-3. **What is shared on merge:** short findings notes (recommended), the survivor reading the
+1. **Cluster sizing:** once the spike reports, how many concurrent calls per box is acceptable, and
+   what latency is the bar for widening the rollout?
+2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
+   stays off the server's request lane; Windows has no pill yet) or the server?
+3. **Where Kokoro speaks from:** on the cluster inside the call's audio, or on the Mac?
+4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall
+   back to Apple `SpeechTranscriber` when it is not installed?
+5. **What is shared on merge:** short findings notes (recommended), the survivor reading the
    other's thread, or prepared screen state only?
-4. **Queue fairness:** corrections first, then armed, then unarmed is the proposal. Slice length?
+6. **Queue fairness:** corrections first, then armed, then unarmed is the proposal. Slice length?
    Should a bubble that has waited long jump ahead?
-5. **Cost limits on speculative bubbles:** a cap on live bubbles, on packets per minute, or none
-   since subscriptions are flat?
-6. **Default orchestrator provider:** Haiku where available is the suggestion. Order of preference
-   when someone has several subscriptions, and does the user pick in Settings → Tandem?
-7. **Brief replies:** always spoken through Kokoro and shown, or spoken only when the user spoke?
-8. **Timed fade for replies** in addition to clearing on subject change?
+7. **Limits on speculative bubbles:** a cap on live bubbles, or none?
+8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
+   someone has several subscriptions?
 9. **New safeguards, only if you want them:** a server block on outward GUI actions from an unarmed
    bubble, or a bubble confirming a contact name when the transcript is uncertain. Neither is in the
    design unless you ask.
-10. **Fallback deadline:** how long to wait for actions before falling back to the thread path (the
-    proposal is 1.5 s), and what "near its limit" means per provider.
-11. **The decision engine as the first gate:** use it in front of the warm model once its real
-    latency is in, or send every event to the warm model?
-12. **The warm model's transport:** accept a hidden internal thread for its provider session in the
-    first build, or build a thread-less provider session first?
+10. **Replies:** always spoken and shown, or spoken only when the user spoke? A timed fade in
+    addition to clearing on subject change?
+11. **The decision engine on the fallback:** gate events with it once its latency is in, or send
+    every event to the subscription model?
+12. **The fallback model's transport:** accept a hidden internal thread for its provider session,
+    or build a thread-less provider session first?
 13. **The live board after a restart:** acceptable to lose it (threads and ledger tasks survive), or
     persist a board snapshot?
+14. **Audio to our cluster:** any notice on the pill while a call streams (Gemini Live shows "To
+    Google")? This would be new, so it is not in the design unless you ask.
