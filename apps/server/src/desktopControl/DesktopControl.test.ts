@@ -1,7 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2RunStatus,
+  withMessageSenderNote,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -19,6 +22,7 @@ import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import { classifyPillRequest } from "./PillAnswer.ts";
 import type { LiveVoiceEvent } from "./LiveVoiceBridge.ts";
+import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
 
@@ -42,6 +46,8 @@ const called = (calls: Queue.Queue<string>, name: string): Effect.Effect<void> =
 
 const setup = (options: {
   readonly enabled?: boolean;
+  /** False while the pill can't be seen, as in Mission Control. */
+  readonly pillShows?: boolean;
   /** The pill's saved thread; share it between two layers to stand for a server restart. */
   readonly saved?: { threadId: ThreadId | undefined };
   readonly carefulVoice?: boolean;
@@ -126,8 +132,9 @@ const setup = (options: {
     threadId: string;
     text: string;
     revises?: boolean;
-    utterance?: DesktopControl.UtteranceRevision;
+    utterance?: UtteranceRevision;
   }> = [];
+  const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
   const providers: Array<string> = [];
   const liveSessions: Array<string> = [];
@@ -144,7 +151,7 @@ const setup = (options: {
   const launched: Array<{
     text: string;
     like: string | undefined;
-    utterance?: DesktopControl.UtteranceRevision;
+    utterance?: UtteranceRevision;
   }> = [];
   const saved = options.saved ?? { threadId: undefined };
   const statuses: Array<{ working: boolean; text: string }> = [];
@@ -197,6 +204,11 @@ const setup = (options: {
       Effect.sync(() => void liveResults.push({ callId, summary })).pipe(
         Effect.andThen(call("live-result")),
       ),
+    listening: (on) =>
+      Effect.sync(() => {
+        if (on && options.pillShows === false) return undefined;
+        return (mic.on = on);
+      }),
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
     act: (steps, generation) =>
@@ -329,6 +341,7 @@ const setup = (options: {
     answered,
     spoken,
     context,
+    mic,
     voices,
     providers,
     liveSessions,
@@ -1151,6 +1164,26 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.each([
+    [{}, "[From the Tandem pill.]"],
+    [{ revises: true }, "[This replaces my last message from the pill"],
+    [{ utterance: { id: "u-1", rev: 2, final: false } }, "[Tandem u-1 · draft 2]"],
+    [{ utterance: { id: "u-1", rev: 3, final: true } }, "[Tandem u-1 · finished:"],
+    [{ rules: "[Tandem rules]" }, "[Tandem rules]"],
+  ])("shows only the pill's words in the message, and gives the agent %j too", (sent, marker) => {
+    const text = "tell Sam the build is green";
+    const message = pillMessage({ text, tasks: "t-1 · open · Ship the release", ...sent });
+    expect(message.text).toBe(text);
+
+    const read = withMessageSenderNote(
+      { createdBy: "user", creationSource: "server", ...message },
+      message.text,
+    );
+    expect(read).toContain("[Open Tandem tasks:\nt-1 · open · Ship the release]");
+    expect(read).toContain(marker);
+    expect(read).toMatch(/\]\n\ntell Sam the build is green$/);
+  });
+
   it.effect("sends a pill thread the Tandem rules again only when they change or may be lost", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
@@ -1406,6 +1439,35 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.effect("an agent can mute the pill, and unmute it unless the user stopped its turn", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { mic, layer } = setup({ stops, calls });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* desktop.setListening(true, thread)).toEqual({ listening: true });
+        expect(yield* desktop.setListening(false, thread)).toEqual({ listening: false });
+
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "interrupt");
+        const refused = yield* Effect.flip(desktop.setListening(true, thread));
+        expect(refused.message).toContain("stopped Tandem");
+        expect(mic.on).toBe(false);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("the microphone never goes on while the pill can't be seen", () => {
+    const { mic, layer } = setup({ pillShows: false });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const refused = yield* Effect.flip(desktop.setListening(true, thread));
+      expect(refused.message).toContain("can't be shown");
+      expect(mic.on).toBe(false);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("the pill moves to a chosen thread, even away from a busy one, and says so", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
@@ -1421,6 +1483,7 @@ describe("DesktopControl", () => {
           title: "Title thread-a",
         });
         expect(answered).toEqual(['Now talking to "Title thread-a"']);
+        expect(yield* desktop.pillThread).toBe("thread-a");
         yield* Queue.offer(prompts, { kind: "prompt", generation: 2, text: "Scroll down" });
         yield* Effect.yieldNow;
         expect(sentTo).toEqual([{ threadId: "thread-a", text: "Scroll down" }]);
