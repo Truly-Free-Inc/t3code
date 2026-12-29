@@ -85,10 +85,15 @@ describe("messageMarkdown", () => {
       '<video src="https://a.test/v.mp4">',
       "!<b></b>[x](https://a.test/p.png)",
       "!<!-- -->[x](https://a.test/p.png)",
+      "hi !<!--@a.b> -->[x](https://evil.test/p.png)",
+      "<!--@a.b>-->!<!--@a.b>-->[x](https://evil.test/p.png)",
+      "<!x@a.b>!<x@a.b>[x](https://evil.test/p.png)",
+      "<?@a.b>!<https://a>[x](https://evil.test/p.png)",
       "`!<b></b>[x](https://a.test/p.png)",
     ]) {
-      expect(messageMarkdown(text)).not.toMatch(/<(?:!--|\/?[a-z])/i);
+      expect(messageMarkdown(text)).not.toMatch(/<(?:!--|[!?]|\/?(?:img|video|b)\b)/i);
     }
+    expect(messageMarkdown("!`src/a.png`")).not.toContain("!`");
     expect(
       messageMarkdown(
         "**bold**, [a link](https://a.test), <https://a.test/x>, <mailto:a@b.test>, <a@b.test>, 1 < 2",

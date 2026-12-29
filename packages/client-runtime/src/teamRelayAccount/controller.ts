@@ -210,6 +210,11 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
     let accountSaved = false;
     try {
       const owner = parseDataOwner(await deps.loadDataOwner());
+      if (owner?.phase === "signing-out") {
+        // Delete the outgoing key before replacing the signing-out marker so a later write
+        // failure or crash cannot leave the old account stored under the new owner.
+        await deps.deleteStoredAccount();
+      }
       const needsCleanup =
         owner !== null &&
         owner.phase !== "signing-in" &&

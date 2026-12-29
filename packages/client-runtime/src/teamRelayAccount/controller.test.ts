@@ -399,6 +399,57 @@ describe("createTeamRelayAccountController", () => {
     expect(h.state().owner).toBeNull();
   });
 
+  it("does not restore a signed-out person when the next sign-in fails to save", async () => {
+    let stored: TeamRelayAccount | null = ACCOUNT_PAT;
+    let owner: string | null = ACCOUNT_PAT.personId;
+    let deleteFails = true;
+    let saveFails = true;
+    const h = createHarness({
+      ...asSam,
+      loadStoredAccount: async () => stored,
+      saveStoredAccount: async (account) => {
+        if (saveFails) throw new Error("keychain full");
+        stored = account;
+      },
+      deleteStoredAccount: async () => {
+        if (deleteFails) throw new Error("keychain busy");
+        stored = null;
+      },
+      loadDataOwner: async () => owner,
+      saveDataOwner: async (accountId) => {
+        owner = accountId;
+      },
+    });
+    await h.controller.restore();
+    expect(h.state().current).toEqual(ACCOUNT_PAT);
+
+    await expect(h.controller.signOut()).rejects.toThrow("keychain busy");
+    expect(owner).toBe("signing-out:person-pat");
+    expect(stored).toEqual(ACCOUNT_PAT);
+
+    // While Pat's key still can't be deleted, Sam's sign-in refuses to overwrite signing-out:pat.
+    expect(await h.controller.signIn()).toMatchObject({ ok: false });
+    expect(owner).toBe("signing-out:person-pat");
+
+    // Once delete succeeds, Pat's key is gone before owner changes, even if saving Sam fails.
+    deleteFails = false;
+    expect(await h.controller.signIn()).toMatchObject({ ok: false });
+    expect(stored).toBeNull();
+
+    // Relaunch never signs Pat back in.
+    saveFails = false;
+    const relaunched = createHarness({
+      loadStoredAccount: async () => stored,
+      loadDataOwner: async () => owner,
+      saveDataOwner: async (accountId) => {
+        owner = accountId;
+      },
+    });
+    await relaunched.controller.restore();
+    expect(relaunched.state().current).toBeNull();
+    expect(owner).toBeNull();
+  });
+
   it("does not clear link-only preferences when a first sign-in crashed before saving", async () => {
     const h = createHarness({
       loadDataOwner: async () => "signing-in:person-pat",

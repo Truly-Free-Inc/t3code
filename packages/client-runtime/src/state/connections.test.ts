@@ -18,7 +18,7 @@ import {
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { setManagedRelaySession } from "../relay/managedRelayState.ts";
+import { setRelayEnvironmentsHidden } from "../relay/managedRelayState.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createEnvironmentCatalogAtoms } from "./connections.ts";
 
@@ -103,7 +103,7 @@ describe("environment catalog atoms", () => {
     }),
   );
 
-  it.effect("hides relay-only environments while no account is signed in", () =>
+  it.effect("hides relay-only environments only when explicitly marked signed out", () =>
     Effect.gen(function* () {
       const relayId = EnvironmentId.make("relay-only");
       const pairedId = EnvironmentId.make("paired-local");
@@ -145,16 +145,14 @@ describe("environment catalog atoms", () => {
       );
       yield* Effect.yieldNow;
 
-      expect([...atoms.get(catalog.catalogValueAtom).entries.keys()]).toEqual([pairedId]);
-
-      setManagedRelaySession(atoms, {
-        accountId: "person-pat",
-        readClerkToken: async () => "token",
-      });
+      // Before account restore finishes (or in Clerk builds), relay entries stay visible.
       expect([...atoms.get(catalog.catalogValueAtom).entries.keys()]).toEqual([relayId, pairedId]);
 
-      setManagedRelaySession(atoms, null);
+      setRelayEnvironmentsHidden(atoms, true);
       expect([...atoms.get(catalog.catalogValueAtom).entries.keys()]).toEqual([pairedId]);
+
+      setRelayEnvironmentsHidden(atoms, false);
+      expect([...atoms.get(catalog.catalogValueAtom).entries.keys()]).toEqual([relayId, pairedId]);
     }),
   );
 });

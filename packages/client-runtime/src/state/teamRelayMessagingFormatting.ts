@@ -141,16 +141,17 @@ export function insertMentionTrigger(text: string, selection: TextSelection): Fo
 }
 
 const SAFE_AUTOLINK_BODY =
-  /^(?:(?:https?|mailto|tel):[^\s<>"]+|[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i;
+  /^(?:(?:https?|mailto|tel):[^\s<>"]+|[a-z0-9][\w.!#$%&'*+/=?^`{|}~-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i;
 
 /**
  * A message as the Markdown to draw. Anyone in a conversation writes these, so neither Markdown
- * image syntax nor raw HTML (`<img>`, `<video>`, or stripped tags/comments gluing `!` to `[`) may
- * make the phone fetch a remote address. Applying unconditionally also covers odd backticks.
+ * image syntax, file-linked inline code after `!`, nor raw HTML (`<img>`, `<video>`, or stripped
+ * tags/comments gluing `!` to `[`) may make the phone fetch a remote address. Applying
+ * unconditionally also covers odd backticks.
  */
 export function messageMarkdown(content: string): string {
   return content
-    .replaceAll("![", "!\u200b[")
+    .replace(/!(?=[[`])/g, "!\u200b")
     .replace(/<(?=[a-z/!?])/gi, (match, offset: number, source: string) =>
       SAFE_AUTOLINK_BODY.test(source.slice(offset + 1)) ? match : "<\u200b",
     );

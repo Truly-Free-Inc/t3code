@@ -1,4 +1,8 @@
-import { ManagedRelay, setManagedRelaySession } from "@t3tools/client-runtime/relay";
+import {
+  ManagedRelay,
+  setManagedRelaySession,
+  setRelayEnvironmentsHidden,
+} from "@t3tools/client-runtime/relay";
 import {
   createTeamRelayAccountController,
   finishTruSphereSignIn,
@@ -41,7 +45,10 @@ const controller = createTeamRelayAccountController({
   getCurrentAccount: getTeamRelayAccount,
   setCurrentAccount: setTeamRelayAccountState,
   setLoaded: setTeamRelayAccountLoaded,
-  setManagedSession: (session) => setManagedRelaySession(appAtomRegistry, session),
+  setManagedSession: (session) => {
+    setManagedRelaySession(appAtomRegistry, session);
+    setRelayEnvironmentsHidden(appAtomRegistry, session === null);
+  },
   loadStoredAccount: async () => {
     // A launch in the background while the phone is locked can't read the keychain yet.
     await whenProtectedDataAvailable();

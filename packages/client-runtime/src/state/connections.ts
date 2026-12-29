@@ -10,7 +10,7 @@ import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import { removedWithRelay } from "../connection/routes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { managedRelaySessionAtom } from "../relay/managedRelayState.ts";
+import { relayEnvironmentsHiddenAtom } from "../relay/managedRelayState.ts";
 import {
   PullRequestRoutingPermissions,
   type PullRequestRoutingPermission,
@@ -94,7 +94,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
 
   const catalogValueAtom = Atom.make((get) => {
     const catalog = AsyncResult.getOrElse(get(catalogAtom), () => EMPTY_ENVIRONMENT_CATALOG_STATE);
-    if (get(managedRelaySessionAtom) !== null || catalog.entries.size === 0) return catalog;
+    if (!get(relayEnvironmentsHiddenAtom) || catalog.entries.size === 0) return catalog;
     let hidden = false;
     for (const entry of catalog.entries.values()) {
       if (removedWithRelay(entry)) {

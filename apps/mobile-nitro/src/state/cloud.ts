@@ -10,6 +10,7 @@ import {
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
   setManagedRelaySession,
+  setRelayEnvironmentsHidden,
 } from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
 import {
@@ -289,6 +290,7 @@ const truSphereAccount = createTeamRelayAccountController({
   setLoaded: (loaded) => appAtomRegistry.set(cloudAccountLoadedAtom, loaded),
   setManagedSession: (session) => {
     setManagedRelaySession(appAtomRegistry, session);
+    setRelayEnvironmentsHidden(appAtomRegistry, session === null);
     if (session === null) forgetRelayAccount();
     else rememberRelayAccount(session.accountId, session.readClerkToken);
   },

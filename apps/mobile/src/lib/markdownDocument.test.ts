@@ -104,6 +104,11 @@ describe("messageMarkdown through native rendering", () => {
     'hi <img src="https://a.test/p.png">',
     "!<b></b>[x](https://a.test/p.png)",
     "!<!-- -->[x](https://a.test/p.png)",
+    "hi !<!--@a.b> -->[x](https://evil.test/p.png)",
+    "<!--@a.b>-->!<!--@a.b>-->[x](https://evil.test/p.png)",
+    "<!x@a.b>!<x@a.b>[x](https://evil.test/p.png)",
+    "<?@a.b>!<https://a>[x](https://evil.test/p.png)",
+    "!`src/a.png`",
     '<video src="https://a.test/v.mp4">',
     "![x](https://a.test/p.png)",
   ])("never produces remote image or video markup: %s", (message) => {
