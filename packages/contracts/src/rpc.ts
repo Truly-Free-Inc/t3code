@@ -7,6 +7,7 @@ import {
   TandemTaskUpdateResult,
   TandemUseThreadResult,
 } from "./desktopControl.ts";
+import { TruSphereVoiceAvailability } from "./tandemVoice.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -805,6 +806,7 @@ export const WS_METHODS = {
   desktopUseThread: "desktop.useThread",
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
+  desktopTandemVoiceAvailability: "desktop.tandemVoiceAvailability",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunStorageCleanup: "server.runStorageCleanup",
@@ -1272,6 +1274,12 @@ const WsDesktopTandemTasksListRpc = Rpc.make(WS_METHODS.desktopTandemTasksList, 
   payload: TandemTaskListInput,
   success: TandemTasksSnapshot,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopTandemVoiceAvailabilityRpc = Rpc.make(WS_METHODS.desktopTandemVoiceAvailability, {
+  payload: Schema.Struct({ fresh: Schema.optionalKey(Schema.Boolean) }),
+  success: TruSphereVoiceAvailability,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsDesktopTandemTasksUpdateRpc = Rpc.make(WS_METHODS.desktopTandemTasksUpdate, {
@@ -3584,6 +3592,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDesktopUseThreadRpc,
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,
+  WsDesktopTandemVoiceAvailabilityRpc,
   WsServerUpsertKeybindingRpc,
   WsServerRemoveKeybindingRpc,
   WsServerRunStorageCleanupRpc,
