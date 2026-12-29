@@ -1,6 +1,9 @@
+import { useState } from "react";
+import * as Atom from "effect/reactivity/Atom";
+import { environmentThreadShells } from "../../state/threads.ts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useAtomValue } from "@effect/atom-react";
-import { botRunState } from "@t3tools/client-runtime/state/bots";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { botConversationStatus, matchingBots } from "@t3tools/client-runtime/state/bots";
 import type { Bot } from "@t3tools/contracts/bots";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -11,22 +14,23 @@ import { Text } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError } from "../../state/forge.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { ToggleRow } from "../settings/controls.tsx";
 import { botsEnvironment, connectedEnvironmentsAtom } from "../messaging/messagingState.ts";
 
-/** apps/mobile's Bots tab: each connected server's bots, with a switch to stop or start one. */
 export function BotsScreen() {
   const m = useMessages();
+  const [query, setQuery] = useState("");
   const environments = useAtomValue(connectedEnvironmentsAtom);
   return (
     <>
-      <NavigationBar title={{ text: m(msg({ context: "navigation tab" })`Bots`) }} />
+      <NavigationBar
+        search={{ placeholder: m(msg`Search bots`), onChange: setQuery }}
+        title={{ text: m(msg({ context: "navigation tab" })`Bots`) }}
+      />
       <ScrollPage gap={20} paddingTop={12} paddingBottom={96} paddingHorizontal={16}>
         {environments.length === 0 ? (
           <ListMessage
@@ -39,6 +43,7 @@ export function BotsScreen() {
           environments.map((environment) => (
             <EnvironmentBots
               key={environment.environmentId}
+              query={query}
               environmentId={environment.environmentId}
               label={environments.length > 1 ? environment.label : undefined}
             />
@@ -50,6 +55,7 @@ export function BotsScreen() {
 }
 
 function EnvironmentBots(props: {
+  readonly query: string;
   readonly environmentId: EnvironmentId;
   readonly label: string | undefined;
 }) {
@@ -77,9 +83,11 @@ function EnvironmentBots(props: {
       />
     );
   }
+  const matches = matchingBots(list.bots, props.query);
   return (
     <GroupedSection {...(props.label === undefined ? {} : { title: props.label })}>
-      {list.bots.map((bot) => (
+      {matches.length === 0 ? <GroupedRow title={m(msg`No matching bots`)} /> : null}
+      {matches.map((bot) => (
         <BotRows key={bot.id} environmentId={props.environmentId} bot={bot} />
       ))}
     </GroupedSection>
@@ -90,30 +98,31 @@ function BotRows(props: { readonly environmentId: EnvironmentId; readonly bot: B
   const { bot, environmentId } = props;
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const on = botRunState(bot) === "on";
+  const threadId = bot.latestThreadId;
+  const shell = useAtomValue(
+    threadId ? environmentThreadShells.quietThreadShellAtom({ environmentId, threadId }) : noThread,
+  );
+  const status = botConversationStatus(bot, shell, m);
+  const owner = bot.kind === "team" ? m(msg`Team bot`) : m(msg`Your bot`);
   return (
-    <>
-      <GroupedRow
-        icon="bolt.circle"
-        title={bot.name}
-        subtitle={`${on ? m(msg("On")) : m(msg("Off"))} · ${
-          bot.kind === "team" ? m(msg("Team bot")) : m(msg("Personal bot"))
-        }`}
-        chevron
-        onPress={() => navigation.navigate("BotDetail", { environmentId, botId: bot.id })}
-      />
-      <ToggleRow
-        title={on ? m(msg("Running")) : m(msg("Stopped"))}
-        value={bot.enabled}
-        onChange={(enabled) =>
-          void runAtomCommand(
-            appAtomRegistry,
-            botsEnvironment.setEnabled,
-            { environmentId, input: { id: bot.id, enabled } },
-            { reportFailure: true },
-          )
-        }
-      />
-    </>
+    <GroupedRow
+      icon="bolt.circle"
+      title={bot.name}
+      subtitle={`${owner} · ${status.label}`}
+      detail={status.waiting ? "●" : status.at ? formatRelativeTimeLabel(status.at, m) : ""}
+      chevron
+      onPress={() =>
+        threadId
+          ? navigation.navigate("Thread", {
+              environmentId,
+              threadId,
+              title: bot.name,
+              subtitle: status.label,
+              botId: bot.id,
+            })
+          : navigation.navigate("BotDetail", { environmentId, botId: bot.id, page: "chat" })
+      }
+    />
   );
 }
+const noThread = Atom.make(null);

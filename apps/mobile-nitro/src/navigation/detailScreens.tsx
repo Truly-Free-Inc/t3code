@@ -295,7 +295,9 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="BotDetail"
         component={BotDetailScreen}
-        getId={({ params }) => `${params.environmentId}:${params.botId}`}
+        getId={({ params }) =>
+          `${params.environmentId}:${params.botId}:${params.page ?? "settings"}`
+        }
         options={{ title: m(msg({ context: "screen title, one bot" })`Bot`) }}
       />
       <DetailStack.Screen
