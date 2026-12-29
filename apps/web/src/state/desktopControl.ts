@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createClickFinderStatusQuery } from "@t3tools/client-runtime/state/click-finder-status";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -14,6 +15,11 @@ const desktopOpenLauncher = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 
 export const clickFinderStatus = createClickFinderStatusQuery(connectionAtomRuntime);
+
+const desktopUseThread = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:desktop:use-thread",
+  tag: WS_METHODS.desktopUseThread,
+});
 
 export const desktopTandemTasksList = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:desktop:tandem-tasks-list",
@@ -32,4 +38,19 @@ export function useDesktopLauncher(): (() => void) | null {
   const open = useAtomCommand(desktopOpenLauncher);
   if (environmentId === null || config?.featureFlags?.desktopControl !== true) return null;
   return () => void open({ environmentId, input: {} });
+}
+
+/** Makes a thread the one the Tandem pill talks to; null unless it is on this Mac's own server. */
+export function useTandemThread(thread: ScopedThreadRef | null): (() => void) | null {
+  const environmentId = usePrimaryEnvironmentId();
+  const config = useAtomValue(primaryServerConfigAtom);
+  const use = useAtomCommand(desktopUseThread);
+  if (
+    environmentId === null ||
+    thread?.environmentId !== environmentId ||
+    config?.featureFlags?.desktopControl !== true
+  ) {
+    return null;
+  }
+  return () => void use({ environmentId, input: { threadId: thread.threadId } });
 }
