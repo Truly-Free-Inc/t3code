@@ -164,8 +164,12 @@ export function ScrollPage(props: {
         {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
         {...(props.background === undefined ? {} : { style: { background: props.background } })}
       />
-      {/* KeyboardInset rides its last child on the keyboard; an empty one leaves only the inset. */}
-      {isChat ? props.footer : <View layout={{ height: 0 }} />}
+      {/* KeyboardInset expects its riding composer to float over the list; normal flow would double-count its height as inset. */}
+      {isChat ? (
+        <View layout={{ position: "absolute", left: 0, right: 0, bottom: 0 }}>{props.footer}</View>
+      ) : (
+        <View layout={{ height: 0 }} />
+      )}
     </KeyboardInset>
   );
 }

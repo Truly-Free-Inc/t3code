@@ -60,6 +60,27 @@ const isTruSphereSignInError = Schema.is(TruSphereSignInError);
 const isTeamRelayRequestError = Schema.is(TeamRelayRequestError);
 const readSessionToken = async () => TEAM_RELAY_SESSION_TOKEN;
 
+const SIGNING_OUT_PREFIX = "signing-out:";
+const SIGNING_IN_PREFIX = "signing-in:";
+
+type DataOwnerState =
+  | { readonly phase: "active"; readonly personId: string }
+  | { readonly phase: "signing-out"; readonly personId: string }
+  | { readonly phase: "signing-in"; readonly personId: string };
+
+function parseDataOwner(raw: string | null): DataOwnerState | null {
+  if (!raw) return null;
+  if (raw.startsWith(SIGNING_OUT_PREFIX)) {
+    const personId = raw.slice(SIGNING_OUT_PREFIX.length);
+    return personId ? { phase: "signing-out", personId } : null;
+  }
+  if (raw.startsWith(SIGNING_IN_PREFIX)) {
+    const personId = raw.slice(SIGNING_IN_PREFIX.length);
+    return personId ? { phase: "signing-in", personId } : null;
+  }
+  return { phase: "active", personId: raw };
+}
+
 const failed = (error: Marked | null): TruSphereSignInResult => ({ ok: false, error });
 
 function signInFailure(cause: Cause.Cause<unknown>): TruSphereSignInResult {
@@ -108,11 +129,17 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
     deps.setManagedSession(null);
   };
 
-  const wipe = async (account: TeamRelayAccount | null) => {
-    deps.clearOnboarding();
-    deactivate();
+  const wipe = async (account: TeamRelayAccount | null, alreadyDeactivated = false) => {
+    if (!alreadyDeactivated) {
+      deps.clearOnboarding();
+      deactivate();
+    }
+    const ownerState = account === null ? parseDataOwner(await deps.loadDataOwner()) : null;
+    const owner = account?.personId ?? ownerState?.personId ?? null;
+    if (owner !== null && !alreadyDeactivated) {
+      await deps.saveDataOwner(`${SIGNING_OUT_PREFIX}${owner}`).catch(() => undefined);
+    }
     const [deleted] = await Promise.allSettled([deps.deleteStoredAccount()]);
-    const owner = account?.personId ?? (await deps.loadDataOwner());
     if (owner !== null) await deps.cleanUpAccountData(owner);
     if (deleted.status === "rejected") throw deleted.reason;
     await deps.saveDataOwner(null);
@@ -126,21 +153,36 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
       return true;
     }
     let stored: TeamRelayAccount | null;
-    let owner: string | null;
+    let rawOwner: string | null;
     try {
-      [stored, owner] = await Promise.all([deps.loadStoredAccount(), deps.loadDataOwner()]);
+      [stored, rawOwner] = await Promise.all([deps.loadStoredAccount(), deps.loadDataOwner()]);
     } catch {
       deactivate();
       return false;
     }
-    if (stored === null || stored.relayUrl !== config.relayUrl) {
-      if (stored === null && owner === null) deactivate();
-      else await wipe(stored).catch(() => undefined);
+    const owner = parseDataOwner(rawOwner);
+    if (owner?.phase === "signing-out") {
+      if (stored !== null) void deps.revokeKey(stored).catch(() => undefined);
+      await wipe(stored).catch(() => undefined);
       return true;
     }
-    if (owner !== stored.personId) {
+    if (stored === null || stored.relayUrl !== config.relayUrl) {
+      if (stored === null && owner === null) {
+        deactivate();
+      } else if (stored === null && owner?.phase === "signing-in") {
+        // First sign-in crashed before saving the account; no account data was written.
+        deactivate();
+        await deps.saveDataOwner(null).catch(() => undefined);
+      } else {
+        await wipe(stored).catch(() => undefined);
+      }
+      return true;
+    }
+    if (owner?.phase !== "active" || owner.personId !== stored.personId) {
       try {
-        if (owner !== null) await deps.cleanUpAccountData(owner);
+        if (owner !== null && owner.phase !== "signing-in") {
+          await deps.cleanUpAccountData(owner.personId);
+        }
         await deps.saveDataOwner(stored.personId);
       } catch {
         deactivate();
@@ -164,12 +206,45 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
 
   const saveSignIn = async (account: TeamRelayAccount): Promise<TruSphereSignInResult> => {
     const previous = deps.getCurrentAccount();
+    let pendingFirstOwner = false;
+    let accountSaved = false;
     try {
-      const owner = (await deps.loadDataOwner()) ?? previous?.personId ?? null;
-      if (owner !== null && owner !== account.personId) await deps.cleanUpAccountData(owner);
-      await deps.saveDataOwner(account.personId);
-      await deps.saveStoredAccount(account);
+      const owner = parseDataOwner(await deps.loadDataOwner());
+      const needsCleanup =
+        owner !== null &&
+        owner.phase !== "signing-in" &&
+        (owner.phase === "signing-out" || owner.personId !== account.personId);
+      if (needsCleanup) {
+        await deps.cleanUpAccountData(owner.personId);
+      } else if (owner === null && previous !== null && previous.personId !== account.personId) {
+        await deps.cleanUpAccountData(previous.personId);
+      }
+      const hadCommittedOwner =
+        (owner !== null && owner.phase !== "signing-in") || previous !== null;
+      if (!hadCommittedOwner) {
+        await deps.saveDataOwner(`${SIGNING_IN_PREFIX}${account.personId}`);
+        pendingFirstOwner = true;
+        await deps.saveStoredAccount(account);
+        accountSaved = true;
+        await deps.saveDataOwner(account.personId);
+      } else {
+        await deps.saveDataOwner(account.personId);
+        await deps.saveStoredAccount(account);
+      }
     } catch {
+      if (pendingFirstOwner) {
+        if (!accountSaved) {
+          await deps.saveDataOwner(null).catch(() => undefined);
+        } else {
+          const deleted = await deps.deleteStoredAccount().then(
+            () => true,
+            () => false,
+          );
+          await deps
+            .saveDataOwner(deleted ? null : `${SIGNING_OUT_PREFIX}${account.personId}`)
+            .catch(() => undefined);
+        }
+      }
       void deps.revokeKey(account).catch(() => undefined);
       return failed(
         msg("Couldn't set up your account on this phone. Restart the app and try again."),
@@ -213,8 +288,15 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
   const signOut = (): Promise<void> =>
     inTurn(async () => {
       const account = deps.getCurrentAccount();
+      const ownerState = account === null ? parseDataOwner(await deps.loadDataOwner()) : null;
+      const owner = account?.personId ?? ownerState?.personId ?? null;
+      deps.clearOnboarding();
+      deactivate();
+      if (owner !== null) {
+        await deps.saveDataOwner(`${SIGNING_OUT_PREFIX}${owner}`).catch(() => undefined);
+      }
       if (account !== null) await deps.revokeKey(account).catch(() => undefined);
-      await wipe(account);
+      await wipe(account, true);
     });
 
   /** The relay said this key no longer has access. */

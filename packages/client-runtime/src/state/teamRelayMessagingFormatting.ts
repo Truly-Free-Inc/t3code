@@ -140,11 +140,18 @@ export function insertMentionTrigger(text: string, selection: TextSelection): Fo
   return { text: next, selection: { start: cursor, end: cursor } };
 }
 
+const SAFE_AUTOLINK_BODY =
+  /^(?:(?:https?|mailto|tel):[^\s<>"]+|[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i;
+
 /**
- * A message as the Markdown to draw. Anyone in a conversation writes these, so an embedded image
- * must not make the phone fetch its address: a zero-width space turns `![alt](url)` into a link.
- * It applies inside code too, where it is invisible, so odd backticks can't hide an image.
+ * A message as the Markdown to draw. Anyone in a conversation writes these, so neither Markdown
+ * image syntax nor raw HTML (`<img>`, `<video>`, or stripped tags/comments gluing `!` to `[`) may
+ * make the phone fetch a remote address. Applying unconditionally also covers odd backticks.
  */
 export function messageMarkdown(content: string): string {
-  return content.replaceAll("![", "!\u200b[");
+  return content
+    .replaceAll("![", "!\u200b[")
+    .replace(/<(?=[a-z/!?])/gi, (match, offset: number, source: string) =>
+      SAFE_AUTOLINK_BODY.test(source.slice(offset + 1)) ? match : "<\u200b",
+    );
 }

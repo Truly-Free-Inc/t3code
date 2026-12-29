@@ -71,7 +71,7 @@ describe("applyMessagingFormat", () => {
 });
 
 describe("messageMarkdown", () => {
-  it("never leaves image syntax, even where odd backticks look like code", () => {
+  it("never leaves image syntax or raw HTML media tags, even across odd backticks", () => {
     for (const text of [
       "![x](https://a.test/p.png)",
       "a ``` b ![x](https://a.test/p.png)",
@@ -79,8 +79,22 @@ describe("messageMarkdown", () => {
     ]) {
       expect(messageMarkdown(text)).not.toContain("![");
     }
-    expect(messageMarkdown("**bold** and [a link](https://a.test)")).toBe(
-      "**bold** and [a link](https://a.test)",
+    for (const text of [
+      'hi <img src="https://a.test/p.png">',
+      '<IMG\nSRC="https://a.test/p.png">',
+      '<video src="https://a.test/v.mp4">',
+      "!<b></b>[x](https://a.test/p.png)",
+      "!<!-- -->[x](https://a.test/p.png)",
+      "`!<b></b>[x](https://a.test/p.png)",
+    ]) {
+      expect(messageMarkdown(text)).not.toMatch(/<(?:!--|\/?[a-z])/i);
+    }
+    expect(
+      messageMarkdown(
+        "**bold**, [a link](https://a.test), <https://a.test/x>, <mailto:a@b.test>, <a@b.test>, 1 < 2",
+      ),
+    ).toBe(
+      "**bold**, [a link](https://a.test), <https://a.test/x>, <mailto:a@b.test>, <a@b.test>, 1 < 2",
     );
   });
 });

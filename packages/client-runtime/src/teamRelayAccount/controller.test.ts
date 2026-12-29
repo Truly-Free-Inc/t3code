@@ -330,6 +330,84 @@ describe("createTeamRelayAccountController", () => {
       },
     });
     expect(await noStorage.controller.signIn()).toMatchObject({ ok: false });
-    expect(noStorage.state()).toMatchObject({ current: null, revoked: ["person-pat"] });
+    expect(noStorage.state()).toMatchObject({
+      current: null,
+      owner: null,
+      revoked: ["person-pat"],
+    });
+    // A failed first sign-in leaves no owner behind, so the next launch keeps link-only preferences.
+    await noStorage.controller.restore();
+    expect(noStorage.state().cleaned).toEqual([]);
+  });
+
+  it("finishes a sign-out even when the app was killed during revoke or key deletion failed", async () => {
+    let deleteFails = true;
+    const failingDelete = createHarness({
+      deleteStoredAccount: async () => {
+        if (deleteFails) throw new Error("keychain busy");
+      },
+    });
+    await failingDelete.controller.restore();
+    failingDelete.seed(ACCOUNT_PAT);
+
+    await expect(failingDelete.controller.signOut()).rejects.toThrow("keychain busy");
+    // The stored account is still there, but signing-out was persisted before deletion failed.
+    expect(failingDelete.state().stored).toEqual(ACCOUNT_PAT);
+    expect(failingDelete.state().current).toBeNull();
+
+    // Next launch finishes the wipe instead of signing Pat back in.
+    deleteFails = false;
+    const relaunched = createHarness({
+      loadStoredAccount: async () => ACCOUNT_PAT,
+      loadDataOwner: async () => failingDelete.state().owner,
+    });
+    await relaunched.controller.restore();
+    expect(relaunched.state()).toMatchObject({
+      current: null,
+      session: null,
+      owner: null,
+      cleaned: ["person-pat"],
+      revoked: ["person-pat"],
+    });
+  });
+
+  it("deactivates and marks signing-out before waiting on the network revoke", async () => {
+    let releaseRevoke = () => {};
+    let revokeStarted = () => {};
+    const started = new Promise<void>((resolve) => {
+      revokeStarted = resolve;
+    });
+    const h = createHarness({
+      revokeKey: async () => {
+        revokeStarted();
+        await new Promise<void>((resolve) => {
+          releaseRevoke = resolve;
+        });
+      },
+    });
+    await h.controller.restore();
+    h.seed(ACCOUNT_PAT);
+
+    const signingOut = h.controller.signOut();
+    await started;
+    expect(h.state().current).toBeNull();
+    expect(h.state().session).toBeNull();
+    expect(h.state().owner).toBe("signing-out:person-pat");
+
+    releaseRevoke();
+    await signingOut;
+    expect(h.state().owner).toBeNull();
+  });
+
+  it("does not clear link-only preferences when a first sign-in crashed before saving", async () => {
+    const h = createHarness({
+      loadDataOwner: async () => "signing-in:person-pat",
+    });
+    await h.controller.restore();
+    expect(h.state()).toMatchObject({
+      current: null,
+      cleaned: [],
+      owner: null,
+    });
   });
 });

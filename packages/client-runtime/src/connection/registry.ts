@@ -1252,7 +1252,7 @@ export const make = Effect.gen(function* () {
         })
         .map((entry) => entry.target.environmentId);
 
-      yield* Effect.forEach(
+      const exits = yield* Effect.forEach(
         relayEnvironmentIds,
         (environmentId) =>
           withLeaseLock(
@@ -1268,12 +1268,16 @@ export const make = Effect.gen(function* () {
               }
               yield* replaceRoutesLocked(entry, remaining);
             }),
-          ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
+          ).pipe(
+            Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
+            Effect.exit,
+          ),
         {
           concurrency: "unbounded",
-          discard: true,
         },
       );
+      const failure = exits.find(Exit.isFailure);
+      if (failure !== undefined) return yield* Effect.failCause(failure.cause);
       // The next sign-in adds every account environment again, removed ones included.
       if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
     },
