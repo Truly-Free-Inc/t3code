@@ -200,7 +200,7 @@ export function messageAvatars(
 }
 
 /** Messages from one person this close together share one avatar and name, Slack-style. */
-export const MESSAGE_RUN_SECONDS = 300;
+const MESSAGE_RUN_SECONDS = 300;
 
 /** Whether `message` opens a new run (shows avatar and name) after `previous`. */
 export function startsMessageRun(
