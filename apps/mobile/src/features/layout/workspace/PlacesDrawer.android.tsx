@@ -95,14 +95,15 @@ export function PlacesDrawer(props: {
     runOnJS: true,
     onActivate: show,
   });
-  const trigger = enabled ? (
+  // Stays through a pushed screen: the panes beneath keep their header and must not lose the button.
+  const trigger = !props.usesSplitView ? (
     <Pressable
       ref={button}
       accessibilityRole="button"
       accessibilityLabel={
         total ? gt`Open menu, items needing attention: ${{ total }}` : gt`Open menu`
       }
-      onPress={show}
+      onPress={enabled ? show : undefined}
       className="size-12 items-center justify-center"
     >
       <SymbolView

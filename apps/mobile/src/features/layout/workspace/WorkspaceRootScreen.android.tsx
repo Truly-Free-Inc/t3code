@@ -16,7 +16,7 @@ import { IssuesScreen } from "../../issues/IssuesScreen";
 import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
 import { useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
-import { PLACES_TITLE, usePlacesButton } from "./PlacesButton";
+import { PLACES_TITLE, PlacesButtonContext, usePlacesButton } from "./PlacesButton";
 import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import { usePaneRole } from "../../../components/ui/Pane";
 import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
@@ -58,7 +58,7 @@ function WorkspaceRoot() {
         {!layout.usesSplitView && (tab === "messaging" || tab === "bots") ? (
           <AppBar
             embedded
-            leading={selected === tab ? leading : undefined}
+            leading={leading}
             title={tab === "messaging" ? gt`Ping` : gt`Bots`}
           />
         ) : null}
@@ -108,7 +108,14 @@ function WorkspaceRoot() {
           </>
         )
       ) : (
-        <WorkspaceTabPanes tabs={TABS} selected={selected} renderTab={renderPane} />
+        <WorkspaceTabPanes
+          tabs={TABS}
+          selected={selected}
+          renderTab={(tab) => (
+            // Every pane keeps the button: a pane that gained it after mounting did not redraw its bar.
+            <PlacesButtonContext value={leading}>{renderPane(tab)}</PlacesButtonContext>
+          )}
+        />
       )}
     </View>
   );

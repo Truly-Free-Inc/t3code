@@ -8,11 +8,11 @@ import { cn } from "../../../lib/cn";
 import { useWorkspaceEnvironments } from "../../../state/workspace";
 import { useHomeListOptions } from "../../home/home-list-options";
 import { openSettings } from "../../settings/settings-navigation";
+import { openAccount } from "../account-presentation";
 import { NAVIGATION_TAB_LABELS, type Place } from "./navigation-tab-order";
 import { PLACES_TITLE } from "./PlacesButton";
 import { NAVIGATION_TAB_ICONS } from "./navigation-tabs";
 
-const ACCOUNT_DESTINATION = "settings";
 const icons = {
   ...NAVIGATION_TAB_ICONS,
   bots: "robot",
@@ -172,7 +172,10 @@ export function PlacesMenu(props: {
         })}
         <Pressable
           accessibilityRole="button"
-          onPress={() => props.onSelect(ACCOUNT_DESTINATION)}
+          onPress={() => {
+            props.onClose();
+            openAccount();
+          }}
           className="mt-2 min-h-12 flex-row items-center gap-3 px-3 py-2"
         >
           <SymbolView name="person.crop.circle" size={32} tintColorClassName="accent-primary" />
