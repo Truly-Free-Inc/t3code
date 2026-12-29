@@ -4,6 +4,7 @@ import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels"
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   formatTandemModelSelection,
+  hasTandemPill,
   isTandemEnabled,
   parseTandemModelChoiceId,
   type TandemModelChoice,
@@ -134,15 +135,20 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
     typeof settings.desktopControlClickFinderKey !== "string" ||
     settings.desktopControlClickFinderKey !== "";
 
+  const pill = hasTandemPill(config);
+
   return (
     <>
-      <TandemCursorSections
-        key="cursor"
-        environmentId={environmentId}
-        label={label}
-        config={config}
-        onUpdate={updateSettings}
-      />
+      {pill ? (
+        <TandemCursorSections
+          key="cursor"
+          environmentId={environmentId}
+          label={label}
+          config={config}
+          onUpdate={updateSettings}
+        />
+      ) : null}
+      {pill ? (
       <GroupedSection
         key="voice-provider"
         title={m(msg`Tandem voice on ${{ machine: label }}`)}
@@ -175,6 +181,8 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
           }
         />
       </GroupedSection>
+      ) : null}
+      {pill ? (
       <GroupedSection
         key="voice"
         title={m(msg`Tandem listening on ${{ machine: label }}`)}
@@ -187,6 +195,7 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
         {voiceRow("desktopControlCarefulVoice", m(msg("Wait for finished sentences")))}
         {voiceRow("desktopControlRealtimeVoice", m(msg("Real-time voice (experimental)")))}
       </GroupedSection>
+      ) : null}
       <GroupedSection
         key="answers-memory"
         title={m(msg`Tandem answers and memory on ${{ machine: label }}`)}

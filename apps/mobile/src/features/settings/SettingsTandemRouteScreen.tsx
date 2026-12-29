@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import {
   formatTandemModelSelection,
+  hasTandemPill,
   isTandemEnabled,
   tandemActorModelOptions,
   tandemPlannerModelOptions,
@@ -144,8 +145,12 @@ function TandemMacSettings({
     return preset ? tandemCursorColorLabel(preset.name, m) : color;
   };
 
+  const pill = hasTandemPill(config);
+
   return (
     <View className="gap-6">
+      {pill ? (
+        <>
       <SettingsSection
         title={title(gt`Cursor`)}
         footer={footer(
@@ -232,6 +237,8 @@ function TandemMacSettings({
           {...voiceRow("desktopControlRealtimeVoice")}
         />
       </SettingsSection>
+        </>
+      ) : null}
       <SettingsSection
         title={title(gt`Answers & memory`)}
         footer={footer(null, "tandemAnswerOnScreen", "tandemMemoryEnabled", "tandemMemory")}
