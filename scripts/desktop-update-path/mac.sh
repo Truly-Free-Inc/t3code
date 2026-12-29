@@ -64,12 +64,13 @@ signatures() {
     [[ $team == "$from_team" ]] || die "$name TeamIdentifier $team != $FROM_VERSION's $from_team"
     [[ $version == "$TO_VERSION" ]] || die "$name contains version $version, expected $TO_VERSION"
   done
+  # Updates install from the zips; the dmgs are only for first installs, so they are reported.
   for dmg in "$feed"/*.dmg; do
     [[ -e $dmg ]] || continue
-    say "### $(basename "$dmg")"
+    say "### $(basename "$dmg") (first-install image, not served to the updater)"
     spctl -a -t open --context context:primary-signature -vv "$dmg" 2>&1 | tee -a "$report" ||
-      die "spctl rejected $(basename "$dmg")"
-    xcrun stapler validate "$dmg" 2>&1 | tee -a "$report" || die "no stapled ticket on $(basename "$dmg")"
+      say "NOTE: $(basename "$dmg") has no code signature of its own"
+    xcrun stapler validate "$dmg" 2>&1 | tee -a "$report" || say "NOTE: no stapled ticket on $(basename "$dmg")"
   done
   say "PASS: feed apps signed, notarized, team $from_team"
 }
@@ -109,7 +110,12 @@ start_feed() {
 
 drive() {
   open -a "$APP" --args "--remote-debugging-port=$CDP_PORT"
-  node "$here/drive-update.mjs" "$CDP_PORT" "$TO_VERSION" "$out/updater-states.jsonl" 2>&1 | tee -a "$report"
+  FEED_PROBE_URL="https://localhost:$FEED_PORT/latest-mac.yml" node "$here/drive-update.mjs" \
+    "$CDP_PORT" "$TO_VERSION" "$out/updater-states.jsonl" 2>&1 | tee -a "$report" || {
+    find "$HOME/.thehub" "$HOME/.trucode" -name desktop.trace.ndjson -exec grep -h updater {} + 2>/dev/null |
+      tail -15 | cut -c1-1500 | tee -a "$report"
+    die "driving the updater failed"
+  }
 }
 
 await_update() {
@@ -161,7 +167,7 @@ verify_after() {
 
 collect() {
   {
-    find "$HOME/.thehub" -type f -size -20M \( -name '*.log' -o -name '*.json' -o -name '*.jsonl' -o -name '*.txt' \) 2>/dev/null
+    find "$HOME/.thehub" "$HOME/.trucode" -type f -size -50M \( -name '*.log' -o -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.txt' \) 2>/dev/null
     find "$HOME/Library/Logs" "$HOME/Library/Caches" "$HOME/Library/Application Support" -type f -size -20M \
       \( -ipath '*thehub*' -o -ipath '*The Hub*' -o -ipath '*ShipIt*' \) \( -name '*.log' -o -name '*.json' -o -name '*.yml' -o -name '*.txt' \) 2>/dev/null
   } | tr '\n' '\0' | tar --null -czf "$out/app-logs.tgz" -T - 2>/dev/null || true

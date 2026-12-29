@@ -102,11 +102,16 @@ switch ($Phase) {
   }
 
   'drive' {
+    $env:FEED_PROBE_URL = "https://localhost:$feedPort/latest.yml"
     Start-Process -FilePath $env:APP_EXE -ArgumentList "--remote-debugging-port=$cdpPort" | Out-Null
     & node (Join-Path $here 'drive-update.mjs') $cdpPort $env:TO_VERSION (Join-Path $out 'updater-states.jsonl') 2>&1 | Tee-Object -FilePath (Join-Path $out 'drive.log')
     $code = $LASTEXITCODE
     Get-Content (Join-Path $out 'drive.log') | Add-Content -Path $report
-    if ($code -ne 0) { Die 'driving the updater failed' }
+    if ($code -ne 0) {
+      Get-ChildItem "$env:USERPROFILE\.thehub", "$env:USERPROFILE\.trucode" -Recurse -Filter 'desktop.trace.ndjson' -ErrorAction SilentlyContinue |
+        Select-String -Pattern 'updater' | Select-Object -Last 15 | ForEach-Object { Say $_.Line.Substring(0, [Math]::Min(1500, $_.Line.Length)) }
+      Die 'driving the updater failed'
+    }
   }
 
   'await-update' {
@@ -169,11 +174,11 @@ switch ($Phase) {
   'collect' {
     $dest = Join-Path $out 'app-logs'
     New-Item -ItemType Directory -Force $dest | Out-Null
-    $roots = @("$env:USERPROFILE\.thehub", "$env:APPDATA\thehub", "$env:APPDATA\The Hub", "$env:APPDATA\The Hub (Beta)", "$env:LOCALAPPDATA\thehub-updater", "$env:LOCALAPPDATA\the-hub-updater")
+    $roots = @("$env:USERPROFILE\.thehub", "$env:USERPROFILE\.trucode", "$env:APPDATA\thehub", "$env:APPDATA\The Hub", "$env:APPDATA\The Hub (Beta)", "$env:LOCALAPPDATA\thehub-updater", "$env:LOCALAPPDATA\the-hub-updater")
     foreach ($root in $roots) {
       if (-not (Test-Path $root)) { continue }
       Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Length -lt 20MB -and $_.Extension -in '.log', '.json', '.jsonl', '.txt', '.yml' } |
+        Where-Object { $_.Length -lt 50MB -and $_.Extension -in '.log', '.json', '.jsonl', '.ndjson', '.txt', '.yml' -and $_.FullName -notmatch 'leveldb|Storage' } |
         ForEach-Object {
           $target = Join-Path $dest ($_.FullName.Substring(3) -replace '[:]', '_')
           New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
