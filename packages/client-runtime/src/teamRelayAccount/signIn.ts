@@ -105,7 +105,8 @@ export const finishTruSphereSignIn = Effect.fn("teamRelayAccount.finishSignIn")(
     secretKey: pending.secretKey,
     method: "POST",
     url: new URL("/auth/google", pending.config.relayUrl).toString(),
-    payload: { idToken: exchanged.data.idToken },
+    // Only a key bound as a phone's gets into this person's servers.
+    payload: { idToken: exchanged.data.idToken, client: "phone" },
     response: BindResponse,
   });
   return {

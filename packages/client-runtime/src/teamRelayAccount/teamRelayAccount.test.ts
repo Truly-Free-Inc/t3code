@@ -97,6 +97,10 @@ describe("TruSphere sign-in on the phone", () => {
         `${TRUSPHERE}/api/v1/auth/relay/exchange`,
         `${RELAY}/auth/google`,
       ]);
+      expect(JSON.parse(server.seen[1]!.body)).toEqual({
+        idToken: "google-id-token",
+        client: "phone",
+      });
       expect(JSON.stringify(signedIn)).not.toContain("google-id-token");
     }).pipe(Effect.provide(server.layer));
   });
@@ -212,7 +216,7 @@ describe("Team Relay managed relay", () => {
       });
       expect(server.seen.at(-1)).toMatchObject({
         url: `${prefix}api/team-relay/connect`,
-        body: JSON.stringify({ clientProofKeyThumbprint: "phone-thumbprint" }),
+        body: JSON.stringify({ environmentId, clientProofKeyThumbprint: "phone-thumbprint" }),
       });
     }).pipe(
       Effect.provide(

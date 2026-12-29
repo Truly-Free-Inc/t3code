@@ -139,7 +139,7 @@ const makeManagedRelay = Effect.fn("teamRelayAccount.makeManagedRelay")(function
           secretKey: account.secretKey,
           method: "POST",
           url: environmentEndpointUrl(environment.httpBaseUrl, TEAM_RELAY_CONNECT_PATH),
-          payload: { clientProofKeyThumbprint },
+          payload: { environmentId: input.environmentId, clientProofKeyThumbprint },
           response: TeamRelayConnectResponse,
         }).pipe(
           Effect.provideContext(services),
