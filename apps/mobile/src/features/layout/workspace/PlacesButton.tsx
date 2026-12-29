@@ -1,12 +1,12 @@
-import { useIsFocused } from "@react-navigation/native";
 import { createContext, use, type ReactNode } from "react";
-import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 
 export const PLACES_TITLE = "The Hub";
 export const PlacesButtonContext = createContext<ReactNode>(null);
 
+/**
+ * The menu button for the header being drawn. Every pane gets the same one: a header that gained it
+ * after mounting did not redraw, and focus events miss a pane frozen under a pushed screen.
+ */
 export function usePlacesButton() {
-  const active = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const button = use(PlacesButtonContext);
-  return useIsFocused() && active ? button : null;
+  return use(PlacesButtonContext);
 }
