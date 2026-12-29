@@ -1723,6 +1723,8 @@ export const ServerSettings = Schema.Struct({
   tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Offers the `tandem_*` screen, window and tab tools (docs/internals/23_tandem-core-tools.md). */
   tandemExtendedToolsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Named desktop routines and screen captures to files, as agent tools. */
+  tandemRoutinesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Pill answers about something on screen are also drawn beside it. */
   tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** How the agent's cursor looks on this Mac; the helper derives every shade from the colour. */
@@ -1858,9 +1860,10 @@ export const ServerSettings = Schema.Struct({
   designCatalogEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * Labs: agents answer informational or interactive replies with OpenUI blocks, and chat draws
-   * them as cards, tables, steps and forms. Off teaches agents nothing and shows blocks as code.
+   * them as cards, tables, steps and forms. On by default; off teaches agents nothing and shows
+   * blocks as code.
    */
-  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
@@ -2619,6 +2622,7 @@ export const ServerSettingsPatch = Schema.Struct({
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemTaskLedgerEnabled: Schema.optionalKey(Schema.Boolean),
   tandemExtendedToolsEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemRoutinesEnabled: Schema.optionalKey(Schema.Boolean),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
   tandemCursorStyle: Schema.optionalKey(TandemCursorStyle),
   tandemCursorColor: Schema.optionalKey(TandemCursorColor),
