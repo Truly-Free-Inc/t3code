@@ -5,10 +5,12 @@ import { OrchestratorMcpEnvironmentTarget } from "@t3tools/contracts/orchestrato
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as MemoryMonitor from "../../../resourceTelemetry/memoryMonitor/MemoryMonitor.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
@@ -96,84 +98,91 @@ describe("MemoryToolkit MCP contract", () => {
   });
 });
 
+const threadId = ThreadId.make("thread:demo");
+
+const makeLayer = (
+  signaled: Array<string>,
+  notes: Array<{ readonly threadId: ThreadId; readonly text: string }>,
+) =>
+  MemoryMonitor.layerWithThreads(
+    Effect.succeed({
+      titles: () => Effect.succeed(new Map([[threadId, "Run tests"]])),
+      notify: (note) =>
+        Effect.sync(() => void notes.push({ threadId: note.threadId, text: note.text })),
+      pingPill: () => Effect.void,
+    }),
+  ).pipe(
+    Layer.provide(ServerSettingsService.layerTest({ memoryMonitorMode: "off" })),
+    Layer.provide(
+      Layer.succeed(AgentScope, {
+        ...AgentScope.defaultValue(),
+        processes: {
+          roots: new Map([[100, { agent: "claude", threadId, registeredAt: 10_000 }]]),
+          register: () => () => {},
+        },
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(
+        MemoryMonitor.MemoryMonitorProbes,
+        Effect.succeed({
+          sampleHost: Effect.succeed({
+            totalBytes: 36 * GiB,
+            availableBytes: 6 * GiB,
+            swapTotalBytes: 8 * GiB,
+            swapUsedBytes: 5 * GiB,
+            pressure: "elevated",
+          }),
+          sampleProcesses: Effect.succeed([
+            {
+              pid: 100,
+              ppid: 1,
+              startedAtMicros: 1_000_000,
+              memoryBytes: 300 * MiB,
+              args: ["claude"],
+            },
+            {
+              pid: 101,
+              ppid: 100,
+              startedAtMicros: 2_000_000,
+              memoryBytes: 5 * GiB,
+              args: ["vp", "test", "run"],
+            },
+            {
+              pid: 102,
+              ppid: 100,
+              startedAtMicros: 3_000_000,
+              memoryBytes: 400 * MiB,
+              args: ["tsgo", "--lsp", "--stdio"],
+            },
+          ]),
+          signalProcess: (pid, _startedAt, signal) => {
+            signaled.push(`${signal}:${pid}`);
+            return true;
+          },
+        }),
+      ),
+    ),
+    Layer.provide(McpCallBudget.layer),
+    Layer.provide(
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("env:local"),
+        capabilities: new Set<McpInvocationContext.McpCapability>(),
+        issuedAt: 0,
+        requestNamespace: "test",
+        thread: undefined,
+        client: undefined,
+      }),
+    ),
+  );
+
 it.layer(NodeServices.layer)("MemoryMonitor service", (it) => {
   it.effect("inspects host + threads and stops only stoppable agent runs with idempotency", () =>
     Effect.gen(function* () {
-      const threadId = ThreadId.make("thread:demo");
       const signaled: Array<string> = [];
       const notes: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
 
-      const layer = MemoryMonitor.layerWithThreads(
-        Effect.succeed({
-          titles: () => Effect.succeed(new Map([[threadId, "Run tests"]])),
-          notify: (note) =>
-            Effect.sync(() => void notes.push({ threadId: note.threadId, text: note.text })),
-          pingPill: () => Effect.void,
-        }),
-      ).pipe(
-        Layer.provide(ServerSettingsService.layerTest({ memoryMonitorMode: "off" })),
-        Layer.provide(
-          Layer.succeed(AgentScope, {
-            ...AgentScope.defaultValue(),
-            processes: {
-              roots: new Map([[100, { agent: "claude", threadId, registeredAt: 10_000 }]]),
-              register: () => () => {},
-            },
-          }),
-        ),
-        Layer.provide(
-          Layer.succeed(
-            MemoryMonitor.MemoryMonitorProbes,
-            Effect.succeed({
-              sampleHost: Effect.succeed({
-                totalBytes: 36 * GiB,
-                availableBytes: 6 * GiB,
-                swapTotalBytes: 8 * GiB,
-                swapUsedBytes: 5 * GiB,
-                pressure: "elevated",
-              }),
-              sampleProcesses: Effect.succeed([
-                {
-                  pid: 100,
-                  ppid: 1,
-                  startedAtMicros: 1_000_000,
-                  memoryBytes: 300 * MiB,
-                  args: ["claude"],
-                },
-                {
-                  pid: 101,
-                  ppid: 100,
-                  startedAtMicros: 2_000_000,
-                  memoryBytes: 5 * GiB,
-                  args: ["vp", "test", "run"],
-                },
-                {
-                  pid: 102,
-                  ppid: 100,
-                  startedAtMicros: 3_000_000,
-                  memoryBytes: 400 * MiB,
-                  args: ["tsgo", "--lsp", "--stdio"],
-                },
-              ]),
-              signalProcess: (pid, _startedAt, signal) => {
-                signaled.push(`${signal}:${pid}`);
-                return true;
-              },
-            }),
-          ),
-        ),
-        Layer.provide(McpCallBudget.layer),
-        Layer.provide(
-          Layer.succeed(McpInvocationContext.McpInvocationContext, {
-            environmentId: EnvironmentId.make("env:local"),
-            capabilities: new Set<McpInvocationContext.McpCapability>(),
-            issuedAt: 0,
-            requestNamespace: "test",
-            thread: undefined,
-            client: undefined,
-          }),
-        ),
-      );
+      const layer = makeLayer(signaled, notes);
 
       yield* Effect.gen(function* () {
         const monitor = yield* MemoryMonitor.MemoryMonitor;
@@ -212,6 +221,41 @@ it.layer(NodeServices.layer)("MemoryMonitor service", (it) => {
         expect(retryStop.deduplicated).toBe(true);
         expect(signaled.filter((s) => s === "SIGTERM:101")).toHaveLength(1);
       }).pipe(Effect.provide(layer));
+    }),
+  );
+  it.effect("finishes escalation and the thread note after the stop request returns", () =>
+    Effect.gen(function* () {
+      const signaled: Array<string> = [];
+      const notes: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+      yield* Effect.gen(function* () {
+        const monitor = yield* MemoryMonitor.MemoryMonitor;
+        // A request handler's fiber ends as soon as it answers.
+        const request = yield* Effect.forkChild(
+          monitor.stopRun({ threadId, runId: "101:2000000", reason: "too much RAM" }),
+        );
+        expect((yield* Fiber.join(request)).stopped).toBe(true);
+        yield* TestClock.adjust("5 seconds");
+        expect(signaled).toContain("SIGKILL:101");
+        expect(notes.map((note) => note.text).join("\n")).toContain("stopped");
+      }).pipe(Effect.provide(makeLayer(signaled, notes)));
+    }),
+  );
+
+  it.effect("never answers a stop with another run's idempotent result", () =>
+    Effect.gen(function* () {
+      const signaled: Array<string> = [];
+      const notes: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+      yield* Effect.gen(function* () {
+        const monitor = yield* MemoryMonitor.MemoryMonitor;
+        yield* monitor.stopRun({ threadId, runId: "101:2000000", idempotencyKey: "shared" });
+        const other = yield* monitor.stopRun({
+          threadId,
+          runId: "102:3000000",
+          idempotencyKey: "shared",
+        });
+        expect(other.deduplicated).toBeUndefined();
+        expect(other.runId).toBe("102:3000000");
+      }).pipe(Effect.provide(makeLayer(signaled, notes)));
     }),
   );
 });

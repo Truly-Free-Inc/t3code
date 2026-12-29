@@ -48,6 +48,11 @@ import {
 } from "./MemoryMonitorModel.ts";
 
 const MONITOR_INTERVAL = Duration.seconds(5);
+const idempotencyId = (input: {
+  readonly threadId: string;
+  readonly runId: string;
+  readonly idempotencyKey?: string | undefined;
+}) => `${input.threadId}\u0000${input.runId}\u0000${input.idempotencyKey}`;
 const OVERLAY_STALE_MS = 10_000;
 const IDEMPOTENCY_TTL_MS = 10 * 60_000;
 const IDEMPOTENCY_MAX_ENTRIES = 64;
@@ -447,6 +452,8 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
 ) {
   const { processes: agents } = yield* AgentScope;
   const settings = yield* ServerSettingsService;
+  // Stop requests answer at once; escalation and the thread note must outlive their fiber.
+  const monitorScope = yield* Effect.scope;
 
   const tracker = new MemoryHistoryTracker();
   const overlayChanges = yield* PubSub.sliding<void>(4);
@@ -498,7 +505,7 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
         for (const [key, entry] of idempotencyCache) {
           if (now - entry.at > IDEMPOTENCY_TTL_MS) idempotencyCache.delete(key);
         }
-        const prior = idempotencyCache.get(input.idempotencyKey);
+        const prior = idempotencyCache.get(idempotencyId(input));
         if (prior !== undefined) {
           return { ...prior.result, deduplicated: true };
         }
@@ -543,7 +550,7 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
       }
 
       // Escalate verified survivors to SIGKILL after the grace window so a stuck test runner frees RAM.
-      yield* Effect.forkChild(
+      yield* Effect.forkIn(
         Effect.sleep(KILL_GRACE).pipe(
           Effect.andThen(
             Effect.sync(() => {
@@ -553,6 +560,7 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
             }),
           ),
         ),
+        monitorScope,
       );
 
       const sizeText = formatGiB(run.memoryBytes);
@@ -565,12 +573,13 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
 
       if (input.notifyThread !== false) {
         const why = input.reason ?? "memory limit";
-        yield* Effect.forkChild(
+        yield* Effect.forkIn(
           threadsService.notify({
             key: `memory-stop:${run.runId}`,
             threadId: input.threadId,
             text: `The Hub stopped \`${run.label}\` (${sizeText}) because of ${why}. Re-run with fewer workers (e.g. \`--maxWorkers=2\`), target only changed files, or cap Node memory (\`NODE_OPTIONS=--max-old-space-size=4096\`).`,
           }),
+          monitorScope,
         );
       }
 
@@ -583,7 +592,7 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
         message: actionNote,
       };
       if (input.idempotencyKey !== undefined) {
-        idempotencyCache.set(input.idempotencyKey, { at: now, result });
+        idempotencyCache.set(idempotencyId(input), { at: now, result });
         while (idempotencyCache.size > IDEMPOTENCY_MAX_ENTRIES) {
           const oldest = idempotencyCache.keys().next().value;
           if (oldest === undefined) break;
