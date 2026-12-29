@@ -53,13 +53,14 @@ later keeps its notice in the file that holds it.
 - **Through TruSphere.** Without a URL, a signed-in server asks TruSphere, which holds the model's
   key and passes the request to the Mac that runs it. The model answers one lookup at a time for
   everyone, so clicks wait their turn there. It gets a screenshot only for a click: nothing is read
-  ahead, and TruSphere refuses a `truhub_prefetch`. A click
+  ahead, TruSphere refuses a `truhub_prefetch`, and a `move` to a description fails its line. A click
   still unanswered after a second asks how many people are on it, and the pill says so while other
   people's clicks hold it up. The wait has to end before Google's 30 s limit on a request.
   A URL that doesn't parse turns the click finder off rather than sending the screen to TruSphere,
   and so does being signed out.
-- **Late answers.** If something acted on the screen after the frame was taken, `locate` looks once
-  more, then fails the line. A stop while it looks means no click.
+- **Late answers.** If something acted on the screen after the frame was taken, or is still acting,
+  `locate` looks once more, then fails the line. A stop while it looks means no click, no closer
+  look and no notice, even if a new run has started since.
 - **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
   pill opens (of the display the pointer is on), and while an agent works with a click finder set,
   the service takes a quiet frame every second and has the click finder read it ahead

@@ -125,6 +125,30 @@ describe("ClickFinder routing", () => {
       }),
   );
 
+  it.effect("sends TruSphere nothing for a move, or when the address is only slashes", () =>
+    Effect.gen(function* () {
+      const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>
+        Effect.die("no screenshot may reach TruSphere"),
+      );
+      const locate = (url: string, directOnly: boolean) =>
+        Effect.gen(function* () {
+          const finder = yield* ClickFinder;
+          return yield* Effect.flip(finder.locate(SAMPLE_FRAME, "Send", undefined, directOnly));
+        }).pipe(
+          Effect.provide(
+            layer.pipe(
+              Layer.provide(ServerSettingsService.layerTest({ desktopControlClickFinderUrl: url })),
+              Layer.provide(signedLayer),
+            ),
+          ),
+        );
+      expect((yield* locate("", true)).message).toContain("only clicks");
+      for (const url of ["/", " // "]) {
+        expect((yield* locate(url, false)).message).toContain("needs a click finder");
+      }
+    }),
+  );
+
   it.effect("prefers a configured direct URL over the TruSphere proxy", () =>
     Effect.gen(function* () {
       const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>

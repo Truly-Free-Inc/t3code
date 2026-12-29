@@ -82,6 +82,10 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         assert.isFalse(
           old.settings.applyLocks(DEFAULT_SERVER_SETTINGS).desktopControlClickFinderViaTruSphere,
         );
+        const blank = yield* load({ desktopControlClickFinderUrl: { value: "  ", locked: true } });
+        assert.isFalse(
+          blank.settings.applyLocks(DEFAULT_SERVER_SETTINGS).desktopControlClickFinderViaTruSphere,
+        );
         const chosen = yield* load({
           desktopControlClickFinderUrl: url,
           desktopControlClickFinderViaTruSphere: { value: true, locked: true },

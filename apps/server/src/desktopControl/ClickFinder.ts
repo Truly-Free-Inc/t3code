@@ -104,6 +104,8 @@ export class ClickFinder extends Context.Service<
       description: string,
       /** Told, while the answer is taking long, that other people's clicks are the reason. */
       onBusy?: (people: number) => Effect.Effect<void>,
+      /** Fails rather than send the frame to TruSphere, which gets screenshots for clicks only. */
+      directOnly?: boolean,
     ) => Effect.Effect<{ readonly x: number; readonly y: number }, ClickFinderError>;
     /**
      * Reads a frame ahead of a click so the click finds it cached. Never fails or waits long.
@@ -250,8 +252,9 @@ const make = Effect.gen(function* () {
       if (Option.isNone(current)) return undefined;
 
       // A configured direct URL always wins over the TruSphere proxy.
-      const url = current.value.desktopControlClickFinderUrl.trim().replace(/\/+$/, "");
-      if (url !== "") {
+      const address = current.value.desktopControlClickFinderUrl.trim();
+      if (address !== "") {
+        const url = address.replace(/\/+$/, "");
         // A mistyped address must not send the screen to TruSphere instead.
         if (!URL.canParse(url)) return undefined;
         const key = yield* requireSettingsSecretLiteral(
@@ -433,6 +436,7 @@ const make = Effect.gen(function* () {
     source: Frame | CachedTile,
     description: string,
     onBusy: (people: number) => Effect.Effect<void> = () => Effect.void,
+    directOnly = false,
   ) {
     const target = yield* route;
     if (target === "signed-out") {
@@ -445,6 +449,11 @@ const make = Effect.gen(function* () {
       return yield* new ClickFinderError({
         reason:
           "Clicking by description needs a click finder, which the user sets up in The Hub Settings → Tandem. Use X Y instead.",
+      });
+    }
+    if (directOnly && target.kind !== "direct") {
+      return yield* new ClickFinderError({
+        reason: "The click finder takes only clicks through TruSphere, not moves. Use X Y instead.",
       });
     }
     const failed = (why: string) =>
@@ -540,8 +549,9 @@ const make = Effect.gen(function* () {
     frame: Frame,
     description: string,
     onBusy?: (people: number) => Effect.Effect<void>,
+    directOnly?: boolean,
   ) {
-    const point = yield* ask(frame, description, onBusy);
+    const point = yield* ask(frame, description, onBusy, directOnly);
     // Only a held frame can be gone.
     return Option.getOrThrow(point);
   });
@@ -556,6 +566,10 @@ const make = Effect.gen(function* () {
     (reading) => Effect.ignore(reading),
   );
 
+  const locateCached = Effect.fn("ClickFinder.locateCached")(
+    (tile: CachedTile, description: string) => ask(tile, description),
+  );
+
   return ClickFinder.of({
     configured,
     locate,
@@ -565,7 +579,7 @@ const make = Effect.gen(function* () {
     upload,
     endStream,
     tiles,
-    locateCached: ask,
+    locateCached,
   });
 });
 

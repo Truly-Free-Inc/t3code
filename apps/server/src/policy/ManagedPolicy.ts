@@ -112,7 +112,13 @@ const withRetiredSettings = (document: ManagedPolicyDocument): ManagedPolicyDocu
 const withClickFinderOff = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
   const { desktopControlClickFinderUrl: url, desktopControlClickFinderViaTruSphere: viaTruSphere } =
     document.settings ?? {};
-  if (url?.locked !== true || url.value !== "" || viaTruSphere !== undefined) return document;
+  if (
+    url?.locked !== true ||
+    typeof url.value !== "string" ||
+    url.value.trim() !== "" ||
+    viaTruSphere !== undefined
+  )
+    return document;
   return {
     ...document,
     settings: {

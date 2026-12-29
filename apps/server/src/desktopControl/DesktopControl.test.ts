@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -75,6 +76,8 @@ const setup = (options: {
   readonly busyWith?: number;
   /** Runs while the click finder is looking, as things can happen before it answers. */
   readonly whileFinding?: () => Effect.Effect<void>;
+  /** Runs while the helper is carrying out a batch. */
+  readonly whileActing?: () => Effect.Effect<void>;
   /** Frame payloads returned in turn; unset yields a distinct string per capture. */
   readonly frames?: ReadonlyArray<string>;
   /** Listening stream events from the helper. */
@@ -87,6 +90,7 @@ const setup = (options: {
 }) => {
   const captures: Array<DesktopControl.CaptureOptions | undefined> = [];
   const asked: Array<{ readonly width: number; readonly description: string }> = [];
+  const directOnlys: Array<boolean> = [];
   const askedCached: Array<{
     readonly tileId: string;
     readonly frameId: string;
@@ -115,8 +119,9 @@ const setup = (options: {
         const answer = cachedAnswers.shift();
         return answer === undefined ? Option.none() : Option.some(answer);
       }),
-    locate: (frame, description, onBusy) =>
+    locate: (frame, description, onBusy, directOnly) =>
       Effect.gen(function* () {
+        directOnlys.push(directOnly ?? false);
         if (options.whileFinding !== undefined) yield* options.whileFinding();
         if (options.busyWith !== undefined) yield* onBusy?.(options.busyWith) ?? Effect.void;
         asked.push({ width: frame.width, description });
@@ -196,7 +201,8 @@ const setup = (options: {
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
     act: (steps, generation) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        if (options.whileActing !== undefined) yield* options.whileActing();
         // As StopSignal.begin does: a batch from before the newest request posts nothing.
         if (generation < pill.newest) return { results: [], stopped: "steer" as const };
         sent.push(steps);
@@ -279,6 +285,7 @@ const setup = (options: {
     pill,
     captures,
     asked,
+    directOnlys,
     askedCached,
     uploaded,
     prefetched,
@@ -998,6 +1005,112 @@ describe("DesktopControl", () => {
       expect(sent).toEqual([]);
     }),
   );
+
+  it.effect("does not click on an answer that came while another agent's batch was running", () =>
+    Effect.gen(function* () {
+      const began = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let looks = 0;
+      let desktop: DesktopControl.DesktopControl["Service"] | undefined;
+      const { sent, layer } = setup({
+        found: Array.from({ length: 4 }, () => ({ x: 500, y: 500 })),
+        whileActing: () =>
+          Deferred.succeed(began, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        whileFinding: () =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            if (looks++ > 0 || desktop === undefined) return;
+            yield* Effect.forkDetach(desktop.act({ commands: "press cmd+n" }, other));
+            yield* Deferred.await(began);
+          }),
+      });
+      const result = yield* Effect.gen(function* () {
+        desktop = yield* DesktopControl.DesktopControl;
+        const click = yield* desktop
+          .act({ display: 1, commands: 'click "Send"' }, thread)
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 200 }));
+        yield* Deferred.succeed(release, undefined);
+        return yield* Fiber.join(click);
+      }).pipe(Effect.provide(layer));
+      expect(result.results[0]).toMatchObject({ status: "failed" });
+      expect(result.results[0]!.detail).toContain("screen changed");
+      expect(sent.flat().some((step) => step.kind === "click")).toBe(false);
+    }),
+  );
+
+  /** Clicks a description while the user presses Escape twice, then `after` runs. */
+  const stoppedWhileFinding = (
+    options: Partial<Parameters<typeof setup>[0]>,
+    after: (
+      made: ReturnType<typeof setup>,
+      desktop: DesktopControl.DesktopControl["Service"],
+    ) => Effect.Effect<void> = () => Effect.void,
+  ) =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      let running: DesktopControl.DesktopControl["Service"] | undefined;
+      const made: ReturnType<typeof setup> = setup({
+        found: Array.from({ length: 4 }, () => ({ x: 500, y: 500 })),
+        ...options,
+        stops,
+        whileFinding: () =>
+          Queue.offer(stops, "escape").pipe(
+            Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 20 }))),
+            Effect.andThen(Effect.suspend(() => after(made, running!))),
+          ),
+      });
+      const error = yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        running = desktop;
+        yield* Effect.yieldNow;
+        return yield* Effect.flip(desktop.act({ display: 1, commands: 'click "Send"' }, thread));
+      }).pipe(Effect.provide(made.layer));
+      return { ...made, error };
+    });
+
+  it.effect("sends no closer look and says nothing in the pill once the user stopped Tandem", () =>
+    Effect.gen(function* () {
+      const { asked, notices, error } = yield* stoppedWhileFinding({
+        busyWith: 3,
+        info: {
+          ...info,
+          displays: [
+            info.displays[0]!,
+            { id: 2, x: 0, y: 0, width: 5120, height: 1440, main: false },
+          ],
+        },
+      });
+      expect(error.message).toContain("stopped Tandem");
+      expect(asked).toHaveLength(1);
+      expect(notices).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a stopped click stopped when a new run starts before its answer", () =>
+    Effect.gen(function* () {
+      const { sent, error } = yield* stoppedWhileFinding({}, (made, desktop) =>
+        Effect.gen(function* () {
+          made.shell.run = RunId.make("run-2");
+          yield* desktop.act({ commands: "press cmd+n" }, thread).pipe(Effect.orDie);
+        }),
+      );
+      expect(error.message).toContain("stopped Tandem");
+      expect(sent.flat().some((step) => step.kind === "click")).toBe(false);
+    }),
+  );
+
+  it.effect("asks only the user's own click finder where to move", () => {
+    const { directOnlys, layer } = setup({
+      found: Array.from({ length: 2 }, () => ({ x: 500, y: 500 })),
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      yield* desktop.act({ display: 1, commands: 'move "the Send button"' }, thread);
+      yield* desktop.act({ display: 1, commands: 'click "the File menu"' }, thread);
+      expect(directOnlys).toEqual([true, false]);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.live("keeps the Mac helper when a pill notice is cut short", () =>
     Effect.gen(function* () {
