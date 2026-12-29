@@ -96,7 +96,7 @@ export function TandemVoiceSettings() {
                 if (option !== undefined) updateSettings(tandemReplyEnginePatch(option.id));
               }}
             >
-              <SelectTrigger size="sm" className="w-48" aria-label={gt`Tandem voice`}>
+              <SelectTrigger size="sm" className="w-56" aria-label={gt`Tandem voice`}>
                 <SelectValue>
                   {engines.find((option) => option.id === engine)?.label ?? engine}
                 </SelectValue>
