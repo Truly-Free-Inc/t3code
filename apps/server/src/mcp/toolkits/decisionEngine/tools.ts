@@ -46,10 +46,12 @@ const Question = Schema.Union([
   }),
 ]);
 
+const Confidence = Schema.optionalKey(Schema.Number);
+
 const Answer = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("noul"), noul: Schema.Number }),
-  Schema.Struct({ type: Schema.Literal("choice"), choice: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("score"), score: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("noul"), noul: Schema.Number, confidence: Confidence }),
+  Schema.Struct({ type: Schema.Literal("choice"), choice: Schema.String, confidence: Confidence }),
+  Schema.Struct({ type: Schema.Literal("score"), score: Schema.Number, confidence: Confidence }),
   Schema.Struct({ type: Schema.Literal("refusal") }),
 ]);
 

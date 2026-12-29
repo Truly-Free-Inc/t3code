@@ -114,7 +114,7 @@ const refusal = (status: number, code: string, headers?: Record<string, string>)
 const OK = () =>
   Response.json({
     answers: {
-      related: { type: "noul", noul: 0.82 },
+      related: { type: "noul", noul: 0.82, confidence: 0.9 },
       action: { type: "choice", choice: "merge" },
       urgency: { type: "refusal" },
     },
@@ -162,7 +162,7 @@ it.effect("signs the exact request bytes with the binding and reports both timin
     assert.strictEqual(event.pubkey, bytesToHex(schnorr.getPublicKey(RELAY_KEY)));
 
     assert.deepStrictEqual(result.answers, {
-      related: { type: "noul", noul: 0.82 },
+      related: { type: "noul", noul: 0.82, confidence: 0.9 },
       action: { type: "choice", choice: "merge" },
       urgency: { type: "refusal" },
     });

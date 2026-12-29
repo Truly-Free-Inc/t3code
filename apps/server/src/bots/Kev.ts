@@ -14,10 +14,13 @@ const KEV_TIMEOUT = Duration.seconds(10);
 
 const Probability = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
+/** The decision model's own confidence in an answer, when it gives one. */
+const Confidence = Schema.optionalKey(Probability);
+
 const KevAnswer = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("noul"), noul: Probability }),
-  Schema.Struct({ type: Schema.Literal("score"), score: Schema.Finite }),
-  Schema.Struct({ type: Schema.Literal("choice"), choice: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("noul"), noul: Probability, confidence: Confidence }),
+  Schema.Struct({ type: Schema.Literal("score"), score: Schema.Finite, confidence: Confidence }),
+  Schema.Struct({ type: Schema.Literal("choice"), choice: Schema.String, confidence: Confidence }),
   /** The decision model declined this one question; the others still count. */
   Schema.Struct({ type: Schema.Literal("refusal") }),
 ]);
