@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DesktopCommandError,
   type DesktopActLineResult,
@@ -15,6 +15,7 @@ import {
   type TandemShowResult,
   type TandemSpeakReplyInput,
   type TandemSpeakReplyResult,
+  type TandemUseThreadResult,
 } from "@t3tools/contracts/desktopControl";
 import {
   type OrchestrationV2DomainEvent,
@@ -28,6 +29,7 @@ import type {
   TruSphereVoiceUsageInput,
 } from "@t3tools/contracts/tandemVoice";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
@@ -515,6 +517,11 @@ export class Turns extends Context.Service<
       like: ThreadId | undefined,
       utterance?: UtteranceRevision,
     ) => Effect.Effect<Delivery & { readonly threadId: ThreadId }, DesktopControlUnavailableError>;
+    /** The thread's title; null when it is gone or archived. */
+    readonly titleOf: (threadId: ThreadId) => Effect.Effect<string | null>;
+    /** The pill's thread, kept across server restarts. */
+    readonly savedSession: Effect.Effect<ThreadId | undefined>;
+    readonly saveSession: (threadId: ThreadId | undefined) => Effect.Effect<void>;
     /** A system note to a thread: it steers the running turn, or starts the next one. */
     readonly ping: (threadId: ThreadId, text: string) => Effect.Effect<void>;
     /** Finished runs, pending requests and pull request changes, on every thread. */
@@ -623,6 +630,11 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
   const settings = yield* ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const sessionFile = path.join(stateDir, "tandem-pill-thread");
   const shellOf = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
@@ -685,6 +697,28 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       return shell === null
         ? null
         : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
+    }),
+    titleOf: Effect.fn("Turns.titleOf")(function* (threadId) {
+      const shell = yield* shellOf(threadId);
+      return shell === null || shell.archivedAt !== null ? null : shell.title;
+    }),
+    savedSession: fs.readFileString(sessionFile).pipe(
+      Effect.map((text) => (text.trim() === "" ? undefined : ThreadId.make(text.trim()))),
+      Effect.orElseSucceed(() => undefined),
+    ),
+    saveSession: Effect.fn("Turns.saveSession")(function* (threadId) {
+      yield* (
+        threadId === undefined
+          ? fs.remove(sessionFile, { force: true })
+          : writeFileStringAtomically({ filePath: sessionFile, contents: threadId })
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.catch((cause) =>
+          Effect.logWarning("Desktop control could not save the pill's thread", { cause }),
+        ),
+      );
     }),
     send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance) {
       const shell = yield* shellOf(threadId);
@@ -931,6 +965,13 @@ export class DesktopControl extends Context.Service<
       input: TandemSpeakReplyInput,
       caller: Caller,
     ) => Effect.Effect<TandemSpeakReplyResult, DesktopControlError>;
+    /**
+     * Makes a thread the one the pill talks to, until the pill closes. The thread it leaves keeps
+     * working, so this also gets the pill away from a busy thread.
+     */
+    readonly useThread: (
+      threadId: ThreadId | undefined,
+    ) => Effect.Effect<TandemUseThreadResult, DesktopControlError>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
     /** Puts a long answer in the reader card; empty text dismisses it. */
@@ -1052,8 +1093,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? INSTALL_IDENTITY.productName
       : "the app that started The Hub server (for example your terminal)";
 
-  // The thread that last used the desktop, and per stopped thread the run the user stopped.
-  const owner = yield* Ref.make<ThreadId | undefined>(undefined);
+  // While the pill is open, its requests go to one thread; closing it ends that. The thread is kept
+  // on disk, so a restart, which closes nothing, carries on in it.
+  const restored = yield* turns.savedSession;
+  const session = yield* Ref.make(restored);
+  const setSession = Effect.fn("DesktopControl.setSession")(function* (
+    threadId: ThreadId | undefined,
+  ) {
+    const before = yield* Ref.getAndSet(session, threadId);
+    if (before !== threadId) yield* turns.saveSession(threadId);
+    return before;
+  });
+  // The last thread the pill spoke to, kept after it closes, and the last to use the desktop. Any
+  // thread can be the second, so it decides only whom a stop reaches, never where requests go.
+  const pillThread = yield* Ref.make(restored);
+  const desktopThread = yield* Ref.make<ThreadId | undefined>(undefined);
+  // Per stopped thread, the run the user stopped.
   const stopped = yield* Ref.make(new Map<ThreadId, RunId | null>());
 
   // A batch belongs to the newest pill request its agent had read when it called. `routed` is the
@@ -1095,9 +1150,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   // A stop ends the agent's turn. Its later calls in that turn are refused, so a model that keeps
   // going anyway cannot touch the desktop again until the user sends a new message.
-  const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
-    const threadId = yield* Ref.get(owner);
-    if (threadId === undefined) return;
+  const stopThread = Effect.fn("DesktopControl.stopThread")(function* (
+    threadId: ThreadId,
+    reason: StopReason,
+  ) {
     const current = yield* turns.current(threadId);
     if (current === null) return;
     yield* Ref.update(stopped, (map) => new Map(map).set(threadId, current.run));
@@ -1107,7 +1163,14 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       next.delete(threadId);
       return next;
     });
+    if (!current.running) return;
     yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
+  });
+  const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
+    const threads = new Set([yield* Ref.get(pillThread), yield* Ref.get(desktopThread)]);
+    for (const threadId of threads) {
+      if (threadId !== undefined) yield* stopThread(threadId, reason);
+    }
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
 
@@ -1185,7 +1248,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
-  // The pill shows the owner's turn. Only changes reach the helper, which queues behind a batch.
+  // The pill shows its thread's turn. Only changes reach the helper, which queues behind a batch.
   const shown = yield* Ref.make<string | undefined>(undefined);
   const show = Effect.fn("DesktopControl.show")(function* (working: boolean, text: string) {
     const key = `${working}:${text}`;
@@ -1193,8 +1256,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* helper.status(working, text).pipe(Effect.ignore);
   });
   const voiceTiming = yield* VoiceTiming.make();
-  // While the pill is open, its requests go to one thread (see onPrompt); closing it ends that.
-  const session = yield* Ref.make<ThreadId | undefined>(undefined);
   // What the pill says it is working on: the latest request, so a revision visibly replaces it.
   const title = yield* Ref.make("");
   // Threads the pill has spoken to, and the rules each was last sent, in which epoch of its context.
@@ -1324,7 +1385,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
               : (LIVE_FINISHED[word] ?? "Done."),
           );
         }
-        if (threadId !== (yield* Ref.get(owner))) return;
+        const onPill =
+          threadId === (yield* Ref.get(pillThread)) ||
+          ((yield* Ref.get(session)) === undefined && threadId === (yield* Ref.get(desktopThread)));
+        if (!onPill) return;
         const realtime = yield* isRealtime;
         if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
         if (realtime) {
@@ -1456,16 +1520,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
     yield* Ref.set(title, pillTitle(text));
-    const using = yield* Ref.get(owner);
-    const running = using !== undefined && (yield* turns.current(using))?.running === true;
-    const current = yield* Ref.get(session);
-    const target = running ? using : current;
+    const target = yield* Ref.get(session);
     if (target !== undefined) yield* setWait(target, () => undefined);
-    // The cut-off request went to the session's thread; anywhere else the revision is a new request.
     const sent =
       target === undefined
         ? undefined
-        : yield* turns.send(target, text, revises === true && target === current).pipe(
+        : yield* turns.send(target, text, revises === true).pipe(
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
@@ -1479,7 +1539,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (
         sent !== undefined && target !== undefined
           ? Effect.succeed(sent)
-          : turns.launch(text, using)
+          : turns.launch(text, yield* Ref.get(pillThread))
       )
         // Also when it could not be sent: no agent will read it, so no batch waits for it.
         .pipe(Effect.ensuring(Ref.set(routed, generation)))
@@ -1491,7 +1551,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       timing: { ...timing, receivedAt },
     });
     if (liveCallId !== undefined) yield* live?.registerHandoff(liveCallId, threadId) ?? Effect.void;
-    yield* Ref.set(session, threadId);
+    yield* setSession(threadId);
     yield* Ref.update(delivered, (all) => {
       if (!all.has(threadId)) return all;
       const next = new Map(all);
@@ -1499,7 +1559,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       return next;
     });
     yield* joinPill(threadId, sent === undefined);
-    yield* Ref.set(owner, threadId);
+    yield* Ref.set(pillThread, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Thinking");
   });
 
@@ -1515,11 +1575,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       return;
     }
     const receivedAt = event.timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
-    const using = yield* Ref.get(owner);
-    const running = using !== undefined && (yield* turns.current(using))?.running === true;
-    const current = yield* Ref.get(session);
     // An utterance stays pinned to the thread its first revision went to.
-    const target = existing?.threadId ?? (running ? using : current);
+    const target = existing?.threadId ?? (yield* Ref.get(session));
     if (!event.final && target !== undefined && !(yield* turns.canSteer(target))) {
       yield* Ref.update(routed, (n) => Math.max(n, event.generation));
       yield* ackUtterance(event.id, event.rev, "dropped");
@@ -1543,7 +1600,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const deliveredResult = yield* (
       sent !== undefined && target !== undefined
         ? Effect.succeed(sent)
-        : turns.launch(event.text, using, revision)
+        : turns.launch(event.text, yield* Ref.get(pillThread), revision)
     ).pipe(Effect.ensuring(Ref.update(routed, (n) => Math.max(n, event.generation))));
     const { threadId } = deliveredResult;
     yield* Ref.update(utterances, (all) =>
@@ -1563,9 +1620,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         final: event.final,
       },
     });
-    yield* Ref.set(session, threadId);
+    yield* setSession(threadId);
     yield* joinPill(threadId, sent === undefined);
-    yield* Ref.set(owner, threadId);
+    yield* Ref.set(pillThread, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Listening");
     yield* ackUtterance(event.id, event.rev, "dispatched");
   });
@@ -1645,7 +1702,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         return next;
       });
     }
-    yield* Ref.set(owner, threadId);
+    yield* Ref.set(desktopThread, threadId);
   });
 
   const ready = Effect.gen(function* () {
@@ -1845,7 +1902,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           : event.kind === "closed"
             ? Ref.set(pillOpen, false).pipe(
                 Effect.andThen(
-                  Ref.getAndSet(session, undefined).pipe(
+                  setSession(undefined).pipe(
                     Effect.flatMap((closedThread) =>
                       closedThread === undefined
                         ? Effect.void
@@ -2352,12 +2409,34 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
+  const useThread = Effect.fn("DesktopControl.useThread")(function* (
+    threadId: ThreadId | undefined,
+  ) {
+    yield* ready;
+    const name = threadId === undefined ? null : yield* turns.titleOf(threadId);
+    if (threadId === undefined || name === null) {
+      return yield* unavailable(
+        "There is no open thread with that id. Find it with t3_thread_list, then try again.",
+      );
+    }
+    yield* setSession(threadId);
+    yield* joinPill(threadId, false);
+    yield* Ref.set(pillThread, threadId);
+    // The pill may still show the thread it left as working.
+    const working = (yield* turns.current(threadId))?.running === true;
+    yield* Ref.set(title, "");
+    yield* show(working, working ? "Working" : "");
+    yield* helper.answer(`Now talking to "${name}"`).pipe(Effect.ignore);
+    return { threadId, title: name };
+  });
+
   return DesktopControl.of({
     observe,
     snapshot,
     act,
     extended,
     speakReply,
+    useThread,
     openLauncher,
     show: showAnswer,
   });
@@ -2730,7 +2809,12 @@ export const layer = Layer.effect(DesktopControl, make()).pipe(
 /** Opens the pill from The Hub's own interface; refuses while the `desktop_control` flag is off. */
 export class DesktopLauncher extends Context.Service<
   DesktopLauncher,
-  { readonly open: Effect.Effect<void, DesktopControlUnavailableError> }
+  {
+    readonly open: Effect.Effect<void, DesktopControlUnavailableError>;
+    readonly useThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<TandemUseThreadResult, DesktopControlUnavailableError>;
+  }
 >()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
 
 const toUnavailable = (error: DesktopControlError) =>
@@ -2746,6 +2830,16 @@ export const openLauncher = (launcher: Option.Option<DesktopLauncher["Service"]>
     onSome: (found) => found.open,
   });
 
+/** Makes a thread the pill's, from The Hub's own interface. */
+export const useThread = (
+  launcher: Option.Option<DesktopLauncher["Service"]>,
+  threadId: ThreadId,
+) =>
+  Option.match(launcher, {
+    onNone: () => Effect.fail(launcherOff()),
+    onSome: (found) => found.useThread(threadId),
+  });
+
 /** Built at startup, so the helper and its pill are up whenever desktop control is on. */
 export const layerLauncher = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
@@ -2753,13 +2847,21 @@ export const layerLauncher = Layer.unwrap(
       ? Layer.effect(
           DesktopLauncher,
           Effect.map(DesktopControl, (desktop) =>
-            DesktopLauncher.of({ open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)) }),
+            DesktopLauncher.of({
+              open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)),
+              useThread: Effect.fn("DesktopLauncher.useThread")(function* (threadId) {
+                return yield* desktop.useThread(threadId).pipe(Effect.mapError(toUnavailable));
+              }),
+            }),
           ),
         ).pipe(Layer.provide(layer))
       : Layer.succeed(
           DesktopLauncher,
           DesktopLauncher.of({
             open: Effect.fail(launcherOff()),
+            useThread: Effect.fn("DesktopLauncher.useThread")(function* () {
+              return yield* launcherOff();
+            }),
           }),
         ),
   ),
