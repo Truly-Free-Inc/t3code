@@ -228,10 +228,22 @@ connection drops, the session runs the earlier design for as long as needed:
   thread, so it runs on an internal, hidden thread used only as transport (open question 12). The
   model answers with one tool call (`tandem_orchestrate`, backed by a `TandemSession` method). One
   packet per event is the usage control.
-- **Decision engine (candidate).** TruSphere's decision engine (Kev's "System One",
-  `apps/server/src/bots/Kev.ts`, `KevBinding.ts`), now on in production, could gate which events
-  reach the subscription model at all. It fails open. Its real latency is pending from a separate
-  thread (open question 11).
+- **Decision engine as the board judge (candidate).** TruSphere's decision engine (Kev's "System
+  One", `apps/server/src/bots/Kev.ts`, `KevBinding.ts`; Hub tool in #229), now on in production, can
+  answer the board question itself: given the board and the new event, `leave`, `merge`, `pop` or
+  `start`, and whether the event is about each bubble. Measured 2026-12-29 on production TruSphere
+  with Braden's binding, five boards of two bubbles (one armed, one not) plus a new utterance, one
+  call each with three questions, about 293 input tokens and $0.00003 per call: **5 of 5 correct;
+  round trip 304 / 351 / 470 ms (min / median / max) warm, 659 ms on a cold connection**; signing
+  adds 5 ms or less. That beats the subscription model's target, so on the fallback the judge
+  decides board actions and the subscription model is asked only for text (`add`, `steer`, `reply`).
+  Five cases is a small sample, and the times are round trips only: TruSphere passes OpenRouter's
+  reply through with no `Server-Timing`, so the model's own share is unknown (TruSphere could add
+  it). Limits matter: TruSphere allows 60 calls a minute per person and 20 a minute per
+  `X-Kev-Bot` label, and every agent call uses `hub-agent` today, so Tandem needs its own label or
+  a raised per-label limit. It is called at event boundaries, never on partial transcripts, where
+  0.3 to 0.5 s would lag behind speech. It fails open: no answer means the subscription model
+  decides (open question 11).
 - **Last resort.** If the subscription model is slow or near its limit too, the finished text goes
   to today's Tandem thread as in doc 21.
 
@@ -391,8 +403,8 @@ The board, event and action contracts go in `packages/contracts` so every client
 - **The user's subscription:** every bubble, and the fallback orchestrator.
 - **Kokoro** for speaking back; **local Parakeet** (`SpeechService`) or **Apple
   `SpeechTranscriber`** for fallback hearing.
-- **Decision engine (candidate gate on the fallback):** TruSphere's, through the existing Kev
-  binding; needs a signed-in server and fails open.
+- **Decision engine (candidate board judge on the fallback):** TruSphere's, through the existing
+  Kev binding and #229's tool; needs a signed-in server, its own `X-Kev-Bot` label, and fails open.
 - **Holo click finder:** direct URL or through TruSphere, as today.
 
 ## How we will know it works
@@ -407,7 +419,8 @@ times from the helper's monotonic clock and the `tandem.voice` log.
 | Pause start to first action, on the call                  | from the spike; a few hundred ms expected    |
 | Correction word to `steer` applied, on the call           | from the spike                               |
 | Concurrent calls per box at those latencies               | from the spike                               |
-| Event to actions, on the fallback                         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target) |
+| Board judgement on the fallback (decision engine)         | measured: 351 ms median warm, 5 of 5 correct |
+| Text actions on the fallback (subscription model)         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target) |
 | Share of speech on the fallback, and why                  | reported, not targeted                       |
 | Correction to wrong bubble stopped                        | p90 ≤ 0.5 s if driving, ≤ 1.5 s otherwise    |
 | Addition delivered to its bubble                          | p90 ≤ one slice                              |
@@ -491,8 +504,9 @@ phases in this doc; each ships behind the setting and a person turns it on.
    design unless you ask.
 10. **Replies:** always spoken and shown, or spoken only when the user spoke? A timed fade in
     addition to clearing on subject change?
-11. **The decision engine on the fallback:** gate events with it once its latency is in, or send
-    every event to the subscription model?
+11. **The decision engine on the fallback:** make it the board judge (measured 351 ms median warm,
+    5 of 5 correct on a small set), with a Tandem `X-Kev-Bot` label or a raised limit, after a larger
+    labelled set? Or send every event to the subscription model?
 12. **The fallback model's transport:** accept a hidden internal thread for its provider session,
     or build a thread-less provider session first?
 13. **The live board after a restart:** acceptable to lose it (threads and ledger tasks survive), or
