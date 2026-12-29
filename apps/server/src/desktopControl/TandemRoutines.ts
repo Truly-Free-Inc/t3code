@@ -36,7 +36,7 @@ const ANY_SCREEN = { width: Number.MAX_SAFE_INTEGER, height: Number.MAX_SAFE_INT
 const DEFAULT_LIMIT = 25;
 const DEFAULT_CLIP_SECONDS = 5;
 export const CAPTURE_MAX_FILES = 50;
-export const CAPTURE_MAX_BYTES = 100 * 1024 * 1024;
+const CAPTURE_MAX_BYTES = 100 * 1024 * 1024;
 /** Retries come right after the call they repeat, so only recent keys are kept. */
 const REMEMBERED_KEYS = 100;
 
