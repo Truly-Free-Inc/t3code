@@ -1,0 +1,91 @@
+import { ManagedRelay, setManagedRelaySession } from "@t3tools/client-runtime/relay";
+import {
+  createTeamRelayAccountController,
+  finishTruSphereSignIn,
+  revokeTeamRelayKey,
+  startTruSphereSignIn,
+} from "@t3tools/client-runtime/team-relay-account";
+import {
+  reportAtomCommandResult,
+  runAtomCommand,
+  settleAsyncResult,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as WebBrowser from "expo-web-browser";
+
+import { whenProtectedDataAvailable } from "../../lib/protectedData";
+import { runtime } from "../../lib/runtime";
+import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  getComposerCloudAccountId,
+  restoreCloudComposerDrafts,
+} from "../../state/use-composer-drafts";
+import { dismissMessagingNotifications } from "../messaging/messagingNotifications";
+import { clearMessagingPrefs } from "../messaging/messagingPrefsStore";
+import { removeCloudEnvironments } from "./cloud-drafts";
+import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
+import { deleteDpopProofKey } from "./dpop";
+import { resolveTeamRelayPublicConfig } from "./publicConfig";
+import {
+  deleteStoredTeamRelayAccount,
+  getTeamRelayAccount,
+  loadStoredTeamRelayAccount,
+  registerTeamRelayInactiveHandler,
+  saveStoredTeamRelayAccount,
+  setTeamRelayAccountLoaded,
+  setTeamRelayAccountState,
+} from "./teamRelayAccountStore";
+
+const controller = createTeamRelayAccountController({
+  getConfig: resolveTeamRelayPublicConfig,
+  getCurrentAccount: getTeamRelayAccount,
+  setCurrentAccount: setTeamRelayAccountState,
+  setLoaded: setTeamRelayAccountLoaded,
+  setManagedSession: (session) => setManagedRelaySession(appAtomRegistry, session),
+  loadStoredAccount: async () => {
+    // A launch in the background while the phone is locked can't read the keychain yet.
+    await whenProtectedDataAvailable();
+    return loadStoredTeamRelayAccount();
+  },
+  saveStoredAccount: saveStoredTeamRelayAccount,
+  deleteStoredAccount: deleteStoredTeamRelayAccount,
+  deleteDpopProofKey,
+  startSignIn: (input) => runtime.runPromiseExit(startTruSphereSignIn(input)),
+  openBrowserAuth: (authorizeUrl, returnUrl) =>
+    WebBrowser.openAuthSessionAsync(authorizeUrl, returnUrl),
+  finishSignIn: (input) => runtime.runPromiseExit(finishTruSphereSignIn(input)),
+  revokeKey: (account) => runtime.runPromiseExit(revokeTeamRelayKey(account)),
+  getDraftOwner: getComposerCloudAccountId,
+  restoreDrafts: restoreCloudComposerDrafts,
+  cleanUpAccountData: async (accountId) => {
+    const [prefs, removal, reset] = await Promise.all([
+      settleAsyncResult(async () => {
+        await Promise.all([clearMessagingPrefs(), dismissMessagingNotifications()]);
+        return Exit.void;
+      }),
+      runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
+        reportFailure: false,
+        reportDefect: false,
+      }),
+      settleAsyncResult(() =>
+        runtime.runPromiseExit(
+          ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
+        ),
+      ),
+    ]);
+    for (const result of [prefs, removal, reset]) {
+      reportAtomCommandResult(result, { label: "team relay account cleanup" });
+    }
+    if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
+  },
+  requestOnboarding: requestConnectOnboarding,
+  clearOnboarding: clearConnectOnboardingRequest,
+});
+
+registerTeamRelayInactiveHandler(controller.handleInactiveKey);
+
+export const restoreTeamRelayAccount = controller.restore;
+export const signInWithTruSphere = controller.signIn;
+export const signOutOfTruSphere = controller.signOut;
