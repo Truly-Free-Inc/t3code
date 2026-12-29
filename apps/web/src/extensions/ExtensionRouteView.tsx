@@ -19,9 +19,23 @@ export function ExtensionRouteView({
     return <EmptyState title={gt`This page isn't available here.`} />;
   }
   const RouteComponent = match.route.component;
+  const route = <RouteComponent params={match.params} placement={placement} />;
   return (
     <ExtensionHostProvider>
-      <RouteComponent params={match.params} placement={placement} />
+      {placement === "page" ? (
+        // A page reaches the window's top-right corner, where Windows and Linux draw the native
+        // window controls over it. The extension draws its own headers, so keep their actions
+        // clear of the controls here. `contents` leaves the extension's layout untouched; a pane
+        // sits under the host's own bar, which already reserves the corner.
+        <div
+          data-slot="extension-page"
+          className="contents wco:[&_header]:pr-(--workspace-native-controls-inset)"
+        >
+          {route}
+        </div>
+      ) : (
+        route
+      )}
     </ExtensionHostProvider>
   );
 }
