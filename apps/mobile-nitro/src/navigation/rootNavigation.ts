@@ -721,10 +721,7 @@ export function installAppLinks(): void {
   installed = true;
   const platform = t3Platform();
   platform.setOpenURLListener((url) => {
-    if (url.includes("://auth/trusphere-return")) {
-      void handleTruSphereReturnUrl(url);
-      return;
-    }
+    if (handleTruSphereReturnUrl(url)) return;
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);
   });

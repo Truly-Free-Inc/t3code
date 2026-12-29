@@ -253,7 +253,6 @@ export function MessageActionSheet(props: {
   readonly canReact: boolean;
   readonly canThread: boolean;
   readonly canForward: boolean;
-  readonly canPin: boolean;
   readonly isSaved: boolean;
   readonly readOnly: boolean;
   readonly onReact: (emoji: string) => void;
@@ -262,7 +261,6 @@ export function MessageActionSheet(props: {
   readonly onForward: () => void;
   readonly onCopyText: () => void;
   readonly onCopyLink: () => void;
-  readonly onTogglePin: () => void;
   readonly onToggleSave: () => void;
   readonly onRemind: (preset: ReminderPreset) => void;
   readonly onMarkUnread: () => void;
@@ -327,12 +325,6 @@ export function MessageActionSheet(props: {
             <ActionRow label={gt`Copy text`} onPress={closeAnd(props.onCopyText)} />
           ) : null}
           <ActionRow label={gt`Copy link`} onPress={closeAnd(props.onCopyLink)} />
-          {props.canPin && !props.readOnly ? (
-            <ActionRow
-              label={props.message.pinned ? gt`Unpin message` : gt`Pin message`}
-              onPress={closeAnd(props.onTogglePin)}
-            />
-          ) : null}
           <ActionRow
             label={props.isSaved ? gt`Remove from saved` : gt`Save message`}
             onPress={closeAnd(props.onToggleSave)}

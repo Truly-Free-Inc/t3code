@@ -35,7 +35,6 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   TeamRelayChatAction,
-  TeamRelayChatHistory,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
   TeamRelayChatSearchHit,
@@ -112,7 +111,12 @@ function Conversation(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const prefs = useMessagingPrefs();
   const newest = AsyncResult.getOrElse(
-    useAtomValue(teamRelayEnvironment.chatHistory({ environmentId, input: { conversation } })),
+    useAtomValue(
+      teamRelayEnvironment.chatHistory({
+        environmentId,
+        input: { conversation, ...(rootId !== null ? { threadRootId: rootId } : {}) },
+      }),
+    ),
     () => null,
   );
   const live = AsyncResult.getOrElse(
@@ -130,6 +134,7 @@ function Conversation(props: {
   const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
   const lastReadSent = useRef<string | null>(null);
   const lastTypedSent = useRef(0);
+  const forwarding = useRef(false);
   const [presenceNow, setPresenceNow] = useState(() => Date.now());
 
   // Presence statuses lapse on this device's clock.
@@ -145,12 +150,7 @@ function Conversation(props: {
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
   const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
-  const [rootPage, setRootPage] = useState<TeamRelayChatHistory | null>(null);
-  const rootFetched = useRef(false);
-  const items = mergeConversation(
-    [newest, rootPage].filter((page) => page !== null),
-    live,
-  );
+  const items = mergeConversation(newest === null ? [] : [newest], live);
   const shown: ReadonlyArray<MessagingTimelineItem> =
     rootId === null
       ? channelTimeline(items)
@@ -202,23 +202,6 @@ function Conversation(props: {
     }
     return result.value;
   };
-
-  const rootMissing =
-    rootId !== null &&
-    newest !== null &&
-    !items.some((item) => item.kind === "message" && item.message.id === rootId);
-  // A thread on an older message isn't in the newest page, so its page is fetched from the relay once.
-  useEffect(() => {
-    if (!rootMissing || rootId === null || rootFetched.current) return;
-    rootFetched.current = true;
-    void run(
-      {
-        _tag: "fetchAround",
-        around: { conversation, eventId: rootId, before: 0, after: 100 },
-      },
-      m(msg("Couldn't load this thread's first message.")),
-    ).then((result) => setRootPage(result?.around ?? null));
-  });
 
   const read = readCursorAction({ conversation, items, me: overview.me, channel });
   const readKey = read?._tag === "setReadCursor" ? (read.cursor?.eventId ?? null) : null;
@@ -451,7 +434,13 @@ function Conversation(props: {
       <ForwardPickerPanel
         overview={overview}
         onClose={() => setForwardingMessage(null)}
-        onSelect={(destination) => void forwardTo(destination)}
+        onSelect={(destination) => {
+          if (forwarding.current) return;
+          forwarding.current = true;
+          void forwardTo(destination).finally(() => {
+            forwarding.current = false;
+          });
+        }}
       />
     );
   }
@@ -515,7 +504,6 @@ function Conversation(props: {
                   canReact={!readOnly && groupId !== null}
                   canThread={!readOnly && groupId !== null && rootId === null}
                   canForward={groupId !== null}
-                  canPin={!readOnly && groupId !== null}
                   readOnly={readOnly}
                   onOpenThread={() => openThread(item.message.id)}
                   onQuoteReply={() => {
@@ -549,23 +537,6 @@ function Conversation(props: {
                       }),
                       m(msg("Couldn't react.")),
                     );
-                  }}
-                  onTogglePin={() => {
-                    if (groupId === null) return;
-                    const nextPinned = !item.message.pinned;
-                    void run(
-                      {
-                        _tag: "pin",
-                        groupId,
-                        eventId: item.message.id,
-                        pinned: nextPinned,
-                        clientOperationId: newClientOperationId(),
-                      },
-                      m(msg("Couldn't update pin.")),
-                    ).then((done) => {
-                      if (done !== null)
-                        briefToast(nextPinned ? m(msg("Pinned")) : m(msg("Unpinned")));
-                    });
                   }}
                   onToggleSave={() => {
                     const saved = flipSavedMessage({
@@ -752,7 +723,6 @@ function MessageBlock(props: {
   readonly canReact: boolean;
   readonly canThread: boolean;
   readonly canForward: boolean;
-  readonly canPin: boolean;
   readonly readOnly: boolean;
   readonly onOpenThread: () => void;
   readonly onQuoteReply: () => void;
@@ -760,7 +730,6 @@ function MessageBlock(props: {
   readonly onCopyText: () => void;
   readonly onCopyLink: () => void;
   readonly onReact: (emoji: string) => void;
-  readonly onTogglePin: () => void;
   readonly onToggleSave: () => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
@@ -793,9 +762,6 @@ function MessageBlock(props: {
     ...(props.canForward ? [{ id: "forward", title: m(msg("Forward")) }] : []),
     ...(message.content.trim().length > 0 ? [{ id: "copy", title: m(msg("Copy text")) }] : []),
     { id: "copy-link", title: m(msg("Copy link")) },
-    ...(props.canPin
-      ? [{ id: "pin", title: message.pinned ? m(msg("Unpin message")) : m(msg("Pin message")) }]
-      : []),
     { id: "save", title: props.saved ? m(msg("Remove from saved")) : m(msg("Save message")) },
     { id: "unread", title: m(msg("Mark unread")) },
     ...(mine && props.canReact
@@ -813,7 +779,6 @@ function MessageBlock(props: {
     if (id === "forward") return props.onForward();
     if (id === "copy") return props.onCopyText();
     if (id === "copy-link") return props.onCopyLink();
-    if (id === "pin") return props.onTogglePin();
     if (id === "save") return props.onToggleSave();
     if (id === "unread") return props.onMarkUnread();
     if (id === "edit") return props.onEdit();
