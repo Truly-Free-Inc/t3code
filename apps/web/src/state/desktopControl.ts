@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "@t3tools/client-runtime/state/runtime";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -21,6 +24,16 @@ export const desktopTandemTasksUpdate = createEnvironmentRpcCommand(connectionAt
   label: "environment-data:desktop:tandem-tasks-update",
   tag: WS_METHODS.desktopTandemTasksUpdate,
 });
+
+/** Which voices TruSphere lets this environment's signed-in user pick. */
+export const desktopTandemVoiceAvailability = createEnvironmentRpcQueryAtomFamily(
+  connectionAtomRuntime,
+  {
+    label: "environment-data:desktop:tandem-voice-availability",
+    tag: WS_METHODS.desktopTandemVoiceAvailability,
+    staleTimeMs: 30_000,
+  },
+);
 
 /** Opens desktop control's pill on this Mac; null unless its server runs with desktop control. */
 export function useDesktopLauncher(): (() => void) | null {

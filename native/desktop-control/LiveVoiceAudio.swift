@@ -13,6 +13,7 @@ final class LiveVoiceAudioIO {
   private var converter: AVAudioConverter?
   private var isPlayingAudio = false
   private var pendingBuffers = 0
+  private var configObserver: NSObjectProtocol?
 
   /// Target capture format expected by Gemini Live: 16 kHz mono Int16 PCM.
   private let captureFormat = AVAudioFormat(
@@ -38,8 +39,19 @@ final class LiveVoiceAudioIO {
   var onLevel: ((Float) -> Void)?
   var onLocalBargeIn: (() -> Void)?
 
-  func start() throws {
-    try queue.sync {
+  func start(_ done: @escaping (Error?) -> Void) {
+    queue.async {
+      do {
+        try self.openLocked()
+        done(nil)
+      } catch {
+        self.teardownLocked()
+        done(error)
+      }
+    }
+  }
+
+  private func openLocked() throws {
       teardownLocked()
 
       let engine = AVAudioEngine()
@@ -69,6 +81,8 @@ final class LiveVoiceAudioIO {
           userInfo: [NSLocalizedDescriptionKey: "Could not create 16 kHz PCM converter"]
         )
       }
+      // Voice processing can report several channels; the first is the cleaned-up voice.
+      converter.channelMap = [0]
       self.converter = converter
 
       // ~40 ms frames for low latency streaming (~640 samples @ 16 kHz = 1280 bytes).
@@ -83,11 +97,19 @@ final class LiveVoiceAudioIO {
 
       self.engine = engine
       self.playerNode = player
-    }
+      // Headphones coming or going stop the engine; open it again on the new device.
+      configObserver = NotificationCenter.default.addObserver(
+        forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+      ) { [weak self] _ in
+        self?.queue.asyncAfter(deadline: .now() + 0.3) {
+          guard let self, let engine = self.engine, !engine.isRunning else { return }
+          try? self.openLocked()
+        }
+      }
   }
 
   func stop() {
-    queue.sync { teardownLocked() }
+    queue.async { self.teardownLocked() }
   }
 
   /// Enqueue a 24 kHz mono signed 16-bit little-endian PCM chunk for immediate playback.
@@ -187,6 +209,8 @@ final class LiveVoiceAudioIO {
   }
 
   private func teardownLocked() {
+    if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+    configObserver = nil
     if let engine {
       engine.inputNode.removeTap(onBus: 0)
       playerNode?.stop()

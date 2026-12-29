@@ -74,6 +74,23 @@ export function tandemVoiceProviderOptions(
   return options;
 }
 
+/** What Settings says under the voice picker: Google's notice whenever Gemini Live is on offer. */
+export function tandemVoiceProviderDescription(
+  options: ReadonlyArray<TandemVoiceProviderOption>,
+  resolve: M = mSource,
+): string {
+  const notice = options.find((option) => option.id === "gemini_live")?.privacyNotice ?? null;
+  if (notice === null) return resolve(msg("Speech is turned into text on this Mac."));
+  return [
+    resolve(
+      msg(
+        "Gemini Live talks with you while the pill listens, and hands real work to the Tandem agent. The switches below are for Apple voice only.",
+      ),
+    ),
+    notice,
+  ].join(" ");
+}
+
 /** Effective voice provider: falls back to Apple if Gemini Live is no longer permitted by TruSphere. */
 export function effectiveTandemVoiceProvider(
   saved: TandemVoiceProvider,

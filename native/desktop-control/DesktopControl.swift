@@ -566,7 +566,23 @@ func handle(_ line: String) async {
     onMain {
       launcher.carefulVoice = careful
       launcher.realtimeVoice = realtime
+      launcher.voiceProvider = request["provider"] as? String ?? "apple"
     }
+    answer([:])
+  case "live-session":
+    guard let grant = request["grant"] as? [String: Any], let config = LiveVoiceSessionConfig(grant) else {
+      return reply(["id": id, "ok": false, "error": "bad-grant"])
+    }
+    onMain { launcher.liveSession(config) }
+    answer([:])
+  case "live-unavailable":
+    let message = request["message"] as? String ?? ""
+    onMain { launcher.liveUnavailable(message) }
+    answer([:])
+  case "live-result":
+    let callId = request["callId"] as? String ?? ""
+    let summary = request["summary"] as? String ?? ""
+    onMain { launcher.liveResult(callId: callId, summary: summary) }
     answer([:])
   case "stream":
     let fps = min(max(request["fps"] as? Int ?? 0, 0), 2)

@@ -2,14 +2,44 @@
 // model as the tool result, so it is spoken once. Usage reports carry counts only, never audio or
 // transcripts.
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  TruSphereVoiceSessionGrant,
+import {
+  type TruSphereVoiceSessionGrant,
   TruSphereVoiceUsageInput,
 } from "@t3tools/contracts/tandemVoice";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
 import type * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
+
+/** The pill's mic went on, or its provider asked for a new connection (`resumptionHandle`). */
+export const HelperLiveStart = Schema.Struct({
+  event: Schema.Literal("live-start"),
+  resumptionHandle: Schema.optional(Schema.String),
+});
+/** The live model passed on a request; `callId` waits for the agent's answer. */
+export const HelperLiveHandoff = Schema.Struct({
+  event: Schema.Literal("live-handoff"),
+  callId: Schema.String,
+  request: Schema.String,
+  verbatim: Schema.String,
+  generation: Schema.optional(Schema.Int),
+  interrupt: Schema.optional(Schema.Boolean),
+  sentAt: Schema.optional(Schema.Number),
+});
+/** A connection closed, with what it used. */
+export const HelperLiveUsage = Schema.Struct({
+  event: Schema.Literal("live-usage"),
+  sessionId: Schema.String,
+  ...TruSphereVoiceUsageInput.fields,
+});
+export type LiveVoiceEvent =
+  | { readonly kind: "start"; readonly resumptionHandle?: string }
+  | {
+      readonly kind: "usage";
+      readonly sessionId: string;
+      readonly usage: TruSphereVoiceUsageInput;
+    };
 
 const MAX_SPOKEN_SUMMARY_CHARS = 240;
 
@@ -47,9 +77,8 @@ export function summarizeForLiveVoice(raw: string): string {
   return `${(wordEnd >= 60 ? cut.slice(0, wordEnd) : cut).trim()}…`;
 }
 
-/** Format user words from a live voice handoff for the Tandem thread so they stay in chat history. */
+/** A handoff as the agent reads it: the user's own words first, then the live model's reading of them. */
 export function formatLiveVoiceThreadPrompt(input: {
-  readonly providerLabel: string;
   readonly userVerbatim: string;
   readonly request: string;
 }): string {
@@ -57,9 +86,9 @@ export function formatLiveVoiceThreadPrompt(input: {
   const request = input.request.trim();
   const primary = verbatim !== "" ? verbatim : request;
   if (request !== "" && verbatim !== "" && request.toLowerCase() !== verbatim.toLowerCase()) {
-    return `[From the Tandem pill · ${input.providerLabel}]\n\n${primary}\n\n[Live voice summary: ${request}]`;
+    return `${primary}\n\n[Live voice summary: ${request}]`;
   }
-  return `[From the Tandem pill · ${input.providerLabel}]\n\n${primary}`;
+  return primary;
 }
 
 export interface LiveVoiceBridge {

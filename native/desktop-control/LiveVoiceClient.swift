@@ -15,6 +15,20 @@ struct LiveVoiceSessionConfig {
   let privacyNotice: String
 }
 
+extension LiveVoiceSessionConfig {
+  init?(_ grant: [String: Any]) {
+    guard let sessionId = grant["sessionId"] as? String, let provider = grant["provider"] as? String,
+      let endpoint = grant["endpoint"] as? String, let token = grant["token"] as? String
+    else { return nil }
+    self.init(
+      sessionId: sessionId, provider: provider, model: grant["model"] as? String ?? "",
+      authMode: grant["authMode"] as? String ?? "relay", endpoint: endpoint, token: token,
+      maxDurationSeconds: grant["maxDurationSeconds"] as? Int,
+      setup: grant["setup"] as? [String: Any] ?? [:],
+      privacyNotice: grant["privacyNotice"] as? String ?? "")
+  }
+}
+
 /// Usage metadata reported back to TruSphere when a live voice session ends (no audio/transcripts).
 struct LiveVoiceUsageSnapshot {
   let sessionId: String
@@ -27,6 +41,13 @@ struct LiveVoiceUsageSnapshot {
   let textOutputTokens: Int
   let closeReason: String
 
+  static func unused(sessionId: String, closeReason: String) -> LiveVoiceUsageSnapshot {
+    LiveVoiceUsageSnapshot(
+      sessionId: sessionId, durationSeconds: 0, audioInputTokens: 0, audioCachedInputTokens: 0,
+      textInputTokens: 0, textCachedInputTokens: 0, audioOutputTokens: 0, textOutputTokens: 0,
+      closeReason: closeReason)
+  }
+
   func toEventDict() -> [String: Any] {
     [
       "event": "live-usage",
@@ -38,6 +59,7 @@ struct LiveVoiceUsageSnapshot {
       "textCachedInputTokens": textCachedInputTokens,
       "audioOutputTokens": audioOutputTokens,
       "textOutputTokens": textOutputTokens,
+      "closed": true,
       "closeReason": closeReason,
     ]
   }
@@ -59,11 +81,13 @@ protocol LiveVoiceTransportDelegate: AnyObject {
 /// Provider-swappable live voice WebSocket transport.
 protocol LiveVoiceTransport: AnyObject {
   var delegate: LiveVoiceTransportDelegate? { get set }
-  func connect(config: LiveVoiceSessionConfig)
+  /// `awaiting`: handoffs a previous connection left open, whose answers this one will carry.
+  func connect(config: LiveVoiceSessionConfig, awaiting: Set<String>)
   func sendAudioPcm16k(_ pcm: Data)
   func sendHandoffResult(callId: String, summary: String)
   func speakText(_ text: String)
-  func close(reason: String)
+  /// False when it never connected, so no usage follows.
+  func close(reason: String) -> Bool
 }
 
 /// WebSocket client for Google Gemini Live (`BidiGenerateContentConstrained` with ephemeral token,
@@ -96,8 +120,12 @@ final class GeminiLiveTransport: LiveVoiceTransport {
   private var latestResumptionHandle: String?
   private var reconnectRequested = false
   private var pendingHandoffs: Set<String> = []
+  /// Held until setup completes: about 3 s of 40 ms audio chunks, and any words to speak or answer.
+  private var earlyAudio: [Data] = []
+  private var earlyFrames: [[String: Any]] = []
+  private let maxEarlyAudio = 75
 
-  func connect(config: LiveVoiceSessionConfig) {
+  func connect(config: LiveVoiceSessionConfig, awaiting: Set<String>) {
     queue.async { [weak self] in
       guard let self else { return }
       self.teardownLocked()
@@ -107,6 +135,7 @@ final class GeminiLiveTransport: LiveVoiceTransport {
       self.startedAt = Date()
       self.lastActivityAt = Date()
       self.resetCountersLocked()
+      self.pendingHandoffs = awaiting
 
       guard let url = URL(string: config.endpoint) else {
         self.finishLocked(reason: "error", error: "Invalid voice session endpoint")
@@ -139,7 +168,17 @@ final class GeminiLiveTransport: LiveVoiceTransport {
   func sendAudioPcm16k(_ pcm: Data) {
     guard !pcm.isEmpty else { return }
     queue.async { [weak self] in
-      guard let self, !self.isClosed, self.isSetupComplete else { return }
+      guard let self, !self.isClosed else { return }
+      guard self.isSetupComplete else {
+        if self.earlyAudio.count == self.maxEarlyAudio { self.earlyAudio.removeFirst() }
+        self.earlyAudio.append(pcm)
+        return
+      }
+      self.sendAudioLocked(pcm)
+    }
+  }
+
+  private func sendAudioLocked(_ pcm: Data) {
       let frame: [String: Any] = [
         "realtimeInput": [
           "audio": [
@@ -148,8 +187,11 @@ final class GeminiLiveTransport: LiveVoiceTransport {
           ],
         ],
       ]
-      self.sendJsonLocked(frame)
-    }
+      sendJsonLocked(frame)
+  }
+
+  private func sendWhenReadyLocked(_ frame: [String: Any]) {
+    if isSetupComplete { sendJsonLocked(frame) } else { earlyFrames.append(frame) }
   }
 
   func sendHandoffResult(callId: String, summary: String) {
@@ -168,7 +210,7 @@ final class GeminiLiveTransport: LiveVoiceTransport {
           ],
         ],
       ]
-      self.sendJsonLocked(frame)
+      self.sendWhenReadyLocked(frame)
     }
   }
 
@@ -177,7 +219,7 @@ final class GeminiLiveTransport: LiveVoiceTransport {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     queue.async { [weak self] in
-      guard let self, !self.isClosed, self.isSetupComplete else { return }
+      guard let self, !self.isClosed else { return }
       self.lastActivityAt = Date()
       let frame: [String: Any] = [
         "clientContent": [
@@ -194,13 +236,16 @@ final class GeminiLiveTransport: LiveVoiceTransport {
           "turnComplete": true,
         ],
       ]
-      self.sendJsonLocked(frame)
+      self.sendWhenReadyLocked(frame)
     }
   }
 
-  func close(reason: String) {
-    queue.async { [weak self] in
-      self?.finishLocked(reason: reason, error: nil)
+  @discardableResult
+  func close(reason: String) -> Bool {
+    queue.sync { () -> Bool in
+      guard config != nil else { return false }
+      finishLocked(reason: reason, error: nil)
+      return true
     }
   }
 
@@ -239,6 +284,10 @@ final class GeminiLiveTransport: LiveVoiceTransport {
     if json["setupComplete"] != nil, !isSetupComplete {
       isSetupComplete = true
       lastActivityAt = Date()
+      for pcm in earlyAudio { sendAudioLocked(pcm) }
+      for frame in earlyFrames { sendJsonLocked(frame) }
+      earlyAudio = []
+      earlyFrames = []
       if let cfg = config {
         delegate?.liveVoiceDidConnect(sessionId: cfg.sessionId, provider: cfg.provider)
       }
@@ -442,6 +491,8 @@ final class GeminiLiveTransport: LiveVoiceTransport {
     currentUserTranscript = ""
     reconnectRequested = false
     pendingHandoffs = []
+    earlyAudio = []
+    earlyFrames = []
   }
 }
 
@@ -457,98 +508,81 @@ func makeLiveVoiceTransport(for provider: String) -> LiveVoiceTransport {
   }
 }
 
-/// High-level coordinator combining `LiveVoiceAudioIO` and a swappable `LiveVoiceTransport`
-/// so `Launcher.swift` only needs minimal start/stop/handoff/speak hooks.
+/// The microphone, speaker and connection of one live conversation, across reconnects.
+/// Main thread only, apart from the transport's callbacks.
 final class LiveVoiceController: LiveVoiceTransportDelegate {
   private let audio = LiveVoiceAudioIO()
   private var transport: LiveVoiceTransport?
-  private(set) var isActive = false
-  private(set) var activeProvider: String?
+  /// The session in use. An older one that closes late only reports its usage.
+  private var sessionId: String?
+  private var awaiting: Set<String> = []
+
+  var isActive: Bool { sessionId != nil }
 
   var onLevel: ((Float) -> Void)?
-  var onConnected: ((String) -> Void)?
+  var onConnected: (() -> Void)?
   var onUserTranscript: ((String, Bool) -> Void)?
-  var onHandoff: ((String, String, String) -> Void)?
-  var onReconnectRequested: ((String, String?) -> Void)?
-  var onClosed: ((LiveVoiceUsageSnapshot, String?) -> Void)?
+  var onHandoff: ((_ callId: String, _ request: String, _ verbatim: String) -> Void)?
+  var onReconnectRequested: ((String?) -> Void)?
+  var onUsage: ((LiveVoiceUsageSnapshot) -> Void)?
+  /// The conversation ended without `stop`: idle, or an error.
+  var onEnded: ((String?) -> Void)?
 
-  /// Seamless swap to a newly minted credential (for goAway / >5-10 min sessions) without stopping mic/speaker audio.
-  func swapTransport(config: LiveVoiceSessionConfig) {
+  /// Starts the conversation, or moves a running one to a new session without stopping the audio.
+  func use(_ config: LiveVoiceSessionConfig) {
     let previous = transport
     let next = makeLiveVoiceTransport(for: config.provider)
     next.delegate = self
-    self.transport = next
-    self.activeProvider = config.provider
-    audio.onAudioChunk = { [weak next] pcm in
-      next?.sendAudioPcm16k(pcm)
+    transport = next
+    sessionId = config.sessionId
+    audio.onAudioChunk = { [weak next] pcm in next?.sendAudioPcm16k(pcm) }
+    if let previous {
+      _ = previous.close(reason: "session_expired")
+      return next.connect(config: config, awaiting: awaiting)
     }
-    next.connect(config: config)
-    previous?.delegate = nil
-    previous?.close(reason: "session_expired")
-  }
-
-  func start(config: LiveVoiceSessionConfig) {
-    stop(reason: "client_disconnect")
-    let transport = makeLiveVoiceTransport(for: config.provider)
-    transport.delegate = self
-    self.transport = transport
-    self.activeProvider = config.provider
-    self.isActive = true
-
     audio.onLevel = { [weak self] level in
       DispatchQueue.main.async { self?.onLevel?(level) }
     }
-    audio.onAudioChunk = { [weak transport] pcm in
-      transport?.sendAudioPcm16k(pcm)
-    }
-    audio.onLocalBargeIn = {
-      // Playback is already cut off inside LiveVoiceAudioIO; streaming audio continues so Gemini hears the barge-in.
-    }
-
-    do {
-      try audio.start()
-      transport.connect(config: config)
-    } catch {
-      isActive = false
-      activeProvider = nil
-      self.transport = nil
-      audio.stop()
-      let empty = LiveVoiceUsageSnapshot(
-        sessionId: config.sessionId,
-        durationSeconds: 0,
-        audioInputTokens: 0,
-        audioCachedInputTokens: 0,
-        textInputTokens: 0,
-        textCachedInputTokens: 0,
-        audioOutputTokens: 0,
-        textOutputTokens: 0,
-        closeReason: "error"
-      )
-      DispatchQueue.main.async { self.onClosed?(empty, error.localizedDescription) }
+    // Opening the voice-processing unit can take a second, so not on the main thread.
+    audio.start { [weak self] error in
+      DispatchQueue.main.async {
+        guard let self, self.sessionId == config.sessionId else { return }
+        guard let error else { return next.connect(config: config, awaiting: []) }
+        self.end()
+        self.onUsage?(.unused(sessionId: config.sessionId, closeReason: "error"))
+        self.onEnded?(error.localizedDescription)
+      }
     }
   }
 
   func stop(reason: String) {
+    guard let active = transport, let id = sessionId else { return }
+    end()
+    // Not connected yet, as while the microphone opens: nothing will report this session but us.
+    if !active.close(reason: reason) { onUsage?(.unused(sessionId: id, closeReason: reason)) }
+  }
+
+  private func end() {
     audio.stop()
-    let active = transport
     transport = nil
-    isActive = false
-    activeProvider = nil
-    active?.close(reason: reason)
+    sessionId = nil
+    awaiting = []
   }
 
   func deliverHandoffResult(callId: String, summary: String) {
+    awaiting.remove(callId)
     transport?.sendHandoffResult(callId: callId, summary: summary)
   }
 
+  /// Empty only cuts off what is being said.
   func speak(_ text: String) {
-    transport?.speakText(text)
+    if text.isEmpty { audio.interruptPlayback() } else { transport?.speakText(text) }
   }
 
   // MARK: LiveVoiceTransportDelegate
 
   func liveVoiceDidConnect(sessionId: String, provider: String) {
-    DispatchQueue.main.async { self.onConnected?(provider) }
+    DispatchQueue.main.async { if self.sessionId == sessionId { self.onConnected?() } }
   }
 
   func liveVoiceDidReceiveAudioPcm24k(_ pcm: Data) {
@@ -560,24 +594,27 @@ final class LiveVoiceController: LiveVoiceTransportDelegate {
   }
 
   func liveVoiceDidReceiveUserTranscript(_ text: String, final: Bool) {
-    DispatchQueue.main.async { self.onUserTranscript?(text, final) }
+    DispatchQueue.main.async { if self.isActive { self.onUserTranscript?(text, final) } }
   }
 
   func liveVoiceDidRequestHandoff(callId: String, request: String, userVerbatim: String) {
-    DispatchQueue.main.async { self.onHandoff?(callId, request, userVerbatim) }
+    DispatchQueue.main.async {
+      guard self.isActive else { return }
+      self.awaiting.insert(callId)
+      self.onHandoff?(callId, request, userVerbatim)
+    }
   }
 
   func liveVoiceDidRequestReconnect(provider: String, resumptionHandle: String?) {
-    DispatchQueue.main.async { self.onReconnectRequested?(provider, resumptionHandle) }
+    DispatchQueue.main.async { if self.isActive { self.onReconnectRequested?(resumptionHandle) } }
   }
 
   func liveVoiceDidClose(usage: LiveVoiceUsageSnapshot, error: String?) {
-    audio.stop()
     DispatchQueue.main.async {
-      self.isActive = false
-      self.activeProvider = nil
-      self.transport = nil
-      self.onClosed?(usage, error)
+      self.onUsage?(usage)
+      guard self.sessionId == usage.sessionId else { return }
+      self.end()
+      self.onEnded?(error)
     }
   }
 }

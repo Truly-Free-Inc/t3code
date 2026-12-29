@@ -84,12 +84,11 @@ describe("LiveVoiceBridge", () => {
     expect(summary).not.toContain("https://example.com");
 
     const prompt = formatLiveVoiceThreadPrompt({
-      providerLabel: "Gemini Live",
       userVerbatim: "hey merge those two PRs and let me know",
       request: "Merge the open PRs and report back",
     });
-    expect(prompt).toContain("[From the Tandem pill · Gemini Live]");
-    expect(prompt).toContain("hey merge those two PRs and let me know");
-    expect(prompt).toContain("[Live voice summary: Merge the open PRs and report back]");
+    expect(prompt).toBe(
+      "hey merge those two PRs and let me know\n\n[Live voice summary: Merge the open PRs and report back]",
+    );
   });
 });
