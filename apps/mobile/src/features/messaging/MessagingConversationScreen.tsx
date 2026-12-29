@@ -401,6 +401,7 @@ function Conversation(props: {
         <MessagingConversationBar
           title={title}
           presence={peerPresence}
+          picture={peerPubkey === null ? undefined : avatarOf(peerPubkey).picture}
           inThread={rootId !== null}
           onOpenSettings={() => setSettingsOpen(true)}
         />
