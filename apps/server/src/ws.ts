@@ -192,6 +192,7 @@ import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as ClickFinder from "./desktopControl/ClickFinder.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
 import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -1322,6 +1323,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
   WS_METHODS.desktopOpenLauncher,
+  WS_METHODS.desktopClickFinderStatus,
   WS_METHODS.desktopTandemTasksList,
   WS_METHODS.desktopTandemTasksUpdate,
 ] as const;
@@ -2371,6 +2373,7 @@ export const layerServerConfigWsRpc = (options: {
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const desktopLauncher = yield* Effect.serviceOption(DesktopControl.DesktopLauncher);
+      const clickFinder = yield* Effect.serviceOption(ClickFinder.ClickFinder);
       const tandemTasks = yield* Effect.serviceOption(TandemTaskLedger.TandemTaskLedger);
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
@@ -2619,6 +2622,7 @@ export const layerServerConfigWsRpc = (options: {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
         [WS_METHODS.desktopOpenLauncher]: () => DesktopControl.openLauncher(desktopLauncher),
+        [WS_METHODS.desktopClickFinderStatus]: () => ClickFinder.statusOf(clickFinder),
         [WS_METHODS.desktopTandemTasksList]: (input) =>
           TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.list(input)),
         [WS_METHODS.desktopTandemTasksUpdate]: (input) =>

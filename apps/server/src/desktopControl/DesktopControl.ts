@@ -338,6 +338,8 @@ export class MacHelper extends Context.Service<
       working: boolean,
       text: string,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** What the pill says while a step is held up; empty goes back to "Thinking". */
+    readonly notice: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** The answer card under the pill, which Tandem now only clears (empty), as Skydive has none. */
     readonly reply: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /**
@@ -1708,6 +1710,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
+  /** Asks the click finder, and has the pill say so when other people's clicks hold this one up. */
+  const find = (frame: ClickFinder.Frame, description: string) =>
+    Effect.suspend(() => {
+      let told = false;
+      return finder
+        .locate(frame, description, (people) => {
+          told = true;
+          return helper.notice(`${people} people clicking, slower than usual`).pipe(Effect.ignore);
+        })
+        .pipe(
+          Effect.ensuring(
+            Effect.suspend(() => (told ? helper.notice("").pipe(Effect.ignore) : Effect.void)),
+          ),
+        );
+    });
+
   /** A description to global points: once on the frame, then zoomed in when shrunk past 2.5x or on an unchanged retry. */
   const locate = Effect.fn("DesktopControl.locate")(function* (
     display: HelperDisplay,
@@ -1718,7 +1736,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (threadId !== undefined && shot.capturedAt !== undefined) {
       yield* voiceTiming.observed(threadId, shot.capturedAt);
     }
-    const rough = yield* finder.locate(shot, description);
+    const rough = yield* find(shot, description);
     const x = display.x + (rough.x / 1000) * display.width;
     const y = display.y + (rough.y / 1000) * display.height;
     const normalizedDescription = description.trim().toLowerCase();
@@ -1749,7 +1767,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (threadId !== undefined && capturedAt !== undefined) {
       yield* voiceTiming.observed(threadId, capturedAt);
     }
-    const fine = yield* finder.locate({ data, ...size }, description);
+    const fine = yield* find({ data, ...size }, description);
     return {
       x: display.x + left + (fine.x / 1000) * width,
       y: display.y + top + (fine.y / 1000) * height,
@@ -2372,6 +2390,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const openLauncher = request({ op: "launcher" }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const status = (working: boolean, text: string) =>
     request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
+  const notice = (text: string) =>
+    request({ op: "notice", text }, Duration.seconds(5)).pipe(Effect.flatMap(done));
   const reply = (text: string) =>
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
@@ -2402,6 +2422,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     exits: Stream.fromPubSub(exits),
     openLauncher,
     status,
+    notice,
     reply,
     answer,
     speak,

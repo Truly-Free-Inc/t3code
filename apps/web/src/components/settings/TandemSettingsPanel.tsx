@@ -1,9 +1,13 @@
-import { tandemVoiceModePatch } from "@t3tools/client-runtime/tandem-settings";
+import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
+import { isTandemEnabled, tandemVoiceModePatch } from "@t3tools/client-runtime/tandem-settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
+import { clickFinderStatus } from "../../state/desktopControl";
+import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -153,7 +157,26 @@ function TaskLedgerRow() {
   );
 }
 
+/** Says how many people share the click finder, so a slow click doesn't look like a broken one. */
+function ClickFinderStatus({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+}) {
+  const m = useMessages();
+  const { data } = useEnvironmentQuery(clickFinderStatus({ environmentId, input: {} }));
+  if (data === null) return null;
+  const text = clickFinderStatusLabel(data, m);
+  return <span className="block tabular-nums">{label === null ? text : `${label}: ${text}`}</span>;
+}
+
 function ClickFinderRows() {
+  const { connectedEnvironments } = useSettingsScope();
+  const macs = connectedEnvironments.filter((environment) =>
+    isTandemEnabled(environment.serverConfig),
+  );
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -167,7 +190,14 @@ function ClickFinderRows() {
         serverScoped
         {...searchableSetting("tandem-click-finder-trusphere")}
         settingKeys={["desktopControlClickFinderViaTruSphere"]}
-        description={gt`Route click-by-description lookups through your signed-in TruSphere account when no custom Click finder URL is set.`}
+        description={gt`Route click-by-description lookups through your signed-in TruSphere account when no custom Click finder URL is set. When several people click at once, clicks take turns.`}
+        status={macs.map(({ environmentId, label }) => (
+          <ClickFinderStatus
+            key={environmentId}
+            environmentId={environmentId}
+            label={macs.length > 1 ? label : null}
+          />
+        ))}
         control={
           <ScopedSwitch
             settingKeys={["desktopControlClickFinderViaTruSphere"]}

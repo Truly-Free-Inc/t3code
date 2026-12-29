@@ -1,5 +1,6 @@
 import {
   DesktopControlUnavailableError,
+  DesktopClickFinderStatus,
   TandemTaskListInput,
   TandemTaskListResult,
   TandemTaskUpdateInput,
@@ -795,6 +796,7 @@ export const WS_METHODS = {
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   desktopOpenLauncher: "desktop.openLauncher",
+  desktopClickFinderStatus: "desktop.clickFinderStatus",
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
@@ -1241,6 +1243,13 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
 /** Opens desktop control's pill on the Mac the server runs on, ready to type to. */
 const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
   payload: Schema.Struct({}),
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Whether the click finder is up and how busy it is, for Settings. */
+const WsDesktopClickFinderStatusRpc = Rpc.make(WS_METHODS.desktopClickFinderStatus, {
+  payload: Schema.Struct({}),
+  success: DesktopClickFinderStatus,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -3543,6 +3552,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsDesktopOpenLauncherRpc,
+  WsDesktopClickFinderStatusRpc,
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,
   WsServerUpsertKeybindingRpc,

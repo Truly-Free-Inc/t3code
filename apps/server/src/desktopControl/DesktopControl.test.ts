@@ -60,6 +60,8 @@ const setup = (options: {
   readonly calls?: Queue.Queue<string>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
+  /** How many people the click finder says hold each click up; unset means it is not busy. */
+  readonly busyWith?: number;
   /** Frame payloads returned in turn; unset yields a distinct string per capture. */
   readonly frames?: ReadonlyArray<string>;
 }) => {
@@ -69,13 +71,15 @@ const setup = (options: {
   const finder = ClickFinder.ClickFinder.of({
     configured: Effect.succeed(options.found !== undefined),
     prefetch: () => Effect.void,
-    locate: (frame, description) =>
-      Effect.suspend(() => {
+    status: Effect.succeed({ state: "off" }),
+    locate: (frame, description, onBusy) =>
+      Effect.gen(function* () {
+        if (options.busyWith !== undefined) yield* onBusy?.(options.busyWith) ?? Effect.void;
         asked.push({ width: frame.width, description });
         const answer = answers.shift();
         return options.found === undefined || answer === undefined
-          ? Effect.fail(new ClickFinder.ClickFinderError({ reason: "No click finder." }))
-          : Effect.succeed(answer);
+          ? yield* new ClickFinder.ClickFinderError({ reason: "No click finder." })
+          : answer;
       }),
   });
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
@@ -103,6 +107,7 @@ const setup = (options: {
     utterance?: DesktopControl.UtteranceRevision;
   }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
+  const notices: Array<string> = [];
   const replies: Array<string> = [];
   const answered: Array<string> = [];
   const spoken: Array<string> = [];
@@ -126,6 +131,7 @@ const setup = (options: {
     openLauncher: Effect.void,
     status: (working, text) =>
       Effect.sync(() => void statuses.push({ working, text })).pipe(Effect.andThen(call("status"))),
+    notice: (text) => Effect.sync(() => void notices.push(text)),
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
     speak: (text) => Effect.sync(() => void spoken.push(text)),
@@ -212,6 +218,7 @@ const setup = (options: {
     sentTo,
     launched,
     statuses,
+    notices,
     replies,
     answered,
     spoken,
@@ -840,6 +847,15 @@ describe("DesktopControl", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("has the pill say when other people's clicks hold one up, until it is found", () => {
+    const { notices, layer } = setup({ found: [{ x: 500, y: 500 }], busyWith: 3 });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      yield* desktop.act({ display: 1, commands: 'click "the Send button"' }, thread);
+      expect(notices).toEqual(["3 people clicking, slower than usual", ""]);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("zooms to 800x600 immediately when display shrink is at least 2.5x", () => {
     const superUltrawide: DesktopControl.HelperInfo = {

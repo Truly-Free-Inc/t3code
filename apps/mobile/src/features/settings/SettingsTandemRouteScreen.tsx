@@ -1,4 +1,5 @@
 import {
+  clickFinderStatusLabel,
   tandemCursorColorLabel,
   tandemCursorStyleLabel,
 } from "@t3tools/client-runtime/contract-labels";
@@ -29,7 +30,9 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
+import { clickFinderStatus } from "../../state/clickFinderStatus";
 import { useServerConfigs } from "../../state/entities";
+import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -118,6 +121,9 @@ function TandemMacSettings({
     disabled: locked("desktopControlCarefulVoice", "desktopControlRealtimeVoice"),
     onValueChange: (value: boolean) => void save(tandemVoiceModePatch(setting, value)),
   });
+  const finder = useEnvironmentQuery(
+    clickFinderStatus({ environmentId: mac.environmentId, input: {} }),
+  ).data;
   const keySaved =
     typeof settings.desktopControlClickFinderKey !== "string" ||
     settings.desktopControlClickFinderKey !== "";
@@ -301,12 +307,21 @@ function TandemMacSettings({
       <SettingsSection
         title={title(gt`Click finder`)}
         footer={footer(
-          gt`A server that finds things on screen from a description. Leave the URL empty to turn this off. The key is kept in this Mac's secret store.`,
+          gt`A server that finds things on screen from a description. Without a URL it goes through your signed-in TruSphere account, where clicks take turns when several people click at once. The key is kept in this Mac's secret store.`,
+          "desktopControlClickFinderViaTruSphere",
           "desktopControlClickFinderUrl",
           "desktopControlClickFinderKey",
         )}
       >
-        <View className="gap-1 px-4 py-3">
+        <SettingsSwitchRow
+          icon="cursorarrow.click"
+          label={gt`Use TruSphere click finder`}
+          subtitle={finder === null ? undefined : clickFinderStatusLabel(finder, m)}
+          value={settings.desktopControlClickFinderViaTruSphere}
+          disabled={locked("desktopControlClickFinderViaTruSphere")}
+          onValueChange={(value) => void save({ desktopControlClickFinderViaTruSphere: value })}
+        />
+        <View className="gap-1 border-t border-border-subtle px-4 py-3">
           <Text textRole="body" className="text-foreground">
             {gt`Click finder URL`}
           </Text>

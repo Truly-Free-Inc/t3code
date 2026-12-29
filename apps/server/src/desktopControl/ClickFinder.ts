@@ -1,3 +1,4 @@
+import type { DesktopClickFinderStatus } from "@t3tools/contracts/desktopControl";
 import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -40,13 +41,18 @@ export class ClickFinder extends Context.Service<
     readonly locate: (
       frame: Frame,
       description: string,
+      /** Told, while the answer is taking long, that other people's clicks are the reason. */
+      onBusy?: (people: number) => Effect.Effect<void>,
     ) => Effect.Effect<{ readonly x: number; readonly y: number }, ClickFinderError>;
     /** Reads a frame ahead of a click so the click finds it cached. Never fails or waits long. */
     readonly prefetch: (frame: Frame) => Effect.Effect<void>;
+    /** Never fails: a TruSphere that cannot be asked is `unreachable`. */
+    readonly status: Effect.Effect<DesktopClickFinderStatus>;
   }
 >()("t3/desktopControl/ClickFinder") {}
 
 export const TRUSPHERE_CLICK_FINDER_PATH = "/api/v1/trucode/click-finder/v1/chat/completions";
+const TRUSPHERE_CLICK_FINDER_STATUS_PATH = "/api/v1/trucode/click-finder/availability";
 
 // H Company's grounding prompt and schema for Holo-3.1; the full schema gives cleaner JSON than
 // a short one.
@@ -109,6 +115,20 @@ const Completion = Schema.Struct({
 const decodeCompletion = Schema.decodeUnknownEffect(Completion);
 const decodeCompletionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Completion));
 
+const Availability = Schema.Struct({
+  data: Schema.Struct({
+    available: Schema.Boolean,
+    usage: Schema.optional(Schema.Struct({ people: Schema.Int, waiting: Schema.Int })),
+  }),
+});
+const decodeBusyRefusal = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ code: Schema.Literal("CLICK_FINDER_BUSY") })),
+);
+
+const STATUS_TIMEOUT_MS = 5_000;
+/** An unhurried click has its answer by now, so one that has not may be waiting in line. */
+const BUSY_CHECK_AFTER = Duration.seconds(1);
+const BUSY_CHECK_EVERY = Duration.seconds(2);
 const LOCATE_TIMEOUT = Duration.seconds(30);
 const PREFETCH_TIMEOUT = Duration.seconds(15);
 const LOCATE_TIMEOUT_MS = 30_000;
@@ -173,7 +193,39 @@ const make = Effect.gen(function* () {
 
   const configured = endpoint.pipe(Effect.map((target) => target !== undefined));
 
-  const locate = Effect.fn("ClickFinder.locate")(function* (frame: Frame, description: string) {
+  const statusFrom = (client: SignedHttpClient.SignedHttpClient["Service"]) =>
+    client
+      .json(
+        {
+          method: "GET",
+          path: TRUSPHERE_CLICK_FINDER_STATUS_PATH,
+          timeoutMillis: STATUS_TIMEOUT_MS,
+          label: "tandem-click-finder",
+        },
+        Availability,
+      )
+      .pipe(
+        Effect.map(({ data }): DesktopClickFinderStatus => {
+          if (!data.available) return { state: "offline" };
+          return { state: "online", people: 0, waiting: 0, ...data.usage };
+        }),
+        Effect.orElseSucceed((): DesktopClickFinderStatus => ({ state: "unreachable" })),
+      );
+
+  const status = endpoint.pipe(
+    Effect.flatMap((target): Effect.Effect<DesktopClickFinderStatus> => {
+      if (target === undefined) return Effect.succeed({ state: "off" });
+      return target.kind === "direct"
+        ? Effect.succeed({ state: "direct" })
+        : statusFrom(target.client);
+    }),
+  );
+
+  const locate = Effect.fn("ClickFinder.locate")(function* (
+    frame: Frame,
+    description: string,
+    onBusy: (people: number) => Effect.Effect<void> = () => Effect.void,
+  ) {
     const target = yield* endpoint;
     if (target === undefined) {
       return yield* new ClickFinderError({
@@ -207,7 +259,19 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failed("answered in a form The Hub does not read")),
       );
     } else {
+      // One person's own lookups can queue behind each other; that is not other people's doing.
+      const watchBusy = Effect.gen(function* () {
+        yield* Effect.sleep(BUSY_CHECK_AFTER);
+        while (true) {
+          const now = yield* statusFrom(target.client);
+          if (now.state === "online" && now.people > 1 && now.waiting > 0) {
+            yield* onBusy(now.people);
+          }
+          yield* Effect.sleep(BUSY_CHECK_EVERY);
+        }
+      });
       const response = yield* postTruSphere(target.client, payload, LOCATE_TIMEOUT_MS).pipe(
+        Effect.raceFirst(watchBusy),
         Effect.timeoutOrElse({
           duration: LOCATE_TIMEOUT,
           orElse: () => Effect.fail(failed("took too long")),
@@ -225,6 +289,15 @@ const make = Effect.gen(function* () {
       );
       if (response.status === 401 || response.status === 403) {
         return yield* failed("refused The Hub's TruSphere sign-in");
+      }
+      if (
+        response.status === 429 &&
+        Option.isSome(decodeBusyRefusal(textDecoder.decode(response.body)))
+      ) {
+        return yield* new ClickFinderError({
+          reason:
+            "The click finder is busy with other people's clicks, and this one waited too long for its turn. It is not broken: tell the user it is busy, then try again or use X Y.",
+        });
       }
       if (response.status < 200 || response.status >= 300) {
         return yield* failed(`answered ${response.status}`);
@@ -255,7 +328,16 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return ClickFinder.of({ configured, locate, prefetch });
+  return ClickFinder.of({ configured, locate, prefetch, status });
 });
 
 export const layer = Layer.effect(ClickFinder, make).pipe(Layer.provide(FetchHttpClient.layer));
+
+/** For Settings; a server built without the click finder (tests, the CLI) answers that it is off. */
+export const statusOf = (
+  finder: Option.Option<ClickFinder["Service"]>,
+): Effect.Effect<DesktopClickFinderStatus> =>
+  Option.match(finder, {
+    onNone: () => Effect.succeed({ state: "off" }),
+    onSome: (found) => found.status,
+  });

@@ -49,6 +49,11 @@ later keeps its notice in the file that holds it.
   0–1000 per axis on whatever image it gets; an ultrawide shrunk to 1568 is too small to read, so
   above a 1.6× shrink it looks again at the half around its first guess. Its server and runbook:
   [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
+- **Through TruSphere.** Without a URL, a signed-in server asks TruSphere, which holds the model's
+  key and passes the request to the Mac that runs it. The model answers one lookup at a time for
+  everyone, so clicks wait their turn there, and a read-ahead is refused instead of waiting. A click
+  still unanswered after a second asks how many people are on it, and the pill says so while other
+  people's clicks hold it up. The wait has to end before Google's 30 s limit on a request.
 - **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
   pill opens (of the display the pointer is on), and while an agent works with a click finder set,
   the service takes a quiet frame every second and has the click finder read it ahead

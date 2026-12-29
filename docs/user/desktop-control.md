@@ -26,7 +26,9 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 
 ## Click by description (optional)
 
-With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
+With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. If you're signed in to TruSphere, it's already on: screenshots of the display go through TruSphere to Truly Free's click finder. To stop that, turn off **Use TruSphere click finder** in **Settings → Tandem**. To use your own, enter its **Click finder URL** and **Click finder key** there. Without a click finder, agents still click by looking at screenshots.
+
+Everyone on TruSphere shares one click finder, so when several people click at once, clicks take turns and are slower than usual. The pill says so while a click is waiting, and **Settings → Tandem** shows how many people are using it.
 
 ## Choose how the agent's cursor looks
 
