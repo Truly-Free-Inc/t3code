@@ -1702,7 +1702,7 @@ export const layerApplication = Layer.unwrap(
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
       Layer.provideMerge(DesktopControl.layerLauncher),
       Layer.provideMerge(TandemTaskLedger.layer),
-      Layer.provideMerge(TruSphereVoiceClient.layer),
+      Layer.provideMerge(TruSphereVoiceClient.layer.pipe(Layer.provide(KevBinding.layerLive))),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),
