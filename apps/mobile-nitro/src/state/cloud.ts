@@ -290,10 +290,10 @@ const truSphereAccount = createTeamRelayAccountController({
   setLoaded: (loaded) => appAtomRegistry.set(cloudAccountLoadedAtom, loaded),
   setManagedSession: (session) => {
     setManagedRelaySession(appAtomRegistry, session);
-    setRelayEnvironmentsHidden(appAtomRegistry, session === null);
     if (session === null) forgetRelayAccount();
     else rememberRelayAccount(session.accountId, session.readClerkToken);
   },
+  setRelayEnvironmentsHidden: (hidden) => setRelayEnvironmentsHidden(appAtomRegistry, hidden),
   loadStoredAccount: async () => loadStoredTeamRelayAccount(),
   saveStoredAccount: async (account) => saveStoredTeamRelayAccount(account),
   deleteStoredAccount: async () => deleteStoredTeamRelayAccount(),

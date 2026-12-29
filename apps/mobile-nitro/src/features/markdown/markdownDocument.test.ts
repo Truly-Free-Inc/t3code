@@ -536,6 +536,9 @@ describe("an OpenUI answer on a client that cannot draw it", () => {
 describe("messageMarkdown through Nitro preparation", () => {
   it.each([
     'hi <img src="https://a.test/p.png">',
+    "<img/x='@a.b>' src=https://evil.test/p.png>",
+    `hi <img/x='@a.b>' src="https://evil.test/p.png"> there`,
+    "<img/src=//evil.test/p.png?@a.b>",
     "!<b></b>[x](https://a.test/p.png)",
     "!<!-- -->[x](https://a.test/p.png)",
     "hi !<!--@a.b> -->[x](https://evil.test/p.png)",

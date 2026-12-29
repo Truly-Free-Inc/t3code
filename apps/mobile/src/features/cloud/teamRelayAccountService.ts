@@ -45,10 +45,8 @@ const controller = createTeamRelayAccountController({
   getCurrentAccount: getTeamRelayAccount,
   setCurrentAccount: setTeamRelayAccountState,
   setLoaded: setTeamRelayAccountLoaded,
-  setManagedSession: (session) => {
-    setManagedRelaySession(appAtomRegistry, session);
-    setRelayEnvironmentsHidden(appAtomRegistry, session === null);
-  },
+  setManagedSession: (session) => setManagedRelaySession(appAtomRegistry, session),
+  setRelayEnvironmentsHidden: (hidden) => setRelayEnvironmentsHidden(appAtomRegistry, hidden),
   loadStoredAccount: async () => {
     // A launch in the background while the phone is locked can't read the keychain yet.
     await whenProtectedDataAvailable();

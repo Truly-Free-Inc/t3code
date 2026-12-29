@@ -24,6 +24,7 @@ export interface TeamRelayAccountControllerDeps {
       readonly readClerkToken: () => Promise<string | null>;
     } | null,
   ) => void;
+  readonly setRelayEnvironmentsHidden?: (hidden: boolean) => void;
   /** Null when nothing usable is saved; rejects when secure storage can't be read right now. */
   readonly loadStoredAccount: () => Promise<TeamRelayAccount | null>;
   readonly saveStoredAccount: (account: TeamRelayAccount) => Promise<void>;
@@ -122,11 +123,13 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
   const activate = (account: TeamRelayAccount) => {
     deps.setCurrentAccount(account);
     deps.setManagedSession({ accountId: account.personId, readClerkToken: readSessionToken });
+    deps.setRelayEnvironmentsHidden?.(false);
   };
 
-  const deactivate = () => {
+  const deactivate = (hideRelayEnvironments = true) => {
     deps.setCurrentAccount(null);
     deps.setManagedSession(null);
+    if (hideRelayEnvironments) deps.setRelayEnvironmentsHidden?.(true);
   };
 
   const wipe = async (account: TeamRelayAccount | null, alreadyDeactivated = false) => {
@@ -157,7 +160,8 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
     try {
       [stored, rawOwner] = await Promise.all([deps.loadStoredAccount(), deps.loadDataOwner()]);
     } catch {
-      deactivate();
+      // Storage may just be locked in the background; don't hide relay computers as signed out.
+      deactivate(false);
       return false;
     }
     const owner = parseDataOwner(rawOwner);
@@ -210,9 +214,9 @@ export function createTeamRelayAccountController(deps: TeamRelayAccountControlle
     let accountSaved = false;
     try {
       const owner = parseDataOwner(await deps.loadDataOwner());
-      if (owner?.phase === "signing-out") {
-        // Delete the outgoing key before replacing the signing-out marker so a later write
-        // failure or crash cannot leave the old account stored under the new owner.
+      if (owner?.phase === "signing-out" || (previous === null && owner?.phase === "active")) {
+        // Delete any outgoing key before replacing the owner marker so a later write failure
+        // or crash cannot leave the previous account stored under the new owner.
         await deps.deleteStoredAccount();
       }
       const needsCleanup =

@@ -47,6 +47,7 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
     readonly readClerkToken: () => Promise<string | null>;
   } | null = null;
   let owner: string | null = null;
+  let relayHidden = false;
   let onboardingCleared = 0;
   const onboarded: Array<string> = [];
   const cleaned: Array<string> = [];
@@ -64,6 +65,9 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
     },
     setManagedSession: (value) => {
       session = value;
+    },
+    setRelayEnvironmentsHidden: (value) => {
+      relayHidden = value;
     },
     loadStoredAccount: async () => stored,
     saveStoredAccount: async (account) => {
@@ -112,6 +116,7 @@ function createHarness(overrides: Partial<TeamRelayAccountControllerDeps> = {}) 
       loaded,
       session,
       owner,
+      relayHidden,
       onboardingCleared,
       onboarded,
       cleaned,
@@ -306,11 +311,11 @@ describe("createTeamRelayAccountController", () => {
       },
     });
     await h.controller.restore();
-    expect(h.state()).toMatchObject({ current: null, cleaned: [] });
+    expect(h.state()).toMatchObject({ current: null, cleaned: [], relayHidden: false });
 
     locked = false;
     await h.controller.restore();
-    expect(h.state().current).toEqual(ACCOUNT_PAT);
+    expect(h.state()).toMatchObject({ current: ACCOUNT_PAT, relayHidden: false });
   });
 
   it("reports a browser or storage failure and revokes a key it couldn't save", async () => {
@@ -448,6 +453,42 @@ describe("createTeamRelayAccountController", () => {
     await relaunched.controller.restore();
     expect(relaunched.state().current).toBeNull();
     expect(owner).toBeNull();
+  });
+
+  it("refuses to overwrite an active owner when sign-out lost both the marker write and key delete", async () => {
+    let stored: TeamRelayAccount | null = ACCOUNT_PAT;
+    let owner: string | null = ACCOUNT_PAT.personId;
+    let markerFails = true;
+    let deleteFails = true;
+    const h = createHarness({
+      ...asSam,
+      loadStoredAccount: async () => stored,
+      saveStoredAccount: async () => {
+        throw new Error("keychain full");
+      },
+      deleteStoredAccount: async () => {
+        if (deleteFails) throw new Error("keychain busy");
+        stored = null;
+      },
+      loadDataOwner: async () => owner,
+      saveDataOwner: async (accountId) => {
+        if (markerFails) throw new Error("marker busy");
+        owner = accountId;
+      },
+    });
+    await h.controller.restore();
+    await expect(h.controller.signOut()).rejects.toThrow("keychain busy");
+    expect(owner).toBe(ACCOUNT_PAT.personId);
+    expect(h.state().relayHidden).toBe(true);
+
+    // Next sign-in still requires deleting Pat's key before replacing the plain owner marker.
+    markerFails = false;
+    expect(await h.controller.signIn()).toMatchObject({ ok: false });
+    expect(owner).toBe(ACCOUNT_PAT.personId);
+
+    deleteFails = false;
+    expect(await h.controller.signIn()).toMatchObject({ ok: false });
+    expect(stored).toBeNull();
   });
 
   it("does not clear link-only preferences when a first sign-in crashed before saving", async () => {

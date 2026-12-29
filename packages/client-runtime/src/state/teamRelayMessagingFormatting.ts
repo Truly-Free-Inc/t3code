@@ -141,7 +141,7 @@ export function insertMentionTrigger(text: string, selection: TextSelection): Fo
 }
 
 const SAFE_AUTOLINK_BODY =
-  /^(?:(?:https?|mailto|tel):[^\s<>"]+|[a-z0-9][\w.!#$%&'*+/=?^`{|}~-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i;
+  /^(?:(?:https?|mailto|tel):[^\s<>"]+|[a-z0-9][\w.+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i;
 
 /**
  * A message as the Markdown to draw. Anyone in a conversation writes these, so neither Markdown

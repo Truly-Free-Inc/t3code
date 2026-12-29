@@ -82,6 +82,9 @@ describe("messageMarkdown", () => {
     for (const text of [
       'hi <img src="https://a.test/p.png">',
       '<IMG\nSRC="https://a.test/p.png">',
+      "<img/x='@a.b>' src=https://evil.test/p.png>",
+      `hi <img/x='@a.b>' src="https://evil.test/p.png"> there`,
+      "<img/src=//evil.test/p.png?@a.b>",
       '<video src="https://a.test/v.mp4">',
       "!<b></b>[x](https://a.test/p.png)",
       "!<!-- -->[x](https://a.test/p.png)",
@@ -96,10 +99,10 @@ describe("messageMarkdown", () => {
     expect(messageMarkdown("!`src/a.png`")).not.toContain("!`");
     expect(
       messageMarkdown(
-        "**bold**, [a link](https://a.test), <https://a.test/x>, <mailto:a@b.test>, <a@b.test>, 1 < 2",
+        "**bold**, [a link](https://a.test), <https://a.test/x>, <mailto:a@b.test>, <a.b+c@b.test>, 1 < 2",
       ),
     ).toBe(
-      "**bold**, [a link](https://a.test), <https://a.test/x>, <mailto:a@b.test>, <a@b.test>, 1 < 2",
+      "**bold**, [a link](https://a.test), <https://a.test/x>, <mailto:a@b.test>, <a.b+c@b.test>, 1 < 2",
     );
   });
 });
