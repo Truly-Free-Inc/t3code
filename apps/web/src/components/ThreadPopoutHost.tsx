@@ -25,7 +25,11 @@ import { installPopoutSplitCommands } from "../shortcuts/splitCommands";
 import {
   createPopoutSplitViewStore,
   findPaneByTargetKey,
+  flattenSplitPanes,
+  paneCurrentTarget,
+  type SplitViewStateV2,
   type SplitViewStore,
+  useSplitViewStore,
 } from "../splitViewStore";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
@@ -152,6 +156,16 @@ function startPopoutWindow(view: Window, layout: SplitViewStore): () => void {
   };
 }
 
+/** The layout's targets as one string, which a store selector can return without re-rendering. */
+function shownPaneKeys(columns: SplitViewStateV2["columns"]): string {
+  return flattenSplitPanes(columns)
+    .flatMap((pane) => {
+      const target = paneCurrentTarget(pane);
+      return target === null ? [] : [paneTargetKey(target)];
+    })
+    .join("\n");
+}
+
 function popoutPaneTarget(threadRef: ScopedThreadRef): PaneTarget {
   return { kind: "thread", environmentId: threadRef.environmentId, threadId: threadRef.threadId };
 }
@@ -168,6 +182,19 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const [popoutRouter] = useState(() => createPopoutRouter(router));
   const ownPaneKey = paneTargetKey(popoutPaneTarget(threadRef));
   const [layout] = useState(() => createPopoutSplitViewStore(popoutPaneTarget(threadRef)));
+  // A thread shows in one window: one the main window opens leaves this window's panes.
+  const mainThreadKeys = useSplitViewStore((state) => shownPaneKeys(state.columns));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes a pane here once the main window's layout shows its thread
+  useEffect(() => {
+    const shownInMain = new Set(mainThreadKeys.split("\n"));
+    const { columns, closePane } = layout.getState();
+    for (const pane of flattenSplitPanes(columns)) {
+      const target = paneCurrentTarget(pane);
+      if (target === null) continue;
+      const key = paneTargetKey(target);
+      if (key !== ownPaneKey && shownInMain.has(key)) closePane(pane.id, { recordClosed: false });
+    }
+  }, [layout, mainThreadKeys, ownPaneKey]);
   const ownPaneOpen = useStore(
     layout,
     (state) => findPaneByTargetKey(state.columns, ownPaneKey) !== null,

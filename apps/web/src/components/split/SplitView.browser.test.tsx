@@ -356,11 +356,14 @@ it("opens a picked thread as a split pane inside a thread pop-out, not in the ma
   expect(useSplitViewStore.getState().columns).toBe(mainColumnsBefore);
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${main.id}`);
 
-  // Closing the picked pane leaves the pop-out showing its own thread.
-  popout
-    .querySelector("[data-split-thread-pane]")!
-    .querySelector<HTMLButtonElement>('button[aria-label="Close split pane"]')!
-    .click();
+  // A thread shows in one window: opening it in the main window takes it out of the pop-out.
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: side.id },
+  });
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true }))
+    .toBeVisible();
   await vi.waitFor(() =>
     expect(popout.querySelector(`[aria-label="Message ${side.title}"]`)).toBeNull(),
   );
