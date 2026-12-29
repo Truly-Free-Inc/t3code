@@ -2438,6 +2438,34 @@ it.live("carries personal Slack taint to the destination Hub when moving a threa
       expect(result.state).toBe("departed");
       if (result.state !== "departed") return;
       expect(yield* isPersonalSlackThreadOrAncestor(b.sql, result.threadId)).toBe(true);
+
+      // Moving a tainted thread to an older Hub that doesn't know personalSlackTainted fails
+      // closed with the standard upgrade message.
+      const oldA = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "personalSlackTainted",
+      );
+      yield* linkTo(oldA.links, b, "full-access");
+      const oldThreadId = ThreadId.make("thread:laptop-tainted-old-receiver");
+      yield* createThread(oldA, laptopRepo, oldThreadId);
+      yield* markPersonalSlackThread(oldA.sql, oldThreadId);
+      const oldErr = yield* Effect.flip(
+        oldA.handoff.start({
+          threadId: oldThreadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      expect(oldErr.message).toBe(
+        "Update T3 Code on the other machine before moving a thread that has read personal Slack.",
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

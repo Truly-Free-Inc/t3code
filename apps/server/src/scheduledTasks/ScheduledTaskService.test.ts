@@ -2413,6 +2413,30 @@ it.effect("records an automated asker when an ordinary scheduled task targets a 
         displayName: "T3 Code user",
         automated: true,
       });
+
+      // An agent-created scheduled task (creationSource: "mcp") must NOT become automated owner.
+      const { task: agentTask } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:agent-on-bot-chat"),
+        title: "Agent reminder",
+        prompt: "Check again.",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: botThreadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* service.runNow({ id: agentTask.id });
+      const sent = yield* Ref.get(sentMessages);
+      const agentMsgId = sent[1]!;
+      const agentTurns = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE message_id = ${agentMsgId} AND thread_id = ${botThreadId}
+      `;
+      assert.strictEqual(agentTurns.length, 0);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

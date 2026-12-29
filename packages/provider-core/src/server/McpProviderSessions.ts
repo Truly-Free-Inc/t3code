@@ -196,10 +196,6 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       request: T3ApprovalRequest,
     ) => Effect.Effect<string>;
-    readonly findApprovalRequest: (
-      threadId: ThreadId,
-      message: string,
-    ) => Effect.Effect<KeptApprovalRequest | undefined>;
     /** Claims the oldest waiting, unclaimed request matching `message` so one card binds one call. */
     readonly claimApprovalRequest: (
       threadId: ThreadId,
@@ -224,11 +220,6 @@ export class McpProviderSessions extends Context.Service<
     readonly answerApprovalRequest: (
       threadId: ThreadId,
       id: string,
-      approved: boolean,
-    ) => Effect.Effect<void>;
-    readonly answerApprovalRequests: (
-      threadId: ThreadId,
-      message: string,
       approved: boolean,
     ) => Effect.Effect<void>;
     // Ends the request and returns it as it was, with the person's answer if one was given.
@@ -657,15 +648,6 @@ const make = Effect.gen(function* () {
         );
       },
     ),
-    findApprovalRequest: Effect.fn("McpProviderSessions.findApprovalRequest")(
-      function (threadId, message) {
-        return Ref.get(store).pipe(
-          Effect.map((current) =>
-            current.approvalRequests.get(threadId)?.find((kept) => kept.message === message),
-          ),
-        );
-      },
-    ),
     claimApprovalRequest: Effect.fn("McpProviderSessions.claimApprovalRequest")(
       function (threadId, message) {
         return Ref.modify(store, (current) => {
@@ -730,26 +712,6 @@ const make = Effect.gen(function* () {
           if (kept === undefined) return current;
           const index = kept.findIndex(
             (request) => request.id === id && request.approved === undefined,
-          );
-          if (index === -1) return current;
-          return {
-            ...current,
-            approvalRequests: new Map(current.approvalRequests).set(
-              threadId,
-              kept.map((request, i) => (i === index ? { ...request, approved } : request)),
-            ),
-          };
-        });
-      },
-    ),
-    answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
-      function (threadId, message, approved) {
-        return Ref.update(store, (current) => {
-          const kept = current.approvalRequests.get(threadId);
-          if (kept === undefined) return current;
-          // One answer settles at most one waiting request; a request's first answer stands.
-          const index = kept.findIndex(
-            (request) => request.message === message && request.approved === undefined,
           );
           if (index === -1) return current;
           return {

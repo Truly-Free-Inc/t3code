@@ -2130,9 +2130,15 @@ export const layer = Layer.effect(
         const threadMode = scheduledTaskThreadMode(active);
 
         const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
-        // An ordinary scheduled task or webhook aimed at a bot's chat still runs without a person
-        // present, so record the automated owner asker before dispatching (even on active steer).
-        if (active.botId === undefined && boundThreadId !== null) {
+        // An owner-created scheduled task or webhook aimed at a bot's chat runs without a person
+        // present, so record the automated owner asker before dispatching. Agent-created tasks
+        // keep their external agent identity instead.
+        if (
+          active.botId === undefined &&
+          boundThreadId !== null &&
+          active.createdBy === "user" &&
+          active.creationSource !== "mcp"
+        ) {
           const botRows = yield* sql<{ readonly bot_id: string }>`
             SELECT bot_id FROM bot_conversation WHERE thread_id = ${boundThreadId} LIMIT 1
           `.pipe(

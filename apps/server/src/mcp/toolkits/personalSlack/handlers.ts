@@ -40,6 +40,13 @@ const REQUIRED_READ_SCOPES = [
 ] as const;
 
 const PeopleMap = Schema.Record(Schema.String, Schema.String);
+const UnverifiedPeopleMap = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    displayName: Schema.String,
+    isExternal: Schema.optionalKey(Schema.Boolean),
+  }),
+);
 
 const ConversationListResponse = Schema.Struct({
   conversations: Schema.Array(SlackConversationSchema),
@@ -51,6 +58,7 @@ const MessagesResponse = Schema.Struct({
   conversation: SlackConversationSchema,
   messages: Schema.Array(SlackMessageSchema),
   people: PeopleMap,
+  unverifiedPeople: Schema.optionalKey(UnverifiedPeopleMap),
   hasMore: Schema.Boolean,
   nextCursor: Schema.NullOr(Schema.String),
 });
@@ -295,6 +303,8 @@ const verify = Effect.gen(function* () {
   const { runs, messages } = yield* threads
     .getThreadRecords(threadId, ["runs", "messages"], {
       runIds: [shell.activeRunId],
+      messageRunIds: [shell.activeRunId],
+      messageRoles: ["user"],
     })
     .pipe(Effect.mapError(() => denied));
   const run = runs.find((entry) => entry.id === shell.activeRunId);
@@ -304,21 +314,40 @@ const verify = Effect.gen(function* () {
   ) {
     return yield* denied;
   }
-  const userMessage = messages.find((entry) => entry.id === run.userMessageId);
+  const runUserMessages = messages.filter(
+    (entry) => entry.role === "user" && (entry.id === run.userMessageId || entry.runId === run.id),
+  );
   const bots = yield* BotThreads.BotThreads;
-  const asker = yield* bots
-    .askerForMessage(threadId, run.userMessageId)
-    .pipe(Effect.mapError(() => denied));
-  if (
-    asker.channel !== BOT_T3_CHANNEL ||
-    asker.id !== BotThreads.T3_OWNER_ASKER.id ||
-    asker.guest === true ||
-    asker.operator === true
-  ) {
-    return yield* denied;
+  const checkOwnerAsker = (messageId: typeof run.userMessageId) =>
+    bots.askerForMessage(threadId, messageId).pipe(
+      Effect.mapError(() => denied),
+      Effect.filterOrFail(
+        (asker) =>
+          asker.channel === BOT_T3_CHANNEL &&
+          asker.id === BotThreads.T3_OWNER_ASKER.id &&
+          asker.guest !== true &&
+          asker.operator !== true,
+        () => denied,
+      ),
+    );
+  const rootAsker = yield* checkOwnerAsker(run.userMessageId);
+  let automated = rootAsker.automated === true;
+  for (const msg of runUserMessages) {
+    const msgAsker = msg.id === run.userMessageId ? rootAsker : yield* checkOwnerAsker(msg.id);
+    // A steered message never ran turn-start continuation; reject external/agent steers unless
+    // explicitly authorized as an automated owner routine in bot_turn.
+    if (
+      msg.id !== run.userMessageId &&
+      BotThreads.isExternalOrigin(msg) &&
+      msgAsker.automated !== true
+    ) {
+      return yield* denied;
+    }
+    if (msg.scheduledTaskId !== undefined || msgAsker.automated === true) {
+      automated = true;
+    }
   }
-  const trigger: "live" | "routine" =
-    asker.automated === true || userMessage?.scheduledTaskId !== undefined ? "routine" : "live";
+  const trigger: "live" | "routine" = automated ? "routine" : "live";
   const botId = yield* privateOwnerBot(yield* SqlClient.SqlClient, threadId, trigger);
   if (!botId) return yield* denied;
   const host = yield* TeamRelayHost.TeamRelayHost;
@@ -400,8 +429,12 @@ const postRead = Effect.fn("PersonalSlack.read")(function* <A>(
 ) {
   const before = yield* verify;
   const sql = yield* SqlClient.SqlClient;
-  // Taint BEFORE contacting TruSphere so a concurrent guest-share request cannot race ahead.
+  // Taint BEFORE contacting TruSphere, then re-check Ping share state to close the share/read race.
   yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
+  const host = yield* TeamRelayHost.TeamRelayHost;
+  if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
+    return yield* denied;
+  }
   const client = yield* SignedHttpClient.SignedHttpClient;
   const { data } = yield* client
     .json(
@@ -441,28 +474,49 @@ const sendApprovalState = (
     ),
   );
 
+const sanitizeDestinationLabel = (value: string) =>
+  value
+    .replaceAll(/[\r\n\t\0-\x1f\x7f]+/gu, " ")
+    .replaceAll(/\s+/gu, " ")
+    .trim()
+    .slice(0, 120);
+
 const formatSendDestination = (
   conversation: typeof SlackConversationSchema.Type,
   people: Readonly<Record<string, string>>,
+  unverifiedPeople:
+    | Readonly<Record<string, { readonly displayName: string; readonly isExternal?: boolean }>>
+    | undefined,
   threadTs?: string,
 ) => {
   const external = conversation.isExternal ? " [external]" : "";
   let base: string;
   if (conversation.type === "im") {
-    const peer =
-      (conversation.peerSlackUserId ? people[conversation.peerSlackUserId] : undefined) ??
-      conversation.name ??
-      conversation.peerSlackUserId;
-    base = peer
-      ? `DM with ${peer} (${conversation.channelId})${external}`
-      : `DM (${conversation.channelId})${external}`;
+    const peerId = conversation.peerSlackUserId;
+    const verified = peerId ? people[peerId] : undefined;
+    const unverified = peerId ? unverifiedPeople?.[peerId] : undefined;
+    const cleanVerified = verified ? sanitizeDestinationLabel(verified) : "";
+    const cleanUnverified = unverified ? sanitizeDestinationLabel(unverified.displayName) : "";
+    if (cleanVerified) {
+      base = `DM with ${cleanVerified} (${conversation.channelId})${external}`;
+    } else if (cleanUnverified && peerId) {
+      const kind = unverified?.isExternal || conversation.isExternal ? "external" : "unverified";
+      base = `DM with ${cleanUnverified} (${kind} Slack profile, ${peerId}, ${conversation.channelId})`;
+    } else {
+      const kind = conversation.isExternal ? "external" : "unverified";
+      base = peerId
+        ? `DM with ${kind} Slack user ${peerId} (${conversation.channelId})`
+        : `DM with ${kind} Slack user (${conversation.channelId})`;
+    }
   } else if (conversation.type === "mpim") {
-    base = conversation.name
-      ? `group DM ${conversation.name} (${conversation.channelId})${external}`
+    const cleanName = conversation.name ? sanitizeDestinationLabel(conversation.name) : "";
+    base = cleanName
+      ? `group DM ${cleanName} (${conversation.channelId})${external}`
       : `group DM (${conversation.channelId})${external}`;
   } else {
-    base = conversation.name
-      ? `#${conversation.name} (${conversation.channelId})${external}`
+    const cleanName = conversation.name ? sanitizeDestinationLabel(conversation.name) : "";
+    base = cleanName
+      ? `#${cleanName} (${conversation.channelId})${external}`
       : `Slack channel (${conversation.channelId})${external}`;
   }
   return threadTs === undefined ? base : `thread ${threadTs} in ${base}`;
@@ -478,6 +532,10 @@ const resolveSendDestination = Effect.fn("PersonalSlack.resolveSendDestination")
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
+  const host = yield* TeamRelayHost.TeamRelayHost;
+  if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
+    return yield* denied;
+  }
   const client = yield* SignedHttpClient.SignedHttpClient;
   const { data } = yield* client
     .json(
@@ -489,7 +547,7 @@ const resolveSendDestination = Effect.fn("PersonalSlack.resolveSendDestination")
       Schema.Struct({ success: Schema.Literal(true), data: MessagesResponse }),
     )
     .pipe(Effect.mapError(mapRemoteFailure));
-  return formatSendDestination(data.conversation, data.people, threadTs);
+  return formatSendDestination(data.conversation, data.people, data.unverifiedPeople, threadTs);
 });
 
 const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
@@ -540,6 +598,10 @@ const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
   yield* recheck(before);
   const sql = yield* SqlClient.SqlClient;
   yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
+  const host = yield* TeamRelayHost.TeamRelayHost;
+  if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
+    return yield* denied;
+  }
   const client = yield* SignedHttpClient.SignedHttpClient;
   const { data } = yield* client
     .json(

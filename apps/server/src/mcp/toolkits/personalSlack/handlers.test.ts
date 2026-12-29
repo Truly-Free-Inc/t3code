@@ -65,6 +65,12 @@ interface HarnessOptions {
   readonly conversationChannel?: string;
   readonly asker?: BotAsker;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly steeredMessages?: ReadonlyArray<{
+    readonly id: MessageId;
+    readonly createdBy: "user" | "agent";
+    readonly creationSource: "web" | "mcp" | "server";
+    readonly scheduledTaskId?: ScheduledTaskId;
+  }>;
   readonly guestShare?: boolean;
   readonly teamRelayShare?: boolean;
   readonly teamRelayThread?: boolean;
@@ -212,6 +218,7 @@ const makeLayer = (options: HarnessOptions = {}) =>
             messages: [
               {
                 id: MESSAGE_ID,
+                runId: RUN_ID,
                 role: "user",
                 createdBy: "user",
                 creationSource: "web",
@@ -219,6 +226,11 @@ const makeLayer = (options: HarnessOptions = {}) =>
                   ? {}
                   : { scheduledTaskId: options.scheduledTaskId }),
               },
+              ...(options.steeredMessages ?? []).map((entry) => ({
+                ...entry,
+                runId: RUN_ID,
+                role: "user" as const,
+              })),
             ],
           }),
       } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
@@ -521,6 +533,73 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect(
+  "downgrades a live turn to routine once a scheduled task or webhook steers into the active run",
+  () =>
+    Effect.gen(function* () {
+      const seenTriggers: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const status = expectOk(yield* callTool("slack_get_status", {}));
+        assert.strictEqual(status.trigger, "routine");
+        assert.strictEqual(status.canSendLive, false);
+
+        expectOk(yield* callTool("slack_list_conversations", {}));
+        assert.deepStrictEqual(seenTriggers, ["routine"]);
+
+        const send = expectErr(
+          yield* callTool("slack_send_message", {
+            channelId: "D0123456789",
+            text: "Must not send after webhook steer",
+            idempotencyKey: "steered-webhook-send-1234",
+          }),
+        );
+        assert.include(send.message, "routine can never send");
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            conversationKey: "main",
+            asker: BotThreads.T3_OWNER_ASKER,
+            steeredMessages: [
+              {
+                id: MessageId.make("msg-webhook-steer"),
+                createdBy: "user",
+                creationSource: "web",
+                scheduledTaskId: ScheduledTaskId.make("task:webhook-auto"),
+              },
+            ],
+            onSignedPost: (_path, body) => {
+              const rec = body as { trigger?: string };
+              if (rec.trigger) seenTriggers.push(rec.trigger);
+              return Effect.succeed({
+                success: true,
+                data: { conversations: [], people: {}, nextCursor: null },
+              });
+            },
+          }),
+        ),
+      );
+
+      // An agent-created scheduled task steering into the run denies Slack altogether.
+      const agentSteered = expectErr(
+        yield* callTool("slack_list_conversations", {}).pipe(
+          Effect.provide(
+            makeLayer({
+              steeredMessages: [
+                {
+                  id: MessageId.make("msg-agent-steer"),
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  scheduledTaskId: ScheduledTaskId.make("task:agent-auto"),
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(agentSteered.code, "capability_denied");
+    }),
+);
+
 it.effect("treats an ordinary scheduled task aimed at a bot's main chat as a routine turn", () => {
   const seenTriggers: Array<string> = [];
   return Effect.gen(function* () {
@@ -718,6 +797,94 @@ it.effect("shows the full send text and a recognizable destination in the approv
     assert.include(prompts[0]!, "TAIL_VISIBLE_AFTER_400");
     assert.include(prompts[0]!, "Sam Rivera");
     assert.include(prompts[0]!, "D0123456789");
+
+    // External / unverified DM peer (not matched in TruSphere's coworker directory).
+    const externalPrompts: Array<string> = [];
+    expectOk(
+      yield* callTool("slack_send_message", {
+        channelId: "D01OUTSIDE1",
+        text: "Hello outside contact",
+        idempotencyKey: "live-send-external-dm-12",
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            approval: "accepted",
+            onElicit: (message) => externalPrompts.push(message),
+            onSignedPost: (path) =>
+              Effect.succeed(
+                path.endsWith("/messages")
+                  ? { success: true, data: { channelId: "D01OUTSIDE1", ts: "1735000002.000100" } }
+                  : {
+                      success: true,
+                      data: {
+                        conversation: {
+                          channelId: "D01OUTSIDE1",
+                          type: "im",
+                          name: null,
+                          peerSlackUserId: "U01OUTSIDE",
+                          created: 1735000000,
+                          isArchived: false,
+                          isExternal: true,
+                        },
+                        messages: [],
+                        people: {},
+                        unverifiedPeople: {
+                          U01OUTSIDE: { displayName: "Alex\nVendor", isExternal: true },
+                        },
+                        hasMore: false,
+                        nextCursor: null,
+                      },
+                    },
+              ),
+          }),
+        ),
+      ),
+    );
+    assert.include(externalPrompts[0]!, "Alex Vendor");
+    assert.include(externalPrompts[0]!, "external Slack profile");
+    assert.include(externalPrompts[0]!, "U01OUTSIDE");
+    assert.notInclude(externalPrompts[0]!, "Alex\nVendor");
+
+    // Fallback when TruSphere has neither a linked coworker nor Slack profile info.
+    const unverifiedPrompts: Array<string> = [];
+    expectOk(
+      yield* callTool("slack_send_message", {
+        channelId: "D01UNKNOWN1",
+        text: "Hello unknown peer",
+        idempotencyKey: "live-send-unknown-dm-123",
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            approval: "accepted",
+            onElicit: (message) => unverifiedPrompts.push(message),
+            onSignedPost: (path) =>
+              Effect.succeed(
+                path.endsWith("/messages")
+                  ? { success: true, data: { channelId: "D01UNKNOWN1", ts: "1735000002.000200" } }
+                  : {
+                      success: true,
+                      data: {
+                        conversation: {
+                          channelId: "D01UNKNOWN1",
+                          type: "im",
+                          name: null,
+                          peerSlackUserId: "U01UNKNOWN",
+                          created: 1735000000,
+                          isArchived: false,
+                          isExternal: false,
+                        },
+                        messages: [],
+                        people: {},
+                        hasMore: false,
+                        nextCursor: null,
+                      },
+                    },
+              ),
+          }),
+        ),
+      ),
+    );
+    assert.include(unverifiedPrompts[0]!, "unverified Slack user U01UNKNOWN");
   }),
 );
 

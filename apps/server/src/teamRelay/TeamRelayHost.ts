@@ -197,6 +197,8 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   let current: HostSession | null = null;
   let botThreads: BotThreadHandler | null = null;
+  // Threads mid-share (before groupCreate/sharethread finish): closes the race with Slack reads.
+  const sharingInFlight = new Map<ThreadId, number>();
   // Outlives sessions: a reconnect inside the skew window redelivers actions already run.
   const handled = new Set<string>();
 
@@ -612,46 +614,66 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const withShareInFlight = <A, E, R>(threadId: ThreadId, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        sharingInFlight.set(threadId, (sharingInFlight.get(threadId) ?? 0) + 1);
+      }),
+      () => effect,
+      () =>
+        Effect.sync(() => {
+          const next = (sharingInFlight.get(threadId) ?? 1) - 1;
+          if (next <= 0) sharingInFlight.delete(threadId);
+          else sharingInFlight.set(threadId, next);
+        }),
+    );
+
   /** Creates the thread's channel on first share and starts mirroring it. */
   const ensureThread = Effect.fn("TeamRelayHost.ensureThread")(function* (
     threadId: ThreadId,
     botPubkey?: string,
   ) {
-    yield* assertNotPersonalSlackTainted(threadId);
-    yield* ensureRegistered();
-    const s = yield* session;
-    const groupId = threadGroupId(s.connection.pubkey, threadId);
-    if (s.threads.has(groupId)) return groupId;
-    const shell = yield* orchestrator
-      .getThreadShell(threadId)
-      .pipe(Effect.mapError(failed("The thread could not be read.")));
-    if (shell === null)
-      return yield* new TeamRelayError({ reason: "failed", detail: "No such thread." });
-    const key = yield* hostKey;
-    yield* s.connection.publish(
-      signEvent(key, {
-        kind: KIND.groupCreate,
-        created_at: yield* nowSeconds,
-        tags: [
-          ["h", groupId],
-          ["name", shell.title.slice(0, 120) || "T3 thread"],
-          ["t3_thread"],
-          ["t3_thread_ref", threadId],
-          ...(botPubkey === undefined ? [] : [["bot", botPubkey]]),
-        ],
-        content: "",
+    return yield* withShareInFlight(
+      threadId,
+      Effect.gen(function* () {
+        yield* assertNotPersonalSlackTainted(threadId);
+        yield* ensureRegistered();
+        const s = yield* session;
+        const groupId = threadGroupId(s.connection.pubkey, threadId);
+        if (s.threads.has(groupId)) return groupId;
+        const shell = yield* orchestrator
+          .getThreadShell(threadId)
+          .pipe(Effect.mapError(failed("The thread could not be read.")));
+        if (shell === null)
+          return yield* new TeamRelayError({ reason: "failed", detail: "No such thread." });
+        yield* assertNotPersonalSlackTainted(threadId);
+        const key = yield* hostKey;
+        yield* s.connection.publish(
+          signEvent(key, {
+            kind: KIND.groupCreate,
+            created_at: yield* nowSeconds,
+            tags: [
+              ["h", groupId],
+              ["name", shell.title.slice(0, 120) || "T3 thread"],
+              ["t3_thread"],
+              ["t3_thread_ref", threadId],
+              ...(botPubkey === undefined ? [] : [["bot", botPubkey]]),
+            ],
+            content: "",
+          }),
+        );
+        s.threads.set(groupId, threadId);
+        yield* resubscribe(s);
+        yield* mirror(s, groupId, threadId);
+        yield* report(
+          s,
+          groupId,
+          { _tag: "host", status: "online", until: (yield* nowSeconds) + HEARTBEAT_VALID_SECONDS },
+          HOST_TOPIC,
+        );
+        return groupId;
       }),
     );
-    s.threads.set(groupId, threadId);
-    yield* resubscribe(s);
-    yield* mirror(s, groupId, threadId);
-    yield* report(
-      s,
-      groupId,
-      { _tag: "host", status: "online", until: (yield* nowSeconds) + HEARTBEAT_VALID_SECONDS },
-      HOST_TOPIC,
-    );
-    return groupId;
   });
 
   const sharing = Effect.fn("TeamRelayHost.sharing")(function* (threadId: ThreadId) {
@@ -705,14 +727,29 @@ const make = Effect.gen(function* () {
     action: Extract<TeamRelayThreadShareAction, { readonly _tag: "share" | "unshare" }>,
   ) {
     if (action._tag === "share") {
-      yield* assertNotPersonalSlackTainted(action.threadId);
-      const groupId = yield* ensureThread(action.threadId);
-      yield* relay.call("teamrelay.sharethread", [
-        groupId,
-        action.subjectType,
-        action.subjectId,
-        action.level satisfies TeamRelayThreadShareLevel,
-      ]);
+      yield* withShareInFlight(
+        action.threadId,
+        Effect.gen(function* () {
+          yield* assertNotPersonalSlackTainted(action.threadId);
+          const groupId = yield* ensureThread(action.threadId);
+          yield* assertNotPersonalSlackTainted(action.threadId);
+          yield* relay.call("teamrelay.sharethread", [
+            groupId,
+            action.subjectType,
+            action.subjectId,
+            action.level satisfies TeamRelayThreadShareLevel,
+          ]);
+          if (yield* isPersonalSlackThreadOrAncestor(sql, action.threadId)) {
+            yield* relay
+              .call("teamrelay.unsharethread", [groupId, action.subjectType, action.subjectId])
+              .pipe(Effect.ignore);
+            return yield* new TeamRelayError({
+              reason: "refused",
+              detail: "A thread that has read personal Slack cannot be shared in Ping.",
+            });
+          }
+        }),
+      );
       return;
     }
     const groupId = threadGroupId(publicKeyOf(yield* hostKey), action.threadId);
@@ -772,6 +809,7 @@ const make = Effect.gen(function* () {
       return threadGroupId(publicKeyOf(yield* hostKey), threadId);
     }),
     isThreadShared: Effect.fn("TeamRelayHost.isThreadShared")(function* (threadId) {
+      if ((sharingInFlight.get(threadId) ?? 0) > 0) return true;
       const groupId = threadGroupId(publicKeyOf(yield* hostKey), threadId);
       if (current?.open && current.threads.has(groupId)) return true;
       return yield* relay.call("teamrelay.listthreadshares", [groupId]).pipe(

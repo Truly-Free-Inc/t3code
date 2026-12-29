@@ -22,12 +22,13 @@ By default, scheduled routines (such as Inbox Triage) cannot read Slack. Under *
 
 - Only your own personal bots can be enabled—never team bots, other people's bots, or subagents.
 - Routines are strictly read-only and can never send Slack messages; they draft replies for you instead.
+- Ordinary scheduled tasks and webhooks that you create in a bot's chat also run as automated (routine) turns rather than as you in person: they read Slack only when that bot's routine switch is on, can never send Slack messages, and do not carry your live in-person standing to other bots.
 - Disconnecting Slack turns every routine switch off.
 
 ## Sending messages
 
-In a live chat turn with your personal bot, you can ask it to post a message or reply in a thread. The Hub always asks you to confirm the destination and message text before posting as you, and passes an idempotency key so retries cannot double-post.
+In a live chat turn with your personal bot, you can ask it to post a message or reply in a thread. The Hub always asks you to confirm the destination and full message text before posting as you, and passes an idempotency key so retries cannot double-post.
 
-## Privacy and guest links
+## Privacy and sharing
 
-Personal Slack tools never run in threads shared with guests or over Team Relay, and any thread (or fork of a thread) that reads personal Slack messages cannot be shared with a guest later.
+Personal Slack tools never run in threads shared with guests or over Team Relay (Ping), and any thread (or fork or moved copy of a thread) that reads personal Slack messages cannot be shared with a guest or over Team Relay later.

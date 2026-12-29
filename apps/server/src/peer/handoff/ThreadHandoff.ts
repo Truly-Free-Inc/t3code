@@ -201,10 +201,12 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : // A lost transport's message ends in retry advice for an agent; a user reads this one.
-          isPeerTransportFailure(cause)
-          ? cause.diagnosis
-          : cause.message,
+        : refusesArgument(cause, "personalSlackTainted")
+          ? "Update T3 Code on the other machine before moving a thread that has read personal Slack."
+          : // A lost transport's message ends in retry advice for an agent; a user reads this one.
+            isPeerTransportFailure(cause)
+            ? cause.diagnosis
+            : cause.message,
     cause,
   });
 
@@ -946,7 +948,8 @@ const make = Effect.gen(function* () {
             (refusesArgument(error, "group") ||
               refusesArgument(error, "pin") ||
               refusesArgument(error, "messageContext")) &&
-            !refusesArgument(error, "subagentBranches"),
+            !refusesArgument(error, "subagentBranches") &&
+            !refusesArgument(error, "personalSlackTainted"),
           (error) => {
             const { group, pin, messageContext } = optional;
             return importWith({

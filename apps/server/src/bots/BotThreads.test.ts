@@ -97,6 +97,23 @@ it.effect(
       assert.strictEqual(asker.automated, true);
       assert.strictEqual(asker.channel, BotThreads.T3_OWNER_ASKER.channel);
       assert.strictEqual(asker.id, BotThreads.T3_OWNER_ASKER.id);
+
+      // An agent-created scheduled task keeps its external agent identity (never automated owner).
+      const agentMessageId = MessageId.make("from-agent-scheduled-task");
+      const agentSource = {
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        scheduledTaskId: ScheduledTaskId.make("task:agent-created"),
+      };
+      yield* threads.recordContinuation({
+        threadId,
+        messageId: agentMessageId,
+        source: agentSource,
+      });
+      const agentAsker = yield* threads.askerForMessage(threadId, agentMessageId);
+      assert.strictEqual(agentAsker.channel, "agent");
+      assert.isFalse(BotThreads.canRunUnfenced("personal", agentAsker));
+      assert.isFalse(BotThreads.ownerGatewayTurn(agentAsker));
     }).pipe(Effect.provide(layer)),
 );
 

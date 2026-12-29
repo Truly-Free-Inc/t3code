@@ -177,13 +177,19 @@ export const ownerGatewayTurn = (asker: BotAsker) =>
 type MessageSource = Pick<
   OrchestrationV2ConversationMessage,
   "creationSource" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
->;
+> & {
+  readonly createdBy?: OrchestrationV2ConversationMessage["createdBy"] | undefined;
+};
 
-export const isExternalMessage = (source: MessageSource) =>
+/** Messages that originated from another agent or linked peer, rather than the owner's own UI. */
+export const isExternalOrigin = (source: MessageSource) =>
   source.creationSource === "mcp" ||
   source.senderThreadId !== undefined ||
   source.linkedSender !== undefined ||
-  source.scheduledTaskId !== undefined;
+  (source.createdBy !== undefined && source.createdBy !== "user");
+
+export const isExternalMessage = (source: MessageSource) =>
+  isExternalOrigin(source) || source.scheduledTaskId !== undefined;
 
 export const UNFENCED_BOT_REFUSAL =
   "This provider cannot limit the bot's tools. Only the owner of a personal bot can use it. For team bots or other askers, choose a provider that enforces tool permissions.";
@@ -638,14 +644,14 @@ const make = Effect.gen(function* () {
     // Explicit bot replies and delegated tasks already have a row and keep it below.
     let asker: BotAsker;
     let proof: string | undefined;
-    if (source !== undefined && source.scheduledTaskId !== undefined) {
-      asker = AUTOMATED_OWNER_ASKER;
-    } else if (source !== undefined && isExternalMessage(source)) {
+    if (source !== undefined && isExternalOrigin(source)) {
       asker = {
         channel: "agent",
         id: source.senderThreadId ?? messageId,
         displayName: "Another agent",
       };
+    } else if (source !== undefined && source.scheduledTaskId !== undefined) {
+      asker = AUTOMATED_OWNER_ASKER;
     } else if (continuesMessageId !== undefined) {
       asker = yield* storedAskerForMessage(threadId, continuesMessageId);
       proof = yield* wakeProofForMessage(threadId, continuesMessageId);
