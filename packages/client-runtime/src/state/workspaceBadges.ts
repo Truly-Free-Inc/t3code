@@ -1,23 +1,11 @@
-import {
-  hasUnseenCompletion,
-  resolveThreadListRowStatus,
-  type ThreadListRowStatusInput,
-} from "./threadStatus.ts";
+import { resolveThreadListRowStatus, type ThreadListRowStatusInput } from "./threadStatus.ts";
 
 export function threadNeedsAttention(
   thread: ThreadListRowStatusInput & { readonly archivedAt: string | null },
 ) {
   if (thread.archivedAt !== null) return false;
   const status = resolveThreadListRowStatus(thread);
-  return (
-    status === "approval" ||
-    status === "input" ||
-    status === "action" ||
-    status === "request" ||
-    status === "failed" ||
-    status === "limited" ||
-    (status === "ready" && hasUnseenCompletion(thread))
-  );
+  return status === "approval" || status === "failed";
 }
 
 export function pingUnreadCount(

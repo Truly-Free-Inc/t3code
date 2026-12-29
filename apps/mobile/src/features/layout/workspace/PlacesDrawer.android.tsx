@@ -5,6 +5,7 @@ import {
   workspaceBadges,
 } from "@t3tools/client-runtime/state/workspace-badges";
 import * as Atom from "effect/reactivity/Atom";
+import { requireNativeView } from "expo";
 import { useGT } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import {
@@ -14,6 +15,7 @@ import {
   Pressable,
   View,
   type ViewInstance,
+  type ViewProps,
   useWindowDimensions,
 } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -30,6 +32,10 @@ import { useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { selectedPlace, workspacePlaces } from "./navigation-tab-order";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+
+const GestureExclusion = requireNativeView<ViewProps>("T3NativeControls");
+const EDGE_WIDTH = 26;
+const EDGE_HEIGHT = 200;
 
 const noAttention = Atom.make(0);
 const threadAttention = Atom.make((get) =>
@@ -50,7 +56,9 @@ export function PlacesDrawer(props: {
   if (!enabled && open) setOpen(false);
   const button = useRef<ViewInstance>(null);
   const closeButton = useRef<ViewInstance>(null);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const edgeInset = Math.max(0, (height - EDGE_HEIGHT) / 2);
+  const swipeEnabled = enabled && !open;
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const selectTab = useSelectWorkspaceTab();
@@ -80,8 +88,8 @@ export function PlacesDrawer(props: {
     });
   };
   const edge = usePanGesture({
-    enabled: enabled && !open,
-    hitSlop: { left: 0, width: 20 },
+    enabled: swipeEnabled,
+    hitSlop: { left: 0, width: EDGE_WIDTH, vertical: -edgeInset },
     activeOffsetX: 32,
     failOffsetY: [-12, 12],
     runOnJS: true,
@@ -112,6 +120,19 @@ export function PlacesDrawer(props: {
       <GestureDetector gesture={edge}>
         <View className="flex-1" importantForAccessibility={open ? "no-hide-descendants" : "auto"}>
           {props.children}
+          {swipeEnabled ? (
+            <GestureExclusion
+              pointerEvents="none"
+              accessible={false}
+              style={{
+                position: "absolute",
+                left: 0,
+                top: edgeInset,
+                bottom: edgeInset,
+                width: EDGE_WIDTH,
+              }}
+            />
+          ) : null}
         </View>
       </GestureDetector>
       {open ? (
