@@ -1081,31 +1081,29 @@ export function ServerSettingsScreen() {
             projectSelected={projectSelected}
             toggle={toggle}
             memoryMonitor={
-              projectSelected
-                ? null
-                : (
-                    <GroupedSection
-                      {...footerOf(
-                        [
-                          m(
-                            msg(
-                              `"Warn" messages the agent whose test run, build or dev server uses too much memory; "limit" also stops that run when the machine is about to run out; only processes started by The Hub's agents are ever stopped.`,
-                            ),
-                          ),
-                          managed("memoryMonitorMode"),
-                        ]
-                          .filter(Boolean)
-                          .join(" "),
-                      )}
-                    >
-                      {choiceRow(
-                        "memoryMonitorMode",
-                        undefined,
-                        m(msg("Memory monitor")),
-                        MEMORY_MONITOR_CHOICES,
-                      )}
-                    </GroupedSection>
-                  )
+              projectSelected ? null : (
+                <GroupedSection
+                  {...footerOf(
+                    [
+                      m(
+                        msg(
+                          `"Warn" messages the agent whose test run, build or dev server uses too much memory; "limit" also stops that run when the machine is about to run out; only processes started by The Hub's agents are ever stopped.`,
+                        ),
+                      ),
+                      managed("memoryMonitorMode"),
+                    ]
+                      .filter(Boolean)
+                      .join(" "),
+                  )}
+                >
+                  {choiceRow(
+                    "memoryMonitorMode",
+                    undefined,
+                    m(msg("Memory monitor")),
+                    MEMORY_MONITOR_CHOICES,
+                  )}
+                </GroupedSection>
+              )
             }
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}

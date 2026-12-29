@@ -54,7 +54,7 @@ export interface ClassifiedRun {
   readonly shell: boolean;
 }
 
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh", "cmd", "powershell", "pwsh"]);
 const RUNTIMES = new Set(["node", "bun", "deno", "tsx"]);
 const PACKAGE_MANAGERS = new Set(["vp", "vpr", "npm", "pnpm", "yarn", "bun"]);
 const PACKAGE_EXECUTORS = new Set(["npx", "bunx", "pnpx", "vpx"]);
@@ -127,8 +127,9 @@ const FLAGS_WITH_VALUE = new Set(["-C", "--dir", "--cwd", "--prefix", "-F", "--f
 
 const programName = (path: string) =>
   path
-    .slice(path.lastIndexOf("/") + 1)
-    .replace(/\.(?:[cm]?[jt]s|exe)$/, "")
+    .slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)
+    .toLowerCase()
+    .replace(/\.(?:[cm]?[jt]s|exe|cmd|bat|ps1)$/, "")
     .replace(/^-/, "");
 
 const safeLabel = (...words: ReadonlyArray<string | undefined>): string =>
@@ -222,6 +223,11 @@ function classifyPackageManager(program: string, args: ReadonlyArray<string>): C
 }
 
 /** Classifies a process argv into a memory run kind and safe label (no secrets or file arguments). */
+/** Splits a full command line, keeping double-quoted parts (Windows `"C:\\Program Files\\..."`) whole. */
+export function commandLineArgs(commandLine: string): ReadonlyArray<string> {
+  return [...commandLine.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]!);
+}
+
 export function classifyMemoryRun(args: ReadonlyArray<string>): ClassifiedRun {
   const [rawPath, ...rest] = args;
   if (rawPath !== undefined && /^npm /.test(rawPath) && rest.every((arg) => arg === "")) {
@@ -265,7 +271,7 @@ export function classifyMemoryRun(args: ReadonlyArray<string>): ClassifiedRun {
       const tool = classifyMemoryRun([scriptPath, ...rest.slice(script + 1)]);
       if (tool.kind !== "command") return tool;
       const scriptName = programName(scriptPath);
-      if (/(?:^|\/)scripts\/[^/]+$/.test(scriptPath)) return classifyScriptName(scriptName);
+      if (/(?:^|[\\/])scripts[\\/][^\\/]+$/.test(scriptPath)) return classifyScriptName(scriptName);
       if (HELPER_SCRIPT.test(scriptName)) {
         return { kind: "helper", label: scriptName, shell: false };
       }

@@ -7,6 +7,7 @@ import {
   buildAgentMemorySnapshots,
   buildRecommendations,
   classifyMemoryRun,
+  commandLineArgs,
   evaluateMemoryAlerts,
   MemoryHistoryTracker,
   type ProcessSample,
@@ -50,6 +51,31 @@ describe("classifyMemoryRun", () => {
       label: "npm install",
       shell: false,
     });
+  });
+
+  it.each([
+    [
+      String.raw`"C:\Program Files\nodejs\node.exe" C:\w\node_modules\vitest\vitest.mjs run`,
+      "test",
+      "vitest",
+    ],
+    [String.raw`C:\Users\me\AppData\Roaming\npm\pnpm.CMD -C apps\web knip`, "build", "pnpm knip"],
+    [String.raw`C:\w\node_modules\.bin\tsc.cmd --noEmit`, "build", "tsc"],
+    [String.raw`NODE.EXE C:\w\node_modules\oxlint\bin\oxlint --lsp`, "helper", "oxlint"],
+    [String.raw`node C:\w\scripts\test-mcp-server.mjs`, "helper", "test-mcp-server"],
+  ] as const)("classifies the Windows command line %s as %s (%s)", (command, kind, label) => {
+    const result = classifyMemoryRun(commandLineArgs(command));
+    expect(result.kind).toBe(kind);
+    expect(result.label).toBe(label);
+  });
+
+  it("marks Windows shells as transparent wrappers", () => {
+    expect(
+      classifyMemoryRun(
+        commandLineArgs(String.raw`C:\Windows\system32\cmd.exe /d /s /c "vp test run"`),
+      ).shell,
+    ).toBe(true);
+    expect(classifyMemoryRun(["pwsh.exe", "-Command", "vp test run"]).shell).toBe(true);
   });
 
   it("marks shells as transparent wrappers", () => {

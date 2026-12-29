@@ -39,6 +39,7 @@ import {
   buildRecommendations,
   type BuiltRun,
   type BuiltThreadMemory,
+  commandLineArgs,
   evaluateMemoryAlerts,
   formatGiB,
   MemoryHistoryTracker,
@@ -418,7 +419,7 @@ const makeFallbackProbes = Effect.fn("MemoryMonitor.makeFallbackProbes")(functio
         ppid: entry.ppid,
         startedAtMicros: entry.identity.startTimeMs * 1_000,
         memoryBytes: entry.residentBytes,
-        args: (entry.command || entry.name || "process").trim().split(/\s+/),
+        args: commandLineArgs(entry.command || entry.name || "process"),
       }));
     }),
     signalProcess: (pid, _startedAtMicros, signal) => {
