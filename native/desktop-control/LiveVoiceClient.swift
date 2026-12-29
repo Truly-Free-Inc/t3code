@@ -606,7 +606,12 @@ final class LiveVoiceController: LiveVoiceTransportDelegate {
   }
 
   func liveVoiceDidRequestReconnect(provider: String, resumptionHandle: String?) {
-    DispatchQueue.main.async { if self.isActive { self.onReconnectRequested?(resumptionHandle) } }
+    DispatchQueue.main.async {
+      guard self.isActive else { return }
+      // Without a handle the next session never made these calls, and waiting on them would keep it open.
+      if resumptionHandle == nil { self.awaiting = [] }
+      self.onReconnectRequested?(resumptionHandle)
+    }
   }
 
   func liveVoiceDidClose(usage: LiveVoiceUsageSnapshot, error: String?) {
