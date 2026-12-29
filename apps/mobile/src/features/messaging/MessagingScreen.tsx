@@ -22,12 +22,13 @@ import { ScreenEmptyState } from "../../components/ui/ScreenEmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { useEnvironmentQuery } from "../../state/query";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { startMessagingDm } from "@t3tools/client-runtime/state/team-relay";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
 import { useCloudAccount } from "../cloud/useCloudAccount";
 import { openAccount } from "../layout/account-presentation";
 import { flipSavedMessage, useMessagingPrefs } from "./messagingPrefsStore";
-import { chatFailure, teamRelayEnvironment, useMessagingEnvironmentId } from "./messagingState";
+import { teamRelayEnvironment, useMessagingEnvironmentId } from "./messagingState";
 
 const SECTION_TITLES: Record<MessagingSectionId, string | Msg> = {
   channels: msg({ context: "Messaging list section" })`Channels`,
@@ -76,10 +77,6 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const live = useEnvironmentQuery(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
-  const act = useAtomCommand(teamRelayEnvironment.chatAction, {
-    label: "Messaging",
-    reportFailure: false,
-  });
   const [picking, setPicking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -95,12 +92,17 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const sections = messagingSections(data, live.data?.pings);
   const startDm = async (pubkey: string) => {
     setFailure(null);
-    const result = await act({ environmentId, input: { _tag: "startDm", people: [pubkey] } });
-    if (result._tag === "Success" && result.value.groupId !== undefined) {
+    const result = await startMessagingDm(
+      appAtomRegistry,
+      teamRelayEnvironment,
+      environmentId,
+      pubkey,
+      gt`Couldn't start the conversation.`,
+    );
+    if (!result.params) return setFailure(result.error);
+    if (navigation.isFocused()) {
       setPicking(false);
-      open(`g:${result.value.groupId}`);
-    } else {
-      setFailure(chatFailure(result, gt`Couldn't start the conversation.`));
+      navigation.navigate("MessagingConversation", result.params);
     }
   };
 

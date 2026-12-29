@@ -64,6 +64,7 @@ export type AddProjectRoutes = {
 export type DetailRoutes = AddProjectRoutes & {
   /** apps/mobile's MessagingConversation; `thread` opens one thread in it. */
   MessagingConversation: {
+    readonly focusComposer?: boolean;
     readonly environmentId: EnvironmentId;
     readonly conversationKey: string;
     readonly thread?: string;

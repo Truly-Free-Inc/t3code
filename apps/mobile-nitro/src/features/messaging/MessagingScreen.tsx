@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+
+import { startMessagingDm } from "@t3tools/client-runtime/state/team-relay";
 import {
   messagingConversationLevel,
   messagingSections,
@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { sortRowsWithPinned } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Cause from "effect/Cause";
+
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
@@ -101,19 +101,17 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
 
   const startDm = async (pubkey: string) => {
     setFailure(null);
-    const result = await runAtomCommand(
+    const result = await startMessagingDm(
       appAtomRegistry,
-      teamRelayEnvironment.chatAction,
-      { environmentId, input: { _tag: "startDm", people: [pubkey] } },
-      { reportFailure: false },
+      teamRelayEnvironment,
+      environmentId,
+      pubkey,
+      m(msg("Couldn't start the conversation.")),
     );
-    if (result._tag === "Success" && result.value.groupId !== undefined) {
+    if (!result.params) return setFailure(result.error);
+    if (navigation.isFocused()) {
       setPicking(false);
-      open(`g:${result.value.groupId}`);
-    } else if (result._tag === "Failure") {
-      setFailure(
-        teamRelayFailure(Cause.squash(result.cause)) ?? m(msg("Couldn't start the conversation.")),
-      );
+      navigation.navigate("MessagingConversation", result.params);
     }
   };
 
