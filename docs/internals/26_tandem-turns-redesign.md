@@ -8,22 +8,24 @@ Status: design, phase 1 of the work. Nothing here is built. It starts from the c
 
 ## What went wrong on 2026-12-29
 
-| Seen                                                                      | Cause in today's code                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every draft wakes the agent, which answers "Listening." to half-sentences | `dispatchUtterance` sends every draft through `Turns.send` with `mode: "auto"`. When the planner thread has no active run, orchestration's `resolveDeliveryIntent` starts one (`start_immediately`), so a draft starts a full turn.                                                                                                                                                                 |
-| "Finished" lands mid-sentence                                             | The endpointer in `VoiceEndpointing.swift` ends an utterance after 600 to 1500 ms of quiet (3 s cap) and, when `finalize` times out, promotes the settled text to `final`. A thinking pause looks like an end.                                                                                                                                                                                      |
-| A steer waits while the agent thinks or runs a long action                | Steers are delivered by the provider. Claude Code holds a steer behind a running foreground tool call (the adapter's `pendingSteers`, then a delayed move of the call to the background); a `desktop_act` batch or `desktop_step` loop is such a call. Tandem adds its own waits: the helper reads one request at a time, and the TruSphere click finder answers one lookup at a time for everyone. |
-| A pill message stopped a screenshot drag halfway                          | The helper decides interrupts before the server sees the words. `VoiceIntent.interrupts` trips on any revision that is not a continuation and on stop phrases found anywhere in the text, and those include "wait", "don't" and "do not". `StopSignal.request` then ends the running batch with `stopped: "steer"`. Which of these fired for the drag is not confirmed; both are plausible.         |
-| Speech meant for someone in the room becomes a request                    | Nothing filters relevance. Any actionable words (more than openers) become a draft or final.                                                                                                                                                                                                                                                                                                        |
-| A misheard name sent work the wrong way and was slow to stop              | A correction is just another utterance. Unless it trips `VoiceIntent`, it waits for the next tool boundary, and the agent keeps going on the wrong name meanwhile.                                                                                                                                                                                                                                  |
-| Reply bubbles stay until cleared by hand                                  | `Launcher.agentFinished` fades the pill only when its answer is empty. Callouts drawn with `id answer` stay until the agent clears them, and the rule asking it to ("update or clear your marks when the subject changes") is advice in `pillRules`.                                                                                                                                                |
+| Seen                                                                      | Cause in today's code                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Every draft wakes the agent, which answers "Listening." to half-sentences | `dispatchUtterance` sends every draft through `Turns.send` with `mode: "auto"`. When the planner thread has no active run, orchestration's `resolveDeliveryIntent` starts one (`start_immediately`), so a draft starts a full turn.                                                                                                                                                                                      |
+| "Finished" lands mid-sentence                                             | The endpointer in `VoiceEndpointing.swift` ends an utterance after 600 to 1500 ms of quiet (3 s cap) and, when `finalize` times out, promotes the settled text to `final`. A thinking pause looks like an end.                                                                                                                                                                                                           |
+| A steer waits while the agent thinks or runs a long action                | Steers are delivered by the provider. Per the Claude adapter's comments, Claude Code holds a steer behind a running foreground tool call (`pendingSteers`, then a delayed move of the call to the background); a `desktop_act` batch or `desktop_step` loop is such a call. Tandem adds its own waits: the helper reads one request at a time, and the TruSphere click finder answers one lookup at a time for everyone. |
+| A pill message stopped a screenshot drag halfway                          | The helper decides interrupts before the server sees the words. `VoiceIntent.interrupts` trips on any revision that is not a continuation and on stop phrases found anywhere in the text, and those include "wait", "don't" and "do not". `StopSignal.request` then ends the running batch with `stopped: "steer"`. Which of these fired for the drag is not confirmed; both are plausible.                              |
+| Speech meant for someone in the room becomes a request                    | Nothing filters relevance. Any actionable words (more than openers) become a draft or final.                                                                                                                                                                                                                                                                                                                             |
+| A misheard name sent work the wrong way and was slow to stop              | A correction is just another utterance. Unless it trips `VoiceIntent`, it waits for the next tool boundary, and the agent keeps going on the wrong name meanwhile.                                                                                                                                                                                                                                                       |
+| Reply bubbles stay until cleared by hand                                  | `Launcher.agentFinished` fades the pill only when its answer is empty. Callouts drawn with `id answer` stay until the agent clears them, and the rule asking it to ("update or clear your marks when the subject changes") is advice in `pillRules`.                                                                                                                                                                     |
 
 Related noise, worth fixing first: **the task-ping flood.** `onPing` in `DesktopControl.ts:1436`
 skips a pull request's first sighting only when it is open and not failing, so a first sighting of
 a merged or closed PR pings. `pullRequests` and `pinged` live in memory, so after every server
 restart each linked merged PR is "first seen" again. PR events come from
-`thread.pull-request-synced`, `thread.metadata-updated` and `thread.pull-request-link-updated`, and
-the dedupe key includes `updatedAt`, so any later touch to a PR pings again. Each ping is a
+`thread.pull-request-synced`, `thread.metadata-updated` (which carries every PR on the thread) and
+`thread.pull-request-link-updated`, so one metadata event after a restart pings for every merged
+PR linked to a ledger task at once. An unchanged PR does not ping twice while the server runs
+(`before === now` returns early; 500 entries are remembered). Each ping is a
 `mode: "auto"` message that asks the agent to check and reply, which wakes the pill's thread.
 
 ## The model
@@ -75,8 +77,9 @@ Any design that promises "the agent hears you mid-thought" is promising one of t
   only through the control queue.
 - **Control queue (server, `DesktopControl`).** Owns the screen lease and slices. The only path to
   `MacHelper.act`.
-- **Server stays the enforcer.** The "finished" gate on outward actions, the `t3_thread_send`
-  forwarding gate, stops and the lease are enforced in the server, not asked of a model.
+- **What the server enforces.** Stops, the lease and, as today, the `t3_thread_send` forwarding
+  gate. Outward GUI actions before "finished" stay agent policy, as in doc 21, which rejected a
+  global blocker in the helper. A server gate for them would be a new safeguard (open question 9).
 
 ## Mapping onto today's code
 
@@ -92,8 +95,10 @@ Any design that promises "the agent hears you mid-thought" is promising one of t
 | One driver assumptions         | `desktopThread`, `pillThread`, `requests`, `stopped`, `routed`, the per-turn borrowed pointer, shared ink                                                                                          |                                                                                                                                                | `requests`, `stopped` and `routed` become per bubble. The pointer is borrowed per lease, not per turn, so it does not fly home between slices. Ink marks carry their bubble. |
 
 **One constraint the queue design rests on.** The helper's stdin loop (`DesktopControl.swift`)
-handles one request and waits for it to finish before reading the next. Every server-to-helper op,
-`ack` included, waits behind a running `act`. So today only the helper itself (pill events, the
+handles one request and waits for it to finish before reading the next, and the server's
+`request` holds a one-permit lock for the whole exchange. So every server-to-helper op, `ack`
+included, waits behind a running `act` (on the server's lock, so the 5 s `ack` timeout does not
+start until it is sent). Doc 21's "acks never wait behind a running batch" is stale. So today only the helper itself (pill events, the
 user's keys and mouse) can stop a batch mid-flight; a server decision lands after the batch. Two
 fixes, both needed: short slices, and a second reader for a `cancel` op that sets `StopSignal` from
 the server. The cancel is the "stop the wrong bubble right away" path.
@@ -125,8 +130,9 @@ have. That is the default. No separate local model.
 - **Local filter, later and only if needed.** If a warm hosted session cannot meet the latency
   target, add a small local relevance filter in front of it, as Nova Control does. Not built first.
 
-**First acknowledgement.** A model reply in under 500 ms is not realistic for a hosted model even
-with a warm session. The sub-500 ms acknowledgement is therefore the pill's own: its status changes
+**First acknowledgement.** A model reply in under 500 ms is unlikely for a hosted model even with a
+warm session (unmeasured; measuring warm-session latency per provider is the first task of phase 1,
+and decides whether the local filter is needed). The sub-500 ms acknowledgement is therefore the pill's own: its status changes
 the moment actionable words are heard (server-side, no model). The orchestrator's spoken or written
 acknowledgement, if any, follows its verdict. Whether it speaks at all is an open question, because
 doc 21 chose a silent pill.
@@ -163,8 +169,9 @@ spawn only on the orchestrator's verdict (not per draft), and a cap on live bubb
 question.
 
 **Before finished.** A bubble spawned on a draft is unarmed: it may read, look, search, open and
-navigate, and type into a field without submitting. The server refuses outward actions from an
-unarmed bubble the way it gates `t3_thread_send` today, and the rules tell it so. The final arms
+navigate, and type into a field without submitting. As today, the rules tell it so and the server
+gates only `t3_thread_send` forwarding; an unarmed bubble is a label the rules and the queue's order
+read, not a new block. The final arms
 every bubble whose goal it still supports.
 
 **Merge.** Two bubbles have the same goal when the orchestrator says so. The older one (or the one
@@ -256,7 +263,8 @@ new is persisted beyond ledger tasks.
 - **Holo click finder:** direct URL or through TruSphere, as today. TruSphere's single queue caps
   how much interleaving helps clicks.
 - **Kokoro TTS (in progress):** local speech through `apps/server/src/speech` (`LocalSpeechSynthesis`
-  on audio-cpp). If the orchestrator speaks acknowledgements, Kokoro is how, sentence by sentence as
+  on audio-cpp) is on `main`; the work-in-progress branch `t3/tandem-kokoro-text-to-speech-voice`
+  has no commits beyond `main` yet, so nothing Tandem-specific was read. If the orchestrator speaks acknowledgements, Kokoro is how, sentence by sentence as
   Nova does. Its text also feeds the echo filter.
 - **Apple `SpeechTranscriber`** and the Gemini Live option, unchanged.
 
@@ -283,8 +291,7 @@ with bubble and verdict events (ids and timings only, never text).
 | Pings per real PR change                                  | at most 1                                 |
 | Utterances that fell back to today's path, and why        | reported, not targeted                    |
 
-Unit tests where the logic is pure: verdict handling, merge and pop, lease order, the unarmed gate,
-the ping dedupe. Evals for the orchestrator's prompt and `tandem_orchestrate` description, per
+Unit tests where the logic is pure: verdict handling, merge and pop, lease order, the ping dedupe. Evals for the orchestrator's prompt and `tandem_orchestrate` description, per
 `evals/README.md`, with the hard cases above.
 
 ## What this reverses
@@ -300,13 +307,15 @@ Smallest useful step first. Braden asked for this plan in the doc. Each phase sh
 setting and a person decides when it turns on.
 
 0. **Stop the ping flood.** In `onPing`: a first sighting of a merged or closed PR is not news;
-   drop `updatedAt` from the key; seed `pullRequests` from current snapshots at startup so a restart
-   does not re-sight everything. Failing test first.
+   seed `pullRequests` from current snapshots at startup (or persist it) so a restart does not
+   re-sight everything. Keep `updatedAt` in the key, so checks failing a second time still ping.
+   Failing test first.
 1. **Drafts don't wake the agent; a fast layer acknowledges.** A draft never starts a run: when the
    planner has no active run, `dispatchUtterance` holds it and the final goes as today. The pill
    shows "heard" at once. Then add the warm orchestrator session with the relevance rule pass and
    `ignore` verdicts, and the subject-change clear for replies. Fallback to today's path from day
-   one.
+   one. Cost: holding drafts gives up doc 21's early start on an idle planner until bubbles ship;
+   a running planner still gets drafts as steers.
 2. **Interrupt only on conflict.** Speech stops tripping `StopSignal` by phrase match or
    non-continuation; only an explicit stop does. The orchestrator's `correct` verdict restarts the
    planner's run with the fix. Add the helper's out-of-band `cancel` reader.
@@ -332,8 +341,8 @@ setting and a person decides when it turns on.
 7. **Does the orchestrator speak?** Doc 21 keeps the pill silent; Braden's model has the orchestrator
    answering at once. Words in the pill, Kokoro voice, or only a status change?
 8. **Timed fade for replies** in addition to clearing on subject change?
-9. **Names and corrections:** would you like a bubble to confirm a contact name before it is armed
-   when the transcript is uncertain? This is a new safeguard, so it is not in the design unless you
-   ask for it.
+9. **New safeguards, only if you want them:** a server block on outward GUI actions from an unarmed
+   bubble, or a bubble confirming a contact name when the transcript is uncertain. Neither is in the
+   design unless you ask.
 10. **Fallback deadline:** how long to wait for a verdict before falling back to today's path (the
     proposal is 1.5 s), and what "near its limit" means per provider.
