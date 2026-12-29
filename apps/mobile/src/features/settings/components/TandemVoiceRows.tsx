@@ -46,7 +46,7 @@ export function TandemVoiceRows({
   const gt = useGT();
   const m = useMessages();
   const engines = tandemReplyEngineOptions(os, availability, m);
-  const engine = tandemReplyEngineChoice(settings, availability);
+  const engine = tandemReplyEngineChoice(os, settings, availability);
   const voice = TANDEM_KOKORO_VOICES.find((entry) => entry.id === settings.tandemVoiceKokoroVoice);
   return (
     <>

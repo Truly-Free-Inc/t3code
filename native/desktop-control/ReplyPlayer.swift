@@ -10,13 +10,19 @@ final class ReplyPlayer {
   private var pending = 0
   // Completion callbacks from before the last stop must not pause a newer reply.
   private var generation = 0
+  // After a stop (the mic opening), the rest of that reply is dropped until the next one starts.
+  private var accepting = false
 
   init() {
     engine.attach(node)
   }
 
   func play(_ data: Data, rate: Double, first: Bool) {
-    if first { stop() }
+    if first {
+      stop()
+      accepting = true
+    }
+    guard accepting else { return }
     let count = data.count / 2
     guard count > 0, rate > 0,
       let format = AVAudioFormat(
@@ -54,6 +60,7 @@ final class ReplyPlayer {
 
   /// Cuts off the reply being played and drops what is queued.
   func stop() {
+    accepting = false
     generation += 1
     pending = 0
     node.stop()

@@ -2538,15 +2538,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (choice.engine === "apple" && platform !== "darwin") {
       return { spoken: false, reason: "Apple's voice exists only on a Mac." };
     }
+    // Choosing Kokoro in settings starts its download; a preview, which needs less access, does not.
     if (choice.engine === "kokoro" && state.kokoro.state !== "installed") {
-      // Starts the download; the sample would otherwise come out in Apple's voice.
-      yield* tandemVoice.speaker(true, choice);
       return {
         spoken: false,
         reason:
           state.kokoro.state === "unavailable"
             ? (state.kokoro.reason ?? "Kokoro does not run on this machine.")
-            : "Kokoro is still downloading.",
+            : state.kokoro.state === "downloading"
+              ? "Kokoro is still downloading."
+              : "Choose Kokoro as Tandem's voice to download it.",
       };
     }
     const said = yield* replyVoice.say(VOICE_PREVIEW, true, choice);
@@ -2950,6 +2951,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             first,
           },
           Duration.seconds(5),
+          // A new reply interrupts the old one's pieces; a reply left unread would end the helper.
+          true,
         ).pipe(Effect.flatMap(done))
       : windowsPlayer
           .play(pcm, rate, first)

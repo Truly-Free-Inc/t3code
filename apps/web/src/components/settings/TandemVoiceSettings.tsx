@@ -52,7 +52,7 @@ export function TandemVoiceSettings() {
       : desktopTandemVoiceAvailability({ environmentId, input: {} }),
   );
   const engines = tandemReplyEngineOptions(os, availability, m);
-  const engine = tandemReplyEngineChoice(settings, availability);
+  const engine = tandemReplyEngineChoice(os, settings, availability);
   const kokoro = engine === "kokoro";
 
   return (

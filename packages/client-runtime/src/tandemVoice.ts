@@ -39,10 +39,13 @@ export function tandemReplyEngineOptions(
   ];
 }
 
+/** Off a Mac, Kokoro whatever is saved, since there is no Apple voice there. */
 export function tandemReplyEngineChoice(
+  os: string | undefined,
   settings: Pick<ServerSettings, "desktopControlVoiceProvider" | "tandemVoiceEngine">,
   availability: TruSphereVoiceAvailability | null | undefined,
 ): TandemReplyEngineChoice {
+  if (os !== "darwin") return "kokoro";
   return effectiveTandemVoiceProvider(settings.desktopControlVoiceProvider, availability) ===
     "gemini_live"
     ? "gemini_live"

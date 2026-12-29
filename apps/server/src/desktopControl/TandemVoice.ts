@@ -114,7 +114,7 @@ const make = Effect.gen(function* () {
     install.pipe(
       Effect.map((kokoro): TandemVoiceState => ({
         enabled: saved.tandemVoiceReplies,
-        engine: saved.tandemVoiceEngine,
+        engine: appleVoice ? saved.tandemVoiceEngine : "kokoro",
         voice: saved.tandemVoiceKokoroVoice,
         speed: saved.tandemVoiceSpeed,
         liveVoice: saved.desktopControlVoiceProvider === "gemini_live",
@@ -173,7 +173,8 @@ const make = Effect.gen(function* () {
   ) {
     const saved = yield* current;
     if (!aloud && !saved.tandemVoiceReplies && choice === undefined) return null;
-    const engine = choice?.engine ?? saved.tandemVoiceEngine;
+    // Kokoro is the only voice where there is no Apple one.
+    const engine = appleVoice ? (choice?.engine ?? saved.tandemVoiceEngine) : "kokoro";
     const apple: ReplySpeaker | null = appleVoice ? { engine: "apple" } : null;
     if (engine === "apple") return apple;
     if (!(yield* ensureKokoro)) return apple;
@@ -204,9 +205,11 @@ const make = Effect.gen(function* () {
   // Subscribed now, so a change made right after construction is not missed.
   const changes = yield* settings.subscribeChanges;
   yield* changes.pipe(
-    Stream.map((saved) => saved.tandemVoiceEngine),
+    Stream.map(
+      (saved) => saved.tandemVoiceEngine === "kokoro" || (!appleVoice && saved.tandemVoiceReplies),
+    ),
     Stream.changes,
-    Stream.filter((engine) => engine === "kokoro"),
+    Stream.filter((wanted) => wanted),
     Stream.runForEach(() => ensureKokoro),
     Effect.forkScoped,
   );

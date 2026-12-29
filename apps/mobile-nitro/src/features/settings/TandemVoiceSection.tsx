@@ -45,7 +45,7 @@ export function TandemVoiceSection(props: {
   const { environmentId, settings, availability, locked, save } = props;
   const m = useMessages();
   const engines = tandemReplyEngineOptions(props.os, availability, m);
-  const engine = tandemReplyEngineChoice(settings, availability);
+  const engine = tandemReplyEngineChoice(props.os, settings, availability);
   const engineTitle = m(msg("Tandem voice"));
   const engineLabel = engines.find((option) => option.id === engine)?.label ?? "";
   const voice = TANDEM_KOKORO_VOICES.find((entry) => entry.id === settings.tandemVoiceKokoroVoice);

@@ -51,14 +51,11 @@ describe("tandemReplyEngineChoice", () => {
       desktopControlVoiceProvider: "gemini_live",
       tandemVoiceEngine: "kokoro",
     } as const;
-    expect(tandemReplyEngineChoice(settings, gemini)).toBe("gemini_live");
-    expect(tandemReplyEngineChoice(settings, null)).toBe("kokoro");
-    expect(
-      tandemReplyEngineChoice(
-        { desktopControlVoiceProvider: "apple", tandemVoiceEngine: "apple" },
-        null,
-      ),
-    ).toBe("apple");
+    expect(tandemReplyEngineChoice("darwin", settings, gemini)).toBe("gemini_live");
+    expect(tandemReplyEngineChoice("darwin", settings, null)).toBe("kokoro");
+    const apple = { desktopControlVoiceProvider: "apple", tandemVoiceEngine: "apple" } as const;
+    expect(tandemReplyEngineChoice("darwin", apple, null)).toBe("apple");
+    expect(tandemReplyEngineChoice("win32", apple, null)).toBe("kokoro");
   });
 });
 

@@ -174,3 +174,13 @@ it.effect("choosing Kokoro in settings starts its download", () =>
     }),
   ),
 );
+
+it.effect("on Windows Kokoro is the voice, so turning replies on starts its download", () =>
+  run({ platform: "win32" }, ({ voice, settings, downloads }) =>
+    Effect.gen(function* () {
+      expect((yield* voice.handle({ action: "get" })).engine).toBe("kokoro");
+      yield* settings.updateSettings({ tandemVoiceReplies: true });
+      expect(yield* Deferred.await(downloads)).toBe("kokoro-82m");
+    }),
+  ),
+);
