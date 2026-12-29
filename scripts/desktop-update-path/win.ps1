@@ -63,6 +63,22 @@ function Start-Feed {
   if (-not $ok) { Die "the feed at https://localhost:$feedPort/ is not reachable with system trust" }
 }
 
+# The whole screen, so the window's own controls show beside the app's content.
+function Save-Screenshot {
+  Start-Sleep 8
+  try {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+    $bitmap.Save((Join-Path $out 'screenshot-after-update.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    Say "screenshot: screenshot-after-update.png ($($bounds.Width)x$($bounds.Height))"
+  } catch {
+    Say "WARN: screenshot failed: $_"
+  }
+}
+
 switch ($Phase) {
   # Gate 3 (Windows): the installer the feed serves is signed by Truly Free, Inc.
   'signatures' {
@@ -169,7 +185,7 @@ switch ($Phase) {
         $text = & node (Join-Path $here 'server-version.mjs') $env:TO_VERSION @($ports | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
         $text | Set-Content (Join-Path $out 'server-version.txt')
-        if ($code -eq 0) { $text | Add-Content $report; Say "PASS: the app's server reports $($env:TO_VERSION)"; exit 0 }
+        if ($code -eq 0) { $text | Add-Content $report; Say "PASS: the app's server reports $($env:TO_VERSION)"; Save-Screenshot; exit 0 }
       }
       Start-Sleep 10
     }

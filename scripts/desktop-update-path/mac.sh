@@ -157,12 +157,24 @@ verify_after() {
     if [[ -n $ports ]] && node "$here/server-version.mjs" "$TO_VERSION" $ports | tee "$out/server-version.txt"; then
       cat "$out/server-version.txt" >>"$report"
       say "PASS: the app's server reports $TO_VERSION"
+      screenshot
       return
     fi
     sleep 10
   done
   cat "$out/server-version.txt" >>"$report" 2>/dev/null || true
   die "no server owned by the updated app reported serverVersion $TO_VERSION"
+}
+
+# The whole screen, so the window's own controls (traffic lights) show beside the app's content.
+screenshot() {
+  open -a "$APP"
+  sleep 8
+  if screencapture -x "$out/screenshot-after-update.png"; then
+    say "screenshot: screenshot-after-update.png ($(sips -g pixelWidth -g pixelHeight "$out/screenshot-after-update.png" | awk '/pixel/ { printf "%s ", $2 }'))"
+  else
+    say "WARN: screencapture failed"
+  fi
 }
 
 collect() {
