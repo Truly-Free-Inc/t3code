@@ -5,6 +5,7 @@ import {
   TandemCursorColor,
   TandemCursorStyle,
 } from "./desktopControl.ts";
+import { TandemVoiceProvider } from "./tandemVoice.ts";
 import { WorkspaceProfile } from "./workspaceProfile.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1696,6 +1697,10 @@ export const ServerSettings = Schema.Struct({
   desktopControlRealtimeVoice: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Voice backend for the Tandem pill: Apple on-device speech or TruSphere-managed Gemini Live. */
+  desktopControlVoiceProvider: TandemVoiceProvider.pipe(
+    Schema.withDecodingDefault(Effect.succeed("apple" as const)),
+  ),
   /**
    * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
    * off clicking by description. See docs/internals/19_desktop-control.md.
@@ -2618,6 +2623,7 @@ export const ServerSettingsPatch = Schema.Struct({
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
+  desktopControlVoiceProvider: Schema.optionalKey(TandemVoiceProvider),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   desktopControlStreamFps: Schema.optionalKey(Schema.Literals([0, 1, 2])),

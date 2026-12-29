@@ -7,6 +7,12 @@ import {
   resolveReportedProviderEnabled,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import type {
+  TandemVoiceProvider,
+  TruSphereVoiceAvailability,
+} from "@t3tools/contracts/tandemVoice";
+
+import { type M, mSource, msg } from "gt-i18n";
 
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 import { hasFeatureFlag } from "./state/server.ts";
@@ -37,6 +43,50 @@ export function tandemVoiceModePatch(
 
 /** Choices for `desktopControlStreamFps`; 0 is off. */
 export const TANDEM_STREAM_FPS_OPTIONS = [0, 1, 2] as const;
+
+export interface TandemVoiceProviderOption {
+  readonly id: TandemVoiceProvider;
+  readonly label: string;
+  readonly privacyNotice: string | null;
+}
+
+/**
+ * Voice backends shown in Settings > Tandem > Voice.
+ * Gemini Live is only offered when TruSphere explicitly says the signed-in user may use it.
+ */
+export function tandemVoiceProviderOptions(
+  availability: TruSphereVoiceAvailability | null | undefined,
+  resolve: M = mSource,
+): ReadonlyArray<TandemVoiceProviderOption> {
+  const options: TandemVoiceProviderOption[] = [
+    { id: "apple", label: resolve(msg("Apple (on this Mac)")), privacyNotice: null },
+  ];
+  if (availability?.allowed) {
+    const gemini = availability.providers.find((p) => p.provider === "gemini_live");
+    if (gemini) {
+      options.push({
+        id: "gemini_live",
+        label: resolve(msg("Gemini Live")),
+        privacyNotice: gemini.privacyNotice,
+      });
+    }
+  }
+  return options;
+}
+
+/** Effective voice provider: falls back to Apple if Gemini Live is no longer permitted by TruSphere. */
+export function effectiveTandemVoiceProvider(
+  saved: TandemVoiceProvider,
+  availability: TruSphereVoiceAvailability | null | undefined,
+): TandemVoiceProvider {
+  if (
+    saved === "gemini_live" &&
+    tandemVoiceProviderOptions(availability).some((o) => o.id === "gemini_live")
+  ) {
+    return "gemini_live";
+  }
+  return "apple";
+}
 
 function modelChoiceId(instanceId: ProviderInstanceId, model: string): string {
   return `${instanceId}\0${model}`;
