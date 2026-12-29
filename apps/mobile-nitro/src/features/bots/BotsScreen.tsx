@@ -3,10 +3,11 @@ import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useAtomValue } from "@effect/atom-react";
-import { botConversationStatus, matchingBots } from "@t3tools/client-runtime/state/bots";
+import { botConversationStatus } from "@t3tools/client-runtime/state/bots";
 import type { Bot } from "@t3tools/contracts/bots";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { startMessagingDm } from "@t3tools/client-runtime/state/team-relay";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text } from "nitro-ui-renderer";
@@ -19,11 +20,36 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { botsEnvironment, connectedEnvironmentsAtom } from "../messaging/messagingState.ts";
+import {
+  botDirectoryAtom,
+  teamRelayEnvironment,
+  connectedEnvironmentsAtom,
+} from "../messaging/messagingState.ts";
 
 export function BotsScreen() {
   const m = useMessages();
   const [query, setQuery] = useState("");
+  const theme = useTheme();
+  const directory = useAtomValue(botDirectoryAtom);
+  const { own, team, empty } = directory.groups(query);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const openTeam = async (pubkey: string) => {
+    if (!directory.environmentId || busy) return;
+    setBusy(true);
+    setFailure(null);
+    const result = await startMessagingDm(
+      appAtomRegistry,
+      teamRelayEnvironment,
+      directory.environmentId,
+      pubkey,
+      m(msg("Couldn't start the conversation.")),
+    );
+    setBusy(false);
+    if (!result.params) return setFailure(result.error);
+    if (navigation.isFocused()) navigation.navigate("MessagingConversation", result.params);
+  };
   const environments = useAtomValue(connectedEnvironmentsAtom);
   return (
     <>
@@ -40,57 +66,70 @@ export function BotsScreen() {
             detail={m(msg("Connect an environment to see its bots."))}
           />
         ) : (
-          environments.map((environment) => (
-            <EnvironmentBots
-              key={environment.environmentId}
-              query={query}
-              environmentId={environment.environmentId}
-              label={environments.length > 1 ? environment.label : undefined}
-            />
-          ))
+          <>
+            {directory.lists.map(({ environmentId, result }) =>
+              result._tag === "Failure" ? (
+                <Text key={environmentId} fontSize={14} color={theme.danger} numberOfLines={0}>
+                  {formatQueryError(result.cause, m)}
+                </Text>
+              ) : null,
+            )}
+            {own.map(({ environmentId, rows }) => (
+              <GroupedSection
+                key={environmentId}
+                {...(environments.length > 1
+                  ? {
+                      title:
+                        environments.find((env) => env.environmentId === environmentId)?.label ??
+                        "",
+                    }
+                  : {})}
+              >
+                {rows.map((bot) => (
+                  <BotRows key={bot.id} environmentId={environmentId} bot={bot} />
+                ))}
+              </GroupedSection>
+            ))}
+            {failure ? (
+              <Text fontSize={14} color={theme.danger} numberOfLines={0}>
+                {failure}
+              </Text>
+            ) : null}
+            {team.length ? (
+              <GroupedSection title={m(msg`Team bots`)}>
+                {team.map((person) => (
+                  <GroupedRow
+                    key={person.pubkey}
+                    icon="bolt.circle"
+                    title={person.displayName}
+                    subtitle={m(msg`Team bot`)}
+                    chevron
+                    onPress={() => void openTeam(person.pubkey)}
+                  />
+                ))}
+              </GroupedSection>
+            ) : null}
+            {empty &&
+            !directory.pending &&
+            directory.lists.every((list) => list.result._tag === "Success") ? (
+              <ListMessage
+                icon="bolt.circle"
+                title={query.trim() ? m(msg`No matching bots`) : m(msg("No bots yet"))}
+                detail={
+                  query.trim()
+                    ? m(msg`Try a different name.`)
+                    : m(
+                        msg(
+                          "Make a bot on your computer under Bots. It shows up here to chat with and control.",
+                        ),
+                      )
+                }
+              />
+            ) : null}
+          </>
         )}
       </ScrollPage>
     </>
-  );
-}
-
-function EnvironmentBots(props: {
-  readonly query: string;
-  readonly environmentId: EnvironmentId;
-  readonly label: string | undefined;
-}) {
-  const m = useMessages();
-  const theme = useTheme();
-  const result = useAtomValue(
-    botsEnvironment.list({ environmentId: props.environmentId, input: {} }),
-  );
-  const list = AsyncResult.getOrElse(result, () => null);
-  if (list === null) {
-    return result._tag === "Failure" ? (
-      <Text fontSize={14} color={theme.danger} numberOfLines={0}>
-        {formatQueryError(result.cause, m)}
-      </Text>
-    ) : null;
-  }
-  if (list.bots.length === 0) {
-    return (
-      <ListMessage
-        icon="bolt.circle"
-        title={m(msg("No bots yet"))}
-        detail={m(
-          msg("Make a bot on your computer under Bots. It shows up here to chat with and control."),
-        )}
-      />
-    );
-  }
-  const matches = matchingBots(list.bots, props.query);
-  return (
-    <GroupedSection {...(props.label === undefined ? {} : { title: props.label })}>
-      {matches.length === 0 ? <GroupedRow title={m(msg`No matching bots`)} /> : null}
-      {matches.map((bot) => (
-        <BotRows key={bot.id} environmentId={props.environmentId} bot={bot} />
-      ))}
-    </GroupedSection>
   );
 }
 

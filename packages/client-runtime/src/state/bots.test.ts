@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   botActivityLabel,
+  botGroups,
   botKillSwitchRows,
   botKillSwitchSettled,
   botSecretRequestFailure,
@@ -148,5 +149,40 @@ describe("botActivityLabel", () => {
     expect(botActivityLabel({ ...action, kind: "approval", outcome: "asked" })).toBe(
       "Asked for approval",
     );
+  });
+});
+
+describe("botGroups", () => {
+  const lists = [
+    { environmentId: EnvironmentId.make("first"), bots: [{ id: BotId.make("a"), name: "Local" }] },
+    { environmentId: EnvironmentId.make("second"), bots: [{ id: BotId.make("b"), name: "Build" }] },
+  ];
+  const overview = {
+    me: "me",
+    people: [
+      { pubkey: "human", displayName: "Builder" },
+      { pubkey: "team", displayName: "Build reports", bot: true, botCanJoinChannels: true },
+      { pubkey: "local", displayName: " BUILD ", bot: true, botCanJoinChannels: true },
+      { pubkey: "disabled", displayName: "Disabled", bot: true, botCanJoinChannels: false },
+      { pubkey: "legacy", displayName: "Alpha", bot: true },
+      { pubkey: "alias", sameAs: "team", displayName: "Alias", bot: true },
+    ],
+  } as const;
+
+  it("shows live team and older host bots below owned bots without a search", () => {
+    const groups = botGroups(lists, overview, "");
+    expect(groups.own).toHaveLength(2);
+    expect(groups.team.map((person) => person.pubkey)).toEqual(["legacy", "team"]);
+  });
+  it("matches names and de-duplicates owned bots across machines", () => {
+    const groups = botGroups(lists, overview, " BuILd ");
+    expect(groups.own.map((group) => group.environmentId)).toEqual(["second"]);
+    expect(groups.team.map((person) => person.pubkey)).toEqual(["team"]);
+    expect(botGroups(lists, overview, "alias").empty).toBe(true);
+  });
+  it("handles team-only, disconnected and empty results", () => {
+    expect(botGroups([], overview, "alpha").empty).toBe(false);
+    expect(botGroups(lists, null, "Local").team).toEqual([]);
+    expect(botGroups([], null, "").empty).toBe(true);
   });
 });

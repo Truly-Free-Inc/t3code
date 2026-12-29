@@ -1,3 +1,7 @@
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { otherPeople } from "./teamRelayMessaging.ts";
+import type { createTeamRelayEnvironmentAtoms } from "./teamRelay.ts";
 import {
   BOT_KILL_SWITCH_SYSTEMS,
   BotError,
@@ -546,7 +550,61 @@ export function botConversationStatus(
   };
 }
 
-export function matchingBots(bots: readonly Bot[], query: string) {
+export function botGroups<T extends Pick<Bot, "id" | "name">>(
+  lists: readonly { environmentId: EnvironmentId; bots: readonly T[] }[],
+  overview: Pick<TeamRelayChatOverview, "me" | "people"> | null,
+  query: string,
+) {
   const needle = query.trim().toLowerCase();
-  return needle ? bots.filter((bot) => bot.name.toLowerCase().includes(needle)) : bots;
+  const matches = (name: string) => name.toLowerCase().includes(needle);
+  const own = lists.flatMap(({ environmentId, bots }) => {
+    const rows = bots.filter((bot) => matches(bot.name));
+    return rows.length ? [{ environmentId, rows }] : [];
+  });
+  // The host's bot id and the relay's public key are unrelated. Only names appear in both lists.
+  const names = new Set(
+    lists.flatMap((list) => list.bots.map((bot) => bot.name.trim().toLowerCase())),
+  );
+  const seen = new Set<string>();
+  const team = (overview ? otherPeople(overview) : [])
+    .filter((person) => {
+      if (
+        !person.bot ||
+        person.botCanJoinChannels === false ||
+        names.has(person.displayName.trim().toLowerCase()) ||
+        seen.has(person.pubkey) ||
+        !matches(person.displayName)
+      )
+        return false;
+      seen.add(person.pubkey);
+      return true;
+    })
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return { own, team, empty: !own.length && !team.length };
+}
+
+export function createBotDirectory(
+  connected: Atom.Atom<readonly EnvironmentId[]>,
+  messaging: Atom.Atom<EnvironmentId | null>,
+  bots: ReturnType<typeof createBotsEnvironmentAtoms>,
+  relay: ReturnType<typeof createTeamRelayEnvironmentAtoms>,
+) {
+  return Atom.make((get) => {
+    const lists = get(connected).map((environmentId) => {
+      const result = get(bots.list({ environmentId, input: {} }));
+      return { environmentId, result, bots: AsyncResult.getOrElse(result, () => null)?.bots ?? [] };
+    });
+    const environmentId = get(messaging);
+    const request = environmentId ? { environmentId, input: {} } : null;
+    const overview = request ? get(relay.chatOverview(request)) : null;
+    const data = overview ? AsyncResult.getOrElse(overview, () => null) : null;
+    const pending =
+      lists.some((list) => list.result._tag === "Initial") || overview?._tag === "Initial";
+    return {
+      lists,
+      environmentId,
+      pending,
+      groups: (query: string) => botGroups(lists, pending ? null : data, query),
+    };
+  });
 }
