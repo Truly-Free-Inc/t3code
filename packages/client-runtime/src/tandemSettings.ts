@@ -35,7 +35,10 @@ export function isTandemEnabled(config: TandemConfigLike | null | undefined): bo
  * agent's tools alone. Reads the server's platform, never the client's.
  */
 export function hasTandemPill(
-  config: { readonly environment: Pick<ServerConfig["environment"], "platform"> } | null | undefined,
+  config:
+    | { readonly environment: Pick<ServerConfig["environment"], "platform"> }
+    | null
+    | undefined,
 ): boolean {
   return config?.environment.platform.os === "darwin";
 }

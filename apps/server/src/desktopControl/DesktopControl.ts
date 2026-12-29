@@ -2808,24 +2808,19 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         if (Option.isNone(reply.value)) return yield* lost(`${helperName} stopped.`);
         const value = reply.value.value;
         const header = yield* decodeReply(value).pipe(
-          Effect.catch(() =>
-            lost(`${helperName} answered in a form The Hub does not read.`),
-          ),
+          Effect.catch(() => lost(`${helperName} answered in a form The Hub does not read.`)),
         );
         if (header.id !== id) {
           return yield* lost(`${helperName} answered out of order.`);
         }
         if (!header.ok) {
-          return yield* unavailable(
-            `${helperName} failed: ${header.error ?? "unknown"}.`,
-          );
+          return yield* unavailable(`${helperName} failed: ${header.error ?? "unknown"}.`);
         }
         return value;
       }).pipe(whole ? Effect.uninterruptible : (exchange) => exchange),
     );
 
-  const unreadable = () =>
-    unavailable(`${helperName} answered in a form The Hub does not read.`);
+  const unreadable = () => unavailable(`${helperName} answered in a form The Hub does not read.`);
 
   const info = request({ op: "info" }, Duration.seconds(10)).pipe(
     Effect.flatMap((value) => decodeInfo(value).pipe(Effect.mapError(unreadable))),

@@ -2729,7 +2729,13 @@ const stageWindowsDesktopControl = Effect.fn("stageWindowsDesktopControl")(funct
   const hostPlatform = yield* HostProcess.Platform;
   const crate = path.join(input.repoRoot, "native/desktop-control-win");
   const rustTarget = resolveResourceMonitorRustTargets("win", input.arch)[0]!;
-  const build = ["build", "--locked", "--release", "--manifest-path", path.join(crate, "Cargo.toml")];
+  const build = [
+    "build",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    path.join(crate, "Cargo.toml"),
+  ];
   const spawnCommand = yield* resolveSpawnCommand(
     "cargo",
     hostPlatform === "win32"

@@ -149,52 +149,52 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
         />
       ) : null}
       {pill ? (
-      <GroupedSection
-        key="voice-provider"
-        title={m(msg`Tandem voice on ${{ machine: label }}`)}
-        footer={[
-          tandemVoiceProviderDescription(voices, m),
-          managed("desktopControlVoiceProvider") ? managedText : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-      >
-        <ValueRow
-          label={voiceTitle}
-          value={voiceLabel}
-          chevron="menu"
-          disabled={locked("desktopControlVoiceProvider")}
-          menu={
-            <MenuOverlay
-              accessibilityTitle={`${voiceTitle}, ${voiceLabel}`}
-              items={voices.map((option) => ({
-                id: option.id,
-                title: option.label,
-                group: "",
-                on: option.id === voice,
-              }))}
-              onSelect={(id) => {
-                const option = voices.find((candidate) => candidate.id === id);
-                if (option !== undefined) save({ desktopControlVoiceProvider: option.id });
-              }}
-            />
-          }
-        />
-      </GroupedSection>
+        <GroupedSection
+          key="voice-provider"
+          title={m(msg`Tandem voice on ${{ machine: label }}`)}
+          footer={[
+            tandemVoiceProviderDescription(voices, m),
+            managed("desktopControlVoiceProvider") ? managedText : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          <ValueRow
+            label={voiceTitle}
+            value={voiceLabel}
+            chevron="menu"
+            disabled={locked("desktopControlVoiceProvider")}
+            menu={
+              <MenuOverlay
+                accessibilityTitle={`${voiceTitle}, ${voiceLabel}`}
+                items={voices.map((option) => ({
+                  id: option.id,
+                  title: option.label,
+                  group: "",
+                  on: option.id === voice,
+                }))}
+                onSelect={(id) => {
+                  const option = voices.find((candidate) => candidate.id === id);
+                  if (option !== undefined) save({ desktopControlVoiceProvider: option.id });
+                }}
+              />
+            }
+          />
+        </GroupedSection>
       ) : null}
       {pill ? (
-      <GroupedSection
-        key="voice"
-        title={m(msg`Tandem listening on ${{ machine: label }}`)}
-        footer={m(
-          msg(
-            'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you\'re still talking and adjusts as the rest arrives. If it can\'t guess yet, it waits quietly, and asks a short question once you\'ve been quiet for a few seconds.',
-          ),
-        )}
-      >
-        {voiceRow("desktopControlCarefulVoice", m(msg("Wait for finished sentences")))}
-        {voiceRow("desktopControlRealtimeVoice", m(msg("Real-time voice (experimental)")))}
-      </GroupedSection>
+        <GroupedSection
+          key="voice"
+          title={m(msg`Tandem listening on ${{ machine: label }}`)}
+          footer={m(
+            msg(
+              'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you\'re still talking and adjusts as the rest arrives. If it can\'t guess yet, it waits quietly, and asks a short question once you\'ve been quiet for a few seconds.',
+            ),
+          )}
+        >
+          {voiceRow("desktopControlCarefulVoice", m(msg("Wait for finished sentences")))}
+          {voiceRow("desktopControlRealtimeVoice", m(msg("Real-time voice (experimental)")))}
+        </GroupedSection>
       ) : null}
       <GroupedSection
         key="answers-memory"
