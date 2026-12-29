@@ -28,7 +28,7 @@ extract_app() {
   find "$dir" -maxdepth 1 -name '*.app' -print -quit
 }
 arch() { [[ $(uname -m) == arm64 ]] && echo arm64 || echo x64; }
-app_pids() { ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p) { print $1 }'; }
+app_pids() { ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p) && $2 != "awk" { print $1 }'; }
 
 # Gate 3 (Mac): every app the feed serves is Developer ID signed, notarized, and from the same team.
 signatures() {
@@ -148,11 +148,11 @@ verify_after() {
   codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tee -a "$report" || die "updated app fails codesign"
   spctl -a -t exec -vv "$APP" 2>&1 | tee -a "$report" || die "Gatekeeper rejects the updated app"
   say "running from the updated bundle:"
-  ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p)' | cut -c1-200 | tee -a "$report"
+  ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p) && $2 != "awk"' | cut -c1-200 | tee -a "$report"
   local deadline=$((SECONDS + 180))
   while ((SECONDS < deadline)); do
-    pids=$(app_pids | paste -sd, -)
-    ports=$(lsof -nP -a -iTCP -sTCP:LISTEN -p "$pids" 2>/dev/null | awk 'NR > 1 { n = split($9, a, ":"); print a[n] }' | sort -u)
+    pids=$(app_pids | paste -sd, - || true)
+    ports=$(lsof -nP -a -iTCP -sTCP:LISTEN -p "$pids" 2>/dev/null | awk 'NR > 1 { n = split($9, a, ":"); print a[n] }' | sort -u || true)
     # shellcheck disable=SC2086 # one argument per port
     if [[ -n $ports ]] && node "$here/server-version.mjs" "$TO_VERSION" $ports | tee "$out/server-version.txt"; then
       cat "$out/server-version.txt" >>"$report"

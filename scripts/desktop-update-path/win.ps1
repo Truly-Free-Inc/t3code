@@ -51,6 +51,18 @@ function Show-Signature([string]$path, [string]$label) {
   return $sig
 }
 
+# The runner ends processes a step starts when that step ends, so the feed is served from the
+# step that drives the app.
+function Start-Feed {
+  $log = Join-Path $out 'feed-access.log'
+  Start-Process -FilePath node -ArgumentList @("`"$(Join-Path $here 'serve-feed.mjs')`"", "`"$feed`"", $feedPort, "`"$(Join-Path $work 'certs/leaf.pem')`"", "`"$(Join-Path $work 'certs/leaf.key')`"", "`"$log`"") -RedirectStandardOutput (Join-Path $out 'feed-server.log') -RedirectStandardError (Join-Path $out 'feed-server.err.log') -WindowStyle Hidden
+  $ok = $false
+  foreach ($i in 1..20) {
+    try { Invoke-WebRequest -UseBasicParsing "https://localhost:$feedPort/latest.yml" -TimeoutSec 5 | Out-Null; $ok = $true; break } catch { Start-Sleep 1 }
+  }
+  if (-not $ok) { Die "the feed at https://localhost:$feedPort/ is not reachable with system trust" }
+}
+
 switch ($Phase) {
   # Gate 3 (Windows): the installer the feed serves is signed by Truly Free, Inc.
   'signatures' {
@@ -87,13 +99,6 @@ switch ($Phase) {
     if ($LASTEXITCODE -ne 0) { Die 'cannot make certificates' }
     $ca = Import-Certificate -FilePath (Join-Path $work 'certs/ca.cer') -CertStoreLocation Cert:\LocalMachine\Root
     Say "trusted CI root $($ca.Thumbprint) in LocalMachine\Root"
-    $log = Join-Path $out 'feed-access.log'
-    Start-Process -FilePath node -ArgumentList @("`"$(Join-Path $here 'serve-feed.mjs')`"", "`"$feed`"", $feedPort, "`"$(Join-Path $work 'certs/leaf.pem')`"", "`"$(Join-Path $work 'certs/leaf.key')`"", "`"$log`"") -RedirectStandardOutput (Join-Path $out 'feed-server.log') -RedirectStandardError (Join-Path $out 'feed-server.err.log') -WindowStyle Hidden
-    $ok = $false
-    foreach ($i in 1..20) {
-      try { Invoke-WebRequest -UseBasicParsing "https://localhost:$feedPort/latest.yml" -TimeoutSec 5 | Out-Null; $ok = $true; break } catch { Start-Sleep 1 }
-    }
-    if (-not $ok) { Die "the feed at https://localhost:$feedPort/ is not reachable with system trust" }
     $policyDir = 'C:\Program Files\T3Code'
     New-Item -ItemType Directory -Force $policyDir | Out-Null
     $policy = '{"schemaVersion":1,"organization":"Update path CI","limits":{"updates":{"mode":"auto","feedUrl":"https://localhost:' + $feedPort + '/"}}}'
@@ -102,6 +107,7 @@ switch ($Phase) {
   }
 
   'drive' {
+    Start-Feed
     $env:FEED_PROBE_URL = "https://localhost:$feedPort/latest.yml"
     Start-Process -FilePath $env:APP_EXE -ArgumentList "--remote-debugging-port=$cdpPort" | Out-Null
     & node (Join-Path $here 'drive-update.mjs') $cdpPort $env:TO_VERSION (Join-Path $out 'updater-states.jsonl') 2>&1 | Tee-Object -FilePath (Join-Path $out 'drive.log')
