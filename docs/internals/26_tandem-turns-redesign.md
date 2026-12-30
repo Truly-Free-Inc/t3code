@@ -325,11 +325,17 @@ before the handler):
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. When its answer does neither, or can't be read, the session
-  shows the question itself, in the words of the call, and the orchestrator's own words for it are
-  the next version. It doesn't when the answer dropped or replaced that work, or when the user closed
-  that bubble's question for this kind of step and the bubble got no work since. Most tools name a
-  recipient by an id, so such a question says the bubble's goal instead. Showing it approves
-  nothing. Without an orchestrator there is no one to approve, so the
+  shows the question itself, in the words of the call. A refused call is known by its tool and by
+  whom or what it names, so two people are two questions. The orchestrator's words are about a call
+  when they repeat its text, or when the call has none. Other words are a question of their own:
+  asking twice is the safer mistake, and a yes to one never becomes a yes to the other. A call that
+  goes out closes its question. The session asks nothing when the answer dropped or corrected that
+  work, while an instruction or a yes for that kind of step is still being heard, or when the user
+  closed that call's question and the bubble got no work since. Closing the window a question stands
+  beside counts as closing it. Most tools name a recipient by an id, so the question says the
+  bubble's goal instead. Showing it approves nothing. After the model failed, the question comes
+  with its next answer. On a call it can show just before a late approval.
+  Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A spoken yes waits for the end of its sentence:** the utterance's `final` on the Mac, an empty

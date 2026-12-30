@@ -835,7 +835,10 @@ it.effect.each([undefined, "please send this to Sam", "send it to Sam"])(
     }).pipe(Effect.scoped),
 );
 
-const TRY_SAM = { to: "Sam", text: "Running late" };
+/** As the real tool is called, which names a person by an id only. */
+const TRY_SAM = { personId: "p-sam", text: "Running late" };
+const TRY_KIM = { personId: "p-kim", text: "The budget is approved" };
+const GOAL = "Open the production dashboard";
 
 it.effect.each(["keep", "reply", "unreadable", "approve", "steer", "pop", "stop"] as const)(
   "a refused step waits on the board as a question, whatever the model answers: %s",
@@ -868,7 +871,8 @@ it.effect.each(["keep", "reply", "unreadable", "approve", "steer", "pop", "stop"
         assert.isUndefined(bubbles[0]?.approval);
         return;
       }
-      assert.deepInclude(bubbles[0]?.approval, { ...SEND_SAM, version: 1 });
+      const to = answer === "approve" ? "Sam" : GOAL;
+      assert.deepInclude(bubbles[0]?.approval, { ...SEND_SAM, to, version: 1 });
       assert.isUndefined(bubbles[0]?.approval?.approved);
       assert.strictEqual(yield* tries(TRY_SAM), "refused");
     }).pipe(Effect.scoped),
@@ -895,42 +899,192 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
-it.effect("two refused recipients are two questions, and the model's own words take over", () =>
+/** A bubble that sends as the real tool does, with every step the board asks about. */
+const sending = Effect.gen(function* () {
+  const made = yield* makeSession();
+  const { session, decide, approvals, sent } = made;
+  const bubbleId = yield* started(session, decide);
+  const tries = (input: unknown) =>
+    approvals.check({ threadId: THREAD, action: "send", tool: "t3_messaging_send", input });
+  const keep = decide({ actions: [{ kind: "keep" }] });
+  const question = Effect.map(session.board, ({ bubbles }) => {
+    const approval = bubbles[0]?.approval;
+    return approval?.approved === undefined ? approval : undefined;
+  });
+  /** Says no to each question in turn. */
+  const questions = Effect.gen(function* () {
+    const all: Array<string> = [];
+    for (let open = yield* question; open !== undefined; open = yield* question) {
+      all.push(`${open.what} > ${open.to}`);
+      yield* approvals.declined(open.id);
+    }
+    return all;
+  });
+  const told = TestClock.adjust("1 milli").pipe(
+    Effect.andThen(Queue.clear(sent)),
+    Effect.map((all) => all.map(({ text }) => text).join("\n")),
+  );
+  return { ...made, bubbleId, tries, keep, question, questions, told };
+});
+const FOR_KIM = { action: "send", what: "The budget is approved", to: "Kim" } as const;
+
+it.effect.each(["no yes", "being heard", "before the card", "same answer"] as const)(
+  "a yes to one refused message approves no other that the model asks about: %s",
+  (yes) =>
+    Effect.gen(function* () {
+      const { session, decide, tries, keep, questions, told, bubbleId, question, approvals } =
+        yield* sending;
+      yield* tries(TRY_SAM);
+      yield* keep;
+      const shown = yield* question;
+      yield* approvals.shown(shown!.id, 1);
+      const forKim = { kind: "approve", bubbleId, ...FOR_KIM } as const;
+      const yesTo = { kind: "approved", bubbleId, via: "spoken-yes", words: "yes" } as const;
+      if (yes !== "no yes") {
+        yield* TestClock.adjust("1 second");
+        yield* session.hear({ ...said("yes", yes !== "being heard"), id: "u2" });
+      }
+      if (yes === "being heard") {
+        yield* decide({ actions: [yesTo] });
+        yield* decide({ actions: [forKim, yesTo] });
+        yield* session.hear({ ...said("yes", true), id: "u2" });
+      }
+      if (yes === "before the card") {
+        yield* decide({ actions: [forKim] });
+        yield* decide({ actions: [yesTo] });
+      }
+      if (yes === "same answer") yield* decide({ actions: [forKim, yesTo] });
+      if (yes === "no yes") {
+        yield* decide({ actions: [forKim] });
+        assert.deepEqual(yield* questions, [
+          `Running late > ${GOAL}`,
+          "The budget is approved > Kim",
+        ]);
+        return;
+      }
+      assert.strictEqual(yield* told, `[Approved by the user] send (${GOAL}): Running late`);
+      assert.deepEqual(yield* questions, ["The budget is approved > Kim"]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  ["neither", TRY_KIM, undefined, [`Running late > ${GOAL}`, `The budget is approved > ${GOAL}`]],
+  ["only Kim", TRY_KIM, FOR_KIM, ["The budget is approved > Kim", `Running late > ${GOAL}`]],
+  [
+    "neither, and both say the same",
+    { ...TRY_KIM, text: "Running late" },
+    undefined,
+    [`Running late > ${GOAL}`, `Running late > ${GOAL}`],
+  ],
+] as const)(
+  "two refused messages are two questions when the model asks about %s",
+  ([, forKim, asks, expected]) =>
+    Effect.gen(function* () {
+      const { decide, tries, questions, bubbleId } = yield* sending;
+      yield* tries(TRY_SAM);
+      yield* tries(forKim);
+      yield* decide({
+        actions: [asks === undefined ? { kind: "keep" } : { kind: "approve", bubbleId, ...asks }],
+      });
+      assert.deepEqual(yield* questions, [...expected]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a message refused beside an open question is asked about, also after a no to that", () =>
   Effect.gen(function* () {
-    const { session, decide, approvals } = yield* makeSession();
-    const bubbleId = yield* started(session, decide);
+    const { approvals, tries, keep, question, questions } = yield* sending;
+    yield* tries(TRY_SAM);
+    yield* keep;
+    yield* tries(TRY_KIM);
+    yield* keep;
+    assert.deepEqual(yield* questions, [
+      `Running late > ${GOAL}`,
+      `The budget is approved > ${GOAL}`,
+    ]);
+    // Neither comes back, but a third one does.
+    yield* tries(TRY_SAM);
+    yield* tries(TRY_KIM);
+    yield* tries({ ...TRY_SAM, personId: "p-alex" });
+    yield* keep;
+    const third = yield* question;
+    assert.strictEqual(third?.what, "Running late");
+    yield* approvals.declined(third!.id);
+    assert.isUndefined(yield* question);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("the model's words for a refused message take over its question, and no other's", () =>
+  Effect.gen(function* () {
+    const { decide, tries, keep, question, questions, bubbleId } = yield* sending;
+    const words = { action: "send", what: 'the message "Running late"', to: "Sam" } as const;
+    yield* tries(TRY_SAM);
+    yield* keep;
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...words }] });
+    assert.deepInclude(yield* question, { ...words, version: 2 });
+    // Kim gets the same text, so the model's words could be for either.
+    yield* tries({ ...TRY_KIM, text: "Running late" });
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...words, to: "Kim" }] });
+    assert.deepEqual(yield* questions, [
+      'the message "Running late" > Sam',
+      'the message "Running late" > Kim',
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a call that goes out leaves no question about itself", () =>
+  Effect.gen(function* () {
+    const { session, decide, tries, keep, question, bubbleId } = yield* sending;
+    yield* tries(TRY_SAM);
+    yield* keep;
+    // In words that don't show it is the same message.
+    const own = { action: "send", what: "a note about the delay", to: "Sam" } as const;
+    yield* session.hear({ ...said("send it to Sam", true), id: "u2" });
+    yield* decide({
+      actions: [
+        { kind: "approve", bubbleId, ...own },
+        { kind: "approved", bubbleId, via: "instruction", words: "send it to Sam" },
+      ],
+    });
+    assert.isDefined(yield* question);
+    assert.strictEqual(yield* tries(TRY_SAM), "approved");
+    assert.isUndefined(yield* question);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a correction through the slip is new work, so its refused step is asked about", () =>
+  Effect.gen(function* () {
+    const { session, decide, approvals, threadEvents } = yield* makeSession();
+    const slip = (target: string) => ({ action: "text", target, status: "Writing" });
+    yield* session.hear(said("text Sam"));
+    yield* decide({ actions: [], slip: slip("Sam") });
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles[0]?.threadId === THREAD),
+      Stream.runHead,
+    );
     const question = Effect.map(session.board, ({ bubbles }) => bubbles[0]?.approval);
-    // The real tool names a recipient by an id only.
-    yield* approvals.check({
+    const tries = approvals.check({
       threadId: THREAD,
       action: "send",
       tool: "t3_messaging_send",
-      input: { personId: "p1", text: "Running late" },
+      input: TRY_SAM,
     });
-    yield* decide({ actions: [{ kind: "keep" }] });
-    assert.deepInclude(yield* question, {
-      what: "Running late",
-      to: "Open the production dashboard",
-    });
-    const own = { action: "send", what: "I'm running late", to: "Sam" } as const;
-    yield* decide({ actions: [{ kind: "approve", bubbleId, ...own }] });
-    assert.deepInclude(yield* question, { ...own, version: 2 });
+    const keep = decide({ actions: [{ kind: "keep" }], slip: slip("Sam") });
+    yield* tries;
+    yield* keep;
     yield* approvals.declined((yield* question)!.id);
+    yield* tries;
+    yield* keep;
     assert.isUndefined(yield* question);
-
-    yield* decide({ actions: [{ kind: "add", bubbleId, text: "Tell Kim too" }] });
-    for (const to of ["Sam", "Kim"]) {
-      yield* approvals.check({
-        threadId: THREAD,
-        action: "send",
-        tool: "t3_messaging_send",
-        input: { ...TRY_SAM, to },
-      });
-    }
-    yield* decide({ actions: [{ kind: "keep" }] });
-    const first = yield* question;
-    assert.strictEqual(first?.to, "Sam");
-    yield* approvals.declined(first!.id);
-    assert.strictEqual((yield* question)?.to, "Kim");
+    yield* Queue.offer(threadEvents, { kind: "stepped", threadId: THREAD });
+    yield* TestClock.adjust("1 milli");
+    // The bubble is on its way with Sam's message once more as the user corrects it.
+    yield* tries;
+    yield* session.hear(said("text Sam, no, Kim"));
+    yield* decide({ actions: [], slip: slip("Kim") });
+    assert.isUndefined(yield* question);
+    assert.lengthOf((yield* session.board).bubbles, 1);
+    yield* tries;
+    yield* decide({ actions: [{ kind: "keep" }], slip: slip("Kim") });
+    assert.deepInclude(yield* question, { what: "Running late", to: "text Kim" });
   }).pipe(Effect.scoped),
 );
