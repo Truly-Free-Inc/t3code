@@ -2322,7 +2322,12 @@ describe("A thread someone else shared", () => {
         const bob = yield* bobShares(fake, "comment");
         for (let index = 0; index < 60; index += 1)
           yield* bob.says(`m-${index}`, `Step ${index}`, NOW + index);
-        for (let index = 0; index < 200; index += 1) yield* bob.beats(NOW + 300 * (index + 1));
+        yield* chat.act({ _tag: "post", groupId, content: "Night" });
+        for (let index = 0; index < 320; index += 1) yield* bob.beats(NOW + 300 * (index + 1));
+        expect((yield* chat.overview).channels.find((c) => c.groupId === groupId)).toMatchObject({
+          lastActivityAt: NOW + 59,
+          lastMessage: { text: "Night" },
+        });
         yield* chat.act({ _tag: "post", groupId, content: "Morning" });
 
         const newest = yield* chat.history({ conversation });

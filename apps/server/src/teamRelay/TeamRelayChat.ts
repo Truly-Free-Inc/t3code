@@ -683,7 +683,8 @@ const make = Effect.gen(function* () {
       members,
       grants,
       profiles,
-      recent,
+      recentChats,
+      recentActivity,
       permissions,
       botDirectory,
       directory,
@@ -695,7 +696,13 @@ const make = Effect.gen(function* () {
         s.connection.query([{ kinds: [KIND.groupMembers] }]),
         s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
         s.connection.query([{ kinds: [KIND.profile] }]),
-        s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
+        // Apart, so shared threads' heartbeats never crowd the messages out of the window.
+        s.connection.query([{ kinds: [KIND.chat], limit: RECENT_LIMIT }]),
+        s.connection.query([
+          { kinds: [KIND.threadActivity], "#t": [ACTIVITY_TOPIC], limit: RECENT_LIMIT },
+          // A host that hasn't updated doesn't tag what its threads say.
+          { kinds: [KIND.threadActivity], limit: RECENT_LIMIT },
+        ]),
         relay.myPermissions,
         relay.bots.pipe(
           // Without the directory every bot is dropped below, so say so rather than show none quietly.
@@ -739,7 +746,7 @@ const make = Effect.gen(function* () {
       }
     const latest = new Map<string, NostrEvent>();
     const lastActivity = new Map<string, number>();
-    for (const event of recent) {
+    for (const event of [...recentChats, ...recentActivity]) {
       if (isHostBeat(event)) continue;
       const h = tagValue(event, "h");
       if (h && event.kind === KIND.chat) {
@@ -772,7 +779,7 @@ const make = Effect.gen(function* () {
     // Resolve edits in one batch without fetching reactions or replies for the inbox.
     const projected = yield* s.messages.project([...latest.values()], false, true);
     const previews = new Map(projected.map((message) => [message.id, preview(message)]));
-    const totals = yield* countUnread(s, byGroup.keys(), recent);
+    const totals = yield* countUnread(s, byGroup.keys(), recentChats);
     // A live message or deletion during the queries invalidates the snapshot for later reads.
     if (revision === s.revision) s.counts = totals;
     for (const [groupId, meta] of byGroup) {
