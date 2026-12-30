@@ -328,7 +328,11 @@ export function createPingStateAtoms<R, E>(
             ),
             Effect.tapError((error) =>
               Effect.sync(() => {
-                if (isRelayError(error) && error.reason === "conflict") {
+                if (
+                  (doc === "drafts" || doc === "scheduled") &&
+                  isRelayError(error) &&
+                  error.reason === "conflict"
+                ) {
                   registry.refresh(
                     subscription({ environmentId: target.environmentId, input: {} }),
                   );

@@ -89,7 +89,9 @@ it("isolates oversized text, discards a stale deletion and still saves other dra
       .mockResolvedValueOnce("conflict")
       .mockResolvedValue([]);
     const value = { text: "x".repeat(66000), attachments: [], updatedAt: 1 };
-    queue.put({ id: "big", value, expectedUpdatedAt: null }, save);
+    const warn = vi.fn();
+    const large = { id: "big", value, expectedUpdatedAt: null };
+    queue.put(large, save, undefined, warn);
     queue.put({ id: "stale", value: null, expectedUpdatedAt: 12 }, save);
     queue.put({ id: "ok", value: { ...value, text: "small" }, expectedUpdatedAt: null }, save);
     await vi.advanceTimersByTimeAsync(6000);
@@ -97,6 +99,38 @@ it("isolates oversized text, discards a stale deletion and still saves other dra
     expect(queue.get("big")?.value?.text.length).toBe(66000);
     expect(queue.get("stale")).toBeUndefined();
     expect(queue.get("ok")).toBeUndefined();
+    save.mockResolvedValueOnce("too-large");
+    queue.put(large, save, undefined, warn);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(warn).toHaveBeenCalledExactlyOnceWith("too-large");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("never rebases an in-flight edit onto another computer's draft after a conflict", async () => {
+  vi.useFakeTimers({ now: 0 });
+  try {
+    const queue = createDraftQueue();
+    const version = { stamp: 7 };
+    const ack = Promise.withResolvers<"conflict">();
+    const save = vi.fn().mockReturnValueOnce(ack.promise);
+    const warn = vi.fn();
+    const id = "g:general";
+    const type = (text: string) =>
+      queue.put({ id, value: { text, attachments: [], updatedAt: 1 } }, save, version, warn);
+    type("edit");
+    await vi.advanceTimersByTimeAsync(0);
+    type("edit in progress");
+    ack.resolve("conflict");
+    await vi.advanceTimersByTimeAsync(1000);
+    type("edit completed");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ expectedUpdatedAt: 7 }),
+    ]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith("conflict");
+    expect(queue.get(id)).toBeUndefined();
   } finally {
     vi.useRealTimers();
   }

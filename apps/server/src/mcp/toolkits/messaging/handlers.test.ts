@@ -724,3 +724,24 @@ it.effect("a collaborator's prompt cannot schedule or inspect the owner's messag
     expect(result).toMatchObject({ code: "capability_denied" });
   }),
 );
+
+it.effect("a guest turn in a regular thread cannot create a scheduled post", () => {
+  const { layer } = handlersWith({ schedule: true, promptId: "guest-message" });
+  return Effect.gen(function* () {
+    yield* seedBotHelperThread();
+    const sql = yield* SqlClient.SqlClient;
+    const asker = JSON.stringify({ ...BotThreads.T3_OWNER_ASKER, guest: true });
+    yield* sql`
+      INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+      VALUES ('guest-message','bot:alpha',${THREAD_ID},${asker},CURRENT_TIMESTAMP)
+    `;
+    const result = yield* callTool(MESSAGING_SCHEDULE_TOOL, {
+      kind: "message",
+      action: "create",
+      conversationId: "general",
+      text: "guest",
+      at: 4102444800000,
+    });
+    expect(result).toMatchObject({ code: "capability_denied" });
+  }).pipe(Effect.provide(layer));
+});
