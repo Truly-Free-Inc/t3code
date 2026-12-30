@@ -1,5 +1,7 @@
 import type { PingInboxPatch } from "@t3tools/contracts/pingInbox";
 import { expect, it } from "@effect/vitest";
+import * as Fiber from "effect/Fiber";
+import { presenceDraft } from "../presence.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,7 +30,12 @@ import * as PingState from "./PingState.ts";
 import { make, notification, read } from "./PingInbox.ts";
 
 const setup = Effect.fnUntraced(function* (enabled = true) {
-  const relay = yield* makeFakeRelay({ checkLevels: true, laptops: true, appData: true });
+  const relay = yield* makeFakeRelay({
+    checkLevels: true,
+    laptops: true,
+    appData: true,
+    presence: true,
+  });
   const layer = PingState.layer.pipe(
     Layer.provideMerge(TeamRelayChat.layer),
     Layer.provide(TeamRelay.layer),
@@ -53,11 +60,11 @@ const setup = Effect.fnUntraced(function* (enabled = true) {
 });
 
 // Drain the fake socket before advancing the batch timer and the projection afterwards.
+const drainSocket = Effect.repeat(Effect.yieldNow, { times: 100 });
 const flushInbox = Effect.gen(function* () {
-  const drain = Effect.repeat(Effect.yieldNow, { times: 100 });
-  yield* drain;
+  yield* drainSocket;
   yield* TestClock.adjust("2 seconds");
-  yield* drain;
+  yield* drainSocket;
 });
 
 it.effect("rejects disabled inbox reads before opening a relay connection", () =>
@@ -66,7 +73,9 @@ it.effect("rejects disabled inbox reads before opening a relay connection", () =
     expect((yield* Effect.flip(read(chat, state, { view: "activity" }))).reason).toBe("disabled");
     expect(
       (yield* Effect.flip(
-        Stream.runHead(make(chat, state, Effect.succeed("test")).changes({ view: "threads" })),
+        Stream.runHead(
+          (yield* make(chat, state, Effect.succeed("test"))).changes({ view: "threads" }),
+        ),
       )).reason,
     ).toBe("disabled");
     expect(relay.connectionAttempts()).toBe(0);
@@ -191,17 +200,15 @@ it.effect("refreshes an open inbox on a new mention without a channel page", () 
       }),
     );
     const windows = yield* Queue.unbounded<readonly string[]>();
-    yield* make(chat, state, Effect.succeed("test"))
-      .changes({ view: "activity" })
-      .pipe(
-        Stream.runForEach(({ activity }) =>
-          Queue.offer(
-            windows,
-            activity.map((item) => item.id),
-          ),
+    yield* (yield* make(chat, state, Effect.succeed("test"))).changes({ view: "activity" }).pipe(
+      Stream.runForEach(({ activity }) =>
+        Queue.offer(
+          windows,
+          activity.map((item) => item.id),
         ),
-        Effect.forkScoped,
-      );
+      ),
+      Effect.forkScoped,
+    );
     yield* flushInbox;
     expect(yield* Queue.clear(windows)).toEqual([[]]);
     const requested: unknown[] = [];
@@ -427,7 +434,7 @@ it.effect("sends a page then just one new item and the evicted id for a busy inb
     const activity = yield* Queue.unbounded<PingInboxPatch>();
     const threads = yield* Queue.unbounded<PingInboxPatch>();
     let counter = 0;
-    const pages = make(
+    const pages = yield* make(
       source,
       state,
       Effect.sync(() => String(++counter)),
@@ -557,11 +564,11 @@ it.effect("queues a reply received during the rebuild that discovers its new roo
         ),
     };
     const windows = yield* Queue.unbounded<string>();
-    yield* make(
+    yield* (yield* make(
       { ...chat, personSession: Effect.succeed({ ...person, connection }) },
       state,
       Effect.succeed("race"),
-    )
+    ))
       .changes({ view: "activity" })
       .pipe(
         Stream.runForEach((w) =>
@@ -617,17 +624,15 @@ it.effect("recounts the full thread when a channel read clears the last three br
     );
     relay.events.push(root, ...replies);
     const counts = yield* Queue.unbounded<number>();
-    yield* make(chat, state, Effect.succeed("cursor"))
-      .changes({ view: "threads" })
-      .pipe(
-        Stream.runForEach((w) =>
-          Queue.offerAll(
-            counts,
-            w.threads.map((t) => t.unreadCount),
-          ),
+    yield* (yield* make(chat, state, Effect.succeed("cursor"))).changes({ view: "threads" }).pipe(
+      Stream.runForEach((w) =>
+        Queue.offerAll(
+          counts,
+          w.threads.map((t) => t.unreadCount),
         ),
-        Effect.forkScoped,
-      );
+      ),
+      Effect.forkScoped,
+    );
     yield* flushInbox;
     expect(yield* Queue.clear(counts)).toEqual([7]);
     yield* chat.act({
@@ -638,5 +643,177 @@ it.effect("recounts the full thread when a channel read clears the last three br
     yield* flushInbox;
     yield* flushInbox;
     expect(yield* Queue.clear(counts)).toEqual([4]);
+  }),
+);
+
+it.effect("ignores heartbeats and unrelated chat arriving during inbox reads", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { chat, state, relay } = yield* setup();
+    const bob = yield* bobConnection(relay);
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.groupCreate,
+        tags: [
+          ["h", "general"],
+          ["p", ALICE],
+        ],
+        content: "",
+        created_at: NOW,
+      }),
+    );
+    const person = yield* chat.personSession;
+    let reads = 0;
+    const connection: typeof person.connection = {
+      ...person.connection,
+      query: (filters) =>
+        person.connection.query(filters).pipe(
+          Effect.tap(() =>
+            Effect.gen(function* () {
+              if (!filters[0]?.authors) return;
+              const at = NOW + ++reads;
+              yield* bob.publish(
+                signEvent(BOB_KEY, { ...presenceDraft("online", at), created_at: at }),
+              );
+              yield* bob.publish(
+                signEvent(BOB_KEY, {
+                  kind: KIND.typing,
+                  tags: [["h", "general"]],
+                  content: "",
+                  created_at: at,
+                }),
+              );
+              for (let i = 0; i < 101; i++)
+                yield* bob.publish(
+                  signEvent(BOB_KEY, {
+                    kind: KIND.chat,
+                    tags: [["h", "general"]],
+                    content: String(i),
+                    created_at: at,
+                  }),
+                );
+              yield* Effect.repeat(Effect.yieldNow, { times: 50 });
+            }),
+          ),
+        ),
+    };
+    const pages = yield* make(
+      { ...chat, personSession: Effect.succeed({ ...person, connection }) },
+      state,
+      Effect.succeed("busy"),
+    );
+    yield* pages.changes({ view: "activity" }).pipe(Stream.runDrain, Effect.forkScoped);
+    yield* flushInbox;
+    yield* flushInbox;
+    yield* flushInbox;
+    expect(reads).toBe(1);
+  }),
+);
+
+it.effect("opens immediately and switches Activity filters without more relay requests", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { chat, state, relay } = yield* setup();
+    const bob = yield* bobConnection(relay);
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.groupCreate,
+        tags: [
+          ["h", "general"],
+          ["p", ALICE],
+        ],
+        content: "",
+        created_at: NOW,
+      }),
+    );
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.chat,
+        tags: [
+          ["h", "general"],
+          ["p", ALICE],
+        ],
+        content: "mention",
+        created_at: NOW,
+      }),
+    );
+    let id = 0;
+    const pages = yield* make(
+      chat,
+      state,
+      Effect.sync(() => String(++id)),
+    );
+    const items = yield* Queue.unbounded<number>();
+    const open = (filter: "all" | "mentions" | "reactions") =>
+      pages.changes({ view: "activity", filter }).pipe(
+        Stream.runForEach((w) => Queue.offer(items, w.activity.length)),
+        Effect.forkScoped,
+      );
+    const first = yield* open("all");
+    yield* drainSocket;
+    expect.soft(yield* Queue.size(items)).toBe(1);
+    yield* flushInbox;
+    expect(yield* Queue.clear(items)).toEqual([1]);
+    let requests = 0;
+    relay.setRefuseQuery(() => {
+      requests++;
+      return null;
+    });
+    yield* Fiber.interrupt(first);
+    yield* open("reactions");
+    yield* drainSocket;
+    yield* open("mentions");
+    yield* drainSocket;
+    expect.soft(yield* Queue.clear(items)).toEqual([0, 1]);
+    yield* flushInbox;
+    expect(requests).toBe(0);
+  }),
+);
+
+it.effect("drops private items when an overview first reveals lost membership", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { chat, state, relay } = yield* setup();
+    const bob = yield* bobConnection(relay);
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.groupCreate,
+        tags: [["h", "private"], ["private"], ["p", ALICE]],
+        content: "",
+        created_at: NOW,
+      }),
+    );
+    const mention = signEvent(BOB_KEY, {
+      kind: KIND.chat,
+      tags: [
+        ["h", "private"],
+        ["p", ALICE],
+      ],
+      content: "mention",
+      created_at: NOW,
+    });
+    yield* bob.publish(mention);
+    const items = yield* Queue.unbounded<PingInboxPatch>();
+    const pages = yield* make(chat, state, Effect.succeed("private"));
+    yield* pages.changes({ view: "activity" }).pipe(
+      Stream.runForEach((w) => Queue.offer(items, w)),
+      Effect.forkScoped,
+    );
+    yield* flushInbox;
+    expect((yield* Queue.clear(items))[0]?.activity[0]?.id).toBe(mention.id);
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.groupRemoveUser,
+        tags: [
+          ["h", "private"],
+          ["p", ALICE],
+        ],
+        content: "",
+        created_at: NOW + 1,
+      }),
+    );
+    yield* chat.overview;
+    yield* flushInbox;
+    expect((yield* Queue.clear(items))[0]?.removed).toEqual([mention.id]);
   }),
 );

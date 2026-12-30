@@ -185,6 +185,13 @@ const Changes = {
     Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}:[0-9a-f]{64}$/)),
     PingThreadState,
   ),
+  // Reading an imported thread must leave the imported follow at its original priority.
+  threadRead: change(
+    Schema.TemplateLiteral(["read:", Schema.String]).check(
+      Schema.isPattern(/^read:[a-z0-9_-]{1,64}:[0-9a-f]{64}$/),
+    ),
+    PingActivityPrefs,
+  ),
   notificationPrefs: change(PREFS, PingNotificationPrefs),
   readPrefs: change(PREFS, PingActivityPrefs),
   activityItem: change(ItemId, PingActivityItem),
@@ -221,13 +228,16 @@ const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
     import: Schema.optionalKey(Schema.Literal(true)),
   });
 
+/** The `updatedAt` of what an `import` brought in: the lowest there is. */
+export const PING_STATE_IMPORTED_AT = 1;
+
 /** Changes to one document. The server stamps the time. */
 export const PingStateUpdate = Schema.Union([
   updateOf("sidebar", Schema.Union([Changes.section, Changes.conversation, Changes.sidebarPrefs])),
   updateOf("later", Changes.later),
   updateOf("drafts", Changes.draft),
   updateOf("scheduled", Changes.scheduled),
-  updateOf("threads", Schema.Union([Changes.thread, Changes.readPrefs])),
+  updateOf("threads", Schema.Union([Changes.thread, Changes.threadRead, Changes.readPrefs])),
   updateOf("notifications", Changes.notificationPrefs),
   updateOf("activity", Schema.Union([Changes.readPrefs, Changes.activityItem])),
 ]);
@@ -251,7 +261,14 @@ export const PingStateDocumentEntries = Schema.Union([
   entriesOf("later", stamped(Changes.later)),
   entriesOf("drafts", stamped(Changes.draft)),
   entriesOf("scheduled", stamped(Changes.scheduled)),
-  entriesOf("threads", Schema.Union([stamped(Changes.thread), stamped(Changes.readPrefs)])),
+  entriesOf(
+    "threads",
+    Schema.Union([
+      stamped(Changes.thread),
+      stamped(Changes.threadRead),
+      stamped(Changes.readPrefs),
+    ]),
+  ),
   entriesOf("notifications", stamped(Changes.notificationPrefs)),
   entriesOf("activity", Schema.Union([stamped(Changes.readPrefs), stamped(Changes.activityItem)])),
 ]);

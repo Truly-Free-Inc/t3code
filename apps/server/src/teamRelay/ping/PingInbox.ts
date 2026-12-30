@@ -16,6 +16,7 @@ import { pingStateValue, type PingStateEntries } from "@t3tools/contracts/pingSt
 import type { TeamRelayChatEvent } from "@t3tools/contracts/teamRelayChat";
 import * as Effect from "effect/Effect";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import * as Deferred from "effect/Deferred";
 import * as Queue from "effect/Queue";
 import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";
@@ -408,12 +409,90 @@ function difference(previous: Window | undefined, current: Window): PingInboxPat
   return { ...current, activity, threads, removed: [...prior.keys()] };
 }
 
+const inboxKinds = new Set<number>([
+  KIND.groupMembers,
+  KIND.threadGrant,
+  KIND.chat,
+  KIND.reaction,
+  KIND.messageEdit,
+  KIND.deletion,
+]);
+
+/** A single live projection per view, with independent windows for each subscriber. */
+function projection(
+  chat: TeamRelayChat["Service"],
+  state: PingState["Service"],
+  view: PingInboxInput["view"],
+) {
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      let ready = yield* Deferred.make<Interested>();
+      let initial = true;
+      const inbox = (event: NostrEvent | undefined) => {
+        if (!event) return Effect.succeed(view === "threads");
+        if (!inboxKinds.has(event.kind)) return Effect.succeed(false);
+        // Wait on this inbox's subscriber only. Chat's bounded live queue holds subsequent
+        // events while we discover which roots, messages and memberships actually matter.
+        return Deferred.await(ready).pipe(Effect.map((relevant) => relevant(event)));
+      };
+      const live = chat.subscribe({ conversation: null, inbox }, { present: true }).pipe(
+        Stream.filter((event) => event._tag === "overviewChanged"),
+        Stream.map(() => undefined),
+      );
+      const synced = state.changes.pipe(
+        Stream.filter(
+          (event) =>
+            event._tag === "snapshot" ||
+            (event._tag === "changed" && event.docs.some((d) => d.doc === "threads")),
+        ),
+        Stream.map(() => undefined),
+      );
+      const refresh = yield* Stream.toQueue(Stream.merge(live, synced), {
+        capacity: 1,
+        strategy: "sliding",
+      });
+      return Stream.fromQueue(refresh).pipe(
+        Stream.mapEffect(
+          Effect.fnUntraced(function* () {
+            // The initial snapshot starts immediately. Coalesce subsequent changes into one read.
+            if (!initial) {
+              yield* Effect.sleep("1 second");
+              yield* Queue.clear(refresh);
+              ready = yield* Deferred.make<Interested>();
+            }
+            initial = false;
+            const person = yield* chat.personSession;
+            let next: Interested = () => false;
+            const value = yield* read(
+              { personSession: Effect.succeed(person) },
+              state,
+              { view },
+              (filter) => {
+                next = filter;
+              },
+            );
+            yield* Deferred.succeed(ready, next);
+            return { connection: person.connection, value };
+          }),
+        ),
+      );
+    }),
+  ).pipe(
+    // Keep the live read across the gap between releasing one filter and mounting the next.
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1, idleTimeToLive: "500 millis" }),
+  );
+}
+
 /** Each client pages its own open subscriptions. Reuse their last read until a real change arrives. */
-export function make(
+export const make = Effect.fnUntraced(function* (
   chat: TeamRelayChat["Service"],
   state: PingState["Service"],
   nextId: Effect.Effect<string>,
 ) {
+  const views = {
+    activity: yield* projection(chat, state, "activity"),
+    threads: yield* projection(chat, state, "threads"),
+  };
   const open = new Map<string, { view: PingInboxInput["view"]; more: Queue.Queue<void> }>();
   const older = Effect.fn("PingInbox.older")(function* (subscriptionId: string) {
     const session = open.get(subscriptionId);
@@ -438,50 +517,19 @@ export function make(
               open.delete(subscriptionId);
             }),
         );
-        let relevant: Interested = () => true;
-        const live = chat
-          .subscribe(
-            {
-              conversation: null,
-              inbox: (event) => (event ? relevant(event) : input.view === "threads"),
-            },
-            { present: true },
-          )
-          .pipe(
-            Stream.filter((event) => event._tag === "overviewChanged"),
-            Stream.map(() => undefined),
-          );
-        const synced = state.changes.pipe(
-          Stream.filter(
-            (event) =>
-              event._tag === "snapshot" ||
-              (event._tag === "changed" && event.docs.some((d) => d.doc === "threads")),
-          ),
-          Stream.map(() => undefined),
-        );
-        const refresh = Stream.merge(live, synced).pipe(
-          Stream.groupedWithin(100, "1 second"),
-          Stream.filter((batch) => batch.length > 0),
-          Stream.map(() => false),
-        );
         const size = inboxPageSize(input.view);
         let limit = size;
-        let cached: PingInbox | undefined;
+        let cached: { connection: RelayConnection; value: PingInbox } | undefined;
         let previous: Window | undefined;
-        return Stream.merge(refresh, Stream.fromQueue(more).pipe(Stream.map(() => true))).pipe(
+        return Stream.merge(views[input.view], Stream.fromQueue(more)).pipe(
           Stream.mapEffect(
-            Effect.fnUntraced(function* (extend) {
-              if (extend && cached) limit += size;
-              else {
-                // A reply may arrive after the #e query but before its root enters the new filter.
-                relevant = () => true;
-                let next: Interested = () => true;
-                cached = yield* read(chat, state, input, (filter) => {
-                  next = filter;
-                });
-                relevant = next;
-              }
-              const current = pageOf(cached, input, subscriptionId, limit);
+            Effect.fnUntraced(function* (snapshot) {
+              if (snapshot) cached = snapshot;
+              else limit += size;
+              // A reconnected session must never replay another connection's cached excerpts.
+              if (!cached || (yield* chat.personSession).connection !== cached.connection)
+                return null;
+              const current = pageOf(cached.value, input, subscriptionId, limit);
               const change = difference(
                 previous?.me === current.me ? previous : undefined,
                 current,
@@ -495,4 +543,4 @@ export function make(
       }),
     );
   return { changes, older };
-}
+});
