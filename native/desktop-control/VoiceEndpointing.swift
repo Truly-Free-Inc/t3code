@@ -281,6 +281,7 @@ struct RealtimeVoiceEndpointer {
     let interrupt: Bool
     let voiceStart: TimeInterval?
     let voiceEnd: TimeInterval?
+    var otherAccount = false
   }
 
   enum Action: Equatable {
@@ -318,6 +319,8 @@ struct RealtimeVoiceEndpointer {
   private var again: (from: TimeInterval, words: String?)?
   /// What the call had shown of this utterance.
   private var stands: String?
+  /// Whether some of this utterance was said before the TruSphere account changed.
+  private(set) var isOthers = false
   private var nextId: () -> String
 
   init(nextId: @escaping () -> String = { "u-\(UUID().uuidString.prefix(8).lowercased())" }) {
@@ -347,10 +350,10 @@ struct RealtimeVoiceEndpointer {
     again = (max(start, firstVoice ?? start), nil)
   }
 
-  /// All of that audio was heard. What was in it replaces all the call had shown. `areNew`: nothing
-  /// was in it, and the words so far were said after it.
-  mutating func heardAgain(at now: TimeInterval, areNew: Bool = false) -> Action? {
-    if areNew {
+  /// All of that audio was heard. What was in it replaces all the call had shown. `newFrom`: nothing
+  /// was in it, and the words so far were said after it, from then on.
+  mutating func heardAgain(at now: TimeInterval, newFrom: TimeInterval? = nil) -> Action? {
+    if let newFrom {
       let next = self
       let action = callStands(at: now)
       again = nil
@@ -358,8 +361,9 @@ struct RealtimeVoiceEndpointer {
         finals = next.finals
         volatileRaw = next.volatileRaw
         volatileWords = next.volatileWords
-        firstVoice = now
+        firstVoice = min(newFrom, next.lastLoud ?? next.lastVoice)
         lastLoud = next.lastLoud
+        isOthers = next.isOthers
       }
       return action
     }
@@ -396,6 +400,12 @@ struct RealtimeVoiceEndpointer {
     lastSentText = ""
     finalizingSince = nil
     stands = nil
+    isOthers = false
+  }
+
+  /// What is shown now, if anything, was said before the account changed.
+  mutating func accountChanged() {
+    if !shown.isEmpty { isOthers = true }
   }
 
   /// Hears an utterance again that the call had shown as `words`.
@@ -529,7 +539,8 @@ struct RealtimeVoiceEndpointer {
       interrupt: (rev > 1 && !isContinuation)
         || VoiceIntent.stopCount(text) > VoiceIntent.stopCount(lastSentText),
       voiceStart: start,
-      voiceEnd: end)
+      voiceEnd: end,
+      otherAccount: isOthers)
     if final {
       reset()
       again = nil
