@@ -312,6 +312,7 @@ import {
   PingSummary,
   PingSummaryInput,
 } from "./pingContent.ts";
+import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
 import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
@@ -1049,6 +1050,7 @@ export const WS_METHODS = {
   teamRelayPingLinkPreviewImage: "teamRelay.pingLinkPreviewImage",
   teamRelayPingLinkPreviewsHide: "teamRelay.pingLinkPreviewsHide",
   teamRelayPingSummary: "teamRelay.pingSummary",
+  teamRelayPingWebhooks: "teamRelay.pingWebhooks",
   teamRelayPingInbox: "teamRelay.pingInbox",
   teamRelayPingInboxOlder: "teamRelay.pingInboxOlder",
 
@@ -2301,6 +2303,12 @@ const WsTeamRelayPingLinkPreviewsHideRpc = Rpc.make(WS_METHODS.teamRelayPingLink
 const WsTeamRelayPingSummaryRpc = Rpc.make(WS_METHODS.teamRelayPingSummary, {
   payload: PingSummaryInput,
   success: PingSummary,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingWebhooksRpc = Rpc.make(WS_METHODS.teamRelayPingWebhooks, {
+  payload: PingWebhookInput,
+  success: PingWebhookResult,
   error: TeamRelayRpcError,
 });
 
@@ -3710,6 +3718,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPingLinkPreviewImageRpc,
   WsTeamRelayPingLinkPreviewsHideRpc,
   WsTeamRelayPingSummaryRpc,
+  WsTeamRelayPingWebhooksRpc,
   WsTeamRelayPingInboxRpc,
   WsTeamRelayPingInboxOlderRpc,
   WsGuestShareCreateRpc,

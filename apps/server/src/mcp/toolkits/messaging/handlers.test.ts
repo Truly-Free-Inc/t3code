@@ -26,6 +26,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import {
+  MESSAGING_ADMIN_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_READ_TOOL,
@@ -431,6 +432,7 @@ it.effect("read marks messages an agent sent", () =>
               message("01", ME, 100, "Testing.", {
                 sentByAgent: { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID },
               }),
+              message("02", ME, 101, "Webhook", { sentByWebhook: true }),
             ],
             activity: [],
             hasMore: false,
@@ -441,6 +443,7 @@ it.effect("read marks messages an agent sent", () =>
       Effect.provide(layer),
     );
     expect(result.messages[0]).toMatchObject({ fromMe: true, sentByAgent: true });
+    expect(result.messages[1]).toMatchObject({ fromMe: false });
   }),
 );
 
@@ -561,6 +564,7 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
       providerInstanceId: INSTANCE,
     };
     const calls = [
+      [MESSAGING_ADMIN_TOOL, { action: { _tag: "restoreChannel", groupId: "news" } }],
       [MESSAGING_INBOX_TOOL, { action: "threads" }],
       [MESSAGING_CONTACTS_TOOL, {}],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
@@ -594,6 +598,7 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
 it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
   const policy = { mcpServers: [], allow: ["mcp__t3-code__*", "*"], deny: [] };
   for (const tool of [
+    MESSAGING_ADMIN_TOOL,
     MESSAGING_CONTACTS_TOOL,
     MESSAGING_SEND_TOOL,
     MESSAGING_READ_TOOL,

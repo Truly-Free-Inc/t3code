@@ -99,7 +99,7 @@ export const make = Effect.fn("PingLinkPreviews.make")(function* (
     ]);
     const [message] = yield* makeChatMessages(connection, secretKey).project(events, false, true);
     if (!message) return yield* refused("You can't see that message.");
-    return { person, message };
+    return { person, message, event: events[0] };
   });
 
   /** Fails unless the link is in a message whose previews this person may and wants to see. */
@@ -144,7 +144,7 @@ export const make = Effect.fn("PingLinkPreviews.make")(function* (
 
   const hide = Effect.fn("PingLinkPreviews.hide")(function* (input: PingLinkPreviewsHideInput) {
     yield* requireOn();
-    const { person, message } = yield* loadMessage(input.groupId, input.eventId);
+    const { person, message, event } = yield* loadMessage(input.groupId, input.eventId);
     // The relay takes edits only from the key that sent the message.
     if (message.author !== person.me)
       return yield* refused("Only the computer that sent this message can change its previews.");
@@ -159,6 +159,7 @@ export const make = Effect.fn("PingLinkPreviews.make")(function* (
           ["h", input.groupId],
           ["d", input.eventId],
           ["e", input.eventId],
+          ...((edit ?? event)?.tags.filter(([name]) => name === "emoji") ?? []),
           [LINK_PREVIEWS_TAG, input.hidden ? "off" : "on"],
         ],
         content: message.content,

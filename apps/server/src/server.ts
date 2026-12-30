@@ -122,6 +122,7 @@ import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayConnect from "./teamRelay/TeamRelayConnect.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as PingLinkPreviews from "./teamRelay/ping/PingLinkPreviews.ts";
+import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as PingSummaries from "./teamRelay/ping/PingSummaries.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
@@ -1308,6 +1309,7 @@ const layerMakeRoutes = Layer.mergeAll(
                     PingState.layer,
                     PingLinkPreviews.layer,
                     PingSummaries.layer,
+                    PingWebhooks.layer,
                   ).pipe(Layer.provideMerge(TeamRelayChat.layer)),
                   TeamRelayHost.layer,
                   // FigCraft's sign-in, minted by TruSphere with the same binding.

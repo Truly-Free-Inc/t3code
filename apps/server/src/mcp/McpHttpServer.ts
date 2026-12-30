@@ -490,6 +490,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemActor: settings.desktopControlActorModelSelection !== null,
       tandemLiveSession: settings.enableDesktopControl && settings.tandemLiveSession,
       studio: settings.studioEnabled,
+      pingAdmin: settings.pingFeatures.channelAdmin || settings.pingFeatures.emoji,
       designCatalog: settings.designCatalogEnabled,
     })),
     Effect.orElseSucceed(() => ({
@@ -505,6 +506,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemActor: false,
       tandemLiveSession: false,
       studio: false,
+      pingAdmin: false,
       designCatalog: false,
     })),
   );
@@ -685,6 +687,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemActor,
       tandemLiveSession,
       studio,
+      pingAdmin,
       designCatalog,
     } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
@@ -713,6 +716,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemActor,
       tandemLiveSession,
       studio,
+      pingAdmin,
       designCatalog,
       origin,
       ...(forge === undefined ? {} : { forge }),

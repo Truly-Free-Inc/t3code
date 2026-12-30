@@ -22,6 +22,7 @@ import {
   type FakeRelay,
 } from "../../../testkit/TeamRelayFakeRelay.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { KIND, signEvent } from "../nostr.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import { makeLinkFetcher, MAX_IMAGE_BYTES, MAX_PAGE_BYTES } from "./PingLinkPreviewsFetch.ts";
@@ -301,6 +302,22 @@ describe("PingLinkPreviews", () => {
       expect(yield* shown).toMatchObject({ edited: true, linkPreviewsHidden: true });
       yield* alice.previews.hide({ ...hide, hidden: false });
       expect((yield* bob.previews.preview(link)).preview?.title).toBe("Page /post");
+
+      // Other clients draw custom emoji from the newest edit's tags, so hiding has to repeat them.
+      const { connection, secretKey } = yield* alice.chat.personSession;
+      const party = ["emoji", "party", "https://relay.test/party"];
+      const posted = signEvent(secretKey, {
+        kind: KIND.chat,
+        tags: [["h", groupId!], party],
+        content: `:party: ${url}`,
+        created_at: NOW + 60,
+      });
+      yield* connection.publish(posted);
+      yield* alice.previews.hide({ ...hide, eventId: posted.id });
+      const [edit] = yield* connection.query([
+        { kinds: [KIND.messageEdit], "#h": [groupId!], "#d": [posted.id] },
+      ]);
+      expect(edit?.tags).toContainEqual(party);
 
       yield* bob.settings.updateSettings({ messagingLinkPreviews: false });
       expect(yield* reason(link)).toBe("disabled");

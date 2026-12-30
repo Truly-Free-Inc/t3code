@@ -46,6 +46,23 @@ The messages are sent to the provider and model that write text such as thread t
 
 Confidential messages never get previews or summaries.
 
+### Optional Ping controls on web and desktop
+
+Turn on the features you need in **Settings → Labs → Ping**. Custom emoji, channel permissions and restoring channels require an updated Team Relay.
+
+- **Channel controls**. Open **Channel details**. Channel admins can limit new posts or mentions of everyone to admins. Members can still reply in threads. Org admins can archive a channel or select **Restore channel** in an archived one.
+- **Custom emoji**. Org admins can add, replace and remove images under **Ping → Org admin → Custom emoji**. Use a PNG, JPEG, GIF or WebP up to 256 KiB. Everyone can search the emoji picker by name, type `:shortcode:` or react with it.
+- **Incoming webhooks**. In **Channel details**, choose **Manage incoming webhooks → Create webhook**. Copy the secret URL while it is visible. Anyone with it can post through your account to that channel. Send a JSON POST such as `{"text":"Build complete"}`. Simple Slack header, section, context and divider blocks are supported, with text as the fallback. Ping converts Slack links, bold and strikethrough and truncates long posts to the bot message limit. Messages start with **Webhook**. Keep this computer and its Team Relay tunnel on. This menu only lists URLs created on this computer. Check it to see when each URL was used or to revoke it. Replacing this computer’s Ping key invalidates all its webhook URLs.
+- **More message actions**. A bot can offer buttons. Choosing one sends a signed reply to the bot in that thread. Each button lists who chose it. You can choose a button again. These buttons cannot approve a tool request.
+- **Slash commands**. Type `/` in a channel or standard DM with a bot to see its commands. Choose one, add arguments and send. If several bots offer the same command, pick the bot by name. Built-in commands take precedence. The bot receives a mention with the command. A new top-level command in a channel starts a bot thread when mention wake-ups are enabled. A reply or DM continues the conversation.
+
+To register commands or offer buttons, have the bot end its Ping post with a separate line like the second line below. Enable the corresponding switches on the bot's host and the reader's server. The latest command list from that bot in the conversation replaces its earlier list. Send `"commands":[]` to clear it. Omit `commands` to leave it unchanged.
+
+```text
+Which report should I prepare?
+ping:{"buttons":[{"id":"weekly","label":"Weekly report"}],"commands":[{"name":"report","args":"period","help":"Prepare a report"}]}
+```
+
 ### Activity and followed threads
 
 On web and desktop, turn on **Activity** or **Threads** under **Settings → Labs → Ping**. Each replaces its old sidebar shortcut. Open either from Ping or use **Jump to Activity** or **Jump to Threads** in the command palette. Choose **Back to chat** to return.

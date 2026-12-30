@@ -86,6 +86,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayPingStateUpdate]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingLinkPreviewsHide]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingSummary]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingWebhooks]: AuthAccessWriteScope,
   [WS_METHODS.teamRelayPingInbox]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingInboxOlder]: AuthSettingsWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
@@ -220,6 +221,8 @@ export function clientRpcRequiredScopes(
     const { _tag } = decodeTeamRelayAdmin(input);
     if (_tag === "addKey" || _tag === "bindGoogle") return [AuthAccessWriteScope];
   }
+  if (method === WS_METHODS.teamRelayPingWebhooks)
+    return [AuthAccessWriteScope, AuthSettingsWriteScope];
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
