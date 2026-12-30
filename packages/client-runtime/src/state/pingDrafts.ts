@@ -22,34 +22,114 @@ export function restoreDraft(
 }
 
 type Change = PingStateChange<"drafts">;
-/** One trailing batch across every conversation and thread in the session. A remount before
- * the server responds must see local typing, including the deletion after a send. */
+export interface DraftVersion {
+  stamp: number | null;
+  conflict?: boolean;
+}
+
+export type SaveDrafts = (
+  changes: Change[],
+) => Promise<readonly { id: string; updatedAt: number }[] | "conflict" | "too-large" | false>;
+interface Write {
+  change: Change;
+  version: DraftVersion;
+  save: SaveDrafts;
+  single?: boolean;
+  warn?: ((reason: "too-large" | "conflict") => void) | undefined;
+}
+
+/** One serial queue for the whole session. Only acknowledgements of this editor's own writes
+ * advance its base version. A concurrent edit elsewhere can never become its new base. */
 export function createDraftQueue() {
-  const pending = new Map<string, Change>();
-  const writing = new Map<string, Change>();
+  const pending = new Map<string, Write>();
+  const local = new Map<string, Write>();
+  const oversized = new Set<string>();
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let busy = false;
   let last = -Infinity;
-  return {
-    get: (id: string) => pending.get(id) ?? writing.get(id),
-    put(change: Change, save: (changes: Change[]) => Promise<boolean>) {
-      pending.set(change.id, change);
-      if (timer !== undefined) return;
-      timer = setTimeout(
-        async () => {
-          timer = undefined;
-          last = Date.now();
-          const changes = Array.from(pending.values());
-          pending.clear();
-          for (const entry of changes) writing.set(entry.id, entry);
-          const ok = await save(changes);
-          for (const entry of changes) {
-            if (writing.get(entry.id) !== entry) continue;
-            writing.delete(entry.id);
-            if (!ok && !pending.has(entry.id)) pending.set(entry.id, entry);
+  let retry = 0;
+  const schedule = () => {
+    if (timer !== undefined || busy || !pending.size) return;
+    timer = setTimeout(flush, Math.max(0, last + Math.max(1000, retry) - Date.now()));
+  };
+  const flush = async () => {
+    timer = undefined;
+    busy = true;
+    last = Date.now();
+    const all = Array.from(pending.values());
+    const batch = all[0]?.single ? all.slice(0, 1) : all.filter((row) => !row.single);
+    const first = batch[0]!;
+    for (const { change } of batch) pending.delete(change.id);
+    const result = await first.save(
+      batch.map(({ change, version }) => ({ ...change, expectedUpdatedAt: version.stamp })),
+    );
+    retry = result === false ? Math.min(60000, Math.max(1000, retry * 2)) : 0;
+    for (const row of batch) {
+      const {
+        change: { id, value },
+        version,
+      } = row;
+      if (result === false || result === "conflict" || result === "too-large") {
+        if (batch.length > 1 || result === false) {
+          if (!pending.has(id)) pending.set(id, { ...row, single: true });
+          continue;
+        }
+        if (result === "too-large") {
+          if (!oversized.has(id)) {
+            oversized.add(id);
+            row.warn?.("too-large");
           }
-        },
-        Math.max(0, last + 1000 - Date.now()),
-      );
+          continue;
+        }
+        version.conflict = true;
+        if (value) row.warn?.("conflict");
+        if (pending.get(id)?.version === version) pending.delete(id);
+        if (local.get(id)?.version === version) local.delete(id);
+      } else {
+        oversized.delete(id);
+        const stamp = result.find((entry) => entry.id === id);
+        if (stamp) version.stamp = value ? stamp.updatedAt : null;
+        if (local.get(id)?.change === row.change) local.delete(id);
+      }
+    }
+    busy = false;
+    notify();
+    schedule();
+  };
+  const retryNow = () => {
+    if (retry && timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+      retry = 0;
+    }
+    schedule();
+  };
+  return {
+    retryNow,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    get: (id: string) => local.get(id)?.change,
+    version: (id: string) => local.get(id)?.version,
+    put(
+      change: Change,
+      save: SaveDrafts,
+      version: DraftVersion = { stamp: change.expectedUpdatedAt ?? null },
+      warn?: Write["warn"],
+    ) {
+      if (version.conflict) return;
+      const row = { change, save, version, warn };
+      pending.set(change.id, row);
+      local.set(change.id, row);
+      notify();
+      retryNow();
     },
   };
 }

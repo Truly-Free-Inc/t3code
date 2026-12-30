@@ -11,27 +11,28 @@ it("coalesces typing across threads and keeps a send's deletion ahead of a late 
   vi.useFakeTimers({ now: 0 });
   try {
     const queue = createDraftQueue();
-    const first = Promise.withResolvers<boolean>();
-    const save = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(true);
+    const first = Promise.withResolvers<readonly { id: string; updatedAt: number }[]>();
+    const save = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue([]);
     const id = "g:general";
     const value = { text: "first", attachments: [], updatedAt: 1 };
-    queue.put({ id, value }, save);
+    const version = { stamp: null };
+    queue.put({ id, value }, save, version);
     await vi.advanceTimersByTimeAsync(0);
     expect(save).toHaveBeenCalledTimes(1);
     expect(queue.get(id)?.value).toEqual(value);
     const thread = id + ":" + "a".repeat(64);
     queue.put({ id: thread, value }, save);
     const edited = { ...value, text: "changed" };
-    queue.put({ id: thread, value: edited }, save);
-    queue.put({ id, value: null }, save);
-    first.resolve(true);
+    queue.put({ id: thread, value: edited, expectedUpdatedAt: null }, save);
+    queue.put({ id, value: null }, save, version);
+    first.resolve([{ id, updatedAt: 2 }]);
     await vi.advanceTimersByTimeAsync(999);
     expect(save).toHaveBeenCalledTimes(1);
     expect(queue.get(id)?.value).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
     expect(save).toHaveBeenLastCalledWith([
-      { id: thread, value: edited },
-      { id, value: null },
+      { id: thread, value: edited, expectedUpdatedAt: null },
+      { id, value: null, expectedUpdatedAt: 2 },
     ]);
     expect(queue.get(id)).toBeUndefined();
   } finally {
@@ -59,4 +60,44 @@ it("restores a thread's direct parent, channel choice and picked person even whe
   expect(restoreDraft(wire, { people: [{ ...chosen, pubkey: "d".repeat(64) }, chosen] })).toEqual(
     draft,
   );
+});
+
+it("retries a lost deletion without another keystroke and keeps its original version", async () => {
+  vi.useFakeTimers({ now: 0 });
+  try {
+    const queue = createDraftQueue();
+    const save = vi.fn().mockResolvedValueOnce(false).mockResolvedValue("conflict");
+    const change = { id: "g:alpha", value: null, expectedUpdatedAt: 12 };
+    queue.put(change, save);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith([change]);
+    expect(queue.get(change.id)).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("isolates oversized text, discards a stale deletion and still saves other drafts", async () => {
+  vi.useFakeTimers({ now: 0 });
+  try {
+    const queue = createDraftQueue();
+    const save = vi
+      .fn()
+      .mockResolvedValueOnce("too-large")
+      .mockResolvedValueOnce("too-large")
+      .mockResolvedValueOnce("conflict")
+      .mockResolvedValue([]);
+    const value = { text: "x".repeat(66000), attachments: [], updatedAt: 1 };
+    queue.put({ id: "big", value, expectedUpdatedAt: null }, save);
+    queue.put({ id: "stale", value: null, expectedUpdatedAt: 12 }, save);
+    queue.put({ id: "ok", value: { ...value, text: "small" }, expectedUpdatedAt: null }, save);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(save).toHaveBeenCalledTimes(4);
+    expect(queue.get("big")?.value?.text.length).toBe(66000);
+    expect(queue.get("stale")).toBeUndefined();
+    expect(queue.get("ok")).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
 });

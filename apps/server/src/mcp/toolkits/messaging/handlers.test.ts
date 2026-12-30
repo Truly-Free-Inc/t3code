@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type TeamRelayChatAction,
@@ -177,6 +177,7 @@ const handlersWith = (
   options: {
     readonly inbox?: boolean;
     readonly schedule?: boolean;
+    readonly promptId?: string;
     readonly chat?: Partial<TeamRelayChat.TeamRelayChat["Service"]>;
     readonly scope?: Partial<McpInvocationContext.McpInvocationScope>;
   } = {},
@@ -196,7 +197,11 @@ const handlersWith = (
               update: () => disabled,
               changes: Stream.fromEffect(disabled),
             }),
-        McpToolAccessTestkit.liveThreadsLayer,
+        options.schedule
+          ? McpToolAccessTestkit.ownerTurnThreadsLayer(
+              MessageId.make(options.promptId ?? "owner-message"),
+            )
+          : McpToolAccessTestkit.liveThreadsLayer,
         BotThreads.layerWithProjections.pipe(
           Layer.provideMerge(SqlitePersistence.layerMemory),
           Layer.provide(NodeCrypto.layerDigest),
@@ -701,5 +706,16 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
       authorName: "Bryant Lee",
       read: false,
     });
+  }),
+);
+
+it.effect("a collaborator's prompt cannot schedule or inspect the owner's messages", () =>
+  Effect.gen(function* () {
+    const { layer } = handlersWith({ schedule: true, promptId: "team-relay:" + "a".repeat(64) });
+    const result = yield* callTool(MESSAGING_SCHEDULE_TOOL, {
+      kind: "message",
+      action: "list",
+    }).pipe(Effect.provide(layer));
+    expect(result).toMatchObject({ code: "capability_denied" });
   }),
 );

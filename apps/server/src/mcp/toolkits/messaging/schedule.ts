@@ -137,9 +137,9 @@ const change = Effect.fn("Messaging.schedule")(function* (
                 id,
                 text: value.content,
                 at: value.sendAt,
-                state: value.state,
+                state: value.paused ? "paused" : value.state,
                 conversationId: value.groupId,
-                ...(value.error ? { error: value.error } : {}),
+                ...(value.state === "failed" ? { error: value.error ?? "No room to send." } : {}),
               },
             ]
           : [],

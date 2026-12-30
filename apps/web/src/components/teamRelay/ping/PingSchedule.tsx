@@ -1,3 +1,7 @@
+import type { SaveDrafts } from "@t3tools/client-runtime/state/ping-drafts";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import * as Schema from "effect/Schema";
+import { useEnvironmentScopeDenied } from "~/state/session";
 import { useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { localTimeInput, tomorrowMorning } from "@t3tools/client-runtime/state/ping-later";
@@ -17,6 +21,8 @@ import { Input } from "../../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 import { toastManager } from "../../ui/toast";
 
+const isRelayError = Schema.is(TeamRelayError);
+
 const disabled = Atom.make(false);
 
 export function usePingActions(environmentId: EnvironmentId) {
@@ -30,6 +36,7 @@ export function usePingActions(environmentId: EnvironmentId) {
       ? teamRelayEnvironment.updatePingState.permissionAtom(environmentId)
       : disabled,
   );
+  const draftsDenied = useEnvironmentScopeDenied(drafts ? environmentId : null, "settings:write");
   const update = useAtomCommand(teamRelayEnvironment.updatePingState, { reportFailure: false });
   const save = async (input: PingStateUpdate) => {
     const result = await update({ environmentId, input });
@@ -42,11 +49,29 @@ export function usePingActions(environmentId: EnvironmentId) {
     });
     return false;
   };
+  const saveDrafts: SaveDrafts = async (changes) => {
+    const result = await update({ environmentId, input: { doc: "drafts", changes } });
+    if (result._tag === "Success") return result.value.entries;
+    const error = squashAtomCommandFailure(result);
+    return isRelayError(error) && (error.reason === "conflict" || error.reason === "too-large")
+      ? error.reason
+      : false;
+  };
+  const warnDraft = (reason: "conflict" | "too-large") =>
+    toastManager.add({
+      type: "error",
+      title:
+        reason === "too-large"
+          ? gt`This draft is too large to sync. It stays in this session until you shorten it.`
+          : gt`This draft changed on another computer. Your text is still in the composer.`,
+    });
   return {
     save,
+    saveDrafts,
+    warnDraft,
     allowed,
     later: allowed && later,
-    drafts: allowed && drafts,
+    drafts: !draftsDenied && drafts,
     scheduled: allowed && scheduled,
   };
 }

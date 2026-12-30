@@ -237,7 +237,7 @@ const make = Effect.gen(function* () {
     let next = Number.POSITIVE_INFINITY;
     const saved = store;
     if (saved && watchers > 0 && docs.includes("later")) next = yield* remindDue(saved);
-    if (saved && docs.includes("scheduled") && hasScheduled(saved)) {
+    if (saved && docs.includes("scheduled")) {
       const person = yield* chat.personSession;
       const flags = (yield* settings.getSettings).pingFeatures;
       if (flags.scheduledSend && person.connection === session.connection && person.me === saved.me)

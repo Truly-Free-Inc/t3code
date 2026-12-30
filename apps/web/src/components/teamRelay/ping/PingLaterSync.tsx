@@ -9,14 +9,10 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import {
-  useLocalStorage,
-  readLocalStorageValue,
-  writeLocalStorageValue,
-} from "~/hooks/useLocalStorage";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogPanel } from "../../ui/dialog";
-import { toastManager } from "../../ui/toast";
+
 import { PingTimePicker, usePingActions } from "./PingSchedule";
 
 const off = Atom.make(null);
@@ -83,17 +79,14 @@ export function useLaterMessages(environmentId: EnvironmentId) {
 export function usePingLaterSync({
   environmentId,
   scope,
-  me,
   activity,
   local,
 }: {
   environmentId: EnvironmentId;
   scope: string;
-  me: string;
   activity: PingActivity;
   local: readonly SavedMessagingItem[];
 }) {
-  const gt = useGT();
   const { save, later, drafts } = usePingActions(environmentId);
   const items = useAtomValue(
     later ? teamRelayEnvironment.pingDocument(environmentId, "later") : off,
@@ -112,8 +105,12 @@ export function usePingLaterSync({
     drafts && !draftsDone ? teamRelayEnvironment.pingDocument(environmentId, "drafts") : off,
   );
   const sync = useAtomValue(
-    later || (drafts && !draftsDone) ? teamRelayEnvironment.pingSyncStatus(environmentId) : off,
+    later || drafts ? teamRelayEnvironment.pingSyncStatus(environmentId) : off,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wake a backed-off save as soon as the server returns.
+  useEffect(() => {
+    if (drafts && sync && sync !== "offline") activity.drafts.queue.retryNow();
+  }, [activity, drafts, sync]);
   const importing = useRef(new Set<string>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Copy local-only entries once the server has supplied this person's snapshot.
   useEffect(() => {
@@ -164,25 +161,4 @@ export function usePingLaterSync({
     setSavedDone,
     setDraftsDone,
   ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The sending server marks delivery on its own key. Recover a missed change from the next snapshot.
-  useEffect(() => {
-    if (!items) return;
-    for (const { id, value } of Object.values(items)) {
-      if (
-        value?.state !== "in_progress" ||
-        value.notifiedBy !== me ||
-        value.remindAt === undefined ||
-        value.conversationKey?.startsWith("c:")
-      )
-        continue;
-      const key = "ping-delivered:" + scope + ":" + id;
-      if (readLocalStorageValue(key, -1, Schema.Number) === value.remindAt) continue;
-      toastManager.add({
-        type: "info",
-        title: gt`Ping reminder`,
-        description: value.text || gt`Open Later to see your saved message.`,
-      });
-      writeLocalStorageValue(key, value.remindAt, -1, Schema.Number);
-    }
-  }, [items, scope, me, gt]);
 }

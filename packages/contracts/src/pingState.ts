@@ -106,6 +106,8 @@ export const PingScheduledMessage = Schema.Struct({
   attachments: Schema.Array(TeamRelayAttachment),
   ...PostOptions,
   sendAt: Millis,
+  /** Paused by an editor until it saves, resumes or cancels. */
+  paused: Schema.optionalKey(Schema.Literal(true)),
   /** The computer that sends it: only the server with this key does, so two never both send. */
   hostKey: Pubkey,
   state: Schema.Literals(["pending", "sent", "failed"]),

@@ -61,7 +61,7 @@ export function PingShortcuts({
 }) {
   const gt = useGT();
   const { saved, toggleSaved, local } = useSavedMessages(scope, environmentId);
-  usePingLaterSync({ environmentId, scope, activity, local, me: overview.me });
+  usePingLaterSync({ environmentId, scope, activity, local });
   const { replaced } = pingViewsOn(useServerConfigs().get(environmentId));
   const shortcuts = [
     { id: "unread", label: gt`Unreads`, icon: InboxIcon, count: unread },

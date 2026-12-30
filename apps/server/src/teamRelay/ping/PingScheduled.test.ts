@@ -1,3 +1,4 @@
+import { remindDue } from "./PingLater.ts";
 import { expect, it } from "@effect/vitest";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
@@ -6,6 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   ALICE,
   ALICE_KEY,
+  BOB,
   bobConnection,
   makeFakeRelay,
   memorySecrets,
@@ -80,4 +82,158 @@ it.effect(
         state: "sent",
       });
     }),
+);
+
+const openStore = openPingStore({
+  url: RELAY_URL,
+  me: ALICE,
+  personId: "alice",
+  publishChange: () => Effect.void,
+}).pipe(Effect.map((store) => store!));
+
+const post = {
+  groupId: "general",
+  state: "pending",
+  content: "ok",
+  attachments: [],
+  hostKey: ALICE,
+  sendAt: NOW * 1000,
+} as const;
+
+it.effect("reserves space for a claim, isolates an old full bucket and prunes sent history", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(post.sendAt);
+    const store = yield* openStore;
+    const big = { ...post, content: "x".repeat(65280) };
+    const accepted = yield* Effect.exit(
+      store.update({
+        doc: "scheduled",
+        changes: [{ id: "full", value: big, expectedUpdatedAt: null }],
+      }),
+    );
+    expect.soft(accepted._tag).toBe("Failure");
+    yield* store.merge("scheduled", 0, {
+      sent: null,
+      entries: [["full", { value: big, updatedAt: post.sendAt }]],
+    });
+    yield* store.update({
+      doc: "scheduled",
+      changes: [{ id: "other", value: post, expectedUpdatedAt: null }],
+    });
+    const connection = yield* bobConnection(yield* makeFakeRelay({ checkLevels: true }), ALICE_KEY);
+    const sender = {
+      me: ALICE,
+      secretKey: ALICE_KEY,
+      connection: { ...connection, publish: () => Effect.void },
+    };
+    yield* sendDue(store, sender, true);
+    const rows = store.entries("scheduled");
+    expect(rows.get("full")?.value).toMatchObject({ state: "failed", error: expect.any(String) });
+    expect(rows.get("other")?.value).toMatchObject({ state: "sent" });
+    expect(
+      checkSchedule(store, {
+        doc: "scheduled",
+        changes: [{ id: "other", value: null, expectedUpdatedAt: rows.get("other")!.updatedAt }],
+      }),
+    ).toBeUndefined();
+    yield* TestClock.adjust("31 days");
+    yield* sendDue(store, sender, true);
+    expect(store.entries("scheduled").get("other")?.value).toBeNull();
+  }).pipe(Effect.provide(memorySecrets(new Map()))),
+);
+
+it.effect("retries temporary publish rejections with the same signed event", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(post.sendAt);
+    const fake = yield* makeFakeRelay({ checkLevels: true });
+    const sent: string[] = [];
+    const errors = ["error: failed to store", "rate-limited: slow down"];
+    fake.setRefuseChat((event) => {
+      sent.push(event.id);
+      return errors.shift() ?? null;
+    });
+    const store = yield* openStore;
+    const sender = {
+      me: ALICE,
+      secretKey: ALICE_KEY,
+      connection: yield* bobConnection(fake, ALICE_KEY),
+    };
+    yield* store.update({
+      doc: "scheduled",
+      changes: [{ id: "later", value: post, expectedUpdatedAt: null }],
+    });
+    for (let i = 0; i < 3; i++) {
+      yield* sendDue(store, sender, true).pipe(Effect.ignore);
+      yield* TestClock.adjust("2 seconds");
+    }
+    expect(sent).toEqual([sent[0], sent[0], sent[0]]);
+  }).pipe(Effect.provide(memorySecrets(new Map()))),
+);
+
+it.effect("an old full Later bucket cannot delay another reminder", () =>
+  Effect.gen(function* () {
+    const now = post.sendAt;
+    yield* TestClock.setTime(now);
+    const store = yield* openStore;
+    const value = { state: "in_progress", createdAt: now, remindAt: now } as const;
+    yield* store.merge("later", 0, {
+      sent: null,
+      entries: [
+        ["full", { value: { ...value, text: "a".repeat(65400) }, updatedAt: now }],
+        ["other", { value, updatedAt: now }],
+      ],
+    });
+    yield* remindDue(store).pipe(Effect.ignore);
+    expect(store.entries("later").get("other")?.value).toMatchObject({ notifiedBy: ALICE });
+  }).pipe(Effect.provide(memorySecrets(new Map()))),
+);
+
+it.effect(
+  "holds an open edit past delivery and only allows removal after a sending key is unlinked",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(post.sendAt);
+      const store = yield* openStore;
+      const connection = yield* bobConnection(
+        yield* makeFakeRelay({ checkLevels: true }),
+        ALICE_KEY,
+      );
+      const sender = {
+        me: ALICE,
+        secretKey: ALICE_KEY,
+        connection: { ...connection, publish: () => Effect.void },
+      };
+      yield* store.saveKeys([ALICE, BOB]);
+      yield* store.update({
+        doc: "scheduled",
+        changes: [
+          { id: "editing", value: { ...post, paused: true }, expectedUpdatedAt: null },
+          { id: "away", value: { ...post, hostKey: BOB }, expectedUpdatedAt: null },
+        ],
+      });
+      yield* TestClock.adjust("1 hour");
+      yield* sendDue(store, sender, true);
+      expect(store.entries("scheduled").get("editing")!.value).toMatchObject({
+        state: "pending",
+        paused: true,
+      });
+      const removal = {
+        doc: "scheduled",
+        changes: [{ id: "away", value: null, expectedUpdatedAt: post.sendAt }],
+      } as const;
+      expect(checkSchedule(store, removal)?.reason).toBe("conflict");
+      yield* store.saveKeys([ALICE]);
+      expect(checkSchedule(store, removal)).toBeUndefined();
+      yield* store.update({
+        doc: "scheduled",
+        changes: [
+          { id: "editing", value: { ...post, content: "edited" }, expectedUpdatedAt: post.sendAt },
+        ],
+      });
+      yield* sendDue(store, sender, true);
+      expect(store.entries("scheduled").get("editing")!.value).toMatchObject({
+        state: "sent",
+        content: "edited",
+      });
+    }).pipe(Effect.provide(memorySecrets(new Map()))),
 );

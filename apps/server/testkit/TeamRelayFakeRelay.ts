@@ -156,6 +156,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   const setFailUnshareThread = (fail: boolean) => {
     failUnshareThread = fail;
   };
+  let refuseChat: ((event: NostrEvent) => string | null) | undefined;
   let refuseAppData: ((event: NostrEvent) => string | null) | undefined;
   /** Refuses app data the hook names a reason for, as `rate-limited: slow down` would. */
   const setRefuseAppData = (refuse: typeof refuseAppData) => {
@@ -540,9 +541,12 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       }
       if (type === "EVENT") {
         const event = asNostrEvent(a)!;
-        const refusal = hasValidSignature(event)
-          ? yield* ingest(conn, event)
-          : "invalid: bad signature";
+        const refusal =
+          event.kind === KIND.chat && refuseChat
+            ? refuseChat(event)
+            : hasValidSignature(event)
+              ? yield* ingest(conn, event)
+              : "invalid: bad signature";
         return yield* send(conn, ["OK", event.id, refusal === null, refusal ?? ""]);
       }
     });
@@ -940,6 +944,9 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       }),
     setOnShareThread,
     setFailUnshareThread,
+    setRefuseChat: (hook: typeof refuseChat) => {
+      refuseChat = hook;
+    },
     setRefuseAppData,
     setRefuseQuery,
     setUnreachable,

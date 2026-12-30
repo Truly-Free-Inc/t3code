@@ -373,7 +373,7 @@ export function TeamRelayComposer({
       if (outcome?._tag === "keep") return;
       if (outcome?._tag === "done") {
         // Files picked for a message stay for the next one.
-        changeDraft({ text: "", picked: [] });
+        changeDraft({ text: "", picked: [], attachments: [] });
         setCaret(0);
         return;
       }

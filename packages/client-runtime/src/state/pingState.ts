@@ -14,11 +14,12 @@ import {
 } from "@t3tools/contracts/pingState";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -34,6 +35,8 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   type AtomCommandScheduler,
 } from "./runtime.ts";
+
+const isRelayError = Schema.is(TeamRelayError);
 
 interface Entry {
   readonly id: string;
@@ -322,6 +325,15 @@ export function createPingStateAtoms<R, E>(
               Effect.sync(() =>
                 registry.update(local, (all) => saveLocalChanges(all, update, saved)),
               ),
+            ),
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (isRelayError(error) && error.reason === "conflict") {
+                  registry.refresh(
+                    subscription({ environmentId: target.environmentId, input: {} }),
+                  );
+                }
+              }),
             ),
             Effect.onError(() =>
               Effect.sync(() =>

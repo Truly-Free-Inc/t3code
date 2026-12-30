@@ -10,6 +10,7 @@ export const remindDue = Effect.fn("PingLater.remindDue")(function* (store: Ping
   if (doc.doc !== "later") return next;
   const now = yield* Clock.currentTimeMillis;
   const offset = store.keys().filter((key) => key < store.me).length * 3000;
+  let retry = false;
   for (const { id, value, updatedAt } of doc.entries) {
     if (
       value?.state !== "in_progress" ||
@@ -21,10 +22,20 @@ export const remindDue = Effect.fn("PingLater.remindDue")(function* (store: Ping
     const due = value.remindAt + offset;
     if (due > now) next = Math.min(due, next);
     else
-      yield* store.update({
-        doc: "later",
-        changes: [{ id, value: { ...value, notifiedBy: store.me }, expectedUpdatedAt: updatedAt }],
-      });
+      yield* store
+        .update({
+          doc: "later",
+          changes: [
+            { id, value: { ...value, notifiedBy: store.me }, expectedUpdatedAt: updatedAt },
+          ],
+        })
+        .pipe(
+          Effect.catch(() =>
+            Effect.sync(() => {
+              retry = true;
+            }),
+          ),
+        );
   }
-  return next;
+  return retry ? Math.min(next, now + 60000) : next;
 });

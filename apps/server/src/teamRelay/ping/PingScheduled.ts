@@ -16,13 +16,17 @@ const conflict = () =>
       "The scheduled message changed or is already sending. Check its status on the sending computer.",
   });
 
+const HISTORY_MS = 24 * 60 * 60 * 1000;
+
 const scheduled = (store: PingStore) => {
   const doc = typedEntries("scheduled", store.entries("scheduled"));
   return doc.doc === "scheduled" ? doc.entries : [];
 };
 
 export const hasScheduled = (store: PingStore) =>
-  scheduled(store).some(({ value }) => value?.state === "pending" && value.hostKey === store.me);
+  scheduled(store).some(
+    ({ value }) => value?.state === "pending" && !value.paused && value.hostKey === store.me,
+  );
 
 // A compare-and-set only protects edits on the sending computer. Other computers can read them.
 export function checkSchedule(
@@ -33,11 +37,15 @@ export function checkSchedule(
   for (const { id, value, expectedUpdatedAt } of input.changes) {
     const held = entries.get(id)?.value;
     if (
+      input.import ||
       expectedUpdatedAt === undefined ||
       (held &&
-        (held.hostKey !== store.me ||
-          held.state === "sent" ||
-          (held.state === "pending" && held.eventId)))
+        (value
+          ? held.hostKey !== store.me ||
+            held.state === "sent" ||
+            (held.state === "pending" && held.eventId)
+          : held.state === "pending" &&
+            (held.hostKey === store.me ? held.eventId : store.keys().includes(held.hostKey))))
     )
       return conflict();
     if (
@@ -91,57 +99,106 @@ export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
   mentions: boolean,
 ) {
   let next = Number.POSITIVE_INFINITY;
+  let retry: TeamRelayError | undefined;
+  const now = yield* Clock.currentTimeMillis;
   for (const { id, value, updatedAt } of scheduled(store)) {
-    if (!value || value.hostKey !== person.me || value.state !== "pending") continue;
-    const now = yield* Clock.currentTimeMillis;
+    if (!value) continue;
+    if (value.state === "sent") {
+      const expires = updatedAt + HISTORY_MS;
+      if (expires > now) next = Math.min(next, expires);
+      else
+        yield* store
+          .update({
+            doc: "scheduled",
+            changes: [{ id, value: null, expectedUpdatedAt: updatedAt }],
+          })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.sync(() => {
+                retry = error;
+              }),
+            ),
+          );
+      continue;
+    }
+    if (value.hostKey !== person.me || value.state !== "pending" || value.paused) continue;
     if (value.sendAt > now) {
       next = Math.min(next, value.sendAt);
       continue;
     }
-    // The claim stamp is also the exact signing time. After a lost acknowledgement or a restart
-    // we can recreate the very same event. The relay acknowledges duplicate ids as success.
-    const at = value.eventId ? updatedAt : Math.max(now, updatedAt + 1);
-    const event = eventFor(person, id, value, at);
-    const save = (message: PingScheduledMessage, expectedUpdatedAt: number, claimTime?: number) =>
-      store.update(
-        { doc: "scheduled", changes: [{ id, value: message, expectedUpdatedAt }] },
-        claimTime,
-      );
-    if (!value.eventId) yield* save({ ...value, eventId: event.id }, updatedAt, at);
-    const outsideChannel =
-      value.groupMention &&
-      mentions &&
-      (yield* person.connection.query([
-        { kinds: [KIND.groupMetadata], "#d": [value.groupId] },
-        { kinds: [KIND.threadGrant], "#h": [value.groupId], "#p": [person.me] },
-      ])).some(
-        ({ kind, tags }) => kind === KIND.threadGrant || tags.some(([name]) => name === "dm"),
-      );
-    const rejected =
-      value.eventId && event.id !== value.eventId
-        ? "The original scheduled event could not be recovered."
-        : value.groupMention && !mentions
-          ? "Group mentions are turned off on this computer."
-          : outsideChannel
-            ? "You can mention everyone or a group only in a channel."
-            : yield* person.connection.publish(event).pipe(
-                Effect.as(undefined),
-                // A connection loss does not say whether the relay received the event.
-                Effect.catchIf(
-                  (e) => e.reason === "refused",
-                  (e) => Effect.succeed(e.detail),
-                ),
-              );
-    yield* save(
-      {
-        ...value,
-        eventId: event.id,
-        ...(rejected === undefined
-          ? { state: "sent" as const }
-          : { state: "failed" as const, error: rejected }),
-      },
-      at,
+    const deliver = Effect.gen(function* () {
+      // The claim stamp is also the exact signing time. After a lost acknowledgement or a restart
+      // we can recreate the very same event. The relay acknowledges duplicate ids as success.
+      const at = value.eventId ? updatedAt : Math.max(now, updatedAt + 1);
+      const event = eventFor(person, id, value, at);
+      const save = (message: PingScheduledMessage, expectedUpdatedAt: number, claimTime?: number) =>
+        store.update(
+          { doc: "scheduled", changes: [{ id, value: message, expectedUpdatedAt }] },
+          claimTime,
+        );
+      const fail = (reason: string, stamp: number) => {
+        const failed = { ...value, state: "failed" as const };
+        return save({ ...failed, error: reason }, stamp).pipe(
+          Effect.catchIf(
+            (e) => e.reason === "too-large",
+            () => save({ ...failed, error: "No room to send." }, stamp),
+          ),
+          // A legacy bucket may have no free bytes. "failed" alone is shorter than "pending".
+          Effect.catchIf(
+            (e) => e.reason === "too-large",
+            () => save(failed, stamp),
+          ),
+        );
+      };
+      if (!value.eventId) {
+        const claimed = yield* save({ ...value, eventId: event.id }, updatedAt, at).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (e) => e.reason === "too-large",
+            () => fail("No room to send.", updatedAt).pipe(Effect.as(false)),
+          ),
+        );
+        if (!claimed) return;
+      }
+      const outsideChannel =
+        value.groupMention &&
+        mentions &&
+        (yield* person.connection.query([
+          { kinds: [KIND.groupMetadata], "#d": [value.groupId] },
+          { kinds: [KIND.threadGrant], "#h": [value.groupId], "#p": [person.me] },
+        ])).some(
+          ({ kind, tags }) => kind === KIND.threadGrant || tags.some(([name]) => name === "dm"),
+        );
+      const rejected =
+        value.eventId && event.id !== value.eventId
+          ? "The original scheduled event could not be recovered."
+          : value.groupMention && !mentions
+            ? "Group mentions are turned off on this computer."
+            : outsideChannel
+              ? "You can mention everyone or a group only in a channel."
+              : yield* person.connection.publish(event).pipe(
+                  Effect.as(undefined),
+                  // A connection loss does not say whether the relay received the event.
+                  Effect.catchIf(
+                    (e) => e.reason === "refused",
+                    (e) => Effect.succeed(e.detail),
+                  ),
+                );
+      if (rejected !== undefined) yield* fail(rejected, at);
+      else {
+        yield* save({ ...value, eventId: event.id, state: "sent" }, at);
+        next = Math.min(next, at + HISTORY_MS);
+      }
+    });
+    yield* deliver.pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          retry = error;
+        }),
+      ),
     );
   }
+  // Let the existing connection backoff retry after every independent item had its turn.
+  if (retry) return yield* retry;
   return next;
 });

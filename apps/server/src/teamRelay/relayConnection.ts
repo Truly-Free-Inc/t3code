@@ -108,6 +108,11 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
       // NIP-01: a duplicate is acknowledged as OK true, or as "duplicate:" on our relay.
       if (b === true || (typeof c === "string" && c.startsWith("duplicate:")))
         yield* Deferred.succeed(waiting, undefined);
+      else if (typeof c === "string" && /^(error|rate-limited):/.test(c))
+        yield* Deferred.fail(
+          waiting,
+          new TeamRelayError({ reason: "unreachable", detail: refused(c).detail }),
+        );
       else yield* Deferred.fail(waiting, refused(typeof c === "string" ? c : ""));
     }
   });
