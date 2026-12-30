@@ -13,10 +13,9 @@ import type { CallLine, MicrophoneLine } from "./TandemCallSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 import type { PillThread } from "./TandemThreadPath.ts";
 
-/** What only the server knows about the pill; what is left out stays as it is. */
+/** What only the server knows about the pill. */
 export interface PillMood {
-  readonly sleeping?: boolean;
-  readonly asking?: boolean;
+  readonly asking: boolean;
 }
 
 interface Pill {
@@ -24,9 +23,13 @@ interface Pill {
   readonly show: (working: boolean, text: string) => Effect.Effect<void>;
   /** `subjectChanged` clears what was said about the subject before. */
   readonly reply: (text: string, subjectChanged: boolean) => Effect.Effect<void>;
-  /** Undefined when the pill can't be seen, which keeps the microphone off. */
+  /**
+   * What the microphone does then. Undefined when the pill can't be seen, which keeps it off. A held
+   * key's goes off instead of to sleep.
+   */
   readonly listen: (
     on: boolean,
+    sleeping: boolean,
   ) => Effect.Effect<boolean | undefined, DesktopControlUnavailableError>;
   readonly mood: (mood: PillMood) => Effect.Effect<void, DesktopControlUnavailableError>;
   /** One line about the screen. */
@@ -38,7 +41,7 @@ interface Pill {
     event: Extract<PillEvent, { readonly generation: number }>,
   ) => Effect.Effect<void>;
   /** Today's path: the words go to the pill's thread. */
-  readonly toThread: (text: string, already?: string) => Effect.Effect<void>;
+  readonly toThread: (text: string, sessionNote?: string) => Effect.Effect<void>;
   readonly thread?: PillThread;
   /** The helper reads these lines at once, even during a batch; absent where there is no pill. */
   readonly call?:
@@ -55,6 +58,7 @@ const wordsOf = (event: Extract<PillEvent, { readonly id: string }>) => ({
   text: event.text,
   typed: false,
   rev: event.kind === "utterance" ? event.rev : undefined,
+  otherAccount: event.otherAccount,
   call: event.call,
   ...(event.quietMs === undefined ? {} : { quietMs: event.quietMs }),
 });
@@ -75,12 +79,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   // heard meanwhile must not wait for that.
   const aside = (request: Effect.Effect<void>) =>
     Effect.asVoid(Effect.forkIn(request, scope, { startImmediately: true }));
-  const look = (utterance?: string) =>
-    aside(
-      Effect.flatMap(pill.screen, (summary) =>
-        summary === undefined ? Effect.void : session.screen(summary, utterance),
-      ),
-    );
+  const look = (utterance?: string) => aside(session.screen(pill.screen, utterance));
   if (pill.thread !== undefined) yield* session.joined?.(pill.thread) ?? Effect.void;
   const status = Effect.fn("TandemSessionPill.status")(function* (board: TandemBoard) {
     if (board.path === "thread" || !(yield* session.on)) return;
@@ -93,9 +92,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
       yield* pill.call.send({ microphone: state });
       return false;
     }
-    // First, so no word is taken between the microphone going on and the pill falling asleep.
-    if (state !== "off") yield* pill.mood({ sleeping: state === "sleeping" });
-    const listening = yield* pill.listen(state !== "off");
+    const listening = yield* pill.listen(state !== "off", state === "sleeping");
     if (listening === undefined) yield* session.listens("off");
     return listening;
   });
@@ -121,7 +118,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "decided":
           return Effect.flatMap(session.board, status);
         case "last-resort":
-          return pill.toThread(output.text, output.already);
+          return pill.toThread(output.text, output.sessionNote);
       }
     }),
     Effect.forkScoped,
@@ -149,11 +146,14 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   return {
     session,
     listen,
-    /** An event the session left, with what bubbles already did from its words. */
+    /** An event the session left, with what it knows about its words. */
     passOn: Effect.fn("TandemSessionPill.passOn")(function* (event: PillEvent) {
-      if (event.kind !== "utterance" || !(yield* session.on)) return event;
-      const already = yield* session.already?.(event.id) ?? Effect.undefined;
-      return already === undefined ? event : { ...event, already };
+      if ((event.kind !== "utterance" && event.kind !== "prompt") || !(yield* session.on)) {
+        return event;
+      }
+      const ids = event.kind === "utterance" ? [event.id] : [];
+      const sessionNote = yield* session.note?.(ids) ?? Effect.undefined;
+      return { ...event, ...(sessionNote === undefined ? {} : { sessionNote }) };
     }),
     /** Whether the session took the event; what it leaves goes on as today. */
     take: Effect.fn("TandemSessionPill.take")(function* (event: PillEvent) {

@@ -131,6 +131,7 @@
     "./environment-access": "./src/environmentAccess.ts",
     "./personal-slack": "./src/personalSlack.ts",
     "./problem-reports": "./src/problemReports.ts",
+    "./tandem-telemetry": "./src/tandemTelemetry.ts",
     "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
     "./link-batch": "./src/linkBatch.ts",
@@ -373,6 +374,10 @@
     "./state/team-relay": {
       "types": "./src/state/teamRelay.ts",
       "default": "./src/state/teamRelay.ts"
+    },
+    "./state/ping-sidebar": {
+      "types": "./src/state/pingSidebar.ts",
+      "default": "./src/state/pingSidebar.ts"
     },
     "./state/team-relay-messaging": {
       "types": "./src/state/teamRelayMessaging.ts",

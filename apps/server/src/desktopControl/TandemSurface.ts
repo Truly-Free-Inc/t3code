@@ -113,7 +113,14 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
     case "prompt":
       return { kind: "prompt", text: event.text, generation: event.generation };
     case "transcript":
-      return { kind: "transcript", id: event.id, text: event.text, call: event.call };
+      return {
+        kind: "transcript",
+        id: event.id,
+        text: event.text,
+        quietMs: event.quietMs,
+        otherAccount: event.otherAccount,
+        call: event.call,
+      };
     case "utterance":
       return {
         kind: "utterance",
@@ -124,6 +131,8 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
         interrupt: false,
         text: event.text,
         generation: 0,
+        quietMs: event.quietMs,
+        otherAccount: event.otherAccount,
         call: event.call,
       };
     case "call": {
@@ -232,10 +241,10 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
       choose(ask({ op: "reader", title: input.title, text: input.text }), helper.reader(input)),
     // The live session answers on cards, so all this does there is take away a callout nobody drew.
     answer: (text) => choose(Effect.void, helper.answer(text)),
-    listening: (on) =>
+    listening: (on, sleeping = false) =>
       choose(
-        Effect.map(surface.request({ op: "listening", on }), (reply) => reply.listening),
-        helper.listening(on),
+        Effect.map(surface.request({ op: "listening", on, sleeping }), (reply) => reply.listening),
+        helper.listening(on, sleeping),
       ),
     act: (steps, generation) => {
       const act = helper.act(steps, generation);

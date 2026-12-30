@@ -751,6 +751,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private let stop = PillButton(symbol: "stop")
   private let close = PillButton(symbol: "xmark")
   let history = LauncherHistory()
+  var screenLock = ScreenLock()
 
   /// Tandem's live session listens: it gets every change of the words and decides what they mean.
   /// Its pill is one size and stays up.
@@ -794,10 +795,21 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Control was let go, and the last words are still on their way.
   private(set) var closing = false
   private var microphoneTurn = 0
+  private var speechParts = SpeechParts()
   /// The orchestrator on our cluster, which hears and decides while it is there (TandemCallPill.swift).
   let call = TandemCall()
   var callAsked = false
-  var catchingUp: (words: Int, until: TimeInterval)?
+  /// The call and the utterance that were another account's when that changed.
+  var othersCall = ""
+  var othersUtterance = ""
+  /// The Mac hears again what a call that ended left.
+  var isCatchingUp = false {
+    didSet {
+      guard !isCatchingUp else { return }
+      listener.forgetReplay()
+      if oldValue { matchEcho() }
+    }
+  }
   private(set) var lastLoud: TimeInterval = 0
   let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
@@ -1570,6 +1582,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
     if let end = utterance.voiceEnd { event["voiceEnd"] = end }
+    if isOthers(utterance.id) { event["otherAccount"] = true }
     event.merge(heard) { _, new in new }
     unacked["\(utterance.id):\(utterance.rev)"] = (event, now, 1)
     if sessionVoice {
@@ -1651,8 +1664,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Replies are read aloud in the live session, so its microphone has to leave them out.
   var cancelsEcho = false {
     didSet {
-      if cancelsEcho != oldValue, !liveListening, listening || talk == .armed { openMicrophone() }
+      matchEcho()
     }
+  }
+  /// How the microphone was last opened.
+  private var cancelledEcho = false
+
+  /// Opened anew, the recognizer forgets what it was still to hear of what a call left, so that comes
+  /// first.
+  private func matchEcho() {
+    guard cancelsEcho != cancelledEcho, !isCatchingUp, !closing, !liveListening,
+      listening || talk == .armed
+    else { return }
+    openMicrophone()
   }
 
   /// Stops a reply being read aloud, in Apple's voice or Kokoro's.
@@ -1684,6 +1708,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Listening (Audio Chimes + FFT SpeechEnvelope + Responsive Silence Heuristic)
 
   func toggleListening() {
+    if screenLock.isLocked { return }
     if asleep {
       sessionMood.sleeping = false
     } else if listening {
@@ -1706,13 +1731,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
     openMicrophone()
   }
 
-  private func resetHeard() {
+  func resetHeard() {
     realtimeActive = realtimeVoice
     endpointer = VoiceEndpointer(careful: carefulVoice)
     realtimeEndpointer = RealtimeVoiceEndpointer()
     sentTranscript = ""
     heardText = ""
-    catchingUp = nil
+    isCatchingUp = false
   }
 
   private func showListening() {
@@ -1728,9 +1753,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func openMicrophone() {
     microphoneTurn += 1
+    speechParts = SpeechParts()
+    cancelledEcho = cancelsEcho
     let turn = microphoneTurn
     listener.start(
-      fast: realtimeActive || endpointer.careful,
+      fast: realtimeActive || endpointer.careful, waitsForSound: sessionVoice,
       divert: sessionVoice ? call.audio.hears : nil,
       onLevel: { [weak self] level in
         DispatchQueue.main.async {
@@ -1752,11 +1779,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
           self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
         }
       },
-      onText: { [weak self] text, final in
+      onText: { [weak self] words, part in
         DispatchQueue.main.async {
           // Words still queued from before it was reopened.
           guard let self, self.microphoneTurn == turn else { return }
-          self.heard(text, final: final)
+          for one in self.speechParts.heard(words, from: part) {
+            self.heard(one.text, final: one.final, otherAccount: one.otherAccount)
+          }
         }
       },
       onFailure: { [weak self] message in
@@ -1764,6 +1793,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
           let armed = self?.talk == .armed
           self?.talk = .none
           if armed { return }
+          let now = ProcessInfo.processInfo.systemUptime
+          if let action = self?.realtimeEndpointer.callStands(at: now) { self?.performRealtime(action) }
           self?.closing = false
           self?.listening = false
           self?.sessionMood.sleeping = false
@@ -1791,6 +1822,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Control-key gestures (live session)
 
   func controlKey(_ action: ControlKeyGesture.Action) {
+    if screenLock.isLocked { return }
     switch action {
     case .pressed:
       guard !listening, !hiddenForMissionControl else { return }
@@ -1829,17 +1861,12 @@ final class Launcher: NSObject, NSTextViewDelegate {
       listener.stop()
       call.audio.forget()
     case .holding:
-      // Told to sleep during the hold, it stays asleep.
-      if asleep { return }
       closing = true
       if call.joined {
         listener.closeMicrophone()
         return call.letGo(pushToTalk: pushToTalk)
       }
-      listener.finish { [weak self] in
-        guard let self, self.closing else { return }
-        self.stopListening()
-      }
+      finishListening()
     }
   }
 
@@ -1947,7 +1974,16 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
   /// whether it is listening now, or nil when the pill can't show it.
-  func setListening(_ on: Bool) -> Bool? {
+  func setListening(_ on: Bool, sleeping: Bool = false) -> Bool? {
+    if screenLock.isLocked { return screenLock.sets(on ? sleeping ? .sleeping : .listening : .off) }
+    if sleeping, talk == .holding || closing {
+      // A held key opened it, so it goes back to off and not to waiting for its name.
+      resetHeard()
+      stopListening()
+      return false
+    }
+    // First, so that no word is taken before it sleeps.
+    if on { sessionMood.sleeping = sleeping }
     switch ListeningChange.from(
       listening: listening, to: on, pillCanShow: !hiddenForMissionControl)
     {
@@ -1997,11 +2033,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
     reply(["event": "heard"])
   }
 
-  private func heard(_ text: String, final: Bool) {
+  private func heard(_ text: String, final: Bool, otherAccount: Bool) {
     guard listening || talk == .armed, !asleep else { return }
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       realtimeEndpointer.heard(text, final: final, at: now)
+      if otherAccount, !realtimeEndpointer.shown.isEmpty {
+        othersUtterance = realtimeEndpointer.currentId()
+      }
       return
     }
     endpointer.heard(text, final: final, at: now)
@@ -2033,16 +2072,25 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let text = realtimeEndpointer.shown
     guard text != sentTranscript, VoiceIntent.hasContent(text) else { return }
     sentTranscript = text
-    var event: [String: Any] = ["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text]
+    let id = realtimeEndpointer.currentId()
+    var event: [String: Any] = ["event": "transcript", "id": id, "text": text]
     if let quiet = realtimeEndpointer.quiet(at: now) { event["quietMs"] = Int(quiet * 1000) }
+    if isOthers(id) { event["otherAccount"] = true }
     reply(event)
   }
 
-  private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
+  /// Today's Tandem still asks its one recognizer; without `sessionVoice` here, it changes over as well.
+  private func finishWords() {
+    guard sessionVoice else { return listener.finalize() }
+    if let newest = listener.handOver() { speechParts.newest = newest }
+  }
+
+  func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
     switch action {
     case .finalize:
-      listener.finalize()
+      finishWords()
     case .send(let utterance):
+      if utterance.final { speechParts.sent() }
       guard isMeaningfulUtterance(utterance.text) else { return }
       let said = sessionVoice ? utterance.voiceEnd : nil
       let quiet = said.map { ProcessInfo.processInfo.systemUptime - $0 }
@@ -2053,8 +2101,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func perform(_ action: VoiceEndpointer.Action) {
     switch action {
     case .finalize:
-      listener.finalize()
+      finishWords()
     case .send(let text, let revises):
+      speechParts.sent()
       guard isMeaningfulUtterance(text) else { return }
       if endpointer.careful { heardText = "" }
       sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
@@ -2294,8 +2343,7 @@ final class Listener {
   private var onLevelCallback: ((CGFloat) -> Void)?
   private var onFailureCallback: ((String) -> Void)?
   private var onTalkOver: (() -> Void)?
-  private var continuation: AsyncStream<AnalyzerInput>.Continuation?
-  private var analyzer: SpeechAnalyzer?
+  private var speech: SpeechRelay?
   private var task: Task<Void, Never>?
   private let envelope = SpeechEnvelope()
   private var divert: ((Data) -> TandemCallAudio.Taken)?
@@ -2303,18 +2351,37 @@ final class Listener {
   private var sessionID: Int = 0
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
+  private var otherAccount = OtherAccountAudio()
+  /// Where the audio that a call left ends in what was fed.
+  private var replayEnd: Int64?
+  /// How far in that the words go. For the main thread, set after those words.
+  private var heard: TimeInterval = 0
+  private var final: TimeInterval = 0
+  /// Nil until the recognizer was given what a call left.
+  var catchUp: TandemCatchUp? {
+    stateLock.withLock {
+      guard let replayEnd, sampleRate > 0 else { return nil }
+      return TandemCatchUp(
+        replayEnd: Double(replayEnd) / sampleRate, given: Double(fedSamples) / sampleRate,
+        heard: heard, final: final)
+    }
+  }
 
   /// `divert` offers every buffer to the cluster call before it is heard here. `onTalkOver` asks for
   /// echo cancellation, and hears the user speak up in what is left.
   func start(
-    fast: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
+    fast: Bool, waitsForSound: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (SpeechParts.Words, Int) -> Void,
     onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
+    heard = 0
+    final = 0
     let currentSession: Int = stateLock.withLock {
       sessionID += 1
       fedSamples = 0
       sampleRate = 0
+      otherAccount = OtherAccountAudio()
+      replayEnd = nil
       return sessionID
     }
     task = Task { [weak self] in
@@ -2326,9 +2393,12 @@ final class Listener {
         try Task.checkCancellation()
         let locale =
           await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
-        let transcriber = SpeechTranscriber(
-          locale: locale, transcriptionOptions: [],
-          reportingOptions: fast ? [.volatileResults, .fastResults] : [.volatileResults], attributeOptions: [])
+        let makeTranscriber = {
+          SpeechTranscriber(
+            locale: locale, transcriptionOptions: [],
+            reportingOptions: fast ? [.volatileResults, .fastResults] : [.volatileResults], attributeOptions: [])
+        }
+        let transcriber = makeTranscriber()
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
           try await request.downloadAndInstall()
         }
@@ -2336,9 +2406,25 @@ final class Listener {
           throw ListenFailure("No audio format for speech")
         }
         try Task.checkCancellation()
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         guard let self else { return }
+        let speech = SpeechRelay(
+          makeTranscriber, firstWaitsForSound: waitsForSound,
+          onWords: { [weak self] result, part in
+            guard let self, self.isActive(currentSession) else { return }
+            onText(
+              .init(
+                text: String(result.text.characters), final: result.isFinal,
+                otherAccount: self.isOthers(result.range.start)), part)
+            DispatchQueue.main.async {
+              guard self.isActive(currentSession) else { return }
+              self.heard = result.range.end.seconds
+              if result.isFinal { self.final = self.heard }
+            }
+          },
+          onFailure: { [weak self] error in
+            guard self?.isActive(currentSession) == true else { return }
+            onFailure("Listening stopped: \(error.localizedDescription)")
+          })
 
         let started: Result<Void, Error> = self.audioQueue.sync {
           guard self.isActive(currentSession) else { return .failure(CancellationError()) }
@@ -2347,8 +2433,7 @@ final class Listener {
           self.onLevelCallback = onLevel
           self.onFailureCallback = onFailure
           self.onTalkOver = onTalkOver
-          self.continuation = continuation
-          self.analyzer = analyzer
+          self.speech = speech
           self.installDefaultInputListener(for: currentSession)
           do {
             try self.openEngineOnAudioQueue(for: currentSession)
@@ -2359,12 +2444,6 @@ final class Listener {
           }
         }
         try started.get()
-
-        try await analyzer.start(inputSequence: stream)
-        for try await result in transcriber.results {
-          guard self.isActive(currentSession) else { break }
-          onText(String(result.text.characters), result.isFinal)
-        }
       } catch is CancellationError {
       } catch let failure as ListenFailure {
         if self?.isActive(currentSession) == true { onFailure(failure.message) }
@@ -2428,7 +2507,7 @@ final class Listener {
   }
 
   private func openEngine(for session: Int, onTalkOver: (() -> Void)?) throws {
-    guard let format = targetFormat, let continuation, let onLevel = onLevelCallback else {
+    guard let format = targetFormat, let speech, let onLevel = onLevelCallback else {
       throw CancellationError()
     }
     teardownEngineOnAudioQueue()
@@ -2465,9 +2544,9 @@ final class Listener {
       }
       if let divert, let callConverter, let pcm = converted(buffer, by: callConverter).flatMap(pcmData) {
         guard case .local(let replay) = divert(pcm) else { return }
-        self.hear(replay, as: format, on: continuation)
+        self.hear(replay, as: format, by: speech)
       }
-      if let out = converted(buffer, by: converter) { self.feed(out, to: continuation) }
+      if let out = converted(buffer, by: converter) { self.feed(out, to: speech) }
     }
     engine.prepare()
     do { try engine.start() } catch {
@@ -2487,7 +2566,7 @@ final class Listener {
     self.engine = engine
   }
 
-  private func feed(_ audio: AVAudioPCMBuffer, to continuation: AsyncStream<AnalyzerInput>.Continuation) {
+  private func feed(_ audio: AVAudioPCMBuffer, to speech: SpeechRelay) {
     let rate = audio.format.sampleRate
     let startSample: Int64 = stateLock.withLock {
       let s = fedSamples
@@ -2496,27 +2575,45 @@ final class Listener {
       return s
     }
     let startTime = CMTime(value: startSample, timescale: CMTimeScale(rate))
-    continuation.yield(AnalyzerInput(buffer: audio, bufferStartTime: startTime))
+    speech.hear(AnalyzerInput(buffer: audio, bufferStartTime: startTime))
   }
 
-  /// Hears 16 kHz audio the cluster call was sent but had not settled, before any that follows.
+  func forgetReplay() {
+    stateLock.withLock { replayEnd = nil }
+  }
+
+  func accountChanged() {
+    stateLock.withLock { otherAccount.changed(at: fedSamples) }
+  }
+
+  func callJoined() {
+    stateLock.withLock { otherAccount.joined() }
+  }
+
+  private func isOthers(_ start: CMTime) -> Bool {
+    stateLock.withLock { otherAccount.holds(start.convertScale(CMTimeScale(sampleRate), method: .default).value) }
+  }
+
+  /// Hears 16 kHz audio that a call left, before any that follows.
   func hear(_ pcm: Data) {
-    let (format, continuation) = audioQueue.sync { (targetFormat, self.continuation) }
-    if let format, let continuation { hear(pcm, as: format, on: continuation) }
+    let (format, speech) = audioQueue.sync { (targetFormat, self.speech) }
+    if let format, let speech { hear(pcm, as: format, by: speech) }
   }
 
   /// The microphone's thread brings its own two: `audioQueue` can be waiting for that thread.
   private func hear(
-    _ pcm: Data, as format: AVAudioFormat, on continuation: AsyncStream<AnalyzerInput>.Continuation
+    _ pcm: Data, as format: AVAudioFormat, by speech: SpeechRelay
   ) {
     guard !pcm.isEmpty, let audio = pcmBuffer(pcm), let converter = AVAudioConverter(from: callAudioFormat, to: format),
       let out = converted(audio, by: converter)
     else { return }
-    feed(out, to: continuation)
+    feed(out, to: speech)
+    stateLock.withLock { otherAccount.replayed(through: fedSamples) }
+    stateLock.withLock { replayEnd = fedSamples }
   }
 
   private func scheduleRebuildOnAudioQueue(for session: Int, delay: TimeInterval, attempt: Int) {
-    guard isActive(session), continuation != nil else { return }
+    guard isActive(session), speech != nil else { return }
     pendingRebuild?.cancel()
     let work = DispatchWorkItem { [weak self] in
       self?.performRebuildOnAudioQueue(for: session, attempt: attempt)
@@ -2527,7 +2624,7 @@ final class Listener {
 
   private func performRebuildOnAudioQueue(for session: Int, attempt: Int) {
     pendingRebuild = nil
-    guard isActive(session), continuation != nil else { return }
+    guard isActive(session), speech != nil else { return }
     do {
       try openEngineOnAudioQueue(for: session)
     } catch {
@@ -2556,23 +2653,26 @@ final class Listener {
     onLevelCallback = nil
     onFailureCallback = nil
     onTalkOver = nil
-    continuation?.finish()
-    continuation = nil
-    if let analyzer { Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() } }
-    analyzer = nil
+    if let speech {
+      speech.close()
+      Task { await speech.end() }
+    }
+    speech = nil
   }
 
   /// Makes the volatile text heard so far final through the last audio sample fed to the analyzer.
   func finalize() {
-    let activeAnalyzer: SpeechAnalyzer? = audioQueue.sync { analyzer }
-    guard let activeAnalyzer else { return }
+    guard let speech = audioQueue.sync(execute: { speech }) else { return }
     let through: CMTime? = stateLock.withLock {
       fedSamples > 0 && sampleRate > 0
         ? CMTime(value: fedSamples, timescale: CMTimeScale(sampleRate))
         : nil
     }
-    Task { try? await activeAnalyzer.finalize(through: through) }
+    speech.finalize(through: through)
   }
+
+  /// The same, for which another recognizer takes over. Returns which one it is.
+  func handOver() -> Int? { audioQueue.sync { speech }?.handOver() }
 
   /// Closes only the microphone; `hear` and `finish` still work.
   func closeMicrophone() {
@@ -2586,18 +2686,15 @@ final class Listener {
 
   /// Closes the microphone, then calls `done` on the main thread once every word it heard is out.
   func finish(_ done: @escaping () -> Void) {
-    let ending: SpeechAnalyzer? = audioQueue.sync {
-      let analyzer = analyzer
-      self.analyzer = nil
+    let ending: SpeechRelay? = audioQueue.sync {
+      let speech = speech
+      speech?.close()
+      self.speech = nil
       teardownOnAudioQueue()
-      return analyzer
+      return speech
     }
-    let running = task
     Task {
-      if let ending {
-        try? await ending.finalizeAndFinishThroughEndOfInput()
-        await running?.value
-      }
+      await ending?.end()
       DispatchQueue.main.async(execute: done)
     }
   }

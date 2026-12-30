@@ -80,6 +80,11 @@ export const TandemCallClientFrame = Schema.Union([
     type: Schema.Literal("board"),
     changed: Schema.Array(TandemCallBubble),
     removed: Schema.Array(Schema.String),
+    /**
+     * The user pressed Stop, and this is the board after it. Every question before it is closed, on
+     * the board or in `recent`, and nothing said before it approves a step.
+     */
+    stopped: Schema.optionalKey(Schema.Literal(true)),
   }),
   /** Something a bubble found, needs or finished, for the orchestrator to judge. */
   Schema.Struct({
@@ -113,7 +118,9 @@ export const TandemCallServerFrame = Schema.Union([
   }),
   /**
    * The transcript now: the first `keep` settled words stand, `settled` follows them, and `tail`
-   * can still change.
+   * can still change. `starts` and `ends` say where the recognizer heard each word of `settled`, then
+   * of `tail`, begin and end, in ms of the call's audio like `audioMs`. They only count together, and
+   * with a time for every word.
    */
   Schema.Struct({
     type: Schema.Literal("transcript"),
@@ -122,6 +129,8 @@ export const TandemCallServerFrame = Schema.Union([
     settled: Schema.Array(Schema.String),
     tail: Schema.Array(Schema.String),
     audioMs: Schema.Int,
+    starts: Schema.optionalKey(Schema.Array(Schema.Int)),
+    ends: Schema.optionalKey(Schema.Array(Schema.Int)),
     final: Schema.optionalKey(Schema.Boolean),
   }),
   /**

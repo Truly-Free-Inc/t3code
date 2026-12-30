@@ -49,7 +49,12 @@ export interface SessionState {
   /** The request being said now, and the bubble it started. */
   readonly slip: { readonly slip: TandemIntentSlip; readonly bubbleId: string | null } | null;
   /** The last spoken yes that approved something, by the end of its words: it approves nothing else. */
-  readonly yes: { readonly words: number; readonly decisionId: string } | null;
+  readonly yes: {
+    readonly words: number;
+    readonly decisionId: string;
+    /** The one before it, by the same count, for when this one turns out to be none. */
+    readonly before: number;
+  } | null;
 }
 
 /** What the session has to do in the world after the board changed. */
@@ -100,8 +105,10 @@ export interface ApplyContext {
     quote: string | undefined,
     uses: ReadonlyArray<Records.Use>,
   ) => TandemTranscript.Ground | undefined;
-  /** What more is known of a yes, which counts as soon as its own words settled. */
+  /** What more is known of a yes, which counts once the sentence it is in has ended. */
   readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
+  /** It decided on all words up to here, so a yes still waiting counts only if it is given again. */
+  readonly readTo?: number | undefined;
 }
 
 const NO_APPROVALS: ReadonlyArray<Records.ApprovalRecord> = [];
@@ -359,12 +366,14 @@ const withoutUsed = (state: SessionState, bubbleId: string) => {
   return open.length === approvals.length ? state : withApprovals(state, bubbleId, open);
 };
 
-/** The user said no to a step they were asked about. One they already said yes to stays. */
+/** The user said no to a step they were asked about. One that is approved already stays. */
 export const declined = (state: SessionState, approvalId: string): SessionState => {
   for (const [bubbleId, { approvals }] of state.work) {
     const left = approvals.filter(
       ({ approval, held }) =>
-        approval.id !== approvalId || approval.approved !== undefined || held !== undefined,
+        approval.id !== approvalId ||
+        approval.approved !== undefined ||
+        held?.via === "instruction",
     );
     if (left.length !== approvals.length) return withApprovals(state, bubbleId, left);
   }
@@ -615,7 +624,14 @@ const applyAction = (
       return tellApproved(
         given.state === state
           ? state
-          : { ...given.state, yes: { words: ground.words, decisionId } },
+          : {
+              ...given.state,
+              yes: {
+                words: ground.words,
+                decisionId,
+                before: yes?.decisionId === decisionId ? yes.before : (yes?.words ?? 0),
+              },
+            },
         bubble.id,
         given.told,
         decisionId,
@@ -713,7 +729,7 @@ export const applyDecision = (
   decision: TandemDecision,
   context: ApplyContext,
 ): Applied => {
-  let next = state;
+  let next = context.readTo === undefined ? state : yesTakenBack(state, context.readTo);
   const effects: Array<SessionEffect> = [];
   let started: string | undefined;
   // A yes comes last, so a change in the same breath is one more version and not another question.
@@ -843,6 +859,9 @@ const heldBy = (state: SessionState) =>
 /** Whether an approval waits for the words it rests on. */
 export const hasHeld = (state: SessionState) => heldBy(state).length > 0;
 
+/** Whether a yes waits for the end of the sentence it is in. */
+export const hasHeldYes = (state: SessionState) => heldYesEnds(state).length > 0;
+
 /** The words from here on changed, so an approval still waiting for one of them was none. */
 export const rewritten = (state: SessionState, from: number): SessionState => {
   const left = heldBy(state).reduce(
@@ -854,6 +873,28 @@ export const rewritten = (state: SessionState, from: number): SessionState => {
     ? { ...left, yes: null }
     : left;
 };
+
+/** The words that a yes, which waits for the end of its sentence, ends with. */
+export const heldYesEnds = (state: SessionState): ReadonlyArray<number> =>
+  heldBy(state).flatMap(([, { approvals }]) =>
+    approvals.flatMap(({ held }) => (held?.via === "spoken-yes" ? [held.words] : [])),
+  );
+
+/** The words of a yes that was none are not used up. */
+const yesUnused = (state: SessionState): SessionState =>
+  state.yes === null
+    ? state
+    : { ...state, yes: { words: state.yes.before, decisionId: "", before: 0 } };
+
+/** A yes that waits for the end of its sentence is none until the model, which read on, repeats it. */
+function yesTakenBack(state: SessionState, readTo: number): SessionState {
+  let left = state;
+  for (const [bubbleId, { approvals }] of heldBy(state)) {
+    const now = Records.takeYesBack(approvals, readTo);
+    if (now !== approvals) left = withApprovals(left, bubbleId, now);
+  }
+  return left === state ? left : yesUnused(left);
+}
 
 /** The words moved on, so approvals that waited for them count now. */
 export const settle = (state: SessionState, words: Records.Hearing): Applied => {
@@ -876,7 +917,7 @@ export const unreadable = (state: SessionState): SessionState =>
   heldBy(state).reduce(
     (next, [bubbleId, { approvals }]) =>
       withApprovals(next, bubbleId, Records.unreadable(approvals)),
-    state,
+    hasHeldYes(state) ? yesUnused(state) : state,
   );
 
 /** No approval, question or waiting word of any bubble is left. Those `unsure` may still work. */
