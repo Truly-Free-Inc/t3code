@@ -171,7 +171,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | The control queue                                        | Real: two bubbles fighting over one screen                           | It holds bubbles, never the user. The user's own mouse and keyboard always win at once (as today: moving the mouse hands the cursor back and ends the batch with `stopped: "user-input"`); the queue resumes when the user is idle. Typing in the pill never queues. Work that needs no screen skips the queue. |
 | The board re-check before running pre-planned steps      | Real: clicking where a target used to be                             | Kept. It costs no user wait: it reuses a frame under 1.2 s old when nothing changed, and only steps whose targets moved are re-planned.                                                                                                                                                                         |
 | Cluster full, down, or user not on the rollout list      | Latency for the callers already on the box                           | Never refuses the user: the session drops to the subscription fallback without a prompt, the pill shows which path is live, and the last resort is today's thread path.                                                                                                                                         |
-| `steer` only from correction words (open question 16)    | Unwanted interrupts from the add-versus-steer misread                | Leans no: limiting `steer` would block real corrections. Allow it from any decision and measure the misread.                                                                                                                                                                                                    |
+| Who decides a conflict                                   | Unwanted interrupts from the add-versus-steer misread                | Decided: the Decision Engine decides conflicts and the orchestrator acts.                                                                                                                                                                                                                                       |
 | Bubble feature rules ("promote first", refused sends)    | Keeping short-lived bubbles out of lasting features                  | Never a refusal. Sharing, linking a PR, delegating, forking, handoff or a scheduled task on a bubble promotes it automatically and then proceeds. An agent's send to a bubble is delivered through the session as an `add`.                                                                                     |
 | A user stop refusing the rest of the turn (today's rule) | Real: "stop" meaning stop for a model that keeps calling tools       | Kept, unchanged; the user's next message clears it.                                                                                                                                                                                                                                                             |
 | The `t3_thread_send` forwarding gate                     | Real: forwarding as the user without their say-so                    | Today it tests the pill message's `final` flag; in the session it becomes the approval check: a clear instruction or a spoken yes.                                                                                                                                                                              |
@@ -244,8 +244,8 @@ actions (question 9).
   and it costs little only if clear instructions are common.
 - **The trash.** _Proposal:_ moving to the trash counts as reversible. _Against:_ not every app has
   one, and a trash that empties itself is only reversible for a while.
-- **Merge and pop.** _Proposal:_ an approval belongs to the action it approves; on merge it moves
-  with the action to the surviving bubble, and on pop it goes with the bubble.
+- **Merge and pop.** An approval belongs to the action it approves; on merge everything is shared
+  (decided), so it moves with the action, and on pop it goes with the bubble.
 
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
 orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes" counts, more clearly soon
@@ -274,13 +274,13 @@ Decided by Braden:
 - **Sleeping and off are two states (decided):** "Sleeping is not the same as off. Sleeping is
   sleeping, off is off."
   - **Sleeping:** Tandem stops processing everything else and listens only for the user getting its
-    attention; the pill shows a word such as "sleeping" or "waiting" (not chosen). Leaning: waking
-    is by intent ("Hey Tandem, wake up" is an example, not a set phrase), heard by something small on
-    the cluster rather than the user's computer, since Tandem has to work on Windows too. **The
+    attention; the pill shows a word such as "sleeping" or "waiting" (not chosen). Waking is by intent
+    only, with no set wake word (decided). Leaning: something small on the cluster hears it rather
+    than the user's computer, since Tandem has to work on Windows too. **The
     privacy trade-off:** while sleeping, audio still goes to the cluster, including anything else
     said near the microphone, though it does not reach the orchestrator.
-  - **Off:** the microphone is off and nothing is heard until the user turns it back on; how is
-    open (question 24). Tandem can be told to turn off.
+  - **Off:** the microphone is off and nothing is heard until the user clicks the pill or
+    double-presses Control (decided). Tandem can be told to turn off.
 - **Internal tools, extended rather than added.** `tandem_listening` today takes only
   `{ on: boolean }` (mute or unmute the pill's microphone). It grows to cover listening, sleeping
   and off, so "go to sleep" and "stop listening altogether" are both things the user can tell
@@ -304,9 +304,9 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   mark. A stray tap followed by a slow Control-C held past a second would open the microphone
   briefly until the C arrives; what happens to anything heard in that moment is part of question 22.
 - **Double press versus tap-then-hold** both start with two Control presses; the listening state
-  decides. Leaning (being checked with Braden): from off, the same double press turns Tandem back
-  on; to reconcile with his earlier "a double tap never starts recording", which may have meant
-  push-to-talk only. A tap-then-hold while already listening changes nothing.
+  decides: while listening a double press stops, and from off it turns Tandem back on (decided; a
+  double tap still never starts push-to-talk recording). A tap-then-hold while already listening
+  changes nothing.
 - **Windows:** the helper's low-level keyboard hook (`hooks.rs`) could read the same gesture, but
   there is no microphone or pill there yet.
 
@@ -348,7 +348,8 @@ Six pieces, from Braden's description, now hosted by the live session:
 2. **Bubbles (workers):** start as soon as there is an action and a target; reads, prep and
    reversible actions run freely, irreversible ones need an approval; same-goal bubbles merge,
    contradicted ones pop, finished ones land as an action or a reply.
-3. **Interrupt only on conflict:** a correction stops the wrong bubble and restarts it with the
+3. **Interrupt only on conflict:** the Decision Engine decides whether new words conflict with a
+   bubble, and the orchestrator acts: a correction stops the wrong bubble and restarts it with the
    fix; additions reach a bubble at its next safe step.
 4. **Control queue:** one bubble drives the screen at a time, in small slices, pre-planning
    described targets and re-looking before it runs; work that needs no screen skips the queue.
@@ -497,7 +498,7 @@ bubble supersedes the older one:
   that corrects it;
 - `steer` cancels work, so a wrong one costs the most. The spike's busy-board misses were all `add`
   read as `steer`, and deciding more often gives that misread more chances; evals must cover it at
-  the chosen rate (open question 16);
+  the chosen rate (the Decision Engine now makes that call);
 - a `reply` shown on screen is replaced by a newer one; when and whether it is spoken is open;
 - an approval bubble updates with the words or pops, like any bubble.
 
@@ -590,22 +591,15 @@ connection drops, the session runs the earlier design for as long as needed:
   thread, so it runs on an internal, hidden thread used only as transport (open question 12). The
   model answers with one tool call (`tandem_orchestrate`, backed by a `TandemSession` method). Asking
   about once a second, and only while words change, is the usage control.
-- **Decision engine as the board judge (candidate).** TruSphere's decision engine (Kev's "System
-  One", `apps/server/src/bots/Kev.ts`, `KevBinding.ts`; Hub tool in #229), now on in production, can
-  answer the board question itself: given the board and the new event, `leave`, `merge`, `pop` or
-  `start`, and whether the event is about each bubble. Measured 2026-12-29 on production TruSphere
-  with Braden's binding, five boards of two bubbles (one armed, one not) plus a new utterance, one
-  call each with three questions, about 293 input tokens and $0.00003 per call: **5 of 5 correct;
-  round trip 304 / 351 / 470 ms (min / median / max) warm, 659 ms on a cold connection**; signing
-  adds 5 ms or less. That beats the subscription model's target, so on the fallback the judge
-  decides board actions and the subscription model is asked only for text (`add`, `steer`, `reply`).
-  Five cases is a small sample, and the times are round trips only: TruSphere passes OpenRouter's
-  reply through with no `Server-Timing`, so the model's own share is unknown (TruSphere could add
-  it). Limits matter: TruSphere allows 60 calls a minute per person and 20 a minute per
-  `X-Kev-Bot` label, and every agent call uses `hub-agent` today, so Tandem needs its own label or
-  a raised per-label limit. At about once a second it stays within those limits and its 0.3 to
-  0.5 s round trip. It fails open: no answer means the subscription model
-  decides (open question 11).
+- **The Decision Engine decides conflicts (decided, both paths); the orchestrator acts.**
+  TruSphere's decision engine (Kev's "System One", `apps/server/src/bots/Kev.ts`, `KevBinding.ts`;
+  Hub tool in #229) answers whether new words conflict with a bubble (and, on the fallback, can
+  judge the other board actions). Measured 2026-12-29 on production TruSphere, five boards: **5 of 5
+  correct; round trip 304 / 351 / 470 ms (min / median / max) warm, 659 ms cold**; times are round
+  trips only (TruSphere passes OpenRouter's reply through without `Server-Timing`). On the cluster
+  path this puts a TruSphere round trip into every conflict decision. Limits: 60 calls a minute per
+  person and 20 per `X-Kev-Bot` label, and every agent call uses `hub-agent` today, so Tandem needs
+  its own label or a raised limit. It fails open: no answer means the orchestrator decides.
 - **Last resort.** If the subscription model is slow or near its limit too, speech goes to today's
   Tandem thread as in doc 21. This is the one path that still detects the end of speech, unchanged.
 
@@ -635,10 +629,9 @@ reach them) recorded as thread events:
   Irreversible tools run only with an approval on record, issued by the session from a clear,
   completed instruction or a spoken yes to its approval bubble (see "Irreversible steps and
   approval"). Screen clicks cannot be classed exactly (open question 9).
-- **Merge.** Two bubbles have the same goal when the orchestrator says so. The older one (or the one
-  further along) survives; the other's findings go to it as one steer, and the other pops. Findings
-  are short notes the bubble wrote (what it opened, what it found, a draft it prepared), not its
-  transcript.
+- **Merge (decided).** When two bubbles have the same goal, everything is shared: one bubble hands
+  off to the other, and the orchestrator decides which carries on. Its pending actions and their
+  approvals go with it.
 - **Pop.** Later words contradict a bubble's goal: it stops at once if it holds the lease
   (out-of-band `cancel`), else its run is interrupted. Without an approval it did only reversible
   things; the screen is left as it is. The thread is archived and the session log gets one line:
@@ -887,7 +880,7 @@ phases in this doc; each ships behind the setting and a person turns it on.
   orchestrator with incremental prefill) through TruSphere; fallback asks a warm subscription model
   about once a second while words change; bubbles run on the user's subscription.
 - **Nothing waits for the user to stop talking;** decisions are live, newer words replace older
-  actions, and the orchestrator decides conflicts.
+  actions; the Decision Engine decides conflicts and the orchestrator acts.
 - **Irreversible steps:** a clear, completed instruction is the approval; an approval bubble,
   answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show
   during screen sharing, and hide, move to the window's edge, go away or offer recovery when the
@@ -924,11 +917,10 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall
    back to Apple `SpeechTranscriber` when it is not installed?
-5. **What is shared on merge:** short findings notes (recommended), the survivor reading the
-   other's thread, or prepared screen state only?
-6. **Queue fairness:** corrections first, then approved actions, then the rest is the proposal.
-   Slice length? Should a bubble that has waited long jump ahead?
-7. **Limits on speculative bubbles:** a cap on live bubbles, or none?
+5. _Closed:_ on merge everything is shared; the orchestrator decides which bubble carries on.
+6. **Queue fairness:** corrections first, then approved actions, then the rest is the proposal;
+   slice length is spike tuning. _Later:_ whether a short task cuts ahead of a long one.
+7. _Closed:_ no cap on bubbles for now (25 if one is ever needed; not built).
 8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
    someone has several subscriptions?
 9. **Irreversible shell and screen actions:** the tool-layer check covers classed tools The Hub
@@ -937,8 +929,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
    them? At stake: an irreversible step with no approval, against blocking harmless commands.
 10. **The speaking preference:** what choices does the per-user "when and how Tandem talks"
     preference offer?
-11. **The decision engine on the fallback:** make it the board judge (351 ms median warm, 5 of 5 on
-    a small set) with its own caller label, after a larger test set, or send every ask to the model?
+11. _Closed:_ the Decision Engine decides conflicts and the orchestrator acts. Still to confirm:
+    whether it also judges the other board actions on the fallback.
 12. **The fallback model's transport:** accept a hidden internal thread for its provider session,
     or build a thread-less provider session first?
 13. **The live board after a restart:** acceptable to lose it (threads and ledger tasks survive), or
@@ -947,8 +939,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     Google")? This would be new, so it is not in the design unless you ask.
 15. **The promotion triggers:** code changes or a worktree, a long task, a linked pull request, a
     delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
-16. **`steer` on tentative words:** the product requirement leans toward allowing `steer` from any
-    decision and measuring the misread, rather than limiting it to correction words. Agree?
+16. _Closed:_ whether new words conflict (`steer` versus `add`) is the Decision Engine's call.
 17. _Closed:_ a bubble starts as soon as there is an action and a target.
 18. _Closed:_ a late change to an approved message (leaning: edit it if possible, else send a
     follow-up) is left to the orchestrator in the moment.
@@ -966,8 +957,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 22. **The first second of push-to-talk:** leaning that words said during the first second count,
     so audio is kept from the start of every second Control press. Confirm?
 23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
-24. **Turning it back on from off:** leaning toward a key, such as the same double press of
-    Control as "stop" (the listening state tells them apart); being checked with Braden.
+24. _Closed:_ from off, click the pill or double-press Control.
 25. _Closed:_ "stop" means stop for a minute; the models work out the rest from context.
 26. _Later:_ how he sees the other running tasks, and what the pill shows when the newest one
     finishes (leaning: the newest in one or two words, such as "Checking Stripe").
