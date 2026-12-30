@@ -88,8 +88,8 @@ const COPY: Record<PingFeature, { readonly title: string; readonly description: 
     description: msg("Let other apps post into a channel."),
   },
   messageActions: {
-    title: msg("More message actions"),
-    description: msg("Extra things to do with a message, from its menu."),
+    title: msg("Message buttons"),
+    description: msg("Let bots put buttons under their messages."),
   },
   huddles: {
     title: msg("Huddles"),
@@ -97,8 +97,20 @@ const COPY: Record<PingFeature, { readonly title: string; readonly description: 
   },
 };
 
+/** Not built yet, so Labs doesn't offer them. Each package takes its own out when it lands. */
+const NOT_BUILT: ReadonlySet<PingFeature> = new Set([
+  "later",
+  "drafts",
+  "scheduledSend",
+  "linkPreviews",
+  "search",
+  "directory",
+  "notifications",
+  "summaries",
+  "huddles",
+]);
+
 /** Every Ping switch in Labs, in order. */
-export const PING_FEATURE_SWITCHES = PING_FEATURES.map((feature) => ({
-  feature,
-  ...COPY[feature],
-}));
+export const PING_FEATURE_SWITCHES = PING_FEATURES.filter((feature) => !NOT_BUILT.has(feature)).map(
+  (feature) => ({ feature, ...COPY[feature] }),
+);

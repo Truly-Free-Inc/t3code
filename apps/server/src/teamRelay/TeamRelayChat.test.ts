@@ -1793,6 +1793,193 @@ describe("TeamRelayChat presence, typing and receipts", () => {
     ),
   );
 
+  it.effect("marks every channel and DM read at once, and only while its flag is on", () =>
+    withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const bob = yield* bobConnection(fake);
+        const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        const group = (yield* chat.act({ _tag: "startDm", people: [BOB, CAROL] })).groupId!;
+        for (const [index, groupId] of [dm, dm, group].entries())
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: NOW + index,
+              tags: [["h", groupId]],
+              content: `message ${index}`,
+            }),
+          );
+        const unread = chat.overview.pipe(
+          Effect.map(({ channels }) => channels.map((channel) => channel.unreadCount).toSorted()),
+        );
+        expect(yield* unread).toEqual([1, 2]);
+        expect(yield* chat.act({ _tag: "markAllRead" }).pipe(Effect.flip)).toMatchObject({
+          reason: "disabled",
+        });
+        expect(yield* unread).toEqual([1, 2]);
+
+        chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, shortcuts: true };
+        const saved = () => fake.events.filter((event) => event.kind === KIND.appData).length;
+        const before = saved();
+        yield* chat.act({ _tag: "markAllRead" });
+        expect(yield* unread).toEqual([0, 0]);
+        expect(saved()).toBe(before + 1);
+        expect(fake.events.filter((event) => event.kind === KIND.readReceipt)).toHaveLength(2);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { seen: "after", at: NOW + 5, left: { unreadCount: 1, readCursor: { at: NOW - 5 } } },
+    // Nothing here was known when it was asked for, and what comes in later never counts as read.
+    { seen: "before", at: NOW - 3, left: { unreadCount: 2 } },
+  ])(
+    "leaves a message unread that arrives while everything is marked read, $seen a first look",
+    ({ seen, at, left }) =>
+      withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const say = (at: number) =>
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: at,
+              tags: [["h", groupId]],
+              content: `message ${at}`,
+            });
+          yield* bob.publish(say(NOW - 5));
+          if (seen === "after") yield* chat.overview;
+          chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, shortcuts: true };
+          let arrived = false;
+          fake.setRefuseQuery(() => {
+            if (!arrived) fake.events.push(say(at));
+            arrived = true;
+            return null;
+          });
+          yield* chat.act({ _tag: "markAllRead" });
+          expect(arrived).toBe(true);
+          const [channel] = (yield* chat.overview).channels;
+          expect(channel).toMatchObject(left);
+          expect(channel?.readCursor?.at).toBe(left.readCursor?.at);
+        }),
+      ),
+  );
+
+  it.effect(
+    "knows when a quiet channel was last busy, once others fill the overview's window",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+          const carol = yield* bobConnection(fake, CAROL_KEY);
+          const quiet = (yield* chat.act({ _tag: "startDm", people: [BOB, CAROL] })).groupId!;
+          const busy = (yield* chat.act({ _tag: "createChannel", name: "Busy", private: false }))
+            .groupId!;
+          const say = (at: number) =>
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: at,
+              tags: [["h", quiet]],
+              content: "hi",
+            });
+          const first = say(NOW + 100);
+          yield* bob.publish(first);
+          // A bookmark travels as a message, but adding one isn't activity.
+          fake.events.push(
+            signEvent(BOB_KEY, {
+              created_at: NOW + 150,
+              ...bookmarkDraft({
+                groupId: quiet,
+                id: "bm_quiet1234",
+                url: "https://example.com/",
+                title: "Runbook",
+              }),
+            }),
+          );
+          for (let index = 0; index < 301; index++)
+            fake.events.push({
+              ...first,
+              tags: [["h", busy]],
+              id: index.toString(16).padStart(64, "0"),
+              created_at: NOW + 500,
+            });
+          let requests = 0;
+          let lookups = 0;
+          fake.setRefuseQuery((filters) => {
+            requests++;
+            if (
+              filters.some(({ kinds, limit }) => String(kinds) === `${KIND.chat}` && limit === 10)
+            )
+              lookups++;
+            return null;
+          });
+          const look = Effect.gen(function* () {
+            requests = 0;
+            const { channels, activityKnown } = yield* chat.overview;
+            const at = channels.find(({ groupId }) => groupId === quiet)!.lastActivityAt;
+            return { at, activityKnown, requests };
+          });
+          // Until everything that stays between two looks is there.
+          yield* look;
+          yield* look;
+          const off = yield* look;
+          expect(off.at).toBeLessThan(NOW + 100);
+          expect(off.activityKnown).toBeUndefined();
+          const features = DEFAULT_SERVER_SETTINGS.pingFeatures;
+          chatSettings.pingFeatures = { ...features, sidebar: true };
+          // It was read already to count what is unread, so knowing it costs no request.
+          expect(yield* look).toEqual({ ...off, at: NOW + 100, activityKnown: true });
+          const second = say(NOW + 200);
+          yield* bob.publish(second);
+          expect((yield* look).at).toBe(NOW + 200);
+          yield* chat.act({
+            _tag: "setReadCursor",
+            conversation: { _tag: "group", groupId: quiet },
+            cursor: { eventId: second.id, at: NOW + 200 },
+          });
+          const remove = (event: NostrEvent, key = BOB_KEY) =>
+            (key === BOB_KEY ? bob : carol).publish(
+              signEvent(key, {
+                kind: KIND.deletion,
+                created_at: NOW + 301,
+                tags: [
+                  ["h", quiet],
+                  ["e", event.id],
+                ],
+                content: "",
+              }),
+            );
+          // Nothing newer than the last one read is left, so that is the last one.
+          const third = say(NOW + 300);
+          yield* bob.publish(third);
+          yield* remove(third);
+          expect((yield* look).at).toBe(NOW + 200);
+          expect(lookups).toBe(0);
+
+          // Only its author can take a message away.
+          yield* remove(second, CAROL_KEY);
+          expect((yield* look).at).toBe(NOW + 200);
+          lookups = 0;
+
+          // The last one read goes too: asking for the one before it takes one request, once.
+          yield* remove(second);
+          expect((yield* look).at).toBe(NOW + 100);
+          expect((yield* look).at).toBe(NOW + 100);
+          expect(lookups).toBe(1);
+          yield* remove(first);
+          expect((yield* look).at).toBe(off.at);
+          expect((yield* look).at).toBe(off.at);
+          expect(lookups).toBe(2);
+          chatSettings.pingFeatures = features;
+          const { requests: _, ...times } = off;
+          expect(yield* look).toMatchObject(times);
+        }),
+      ),
+  );
+
   it.effect("stops sending a kind once the relay refuses it, without failing the action", () =>
     withRelay({ checkLevels: true }, (fake) =>
       Effect.gen(function* () {
