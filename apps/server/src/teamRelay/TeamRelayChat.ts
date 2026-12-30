@@ -9,8 +9,10 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
@@ -18,8 +20,10 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
+import { extractPingLinks, PING_FILES_MAX_UPLOAD_BYTES } from "@t3tools/contracts/pingFiles";
 import {
   TEAM_RELAY_FORWARD_HEADER,
   TEAM_RELAY_FORWARD_TAG,
@@ -52,6 +56,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { type TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 
+import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { agentTag, makeChatMessages } from "./chatMessages.ts";
@@ -124,6 +129,9 @@ import {
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
+import { PING_FILES_TEMP_SUBDIR, streamCopyBlossomBlob } from "./ping/PingFilesBlossom.ts";
+import { isBookmarkEvent, isBookmarkReaction } from "./ping/PingFilesBookmarks.ts";
+import { newestPinEvent, pinIdsFromEvent, publishChannelPin } from "./ping/PingPinsLogic.ts";
 
 type ChatSubscription = TeamRelayChatSubscribeInput & {
   readonly inbox?: (event: NostrEvent | undefined) => boolean;
@@ -511,6 +519,7 @@ const make = Effect.gen(function* () {
     Effect.map((current) => ({
       receipts: current.messagingReadReceipts,
       dnd: current.messagingDoNotDisturb,
+      files: current.pingFeatures?.files === true,
       away: current.messagingAway && current.pingFeatures.slashCommands,
       mentions: current.pingFeatures.mentions,
       commands: current.pingFeatures.slashCommands,
@@ -519,12 +528,19 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => ({
       receipts: true,
       dnd: false,
+      files: false,
       away: false,
       mentions: false,
       commands: false,
       archive: false,
     })),
   );
+  const streamDeps = {
+    fs: yield* Effect.serviceOption(FileSystem.FileSystem),
+    path: yield* Effect.serviceOption(Path.Path),
+    http: yield* Effect.serviceOption(HttpClient.HttpClient),
+    serverConfig: yield* Effect.serviceOption(ServerConfig.ServerConfig),
+  };
 
   const pingFeatures = settings.getSettings.pipe(
     Effect.map((current) => current.pingFeatures),
@@ -742,6 +758,8 @@ const make = Effect.gen(function* () {
                 ),
                 Effect.asVoid,
               );
+            if (isBookmarkEvent(event) || isBookmarkReaction(event))
+              return PubSub.publish(live, { connection, event }).pipe(Effect.asVoid);
             const groupId = tagValue(event, "h");
             if (groupId && (event.kind === KIND.chat || event.kind === KIND.deletion)) {
               created.counts.delete(groupId);
@@ -795,6 +813,37 @@ const make = Effect.gen(function* () {
               }),
             );
           },
+        );
+        // Subscribe to kind 39010 pins ONLY while pingFeatures.files is on (flag-off sends no REQ).
+        let pinSubScope: Scope.Closeable | null = null;
+        const syncPinSubscription = Effect.fn("TeamRelayChat.syncPinSubscription")(function* (
+          enabled: boolean,
+        ) {
+          if (enabled && pinSubScope === null) {
+            const subScope = yield* Scope.fork(scope);
+            pinSubScope = subScope;
+            yield* connection
+              .subscribe(
+                "live-pins",
+                [{ kinds: [KIND.groupPins], limit: 0 }],
+                (event) => PubSub.publish(live, { connection, event }).pipe(Effect.asVoid),
+                () => Effect.void,
+              )
+              .pipe(Scope.provide(subScope));
+          } else if (!enabled && pinSubScope !== null) {
+            const closing = pinSubScope;
+            pinSubScope = null;
+            yield* Scope.close(closing, Exit.void);
+          }
+        });
+        yield* syncPinSubscription((yield* chatSettings).files);
+        yield* settings.subscribeChanges.pipe(
+          Effect.flatMap((changes) =>
+            Stream.runForEach(changes, (next) =>
+              syncPinSubscription(next.pingFeatures?.files === true),
+            ),
+          ),
+          Effect.forkScoped,
         );
         created.watchEmoji = connection
           .subscribe("ping-emoji", [{ kinds: [EMOJI_KIND], limit: 0 }], () =>
@@ -865,6 +914,7 @@ const make = Effect.gen(function* () {
           !count ||
           (fromOverview && count.after < oldest) ||
           event.kind !== KIND.chat ||
+          isBookmarkEvent(event) ||
           event.created_at <= count.after ||
           (mainKey(s, event.pubkey) === s.me && !tagValue(event, "webhook"))
         )
@@ -915,6 +965,7 @@ const make = Effect.gen(function* () {
       yield* subscribeEmoji;
     }
     const now = yield* nowSeconds;
+    const filesOn = (yield* chatSettings).files;
     const [
       metadata,
       members,
@@ -927,6 +978,7 @@ const make = Effect.gen(function* () {
       directory,
       hostBeats,
       identity,
+      pinEvents,
       prefs,
       admins,
       emoji,
@@ -965,6 +1017,11 @@ const make = Effect.gen(function* () {
           Effect.flatMap(decodeIdentity),
           Effect.orElseSucceed((): TeamRelayIdentity | undefined => undefined),
         ),
+        filesOn
+          ? s.connection
+              .query([{ kinds: [KIND.groupPins] }])
+              .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => []))
+          : Effect.succeed([] as ReadonlyArray<NostrEvent>),
         chatSettings,
         flags?.channelAdmin || flags?.webhooks || flags?.mentions
           ? s.connection.query([{ kinds: [GROUP_ADMINS] }]).pipe(Effect.orElseSucceed(() => []))
@@ -1000,7 +1057,7 @@ const make = Effect.gen(function* () {
     const latest = new Map<string, NostrEvent>();
     const lastActivity = new Map<string, number>();
     for (const event of [...recentChats, ...recentActivity]) {
-      if (isHostBeat(event)) continue;
+      if (isHostBeat(event) || isBookmarkEvent(event)) continue;
       const h = tagValue(event, "h");
       if (h && event.kind === KIND.chat) {
         const previous = latest.get(h);
@@ -1025,6 +1082,54 @@ const make = Effect.gen(function* () {
     }
     if (revision === s.revision)
       s.membership = { members: membersByGroup, shared: new Set(grantsByGroup.keys()) };
+    const rawPinsByGroup = new Map<string, Array<string>>();
+    const allPinIds: Array<string> = [];
+    if (filesOn && pinEvents.length > 0) {
+      for (const [groupId] of newestByD(metadata)) {
+        if (grantsByGroup.has(groupId)) continue;
+        const ids = pinIdsFromEvent(newestPinEvent(pinEvents, groupId));
+        if (ids.length === 0) continue;
+        rawPinsByGroup.set(groupId, ids);
+        for (const id of ids) allPinIds.push(id);
+      }
+    }
+    const visiblePinIds = new Set<string>();
+    if (allPinIds.length > 0) {
+      const uniquePinIds = [...new Set(allPinIds)];
+      const pinChats: Array<NostrEvent> = [];
+      const pinDeletions: Array<NostrEvent> = [];
+      // The relay caps each filter array at 500 values; batch ids and let errors surface.
+      const PIN_FILTER_BATCH = 200;
+      for (let i = 0; i < uniquePinIds.length; i += PIN_FILTER_BATCH) {
+        const batch = uniquePinIds.slice(i, i + PIN_FILTER_BATCH);
+        const [chatsBatch, deletionsBatch] = yield* Effect.all(
+          [
+            s.connection.query([{ kinds: [KIND.chat], ids: batch, limit: batch.length }]),
+            s.connection.query([{ kinds: [KIND.deletion], "#e": batch, limit: batch.length * 2 }]),
+          ],
+          { concurrency: "unbounded" },
+        );
+        pinChats.push(...chatsBatch);
+        pinDeletions.push(...deletionsBatch);
+      }
+      const deletedByAuthor = new Map<string, Set<string>>();
+      for (const del of pinDeletions) {
+        for (const id of tagValues(del, "e")) {
+          const set = deletedByAuthor.get(id) ?? new Set<string>();
+          set.add(del.pubkey);
+          deletedByAuthor.set(id, set);
+        }
+      }
+      for (const event of pinChats) {
+        if (
+          event.kind === KIND.chat &&
+          !isBookmarkEvent(event) &&
+          !deletedByAuthor.get(event.id)?.has(event.pubkey)
+        ) {
+          visiblePinIds.add(`${tagValue(event, "h") ?? ""}:${event.id}`);
+        }
+      }
+    }
     const channels: Array<TeamRelayChatChannel> = [];
     const byGroup = newestByD(metadata);
     const preview = (message: TeamRelayChatMessage) => ({
@@ -1088,6 +1193,12 @@ const make = Effect.gen(function* () {
             : "private";
       if (grant && level === undefined) continue;
       const lastMessage = previews.get(latest.get(groupId)?.id ?? "");
+      const groupPins =
+        filesOn && kind !== "t3_thread"
+          ? (rawPinsByGroup.get(groupId) ?? []).filter((id) =>
+              visiblePinIds.has(`${groupId}:${id}`),
+            )
+          : [];
       const botCommands = commands?.get(groupId)?.filter((entry) => memberKeys.includes(entry.bot));
       const rules =
         (flags?.channelAdmin || flags?.webhooks || flags?.mentions) &&
@@ -1107,6 +1218,7 @@ const make = Effect.gen(function* () {
             : {}),
         ...(botCommands?.length ? { botCommands } : {}),
         ...(lastMessage ? { lastMessage } : {}),
+        ...(groupPins.length > 0 ? { pins: groupPins } : {}),
         groupId,
         name: tagValue(meta, "name") ?? groupId,
         ...(about === undefined ? {} : { about }),
@@ -1244,17 +1356,20 @@ const make = Effect.gen(function* () {
       );
       return {
         messages: yield* s.messages.project(
-          [...root, ...[...replies].sort((a, b) => a.created_at - b.created_at)],
+          [...root, ...[...replies].sort((a, b) => a.created_at - b.created_at)].filter(
+            (event) => !isBookmarkEvent(event),
+          ),
           true,
         ),
         activity: [],
         hasMore: replies.length >= PAGE,
       } satisfies TeamRelayChatHistory;
     }
+    const currentSettings = yield* chatSettings;
     // Receipts only matter beside the newest messages, and only while this person shares theirs.
     const withReceipts =
-      input.before === undefined && input.cursor === undefined && (yield* chatSettings).receipts;
-    const [chat, activity, receiptEvents] = yield* Effect.all(
+      input.before === undefined && input.cursor === undefined && currentSettings.receipts;
+    const [chat, activity, receiptEvents, pinEvents] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.chat], "#h": [groupId], limit: PAGE, ...until }]),
         // Heartbeats share the kind and outnumber a quiet thread's messages, so ask for the rest by
@@ -1274,13 +1389,27 @@ const make = Effect.gen(function* () {
               .query([{ kinds: [KIND.readReceipt], "#h": [groupId] }])
               .pipe(Effect.orElseSucceed(() => []))
           : Effect.succeed([]),
+        currentSettings.files
+          ? s.connection
+              .query([{ kinds: [KIND.groupPins], "#h": [groupId], "#d": [groupId] }])
+              .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => []))
+          : Effect.succeed([] as ReadonlyArray<NostrEvent>),
       ],
       { concurrency: "unbounded" },
     );
-    const messages = yield* s.messages.project(
-      [...chat].sort((a, b) => a.created_at - b.created_at),
+    const pinnedSet = new Set(pinIdsFromEvent(newestPinEvent(pinEvents, groupId)));
+    const projectedMessages = yield* s.messages.project(
+      [...chat]
+        .filter((event) => !isBookmarkEvent(event))
+        .sort((a, b) => a.created_at - b.created_at),
       true,
     );
+    const messages =
+      pinnedSet.size === 0
+        ? projectedMessages
+        : projectedMessages.map((message) =>
+            pinnedSet.has(message.id) ? { ...message, pinned: true } : message,
+          );
     const shown = [...new Map(activity.map((event) => [event.id, event])).values()]
       .filter((event) => !isHostBeat(event))
       .sort((a, b) => a.created_at - b.created_at)
@@ -1324,6 +1453,7 @@ const make = Effect.gen(function* () {
     }: LiveUpdate,
     now: number,
     receiptsOn: boolean,
+    filesOn: boolean,
   ): ReadonlyArray<TeamRelayChatEvent> => {
     if (peopleChanged)
       return input.conversation === null && !input.incoming
@@ -1375,17 +1505,50 @@ const make = Effect.gen(function* () {
         ? [ping, { _tag: "incoming", key, message, inThread: false }]
         : [ping];
     }
+    if (event.kind === KIND.groupPins) {
+      if (!filesOn) return [];
+      const pinGroupId = tagValue(event, "h");
+      const pinKey = pinGroupId
+        ? teamRelayConversationKey({ _tag: "group", groupId: pinGroupId })
+        : null;
+      return [
+        { _tag: "overviewChanged" },
+        ...(pinKey !== null && pinKey === onScreen
+          ? [{ _tag: "pingFilesChanged" as const, key: pinKey, kind: "pins" as const }]
+          : []),
+      ];
+    }
     if (
       event.kind === KIND.groupMetadata ||
       event.kind === KIND.groupMembers ||
       event.kind === KIND.threadGrant
     )
       return [{ _tag: "overviewChanged" }];
+    if (isBookmarkEvent(event) || isBookmarkReaction(event)) {
+      if (!filesOn) return [];
+      const bookmarkGroupId = tagValue(event, "h");
+      const bookmarkKey = bookmarkGroupId
+        ? teamRelayConversationKey({ _tag: "group", groupId: bookmarkGroupId })
+        : null;
+      return bookmarkKey !== null && bookmarkKey === onScreen
+        ? [{ _tag: "pingFilesChanged", key: bookmarkKey, kind: "bookmarks" }]
+        : [];
+    }
     const groupId = tagValue(event, "h");
     if (!groupId) return [];
     const key = teamRelayConversationKey({ _tag: "group", groupId });
     if (key !== onScreen) {
-      return ping ? [{ _tag: "ping", key, at: event.created_at }] : [];
+      const hasAttachment =
+        filesOn &&
+        onScreen === null &&
+        event.kind === KIND.chat &&
+        event.tags.some((tag) => tag[0] === "imeta");
+      return [
+        ...(ping ? [{ _tag: "ping" as const, key, at: event.created_at }] : []),
+        ...(hasAttachment
+          ? [{ _tag: "pingFilesChanged" as const, key, kind: "files" as const }]
+          : []),
+      ];
     }
     if (event.kind === KIND.threadActivity) {
       const entry = activityOf(event);
@@ -1396,6 +1559,16 @@ const make = Effect.gen(function* () {
       key,
       message,
     }));
+    if (filesOn && event.kind === KIND.chat && event.tags.some((tag) => tag[0] === "imeta")) {
+      updates.push({ _tag: "pingFilesChanged", key, kind: "files" });
+    }
+    if (
+      filesOn &&
+      (event.kind === KIND.chat || event.kind === KIND.messageEdit) &&
+      extractPingLinks(event.content).length > 0
+    ) {
+      updates.push({ _tag: "pingFilesChanged", key, kind: "links" });
+    }
     if (event.kind === KIND.deletion)
       updates.push({ _tag: "deleted", key, ids: tagValues(event, "e") });
     return updates;
@@ -1426,7 +1599,8 @@ const make = Effect.gen(function* () {
     s: Session,
     { event, messages }: LiveUpdate,
   ): Effect.Effect<ReadonlyArray<TeamRelayChatEvent>> => {
-    if (input.incoming !== true || !event || event.kind !== KIND.chat) return Effect.succeed([]);
+    if (input.incoming !== true || !event || event.kind !== KIND.chat || isBookmarkEvent(event))
+      return Effect.succeed([]);
     const groupId = tagValue(event, "h");
     const message = messages?.find((candidate) => candidate.id === event.id);
     if (!groupId || !message || mainKey(s, message.author) === s.me) return Effect.succeed([]);
@@ -1527,7 +1701,7 @@ const make = Effect.gen(function* () {
                 }
                 return Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
                   Effect.map(([incoming, now, current]) => [
-                    ...toEvents(input, s, item, now, current.receipts),
+                    ...toEvents(input, s, item, now, current.receipts, current.files),
                     ...incoming,
                   ]),
                 );
@@ -1789,7 +1963,8 @@ const make = Effect.gen(function* () {
               { kinds: [KIND.chat], ids: [action.eventId], "#h": [source.groupId], limit: 1 },
             ])
           : [];
-        if (!source || !original) return yield* refused("You can't see that message.");
+        if (!source || !original || isBookmarkEvent(original))
+          return yield* refused("You can't see that message.");
         const [message] = yield* s.messages.project([original], false);
         // Forwarding a forward passes on the original, not the middle copy or its comment.
         const earlier = message!.forwarded;
@@ -1801,12 +1976,62 @@ const make = Effect.gen(function* () {
           : earlier?.source._tag === "dm"
             ? earlier.source
             : ({ _tag: "other" } as const);
-        // Files live in group-scoped storage: each is fetched with this person's access and
-        // stored for the destination, or left out when that fails or it's too large to carry.
+        // Files live in group-scoped storage: with `files` on, a copy failure aborts the forward
+        // so files are never dropped silently; with `files` off, preserve the legacy omission path.
+        const filesOn = (yield* chatSettings).files;
+        const { fs, path, http, serverConfig } = streamDeps;
+        const forwardTempDir =
+          Option.isSome(serverConfig) && Option.isSome(path)
+            ? path.value.join(serverConfig.value.stateDir, PING_FILES_TEMP_SUBDIR)
+            : undefined;
         const attachments: Array<TeamRelayAttachment> = [];
         let omitted = earlier?.omittedAttachments ?? 0;
         for (const attachment of message!.attachments) {
           if (source.groupId === destination.groupId) {
+            attachments.push(attachment);
+            continue;
+          }
+          if (filesOn) {
+            const copyResult =
+              Option.isSome(fs) && Option.isSome(path) && Option.isSome(http)
+                ? yield* relay.credentials.pipe(
+                    Effect.flatMap((credentials) =>
+                      streamCopyBlossomBlob({
+                        relayUrl: credentials.url,
+                        secretKey: credentials.secretKey,
+                        sha256: attachment.sha256,
+                        destinationGroupId: destination.groupId,
+                        mime: attachment.mime,
+                        tempDir: forwardTempDir,
+                      }).pipe(
+                        Effect.provideService(FileSystem.FileSystem, fs.value),
+                        Effect.provideService(Path.Path, path.value),
+                        Effect.provideService(HttpClient.HttpClient, http.value),
+                      ),
+                    ),
+                  )
+                : yield* relay.blossomDownload(attachment.sha256).pipe(
+                    Effect.flatMap((file) =>
+                      file.bytes.length > PING_FILES_MAX_UPLOAD_BYTES
+                        ? Effect.fail(
+                            new TeamRelayError({
+                              reason: "too-large",
+                              detail: `Files are at most ${Math.floor(PING_FILES_MAX_UPLOAD_BYTES / (1024 * 1024))} MB.`,
+                            }),
+                          )
+                        : relay.blossomUpload({
+                            groupId: destination.groupId,
+                            bytes: file.bytes,
+                            mime: attachment.mime,
+                          }),
+                    ),
+                  );
+            if (copyResult.sha256 !== attachment.sha256) {
+              return yield* new TeamRelayError({
+                reason: "failed",
+                detail: `Could not copy ${attachment.name}: the file did not match its hash.`,
+              });
+            }
             attachments.push(attachment);
             continue;
           }
@@ -2073,6 +2298,7 @@ const make = Effect.gen(function* () {
         const hits = (yield* s.connection.query([filter])).filter(
           (event) =>
             event.kind === KIND.chat &&
+            !isBookmarkEvent(event) &&
             tagValues(event, "h").length === 1 &&
             (!action.search.groupIds || action.search.groupIds.includes(tagValue(event, "h")!)),
         );
@@ -2126,6 +2352,28 @@ const make = Effect.gen(function* () {
         yield* PubSub.publish(live, { connection: s.connection });
         return { eventId: event.id, groupId: action.groupId };
       }
+      case "pin": {
+        if (!(yield* chatSettings).files) {
+          return yield* refused("This server can't do that yet. Update The Hub and try again.");
+        }
+        const view = yield* overview;
+        const channel = view.channels.find((candidate) => candidate.groupId === action.groupId);
+        if (!channel || !channel.member || channel.archived === true) {
+          return yield* refused("You can't pin messages in that conversation.");
+        }
+        if (channel.kind === "t3_thread") {
+          return yield* refused("Shared threads don't support pinned messages.");
+        }
+        const published = yield* publishChannelPin({
+          connection: s.connection,
+          secretKey: s.secretKey,
+          groupId: action.groupId,
+          eventId: action.eventId,
+          pinned: action.pinned,
+          nowSeconds,
+        });
+        return { groupId: action.groupId, eventId: published.eventId };
+      }
       case "archiveChannel":
       case "restoreChannel":
         // `/archive` and undoing it come with the commands too.
@@ -2134,7 +2382,6 @@ const make = Effect.gen(function* () {
       case "channelRules":
         if (!(yield* features)?.channelAdmin) return yield* pingDisabled();
         return yield* changeChannel(relay, s, action);
-      case "pin":
       case "fetchAround":
         return yield* refused("This server can't do that yet. Update The Hub and try again.");
     }

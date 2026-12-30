@@ -25,7 +25,9 @@ import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
+import { isMessagingConversationOnScreen } from "./messagingOnScreen";
 import { resetTeamRelayImagePreviews } from "./teamRelayImagePreview.logic";
+import { useSidebarModeStore } from "../../sidebarModeStore";
 
 const environmentId = EnvironmentId.make("laptop");
 const ME = "a".repeat(64);
@@ -38,6 +40,10 @@ const state = vi.hoisted(() => ({
   sharing: null as TeamRelayThreadSharing | null,
   status: null as unknown,
   cards: null as unknown,
+  pingFiles: null as unknown,
+  pingPins: null as unknown,
+  pingLinks: null as unknown,
+  pingBookmarks: null as unknown,
   configs: new Map<string, unknown>(),
   historyError: null as string | null,
   run: vi.fn(
@@ -59,6 +65,15 @@ vi.mock("~/state/teamRelay", () => ({
     personProfile: () => "profile",
     myProfile: () => "mine",
     bots: () => "bots",
+    pingFilesList: () => "pingFiles",
+    pingFilesPage: {},
+    pingPinsList: () => "pingPins",
+    pingLinksList: () => "pingLinks",
+    pingLinksPage: {},
+    pingBookmarksList: () => "pingBookmarks",
+    pingBookmarkAction: {},
+    pingPinsSet: {},
+    pingFileShare: {},
     updateMyProfile: {},
     updatePingState: {},
     chatAction: {},
@@ -67,19 +82,8 @@ vi.mock("~/state/teamRelay", () => ({
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (
-    atom:
-      | "overview"
-      | "history"
-      | "live"
-      | "sharing"
-      | "status"
-      | "cards"
-      | "profile"
-      | "mine"
-      | "bots",
-  ) => ({
-    data: atom in state ? state[atom as keyof typeof state] : null,
+  useEnvironmentQuery: (atom: string | null) => ({
+    data: atom !== null && atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
     error: atom === "history" ? state.historyError : null,
     failure: null,
@@ -157,6 +161,10 @@ const setup = (extra: Partial<typeof state> = {}) => {
     },
     live: null,
     sharing: null,
+    pingFiles: { files: [], hasMore: false },
+    pingPins: { groupId: "general", pins: [], messages: [] },
+    pingLinks: { links: [], hasMore: false },
+    pingBookmarks: { groupId: "general", bookmarks: [], folders: [] },
     configs: new Map(),
     historyError: null,
     ...extra,
@@ -1966,5 +1974,44 @@ describe("Messaging composer", () => {
     await expect.element(thread.getByRole("button", { name: "Formatting" })).toBeVisible();
     await expect.element(thread.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();
     await expect.element(thread.getByRole("checkbox")).toBeVisible();
+  });
+
+  it("holds reading and clears on-screen state while viewing Files, Pins or Links tabs", async () => {
+    const configs = new Map<string, unknown>([
+      [
+        environmentId,
+        {
+          settings: { pingFeatures: { files: true } },
+          environment: { capabilities: {} },
+        },
+      ],
+    ]);
+    setup({ configs });
+    useSidebarModeStore.getState().setMode("messaging");
+    const hasFocusSpy = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => hasFocusSpy.mockRestore());
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByRole("tab", { name: "Files" })).toBeVisible();
+    // Initial render on Messages tab marks read and is on screen.
+    expect(isMessagingConversationOnScreen("g:general")).toBe(true);
+    const initialReads = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(initialReads.length).toBeGreaterThan(0);
+
+    // Switch to Files tab: must no longer count as on screen and must not mark new messages read.
+    await userEvent.click(page.getByRole("tab", { name: "Files" }));
+    await expect.element(page.getByRole("tabpanel", { name: "Files" })).toBeVisible();
+    expect(isMessagingConversationOnScreen("g:general")).toBe(false);
+
+    state.run.mockClear();
+    // Pressing Escape on Files tab must not mark unread messages as read either.
+    await userEvent.keyboard("{Escape}");
+    const readCalls = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(readCalls).toHaveLength(0);
   });
 });
