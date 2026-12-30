@@ -20,12 +20,38 @@ final class ReplyPlayer {
   private var generation = 0
   // After a stop (the mic opening), the rest of that reply is dropped until the next one starts.
   private var accepting = false
+  /// Changed on `voiceAudioQueue` only.
+  let turn = SpokenTurn()
 
   private var engine: AVAudioEngine { microphone ?? own }
 
   init(engine: AVAudioEngine = AVAudioEngine()) {
     own = engine
     own.attach(node)
+    turn.isQuiet = { [weak self] in self?.queued.isEmpty ?? true }
+    // Its output went away, and nothing says that what is queued won't play.
+    NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: own, queue: nil
+    ) { [weak self] _ in
+      voiceAudioQueue.async {
+        guard let self, self.microphone == nil, !self.own.isRunning, !self.queued.isEmpty else { return }
+        self.halt()
+        self.turn.check()
+      }
+    }
+  }
+
+  /// The reply that comes next has this turn. `speech` is Apple's voice, which says itself when it is done.
+  func begin(_ id: Int, speech: AVSpeechUtterance? = nil) {
+    voiceAudioQueue.async { self.turn.begin(id, speech: speech) }
+  }
+
+  /// Nothing more of that reply comes; `cut` also silences it.
+  func end(_ id: Int, cut: Bool, silence: @escaping () -> Void) {
+    voiceAudioQueue.async {
+      if cut, self.turn.id == id { return DispatchQueue.main.async(execute: silence) }
+      self.turn.end(id)
+    }
   }
 
   func play(_ data: Data, rate: Double, first: Bool) {
@@ -57,10 +83,11 @@ final class ReplyPlayer {
   }
 
   /// Cuts off the reply being played and drops what is queued.
-  func stop() {
+  func stop(by cause: SpokenTurn.Cut = .user) {
     voiceAudioQueue.async {
       self.accepting = false
       self.halt()
+      self.turn.cut(by: cause)
     }
   }
 
@@ -70,6 +97,7 @@ final class ReplyPlayer {
       guard !self.queued.isEmpty else { return }
       self.accepting = false
       self.halt()
+      self.turn.cut(by: .user)
     }
   }
 
@@ -86,6 +114,7 @@ final class ReplyPlayer {
     node = AVAudioPlayerNode()
     engine.attach(node)
     rest.forEach(schedule)
+    turn.check()
   }
 
   private func schedule(_ buffer: AVAudioPCMBuffer) {
@@ -107,7 +136,10 @@ final class ReplyPlayer {
       voiceAudioQueue.async {
         guard let self, scheduled == self.generation else { return }
         self.finishedFrames += AVAudioFramePosition(self.queued.removeFirst().frameLength)
-        if self.queued.isEmpty { self.halt() }
+        if self.queued.isEmpty {
+          self.halt()
+          self.turn.check()
+        }
       }
     }
     if !node.isPlaying { node.play() }
