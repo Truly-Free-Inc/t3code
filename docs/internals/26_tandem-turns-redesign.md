@@ -473,6 +473,9 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   app, which has the microphone, acts on it. Windows doesn't show a low-level hook the keys pressed
   over a window running as administrator, so the gesture does nothing there. It hides a release too,
   so during a hold the helper also asks Windows whether the key is still down.
+- **Mac:** when macOS switched the event tap off for a while, the helper asks whether Control is still
+  down. By reading only: a Control held through screen sharing or remapping software might look
+  released then, which ends the hold.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
