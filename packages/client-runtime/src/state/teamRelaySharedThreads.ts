@@ -92,7 +92,9 @@ export function sharedThreadRows(
         lastActivityAt: Math.max(channel.lastActivityAt, pings[key] ?? 0),
         unread:
           channel.groupId !== openGroupId &&
-          ((channel.unreadCount ?? 0) > 0 || (pings[key] ?? 0) > channel.lastActivityAt),
+          // An owner's agent talks in their own list; only comments are news here.
+          ((channel.unreadCount ?? 0) > 0 ||
+            (channel.owner !== true && (pings[key] ?? 0) > channel.lastActivityAt)),
         unreadCount: channel.groupId === openGroupId ? 0 : (channel.unreadCount ?? 0),
       };
     })

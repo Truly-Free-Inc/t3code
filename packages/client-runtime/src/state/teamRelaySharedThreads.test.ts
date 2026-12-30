@@ -83,16 +83,25 @@ describe("sharedThreadRows", () => {
           lastActivityAt: 1,
           lastMessage: { author: OWNER, text: "Nice" },
         },
+        {
+          ...channel,
+          groupId: "t3-mine-read",
+          owner: true,
+          lastActivityAt: 0,
+          lastMessage: { author: OWNER, text: "Nice" },
+        },
         { ...channel, groupId: "t3-bot", botThread: true },
         { ...channel, groupId: "t3-gone", threadDeleted: true },
         { ...channel, groupId: "eng", kind: "private" },
       ]),
-      { "g:t3-new": 20 },
+      // Their own agent's messages ping too, but only a comment is news on their own thread.
+      { "g:t3-new": 20, "g:t3-mine-read": 0.5 },
     );
     expect(rows.map((row) => [row.groupId, row.sharedBy, row.unread])).toEqual([
       ["t3-new", "Bob", true],
       ["t3-1", "Bob", false],
       ["t3-mine-discussed", null, true],
+      ["t3-mine-read", null, false],
     ]);
   });
 });
