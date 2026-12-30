@@ -58,6 +58,7 @@ import {
   TeamRelayReactions,
   TeamRelayThreadSummary,
 } from "./TeamRelayMessageParts";
+import { PingThreadsFollow, type PingThreadContext } from "./ping/PingThreadsFollow";
 import { TeamRelayReactionPicker } from "./TeamRelayReactionPicker";
 import { personOf } from "./teamRelayAvatar.logic";
 import {
@@ -120,6 +121,7 @@ export interface TeamRelayMessageCapabilities {
 }
 
 export interface TeamRelayMessageHandlers {
+  readonly pingThread?: PingThreadContext;
   readonly isSaved?: (message: TeamRelayChatMessage) => boolean;
   readonly onSave?: (message: TeamRelayChatMessage) => void;
   readonly messageLink: (message: TeamRelayChatMessage) => string;
@@ -788,6 +790,9 @@ function MessageMenuItems({
       ) : null}
       {full && image ? <ImageMenuItems image={image} /> : null}
       {full && (can.pin || can.markUnread || (own && can.edit)) ? <MenuSeparator /> : null}
+      {handlers.pingThread ? (
+        <PingThreadsFollow {...handlers.pingThread} rootId={message.rootId ?? message.id} />
+      ) : null}
       {handlers.onSave ? (
         <MenuItem onClick={() => handlers.onSave?.(message)}>
           {handlers.isSaved?.(message) ? (

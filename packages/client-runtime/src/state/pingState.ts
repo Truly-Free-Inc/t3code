@@ -1,3 +1,5 @@
+import { applyInboxPatch, type InboxPage } from "./pingInbox.ts";
+import type { PingInboxPatch } from "@t3tools/contracts/pingInbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isPingStateDocumentOn,
@@ -83,25 +85,20 @@ export function applyPingStateEvent(
 
 type PingStateFailure = EnvironmentRpcStreamFailure<typeof WS_METHODS.teamRelayPingState>;
 
-/**
- * The person's documents as `events` tells them. When the server stops because its relay is away,
- * this asks again, later each time, and keeps what it had. While every flag is off there is
- * nothing to ask for, so it ends.
- */
-export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
+/** Keep the previous value while a relay failure backs off. A disabled view stays closed. */
+const retryPing = <A, R, B>(
+  events: Stream.Stream<A, PingStateFailure, R>,
+  stopped: (error: TeamRelayError) => Stream.Stream<B>,
+) =>
   Stream.suspend(() => {
     let failures = 0;
-    const attempt = (): Stream.Stream<
-      PingStateEvent | PingStateStopped,
-      Exclude<PingStateFailure, TeamRelayError>,
-      R
-    > =>
+    const attempt = (): Stream.Stream<A | B, Exclude<PingStateFailure, TeamRelayError>, R> =>
       events.pipe(
         Stream.tap(() => Effect.sync(() => (failures = 0))),
-        Stream.catchTag("TeamRelayError", ({ reason }) =>
+        Stream.catchTag("TeamRelayError", (error) =>
           Stream.concat(
-            Stream.succeed<PingStateStopped>({ _tag: "stopped", reason }),
-            reason === "disabled"
+            stopped(error),
+            error.reason === "disabled"
               ? Stream.empty
               : Stream.unwrap(
                   Effect.sleep(subscriptionRetryDelay("1 second", failures++)).pipe(
@@ -112,7 +109,27 @@ export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingSta
         ),
       );
     return attempt();
-  }).pipe(Stream.scan(() => EMPTY_PING_STATE, applyPingStateEvent));
+  });
+
+export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
+  retryPing(events, ({ reason }) =>
+    Stream.succeed<PingStateStopped>({ _tag: "stopped", reason }),
+  ).pipe(Stream.scan(() => EMPTY_PING_STATE, applyPingStateEvent));
+
+export const followPingInbox = <R>(events: Stream.Stream<PingInboxPatch, PingStateFailure, R>) =>
+  retryPing(events, (error) => Stream.succeed({ error: error.detail })).pipe(
+    Stream.mapAccum(
+      (): InboxPage | undefined => undefined,
+      (
+        page,
+        event,
+      ): readonly [InboxPage | undefined, readonly (InboxPage | { error: string })[]] => {
+        if ("error" in event) return [page, page ? [] : [event]];
+        const next = applyInboxPatch(page, event);
+        return [next, [next]];
+      },
+    ),
+  );
 
 /** A change made here that the subscription may not show yet. */
 export interface PingStateLocalChange {
@@ -281,6 +298,8 @@ export function createPingStateAtoms<R, E>(
         target: { readonly environmentId: EnvironmentId; readonly input: PingStateUpdate },
       ) =>
         Effect.suspend(() => {
+          // An import may lose to a real change already on this server. Show only what it accepts.
+          if (target.input.import) return command.run(registry, target);
           const update = ++updates;
           const local = localChanges(target.environmentId);
           const { doc, changes } = target.input;

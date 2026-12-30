@@ -95,6 +95,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeWorktreeSetup
   | typeof WS_METHODS.subscribeProjectClones
   | typeof WS_METHODS.teamRelayChatSubscribe
+  | typeof WS_METHODS.teamRelayPingInbox
   | typeof WS_METHODS.teamRelayPingState
   | typeof WS_METHODS.teamRelayHuddles
   | typeof WS_METHODS.teamRelayHuddleJoin
