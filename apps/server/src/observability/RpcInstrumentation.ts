@@ -288,6 +288,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayPingState]: "server",
   [WS_METHODS.teamRelayPingStateUpdate]: "server",
   [WS_METHODS.teamRelayPingInbox]: "server",
+  [WS_METHODS.teamRelayPingInboxOlder]: "server",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",
   [WS_METHODS.sourceControlCloneRepository]: "source-control",
   [WS_METHODS.sourceControlPublishRepository]: "source-control",

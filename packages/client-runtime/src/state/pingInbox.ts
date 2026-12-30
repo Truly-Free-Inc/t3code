@@ -1,4 +1,12 @@
-import { unreadReplies, type PingInbox, type PingInboxEvent } from "@t3tools/contracts/pingInbox";
+import {
+  compareActivity,
+  compareThreads,
+  matchesActivity,
+  unreadReplies,
+  type PingInboxPatch,
+  type PingInbox,
+  type PingInboxEvent,
+} from "@t3tools/contracts/pingInbox";
 import {
   pingStateValue,
   type PingStateChange,
@@ -48,18 +56,7 @@ export function activityRows(
   const { groups, bots, mine } = inboxPeople(overview);
   const rows: ActivityRow[] = inbox.activity.filter((e) => {
     if (!groups.has(e.groupId) || mine.has(e.author)) return false;
-    switch (filter) {
-      case "mentions":
-        return e.kind === "mention";
-      case "reactions":
-        return e.kind === "reaction";
-      case "threads":
-        return e.inThread;
-      case "apps":
-        return bots.has(e.author);
-      case "all":
-        return true;
-    }
+    return matchesActivity(e, filter, bots);
   });
   if (filter === "all" && later)
     for (const { id, value } of Object.values(later)) {
@@ -91,13 +88,8 @@ export function threadRows(
       const state = pingStateValue(entries, key);
       const group = groups.get(thread.groupId);
       if (!group || state?.follow === false) return [];
-      const unread = unreadReplies(
-        thread.replies,
-        mine,
-        entries,
-        key,
-        (group.readCursor?.at ?? 0) * 1000,
-      );
+      // The server applies channel cursors to the full thread. Only apply local thread reads to previews.
+      const unread = unreadReplies(thread.replies, mine, entries, key, 0);
       const unreadCount =
         unread.length === thread.replies.length ? thread.unreadCount : unread.length;
       return [{ thread, key, unread, unreadCount, at: thread.lastReplyAt }];
@@ -140,19 +132,50 @@ export async function saveThreadRead(
   }
 }
 
-/** The first visit establishes a baseline without replacing a watermark synced from another device. */
 export function threadReadMark(
   entries: PingStateEntries<"threads">,
   now: number,
-  firstVisit: boolean,
 ): PingStateChange<"threads">[] {
-  const prior = entries.prefs;
-  if (firstVisit && prior?.value) return [];
-  return [
-    {
-      id: "prefs",
-      value: { readAt: Math.max(now, prior?.value?.readAt ?? 0) },
-      ...(firstVisit ? { expectedUpdatedAt: prior?.updatedAt ?? null } : {}),
-    },
-  ];
+  return [{ id: "prefs", value: { readAt: Math.max(now, entries.prefs?.value?.readAt ?? 0) } }];
+}
+
+/** A local first visit can precede the arrival of read marks and unfollows from other devices. */
+export function firstThreadVisit(
+  visits: readonly PingDestination[],
+  entries: PingStateEntries<"threads">,
+  now: number,
+) {
+  return {
+    doc: "threads",
+    import: true,
+    changes: [
+      ...importVisits(visits, entries),
+      ...(entries.prefs ? [] : threadReadMark(entries, now)),
+    ],
+  } as const;
+}
+
+export type InboxPage = Omit<PingInboxPatch, "removed">;
+
+/** Each new subscription starts with a complete first page, even after a reconnect. */
+export function applyInboxPatch(previous: InboxPage | undefined, patch: PingInboxPatch): InboxPage {
+  const { me, subscriptionId, hasMore, activity, threads, removed } = patch;
+  if (!previous || previous.subscriptionId !== subscriptionId || previous.me !== me)
+    return { me, subscriptionId, hasMore, activity, threads };
+  const replace = new Set([
+    ...removed,
+    ...activity.map((item) => item.id),
+    ...threads.map((item) => item.id),
+  ]);
+  return {
+    me,
+    subscriptionId,
+    hasMore,
+    activity: [...previous.activity.filter((item) => !replace.has(item.id)), ...activity].sort(
+      compareActivity,
+    ),
+    threads: [...previous.threads.filter((item) => !replace.has(item.id)), ...threads].sort(
+      compareThreads,
+    ),
+  };
 }
