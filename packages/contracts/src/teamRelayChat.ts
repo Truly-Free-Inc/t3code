@@ -401,6 +401,11 @@ export const TeamRelayChatOverview = Schema.Struct({
   /** From `teamrelay.mypermissions`; false hides starting confidential DMs. */
   confidentialMode: Schema.Boolean,
   channels: Schema.Array(TeamRelayChatChannel),
+  /**
+   * Set while the `sidebar` Ping flag is on: every channel's `lastActivityAt` is then its real last
+   * message. Without it, a channel too quiet for the server's window says when it was made.
+   */
+  activityKnown: Schema.optionalKey(Schema.Boolean),
   /** People with a confidential conversation, newest first. */
   confidentialPeers: Schema.Array(
     Schema.Struct({
@@ -683,6 +688,11 @@ export const TeamRelayChatAction = Schema.Union([
     conversation: TeamRelayConversation,
     cursor: Schema.NullOr(TeamRelayReadCursor),
   }),
+  /**
+   * Marks every channel and direct message read, up to its newest message (Ping feature
+   * `shortcuts`). Shared threads keep their own unread marks.
+   */
+  Schema.TaggedStruct("markAllRead", {}),
   Schema.TaggedStruct("search", { search: TeamRelayChatSearchInput }),
   /** Org admins only (kind 9008); DMs can't be archived. Content is kept forever. */
   Schema.TaggedStruct("archiveChannel", {

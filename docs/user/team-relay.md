@@ -29,6 +29,18 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
+### Arrange the sidebar
+
+Turn on **Sidebar sections** in **Settings → Labs → Ping** first; it's off by default on each server. Once it's on, your sections, stars and choices follow you to every computer you sign in on. What you had arranged on a computer is added the first time you open Ping there, except where you already changed or removed something on another one.
+
+- **Sections**: choose **Create section** to add one, with an emoji if you like. Drag a conversation into a section or to a new spot in it, or use **Move to**, **Move up** and **Move down** in its right-click menu.
+- **Hide inactive**: open **Sidebar options** and pick how many days a conversation can go without a new message before it's hidden. A section can use its own number, from the menu beside its name. **Show all** under a section brings its hidden conversations back. Conversations that are unread, starred, open or hold a draft always stay.
+- **Unread only** shows only conversations with something new, in the whole sidebar or in one section.
+- **Sort** by most recent, A to Z, or mentions and then unread.
+- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer.
+
+With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all as read** in **Sidebar options** marks everything read, and `Alt+Shift+Up/Down` moves through the unread conversations in the list. What you've read in channels and direct messages stays on that computer: marking everything read here doesn't mark it read on your others. See [Keybindings](./keybindings.md#commands-with-special-behavior).
+
 ### Optional Ping controls on web and desktop
 
 Turn on the features you need in **Settings → Labs → Ping**. Custom emoji, channel permissions and restoring channels require an updated Team Relay.

@@ -69,6 +69,7 @@ import {
   saveBase64File,
   activeWriteWindows,
 } from "./teamRelayChat.logic";
+import { useOnPingMarkAllRead } from "./ping/usePingMarkAllRead";
 import { openTeamRelayShareDialog } from "./teamRelayShareDialogState";
 import { useSavedMessages } from "./usePingSidebar";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
@@ -526,6 +527,14 @@ export function TeamRelayConversationPane({
     );
     return () => clearTimeout(timer);
   }, [today]);
+  /** Reads this conversation to its end, also after it was marked unread by hand. */
+  const readToEnd = () => {
+    setHoldRead(false);
+    setBoundary(undefined);
+    const cursor = nextReadCursor(items, holdRead ? undefined : channel?.readCursor);
+    if (cursor) markRead(cursor);
+  };
+  useOnPingMarkAllRead(environmentId, readToEnd);
   const escape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
     if (
@@ -539,10 +548,7 @@ export function TeamRelayConversationPane({
       closeThread();
       return;
     }
-    setHoldRead(false);
-    setBoundary(undefined);
-    const cursor = nextReadCursor(items, holdRead ? undefined : channel?.readCursor);
-    if (cursor) markRead(cursor);
+    readToEnd();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape also works immediately after selecting a channel from the sidebar.
   useEffect(() => {

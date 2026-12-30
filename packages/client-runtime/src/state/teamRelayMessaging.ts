@@ -722,6 +722,8 @@ export function pingSidebarRows(
   overrides: Readonly<Record<string, MessagingConversationNotify>>,
   selected: string | null,
   pings: Readonly<Record<string, number>> = {},
+  /** The synced sidebar's mutes, which go before this device's own. */
+  muted?: ReadonlyMap<string, boolean>,
 ) {
   return messagingSections(overview).flatMap((section) => {
     const rows = section.rows
@@ -729,10 +731,14 @@ export function pingSidebarRows(
       .map((row) => ({
         ...row,
         section: section.id,
-        muted: overrides[row.key] === "nothing",
+        muted: muted?.get(row.key) ?? overrides[row.key] === "nothing",
         unreadCount: row.key === selected ? 0 : row.unreadCount,
         mentionCount: row.key === selected ? 0 : row.mentionCount,
         fresh: row.key !== selected && (pings[row.key] ?? 0) > row.lastActivityAt,
+        // The overview may be older than the message that just came in.
+        ...(muted
+          ? { lastActivityAt: Math.max(row.lastActivityAt, pings[row.key] ?? 0) }
+          : undefined),
       }));
     if (section.id === "channels") rows.sort((a, b) => a.title.localeCompare(b.title));
     return rows;

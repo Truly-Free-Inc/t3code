@@ -90,7 +90,11 @@ import {
 } from "../../testkit/TeamRelayFakeRelay.ts";
 
 /** Server settings the chat reads on each use, changed by tests between steps. */
-const chatSettings = { messagingReadReceipts: true, messagingDoNotDisturb: false };
+const chatSettings = {
+  messagingReadReceipts: true,
+  messagingDoNotDisturb: false,
+  pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures,
+};
 
 const makeLayer = (
   fake: FakeRelay,
@@ -143,7 +147,11 @@ const withRelay = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeRelay(options);
-    Object.assign(chatSettings, { messagingReadReceipts: true, messagingDoNotDisturb: false });
+    Object.assign(chatSettings, {
+      messagingReadReceipts: true,
+      messagingDoNotDisturb: false,
+      pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures,
+    });
     yield* TestClock.setTime(NOW * 1000);
     return yield* body(fake).pipe(Effect.scoped, Effect.provide(makeLayer(fake, orchestrator)));
   });
@@ -1476,6 +1484,150 @@ describe("TeamRelayChat presence, typing and receipts", () => {
         expect(receipts()).toEqual(["a".repeat(64)]);
       }),
     ),
+  );
+
+  it.effect("marks every channel and DM read at once, and only while its flag is on", () =>
+    withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const bob = yield* bobConnection(fake);
+        const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        const group = (yield* chat.act({ _tag: "startDm", people: [BOB, CAROL] })).groupId!;
+        for (const [index, groupId] of [dm, dm, group].entries())
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: NOW + index,
+              tags: [["h", groupId]],
+              content: `message ${index}`,
+            }),
+          );
+        const unread = chat.overview.pipe(
+          Effect.map(({ channels }) => channels.map((channel) => channel.unreadCount).toSorted()),
+        );
+        expect(yield* unread).toEqual([1, 2]);
+        expect(yield* chat.act({ _tag: "markAllRead" }).pipe(Effect.flip)).toMatchObject({
+          reason: "disabled",
+        });
+        expect(yield* unread).toEqual([1, 2]);
+
+        chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, shortcuts: true };
+        const saved = () => fake.events.filter((event) => event.kind === KIND.appData).length;
+        const before = saved();
+        yield* chat.act({ _tag: "markAllRead" });
+        expect(yield* unread).toEqual([0, 0]);
+        expect(saved()).toBe(before + 1);
+        expect(fake.events.filter((event) => event.kind === KIND.readReceipt)).toHaveLength(2);
+      }),
+    ),
+  );
+
+  it.effect.each([{ seen: "after" }, { seen: "before" }])(
+    "leaves a message unread that arrives while everything is marked read, $seen a first look",
+    ({ seen }) =>
+      withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const say = (at: number) =>
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: at,
+              tags: [["h", groupId]],
+              content: `message ${at}`,
+            });
+          yield* bob.publish(say(NOW - 5));
+          if (seen === "after") yield* chat.overview;
+          chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, shortcuts: true };
+          let arrived = false;
+          fake.setRefuseQuery(() => {
+            if (!arrived) fake.events.push(say(NOW + 5));
+            arrived = true;
+            return null;
+          });
+          yield* chat.act({ _tag: "markAllRead" });
+          expect(arrived).toBe(true);
+          expect((yield* chat.overview).channels).toMatchObject([
+            { unreadCount: 1, readCursor: { at: NOW - 5 } },
+          ]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "knows when a quiet channel was last busy, once others fill the overview's window",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const quiet = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const busy = (yield* chat.act({ _tag: "createChannel", name: "Busy", private: false }))
+            .groupId!;
+          const say = (at: number) =>
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: at,
+              tags: [["h", quiet]],
+              content: "hi",
+            });
+          const first = say(NOW + 100);
+          yield* bob.publish(first);
+          for (let index = 0; index < 301; index++)
+            fake.events.push({
+              ...first,
+              tags: [["h", busy]],
+              id: index.toString(16).padStart(64, "0"),
+              created_at: NOW + 500,
+            });
+          let requests = 0;
+          fake.setRefuseQuery(() => {
+            requests++;
+            return null;
+          });
+          const look = Effect.gen(function* () {
+            requests = 0;
+            const { channels, activityKnown } = yield* chat.overview;
+            const at = channels.find(({ groupId }) => groupId === quiet)!.lastActivityAt;
+            return { at, activityKnown, requests };
+          });
+          // Until everything that stays between two looks is there.
+          yield* look;
+          yield* look;
+          const off = yield* look;
+          expect(off.at).toBeLessThan(NOW + 100);
+          expect(off.activityKnown).toBeUndefined();
+          const features = DEFAULT_SERVER_SETTINGS.pingFeatures;
+          chatSettings.pingFeatures = { ...features, sidebar: true };
+          // It was read already to count what is unread, so knowing it costs no request.
+          expect(yield* look).toEqual({ ...off, at: NOW + 100, activityKnown: true });
+          yield* bob.publish(say(NOW + 200));
+          expect((yield* look).at).toBe(NOW + 200);
+
+          // Read, and with its messages forgotten here: the last one read was the last one.
+          yield* chat.act({
+            _tag: "setReadCursor",
+            conversation: { _tag: "group", groupId: quiet },
+            cursor: { eventId: "c".repeat(64), at: NOW + 200 },
+          });
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.deletion,
+              created_at: NOW + 201,
+              tags: [
+                ["h", quiet],
+                ["e", first.id],
+              ],
+              content: "",
+            }),
+          );
+          expect((yield* look).at).toBe(NOW + 200);
+          chatSettings.pingFeatures = features;
+          const { requests: _, ...times } = off;
+          expect(yield* look).toMatchObject(times);
+        }),
+      ),
   );
 
   it.effect("stops sending a kind once the relay refuses it, without failing the action", () =>

@@ -874,6 +874,65 @@ describe("PingState", () => {
     ),
   );
 
+  it.effect("lets an import give way to all a person set or removed, before or after it", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        // The laptop has renamed one section and removed another, a month ago.
+        const then = (NOW - 30 * 24 * 60 * 60) * 1000;
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW, [
+          ["section:work", then, section("Team", 1)],
+          ["section:home", then, null],
+        ]);
+        fake.setRefuseQuery((filters) =>
+          filters.some(({ kinds, limit }) => limit !== 0 && `${kinds}` === `${KIND.appData}`)
+            ? "error: too busy"
+            : null,
+        );
+        const desktop = yield* openComputer(fake, ALICE_KEY);
+        yield* watch(desktop.ping);
+        const names = Effect.fnUntraced(function* (ping: PingState.PingState["Service"]) {
+          const read = yield* ping.read("sidebar");
+          return ["work", "home", "misc"].map(
+            (id) => pingStateValue(read, `section:${id}`)?.name ?? null,
+          );
+        });
+        const bringIn = desktop.ping.update({
+          doc: "sidebar",
+          import: true,
+          changes: ["work", "home", "misc"].map((id) => ({
+            id: `section:${id}` as const,
+            value: section(id, 1),
+            expectedUpdatedAt: null,
+          })),
+        });
+        // Before this computer could read what the laptop did.
+        yield* bringIn;
+        expect(yield* names(desktop.ping)).toEqual(["work", "home", "misc"]);
+        fake.setRefuseQuery(undefined);
+        yield* pass("1 minute");
+        expect(yield* names(desktop.ping)).toEqual(["Team", null, "misc"]);
+        yield* bringIn;
+        expect(yield* names(desktop.ping)).toEqual(["Team", null, "misc"]);
+        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+        yield* watch(laptop.ping);
+        expect(yield* names(laptop.ping)).toEqual(["Team", null, "misc"]);
+
+        // Even setting what was brought in makes it theirs, and a removal is final as well.
+        const { entries } = yield* desktop.ping.update(setSection("misc"));
+        expect(entries[0]!.updatedAt).toBeGreaterThan(1);
+        yield* desktop.ping.update({
+          doc: "sidebar",
+          changes: [{ id: "section:misc", value: null }],
+        });
+        yield* pass("5 seconds");
+        yield* bringIn;
+        yield* pass("5 seconds");
+        expect(yield* names(desktop.ping)).toEqual(["Team", null, null]);
+        expect(yield* names(laptop.ping)).toEqual(["Team", null, null]);
+      }),
+    ),
+  );
+
   it.effect("still saves here when the relay refuses app data", () =>
     withRelay({ checkLevels: true }, (fake) =>
       Effect.gen(function* () {

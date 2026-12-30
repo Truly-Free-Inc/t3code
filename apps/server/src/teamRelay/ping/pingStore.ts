@@ -5,6 +5,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
+  PING_STATE_IMPORTED_AT,
   PingStateDocumentEntries,
   type PingStateDocument,
   type PingStateEvent,
@@ -177,10 +178,18 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
       const staged = new Map<string, RawEntry>();
       for (const { id, value } of changes) {
         const held = staged.get(id) ?? entryOf(doc, document, id);
-        if (!importing && held && held.updatedAt > 1 && sameValue(held.value, value)) continue;
+        if (
+          !importing &&
+          held &&
+          held.updatedAt > PING_STATE_IMPORTED_AT &&
+          sameValue(held.value, value)
+        )
+          continue;
         staged.set(id, {
           value,
-          updatedAt: importing ? 1 : Math.max(now, (held?.updatedAt ?? 1) + 1),
+          updatedAt: importing
+            ? PING_STATE_IMPORTED_AT
+            : Math.max(now, (held?.updatedAt ?? PING_STATE_IMPORTED_AT) + 1),
         });
       }
       const accepted = importing ? newerEntries(doc, document, staged) : staged;
