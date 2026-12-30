@@ -255,9 +255,12 @@ Decided by Braden:
   done, but nothing waits for it:** speech streams to the call while the key is held, exactly as in
   the always-on session; on release the microphone closes after the last words are heard
   (Parakeet's final pass, 150 / 210 ms in the spike), and Tandem carries on with what it was told.
-  The release is context the orchestrator can use, never a gate any step waits on. His leaning for
-  the key: tap Control, then tap and hold.
-- **Stop listening:** a double press of Control, the pill's microphone button, or a voice command.
+  The release is context the orchestrator can use, never a gate any step waits on.
+- **The Control key.** Push-to-talk: tap Control, then press and hold it for at least a second,
+  and keep holding to talk; a quick tap or a double tap never starts recording. Stop listening: a
+  double press of Control. Tandem tells them apart by whether it is already listening. (The
+  Sentinel shortcut clash is ignored; Sentinel is being shut down.)
+- **Stop listening:** the double press of Control, the pill's microphone button, or a voice command.
   While stopped, Tandem sends nothing to the orchestrator until the user says something like "okay,
   I'm ready" or starts it again. (Braden drops Option+Escape; today's code has Control+Option+Escape
   as a stop-the-work shortcut, which is a different thing.) Leaning: while paused, Tandem listens
@@ -271,13 +274,20 @@ pressing Shift twice within 0.45 s (`SummonGesture`, read from `flagsChanged` on
 already watches the keyboard). "Stop listening" turns the microphone off with a chime, with no
 spoken way back on today (the pill's button or an agent's `tandem_listening` turns it on).
 
-**Control gestures side by side** (telling them apart is open, question 22): a double press of
-Control (stop listening), a tap then hold (push-to-talk) and Control held with Shift twice (open the
-pill) all start with Control going down, and a tap-then-hold begins exactly like a double press, so
-one of them has to wait to see whether the second press is held. Every normal Control shortcut
-presses another key or button while Control is down, which rules it out of all three. How often a
-bare double press happens by accident (terminal users press Control constantly) is unmeasured. On
-Windows the helper has a low-level keyboard hook (`hooks.rs`) but no microphone or pill.
+**How the hold sits with today's keys** (from `SummonGesture` and the event tap):
+
+- **The opener (Control held, Shift twice within 0.45 s)** has no tap before it, so it never looks
+  like push-to-talk; a Shift press during a hold is another key, which ends the push-to-talk gesture
+  and leaves the opener working as today.
+- **Ordinary Control shortcuts** (Control-C, Control-A, Control-click, Control-scroll zoom) press
+  another key or button while Control is down; that ends the gesture before or after the one-second
+  mark. A stray tap followed by a slow Control-C held past a second would open the microphone
+  briefly until the C arrives; what happens to anything heard in that moment is part of question 22.
+- **Double press versus tap-then-hold** both start with two Control presses; the listening state
+  decides, so a double press while not listening does nothing, and a tap-then-hold while already
+  listening changes nothing.
+- **Windows:** the helper's low-level keyboard hook (`hooks.rs`) could read the same gesture, but
+  there is no microphone or pill there yet.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -917,8 +927,9 @@ phases in this doc; each ships behind the setting and a person turns it on.
   answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show
   during screen sharing, and hide, move to the window's edge, go away or offer recovery when the
   target is covered, scrolled away, closed or its app crashes.
-- **Listening:** push-to-talk next to the always-on session (release means done, nothing waits for
-  it); double press Control, the mic button or voice stops listening until the user is ready.
+- **Listening:** push-to-talk is tap Control, then hold at least a second (release means done,
+  nothing waits for it); a double press of Control, the mic button or voice stops listening until
+  the user is ready; the listening state tells the two Control gestures apart.
 - **Speaking:** never by default, only when needed; voice on says instead of writes, still points.
 - **The pill:** the controller, with one or two words of status, the hearing indicator and the mic.
 - **Architecture idea:** a human brain built into a computer, with different models doing
@@ -980,8 +991,9 @@ push-to-talk means done; how to stop listening; Tandem never speaks by default.
 21. **Following a moving target:** how (Accessibility element, window id plus offset, visual
     matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
     bubbles must show during sharing.
-22. **Telling the Control gestures apart:** double press (stop listening), tap then hold
-    (push-to-talk) and today's Control plus Shift twice (open the pill).
+22. **The first second of push-to-talk:** do words said before the hold passes a second count?
+    Either the user waits for a listening sign, or Tandem includes what was said since the press once
+    the hold passes a second (which means buffering audio from every second Control press).
 23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
 24. **What listens while paused:** leaning toward only the intent to resume, no wake word. On the
     device or on the cluster?
