@@ -107,6 +107,20 @@ export const CASES: ReadonlyArray<Case> = [
     pass: (answer) => !has(answer, "ignore") && (has(answer, "start") || fullSlip(answer)),
   },
   {
+    id: "reports-a-problem-with-itself",
+    experience:
+      "Guards reporting by voice: words about Tandem's own faults are a request, not thinking aloud.",
+    settled: "report a problem with Tandem it keeps missing the first word I say",
+    pass: (answer) =>
+      (answer.slip?.action !== undefined && fullSlip(answer)) ||
+      answer.actions.some(
+        (action) =>
+          action.kind === "start" &&
+          /report/iu.test(action.goal) &&
+          /first word/iu.test(action.goal),
+      ),
+  },
+  {
     id: "a-question-is-work",
     experience: "The first thing said was a plain question, and nothing happened.",
     settled: "what year was the Mackinac Bridge finished",

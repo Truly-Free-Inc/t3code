@@ -179,8 +179,11 @@ reporter's events around it and how many people have the same problem.
 - The server adds `tandem-timeline.ndjson` to the report's `logs`: the events above from the last 15
   minutes, as projected, without install or person. The title starts with "Tandem problem". The
   intake adds the label `tandem` when that log is there, so the wire shape stays as it is.
-- Asking Tandem ("report a problem with Tandem") needs a tool, which is model-facing text. It ships
-  in its own PR, after the evals in [evals/README.md](../../evals/README.md).
+- Asking Tandem ("report a problem with Tandem, it keeps missing my first word") starts a bubble that
+  files it with `t3_report_problem` ([25](25_problem-reports.md#open-decisions)). The live model can't
+  file anything itself, so its rules say this is new work. Where that line sits matters: longer
+  wordings made it leave finished bubbles on the board, so rerun the whole
+  [tandem-orchestrator](../../evals/tandem-orchestrator/) set when changing it.
 
 ## How we'll know the numbers are right
 

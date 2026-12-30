@@ -231,8 +231,9 @@ For Braden; nothing below is decided here unless it says so.
 3. **Log retention and access in TruSphere.** Phase 1's reversible default: logs are Work
    attachments on the item, kept as long as the item, visible to `HUB` project members only. Should
    they expire (e.g. 90 days) or be limited further?
-4. **Agent reach.** AGENTS.md wants every user capability reachable by an MCP tool. A
-   `report_problem` tool is model-facing text, which needs the mcp-tool-use evals, and those are not
-   to be run here. Phase 1 adds the service method but no tool. Add the tool (and run the evals) later?
+4. **Agent reach.** Decided: `t3_report_problem` lets an agent file a report when the person asks
+   for one, by voice through Tandem or in a chat. Their asking is the approval, so nothing asks
+   again. It exists only while `problemReportsEnabled` is on, and its `reportId` comes from the
+   thread and the words, so a retried call files one report.
 5. **Safeguards not in the brief**: rate limits on the intake, a preview of exactly what is sent
    before Send, a size cap per person per day. None are built; say which, if any, you want.
