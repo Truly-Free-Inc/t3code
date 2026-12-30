@@ -78,6 +78,8 @@ export type CallLine =
         "callId" | "endpoint" | "token"
       >;
     }
+  /** For a helper that can't hear without a call; the Mac's leaves it. */
+  | { readonly refused: TandemCallRefusal }
   | { readonly callId: string; readonly hello: TandemCallClientFrame }
   | { readonly callId: string; readonly stay: true }
   | { readonly callId: string; readonly frame: TandemCallClientFrame }
@@ -267,7 +269,10 @@ export const make = Effect.gen(function* () {
         ...(grant.granted ? { callId: grant.callId } : { reason: grant.reason }),
         ms: (yield* Clock.currentTimeMillis) - askedAt,
       });
-      if (!grant.granted) return { reason: grant.reason, live: false };
+      if (!grant.granted) {
+        yield* say({ refused: grant.reason });
+        return { reason: grant.reason, live: false };
+      }
       const { callId, endpoint, token } = grant;
       const ended = yield* Deferred.make<Ended>();
       yield* Ref.set(current, {
