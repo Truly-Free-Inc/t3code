@@ -113,6 +113,7 @@ vi.mock("./useScopedSettings", async (importOriginal) => {
       teamRelayGoogleClientId: state.googleClientId,
       teamRelayTruSphereUrl: state.truSphereUrl,
       teamRelayRemoteAccess: true,
+      messagingDoNotDisturbFromStatus: null,
       pingFeatures: { webhooks: true },
     }),
     useUpdateScopedSettings: () => state.update,

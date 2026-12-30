@@ -252,6 +252,7 @@ export interface TeamRelayIncomingState {
     readonly key: string;
     readonly message: TeamRelayChatMessage;
     readonly inThread: boolean;
+    readonly groupMentioned: boolean;
   }>;
 }
 
@@ -264,7 +265,13 @@ function applyIncoming(
 ): TeamRelayIncomingState {
   if (event._tag !== "incoming") return state;
   const sequence = state.sequence + 1;
-  const entry = { sequence, key: event.key, message: event.message, inThread: event.inThread };
+  const entry = {
+    sequence,
+    key: event.key,
+    message: event.message,
+    inThread: event.inThread,
+    groupMentioned: event.groupMentioned === true,
+  };
   return { sequence, events: [...state.events, entry].slice(-INCOMING_LIMIT) };
 }
 
