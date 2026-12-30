@@ -1,16 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { importVisits, threadRows, threadReadMark } from "@t3tools/client-runtime/state/ping-inbox";
+import {
+  type InboxPage,
+  firstThreadVisit,
+  threadRows,
+  threadReadMark,
+} from "@t3tools/client-runtime/state/ping-inbox";
 import {
   pingActivity,
   pingScope,
   type PingActivity,
 } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PingInbox } from "@t3tools/contracts/pingInbox";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useInboxUpdate } from "./PingActivityUpdate";
 import { Button } from "../../ui/button";
@@ -24,13 +28,14 @@ export function PingThreads({
   environmentId,
   inbox,
   overview,
+  loadOlder,
 }: {
   environmentId: EnvironmentId;
-  inbox: PingInbox;
+  inbox: InboxPage;
+  loadOlder: () => Promise<void>;
   overview: TeamRelayChatOverview;
 }) {
   const gt = useGT();
-  const [limit, setLimit] = useState(40);
   const entries = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "threads"));
   const activity = useAtomValue(pingActivity(pingScope(environmentId, overview.me)));
   const update = useInboxUpdate(environmentId);
@@ -38,18 +43,15 @@ export function PingThreads({
   useEffect(() => {
     if (!entries || imported.has(activity)) return;
     imported.add(activity);
-    const changes = [
-      ...importVisits(activity.read().threads, entries),
-      ...threadReadMark(entries, Date.now(), true),
-    ];
-    if (changes.length)
-      void update({ doc: "threads", changes }).then((result) => {
+    const initial = firstThreadVisit(activity.read().threads, entries, Date.now());
+    if (initial.changes.length)
+      void update(initial).then((result) => {
         if (result === "failed") imported.delete(activity);
       });
   }, [activity, entries, update]);
   if (!entries) return <Skeleton className="h-20 w-full" />;
   const rows = threadRows(inbox, overview, entries);
-  if (!rows.length)
+  if (!rows.length && !inbox.hasMore)
     return (
       <p role="status" className="py-10 text-center text-sm text-muted-foreground">
         {gt`No followed threads yet. Choose Follow thread on a message or join a thread by replying.`}
@@ -64,12 +66,12 @@ export function PingThreads({
         onClick={() =>
           void update({
             doc: "threads",
-            changes: threadReadMark(entries, Date.now(), false),
+            changes: threadReadMark(entries, Date.now()),
           })
         }
       >{gt`Mark all read`}</Button>
       <ul className="divide-y divide-border">
-        {rows.slice(0, limit).map(({ thread, key, unread, unreadCount, at }) => {
+        {rows.map(({ thread, key, unread, unreadCount, at }) => {
           const group = overview.channels.find((c) => c.groupId === thread.groupId)!;
           return (
             <li key={key} className="py-1">
@@ -82,7 +84,7 @@ export function PingThreads({
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
                     <span className="truncate font-semibold">{channelTitle(group, overview)}</span>
-                    {unread.length ? (
+                    {unreadCount ? (
                       <span className="font-semibold text-info-foreground">{gt`${{ count: unreadCount }} unread`}</span>
                     ) : null}
                     <time className="ms-auto text-xs text-muted-foreground">
@@ -121,8 +123,8 @@ export function PingThreads({
           );
         })}
       </ul>
-      {rows.length > limit ? (
-        <Button variant="outline" onClick={() => setLimit(limit + 40)}>{gt`Show more`}</Button>
+      {inbox.hasMore ? (
+        <Button variant="outline" onClick={() => void loadOlder()}>{gt`Load older`}</Button>
       ) : null}
     </>
   );

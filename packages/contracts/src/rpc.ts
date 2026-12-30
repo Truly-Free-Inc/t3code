@@ -312,7 +312,7 @@ import {
   PingSummary,
   PingSummaryInput,
 } from "./pingContent.ts";
-import { PingInbox, PingInboxInput } from "./pingInbox.ts";
+import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
   TeamRelayMyProfile,
@@ -1050,6 +1050,7 @@ export const WS_METHODS = {
   teamRelayPingLinkPreviewsHide: "teamRelay.pingLinkPreviewsHide",
   teamRelayPingSummary: "teamRelay.pingSummary",
   teamRelayPingInbox: "teamRelay.pingInbox",
+  teamRelayPingInboxOlder: "teamRelay.pingInboxOlder",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -2303,9 +2304,15 @@ const WsTeamRelayPingSummaryRpc = Rpc.make(WS_METHODS.teamRelayPingSummary, {
   error: TeamRelayRpcError,
 });
 
+const WsTeamRelayPingInboxOlderRpc = Rpc.make(WS_METHODS.teamRelayPingInboxOlder, {
+  payload: PingInboxOlder,
+  success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
 const WsTeamRelayPingInboxRpc = Rpc.make(WS_METHODS.teamRelayPingInbox, {
   payload: PingInboxInput,
-  success: PingInbox,
+  success: PingInboxPatch,
   stream: true,
   error: TeamRelayRpcError,
 });
@@ -3704,6 +3711,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPingLinkPreviewsHideRpc,
   WsTeamRelayPingSummaryRpc,
   WsTeamRelayPingInboxRpc,
+  WsTeamRelayPingInboxOlderRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

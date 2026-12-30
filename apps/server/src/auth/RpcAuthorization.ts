@@ -250,6 +250,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.teamRelayPingLinkPreviewsHide]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingSummary]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingInbox]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingInboxOlder]: AuthSettingsWriteScope,
   [WS_METHODS.pullRequestsPreview]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsChecks]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsActivity]: AuthOrchestrationReadScope,

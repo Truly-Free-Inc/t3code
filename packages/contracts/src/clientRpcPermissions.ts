@@ -87,6 +87,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayPingLinkPreviewsHide]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingSummary]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingInbox]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingInboxOlder]: AuthSettingsWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
