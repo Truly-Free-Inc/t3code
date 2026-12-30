@@ -306,6 +306,12 @@ import {
 } from "./teamRelayChat.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
+  PingHuddleAction,
+  PingHuddleEvent,
+  PingHuddleJoinInput,
+  PingHuddlesState,
+} from "./pingHuddle.ts";
+import {
   TeamRelayMyProfile,
   TeamRelayMyProfilePatch,
   TeamRelayMyProfileResult,
@@ -1036,6 +1042,9 @@ export const WS_METHODS = {
   teamRelayUpdateMyProfile: "teamRelay.updateMyProfile",
   teamRelayPingState: "teamRelay.pingState",
   teamRelayPingStateUpdate: "teamRelay.pingStateUpdate",
+  teamRelayHuddles: "teamRelay.huddles",
+  teamRelayHuddleJoin: "teamRelay.huddleJoin",
+  teamRelayHuddleAction: "teamRelay.huddleAction",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -2261,6 +2270,28 @@ const WsTeamRelayPingStateRpc = Rpc.make(WS_METHODS.teamRelayPingState, {
 const WsTeamRelayPingStateUpdateRpc = Rpc.make(WS_METHODS.teamRelayPingStateUpdate, {
   payload: PingStateUpdate,
   success: PingStateDocumentEntries,
+  error: TeamRelayRpcError,
+});
+
+/** The huddles and rings this person can see, whole again on each change. */
+const WsTeamRelayHuddlesRpc = Rpc.make(WS_METHODS.teamRelayHuddles, {
+  payload: Schema.Struct({}),
+  success: PingHuddlesState,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+/** Being in a huddle: it lasts as long as the stream. */
+const WsTeamRelayHuddleJoinRpc = Rpc.make(WS_METHODS.teamRelayHuddleJoin, {
+  payload: PingHuddleJoinInput,
+  success: PingHuddleEvent,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+const WsTeamRelayHuddleActionRpc = Rpc.make(WS_METHODS.teamRelayHuddleAction, {
+  payload: PingHuddleAction,
+  success: Schema.Void,
   error: TeamRelayRpcError,
 });
 
@@ -3653,6 +3684,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayUpdateMyProfileRpc,
   WsTeamRelayPingStateRpc,
   WsTeamRelayPingStateUpdateRpc,
+  WsTeamRelayHuddlesRpc,
+  WsTeamRelayHuddleJoinRpc,
+  WsTeamRelayHuddleActionRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

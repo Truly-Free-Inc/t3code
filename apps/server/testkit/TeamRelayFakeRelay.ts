@@ -20,6 +20,7 @@ import {
   type NostrEvent,
 } from "../src/teamRelay/nostr.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import { refuseHuddleSignal } from "./TeamRelayFakeHuddles.ts";
 import { openRelayConnection } from "../src/teamRelay/relayConnection.ts";
 import * as TeamRelaySocket from "../src/teamRelay/TeamRelaySocket.ts";
 
@@ -110,6 +111,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   readonly contacts?: boolean;
   /** `teamrelay.listbots` as an Admin gets it: every bot, whoever owns it. */
   readonly adminSeesAllBots?: boolean;
+  /** Takes huddle signals (relayed, never stored), which the deployed relay refuses. */
+  readonly huddles?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -196,6 +199,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
     if (event.kind === KIND.giftWrap) return tagValue(event, "p") === pubkey;
     const channel = channels.get(tagValue(event, "h") ?? "");
     if (!channel) return false;
+    const signalTo = event.kind === KIND.huddleSignal ? tagValue(event, "p") : undefined;
+    if (signalTo) return personOf(signalTo)?.id === personOf(pubkey)?.id;
     if (channel.kind === "t3_thread") {
       if (channel.host === pubkey) return true;
       const person = personOf(pubkey);
@@ -336,6 +341,15 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       if (event.pubkey !== conn.pubkey)
         return "restricted: publish only as the key you authenticated with";
       const groupId = tagValue(event, "h");
+      if (event.kind === KIND.huddleSignal) {
+        const channel = channels.get(groupId ?? "");
+        const refusal = options.huddles
+          ? refuseHuddleSignal(event, (key) => channel?.members.has(memberIdOf(key) ?? "") === true)
+          : "invalid: kind 20010 is not accepted";
+        if (refusal) return refusal;
+        yield* relay(event);
+        return null;
+      }
       if (
         event.kind === KIND.presence ||
         event.kind === KIND.typing ||

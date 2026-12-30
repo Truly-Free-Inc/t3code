@@ -102,6 +102,7 @@
     "./tandemRoutines": "./src/tandemRoutines.ts",
     "./pingFeatures": "./src/pingFeatures.ts",
     "./pingState": "./src/pingState.ts",
+    "./pingHuddle": "./src/pingHuddle.ts",
     "./teamRelay": "./src/teamRelay.ts",
     "./teamRelayTunnel": "./src/teamRelayTunnel.ts",
     "./teamRelayCapabilities": "./src/teamRelayCapabilities.ts",
