@@ -304,6 +304,8 @@ import {
   TeamRelayThreadSharing,
   TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
+import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
+import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
   PingBookmarkAction,
@@ -1065,6 +1067,9 @@ export const WS_METHODS = {
   teamRelayPingFileUploadUrl: "teamRelay.pingFileUploadUrl",
   teamRelayPingFileDownloadUrl: "teamRelay.pingFileDownloadUrl",
   teamRelayPingFileShare: "teamRelay.pingFileShare",
+  teamRelayPingWebhooks: "teamRelay.pingWebhooks",
+  teamRelayPingInbox: "teamRelay.pingInbox",
+  teamRelayPingInboxOlder: "teamRelay.pingInboxOlder",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -2344,6 +2349,25 @@ const WsTeamRelayPingFileDownloadUrlRpc = Rpc.make(WS_METHODS.teamRelayPingFileD
 const WsTeamRelayPingFileShareRpc = Rpc.make(WS_METHODS.teamRelayPingFileShare, {
   payload: PingFileShareInput,
   success: PingFileShareResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingWebhooksRpc = Rpc.make(WS_METHODS.teamRelayPingWebhooks, {
+  payload: PingWebhookInput,
+  success: PingWebhookResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingInboxOlderRpc = Rpc.make(WS_METHODS.teamRelayPingInboxOlder, {
+  payload: PingInboxOlder,
+  success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingInboxRpc = Rpc.make(WS_METHODS.teamRelayPingInbox, {
+  payload: PingInboxInput,
+  success: PingInboxPatch,
+  stream: true,
   error: TeamRelayRpcError,
 });
 
@@ -3745,6 +3769,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPingFileUploadUrlRpc,
   WsTeamRelayPingFileDownloadUrlRpc,
   WsTeamRelayPingFileShareRpc,
+  WsTeamRelayPingWebhooksRpc,
+  WsTeamRelayPingInboxRpc,
+  WsTeamRelayPingInboxOlderRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

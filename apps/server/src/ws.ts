@@ -380,6 +380,8 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
+import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
+import * as PingInbox from "./teamRelay/ping/PingInbox.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as PingFiles from "./teamRelay/ping/PingFiles.ts";
 import * as PingPins from "./teamRelay/ping/PingPins.ts";
@@ -3731,6 +3733,7 @@ const layerWsRpc = (
         const pingState = yield* PingState.PingState;
         const pingFiles = yield* PingFiles.PingFiles;
         const pingPins = yield* PingPins.PingPins;
+        const pingWebhooks = yield* PingWebhooks.PingWebhooks;
         const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
         const teamRelayInvites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -3738,6 +3741,11 @@ const layerWsRpc = (
         const deviceService = yield* DeviceService.DeviceService;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
+        const inboxPages = PingInbox.make(
+          teamRelayChat,
+          pingState,
+          random.uuidV4().pipe(Effect.orDie),
+        );
         const serverCommandId = (tag: string) =>
           random.uuidV4().pipe(
             Effect.orDie,
@@ -4005,7 +4013,17 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayChatOverview]: () => teamRelayChat.overview,
           [WS_METHODS.teamRelayChatHistory]: (input) => teamRelayChat.history(input),
           [WS_METHODS.teamRelayChatSubscribe]: (input) =>
-            teamRelayChat.subscribe(input, { present: true }),
+            teamRelayChat
+              .subscribe(input, { present: true })
+              .pipe(
+                Stream.mapEffect((event) =>
+                  event._tag === "incoming" && event.message.rootId
+                    ? PingInbox.notification(teamRelayChat, pingState, event).pipe(
+                        Effect.orElseSucceed(() => event),
+                      )
+                    : Effect.succeed(event),
+                ),
+              ),
           [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
           [WS_METHODS.teamRelayThreadSharing]: (input) =>
             Effect.all(
@@ -4040,6 +4058,10 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayPingFileUploadUrl]: (input) => pingFiles.createUploadUrl(input),
           [WS_METHODS.teamRelayPingFileDownloadUrl]: (input) => pingFiles.createDownloadUrl(input),
           [WS_METHODS.teamRelayPingFileShare]: (input) => pingFiles.shareFile(input),
+          [WS_METHODS.teamRelayPingWebhooks]: (input) => pingWebhooks.manage(input),
+          [WS_METHODS.teamRelayPingInbox]: (input) => inboxPages.changes(input),
+          [WS_METHODS.teamRelayPingInboxOlder]: ({ subscriptionId }) =>
+            inboxPages.older(subscriptionId),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
@@ -5723,6 +5745,7 @@ export const layer = Layer.unwrap(
     const pingState = yield* PingState.PingState;
     const pingFiles = yield* PingFiles.PingFiles;
     const pingPins = yield* PingPins.PingPins;
+    const pingWebhooks = yield* PingWebhooks.PingWebhooks;
     const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
     const teamRelayInvites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -5804,6 +5827,7 @@ export const layer = Layer.unwrap(
                     Layer.succeed(PingState.PingState, pingState),
                     Layer.succeed(PingFiles.PingFiles, pingFiles),
                     Layer.succeed(PingPins.PingPins, pingPins),
+                    Layer.succeed(PingWebhooks.PingWebhooks, pingWebhooks),
                     Layer.succeed(StudioFigcraftSession.StudioFigcraftSession, studioFigcraft),
                     Layer.succeed(ProblemReportService.ProblemReportService, problemReports),
                     Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),

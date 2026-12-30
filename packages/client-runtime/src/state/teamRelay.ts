@@ -32,7 +32,7 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { createPingStateAtoms } from "./pingState.ts";
+import { createPingStateAtoms, followPingInbox } from "./pingState.ts";
 import { createPingFilesAtoms } from "./pingFilesAtoms.ts";
 
 /**
@@ -86,6 +86,11 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     ...chat,
     ...createPingStateAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
     ...createPingFilesAtoms(runtime, commandScheduler),
+    pingWebhooks: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-webhooks",
+      tag: WS_METHODS.teamRelayPingWebhooks,
+      scheduler: commandScheduler,
+    }),
     personalSlack: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:personal-slack",
       tag: WS_METHODS.teamRelayPersonalSlack,
@@ -409,6 +414,17 @@ function createTeamRelayChatAtoms<R, E>(
   });
   return {
     chatOverview,
+    pingInboxOlder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-inbox-older",
+      tag: WS_METHODS.teamRelayPingInboxOlder,
+      scheduler: commandScheduler,
+    }),
+    pingInbox: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:team-relay:ping-inbox",
+      tag: WS_METHODS.teamRelayPingInbox,
+      transform: followPingInbox,
+      idleTtlMs: 0,
+    }),
     people: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:people",
       tag: WS_METHODS.teamRelayPeople,
@@ -464,6 +480,10 @@ function createTeamRelayChatAtoms<R, E>(
           : Effect.void,
       onSuccess: ({ environmentId, input }, registry) =>
         [
+          "setEmoji",
+          "channelRules",
+          "restoreChannel",
+          "archiveChannel",
           "createChannel",
           "join",
           "leave",

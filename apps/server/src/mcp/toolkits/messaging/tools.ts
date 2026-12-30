@@ -1,3 +1,4 @@
+import { PingChannelRules, PingSetEmoji } from "@t3tools/contracts/pingAdmin";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PingFileCategory } from "@t3tools/contracts/pingFiles";
 import * as Schema from "effect/Schema";
@@ -7,11 +8,14 @@ import * as Toolkit from "effect/ai/Toolkit";
 
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const MESSAGING_CONTACTS_TOOL = "t3_messaging_contacts";
 export const MESSAGING_SEND_TOOL = "t3_messaging_send";
+export const MESSAGING_ADMIN_TOOL = "t3_messaging_admin";
+export const MESSAGING_INBOX_TOOL = "t3_messaging_inbox";
 export const MESSAGING_READ_TOOL = "t3_messaging_read";
 export const MESSAGING_FILES_TOOL = "t3_messaging_files";
 export const MESSAGING_PINS_TOOL = "t3_messaging_pins";
@@ -265,6 +269,84 @@ const BookmarksTool = Tool.make(MESSAGING_BOOKMARKS_TOOL, {
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
 
+const AdminTool = Tool.make(MESSAGING_ADMIN_TOOL, {
+  description:
+    "Change Ping only when the user asks. Use a channel's conversationId from t3_messaging_contacts as groupId. Channel admins set posting and group mention permissions. Org admins archive or restore channels and manage custom emoji. For setEmoji supply a raster image up to 256 KiB, or null to remove the name.",
+  parameters: Schema.Struct({
+    action: Schema.Union([
+      PingChannelRules,
+      PingSetEmoji,
+      Schema.TaggedStruct("restoreChannel", { groupId: ConversationId }),
+      Schema.TaggedStruct("archiveChannel", { groupId: ConversationId }),
+    ]),
+  }),
+  success: Schema.Struct({ updated: Schema.Boolean }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "Manage Ping channels and emoji")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingAdminOn);
+
+const InboxMessage = Schema.Struct({
+  conversationId: ConversationId,
+  authorName: Schema.String,
+  at: Schema.Number,
+  text: Schema.String,
+  read: Schema.Boolean,
+});
+const ThreadMessage = Schema.Struct({ ...InboxMessage.fields, rootId: Schema.String });
+const InboxTool = Tool.make(MESSAGING_INBOX_TOOL, {
+  description:
+    "Ping activity or followed threads from the last 30 days, with names, read status and IDs (default 10). Only on request: follow/unfollow by conversationId and rootId, read/unread by itemId, readAll marks all Activity read across filters. Returns the updated view without reminders or confidential DMs.",
+  parameters: Schema.Struct({
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MESSAGING_MAX_READ })),
+    ),
+    action: Schema.Literals([
+      "activity",
+      "threads",
+      "follow",
+      "unfollow",
+      "read",
+      "unread",
+      "readAll",
+    ]),
+    conversationId: Schema.optionalKey(ConversationId),
+    rootId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+    itemId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+  }),
+  success: Schema.Struct({
+    activity: Schema.Array(
+      Schema.Struct({
+        ...InboxMessage.fields,
+        itemId: Schema.String,
+        kind: Schema.String,
+        rootId: Schema.optionalKey(Schema.String),
+        reaction: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    threads: Schema.Array(
+      Schema.Struct({
+        ...ThreadMessage.fields,
+        replyCount: Schema.Number,
+        unreadCount: Schema.Number,
+        replies: Schema.Array(ThreadMessage),
+      }),
+    ),
+    hasMore: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...dependencies, PingState.PingState],
+})
+  .annotate(Tool.Title, "Manage Ping activity and threads")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingInboxOn);
+
 export const MessagingToolkit = Toolkit.make(
   ContactsTool,
   SendTool,
@@ -272,4 +354,6 @@ export const MessagingToolkit = Toolkit.make(
   FilesTool,
   PinsTool,
   BookmarksTool,
+  AdminTool,
+  InboxTool,
 );

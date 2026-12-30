@@ -21,6 +21,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { RuntimeRequestId, type BotId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TeamRelayError, TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
 import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
+import { botPostCard } from "./ping/PingBotCommands.ts";
 import { type Bot, type BotAsker } from "@t3tools/contracts/bots";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -30,7 +31,6 @@ import type { OpenWriteGrant } from "../bots/BotWriteWindows.ts";
 import type { BotService } from "../bots/BotService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
-  botPost,
   hasValidSignature,
   KIND,
   ProfileContent,
@@ -691,7 +691,13 @@ const make = Effect.gen(function* () {
       readonly onBehalfOf: string | undefined;
     },
   ) {
-    const post = botPost(input.text, input.onBehalfOf);
+    const flags = input.text.includes("\nping:")
+      ? yield* settings.getSettings.pipe(
+          Effect.map((s) => s.pingFeatures),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    const post = botPostCard(input.text, flags, input.onBehalfOf);
     yield* session.connection.publish(
       signEvent(session.secretKey, {
         kind: KIND.chat,

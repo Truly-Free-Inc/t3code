@@ -22,17 +22,21 @@ import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as PingFiles from "../../../teamRelay/ping/PingFiles.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
+import { KIND, type NostrEvent } from "../../../teamRelay/nostr.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import {
+  MESSAGING_ADMIN_TOOL,
   MESSAGING_BOOKMARKS_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_FILES_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_PINS_TOOL,
   MESSAGING_READ_TOOL,
+  MESSAGING_INBOX_TOOL,
   MESSAGING_SEND_TOOL,
   MessagingToolkit,
   layer as messagingHandlersLayer,
@@ -164,15 +168,24 @@ const seedBotHelperThread = Effect.fn("seedBotHelperThread")(function* () {
 
 const handlersWith = (
   options: {
+    readonly inbox?: boolean;
     readonly chat?: Partial<TeamRelayChat.TeamRelayChat["Service"]>;
     readonly scope?: Partial<McpInvocationContext.McpInvocationScope>;
   } = {},
 ) => {
   const recorded: Recorded = { actions: [], posts: [], histories: [] };
+  const disabled = Effect.fail(
+    new TeamRelayError({ reason: "disabled", detail: "Turn on Ping in Labs." }),
+  );
   const layer = McpToolAccess.HandlersLayer.layer(messagingHandlersLayer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         inMemoryChat(recorded, options.chat),
+        Layer.succeed(PingState.PingState, {
+          read: () => (options.inbox ? Effect.succeed({}) : disabled),
+          update: () => disabled,
+          changes: Stream.fromEffect(disabled),
+        }),
         McpToolAccessTestkit.liveThreadsLayer,
         BotThreads.layerWithProjections.pipe(
           Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -425,6 +438,7 @@ it.effect("read marks messages an agent sent", () =>
               message("01", ME, 100, "Testing.", {
                 sentByAgent: { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID },
               }),
+              message("02", ME, 101, "Webhook", { sentByWebhook: true }),
             ],
             activity: [],
             hasMore: false,
@@ -435,6 +449,7 @@ it.effect("read marks messages an agent sent", () =>
       Effect.provide(layer),
     );
     expect(result.messages[0]).toMatchObject({ fromMe: true, sentByAgent: true });
+    expect(result.messages[1]).toMatchObject({ fromMe: false });
   }),
 );
 
@@ -510,6 +525,7 @@ it.effect("every tool says clearly when Messaging is not set up or signed in", (
     });
     for (const [tool, input] of [
       [MESSAGING_CONTACTS_TOOL, {}],
+
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
       [MESSAGING_READ_TOOL, { conversationId: "general" }],
     ] as const) {
@@ -554,6 +570,8 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
       providerInstanceId: INSTANCE,
     };
     const calls = [
+      [MESSAGING_ADMIN_TOOL, { action: { _tag: "restoreChannel", groupId: "news" } }],
+      [MESSAGING_INBOX_TOOL, { action: "threads" }],
       [MESSAGING_CONTACTS_TOOL, {}],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
       [MESSAGING_READ_TOOL, { conversationId: "general" }],
@@ -586,9 +604,11 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
 it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
   const policy = { mcpServers: [], allow: ["mcp__t3-code__*", "*"], deny: [] };
   for (const tool of [
+    MESSAGING_ADMIN_TOOL,
     MESSAGING_CONTACTS_TOOL,
     MESSAGING_SEND_TOOL,
     MESSAGING_READ_TOOL,
+    MESSAGING_INBOX_TOOL,
     MESSAGING_FILES_TOOL,
     MESSAGING_PINS_TOOL,
     MESSAGING_BOOKMARKS_TOOL,
@@ -692,4 +712,57 @@ it.effect(
         title: "Updated",
       });
     }),
+);
+
+it.effect("names the disabled view and returns bounded, actionable inbox results", () =>
+  Effect.gen(function* () {
+    const disabled = yield* callTool(MESSAGING_INBOX_TOOL, { action: "threads" }).pipe(
+      Effect.provide(handlersWith().layer),
+    );
+    expect(disabled.message).toContain("Threads is off");
+    const root = "1".repeat(64);
+    const event = (id: string, created_at: number, tags: string[][]): NostrEvent => ({
+      id,
+      kind: KIND.chat,
+      content: "Hello",
+      sig: "",
+      pubkey: BRYANT_PHONE,
+      created_at,
+      tags: [["h", "general"], ["p", ME], ...tags],
+    });
+    const reply = event("2".repeat(64), 2, [["e", root, "", "root"]]);
+    const { layer } = handlersWith({
+      inbox: true,
+      chat: {
+        personSession: Effect.succeed({
+          me: ME,
+          keys: Effect.succeed([ME]),
+          secretKey: new Uint8Array(32),
+          channelReadAt: () => 0,
+          membership: Effect.succeed({
+            members: new Map([["general", event("m", 1, [])]]),
+            shared: new Set<string>(),
+          }),
+          connection: {
+            pubkey: ME,
+            query: ([filter]) => Effect.succeed(filter?.["#p"] ? [event(root, 1, []), reply] : []),
+            publish: () => Effect.void,
+            subscribe: () => Effect.void,
+            closed: Effect.never,
+          },
+        }),
+      },
+    });
+    const result = yield* callTool(MESSAGING_INBOX_TOOL, { action: "activity", limit: 1 }).pipe(
+      Effect.provide(layer),
+    );
+    expect(result.activity).toHaveLength(1);
+    expect(result.activity[0]).toMatchObject({
+      itemId: reply.id,
+      conversationId: "general",
+      rootId: root,
+      authorName: "Bryant Lee",
+      read: false,
+    });
+  }),
 );

@@ -8,6 +8,7 @@ import { T, useGT } from "gt-react";
 import { ArchiveIcon, BotIcon, HashIcon, LockIcon, UserMinusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { PingWebhooks } from "./ping/PingWebhooks";
 import { cn } from "~/lib/utils";
 import {
   AlertDialog,
@@ -439,7 +440,7 @@ export function TeamRelayChannelInfoDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {confirm === "archive"
-              ? gt`It becomes read-only for everyone. Nothing is deleted, and an admin can restore it.`
+              ? gt`It becomes read-only for everyone. Nothing is deleted. Restoring it requires a relay that supports restoring channels.`
               : channel.kind === "private"
                 ? gt`It's private, so you'll need someone in it to add you back.`
                 : gt`You can rejoin this channel from Browse channels.`}
@@ -520,6 +521,43 @@ export function TeamRelayChannelInfoDialog({
                   </div>
                 ) : null}
               </form>
+            ) : null}
+            {editable && channel.admin ? (
+              <fieldset className="grid gap-2 text-sm">
+                <legend className="mb-2 font-medium">
+                  <T>Channel permissions</T>
+                </legend>
+                {(["posting", "mentionAll"] as const).map((field) => (
+                  <label className="flex items-center justify-between gap-2" key={field}>
+                    {field === "posting"
+                      ? gt`Only admins can post in the channel`
+                      : gt`Only admins can mention everyone`}
+                    <Switch
+                      checked={channel[field] === "admins"}
+                      disabled={busy}
+                      onCheckedChange={(checked) =>
+                        void run({
+                          _tag: "channelRules",
+                          groupId: channel.groupId,
+                          ...(field === "posting"
+                            ? { posting: checked ? "admins" : "everyone" }
+                            : { mentionAll: checked ? "admins" : "everyone" }),
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+                <p className="text-messaging-muted text-xs">
+                  <T>Members can always reply in threads.</T>
+                </p>
+              </fieldset>
+            ) : null}
+            {channel.kind === "private" || channel.kind === "public" ? (
+              <PingWebhooks
+                environmentId={environmentId}
+                groupId={channel.groupId}
+                canCreate={editable}
+              />
             ) : null}
             <section className="grid gap-1.5" aria-label={gt`Members`}>
               <h3 className="font-medium text-sm">

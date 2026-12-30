@@ -94,6 +94,17 @@ import {
   TYPING_THROTTLE_SECONDS,
   typingDraft,
 } from "./presence.ts";
+import {
+  GROUP_ADMINS,
+  EMOJI_KIND,
+  channelRules,
+  changeChannel,
+  emojiTags,
+  pingDisabled,
+  readEmoji,
+  setEmoji,
+} from "./ping/PingEmoji.ts";
+import { COMMAND_TOPIC, readCommands, sendToBot } from "./ping/PingBotCommands.ts";
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
@@ -111,6 +122,10 @@ import { PING_FILES_TEMP_SUBDIR, streamCopyBlossomBlob } from "./ping/PingFilesB
 import { isBookmarkEvent, isBookmarkReaction } from "./ping/PingFilesBookmarks.ts";
 import { newestPinEvent, pinIdsFromEvent, publishChannelPin } from "./ping/PingPinsLogic.ts";
 
+type ChatSubscription = TeamRelayChatSubscribeInput & {
+  readonly inbox?: (event: NostrEvent | undefined) => boolean;
+};
+
 export class TeamRelayChat extends Context.Service<
   TeamRelayChat,
   {
@@ -123,7 +138,7 @@ export class TeamRelayChat extends Context.Service<
      * subscribed, this server sends the person's presence.
      */
     readonly subscribe: (
-      input: TeamRelayChatSubscribeInput,
+      input: ChatSubscription,
       options?: { readonly present?: boolean },
     ) => Stream.Stream<TeamRelayChatEvent, TeamRelayError>;
     readonly act: (
@@ -155,6 +170,8 @@ export interface PersonSession {
   readonly connection: RelayConnection;
   /** Every active key of this person, one per computer, this server's first; asks the relay. */
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
+  readonly membership: Effect.Effect<Membership, TeamRelayError>;
+  readonly channelReadAt: (id: string) => number;
 }
 
 export interface AgentPost {
@@ -323,7 +340,14 @@ interface Counts {
   mentionCount: number;
 }
 
+interface Membership {
+  readonly members: ReadonlyMap<string, NostrEvent>;
+  readonly shared: ReadonlySet<string>;
+}
+
 interface Session {
+  watchEmoji?: Effect.Effect<void>;
+  membership?: Membership;
   counts: Map<string, Counts>;
   revision: number;
   /** The conversations the last overview listed, and any heard from since; null before the first. */
@@ -408,6 +432,7 @@ interface LiveUpdate {
   readonly connection: RelayConnection;
   readonly event?: NostrEvent;
   readonly peopleChanged?: boolean;
+  readonly cursorsChanged?: true;
   readonly messages?: ReadonlyArray<TeamRelayChatMessage>;
   readonly ping?: boolean;
   /** A confidential DM opened once on arrival, so every subscription agrees it is new. */
@@ -423,6 +448,18 @@ interface LiveUpdate {
 const make = Effect.gen(function* () {
   const relay = yield* TeamRelay.TeamRelay;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const features = settings.getSettings.pipe(
+    Effect.map((value) => value.pingFeatures),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const customTags = (s: Session, text: string) =>
+    text.includes(":")
+      ? features.pipe(
+          Effect.flatMap((flags) =>
+            flags?.emoji ? emojiTags(relay, s.connection, text) : Effect.succeed([]),
+          ),
+        )
+      : Effect.succeed([]);
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const sockets = yield* TeamRelaySocket.TeamRelaySocket;
   const layerScope = yield* Effect.scope;
@@ -526,7 +563,7 @@ const make = Effect.gen(function* () {
         const cursorChanges = yield* Queue.sliding<void>(1);
         yield* Stream.fromQueue(cursorChanges).pipe(
           Stream.debounce("500 millis"),
-          Stream.runForEach(() => PubSub.publish(live, { connection })),
+          Stream.runForEach(() => PubSub.publish(live, { connection, cursorsChanged: true })),
           Effect.forkScoped,
         );
         const cursors = yield* openReadCursors(
@@ -632,6 +669,8 @@ const make = Effect.gen(function* () {
               created.counts.delete(groupId);
               created.revision++;
             }
+            if (event.kind === KIND.groupMembers || event.kind === KIND.threadGrant)
+              delete created.membership;
             if (event.kind === KIND.groupMembers) {
               created.counts.clear();
               created.revision++;
@@ -651,7 +690,7 @@ const make = Effect.gen(function* () {
             if (unlisted) created.listed?.add(groupId);
             const commented =
               groupId !== undefined && event.kind === KIND.chat && created.owned.has(groupId);
-            return PubSub.publishAll(live, [
+            const publish = PubSub.publishAll(live, [
               ...(unlisted || commented ? [{ connection }] : []),
               {
                 connection,
@@ -661,6 +700,13 @@ const make = Effect.gen(function* () {
                 ...(event.kind === KIND.giftWrap ? { confidential: remember(created, event) } : {}),
               },
             ]).pipe(Effect.asVoid);
+            if (event.kind !== KIND.chat || tagValue(event, "t") !== COMMAND_TOPIC) return publish;
+            return features.pipe(
+              Effect.flatMap((flags) => {
+                if (flags?.slashCommands) Queue.offerUnsafe(peopleChanges, undefined);
+                return publish;
+              }),
+            );
           },
         );
         // Subscribe to kind 39010 pins ONLY while pingFeatures.files is on (flag-off sends no REQ).
@@ -694,6 +740,17 @@ const make = Effect.gen(function* () {
           ),
           Effect.forkScoped,
         );
+        created.watchEmoji = connection
+          .subscribe("ping-emoji", [{ kinds: [EMOJI_KIND], limit: 0 }], () =>
+            features.pipe(
+              Effect.flatMap((flags) =>
+                flags?.emoji
+                  ? Queue.offer(peopleChanges, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
+            ),
+          )
+          .pipe(Scope.provide(scope));
         // Best effort: chat works without a profile, others just see a short key.
         yield* publishProfile(connection, credentials.secretKey).pipe(Effect.ignore);
         return created;
@@ -753,7 +810,7 @@ const make = Effect.gen(function* () {
           event.kind !== KIND.chat ||
           isBookmarkEvent(event) ||
           event.created_at <= count.after ||
-          mainKey(s, event.pubkey) === s.me
+          (mainKey(s, event.pubkey) === s.me && !tagValue(event, "webhook"))
         )
           continue;
         count.unreadCount++;
@@ -781,6 +838,12 @@ const make = Effect.gen(function* () {
   const overview = Effect.gen(function* () {
     const s = yield* session;
     const revision = s.revision;
+    const flags = yield* features;
+    if (flags?.emoji && s.watchEmoji) {
+      const subscribeEmoji = s.watchEmoji;
+      delete s.watchEmoji;
+      yield* subscribeEmoji;
+    }
     const now = yield* nowSeconds;
     const filesOn = (yield* chatSettings).files;
     const [
@@ -794,8 +857,10 @@ const make = Effect.gen(function* () {
       botDirectory,
       directory,
       hostBeats,
-      myPersonId,
+      identity,
       pinEvents,
+      admins,
+      emoji,
     ] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.groupMetadata] }]),
@@ -829,18 +894,30 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
         relay.call("teamrelay.whoami", []).pipe(
           Effect.flatMap(decodeIdentity),
-          Effect.map((identity): string | undefined => identity.personId),
-          Effect.orElseSucceed((): string | undefined => undefined),
+          Effect.orElseSucceed(() => undefined),
         ),
         filesOn
           ? s.connection
               .query([{ kinds: [KIND.groupPins] }])
               .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => []))
           : Effect.succeed([] as ReadonlyArray<NostrEvent>),
+        flags?.channelAdmin || flags?.webhooks
+          ? s.connection.query([{ kinds: [GROUP_ADMINS] }]).pipe(Effect.orElseSucceed(() => []))
+          : Effect.succeed([]),
+        flags?.emoji
+          ? readEmoji(s.connection).pipe(Effect.orElseSucceed(() => []))
+          : Effect.succeed([]),
         loadConfidential(s),
       ],
       { concurrency: "unbounded" },
     );
+    const myPersonId = identity?.personId;
+    const orgAdmin = identity?.orgRole === "admin" || identity?.orgRole === "super_admin";
+    const byAdmin = newestByD(admins);
+    const allowedBots = messageableBotPubkeys(botDirectory, myPersonId);
+    const commands = flags?.slashCommands
+      ? yield* readCommands(s.connection, allowedBots).pipe(Effect.orElseSucceed(() => undefined))
+      : undefined;
     const hosts = hostStatus(hostBeats, now);
     // A shared thread's create event (9007) names its local thread on the host, and its bot if any.
     const shared = [...new Set(grants.flatMap((g) => tagValue(g, "h") ?? []))];
@@ -881,6 +958,8 @@ const make = Effect.gen(function* () {
       const best = h ? grantsByGroup.get(h) : undefined;
       if (h && (!best || grant.created_at > best.created_at)) grantsByGroup.set(h, grant);
     }
+    if (revision === s.revision)
+      s.membership = { members: membersByGroup, shared: new Set(grantsByGroup.keys()) };
     const rawPinsByGroup = new Map<string, Array<string>>();
     const allPinIds: Array<string> = [];
     if (filesOn && pinEvents.length > 0) {
@@ -977,7 +1056,19 @@ const make = Effect.gen(function* () {
               visiblePinIds.has(`${groupId}:${id}`),
             )
           : [];
+      const botCommands = commands?.get(groupId)?.filter((entry) => memberKeys.includes(entry.bot));
+      const rules =
+        (flags?.channelAdmin || flags?.webhooks) && (kind === "public" || kind === "private")
+          ? channelRules(meta, byAdmin.get(groupId), s.me, orgAdmin, sameAs)
+          : undefined;
       channels.push({
+        ...(flags?.channelAdmin ? rules : {}),
+        ...(flags?.webhooks && rules?.archived
+          ? { webhookRestriction: "archived" as const }
+          : flags?.webhooks && rules?.posting && !rules.admin
+            ? { webhookRestriction: "admins" as const }
+            : {}),
+        ...(botCommands?.length ? { botCommands } : {}),
         ...(lastMessage ? { lastMessage } : {}),
         ...(groupPins.length > 0 ? { pins: groupPins } : {}),
         groupId,
@@ -1032,7 +1123,6 @@ const make = Effect.gen(function* () {
     const teamBots = new Set<string>();
     // An Admin's bot list and profile list hold everyone's bots. A bot this person cannot message
     // is left out of the people list entirely: its name, key and photo go to no client.
-    const allowedBots = messageableBotPubkeys(botDirectory, myPersonId);
     for (const pubkey of bots) {
       if (allowedBots.has(pubkey)) continue;
       bots.delete(pubkey);
@@ -1054,6 +1144,8 @@ const make = Effect.gen(function* () {
     return {
       me: s.me,
       confidentialMode: permissions.confidentialMode,
+      ...(flags?.emoji ? { emoji } : {}),
+      ...(flags?.messageActions ? { messageActions: true } : {}),
       channels: channels.sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       confidentialPeers: [...peers]
         .map(([peer, message]) => ({
@@ -1423,10 +1515,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const subscribeOnce = (
-    input: TeamRelayChatSubscribeInput,
-    mode: "agent" | "join" | "reconnect",
-  ) =>
+  const subscribeOnce = (input: ChatSubscription, mode: "agent" | "join" | "reconnect") =>
     Stream.unwrap(
       session.pipe(
         Effect.map((s) =>
@@ -1439,14 +1528,21 @@ const make = Effect.gen(function* () {
             ),
             Stream.fromPubSub(live).pipe(
               Stream.filter((item) => item.connection === s.connection),
-              Stream.mapEffect((item) =>
-                Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
+              Stream.mapEffect((item) => {
+                if (input.inbox) {
+                  return Effect.succeed<TeamRelayChatEvent[]>(
+                    (item.event || item.cursorsChanged) && input.inbox(item.event)
+                      ? [{ _tag: "overviewChanged" }]
+                      : [],
+                  );
+                }
+                return Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
                   Effect.map(([incoming, now, current]) => [
                     ...toEvents(input, s, item, now, current.receipts, current.files),
                     ...incoming,
                   ]),
-                ),
-              ),
+                );
+              }),
               Stream.flattenIterable,
             ),
           ).pipe(
@@ -1473,10 +1569,7 @@ const make = Effect.gen(function* () {
 
   // A dropped relay socket leaves the client RPC session healthy. Only retry the live
   // subscription, and refresh the directory once to cover events missed during the gap.
-  const subscribe = (
-    input: TeamRelayChatSubscribeInput,
-    options?: { readonly present?: boolean },
-  ) => {
+  const subscribe = (input: ChatSubscription, options?: { readonly present?: boolean }) => {
     if (!options?.present) return subscribeOnce(input, "agent");
     return Stream.suspend(() => {
       let reconnecting = false;
@@ -1546,6 +1639,14 @@ const make = Effect.gen(function* () {
   const act = Effect.fn("TeamRelayChat.act")(function* (action: TeamRelayChatAction) {
     const s = yield* session;
     switch (action._tag) {
+      case "setEmoji":
+        if (!(yield* features)?.emoji) return yield* pingDisabled();
+        return yield* setEmoji(relay, s, action);
+      case "botCommand":
+      case "botAction":
+        if (!(yield* features)?.[action._tag === "botAction" ? "messageActions" : "slashCommands"])
+          return yield* pingDisabled();
+        return yield* sendToBot(s, yield* overview, action);
       case "post": {
         if (action.content.trim() === "" && (action.attachments ?? []).length === 0)
           return yield* refused("Write a message or attach a file.");
@@ -1557,6 +1658,7 @@ const make = Effect.gen(function* () {
             ["h", action.groupId],
             ...(action.rootId ? threadReplyTags({ ...action, rootId: action.rootId }) : []),
             ...mentionTags(action.mentions ?? []),
+            ...(yield* customTags(s, action.content)),
             ...(action.attachments ?? []).map(attachmentTag),
           ],
           content: action.content,
@@ -1702,6 +1804,7 @@ const make = Effect.gen(function* () {
           tags: [
             ["h", action.groupId],
             ["d", action.eventId],
+            ...(yield* customTags(s, action.content)),
             ["e", action.eventId],
           ],
           content: action.content,
@@ -1834,7 +1937,7 @@ const make = Effect.gen(function* () {
       case "react": {
         const event = yield* publishAs(s, {
           kind: KIND.reaction,
-          tags: reactionTags(action),
+          tags: [...reactionTags(action), ...(yield* customTags(s, action.emoji))],
           content: action.emoji,
         });
         return { eventId: event.id };
@@ -1965,6 +2068,9 @@ const make = Effect.gen(function* () {
       }
       case "archiveChannel":
       case "restoreChannel":
+      case "channelRules":
+        if (!(yield* features)?.channelAdmin) return yield* pingDisabled();
+        return yield* changeChannel(relay, s, action);
       case "fetchAround":
         return yield* refused("This server can't do that yet. Update The Hub and try again.");
     }
@@ -2016,6 +2122,23 @@ const make = Effect.gen(function* () {
       me: s.me,
       secretKey: s.secretKey,
       connection: s.connection,
+      channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
+      membership: Effect.gen(function* () {
+        if (s.membership) return s.membership;
+        const revision = s.revision;
+        const events = yield* s.connection.query([
+          { kinds: [KIND.groupMembers], limit: 5000 },
+          { kinds: [KIND.threadGrant], "#p": [s.me], limit: 5000 },
+        ]);
+        const membership = {
+          members: newestByD(events.filter((e) => e.kind === KIND.groupMembers)),
+          shared: new Set(
+            events.flatMap((e) => (e.kind === KIND.threadGrant ? [tagValue(e, "h") ?? ""] : [])),
+          ),
+        };
+        if (revision === s.revision) s.membership = membership;
+        return membership;
+      }),
       keys: Effect.gen(function* () {
         const { pubkeys } = yield* relay
           .call("teamrelay.whoami", [])

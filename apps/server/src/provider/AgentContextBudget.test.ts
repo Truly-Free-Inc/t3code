@@ -70,6 +70,7 @@ import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as PingState from "../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../teamRelay/TeamRelayChat.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
@@ -98,6 +99,7 @@ import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReview
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as MemoryMonitor from "../resourceTelemetry/memoryMonitor/MemoryMonitor.ts";
+import * as ProblemReportService from "../problemReports/ProblemReportService.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -344,7 +346,9 @@ const layerForkToolHandlerServices = Layer.mergeAll(
   Layer.mock(BotSkills.BotSkills)({}),
   Layer.mock(BotThreads.BotThreads)({}),
   Layer.mock(TeamRelayChat.TeamRelayChat)({}),
+  Layer.mock(PingState.PingState)({}),
   Layer.mock(MemoryMonitor.MemoryMonitor)({}),
+  Layer.mock(ProblemReportService.ProblemReportService)({}),
 );
 /* oxlint-enable t3code/no-mock-soup-in-tests */
 

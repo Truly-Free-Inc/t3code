@@ -17,6 +17,11 @@ import { msg, type useMessages } from "gt-react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readPreparedConnection } from "~/state/session";
 import { teamRelayEnvironment } from "~/state/teamRelay";
+import type { TeamRelayImagePreviewSource } from "../TeamRelayAttachments";
+import {
+  cachedTeamRelayImagePreview,
+  loadTeamRelayImagePreviewFromUrl,
+} from "../teamRelayImagePreview.logic";
 
 export type PingFileUploadResult =
   | { readonly ok: true; readonly attachment: TeamRelayAttachment }
@@ -197,5 +202,28 @@ export async function fetchPingTextPreview(
     text,
     truncated: attachment.size > PING_FILES_MAX_TEXT_PREVIEW_BYTES,
     binary: false,
+  };
+}
+
+/** Switches image previews to signed streaming URLs when `pingFeatures.files` is enabled. */
+export function pingFilesImagePreviews(
+  environmentId: EnvironmentId,
+  filesEnabled: boolean,
+  fallback: TeamRelayImagePreviewSource,
+): TeamRelayImagePreviewSource {
+  if (!filesEnabled) return fallback;
+  return {
+    cached: (attachment) => cachedTeamRelayImagePreview(`${environmentId}:${attachment.sha256}`),
+    load: (attachment) =>
+      loadTeamRelayImagePreviewFromUrl(
+        `${environmentId}:${attachment.sha256}`,
+        attachment,
+        (file) =>
+          mintPingFileUrl(environmentId, {
+            sha256: file.sha256,
+            name: file.name,
+            mime: file.mime,
+          }),
+      ),
   };
 }
