@@ -218,7 +218,15 @@ export const TeamRelayChatMessage = Schema.Struct({
   attachments: Schema.Array(TeamRelayAttachment),
   /** A bot's reply: the bot thread (a shared T3 thread) that answered it. */
   botThread: Schema.optionalKey(GroupId),
-  buttons: Schema.optionalKey(Schema.Array(PingButton)),
+  sentByWebhook: Schema.optionalKey(Schema.Literal(true)),
+  buttons: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...PingButton.fields,
+        chosenBy: Schema.optionalKey(Schema.Array(Pubkey)),
+      }),
+    ),
+  ),
   /**
    * Sent by an agent for its author (tag `["t3_agent", environmentId, threadId]`), with the T3
    * thread the agent ran in when its ids fit a tag. Only the author's environment can open it.
@@ -372,6 +380,7 @@ export const TeamRelayChatChannel = Schema.Struct({
   posting: Schema.optionalKey(Schema.Literal("admins")),
   mentionAll: Schema.optionalKey(Schema.Literal("admins")),
   admin: Schema.optionalKey(Schema.Boolean),
+  webhookRestriction: Schema.optionalKey(Schema.Literals(["archived", "admins"])),
   botCommands: Schema.optionalKey(Schema.Array(PingRegistration)),
   /** Pinned messages, newest pin first (kind 39010). */
   pins: Schema.optionalKey(Schema.Array(EventId)),

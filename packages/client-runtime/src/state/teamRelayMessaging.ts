@@ -500,7 +500,7 @@ export function completeMention(draft: string, name: string): string {
 }
 
 /**
- * Moving the read cursor after opening a conversation: to the newest message from someone else,
+ * Moving the read cursor after opening a conversation: to the newest incoming message,
  * only forward, and never over a "mark unread from here" the person set until they read on.
  */
 export function readCursorAction(input: {
@@ -513,7 +513,11 @@ export function readCursorAction(input: {
   if (input.channel?.manualUnreadAfterEventId !== undefined) return null;
   let newest: TeamRelayChatMessage | undefined;
   for (const item of input.items) {
-    if (item.kind !== "message" || item.message.author === input.me) continue;
+    if (
+      item.kind !== "message" ||
+      (item.message.author === input.me && !item.message.sentByWebhook)
+    )
+      continue;
     if (newest === undefined || item.message.createdAt >= newest.createdAt) newest = item.message;
   }
   if (newest === undefined || !PUBKEY.test(newest.id)) return null;

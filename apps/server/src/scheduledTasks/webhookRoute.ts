@@ -85,7 +85,10 @@ export const layer = HttpApiBuilder.group(
         return yield* tooLarge("body_too_large");
       }
 
-      if (params.hookId.startsWith(PingWebhooks.PREFIX)) {
+      if (
+        params.hookId.startsWith(PingWebhooks.PREFIX) &&
+        (request.method === "POST" || (yield* pingWebhooks.enabled))
+      ) {
         if (request.method !== "POST")
           return json(405, { error: "method_not_allowed" }, "method_not_allowed", {
             allow: "POST",
@@ -93,7 +96,14 @@ export const layer = HttpApiBuilder.group(
         const result = yield* pingWebhooks
           .deliver(params.hookId, params.token, new TextDecoder().decode(body.value))
           .pipe(Effect.result);
-        if (Result.isFailure(result) || result.success === "missing")
+        if (Result.isFailure(result)) {
+          if (result.failure.reason === "disabled")
+            return json(404, { error: "hook_not_found" }, "not_found");
+          if (result.failure.reason === "refused")
+            return json(403, { error: "posting_refused" }, "refused");
+          return json(503, { error: "relay_unavailable" }, "unavailable");
+        }
+        if (result.success === "missing")
           return json(404, { error: "hook_not_found" }, "not_found");
         if (result.success === "invalid") return json(400, { error: "invalid_payload" }, "invalid");
         return HttpServerResponse.text("ok", { headers: { [WEBHOOK_OUTCOME_HEADER]: "accepted" } });

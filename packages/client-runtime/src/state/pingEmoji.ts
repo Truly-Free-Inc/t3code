@@ -22,21 +22,46 @@ export function pingEmojiIn(text: string, catalog: ReadonlyMap<string, PingEmoji
   return [...found];
 }
 
-/** An ambiguous command must never silently send arguments to a different bot. */
+// Keep built-in names reserved even where a particular command is unavailable.
+const builtins = new Set([
+  "remind",
+  "status",
+  "away",
+  "active",
+  "dnd",
+  "topic",
+  "rename",
+  "invite",
+  "leave",
+  "archive",
+  "msg",
+  "dm",
+  "search",
+  "saved",
+  "drafts",
+  "mentions",
+  "huddle",
+  "shrug",
+  "me",
+  "collapse",
+  "expand",
+  "shortcuts",
+  "help",
+]);
+
 export function pingBotCommands(registrations: ReadonlyArray<PingRegistration> | undefined) {
-  const all = (registrations ?? []).flatMap(({ bot, commands }) =>
-    commands.map((command) => ({
-      ...command,
-      bot,
-      id: "bot:" + bot + ":" + command.name,
-      sends: true,
-    })),
+  return (registrations ?? []).flatMap(({ bot, commands }) =>
+    commands
+      .filter(
+        (command, index) =>
+          !builtins.has(command.name) &&
+          commands.findIndex((other) => other.name === command.name) === index,
+      )
+      .map((command) => ({
+        ...command,
+        bot,
+        id: "bot:" + bot + ":" + command.name,
+        sends: true,
+      })),
   );
-  const seen = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const command of all) {
-    if (seen.has(command.name)) duplicates.add(command.name);
-    seen.add(command.name);
-  }
-  return all.filter((c) => !duplicates.has(c.name));
 }

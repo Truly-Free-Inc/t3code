@@ -420,6 +420,7 @@ it.effect("read marks messages an agent sent", () =>
               message("01", ME, 100, "Testing.", {
                 sentByAgent: { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID },
               }),
+              message("02", ME, 101, "Webhook", { sentByWebhook: true }),
             ],
             activity: [],
             hasMore: false,
@@ -430,6 +431,7 @@ it.effect("read marks messages an agent sent", () =>
       Effect.provide(layer),
     );
     expect(result.messages[0]).toMatchObject({ fromMe: true, sentByAgent: true });
+    expect(result.messages[1]).toMatchObject({ fromMe: false });
   }),
 );
 

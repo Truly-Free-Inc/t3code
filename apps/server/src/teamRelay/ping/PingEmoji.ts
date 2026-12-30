@@ -54,6 +54,11 @@ export const changeChannel = Effect.fn("Ping.changeChannel")(function* (
   >,
 ) {
   const { groupId } = action;
+  if (action._tag === "channelRules" && !action.posting && !action.mentionAll)
+    return yield* new TeamRelayError({
+      reason: "refused",
+      detail: "Choose a channel permission to change.",
+    });
   if (action._tag === "restoreChannel") {
     yield* relay.call("teamrelay.restorechannel", [groupId], s.secretKey);
   } else {
@@ -64,8 +69,8 @@ export const changeChannel = Effect.fn("Ping.changeChannel")(function* (
             kind: KIND.groupEditMetadata,
             tags: [
               ["h", groupId],
-              ["posting", action.posting],
-              ["mention_all", action.mentionAll],
+              ...(action.posting ? [["posting", action.posting]] : []),
+              ...(action.mentionAll ? [["mention_all", action.mentionAll]] : []),
             ],
           };
     yield* s.connection.publish(
@@ -82,8 +87,8 @@ export const changeChannel = Effect.fn("Ping.changeChannel")(function* (
       ]);
       if (
         !meta ||
-        (tagValue(meta, "posting") ?? "everyone") !== action.posting ||
-        (tagValue(meta, "mention_all") ?? "everyone") !== action.mentionAll
+        (action.posting && (tagValue(meta, "posting") ?? "everyone") !== action.posting) ||
+        (action.mentionAll && (tagValue(meta, "mention_all") ?? "everyone") !== action.mentionAll)
       )
         return yield* new TeamRelayError({
           reason: "refused",

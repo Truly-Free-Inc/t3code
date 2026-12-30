@@ -588,8 +588,6 @@ const make = Effect.gen(function* () {
             { kinds: [KIND.userStatus], "#d": ["general"], limit: STATUS_LOAD_LIMIT },
           ],
           (event) => {
-            if (event.kind === KIND.chat && tagValue(event, "t") === COMMAND_TOPIC)
-              Queue.offerUnsafe(peopleChanges, undefined);
             if (event.kind === KIND.profile) {
               if (event.pubkey === created.me) return Effect.void;
               created.knownKeys.add(event.pubkey);
@@ -659,7 +657,7 @@ const make = Effect.gen(function* () {
             if (unlisted) created.listed?.add(groupId);
             const commented =
               groupId !== undefined && event.kind === KIND.chat && created.owned.has(groupId);
-            return PubSub.publishAll(live, [
+            const publish = PubSub.publishAll(live, [
               ...(unlisted || commented ? [{ connection }] : []),
               {
                 connection,
@@ -669,6 +667,13 @@ const make = Effect.gen(function* () {
                 ...(event.kind === KIND.giftWrap ? { confidential: remember(created, event) } : {}),
               },
             ]).pipe(Effect.asVoid);
+            if (event.kind !== KIND.chat || tagValue(event, "t") !== COMMAND_TOPIC) return publish;
+            return features.pipe(
+              Effect.flatMap((flags) => {
+                if (flags?.slashCommands) Queue.offerUnsafe(peopleChanges, undefined);
+                return publish;
+              }),
+            );
           },
         );
         created.watchEmoji = connection
@@ -740,7 +745,7 @@ const make = Effect.gen(function* () {
           (fromOverview && count.after < oldest) ||
           event.kind !== KIND.chat ||
           event.created_at <= count.after ||
-          mainKey(s, event.pubkey) === s.me
+          (mainKey(s, event.pubkey) === s.me && !tagValue(event, "webhook"))
         )
           continue;
         count.unreadCount++;
@@ -824,7 +829,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap(decodeIdentity),
           Effect.orElseSucceed(() => undefined),
         ),
-        flags?.channelAdmin
+        flags?.channelAdmin || flags?.webhooks
           ? s.connection.query([{ kinds: [GROUP_ADMINS] }]).pipe(Effect.orElseSucceed(() => []))
           : Effect.succeed([]),
         flags?.emoji
@@ -924,10 +929,17 @@ const make = Effect.gen(function* () {
       if (grant && level === undefined) continue;
       const lastMessage = previews.get(latest.get(groupId)?.id ?? "");
       const botCommands = commands?.get(groupId)?.filter((entry) => memberKeys.includes(entry.bot));
-      channels.push({
-        ...(flags?.channelAdmin && (kind === "public" || kind === "private")
+      const rules =
+        (flags?.channelAdmin || flags?.webhooks) && (kind === "public" || kind === "private")
           ? channelRules(meta, byAdmin.get(groupId), s.me, orgAdmin, sameAs)
-          : {}),
+          : undefined;
+      channels.push({
+        ...(flags?.channelAdmin ? rules : {}),
+        ...(flags?.webhooks && rules?.archived
+          ? { webhookRestriction: "archived" as const }
+          : flags?.webhooks && rules?.posting && !rules.admin
+            ? { webhookRestriction: "admins" as const }
+            : {}),
         ...(botCommands?.length ? { botCommands } : {}),
         ...(lastMessage ? { lastMessage } : {}),
         groupId,

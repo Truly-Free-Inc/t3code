@@ -166,7 +166,7 @@ const toReadMessage = (
     id: message.id,
     authorId,
     authorName: people.nameOf(authorId),
-    fromMe: authorId === overview.me,
+    fromMe: authorId === overview.me && !message.sentByWebhook,
     sentAt: isoAt(message.createdAt),
     text: message.content,
     ...(message.sentByAgent === undefined ? {} : { sentByAgent: true as const }),

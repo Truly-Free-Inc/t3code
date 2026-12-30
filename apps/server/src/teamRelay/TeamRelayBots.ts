@@ -31,7 +31,6 @@ import type { OpenWriteGrant } from "../bots/BotWriteWindows.ts";
 import type { BotService } from "../bots/BotService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
-  botPost,
   hasValidSignature,
   KIND,
   ProfileContent,
@@ -690,16 +689,13 @@ const make = Effect.gen(function* () {
       readonly onBehalfOf: string | undefined;
     },
   ) {
-    const post = botPost(input.text, input.onBehalfOf);
-    if (post.content.includes("\nping:")) {
-      const flags = yield* settings.getSettings.pipe(
-        Effect.map((s) => s.pingFeatures),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const card = botPostCard(post.content, flags);
-      post.tags.push(...card.tags);
-      post.content = card.content;
-    }
+    const flags = input.text.includes("\nping:")
+      ? yield* settings.getSettings.pipe(
+          Effect.map((s) => s.pingFeatures),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    const post = botPostCard(input.text, flags, input.onBehalfOf);
     yield* session.connection.publish(
       signEvent(session.secretKey, {
         kind: KIND.chat,

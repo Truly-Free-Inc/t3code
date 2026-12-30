@@ -5,8 +5,8 @@ const Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 export const PingAudience = Schema.Literals(["everyone", "admins"]);
 export const PingChannelRules = Schema.TaggedStruct("channelRules", {
   groupId: GroupId,
-  posting: PingAudience,
-  mentionAll: PingAudience,
+  posting: Schema.optionalKey(PingAudience),
+  mentionAll: Schema.optionalKey(PingAudience),
 });
 
 export const PING_EMOJI_BYTES = 256 * 1024;
@@ -73,6 +73,8 @@ export const PingRunCommand = Schema.TaggedStruct("botCommand", {
   bot: Hex,
   content: Schema.String,
   rootId: Schema.optionalKey(Hex),
+  mentions: Schema.optionalKey(Schema.Array(Hex)),
+  alsoToChannel: Schema.optionalKey(Schema.Boolean),
 });
 
 /** A bot can end its reply with a single Ping JSON line. Other clients keep readable text. */
@@ -80,7 +82,7 @@ const decodeCard = Schema.decodeOption(
   Schema.fromJsonString(
     Schema.Struct({
       buttons: Schema.optionalKey(Schema.Array(PingButton)),
-      commands: Schema.optionalKey(Schema.Array(PingBotCommand)),
+      commands: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     }),
   ),
 );
@@ -91,5 +93,9 @@ export function pingBotCard(text: string) {
   if (card._tag === "None") return null;
   const { buttons, commands } = card.value;
   if (buttons && new Set(buttons.map((b) => b.id)).size !== buttons.length) return null;
-  return { text: text.slice(0, line), buttons, commands };
+  return {
+    text: text.slice(0, line),
+    buttons,
+    commands: commands?.filter(Schema.is(PingBotCommand)),
+  };
 }

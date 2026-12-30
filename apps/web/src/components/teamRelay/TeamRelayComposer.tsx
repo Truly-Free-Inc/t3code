@@ -37,6 +37,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Toggle } from "../ui/toggle";
 import {
   applyMention,
+  displayName,
   fileTooLarge,
   MAX_UPLOAD_MB,
   mentionAt,
@@ -148,8 +149,11 @@ export function TeamRelayComposer({
   const [caret, setCaret] = useState(draft.length);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [active, setActive] = useState(0);
+  const [selectedCommand, setSelectedCommand] = useState<string | null>(null);
   const changeDraft = (patch: Partial<PingDraft>) => {
     const next = { ...(draftKey ? (drafts.get(draftKey) ?? current) : current), ...patch };
+    if (patch.text !== undefined && patch.text.split(/\s/, 1)[0] !== draft.split(/\s/, 1)[0])
+      setSelectedCommand(null);
     setCurrent(next);
     if (!draftKey) return;
     if (!next.text && !next.attachments.length) drafts.delete(draftKey);
@@ -172,9 +176,13 @@ export function TeamRelayComposer({
     allowMentions && groupId
       ? pingBotCommands(overview.channels.find((c) => c.groupId === groupId)?.botCommands)
       : [];
-  const command = draft.startsWith("/")
-    ? commands.find((c) => "/" + c.name === draft.trim().split(/\s/, 1)[0])
-    : undefined;
+  const commandName = draft.startsWith("/") ? draft.split(/\s/, 1)[0] : undefined;
+  const matches = commands.filter((c) => "/" + c.name === commandName);
+  const command = selectedCommand
+    ? matches.find((c) => c.id === selectedCommand)
+    : matches.length === 1
+      ? matches[0]
+      : undefined;
   const slash = commands.length > 0 && dismissedAt !== caret && /^\/[a-z-]*$/.test(draft);
   const candidates = slash
     ? commands.filter((c) => c.name.startsWith(draft.slice(1))).slice(0, 8)
@@ -226,6 +234,7 @@ export function TeamRelayComposer({
     if ("help" in person) {
       const text = "/" + person.name + " ";
       changeDraft({ text });
+      setSelectedCommand(person.id);
       select(text.length);
       setActive(0);
       return;
@@ -276,6 +285,10 @@ export function TeamRelayComposer({
 
   const send = async (skipBotCheck = false) => {
     if (!canSend) return;
+    if (!command && (matches.length || selectedCommand)) {
+      setFailure(gt`Choose a bot from the slash menu before sending.`);
+      return;
+    }
     if (command && attachments.length) {
       setFailure(gt`Remove attachments before sending a bot command.`);
       return;
@@ -430,6 +443,9 @@ export function TeamRelayComposer({
                             {"help" in person ? (
                               <>
                                 <strong>/{person.name}</strong>
+                                <span className="truncate font-medium">
+                                  {displayName(person.bot, overview.people)}
+                                </span>
                                 <span className="truncate">
                                   {person.args} · {person.help}
                                 </span>

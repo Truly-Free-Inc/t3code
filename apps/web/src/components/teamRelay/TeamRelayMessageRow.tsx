@@ -252,7 +252,9 @@ export function TeamRelayMessageRow({
     ? (message.threadInvite.note ?? "")
     : forwarded
       ? teamRelayForwardComment(message.content)
-      : message.content;
+      : message.sentByWebhook
+        ? message.content.replace(/^\*\*Webhook\*\* · /, "")
+        : message.content;
   const react = (emoji: string) =>
     handlers.onReact(
       message,
@@ -324,6 +326,11 @@ export function TeamRelayMessageRow({
       : null;
   const meta = (
     <>
+      {message.sentByWebhook && !item.removed ? (
+        <Badge variant="outline" size="sm" className="self-center">
+          <T>Webhook</T>
+        </Badge>
+      ) : null}
       {message.sentByAgent && !item.removed ? (
         <SharedTooltipTrigger
           variant="inverted"
@@ -495,7 +502,7 @@ export function TeamRelayMessageRow({
             />
           </div>
         )}
-        {compact && (message.edited || message.pinned) && !item.removed ? (
+        {compact && (message.edited || message.pinned || message.sentByWebhook) && !item.removed ? (
           <div className="flex items-center gap-2">{meta}</div>
         ) : null}
         {!item.removed && message.threadInvite ? (
@@ -514,6 +521,7 @@ export function TeamRelayMessageRow({
         handlers.onBotAction ? (
           <PingMessageButtons
             buttons={message.buttons}
+            people={overview.people}
             disabled={busy || !can.react}
             onPick={(button) => handlers.onBotAction?.(message.id, button)}
           />

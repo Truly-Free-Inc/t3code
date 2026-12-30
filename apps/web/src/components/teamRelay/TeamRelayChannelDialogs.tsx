@@ -440,7 +440,7 @@ export function TeamRelayChannelInfoDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {confirm === "archive"
-              ? gt`It becomes read-only for everyone. Nothing is deleted, and an admin can restore it.`
+              ? gt`It becomes read-only for everyone. Nothing is deleted. Restoring it requires a relay that supports restoring channels.`
               : channel.kind === "private"
                 ? gt`It's private, so you'll need someone in it to add you back.`
                 : gt`You can rejoin this channel from Browse channels.`}
@@ -539,9 +539,9 @@ export function TeamRelayChannelInfoDialog({
                         void run({
                           _tag: "channelRules",
                           groupId: channel.groupId,
-                          posting: channel.posting ?? "everyone",
-                          mentionAll: channel.mentionAll ?? "everyone",
-                          [field]: checked ? "admins" : "everyone",
+                          ...(field === "posting"
+                            ? { posting: checked ? "admins" : "everyone" }
+                            : { mentionAll: checked ? "admins" : "everyone" }),
                         })
                       }
                     />

@@ -65,12 +65,12 @@ function Manage({ environmentId, groupId, canCreate }: Props) {
       ) : (
         <>
           <h3 className="font-medium">
-            <T>Incoming webhooks</T>
+            <T>Webhooks made on this computer</T>
           </h3>
           <p className="text-messaging-muted">
             <T>
-              Anyone with the URL can post to this channel through your account. This computer and
-              its tunnel must be on.
+              Other computers may have their own webhooks for this channel. Anyone with the URL can
+              post to this channel through your account. This computer and its tunnel must be on.
             </T>
           </p>
           {result.hookUrl ? (

@@ -1,3 +1,4 @@
+import { PingEmojiCatalog, PingEmojiGlyph, usePingImagePreviews } from "./PingEmojiAdminImages";
 import { useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -35,6 +36,9 @@ function Editor({ environmentId }: { environmentId: EnvironmentId }) {
   const [file, setFile] = useState<File | null>(null);
   const [version, setVersion] = useState(0);
   const emoji = overview.data?.emoji ?? [];
+  const source = usePingImagePreviews(environmentId);
+  const [limit, setLimit] = useState(50);
+  const matches = emoji.filter((e) => e.name.includes(name));
   const replace = emoji.some((e) => e.name === name);
   const upload = async () => {
     if (!file || !validName(name)) return;
@@ -89,12 +93,13 @@ function Editor({ environmentId }: { environmentId: EnvironmentId }) {
             {failure ?? overview.error}
           </p>
         ) : null}
-        <ul className="max-h-60 overflow-y-auto">
-          {emoji
-            .filter((e) => e.name.includes(name))
-            .slice(0, 100)
-            .map((e) => (
+        <PingEmojiCatalog emoji={emoji} source={source}>
+          <ul className="max-h-60 overflow-y-auto">
+            {matches.slice(0, limit).map((e) => (
               <li key={e.name} className="flex items-center gap-2 py-1">
+                <span className="text-2xl">
+                  <PingEmojiGlyph text={":" + e.name + ":"} />
+                </span>
                 <code className="flex-1">:{e.name}:</code>
                 <Button variant="outline" size="xs" onClick={() => setName(e.name)}>
                   <T>Replace</T>
@@ -109,7 +114,13 @@ function Editor({ environmentId }: { environmentId: EnvironmentId }) {
                 </Button>
               </li>
             ))}
-        </ul>
+          </ul>
+          {limit < matches.length ? (
+            <Button size="sm" variant="ghost" onClick={() => setLimit((n) => n + 50)}>
+              <T>Show more emoji</T>
+            </Button>
+          ) : null}
+        </PingEmojiCatalog>
       </div>
     </SettingsSection>
   );

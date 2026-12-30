@@ -3,10 +3,12 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import {
   ALICE_KEY,
   ALICE,
+  BOB,
   BOB_KEY,
   HOST,
   CAROL_KEY,
@@ -21,7 +23,14 @@ import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
-import { KIND, signEvent, tagValue, hasValidSignature, type NostrEvent } from "../nostr.ts";
+import {
+  BOT_POST_TEXT_LIMIT,
+  KIND,
+  signEvent,
+  tagValue,
+  hasValidSignature,
+  type NostrEvent,
+} from "../nostr.ts";
 import { botPostCard } from "./PingBotCommands.ts";
 import { EMOJI_KIND, GROUP_ADMINS, setEmoji, readEmoji, emojiTags } from "./PingEmoji.ts";
 import { PingWebhooks, layer } from "./PingWebhooks.ts";
@@ -29,10 +38,11 @@ import { PingWebhooks, layer } from "./PingWebhooks.ts";
 const fixture = Effect.gen(function* () {
   const fake = yield* makeFakeRelay({ checkLevels: true });
   const files = new Map([["team-relay-nostr-key", ALICE_KEY]]);
+  const disk = { full: false };
   const base = Layer.mergeAll(
     fake.http,
     fake.socket,
-    memorySecrets(files),
+    memorySecrets(files, () => disk.full),
     ManagedPolicy.layerTest(),
     Layer.succeed(ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("test-env")),
@@ -90,9 +100,115 @@ const fixture = Effect.gen(function* () {
     calls,
     fake,
     files,
+    disk,
   };
 });
 describe("Ping administration", () => {
+  const minted = Effect.gen(function* () {
+    const f = yield* fixture;
+    const result = yield* f.webhooks.manage({ _tag: "create", groupId: f.groupId });
+    const token = (f.calls[0] as string[])[2]!.split("/").at(-1)!;
+    return {
+      ...f,
+      send: (body: unknown) => f.webhooks.deliver(result.hooks[0]!.id, token, JSON.stringify(body)),
+    };
+  });
+  it.effect("webhook messages keep their signed attribution and count as unread for the host", () =>
+    Effect.gen(function* () {
+      const { send, groupId, chat } = yield* minted;
+      yield* send({ text: "Deploy" });
+      yield* chat.act({ _tag: "post", groupId, content: "**Webhook** · Spoof" });
+      const page = yield* chat.history({ conversation: { _tag: "group", groupId } });
+      expect(page.messages.find((m) => m.content.endsWith("Deploy"))?.sentByWebhook).toBe(true);
+      expect(page.messages.find((m) => m.content.endsWith("Spoof"))?.sentByWebhook).toBeUndefined();
+      expect((yield* chat.overview).channels[0]?.unreadCount).toBe(1);
+    }),
+  );
+  it.effect("bounds webhook content before publishing to the relay socket", () =>
+    Effect.gen(function* () {
+      const { send, fake } = yield* minted;
+      yield* send({ text: "a".repeat(300000) });
+      const message = fake.events.find((e) => e.kind === KIND.chat)!;
+      expect(message.content.length).toBeLessThanOrEqual(BOT_POST_TEXT_LIMIT);
+      expect(message.content.endsWith("…")).toBe(true);
+    }),
+  );
+  it.effect("a failed last-used save cannot turn a successful post into a retry", () =>
+    Effect.gen(function* () {
+      const { send, fake, disk } = yield* minted;
+      disk.full = true;
+      expect(yield* send({ text: "Done" })).toBe("accepted");
+      expect(fake.events.filter((e) => e.kind === KIND.chat)).toHaveLength(1);
+    }),
+  );
+  it.effect("does not mint hooks for replies-only members even when channel controls are off", () =>
+    Effect.gen(function* () {
+      const { settings, webhooks, groupId, fake, calls } = yield* fixture;
+      yield* settings.updateSettings({ pingFeatures: { channelAdmin: false } });
+      fake.events.push(
+        signEvent(BOB_KEY, {
+          kind: KIND.groupMetadata,
+          created_at: NOW + 100,
+          content: "",
+          tags: [["d", groupId], ["h", groupId], ["private"], ["posting", "admins"]],
+        }),
+      );
+      const error = yield* Effect.flip(webhooks.manage({ _tag: "create", groupId }));
+      expect(error.detail).toContain("admins");
+      expect(calls).toEqual([]);
+    }),
+  );
+  it.effect("converts Slack mrkdwn outside code and separates dividers from prose", () =>
+    Effect.gen(function* () {
+      const { send, fake } = yield* minted;
+      yield* send({
+        blocks: [
+          {
+            type: "section",
+            text: { type: "mrkdwn", text: "*Done* ~old~ <https://example.org|run> &amp; `*code*`" },
+          },
+          { type: "divider" },
+          { type: "section", text: { type: "plain_text", text: "*raw*" } },
+        ],
+      });
+      expect(fake.events.find((e) => e.kind === KIND.chat)?.content).toBe(
+        "**Webhook** · **Done** ~~old~~ [run](https://example.org) & `*code*`\n\n---\n\n\\*raw\\*",
+      );
+    }),
+  );
+  it.effect("only refreshes for command declarations while slash commands are on", () =>
+    Effect.gen(function* () {
+      const { chat, settings, groupId } = yield* fixture;
+      const session = yield* chat.personSession;
+      let changes = 0;
+      yield* chat.subscribe({ conversation: null }).pipe(
+        Stream.runForEach((e) =>
+          Effect.sync(() => {
+            if (e._tag === "overviewChanged" && e.people) changes++;
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("1 second");
+      for (const enabled of [false, true]) {
+        yield* settings.updateSettings({ pingFeatures: { slashCommands: enabled } });
+        yield* session.connection.publish(
+          signEvent(ALICE_KEY, {
+            kind: KIND.chat,
+            created_at: NOW,
+            content: String(enabled),
+            tags: [
+              ["h", groupId],
+              ["t", "ping-commands"],
+            ],
+          }),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(changes).toBe(enabled ? 1 : 0);
+      }
+    }),
+  );
+
   it.effect(
     "only the minted secret posts, never lists or persists it, and revocation takes effect immediately",
     () =>
@@ -121,7 +237,10 @@ describe("Ping administration", () => {
         expect(yield* webhooks.deliver(id, token, payload)).toBe("accepted");
         const messages = fake.events.filter((e) => e.kind === KIND.chat);
         expect(messages).toHaveLength(1);
-        expect(messages[0]).toMatchObject({ pubkey: ALICE, content: "**Webhook** · Deploy\nDone" });
+        expect(messages[0]).toMatchObject({
+          pubkey: ALICE,
+          content: "**Webhook** · Deploy\n\nDone",
+        });
         expect(tagValue(messages[0]!, "h")).toBe(groupId);
         expect(hasValidSignature(messages[0]!)).toBe(true);
         expect(yield* webhooks.manage({ _tag: "list", groupId })).toEqual({
@@ -178,6 +297,11 @@ describe("Ping administration", () => {
           mentionAll: "everyone",
         } as const;
         expect((yield* Effect.flip(chat.act(rules))).reason).toBe("refused");
+        yield* chat.act({ _tag: "channelRules", groupId, posting: "admins" });
+        expect(fake.events.filter((e) => e.kind === KIND.groupEditMetadata).at(-1)?.tags).toEqual([
+          ["h", groupId],
+          ["posting", "admins"],
+        ]);
         yield* settings.updateSettings({
           pingFeatures: {
             webhooks: false,
@@ -257,6 +381,25 @@ describe("Ping administration", () => {
         expect(yield* readEmoji(connection)).toEqual([]);
       }),
   );
+  it.effect("keeps valid commands and buttons when one command has a bad name", () =>
+    Effect.gen(function* () {
+      const { settings } = yield* fixture;
+      const text =
+        'Choose\nping:{"commands":[{"name":"oops!","args":"","help":"bad"},{"name":"news","args":"","help":"Show"}],"buttons":[{"id":"go","label":"Go"}]}';
+      const post = botPostCard(
+        "x".repeat(BOT_POST_TEXT_LIMIT) + text,
+        (yield* settings.getSettings).pingFeatures,
+      );
+      expect(post.content.length).toBeLessThanOrEqual(BOT_POST_TEXT_LIMIT);
+      expect(post.tags).toEqual([
+        ["ai", "bot"],
+        ["t", "ping-commands"],
+        ["ping_command", "news", "", "Show"],
+        ["ping_button", "go", "Go"],
+      ]);
+    }),
+  );
+
   it.effect("only signed member bot cards register commands and receive signed clicks", () =>
     Effect.gen(function* () {
       const { chat, groupId, fake, settings } = yield* fixture;
@@ -302,13 +445,31 @@ describe("Ping administration", () => {
       expect(reply.tags).toContainEqual(["e", card.id, "", "root"]);
       expect(reply.tags).toContainEqual(["p", CAROL]);
       expect(reply.tags).toContainEqual(["ping_click", card.id, "go"]);
+      expect((yield* chat.act(click)).eventId).not.toBe(result.eventId);
+      yield* fake.addMember(groupId, "p-bob");
       const run = yield* chat.act({
         _tag: "botCommand",
         groupId,
         bot: CAROL,
         content: "/news bikes",
+        rootId: card.id,
+        mentions: [BOB, CAROL],
+        alsoToChannel: true,
       });
-      expect(fake.events.find((e) => e.id === run.eventId)?.tags).toContainEqual(["p", CAROL]);
+      const tags = fake.events.find((e) => e.id === run.eventId)!.tags;
+      expect(tags.filter((t) => t[0] === "p")).toHaveLength(2);
+      expect(tags).toEqual(
+        expect.arrayContaining([
+          ["p", CAROL],
+          ["p", BOB],
+          ["also", "channel"],
+          ["e", card.id, "", "root"],
+        ]),
+      );
+      const refreshed = yield* chat.history({ conversation: { _tag: "group", groupId } });
+      expect(refreshed.messages.find((m) => m.id === card.id)?.buttons?.[0]?.chosenBy).toEqual([
+        ALICE,
+      ]);
       fake.bots.get(CAROL)!.state = "disabled";
       expect((yield* Effect.flip(chat.act(click))).reason).toBe("refused");
     }),

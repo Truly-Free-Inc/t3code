@@ -1,3 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useClientSettings } from "~/hooks/useSettings";
+import { teamRelayEnvironment } from "~/state/teamRelay";
+import { useAtomCommand } from "~/state/use-atom-command";
+import {
+  cachedTeamRelayImagePreview,
+  loadTeamRelayImagePreview,
+} from "../teamRelayImagePreview.logic";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { pingEmojiIn } from "@t3tools/client-runtime/state/ping-emoji";
 import type { PingEmoji } from "@t3tools/contracts/pingAdmin";
@@ -5,7 +13,7 @@ import type { Element, ElementContent, Root } from "hast";
 import {
   createContext,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useEffectEvent,
   useState,
   type ComponentProps,
@@ -17,20 +25,56 @@ import { markdownUrlTransform } from "../../chat/markdownUrlTransform";
 import { TeamRelayPeopleProvider } from "../TeamRelayProfile";
 import type { TeamRelayImagePreviewSource } from "../TeamRelayAttachments";
 
+export function usePingImagePreviews(environmentId: EnvironmentId) {
+  // Previews use their own runner: a failed one falls back to the card, with no error banner.
+  const previewDownload = useAtomCommand(teamRelayEnvironment.chatAction, {
+    label: "Messaging image preview",
+    reportFailure: false,
+  });
+  const imagePreviews: TeamRelayImagePreviewSource = {
+    cached: (attachment) => cachedTeamRelayImagePreview(`${environmentId}:${attachment.sha256}`),
+    load: (attachment) =>
+      loadTeamRelayImagePreview(
+        `${environmentId}:${attachment.sha256}`,
+        attachment,
+        async ({ sha256 }) => {
+          const result = await previewDownload({
+            environmentId,
+            input: { _tag: "download", sha256 },
+          });
+          return result._tag === "Success" ? (result.value.file ?? null) : null;
+        },
+      ),
+  };
+
+  return imagePreviews;
+}
+
 const empty: ReadonlyArray<PingEmoji> = [];
 const Images = createContext<{
   catalog: ReadonlyMap<string, PingEmoji>;
   source?: TeamRelayImagePreviewSource;
 }>({ catalog: new Map() });
+export function PingEmojiCatalog({
+  emoji,
+  source,
+  children,
+}: {
+  emoji: ReadonlyArray<PingEmoji>;
+  source: TeamRelayImagePreviewSource;
+  children: React.ReactNode;
+}) {
+  const catalog = new Map(emoji.map((item) => [item.name, item]));
+  return <Images value={{ catalog, source }}>{children}</Images>;
+}
 export function PingEmojiProvider({
   source,
   ...props
 }: ComponentProps<typeof TeamRelayPeopleProvider> & { source: TeamRelayImagePreviewSource }) {
-  const catalog = new Map((props.overview.emoji ?? empty).map((item) => [item.name, item]));
   return (
-    <Images value={{ catalog, source }}>
+    <PingEmojiCatalog emoji={props.overview.emoji ?? empty} source={source}>
       <TeamRelayPeopleProvider {...props} />
-    </Images>
+    </PingEmojiCatalog>
   );
 }
 export const usePingEmoji = () => Array.from(useContext(Images).catalog.values());
@@ -46,27 +90,42 @@ function useImages(text: string) {
     if (!source || !hashes) return;
     let live = true;
     const created = new Map<string, string>();
-    void Promise.all(
-      hashes.split(",").map(async (hash) => {
-        const item = byHash.get(hash);
-        if (!item) return;
-        const preview = await source.load({ ...item, size: 1 });
-        if (live && preview) created.set(item.sha256, URL.createObjectURL(preview.blob));
-      }),
-    ).then(() => {
-      if (live) setUrls(created);
-    });
+    const pending: Promise<void>[] = [];
+    for (const hash of hashes.split(",")) {
+      const item = byHash.get(hash);
+      if (!item) continue;
+      const attachment = { ...item, size: 1 };
+      const cached = source.cached(attachment);
+      if (cached) created.set(hash, URL.createObjectURL(cached.blob));
+      if (cached === undefined)
+        pending.push(
+          source.load(attachment).then((preview) => {
+            if (live && preview) created.set(hash, URL.createObjectURL(preview.blob));
+          }),
+        );
+    }
+    if (created.size) {
+      const ready = new Map(created);
+      queueMicrotask(() => {
+        if (live) setUrls(ready);
+      });
+    }
+    if (pending.length)
+      void Promise.all(pending).then(() => {
+        if (live) setUrls(created);
+      });
     return () => {
       live = false;
       for (const url of created.values()) URL.revokeObjectURL(url);
     };
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release this row's blob URLs when its images change or it leaves the viewport.
-  useEffect(() => load(key), [key]);
+  useLayoutEffect(() => load(key), [key]);
   return new Map(
     items.flatMap((item) => {
-      const url = urls.get(item.sha256);
-      return url ? [[":" + item.name + ":", url] as const] : [];
+      // Reserve the glyph's space while the row acquires its own object URL.
+      const url = urls.get(item.sha256) ?? (source?.cached({ ...item, size: 1 }) ? "" : undefined);
+      return url !== undefined ? [[":" + item.name + ":", url] as const] : [];
     }),
   );
 }
@@ -77,6 +136,7 @@ export function PingEmojiGlyph({ text }: { text: string }) {
 
 function CustomGlyph({ text }: { text: string }) {
   const src = useImages(text).get(text);
+  if (src === "") return <span role="img" aria-label={text} className="inline-block size-[1em]" />;
   return src ? (
     <img alt={text} src={src} className="inline-block size-[1em] object-contain" />
   ) : (
@@ -92,7 +152,7 @@ function insertEmoji(node: Root | Element, images: ReadonlyMap<string, string>) 
     if (child.type !== "text" || !child.value.includes(":")) continue;
     const parts = child.value.split(/(:[a-z0-9_+-]{2,32}:)/g).map((value): ElementContent => {
       const url = images.get(value);
-      return url
+      return url !== undefined
         ? {
             type: "element",
             tagName: "span",
@@ -104,7 +164,7 @@ function insertEmoji(node: Root | Element, images: ReadonlyMap<string, string>) 
                 "inline-block size-[1.25em] align-text-bottom bg-contain bg-center bg-no-repeat".split(
                   " ",
                 ),
-              style: `background-image:url(${url})`,
+              ...(url ? { style: `background-image:url(${url})` } : {}),
             },
             children: [],
           }
@@ -122,9 +182,10 @@ export function PingMarkdown(props: ComponentProps<typeof ChatMarkdown>) {
 
 function CustomMarkdown(props: ComponentProps<typeof ChatMarkdown>) {
   const images = useImages(props.text);
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   if (!images.size) return <ChatMarkdown {...props} />;
   const tree = wordsHast(props.text, {
-    math: false,
+    math,
     breaks: true,
     escapeHtml: true,
     insights: false,

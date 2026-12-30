@@ -16,12 +16,12 @@ import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { TeamRelay } from "../TeamRelay.ts";
 import { TeamRelayChat } from "../TeamRelayChat.ts";
-import { KIND, signEvent } from "../nostr.ts";
+import { KIND, signEvent, boundedPostText } from "../nostr.ts";
 import { pingDisabled } from "./PingEmoji.ts";
 
 export const PREFIX = "ping-";
 const isMinted = Schema.is(Schema.Struct({ hookUrl: Schema.String }));
-const textObject = Schema.Struct({ text: Schema.String });
+const textObject = Schema.Struct({ text: Schema.String, type: Schema.optionalKey(Schema.String) });
 const block = Schema.Struct({
   type: Schema.String,
   text: Schema.optionalKey(textObject),
@@ -37,6 +37,34 @@ const decodePayload = Schema.decodeOption(
   ),
 );
 
+const unescapeSlack = (value: string) =>
+  value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+const plain = (value: string) => value.replace(/[\\\x60*_[\]~<>]/g, "\\$&");
+
+// Slack uses single delimiters and angle-bracket links. Leave literal code alone.
+function mrkdwn(value: string) {
+  return value
+    .split(/(\x60{3}[\s\S]*?\x60{3}|\x60[^\x60\n]*\x60)/g)
+    .map((part, index) => {
+      if (index % 2) return part;
+      return part
+        .replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "**$1**")
+        .replace(/(?<!~)~([^~\n]+)~(?!~)/g, "~~$1~~")
+        .replace(
+          /<((?:https?:\/\/|mailto:)[^\s<>|]+)(?:\|([^<>]*))?>/g,
+          (_, url: string, label?: string) =>
+            label
+              ? "[" + plain(label) + "](" + url.replaceAll("(", "%28").replaceAll(")", "%29") + ")"
+              : "<" + url + ">",
+        );
+    })
+    .map(unescapeSlack)
+    .join("");
+}
+
+const renderText = (item: typeof textObject.Type) =>
+  item.type === "plain_text" ? plain(unescapeSlack(item.text)) : mrkdwn(item.text);
+
 function webhookText(body: string) {
   const result = decodePayload(body);
   if (result._tag === "None") return "";
@@ -46,15 +74,15 @@ function webhookText(body: string) {
       case "divider":
         return ["---"];
       case "context":
-        return b.elements?.filter(Schema.is(textObject)).map((f) => f.text) ?? [];
+        return b.elements?.filter(Schema.is(textObject)).map(renderText) ?? [];
       case "header":
       case "section":
-        return [b.text?.text, ...(b.fields ?? []).map((f) => f.text)];
+        return [b.text, ...(b.fields ?? [])].flatMap((f) => (f ? [renderText(f)] : []));
       default:
         return [];
     }
   });
-  return lines?.filter(Boolean).join("\n").trim() || text?.trim() || "";
+  return lines?.filter(Boolean).join("\n\n").trim() || mrkdwn(text?.trim() ?? "");
 }
 
 const Hook = Schema.Struct({
@@ -79,6 +107,7 @@ const refused = (detail: string) => new TeamRelayError({ reason: "refused", deta
 export class PingWebhooks extends Context.Service<
   PingWebhooks,
   {
+    readonly enabled: Effect.Effect<boolean>;
     readonly manage: (input: PingWebhookInput) => Effect.Effect<PingWebhookResult, TeamRelayError>;
     readonly deliver: (
       id: string,
@@ -125,13 +154,17 @@ export const layer = Layer.effect(
       if (input._tag === "create") {
         const view = yield* chat.overview;
         const channel = view.channels.find((c) => c.groupId === input.groupId);
-        if (
-          view.me !== pubkey ||
-          !channel?.member ||
-          !["public", "private"].includes(channel.kind) ||
-          channel.archived
-        )
+        if (view.me !== pubkey || !channel?.member || !["public", "private"].includes(channel.kind))
           return yield* refused("Choose a channel you've joined.");
+        if (
+          channel.webhookRestriction === "admins" ||
+          (channel.posting === "admins" && !channel.admin)
+        )
+          return yield* refused(
+            "Only channel admins can post here, so you can't create a webhook.",
+          );
+        if (channel.archived || channel.webhookRestriction === "archived")
+          return yield* refused("You can't create a webhook in an archived channel.");
         const environmentId = yield* environment.getEnvironmentId;
         const id = PREFIX + bytesToHex(randomBytes(12));
         const token = bytesToHex(randomBytes(32));
@@ -185,13 +218,18 @@ export const layer = Layer.effect(
           ["webhook", id],
           ["nonce", bytesToHex(randomBytes(12))],
         ],
-        content: `**Webhook** · ${text}`,
+        content: boundedPostText(`**Webhook** · ${text}`),
         created_at: Math.floor(now / 1000),
       });
       yield* s.connection.publish(event);
-      yield* save(hooks.map((h) => (h === hook ? { ...h, lastUsed: now } : h)));
+      // The relay already accepted the post. A failed timestamp write must not invite a retry.
+      yield* save(hooks.map((h) => (h === hook ? { ...h, lastUsed: now } : h))).pipe(Effect.ignore);
       return "accepted" as const;
     }, lock.withPermits(1));
-    return PingWebhooks.of({ manage, deliver });
+    const enabled = settings.getSettings.pipe(
+      Effect.map((s) => s.pingFeatures.webhooks),
+      Effect.orElseSucceed(() => false),
+    );
+    return PingWebhooks.of({ enabled, manage, deliver });
   }),
 );
