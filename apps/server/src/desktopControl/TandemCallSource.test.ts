@@ -1257,6 +1257,24 @@ it.effect("what is typed during a call and what is said each get their reply", (
   }).pipe(Effect.scoped),
 );
 
+it.effect("a second typed message gets its reply while the user speaks on", () =>
+  Effect.gen(function* () {
+    const made = yield* texting;
+    const { hears, session, fallback } = made;
+    const replies = yield* repliesOf(made);
+    const types = (id: string, text: string) =>
+      session.hear({ id: `typed:${id}`, text, final: true, typed: true });
+    yield* types("1", "mute the music");
+    yield* fallback({ actions: [reply("Muted.")] });
+    yield* hears("c1", 2, "what is", { utterance: 2 });
+    yield* types("2", "open mail");
+    yield* hears("c1", 3, "what is seventeen times three", { utterance: 2 });
+    yield* fallback({ actions: [reply("Mail is open.")] });
+    yield* fallback({ actions: [reply("I opened Mail.")] });
+    assert.deepStrictEqual(yield* Queue.takeAll(replies), ["Muted.", "Mail is open."]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("the call replies once to the same words, and not while a bubble speaks", () =>
   Effect.gen(function* () {
     const made = yield* texting;

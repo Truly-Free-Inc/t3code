@@ -166,6 +166,8 @@ export const make = Effect.gen(function* () {
   const versions = yield* Ref.make<ReadonlyArray<TandemReading.Version>>([]);
   /** The last change worth a decision. */
   const worth = yield* Ref.make({ id: "", rev: 0 });
+  /** Messages typed so far. */
+  const typedCount = yield* Ref.make(0);
   /** The utterance with a yes that an answer left out while it went on. */
   const leftOut = yield* Ref.make<string | undefined>(undefined);
   const asked = yield* Ref.make<TandemReading.Asked | undefined>(undefined);
@@ -247,6 +249,7 @@ export const make = Effect.gen(function* () {
       changedFrom: null,
       about,
       stoppedAt: stopNow.at,
+      typedCount: yield* Ref.get(typedCount),
       knows,
     });
     const { shown, ...recent } = TandemTranscript.recentWords(
@@ -469,7 +472,9 @@ export const make = Effect.gen(function* () {
       // Beside each other, a call answers what is said and the fallback what is typed.
       question?.about === "all"
         ? read
-        : TandemTranscript.wordsTo(yield* Ref.get(transcript), read, beside),
+        : beside
+          ? question.typedCount
+          : TandemTranscript.saidTo(yield* Ref.get(transcript), read),
       question?.knows ?? (yield* replies.knows),
       beside ? "beside" : "main",
     );
@@ -758,6 +763,7 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(transcript, heard.transcript);
     yield* handover.heard(words.id, heard.transcript);
     if (isNew && !echo) yield* Effect.flatMap(spoken, thread.said);
+    if (words.typed && heard.changedFrom !== null) yield* Ref.update(typedCount, (n) => n + 1);
     const from = heard.changedFrom;
     if (from !== null) {
       yield* Ref.update(decisions, (all) =>
