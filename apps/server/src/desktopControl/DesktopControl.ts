@@ -1292,7 +1292,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     >(),
   );
   const pendingUtterances = yield* Ref.make(new Map<string, UtteranceEvent>());
-  const inFlightUtterances = yield* Ref.make(new Map<string, UtteranceEvent>());
+  const inFlightUtterances = yield* Ref.make(new Set<string>());
   const voiceClient = yield* Effect.serviceOption(TruSphereVoiceClient.TruSphereVoiceClient);
   const live = Option.isSome(voiceClient)
     ? yield* LiveVoiceBridge.makeLiveVoiceBridge(voiceClient.value)
@@ -1311,7 +1311,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.andThen(Ref.set(utterances, new Map())),
     Effect.andThen(Ref.set(delivered, new Map())),
     Effect.andThen(Ref.set(pendingUtterances, new Map())),
-    Effect.andThen(Ref.set(inFlightUtterances, new Map())),
+    Effect.andThen(Ref.set(inFlightUtterances, new Set())),
     Effect.andThen(Ref.set(spokenReplies, new Map())),
   );
 
@@ -1945,12 +1945,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* ackUtterance(event.id, event.rev, "duplicate");
       return;
     }
-    const inFlight = yield* Ref.modify(inFlightUtterances, (active) => {
-      const now = active.get(event.id);
-      return [now, now === undefined ? new Map(active).set(event.id, event) : active] as const;
+    const alreadyInFlight = yield* Ref.modify(inFlightUtterances, (active) => {
+      if (active.has(event.id)) return [true, active] as const;
+      const next = new Set(active);
+      next.add(event.id);
+      return [false, next] as const;
     });
-    if (inFlight !== undefined) {
-      const existing = (yield* Ref.get(utterances)).get(event.id);
+    if (alreadyInFlight) {
       // Keep at most one pending revision per utterance; supersede any older queued one.
       type ReplaceResult =
         | { readonly kind: "duplicate" }
@@ -1960,9 +1961,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         (all): readonly [ReplaceResult, Map<string, UtteranceEvent>] => {
           const previous = all.get(event.id);
           if (previous !== undefined) {
-            // Whoever counted what is on its way is done with it once another's version waits.
-            const [, going] = TandemReading.counted(existing?.newest, inFlight);
-            const [, last] = TandemReading.counted(going, previous);
+            const [, last] = TandemReading.counted(undefined, previous);
             if (TandemReading.counted(last, event)[0] !== "newer") {
               return [{ kind: "duplicate" }, all];
             }
@@ -1989,15 +1988,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           remaining.delete(event.id);
           return [queued, remaining] as const;
         });
-        if (next !== undefined) {
-          const going = next;
-          yield* Ref.update(inFlightUtterances, (active) => new Map(active).set(event.id, going));
-        }
       }
     }).pipe(
       Effect.ensuring(
         Ref.update(inFlightUtterances, (active) => {
-          const next = new Map(active);
+          const next = new Set(active);
           next.delete(event.id);
           return next;
         }),

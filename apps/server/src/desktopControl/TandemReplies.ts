@@ -48,7 +48,11 @@ export const make = Effect.gen(function* () {
     newsCame: Ref.update(news, (count) => count + 1),
     /** The words from here on changed. */
     rewritten: (from: number) =>
-      Ref.update(answered, (all) => new Map([...all].filter(([answers, { words }]) => answers === "beside" || words <= from))),
+      Ref.update(
+        answered,
+        (all) =>
+          new Map([...all].filter(([answers, { words }]) => answers === "beside" || words <= from)),
+      ),
     telling: (threadId: ThreadId, text: string) =>
       Ref.update(spoken, ({ count }) => ({ count: count + 1, threadId, text })),
     /** The model hears of all that was said, with the next news or as a line of the talk. */
