@@ -136,6 +136,8 @@ const Shippable = Schema.Union([
 ]);
 const Access = Schema.Struct({ tokenCommand: Schema.NullOr(Schema.String) });
 
+const FACTORY_AGENTS = "factory-agents";
+
 // Every 6 hours for 30 days.
 const SHIPPABLE_CHECKS = 120;
 
@@ -144,7 +146,6 @@ export const softwareFactory = workflow(
   {
     version: 1,
     payload: Schema.Struct({ itemKey: Schema.String }),
-    concurrency: 1,
     asks: { release: "Publish a factory patch release?", help: "Factory needs a person" },
   },
   Effect.fn(function* ({ itemKey }, run) {
@@ -234,15 +235,20 @@ export const softwareFactory = workflow(
       reports: facts.reports,
       telemetry: telemetry.outcome === "done" ? telemetry.value : null,
     };
-    const reproduced = yield* agent.try("reproduce", {
-      project: config.project,
-      workspace: { type: "worktree", baseRef: tag },
-      title: `Factory ${itemKey}: reproduce`,
-      brief: reproduceBrief({ ...problem, tag }),
-      returns: Reproduced,
-      timeout: "3 hours",
-      ...model,
-    });
+    // One factory agent works at a time; a job waiting on checks or a cleared main holds nothing.
+    const reproduced = yield* within(
+      FACTORY_AGENTS,
+      { limit: 1 },
+      agent.try("reproduce", {
+        project: config.project,
+        workspace: { type: "worktree", baseRef: tag },
+        title: `Factory ${itemKey}: reproduce`,
+        brief: reproduceBrief({ ...problem, tag }),
+        returns: Reproduced,
+        timeout: "3 hours",
+        ...model,
+      }),
+    );
     if (reproduced.outcome === "failed") return yield* giveUp(`reproduce: ${reproduced.reason}`);
     if (!reproduced.value.reproduced) {
       yield* comment("not-reproduced", "could not reproduce", [reproduced.value.summary]);
@@ -256,13 +262,17 @@ export const softwareFactory = workflow(
     ]);
 
     const rehearsal = config.mode === "rehearsal";
-    const fixed = yield* agent.try("fix", {
-      thread: reproduced.thread,
-      brief: fixBrief({ itemKey, rehearsal, github: access }),
-      returns: Fixed,
-      timeout: "4 hours",
-      quiet: "45 minutes",
-    });
+    const fixed = yield* within(
+      FACTORY_AGENTS,
+      { limit: 1 },
+      agent.try("fix", {
+        thread: reproduced.thread,
+        brief: fixBrief({ itemKey, rehearsal, github: access }),
+        returns: Fixed,
+        timeout: "4 hours",
+        quiet: "45 minutes",
+      }),
+    );
     if (fixed.outcome === "failed") return yield* giveUp(`fix: ${fixed.reason}`);
     const prUrl = fixed.value.mainPrUrl;
     if (fixed.value.outcome !== "pr" || prUrl === undefined) {

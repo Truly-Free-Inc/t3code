@@ -156,7 +156,8 @@ other `/api/v1/trucode/*` routes' auth), JSON body = `ProblemReport` (≤ 1 MB, 
 ## 5. The factory (phase 3)
 
 The `software-factory` job ([`software-factory.ts`](../../automation/software-factory/software-factory.ts)),
-one at a time (`concurrency: 1`):
+with one agent working at a time (pool `factory-agents`) and one release at a time (pool
+`hub-release`). Waiting on checks or a cleared main holds neither:
 
 1. **read**: the item, its comments and its `report-*.ndjson` attachments, saved as files for the
    agents. **telemetry**: counts, versions and platforms from the Tandem reader when a report

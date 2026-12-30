@@ -123,8 +123,9 @@ release. Nothing merges and nothing is dispatched.
 
 ## Things to know
 
-- `software-factory` runs one job at a time (`concurrency: 1`). A merged fix waiting for
-  `FACTORY_SHIPPABLE_MAIN_SHA` holds that place, so later reports queue behind it.
+- One factory agent works at a time (pool `factory-agents`), and one release at a time (pool
+  `hub-release`). A job waiting on checks or on `FACTORY_SHIPPABLE_MAIN_SHA` holds neither, so
+  later reports still get worked on.
 - A job is keyed `item/<itemKey>/`, so an item gets one job. To run it again, start one by hand
   with another key: `t3 workflow start software-factory --input '{"itemKey":"HUB-7"}' --key item/HUB-7/2`.
 - Each step posts one comment ending in `factory-step:<name>` (a visible code line: Work strips
