@@ -318,6 +318,8 @@ interface ConfidentialEntry {
 
 interface Counts {
   readonly after: number;
+  /** Whether group mentions were counted, so turning them on or off counts again. */
+  readonly groupMentions: boolean;
   unreadCount: number;
   mentionCount: number;
 }
@@ -433,6 +435,11 @@ const make = Effect.gen(function* () {
   let lastActiveAt: number | null = null;
   let lastStatus: TeamRelayPresenceStatus | null = null;
   const allowTyping = makeThrottle(TYPING_THROTTLE_SECONDS);
+  /**
+   * The `@here` messages that came while this person was online, by their key and the event's id.
+   * Only then is one a mention of them, and nothing records it, so a restart forgets them.
+   */
+  const hereReached = new Set<string>();
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
   const chatSettings = settings.getSettings.pipe(
@@ -453,6 +460,41 @@ const make = Effect.gen(function* () {
       archive: false,
     })),
   );
+
+  /** Whether others see this person as online now: Do Not Disturb on any of their computers wins. */
+  const isOnline = Effect.fn("TeamRelayChat.isOnline")(function* (s: Session) {
+    const { dnd, away } = yield* chatSettings;
+    const now = yield* nowSeconds;
+    const statuses = keysOf(s, s.me).flatMap((key) => {
+      const entry = key === s.me ? undefined : s.presence.get(key);
+      return entry && entry.expiresAt > now ? [entry.status] : [];
+    });
+    if (dnd || statuses.includes("dnd")) return false;
+    return (
+      (present > 0 && presenceStatus({ dnd, away, lastActiveAt, now }) === "online") ||
+      statuses.includes("online")
+    );
+  });
+
+  const isHere = (event: NostrEvent) =>
+    event.kind === KIND.chat && groupMentionOf(event) === "here";
+
+  const recordHere = (s: Session, event: NostrEvent) =>
+    isOnline(s).pipe(
+      Effect.map((online) => {
+        if (!online) return;
+        hereReached.add(`${s.me}:${event.id}`);
+        s.counts.delete(tagValue(event, "h") ?? "");
+        s.revision++;
+      }),
+    );
+
+  /** Whether a mention of everyone is one of this person: `@here` only if they were online for it. */
+  const groupMentionReached = (
+    s: Session,
+    id: string,
+    groupMention: TeamRelayChatMessage["groupMention"],
+  ) => groupMention !== undefined && (groupMention !== "here" || hereReached.has(`${s.me}:${id}`));
 
   /**
    * Opens a wrap addressed to this person and keeps its message. `isNew` is false for one already
@@ -652,7 +694,7 @@ const make = Effect.gen(function* () {
             if (unlisted) created.listed?.add(groupId);
             const commented =
               groupId !== undefined && event.kind === KIND.chat && created.owned.has(groupId);
-            return PubSub.publishAll(live, [
+            const news = PubSub.publishAll(live, [
               ...(unlisted || commented ? [{ connection }] : []),
               {
                 connection,
@@ -662,6 +704,7 @@ const make = Effect.gen(function* () {
                 ...(event.kind === KIND.giftWrap ? { confidential: remember(created, event) } : {}),
               },
             ]).pipe(Effect.asVoid);
+            return isHere(event) ? recordHere(created, event).pipe(Effect.andThen(news)) : news;
           },
         );
         // Best effort: chat works without a profile, others just see a short key.
@@ -707,11 +750,11 @@ const make = Effect.gen(function* () {
     for (const groupId of groups) {
       const after = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }))?.at ?? -1;
       const cached = s.counts.get(groupId);
-      if (after < oldest && cached?.after === after) {
+      if (after < oldest && cached?.after === after && cached.groupMentions === groupMentions) {
         counts.set(groupId, cached);
         continue;
       }
-      counts.set(groupId, { after, unreadCount: 0, mentionCount: 0 });
+      counts.set(groupId, { after, groupMentions, unreadCount: 0, mentionCount: 0 });
       if (after < oldest) missing.push(groupId);
     }
     const tally = (events: ReadonlyArray<NostrEvent>, fromOverview: boolean) => {
@@ -729,7 +772,7 @@ const make = Effect.gen(function* () {
         count.unreadCount++;
         if (
           tagValues(event, "p").some((p) => mainKey(s, p) === s.me) ||
-          (groupMentions && groupMentionOf(event) !== undefined)
+          (groupMentions && groupMentionReached(s, event.id, groupMentionOf(event)))
         )
           count.mentionCount++;
       }
@@ -1246,37 +1289,21 @@ const make = Effect.gen(function* () {
       return Effect.succeed([]);
     return Effect.all([
       message.rootId === undefined ? Effect.succeed(false) : inThread(s, groupId, message.rootId),
-      mentionedByGroup(s, message),
+      chatSettings,
     ]).pipe(
-      Effect.map(([participating, groupMentioned]) => [
+      Effect.map(([participating, { mentions }]) => [
         {
           _tag: "incoming" as const,
           key,
           message,
           inThread: participating,
-          ...(groupMentioned ? { groupMentioned: true as const } : {}),
+          ...(mentions && groupMentionReached(s, message.id, message.groupMention)
+            ? { groupMentioned: true as const }
+            : {}),
         },
       ]),
     );
   };
-
-  /** Whether a mention of everyone reaches this person now: `@here` only while they're online. */
-  const mentionedByGroup = Effect.fn("TeamRelayChat.mentionedByGroup")(function* (
-    s: Session,
-    message: TeamRelayChatMessage,
-  ) {
-    if (message.groupMention === undefined) return false;
-    const { mentions, dnd, away } = yield* chatSettings;
-    if (!mentions || message.groupMention !== "here") return mentions;
-    const now = yield* nowSeconds;
-    return (
-      (present > 0 && presenceStatus({ dnd, away, lastActiveAt, now }) === "online") ||
-      keysOf(s, s.me).some((key) => {
-        const entry = key === s.me ? undefined : s.presence.get(key);
-        return entry?.status === "online" && entry.expiresAt > now;
-      })
-    );
-  });
 
   /** The statuses that haven't lapsed, so a new subscription knows who is around. */
   const presenceSnapshot = (s: Session) =>
@@ -1451,16 +1478,46 @@ const make = Effect.gen(function* () {
     Effect.forkIn(layerScope),
   );
 
+  // Do Not Disturb and away also change in Settings, and `/dnd` runs out: others see it at once.
+  yield* settings.streamChanges.pipe(
+    Stream.runForEach(({ pingFeatures }) =>
+      Effect.suspend(() => {
+        const s = current;
+        if (!s?.open) return Effect.void;
+        const recount = [...s.counts.values()].some(
+          (count) => count.groupMentions !== pingFeatures.mentions,
+        );
+        return sendPresence(s, false).pipe(
+          Effect.andThen(
+            recount ? PubSub.publish(live, { connection: s.connection }) : Effect.void,
+          ),
+        );
+      }),
+    ),
+    Effect.forkIn(layerScope),
+  );
+
   /** The tags of a message's group mentions, with a `p` tag for each group member in the channel. */
   const postGroupMentions = Effect.fn("TeamRelayChat.postGroupMentions")(function* (
     s: Session,
     action: Extract<TeamRelayChatAction, { _tag: "post" }>,
   ) {
-    const wanted = action.userGroups ?? [];
+    const wanted = [...new Set(action.userGroups)];
     if (action.groupMention === undefined && wanted.length === 0)
       return mentionTags(action.mentions ?? []);
     if (!(yield* chatSettings).mentions)
       return yield* refused("Group mentions are turned off on this computer.");
+    // Who may use them in a channel is the relay's rule; that they are only for channels is ours.
+    const about = yield* s.connection.query([
+      { kinds: [KIND.groupMetadata], "#d": [action.groupId] },
+      { kinds: [KIND.threadGrant], "#h": [action.groupId], "#p": [s.me] },
+    ]);
+    if (
+      about.some(
+        ({ kind, tags }) => kind === KIND.threadGrant || tags.some(([name]) => name === "dm"),
+      )
+    )
+      return yield* refused("You can mention everyone or a group only in a channel.");
     const groups: Array<UserGroup> = [];
     let members: ReadonlyArray<string> = [];
     if (wanted.length > 0) {
@@ -1505,6 +1562,8 @@ const make = Effect.gen(function* () {
       (Option.isNone(end) || until <= (yield* Clock.currentTimeMillis))
     )
       return yield* refused("Choose a time that hasn't passed.");
+    // Before saving: the change itself sends presence too.
+    lastActiveAt = yield* nowSeconds;
     yield* settings
       .updateSettings({
         ...(action.away === undefined ? {} : { messagingAway: action.away }),
@@ -1525,7 +1584,6 @@ const make = Effect.gen(function* () {
             new TeamRelayError({ reason: "failed", detail: "The Hub couldn't save your status." }),
         ),
       );
-    lastActiveAt = yield* nowSeconds;
     yield* sendPresence(s, false);
   });
 

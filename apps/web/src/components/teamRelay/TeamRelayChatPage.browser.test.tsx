@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   status: null as unknown,
   cards: null as unknown,
   configs: new Map<string, unknown>(),
+  historyError: null as string | null,
   run: vi.fn(
     async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
       _tag: "Success",
@@ -80,7 +81,7 @@ vi.mock("~/state/query", () => ({
   ) => ({
     data: atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
-    error: null,
+    error: atom === "history" ? state.historyError : null,
     failure: null,
     refresh: () => {},
   }),
@@ -157,6 +158,7 @@ const setup = (extra: Partial<typeof state> = {}) => {
     live: null,
     sharing: null,
     configs: new Map(),
+    historyError: null,
     ...extra,
   });
   state.run.mockReset();
@@ -372,7 +374,7 @@ describe("TeamRelayChatPage", () => {
     });
   });
 
-  it("shows the relay's refusal in its own words", async () => {
+  it("shows the relay's refusal in its own words, and keeps the draft", async () => {
     setup();
     state.run.mockImplementation(async () => ({
       _tag: "Failure",
@@ -389,6 +391,7 @@ describe("TeamRelayChatPage", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("guests can message only their channel's members");
+    await expect.element(page.getByRole("textbox", { name: "Message #general" })).toHaveValue("hi");
   });
 
   it("badges a bot, and lets only the asker answer its Yes/No in the bot's thread", async () => {
@@ -1158,6 +1161,19 @@ describe("Messaging collaboration", () => {
     await expect.element(replies.getByText(/There's no \/nope command/)).toBeVisible();
     await expect.element(box).toHaveValue("/nope");
     expect(state.run).not.toHaveBeenCalledWith(post("/nope"));
+
+    await userEvent.fill(box, "/dm general");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(replies.getByText("Nobody here is called “general”.")).toBeVisible();
+  });
+
+  it("answers a command while the history can't load", async () => {
+    setup({ configs: pingFeaturesOn("slashCommands"), history: null, historyError: "Offline." });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("Offline.")).toBeVisible();
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "/help");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Commands you can use here:")).toBeVisible();
   });
 
   it("sends a leading slash as text while slash commands are off", async () => {

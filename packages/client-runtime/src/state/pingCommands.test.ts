@@ -13,6 +13,7 @@ import {
 } from "./pingCommands.ts";
 import { parsePingReminder, parsePingTime } from "./pingCommandTimes.ts";
 import {
+  pingGroupHighlights,
   pingGroupMentionFields,
   pingGroupMentionsIn,
   pingGroupTargets,
@@ -63,8 +64,29 @@ describe("slash commands", () => {
       args: "Launch week",
     });
     expect(parsePingCommand("/nope now", commands)).toEqual({ command: null, name: "nope" });
-    for (const text of ["/usr/bin is missing", " /away", "/", "and /away"])
+    for (const text of [
+      "/usr/bin is missing",
+      "/media/a.png",
+      "/index.html",
+      "//",
+      " /away",
+      "/",
+      "and /away",
+    ])
       expect(parsePingCommand(text, commands)).toBeNull();
+  });
+
+  it("never lets a mistyped command through as a message", () => {
+    const commands = pingCommandsFor(context("public"), () => true);
+    for (const [text, name] of [
+      ["/dnd30m", "dnd30m"],
+      ["/remind_me call HR at 3pm", "remind_me"],
+      ["/remind_me: call HR at 3pm", "remind_me:"],
+      ["/status:palm_tree: out", "status:palm_tree:"],
+      ["/away.", "away."],
+      ["/dnd—1h", "dnd—1h"],
+    ])
+      expect(parsePingCommand(text!, commands)).toEqual({ command: null, name });
   });
 
   it("reads a status's emoji as a character or a shortcode", () => {
@@ -196,7 +218,34 @@ describe("group mentions", () => {
       pingGroupMentionFields(pingGroupMentionsIn(draft, targets(), [overview.people[1]!]));
     expect(fields("@here and @Everyone, look")).toEqual({ groupMention: "everyone" });
     expect(fields("ask @eng")).toEqual({ userGroups: ["g1"] });
-    for (const text of ["@Channel Ops hi", "me@here.test", "@channels", "@eng-leads"])
+    for (const text of ["@Channel Ops hi", "me@here.test", "@here.test", "@channels", "@eng-leads"])
       expect(fields(text)).toEqual({});
+  });
+
+  it("marks a group as the reader's only when they are in it, and never on their own message", () => {
+    const [laptop, ops] = [key("f"), { id: "g2", handle: "ops" }];
+    const eng = { id: "g1", handle: "eng" };
+    const people = [...overview.people, { pubkey: laptop, displayName: "Me", sameAs: me }];
+    const mine = (
+      message: Partial<Parameters<typeof pingGroupHighlights>[0]>,
+      userGroups?: typeof overview.userGroups,
+    ) =>
+      pingGroupHighlights(
+        { author: ann, content: "", ...message },
+        { me, people, ...(userGroups ? { userGroups } : {}) },
+      ).flatMap(({ handle, self }) => (self ? [handle] : []));
+    expect(mine({ groupMention: "channel" })).toEqual(["channel"]);
+    for (const author of [me, laptop])
+      expect(mine({ author, groupMention: "channel", userGroups: [eng] })).toEqual([]);
+
+    // An org admin knows who is in each group.
+    const known = [...overview.userGroups, { ...ops, name: "Ops", members: [raj] }];
+    expect(mine({ mentions: [me, raj], userGroups: [eng, ops] }, known)).toEqual(["eng"]);
+
+    // Anyone else can tell only when nothing but the group explains their mention.
+    expect(mine({ content: "@eng hi", mentions: [me], userGroups: [eng] })).toEqual(["eng"]);
+    expect(mine({ content: "@eng @Me hi", mentions: [me], userGroups: [eng] })).toEqual([]);
+    expect(mine({ content: "@eng @ops", mentions: [me], userGroups: [eng, ops] })).toEqual([]);
+    expect(mine({ content: "@eng hi", mentions: [raj], userGroups: [eng] })).toEqual([]);
   });
 });

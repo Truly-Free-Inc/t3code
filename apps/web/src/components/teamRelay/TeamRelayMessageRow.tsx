@@ -275,11 +275,10 @@ export function TeamRelayMessageRow({
   const asker = message.approval?.askers.includes(overview.me) === true;
   const time = new Date(message.createdAt * 1000);
   const timeLabel = time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const groups = can.groupMentions ? pingGroupHighlights(message, overview.me) : [];
+  const groups = can.groupMentions ? pingGroupHighlights(message, overview) : [];
   const mentioned =
     !item.removed &&
-    (message.mentions?.includes(overview.me) ||
-      (!own && can.groupMentions === true && message.groupMention !== undefined));
+    (message.mentions?.includes(overview.me) || groups.some((group) => group.self));
   const hasMenu =
     !item.removed &&
     (can.reply || can.react || can.pin || can.markUnread || can.forward || (own && can.edit));

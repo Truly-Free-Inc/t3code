@@ -123,27 +123,15 @@ export function usePingSlashCommands({
   const open = (next: TeamRelayConversation) =>
     void navigate({ to: "/ping/chat", search: { c: teamRelayConversationKey(next) } });
 
-  const openConversation: Handler = async (input) => {
+  /** Opens a direct message with the people named, or answers with `missing`. */
+  const startDm = async (input: CommandInput, missing: (name: string) => string) => {
     const { args, picked, refuse } = input;
-    const named = args.replace(/^#/, "").trim().toLowerCase();
-    const target = args.startsWith("@")
-      ? undefined
-      : overview.channels.find(
-          (candidate) =>
-            (candidate.kind === "public" || candidate.kind === "private") &&
-            candidate.name.toLowerCase() === named,
-        );
-    if (target) {
-      open({ _tag: "group", groupId: target.groupId });
-      return DONE;
-    }
     const { people, rest } = pingPeopleNamed(
-      args.startsWith("@") || args.startsWith("#") ? args : `@${args}`,
+      args.startsWith("@") ? args : `@${args}`,
       overview,
       picked,
     );
-    if (people.length === 0 || rest !== "")
-      return refuse(gt`Nobody and no channel here is called “${{ name: rest || args }}”.`);
+    if (people.length === 0 || rest !== "") return refuse(missing(rest.replace(/^@/, "") || args));
     const { value, refused } = await act(
       { _tag: "startDm", people: people.map((person) => person.pubkey) },
       input,
@@ -154,13 +142,31 @@ export function usePingSlashCommands({
     return DONE;
   };
 
+  const openConversation: Handler = (input) => {
+    const { args } = input;
+    const named = args.replace(/^#/, "").trim().toLowerCase();
+    const target = args.startsWith("@")
+      ? undefined
+      : overview.channels.find(
+          (candidate) =>
+            (candidate.kind === "public" || candidate.kind === "private") &&
+            candidate.name.toLowerCase() === named,
+        );
+    if (!target)
+      return startDm(input, (name) => gt`Nobody and no channel here is called “${{ name }}”.`);
+    open({ _tag: "group", groupId: target.groupId });
+    return DONE;
+  };
+
   const setPresence =
     (away: boolean): Handler =>
     async (input) => {
       const { refused } = await act({ _tag: "setPresence", away }, input);
       if (refused) return refused;
       input.reply(
-        away ? gt`You show as away until you use /active.` : gt`You no longer show as away.`,
+        away
+          ? gt`You show as away on this computer until you use /active.`
+          : gt`You no longer show as away on this computer.`,
       );
       return DONE;
     };
@@ -235,8 +241,8 @@ export function usePingSlashCommands({
       if (refused) return refused;
       input.reply(
         until === null
-          ? gt`Do Not Disturb is off.`
-          : gt`Do Not Disturb is on until ${{ time: timeLabel(until) }}.`,
+          ? gt`Do Not Disturb is off on this computer.`
+          : gt`Do Not Disturb is on for this computer until ${{ time: timeLabel(until) }}.`,
       );
       return DONE;
     },
@@ -287,7 +293,8 @@ export function usePingSlashCommands({
     },
     msg: openConversation,
     dm: (input) => {
-      if (input.args !== "") return openConversation(input);
+      if (input.args !== "")
+        return startDm(input, (name) => gt`Nobody here is called “${{ name }}”.`);
       openMessagingDialog("dm");
       return DONE;
     },
