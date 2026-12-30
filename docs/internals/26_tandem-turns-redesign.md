@@ -27,7 +27,8 @@ Braden's decisions (2026-12-29):
 ## North star, product requirement and design principle (decided)
 
 **North star (Braden):** build it, and build the architecture so well that it feels like talking
-to a human.
+to a human. **The architecture idea, in his words:** "We're literally building a human brain here,
+built into a computer, using different models to do different things about the brain."
 
 Braden, 2026-12-29: **"Tandem needs to work like a really good product that our users use
 internally. It needs to be helpful. It should not prevent users from doing anything
@@ -91,7 +92,7 @@ the window in use and move once the target opens; with no on-screen target, near
 above.
 
 **Decided:** approval bubbles stay visible while the screen is shared, especially for demos; a
-single-window share does not show them today (question 23). Nothing is decided for Tandem's other
+single-window share does not show them today (question 21). Nothing is decided for Tandem's other
 elements during sharing.
 
 **Decided: an approval bubble follows its target when the target moves.** How is open. Braden's
@@ -133,22 +134,22 @@ How the bubble follows a moving target stays a proposal (above).
 
 ### Everything that assumes a fixed place today
 
-| Thing                                      | Fixed place today                                                             | Under the principle                                             |
-| ------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| The pill's reply bubble (`helper.answer`)  | Into the agent's `answer` callout if open, else a white bubble below the pill | Beside what it is about; with no subject, near the cursor.      |
-| The reader card (`tandem_show_answer`)     | Floating, draggable, on the active display (`ReaderPanel`)                    | Beside its subject, else near the cursor.                       |
-| Work status ("Working", the title)         | On the pill                                                                   | Each bubble's status beside the window it works in.             |
-| The bubble board                           | Planned as a client view and on the pill                                      | Each bubble beside its target; the overview near the cursor.    |
-| Notices about Tandem (`helper.notice`)     | On the pill                                                                   | Near the cursor.                                                |
-| First acknowledgement, live transcript     | Planned on the pill                                                           | Near the cursor (or on the pill if it keeps them; question 22). |
-| Path indicator (cluster or fallback)       | Planned on the pill                                                           | With the pill's lights if the pill keeps them (question 22).    |
-| Approval bubbles                           | New                                                                           | Beside the action; with no target, near the cursor.             |
-| Agent cursor status, ConfirmPill, callouts | Already beside the cursor or target                                           | Unchanged.                                                      |
+| Thing                                      | Fixed place today                                                             | Under the principle                                                                    |
+| ------------------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| The pill's reply bubble (`helper.answer`)  | Into the agent's `answer` callout if open, else a white bubble below the pill | Beside what it is about; with no subject, near the cursor.                             |
+| The reader card (`tandem_show_answer`)     | Floating, draggable, on the active display (`ReaderPanel`)                    | Beside its subject, else near the cursor.                                              |
+| Work status ("Working", the title)         | On the pill                                                                   | On the pill in one or two words (decided); each bubble's own status beside its window. |
+| The bubble board                           | Planned as a client view and on the pill                                      | Each bubble beside its target; the overview near the cursor.                           |
+| Notices about Tandem (`helper.notice`)     | On the pill                                                                   | Near the cursor.                                                                       |
+| First acknowledgement, live transcript     | Planned on the pill                                                           | The hearing-you indicator stays on the pill; the live transcript near the cursor.      |
+| Path indicator (cluster or fallback)       | Planned on the pill                                                           | With the pill's indicators.                                                            |
+| Approval bubbles                           | New                                                                           | Beside the action; with no target, near the cursor.                                    |
+| Agent cursor status, ConfirmPill, callouts | Already beside the cursor or target                                           | Unchanged.                                                                             |
 
-**The pill (open, question 22).** Braden's leaning, not a decision: it becomes just the microphone
-and an on/off control, a small controller that no longer shows answers. The orchestrating thread's
-proposal (Braden's notes page): keep the mic, on/off, Stop, the listening and screen-sharing lights,
-and a type box hidden until clicked; drop answers and work status.
+**The pill (decided).** It stays as the controller and shows what Tandem is doing now in one or
+two words, with the hearing-you indicator and a clickable microphone button. Leaning: answers mostly
+leave it, though it may show one where that makes sense. Its sizing and flicker problems are to be
+solved with Braden (question 20).
 
 **Known what-ifs** (low priority for Braden; nothing added to handle them): a bubble lands beside
 the wrong thing; the target is on a display the user is not looking at.
@@ -162,7 +163,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
 | Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. No end-of-speech wait.                                                                                                             |
 | The tool-layer approval check                            | The same, enforced so a model cannot skip it                         | Irreversible tools run only with an approval on record; a clear instruction counts. Screen clicks cannot be classed exactly (open question 9).                                                                                                                                                                  |
-| When Tandem speaks                                       | Not talking over the user, not hearing itself                        | Open (question 10). The reply's text shows on screen at once.                                                                                                                                                                                                                                                   |
+| When Tandem speaks                                       | Not talking over the user, not hearing itself                        | Never by default, only when needed (decided); with voice off, text and pointing.                                                                                                                                                                                                                                |
 | The control queue                                        | Real: two bubbles fighting over one screen                           | It holds bubbles, never the user. The user's own mouse and keyboard always win at once (as today: moving the mouse hands the cursor back and ends the batch with `stopped: "user-input"`); the queue resumes when the user is idle. Typing in the pill never queues. Work that needs no screen skips the queue. |
 | The board re-check before running pre-planned steps      | Real: clicking where a target used to be                             | Kept. It costs no user wait: it reuses a frame under 1.2 s old when nothing changed, and only steps whose targets moved are re-planned.                                                                                                                                                                         |
 | Cluster full, down, or user not on the rollout list      | Latency for the callers already on the box                           | Never refuses the user: the session drops to the subscription fallback without a prompt, the pill shows which path is live, and the last resort is today's thread path.                                                                                                                                         |
@@ -185,18 +186,18 @@ speech is the last-resort path, today's Tandem thread, which is kept unchanged.
   1.0% still changed after 0 / 1 / 2 / 3 unchanged re-reads, the latest change up to 0.9 s later
   after two. Names settle worse (27 names: 67% / 12% / 5% / 1 of 13), and some stay wrong even in
   the final transcript (Bryant → Brian, Shawn → Sean, Jon → John, Collin → Colin, March → Marge,
-  Marcus → "markers"), which bears on question 19.
+  Marcus → "markers"). Braden closed the misheard-instruction question unless numbers like these say
+  otherwise.
 - **Decisions** run continuously on the live transcript, on the call and on the fallback.
 - **Irreversible steps** need an approval, and a clear, completed instruction is itself the
   approval (next section).
-- **Speaking back** is open (question 10). _Proposal (from the orchestrating thread, not decided):_
-  speak only when useful and nobody is talking at that instant, and stop at once when the user
-  speaks, using instantaneous voice activity rather than an end-of-turn guess. The Gemini Live pill
-  already does local barge-in this way (`LiveVoiceAudio.swift` cuts playback after ~120 ms of loud
-  input). _Against:_ instantaneous silence includes breaths and half-second gaps, so Tandem may start
-  and be cut off repeatedly; in a noisy room someone is always talking; and echo cancellation is
-  needed before it speaks at all, or it hears itself (the text echo filter is a second line, not a
-  replacement).
+- **Speaking (decided).** Tandem never speaks out loud by default, and only when it needs to.
+  With Tandem voice on, it says things instead of writing them, and still draws arrows and circles;
+  with voice off, it writes and points as designed. What counts as needing to speak, and how voice
+  is turned on and off, are open (questions 10 and 27). When it does speak, it must not hear itself
+  (echo cancellation first; the text echo filter is a second line) or talk over the user; the Gemini
+  Live pill's local barge-in (`LiveVoiceAudio.swift`, ~120 ms of loud input cuts playback) is the
+  existing piece to reuse.
 
 ## Irreversible steps and approval (decided)
 
@@ -204,8 +205,8 @@ Decided by Braden:
 
 - Reads, prep and reversible actions run with no prompt.
 - **A clear, completed instruction ("send that to Brian") is itself the approval.** Tandem runs it
-  with no bubble and no confirmation. That judgement is the orchestrator model's: it is a model
-  decision, which is why question 18 is where the risk sits.
+  with no bubble and no confirmation. That judgement is the orchestrator model's; Braden closed
+  it as a design question (it comes from the orchestrator, with no written criteria).
 - **An approval bubble is only for when Tandem is not sure** the user wants the action, or the
   instruction is incomplete. It appears in advance, as soon as the conversation seems to be heading
   toward that action, so approving is instant, and it updates or pops with the words like any
@@ -240,61 +241,43 @@ actions (question 9).
 - **Merge and pop.** _Proposal:_ an approval belongs to the action it approves; on merge it moves
   with the action to the surviving bubble, and on pop it goes with the bubble.
 
-**Open, with what is at stake** (questions 18 to 21, no fix built in):
-
-1. How does Tandem judge "clear and completed" from words alone, without detecting the end of
-   speech? At stake: "delete the old invoices... except March" running before the qualifier.
-2. What happens when speech-to-text mishears, or later rewrites, a clear-sounding instruction that
-   has already run? At stake: a message sent to "Bryant" when the user said "Brian".
-3. If the bubble changes as the user says yes, which version was approved? At stake: approving
-   one recipient, text or price and getting another.
-4. Does any "yes" count while a bubble is up? At stake: a yes said to someone in the room approving
-   a send.
+**Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
+orchestrator; no criteria are written), and the case of a clear instruction that was misheard
+(closed unless the spike's numbers say otherwise). **Leaning:** any "yes" counts, more clearly soon
+after the bubble appears, with the orchestrator judging context. **Open:** which text a "yes"
+approves if the bubble changes at that moment (question 18).
 
 ## Listening: push-to-talk and stop (decided)
 
 Decided by Braden:
 
-- **Push-to-talk, next to the always-on session.** Hold a key to record, release to stop listening.
-  On release Tandem keeps going on whatever it was told to do. The key is open; his leaning is tap
-  Control, then tap and hold it, especially when Tandem is not already listening (for comparison,
-  double-tap Control opened the type box in Sentinel).
-- **Stop listening.** When told to stop, Tandem sends nothing to the orchestrator until the user
-  says something like "okay, I'm ready" or tells it to start again. Turning listening off
-  altogether must also be possible.
+- **Push-to-talk, next to the always-on session.** Hold a key to talk. **Releasing it means he is
+  done, but nothing waits for it:** speech streams to the call while the key is held, exactly as in
+  the always-on session; on release the microphone closes after the last words are heard
+  (Parakeet's final pass, 150 / 210 ms in the spike), and Tandem carries on with what it was told.
+  The release is context the orchestrator can use, never a gate any step waits on. His leaning for
+  the key: tap Control, then tap and hold.
+- **Stop listening:** a double press of Control, the pill's microphone button, or a voice command.
+  While stopped, Tandem sends nothing to the orchestrator until the user says something like "okay,
+  I'm ready" or starts it again. (Braden drops Option+Escape; today's code has Control+Option+Escape
+  as a stop-the-work shortcut, which is a different thing.) Leaning: while paused, Tandem listens
+  only for the intent to resume, with no set wake word.
 
 _Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
 differs, so there is no mode to choose.
 
 **Today's code.** The pill opens with Option-Space (a Carbon hotkey) or by holding Control and
 pressing Shift twice within 0.45 s (`SummonGesture`, read from `flagsChanged` on the event tap that
-already watches the keyboard). "Stop listening" turns the microphone off with a chime; the user doc
-describes no spoken way back on, since the microphone is off (the pill's button or an agent's
-`tandem_listening` turns it on).
+already watches the keyboard). "Stop listening" turns the microphone off with a chime, with no
+spoken way back on today (the pill's button or an agent's `tandem_listening` turns it on).
 
-**A tap-then-hold on Control alongside that:** the same event tap sees Control go down and up. A
-tap is Control down and up with no other key or click in between; the hold is a second Control press
-with no other key. The existing opener holds Control while Shift is pressed, and every normal Control
-shortcut (Control-C, Control-A, Control-click, Control-scroll zoom) presses another key or button
-while Control is down, so the gesture would end the moment another key or click arrives. Terminal
-users press Control constantly, so how often a bare tap-then-hold happens by accident is unmeasured.
-On Windows the helper already has a low-level keyboard hook (`hooks.rs`), but no microphone or pill,
-so push-to-talk has nothing to open there yet.
-
-**Open, with options and trade-offs** (questions 24 to 28, no fix built in):
-
-1. **Does releasing the key count as "I'm done"?** It is an explicit signal, which the live session
-   otherwise never needs. Counting it would give "clear and completed" a firm moment for
-   irreversible steps when push-to-talk is used; not counting it keeps one rule for both ways of
-   listening.
-2. **How to stop and start besides voice:** a key, the pill's button, or both. Voice alone cannot
-   turn listening back on if the microphone is off.
-3. **Who owns the switch:** the session cuts the audio (nothing leaves the Mac while stopped), or
-   the orchestrator ignores it (audio still flows, so "okay, I'm ready" can be heard).
-4. **What still listens while stopped:** nothing; a few set phrases on the device; or full
-   transcription on the cluster. Each step up hears "I'm ready" more reliably and sends more audio
-   off the device.
-5. **Whether "altogether" is a separate, stronger off** than "stop listening".
+**Control gestures side by side** (telling them apart is open, question 22): a double press of
+Control (stop listening), a tap then hold (push-to-talk) and Control held with Shift twice (open the
+pill) all start with Control going down, and a tap-then-hold begins exactly like a double press, so
+one of them has to wait to see whether the second press is held. Every normal Control shortcut
+presses another key or button while Control is down, which rules it out of all three. How often a
+bare double press happens by accident (terminal users press Control constantly) is unmeasured. On
+Windows the helper has a low-level keyboard hook (`hooks.rs`) but no microphone or pill.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -391,8 +374,8 @@ generation is cut and redone on the longer prefix, which is cheap because the pr
 orchestrator, which sees every bubble, decides whether anything stops.
 
 **What it does not fix by itself.** Acting while the user talks means acting on words that may
-change. Newer words replace older actions; for irreversible steps, judging "clear and completed"
-without an end of speech is open (question 18).
+change. Newer words replace older actions; for irreversible steps, whether an instruction is clear
+and completed is the orchestrator's judgement.
 
 **The strongest case against.** Two parts.
 
@@ -934,16 +917,25 @@ phases in this doc; each ships behind the setting and a person turns it on.
   answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show
   during screen sharing, and hide, move to the window's edge, go away or offer recovery when the
   target is covered, scrolled away, closed or its app crashes.
-- **Listening:** push-to-talk next to the always-on session; "stop listening" holds until the user
-  says they are ready; listening can be turned off altogether.
+- **Listening:** push-to-talk next to the always-on session (release means done, nothing waits for
+  it); double press Control, the mic button or voice stops listening until the user is ready.
+- **Speaking:** never by default, only when needed; voice on says instead of writes, still points.
+- **The pill:** the controller, with one or two words of status, the hearing indicator and the mic.
+- **Architecture idea:** a human brain built into a computer, with different models doing
+  different parts.
 - **Bubbles** are a `kind: "bubble"` thread. **Rollout:** Braden and a few others first.
 - **Still open:** when a bubble may start (17) and the orchestrator model (1).
 
 ## Open questions for Braden
 
-1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 16 callers
-   under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the rollout,
-   and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
+Closed: how Tandem decides an instruction is clear and completed (it comes from the orchestrator;
+no criteria are written), and what happens when a clear instruction was misheard (closed unless the
+spike's numbers say otherwise). Answered: things with no target go near the cursor; releasing
+push-to-talk means done; how to stop listening; Tandem never speaks by default.
+
+1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 12 to 16
+   callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
+   rollout, and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the cluster inside the call's audio, or on the Mac?
@@ -951,19 +943,18 @@ phases in this doc; each ships behind the setting and a person turns it on.
    back to Apple `SpeechTranscriber` when it is not installed?
 5. **What is shared on merge:** short findings notes (recommended), the survivor reading the
    other's thread, or prepared screen state only?
-6. **Queue fairness:** corrections first, then approved actions, then the rest is the proposal. Slice length?
-   Should a bubble that has waited long jump ahead?
+6. **Queue fairness:** corrections first, then approved actions, then the rest is the proposal.
+   Slice length? Should a bubble that has waited long jump ahead?
 7. **Limits on speculative bubbles:** a cap on live bubbles, or none?
 8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
    someone has several subscriptions?
 9. **Irreversible shell and screen actions:** the tool-layer check covers classed tools The Hub
-   can see. A provider's shell runs outside it unless the bubble runs in a permission mode that asks,
-   and a shell command or a click on Send cannot be classed exactly. How should approval cover them?
-   At stake: an irreversible step with no approval, against blocking harmless commands and clicks.
-10. **When Tandem speaks back,** given it never waits for the end of speech? At stake: talking
-    over the user, being cut off by another voice, hearing itself. And a timed fade for replies?
-11. **The decision engine on the fallback:** make it the board judge (351 ms median warm, 5 of 5 on a
-    small set) with its own caller label, after a larger test set, or send every ask to the model?
+   can see. A provider's shell runs outside it unless the bubble runs in a permission mode that
+   asks, and a shell command or a click on Send cannot be classed exactly. How should approval cover
+   them? At stake: an irreversible step with no approval, against blocking harmless commands.
+10. **What counts as needing to speak** (with voice on), given Tandem never speaks by default?
+11. **The decision engine on the fallback:** make it the board judge (351 ms median warm, 5 of 5 on
+    a small set) with its own caller label, after a larger test set, or send every ask to the model?
 12. **The fallback model's transport:** accept a hidden internal thread for its provider session,
     or build a thread-less provider session first?
 13. **The live board after a restart:** acceptable to lose it (threads and ledger tasks survive), or
@@ -972,26 +963,29 @@ phases in this doc; each ships behind the setting and a person turns it on.
     Google")? This would be new, so it is not in the design unless you ask.
 15. **The promotion triggers:** code changes or a worktree, a long task, a linked pull request, a
     delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
-16. **`steer` on tentative words:** decisions mid-speech give the add-versus-steer misread more
-    chances. The product requirement leans toward allowing `steer` from any decision and measuring
-    the misread, rather than limiting it to correction words. Agree?
+16. **`steer` on tentative words:** the product requirement leans toward allowing `steer` from any
+    decision and measuring the misread, rather than limiting it to correction words. Agree?
 17. **When a bubble may start:** (a) action and target present, (b)/(b') plus steadiness, (c) a
     verb-plus-noun rule, or (d) first guess and pop? The spike's live numbers favour (a) or (d).
-18. **Judging "clear and completed":** how does Tandem tell from words alone, without detecting the
-    end of speech? "Delete the old invoices... except March" sounds complete before the qualifier.
-19. **Misheard or rewritten after it ran:** what happens when speech-to-text mishears, or later
-    rewrites, a clear-sounding instruction that has already run? "Brian" heard as "Bryant".
-20. **Which version was approved:** if the bubble changes as the user says yes, which one counts?
-    At stake: approving one recipient, text or price and getting another.
-21. **Which yes counts:** does any "yes" count while an approval bubble is up? At stake: a yes
-    said to someone in the room approving a send.
-22. **The pill's job:** Braden leans toward just the microphone and an on/off control (the proposal
-    keeps mic, on/off, Stop, lights and a hidden type box). Agree?
-23. **Following a moving target:** how (Accessibility element, window id plus offset, visual
+18. **Which text a "yes" approves** if the approval bubble changes at that moment. At stake:
+    approving one recipient, text or price and getting another.
+19. **Any "yes" counts** (leaning): more clearly soon after the bubble appears, with the
+    orchestrator judging context. Confirm?
+20. **The pill, to solve together** (no fixes designed yet): the icon is hard to make out; it
+    should keep one size instead of snapping between widths (today `Launcher.swift` recomputes the
+    width from its text on each layout: 108–220 pt listening, 120–320 otherwise, 429 composing);
+    "thinking" flickers (`agentWorking` and `agentFinished` toggle it every turn); and it grows when
+    the Stop button appears (the button exists only while working, and the height goes from 36 to
+    38 pt). Leaning: answers mostly leave the pill, though it may show one where it makes sense.
+21. **Following a moving target:** how (Accessibility element, window id plus offset, visual
     matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
     bubbles must show during sharing.
-24. **Does releasing push-to-talk count as "I'm done"?** (see Listening)
-25. **Stopping and starting besides voice:** a key, the pill's button, or both?
-26. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
-27. **What listens while stopped:** nothing, set phrases on the device, or full transcription?
-28. **A separate, stronger "off altogether"?**
+22. **Telling the Control gestures apart:** double press (stop listening), tap then hold
+    (push-to-talk) and today's Control plus Shift twice (open the pill).
+23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
+24. **What listens while paused:** leaning toward only the intent to resume, no wake word. On the
+    device or on the cluster?
+25. **A complete off** in addition to pausing?
+26. **Status when several things run at once,** given the pill shows one or two words.
+27. **Voice on and off:** how Tandem voice is turned on and off, and whether approval bubbles still
+    show with voice on.
