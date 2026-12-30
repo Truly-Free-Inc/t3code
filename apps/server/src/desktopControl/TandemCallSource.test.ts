@@ -27,6 +27,7 @@ import * as TandemCallSource from "./TandemCallSource.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
+import * as TandemRules from "./TandemRules.ts";
 import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
@@ -42,6 +43,11 @@ const granted = (callId: string): TandemCallGrant => ({
 const refused = (reason: TandemCallRefusal): TandemCallGrant => ({ granted: false, reason });
 
 /** A session with a real call source; the test plays TruSphere, the Mac helper and every model. */
+const layerSettings = ServerSettings.layerTest({
+  enableDesktopControl: true,
+  tandemLiveSession: true,
+});
+
 const makeSession = Effect.gen(function* () {
   const decider = yield* Deferred.make<(answer: Answer) => Effect.Effect<void>>();
   const grants = yield* Queue.unbounded<TandemCallGrant>();
@@ -59,7 +65,7 @@ const makeSession = Effect.gen(function* () {
   const made = yield* TandemSession.make.pipe(
     Effect.provide(
       Layer.mergeAll(
-        ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
+        layerSettings,
         Layer.succeed(TandemBubbles.TandemBubbles, {
           warm: Effect.void,
           promote: () => Effect.void,
@@ -95,11 +101,14 @@ const makeSession = Effect.gen(function* () {
         }),
         Layer.effect(TandemCallSource.TandemCall, TandemCallSource.make).pipe(
           Layer.provide(
-            Layer.succeed(TandemCallClient.TandemCallClient, {
-              grant: Queue.offer(grantsAsked, undefined).pipe(Effect.andThen(Queue.take(grants))),
-              onAccountChange: (listener) =>
-                Deferred.succeed(accountIs, listener).pipe(Effect.asVoid),
-            }),
+            Layer.mergeAll(
+              layerSettings,
+              Layer.succeed(TandemCallClient.TandemCallClient, {
+                grant: Queue.offer(grantsAsked, undefined).pipe(Effect.andThen(Queue.take(grants))),
+                onAccountChange: (listener) =>
+                  Deferred.succeed(accountIs, listener).pipe(Effect.asVoid),
+              }),
+            ),
           ),
         ),
         Layer.succeed(DecisionEngine.DecisionEngine, {
@@ -1692,6 +1701,24 @@ it.effect("asks nobody again about a refused step the call has dealt with", () =
   }).pipe(Effect.scoped),
 );
 
+it.effect("a refused step that the call leaves open ends as a question", () =>
+  Effect.gen(function* () {
+    const { session, decides, drops, hears, news, reads, step } = yield* texting;
+    yield* hears("c1", 2, "and then", { utterance: 2 });
+    yield* step();
+    const question = Effect.map(session.board, ({ bubbles }) => bubbles[0]?.approval);
+    // This one is on words from before the step was refused.
+    yield* decides("c1", "d2", 1, { kind: "keep" });
+    assert.isUndefined(yield* question);
+    yield* decides("c1", "d3", 2, { kind: "keep" });
+    assert.deepInclude(yield* question, { action: "send", what: "Running late", to: "Text Sam" });
+    // The board shows it, so nobody else is asked.
+    yield* drops;
+    yield* Queue.clear(reads);
+    assert.isFalse((yield* Queue.clear(news)).some((text) => text.includes("has no approval")));
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks the fallback about a refused step while the call's microphone is off", () =>
   Effect.gen(function* () {
     const { session, news, step } = yield* texting;
@@ -1868,3 +1895,11 @@ it.effect("a typed yes counts at once, whatever the call is still hearing", () =
     assert.deepStrictEqual(yield* told, [GIVEN]);
   }).pipe(Effect.scoped),
 );
+
+it("mentions problem reports in the live rules only while they are on", () => {
+  assert.notInclude(TandemRules.orchestratorRules(false), "Report a problem");
+  for (const rules of [TandemRules.orchestratorRules, TandemRules.fallbackInstructions]) {
+    assert.lengthOf(rules(true).split(TandemRules.REPORTS_ARE_FOR_TANDEM), 2);
+    assert.strictEqual(rules(true).replace(TandemRules.REPORTS_ARE_FOR_TANDEM, ""), rules(false));
+  }
+});

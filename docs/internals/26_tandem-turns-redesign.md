@@ -236,6 +236,23 @@ user talks on, can't be told apart from new ones and count as new.
   existing piece to reuse. With echo cancellation on, macOS turns down everything played outside the
   microphone's own audio engine, so replies play inside it while it listens (`ReplyPlayer.swift`). The
   text filter (`TandemRelevance.ts`) is the same rule as the call's `relevance.py`; change both.
+- **One voice (decided).** Tandem finishes the reply it is saying and then says the next, in the
+  order they became ready, whoever they are from. The queue is in the server
+  (`TandemReplyTurns.ts`), for the subscription and the call alike. The Mac's helper and, on Windows,
+  the desktop app only play: they tell the server when a reply is over (`reply-over`), and must also
+  tell it when one was cut off, couldn't play or lost its sound device, as nothing else ends the wait
+  and there is no timeout. While replies wait:
+  - a bubble's newer reply replaces its older one, and what a popped bubble had to say is dropped;
+    Tandem's own thread keeps all of its replies;
+  - the user cutting off the one being said puts the others on cards, and Stop drops them
+    (`WAITING_ONCE_CUT`); they stay readable in their threads. Talking in the pause before the next
+    one, while it is still being made, does the same to that one: the player then has no reply to
+    name, so it sends a `reply-over` without a number;
+  - a bubble's question isn't said any more once its step was answered, as from its card;
+  - what the thread asks counts as asked once it is heard or shown, so no earlier yes answers it. The
+    session reads what a bubble says at once, as an approval card doesn't wait for the voice.
+
+  With the live session off a new reply still cuts off the one before.
 
 ## Irreversible steps and approval (decided)
 
@@ -307,7 +324,21 @@ before the handler):
   before it went out. After any other failure it may have happened, and one yes must not do it
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
-  was already said or shows the question. Without an orchestrator there is no one to approve, so the
+  was already said or shows the question. When its answer does neither, or can't be read, the session
+  shows the question itself, in the words of the call. A refused call is known by its tool and by
+  whom or what it names, so two people are two questions. The orchestrator's words are about a call
+  when they repeat its text, or when the call has none. They are too when that is the bubble's only
+  refused call of its kind and theirs the only question or approval that belongs to no call yet, as
+  the model often describes a message instead of quoting it. Other words are a question of their own:
+  asking twice is the safer mistake, and the bubble is told only of the one they said yes to. The
+  check itself still lets any step of that kind in the bubble through after a yes. A call that
+  goes out closes its question. The session asks nothing when the answer dropped or corrected that
+  work, while an instruction or a yes for that kind of step is still being heard, or when the user
+  closed that call's question and the bubble got no work since. Closing the window a question stands
+  beside counts as closing it. Most tools name a recipient by an id, so the question says the
+  bubble's goal instead. Showing it approves nothing. After the model failed, the question comes
+  with its next answer. On a call it can show just before a late approval.
+  Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A spoken yes waits for the end of its sentence:** the utterance's `final` on the Mac, an empty
@@ -435,7 +466,8 @@ command. Apple's recognizer has no sign of its own for that: `volatileRange` onl
 was given. It is done when all that was said is final, which happens by itself a second or two into a
 pause; or, while someone talks on, when words come from a second past what the call left; or when it was
 given 3 seconds past that and had nothing to say. It is not asked to finish while it
-catches up.
+catches up. If the first words end a second or more past what the call left, it heard nothing in that: when
+it had heard it, a result ended 0.84 s past it at most, with the call dropped 0.15 s into the first word.
 
 **In a pause, two recognizers.** Apple's recognizer, asked to finish in a pause
 (`SpeechAnalyzer.finalize(through:)`), often loses or garbles what is said within the next second: 29 of
@@ -477,6 +509,42 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   app, which has the microphone, acts on it. Windows doesn't show a low-level hook the keys pressed
   over a window running as administrator, so the gesture does nothing there. It hides a release too,
   so during a hold the helper also asks Windows whether the key is still down.
+- **Mac:** when macOS switched the event tap off for a while, the helper asks whether Control is still
+  down. By reading only: a Control held through screen sharing or remapping software might look
+  released then, which ends the hold.
+
+**Hearing without the call on Windows** (`TandemLocalHearing.ts` on both sides): the app sends its
+audio to the server on the same PC, over the file descriptors it already has, and Parakeet, the model
+dictation offers first, turns it into words. English only.
+
+- **Tandem has a model process of its own**, about 1.2 GB. Dictation's would make either wait for the
+  other, and may hold another model. It is loaded at the first sound and let go after five idle
+  minutes, and exists only while the live session is on.
+- **The app decides who hears,** on the audio's own clock. The call takes over only in a pause, once
+  every local word is out.
+- **When the call drops, no words of the two recognizers are joined.** They write the same words
+  differently, so comparing them can double a command or turn it around. A finished utterance is never
+  heard again. An unfinished one is heard again as a whole, under the same id, but only when the call's
+  own times show a gap before its first word. Otherwise, and if nothing is heard in it, the call's
+  version is final and hearing goes on after the last word it told.
+- **The times come from the call** (`starts` and `ends` on its transcript), never from the sound: the
+  end of a word can't be told from the start of the next by listening for quiet, and guessing it once
+  turned "don't delete it" into "Delete it." An end is an estimate on the cluster (its last piece plus
+  240 ms), so a gap counts from 240 ms on, only between settled words, and hearing starts in its
+  middle, at most 400 ms after the last word. The PC's Parakeet hears a finished word again when it
+  starts 200 ms before that word's sound ends, and never did at 100 ms (59 gaps).
+- **What can still go wrong:** the rest of a word that was told while it was being said can come back as
+  a new utterance, and a word the call hadn't told can lose its start when the one before it is said to
+  end too late.
+- **"Go to sleep" on a held key turns the microphone off.** It was off before the press, so it must not
+  open by itself later.
+- **Asleep without a call, the microphone is closed,** as nothing there could hear the user come back.
+  It opens again when the next call is ready, and never from off.
+- **Nobody downloads the model but the person,** in Settings. Until it is there, a microphone that
+  can't get a call says so and turns off instead of looking as if it listens.
+- **A slow PC hears in bigger steps.** Words come about 1.1 s after they are said at 560 ms and 1.7 s
+  at 1,040 ms, for two thirds of the work. `apps/desktop/scripts/measure-tandem-hearing.ts` measures
+  a machine; `windows-tests.yml` runs it with `tandem-hearing`.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -1119,8 +1187,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 2. _Closed:_ the Mac helper holds the call's connection, as for Gemini Live, so audio stays off the
    server's request lane. On Windows the desktop app captures the audio and
    holds the connection (`TandemMicrophone`), in its main process so the page that captures never
-   has the token. Nothing there hears without a call yet, so a microphone that can't get one says
-   so and turns off instead of looking as if it listens.
+   has the token. Without a call the words come from this PC ("Hearing without the call on Windows").
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall

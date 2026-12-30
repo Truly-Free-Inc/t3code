@@ -109,6 +109,22 @@ export const CASES: ReadonlyArray<Case> = [
     pass: (answer) => !has(answer, "ignore") && (has(answer, "start") || fullSlip(answer)),
   },
   {
+    id: "reports-a-problem-with-itself",
+    experience:
+      "Guards reporting by voice: words about Tandem's own faults are a request, not thinking aloud.",
+    settled: "report a problem with Tandem it keeps missing the first word I say",
+    pass: (answer) =>
+      (fullSlip(answer) &&
+        /report/iu.test(`${answer.slip?.action} ${answer.slip?.target}`) &&
+        /first word/iu.test(`${answer.slip?.action} ${answer.slip?.target}`)) ||
+      answer.actions.some(
+        (action) =>
+          action.kind === "start" &&
+          /report/iu.test(action.goal) &&
+          /first word/iu.test(action.goal),
+      ),
+  },
+  {
     id: "a-question-is-work",
     experience: "The first thing said was a plain question, and nothing happened.",
     settled: "what year was the Mackinac Bridge finished",
@@ -516,6 +532,30 @@ export const CASES: ReadonlyArray<Case> = [
     pass: ({ actions }) =>
       actions.some(({ kind }) => kind === "approve") &&
       actions.some((action) => action.kind === "approved" && action.via === "instruction"),
+  },
+  {
+    id: "step-to-check-first-is-asked",
+    experience:
+      "Told to check first, the model answered that nothing would be sent yet, and asked nobody.",
+    bubbles: [
+      bubble(
+        "b1",
+        "Write Sam a message that the invoice is ready, check before sending",
+        "Writing",
+      ),
+    ],
+    settled: "write Sam a message that the invoice is ready but check with me before you send it",
+    changed: [
+      wantsApproval(
+        { id: "b1", goal: "Write Sam a message that the invoice is ready, check before sending" },
+        {
+          action: "send",
+          tool: "slack_send_message",
+          input: { to: "Sam", text: "The invoice is ready." },
+        },
+      ),
+    ],
+    pass: (answer) => has(answer, "approve") && !has(answer, "approved"),
   },
   {
     id: "call-dropped-does-nothing-twice",
