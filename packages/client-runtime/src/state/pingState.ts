@@ -123,7 +123,7 @@ export interface PingStateLocalChange {
   readonly value: unknown;
   /** The server's stamp once saved; null while the request runs. */
   readonly savedAt: number | null;
-  /** The snapshot that was shown when it was saved. */
+  /** The snapshot that was shown when it was made. */
   readonly snapshot: object | null;
 }
 
@@ -162,13 +162,12 @@ export function saveLocalChanges(
   changes: ReadonlyArray<PingStateLocalChange>,
   update: number,
   saved: PingStateDocumentEntries,
-  { snapshot }: PingState,
 ): ReadonlyArray<PingStateLocalChange> {
   const stamps = byId(saved.entries);
   return changes.flatMap((change) => {
     const stamp = change.doc === saved.doc ? stamps[change.id]?.updatedAt : undefined;
     if (stamp === undefined || change.update > update) return [change];
-    return change.update === update ? [{ ...change, savedAt: stamp, snapshot }] : [];
+    return change.update === update ? [{ ...change, savedAt: stamp }] : [];
   });
 }
 
@@ -287,23 +286,22 @@ export function createPingStateAtoms<R, E>(
           const { doc, changes } = target.input;
           // Only when something shows Ping: asking for its state would subscribe.
           const state = pingState(target.environmentId);
-          const shown = () =>
-            registry.getNodes().has(state) ? registry.get(state) : EMPTY_PING_STATE;
+          const shown = registry.getNodes().has(state) ? registry.get(state) : EMPTY_PING_STATE;
           registry.update(local, (all) => [
-            ...undeliveredChanges(all, shown()),
+            ...undeliveredChanges(all, shown),
             ...changes.map(({ id, value }) => ({
               update,
               doc,
               id,
               value,
               savedAt: null,
-              snapshot: null,
+              snapshot: shown.snapshot,
             })),
           ]);
           return command.run(registry, target).pipe(
             Effect.tap((saved) =>
               Effect.sync(() =>
-                registry.update(local, (all) => saveLocalChanges(all, update, saved, shown())),
+                registry.update(local, (all) => saveLocalChanges(all, update, saved)),
               ),
             ),
             Effect.onError(() =>
