@@ -412,6 +412,8 @@
       "types": "./src/state/pingSidebar.ts",
       "default": "./src/state/pingSidebar.ts"
     },
+    "./state/ping-directory": "./src/state/pingDirectory.ts",
+    "./state/ping-search": "./src/state/pingSearch.ts",
     "./state/ping-sidebar-document": {
       "types": "./src/state/pingSidebarDocument.ts",
       "default": "./src/state/pingSidebarDocument.ts"
