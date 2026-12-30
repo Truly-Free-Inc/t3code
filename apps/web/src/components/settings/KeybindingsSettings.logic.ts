@@ -682,6 +682,9 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "messaging.search": msg("Ping: Search"),
   "messaging.previous": msg("Ping: Previous"),
   "messaging.next": msg("Ping: Next"),
+  "messaging.previousUnread": msg("Ping: Previous unread"),
+  "messaging.nextUnread": msg("Ping: Next unread"),
+  "messaging.markAllRead": msg("Ping: Mark all as read"),
 };
 
 export function commandLabel(

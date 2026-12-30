@@ -56,7 +56,8 @@ export type PingSidebarConversation = typeof PingSidebarConversation.Type;
 
 export const PingSidebarPrefs = Schema.Struct({
   hideInactiveDays: Schema.Union([Schema.Number, Schema.Literal("never")]),
-  sort: PingSidebarSort,
+  /** Absent, each list keeps its own order: channels A to Z, direct messages newest first. */
+  sort: Schema.optionalKey(PingSidebarSort),
   unreadOnly: Schema.Boolean,
   showMuted: Schema.Boolean,
 });

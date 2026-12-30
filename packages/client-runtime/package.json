@@ -380,6 +380,10 @@
       "types": "./src/state/pingSidebar.ts",
       "default": "./src/state/pingSidebar.ts"
     },
+    "./state/ping-sidebar-document": {
+      "types": "./src/state/pingSidebarDocument.ts",
+      "default": "./src/state/pingSidebarDocument.ts"
+    },
     "./state/team-relay-messaging": {
       "types": "./src/state/teamRelayMessaging.ts",
       "default": "./src/state/teamRelayMessaging.ts"

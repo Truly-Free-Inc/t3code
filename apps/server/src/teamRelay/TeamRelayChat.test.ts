@@ -90,7 +90,11 @@ import {
 } from "../../testkit/TeamRelayFakeRelay.ts";
 
 /** Server settings the chat reads on each use, changed by tests between steps. */
-const chatSettings = { messagingReadReceipts: true, messagingDoNotDisturb: false };
+const chatSettings = {
+  messagingReadReceipts: true,
+  messagingDoNotDisturb: false,
+  pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures,
+};
 
 const makeLayer = (
   fake: FakeRelay,
@@ -143,7 +147,11 @@ const withRelay = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeRelay(options);
-    Object.assign(chatSettings, { messagingReadReceipts: true, messagingDoNotDisturb: false });
+    Object.assign(chatSettings, {
+      messagingReadReceipts: true,
+      messagingDoNotDisturb: false,
+      pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures,
+    });
     yield* TestClock.setTime(NOW * 1000);
     return yield* body(fake).pipe(Effect.scoped, Effect.provide(makeLayer(fake, orchestrator)));
   });
@@ -1476,6 +1484,84 @@ describe("TeamRelayChat presence, typing and receipts", () => {
         expect(receipts()).toEqual(["a".repeat(64)]);
       }),
     ),
+  );
+
+  it.effect("marks every channel and DM read at once, and only while its flag is on", () =>
+    withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const bob = yield* bobConnection(fake);
+        const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        const group = (yield* chat.act({ _tag: "startDm", people: [BOB, CAROL] })).groupId!;
+        for (const [index, groupId] of [dm, dm, group].entries())
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: NOW + index,
+              tags: [["h", groupId]],
+              content: `message ${index}`,
+            }),
+          );
+        const unread = chat.overview.pipe(
+          Effect.map(({ channels }) => channels.map((channel) => channel.unreadCount).toSorted()),
+        );
+        expect(yield* unread).toEqual([1, 2]);
+        expect(yield* chat.act({ _tag: "markAllRead" }).pipe(Effect.flip)).toMatchObject({
+          reason: "disabled",
+        });
+        expect(yield* unread).toEqual([1, 2]);
+
+        chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, shortcuts: true };
+        const saved = () => fake.events.filter((event) => event.kind === KIND.appData).length;
+        const before = saved();
+        yield* chat.act({ _tag: "markAllRead" });
+        expect(yield* unread).toEqual([0, 0]);
+        expect(saved()).toBe(before + 1);
+        expect(fake.events.filter((event) => event.kind === KIND.readReceipt)).toHaveLength(2);
+      }),
+    ),
+  );
+
+  it.effect(
+    "knows when a quiet channel was last busy, once others fill the overview's window",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const quiet = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const busy = (yield* chat.act({ _tag: "createChannel", name: "Busy", private: false }))
+            .groupId!;
+          const say = (at: number) =>
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: at,
+              tags: [["h", quiet]],
+              content: "hi",
+            });
+          const first = say(NOW + 100);
+          yield* bob.publish(first);
+          for (let index = 0; index < 301; index++)
+            fake.events.push({
+              ...first,
+              tags: [["h", busy]],
+              id: index.toString(16).padStart(64, "0"),
+              created_at: NOW + 500,
+            });
+          const last = chat.overview.pipe(
+            Effect.map(
+              ({ channels }) => channels.find(({ groupId }) => groupId === quiet)?.lastActivityAt,
+            ),
+          );
+          const created = yield* last;
+          expect(created).toBeLessThan(NOW + 100);
+          chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, sidebar: true };
+          expect(yield* last).toBe(NOW + 100);
+          // Asked once; a new message in it is news all the same.
+          yield* bob.publish(say(NOW + 200));
+          expect(yield* last).toBe(NOW + 200);
+        }),
+      ),
   );
 
   it.effect("stops sending a kind once the relay refuses it, without failing the action", () =>

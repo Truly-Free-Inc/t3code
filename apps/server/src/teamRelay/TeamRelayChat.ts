@@ -38,6 +38,7 @@ import {
   type TeamRelayForwardSource,
   type TeamRelayPresenceStatus,
   type TeamRelayThreadActivityEntry,
+  type TeamRelayReadCursor,
 } from "@t3tools/contracts/teamRelayChat";
 import {
   TeamRelayError,
@@ -46,6 +47,7 @@ import {
   type TeamRelayThreadShareLevel,
 } from "@t3tools/contracts/teamRelay";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { type TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -90,6 +92,8 @@ import {
 } from "./presence.ts";
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
+import { newestMessages } from "./ping/newestMessages.ts";
+import { turnedOff } from "./ping/turnedOff.ts";
 import { openReadCursors } from "./readCursors.ts";
 import {
   ACTIVITY_TOPIC,
@@ -316,6 +320,8 @@ interface Counts {
 
 interface Session {
   counts: Map<string, Counts>;
+  /** When each channel too quiet for the overview's window last had a message; 0 for never. */
+  readonly quiet: Map<string, number>;
   revision: number;
   /** The conversations the last overview listed, and any heard from since; null before the first. */
   listed: Set<string> | null;
@@ -435,6 +441,11 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => ({ receipts: true, dnd: false })),
   );
 
+  const pingFeatures = settings.getSettings.pipe(
+    Effect.map((current) => current.pingFeatures),
+    Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS.pingFeatures),
+  );
+
   /**
    * Opens a wrap addressed to this person and keeps its message. `isNew` is false for one already
    * kept: a message sent from here, or one another subscription opened first.
@@ -521,6 +532,7 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
         const created: Session = {
           counts: new Map(),
+          quiet: new Map(),
           revision: 0,
           listed: null,
           owned: new Set(),
@@ -612,6 +624,7 @@ const make = Effect.gen(function* () {
             const groupId = tagValue(event, "h");
             if (groupId && (event.kind === KIND.chat || event.kind === KIND.deletion)) {
               created.counts.delete(groupId);
+              created.quiet.delete(groupId);
               created.revision++;
             }
             if (event.kind === KIND.groupMembers) {
@@ -846,6 +859,17 @@ const make = Effect.gen(function* () {
     const totals = yield* countUnread(s, byGroup.keys(), recentChats);
     // A live message or deletion during the queries invalidates the snapshot for later reads.
     if (revision === s.revision) s.counts = totals;
+    // Without its real last message a quiet channel looks as old as itself, and the sidebar
+    // would hide one that was busy last week.
+    const quiet = new Map(s.quiet);
+    if (recentChats.length >= RECENT_LIMIT && (yield* pingFeatures).sidebar) {
+      const unknown = [...byGroup.keys()].filter(
+        (id) => !lastActivity.has(id) && !quiet.has(id) && !grantsByGroup.has(id),
+      );
+      const newest = yield* newestMessages(s.connection, unknown);
+      for (const id of unknown) quiet.set(id, newest.get(id)?.created_at ?? 0);
+      if (revision === s.revision) for (const [id, at] of quiet) s.quiet.set(id, at);
+    }
     for (const [groupId, meta] of byGroup) {
       const about = tagValue(meta, "about");
       const readCursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
@@ -889,7 +913,7 @@ const make = Effect.gen(function* () {
               ...(botThreads.has(groupId) ? { botThread: true } : {}),
             }
           : {}),
-        lastActivityAt: lastActivity.get(groupId) ?? meta.created_at,
+        lastActivityAt: lastActivity.get(groupId) ?? (quiet.get(groupId) || meta.created_at),
       });
     }
     const peers = new Map<string, TeamRelayChatMessage>();
@@ -1350,6 +1374,17 @@ const make = Effect.gen(function* () {
           ),
         );
 
+  /** Tells a channel how far this person read, unless they turned receipts off. */
+  const sendReceipt = Effect.fn("TeamRelayChat.sendReceipt")(function* (
+    s: Session,
+    groupId: string,
+    cursor: TeamRelayReadCursor,
+  ) {
+    if (s.receiptsSent.get(groupId) === cursor.eventId || !(yield* chatSettings).receipts) return;
+    s.receiptsSent.set(groupId, cursor.eventId);
+    yield* sendQuietly(s, receiptDraft(groupId, cursor));
+  });
+
   /** Sends this person's status: on a change, or on every heartbeat with `renew`. */
   const sendPresence = Effect.fn("TeamRelayChat.sendPresence")(function* (
     s: Session,
@@ -1629,22 +1664,40 @@ const make = Effect.gen(function* () {
       case "setReadCursor": {
         const key = teamRelayConversationKey(action.conversation);
         const previous = s.cursors.get(key);
-        yield* s.cursors.update(key, action.cursor);
+        yield* s.cursors.update(new Map([[key, action.cursor]]));
         const cursor = action.cursor;
         const forward =
           cursor !== null &&
           (!previous ||
             cursor.at > previous.at ||
             (cursor.at === previous.at && cursor.eventId !== previous.eventId));
-        if (
-          forward &&
-          action.conversation._tag === "group" &&
-          s.receiptsSent.get(action.conversation.groupId) !== cursor.eventId &&
-          (yield* chatSettings).receipts
-        ) {
-          s.receiptsSent.set(action.conversation.groupId, cursor.eventId);
-          yield* sendQuietly(s, receiptDraft(action.conversation.groupId, cursor));
-        }
+        if (forward && action.conversation._tag === "group")
+          yield* sendReceipt(s, action.conversation.groupId, cursor);
+        return {};
+      }
+      case "markAllRead": {
+        if (!(yield* pingFeatures).shortcuts) return yield* turnedOff;
+        const unread = (yield* overview).channels.filter(
+          (channel) =>
+            channel.member && channel.kind !== "t3_thread" && (channel.unreadCount ?? 0) > 0,
+        );
+        const newest = yield* newestMessages(
+          s.connection,
+          unread.map(({ groupId }) => groupId),
+        );
+        const read = Array.from(
+          newest,
+          ([groupId, event]) => [groupId, { eventId: event.id, at: event.created_at }] as const,
+        );
+        yield* s.cursors.update(
+          new Map(
+            read.map(([groupId, cursor]) => [
+              teamRelayConversationKey({ _tag: "group", groupId }),
+              cursor,
+            ]),
+          ),
+        );
+        for (const [groupId, cursor] of read) yield* sendReceipt(s, groupId, cursor);
         return {};
       }
       case "reportActivity":

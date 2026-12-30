@@ -33,6 +33,7 @@ import * as TeamRelayChat from "../TeamRelayChat.ts";
 import { isSyncable, PING_STATE_DOCUMENTS } from "./pingDocuments.ts";
 import { openPingSession, type PingSession } from "./pingSession.ts";
 import { openPingStore, typedEntries, type PingStore } from "./pingStore.ts";
+import { turnedOff } from "./turnedOff.ts";
 
 export class PingState extends Context.Service<
   PingState,
@@ -61,10 +62,6 @@ export class PingState extends Context.Service<
 const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
 
 const failed = (detail: string) => new TeamRelayError({ reason: "failed", detail });
-const turnedOff = new TeamRelayError({
-  reason: "disabled",
-  detail: "Turn this Ping feature on in Settings → Labs first.",
-});
 
 const RETRY_CAP_MS = 60_000;
 /** After this long without the relay closing anything, trouble starts from one second again. */

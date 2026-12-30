@@ -449,6 +449,7 @@ function createTeamRelayChatAtoms<R, E>(
           "startDm",
           "sendConfidential",
           "forward",
+          "markAllRead",
         ].includes(input._tag ?? "")
           ? refreshOverview(environmentId, registry)
           : Effect.void,
@@ -497,7 +498,7 @@ function createTeamRelayChatAtoms<R, E>(
   };
 }
 
-const isTeamRelayError = Schema.is(TeamRelayError);
+export const isTeamRelayError = Schema.is(TeamRelayError);
 
 /** The relay's own words for a failed call, without the error's "Team Relay:" prefix. */
 export function teamRelayFailure(error: unknown): string | null {
