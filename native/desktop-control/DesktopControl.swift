@@ -634,6 +634,7 @@ func handle(_ line: RequestLines.Line) async {
     answer([:])
   case "session-pill":
     onMain {
+      if request["whileOn"] as? Bool == true, !launcher.listening { return }
       let mood = launcher.sessionMood
       launcher.sessionMood = (
         request["sleeping"] as? Bool ?? mood.sleeping, request["asking"] as? Bool ?? mood.asking
@@ -719,6 +720,8 @@ struct DesktopControlHelper {
     }
     Thread.detachNewThread {
       while let line = readLine() { lines.add(line) }
+      // The server is gone, and a batch it left running must not keep the call.
+      DispatchQueue.main.async { launcher.call.close() }
       lines.close()
     }
     Thread.detachNewThread {

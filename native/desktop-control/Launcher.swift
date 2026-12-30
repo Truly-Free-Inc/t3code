@@ -2042,7 +2042,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       listener.finalize()
     case .send(let utterance):
       guard isMeaningfulUtterance(utterance.text) else { return }
-      if utterance.final { history.record(utterance.text) }
+      if utterance.final, !sessionVoice { history.record(utterance.text) }
       sendUtterance(utterance)
     }
   }
@@ -2054,7 +2054,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .send(let text, let revises):
       guard isMeaningfulUtterance(text) else { return }
       if endpointer.careful { heardText = "" }
-      history.record(text)
+      if !sessionVoice { history.record(text) }
       sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
     }
   }
@@ -2462,7 +2462,7 @@ final class Listener {
       }
       if let divert, let callConverter, let pcm = converted(buffer, by: callConverter).flatMap(pcmData) {
         guard case .local(let replay) = divert(pcm) else { return }
-        self.hear(replay)
+        self.hear(replay, as: format, on: continuation)
       }
       if let out = converted(buffer, by: converter) { self.feed(out, to: continuation) }
     }
@@ -2498,8 +2498,15 @@ final class Listener {
 
   /// Hears 16 kHz audio the cluster call was sent but had not settled, before any that follows.
   func hear(_ pcm: Data) {
-    guard !pcm.isEmpty, let format = targetFormat, let continuation,
-      let audio = pcmBuffer(pcm), let converter = AVAudioConverter(from: callAudioFormat, to: format),
+    let (format, continuation) = audioQueue.sync { (targetFormat, self.continuation) }
+    if let format, let continuation { hear(pcm, as: format, on: continuation) }
+  }
+
+  /// The microphone's thread brings its own two: `audioQueue` can be waiting for that thread.
+  private func hear(
+    _ pcm: Data, as format: AVAudioFormat, on continuation: AsyncStream<AnalyzerInput>.Continuation
+  ) {
+    guard !pcm.isEmpty, let audio = pcmBuffer(pcm), let converter = AVAudioConverter(from: callAudioFormat, to: format),
       let out = converted(audio, by: converter)
     else { return }
     feed(out, to: continuation)
