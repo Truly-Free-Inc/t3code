@@ -63,6 +63,7 @@ const makeSession = (choice?: "conflict" | "addition") =>
             Layer.provide(
               Layer.succeed(TandemCallClient.TandemCallClient, {
                 grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),
+                onAccountChange: () => Effect.void,
               }),
             ),
           ),
@@ -215,7 +216,7 @@ it.effect("takes no words while asleep, until the source hears the user call it 
 );
 
 it.effect(
-  "puts the pill to sleep before its microphone goes on, and follows the user's presses",
+  "puts the pill to sleep without touching its microphone, and follows the user's presses",
   () =>
     Effect.gen(function* () {
       const { session, decide } = yield* makeSession();
@@ -239,13 +240,46 @@ it.effect(
       assert.strictEqual((yield* session.board).listening, "off");
       yield* pill!.take({ kind: "listening", state: "listening" });
       yield* decide({ actions: [{ kind: "listen", state: "sleeping" }] });
-      assert.strictEqual(yield* Queue.take(told), '{"sleeping":true}');
-      assert.strictEqual(yield* Queue.take(told), "microphone true");
+      // The helper knows best whether its microphone is still on, so this never turns it on.
+      assert.strictEqual(yield* Queue.take(told), '{"sleeping":true,"whileOn":true}');
+      assert.isTrue(Option.isNone(yield* Queue.poll(told)));
       yield* pill!.take({ kind: "listening", state: "listening" });
       assert.strictEqual((yield* session.board).listening, "listening");
       yield* pill!.listen("off");
       assert.strictEqual(yield* Queue.take(told), "microphone false");
     }).pipe(Effect.scoped),
+);
+
+it.effect("goes on hearing while the helper answers nothing, as during a batch", () =>
+  Effect.gen(function* () {
+    const { session, reads } = yield* makeSession();
+    const pill = yield* TandemSessionPill.make({
+      show: () => Effect.never,
+      reply: () => Effect.void,
+      listen: Effect.succeed,
+      mood: () => Effect.never,
+      screen: Effect.never,
+      reached: () => Effect.never,
+      toThread: () => Effect.void,
+    }).pipe(Effect.provideService(TandemSession.TandemSession, session));
+    const utterance = (id: string, text: string) =>
+      pill!.take({
+        kind: "utterance",
+        id,
+        rev: 1,
+        final: true,
+        continuation: false,
+        text,
+        generation: 1,
+      });
+    yield* utterance("u1", "open the dashboard").pipe(
+      Effect.andThen(pill!.take({ kind: "prompt", text: "and the calendar", generation: 2 })),
+      Effect.andThen(utterance("u2", "and the report")),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.yieldNow;
+    assert.lengthOf(yield* Queue.takeAll(reads), 3);
+  }).pipe(Effect.scoped),
 );
 
 it("keeps a corrected bubble at work while its next run waits to start", () => {

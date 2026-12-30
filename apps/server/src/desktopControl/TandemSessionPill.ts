@@ -16,6 +16,8 @@ import * as TandemSession from "./TandemSession.ts";
 export interface PillMood {
   readonly sleeping?: boolean;
   readonly asking?: boolean;
+  /** Only for a microphone that is on when this arrives: the user may have closed it meanwhile. */
+  readonly whileOn?: true;
 }
 
 interface Pill {
@@ -50,6 +52,7 @@ const wordsOf = (event: Extract<PillEvent, { readonly id: string }>) => ({
   id: event.id,
   text: event.text,
   typed: false,
+  rev: event.kind === "utterance" ? event.rev : undefined,
   call: event.call,
 });
 
@@ -64,11 +67,14 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   const scope = yield* Effect.scope;
   const speaking = yield* Ref.make<string | undefined>(undefined);
 
-  // Forked: the helper answers one request at a time, and an act batch can hold it for a while.
-  const look = pill.screen.pipe(
-    Effect.flatMap((summary) => (summary === undefined ? Effect.void : session.screen(summary))),
-    Effect.forkIn(scope),
-    Effect.asVoid,
+  // The helper answers one request at a time, and an act batch can hold it for a while. Whatever is
+  // heard meanwhile must not wait for that.
+  const aside = (request: Effect.Effect<void>) =>
+    Effect.asVoid(Effect.forkIn(request, scope, { startImmediately: true }));
+  const look = aside(
+    Effect.flatMap(pill.screen, (summary) =>
+      summary === undefined ? Effect.void : session.screen(summary),
+    ),
   );
   const status = Effect.fn("TandemSessionPill.status")(function* (board: TandemBoard) {
     if (board.path === "thread" || !(yield* session.on)) return;
@@ -101,7 +107,9 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "reply":
           return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH), output.subjectChanged);
         case "listen":
-          return listen(output.state).pipe(Effect.ignore);
+          return pill
+            .mood({ sleeping: output.state === "sleeping", whileOn: true })
+            .pipe(Effect.ignore);
         case "decided":
           return Effect.flatMap(session.board, status);
         case "last-resort":
@@ -132,7 +140,6 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
           return true;
         case "opened":
           yield* session.opened;
-          if (call !== undefined) yield* call.warm;
           yield* look;
           return false;
         case "transcript":
@@ -148,7 +155,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
             ? yield* session.hear({ ...wordsOf(event), final: true })
             : (yield* session.board).path !== "thread" ||
               (yield* session.hear({ ...wordsOf(event), final: false }));
-          if (taken) yield* pill.reached(event);
+          if (taken) yield* aside(pill.reached(event));
           return taken;
         }
         case "prompt": {
@@ -161,8 +168,8 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
             typed: true,
           });
           if (!taken) return false;
-          yield* pill.reached(event);
-          yield* pill.show(true, newest(yield* session.board)?.status ?? "Thinking");
+          yield* aside(pill.reached(event));
+          yield* aside(pill.show(true, newest(yield* session.board)?.status ?? "Thinking"));
           return true;
         }
         case "closed":
