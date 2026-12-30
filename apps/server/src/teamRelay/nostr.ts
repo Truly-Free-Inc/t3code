@@ -67,8 +67,12 @@ export const KIND = {
   presence: 20315,
   /** Ephemeral: typing in one channel. */
   typing: 20316,
+  /** Ephemeral: huddle signaling in one channel (join, ring, WebRTC offers). */
+  huddleSignal: 20010,
   /** A person's read position in one channel, replaceable per channel (`d` = group id). */
   readReceipt: 31013,
+  /** An org-wide custom emoji, replaceable per shortcode (`d`). */
+  orgEmoji: 31014,
   /**
    * NIP-38 user status (`d` = "general"): a person's custom status, replaced on every change and
    * cleared by empty content. Emoji and Do Not Disturb ride in fork tags.

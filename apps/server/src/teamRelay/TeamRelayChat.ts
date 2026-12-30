@@ -144,6 +144,8 @@ export interface PersonSession {
   readonly me: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
+  /** Every active key of this person, one per computer, this server's first; asks the relay. */
+  readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
 }
 
 export interface AgentPost {
@@ -374,6 +376,10 @@ const sameAsFrom = (members: Iterable<NostrEvent>, me: string) => {
 };
 
 const mainKey = (s: Session, key: string) => s.sameAs.get(key) ?? key;
+
+const decodeOwnKeys = Schema.decodeUnknownEffect(
+  Schema.Struct({ pubkeys: Schema.optionalKey(Schema.Array(Schema.String)) }),
+);
 
 const keysOf = (s: Session, main: string) => [
   main,
@@ -1763,6 +1769,20 @@ const make = Effect.gen(function* () {
       me: s.me,
       secretKey: s.secretKey,
       connection: s.connection,
+      keys: Effect.gen(function* () {
+        const { pubkeys } = yield* relay
+          .call("teamrelay.whoami", [])
+          .pipe(
+            Effect.flatMap(decodeOwnKeys),
+            Effect.catchTags({ SchemaError: () => Effect.succeed({ pubkeys: undefined }) }),
+          );
+        if (pubkeys) return [s.me, ...pubkeys.filter((key) => key !== s.me)];
+        // A relay that doesn't say yet.
+        const directory = yield* loadDirectory(relay);
+        if (directory.length > 0) s.directory = directory;
+        yield* loadSameAs(s);
+        return keysOf(s, s.me);
+      }),
     })),
   );
 

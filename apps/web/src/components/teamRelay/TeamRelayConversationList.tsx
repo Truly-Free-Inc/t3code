@@ -216,6 +216,7 @@ export function TeamRelayConversationList({
           </button>
         ) : (
           <PingShortcuts
+            environmentId={environmentId}
             scope={scope}
             view={view}
             setView={setView}

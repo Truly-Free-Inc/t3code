@@ -46,6 +46,9 @@ const messagingFailure = (error: TeamRelayError) => {
             `This server is not signed in to Ping, or its sign-in was refused. Ask the user to sign in under Ping in The Hub. (${error.detail})`,
           )
         : invalid(`Ping refused this: ${error.detail}`);
+    case "conflict":
+    case "too-large":
+      return invalid(`Ping refused this: ${error.detail}`);
     case "unreachable":
     case "failed":
       return new OrchestratorMcpFailure({

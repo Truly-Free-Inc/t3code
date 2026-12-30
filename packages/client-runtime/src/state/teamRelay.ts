@@ -1,6 +1,7 @@
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   teamRelayConversationKey,
   type TeamRelayChatAction,
@@ -31,6 +32,7 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { createPingStateAtoms } from "./pingState.ts";
 
 /**
  * Team Relay (Labs) per environment: that server's key, who the relay says it belongs to, the
@@ -39,6 +41,11 @@ import * as Persistence from "../platform/persistence.ts";
  */
 export function createTeamRelayEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
+  options: {
+    readonly serverConfigValueAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<ServerConfig | null>;
+  },
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const status = createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -76,6 +83,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     org,
     holds,
     ...chat,
+    ...createPingStateAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
     personalSlack: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:personal-slack",
       tag: WS_METHODS.teamRelayPersonalSlack,
