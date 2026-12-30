@@ -58,7 +58,10 @@ export interface ApprovalRecord {
   /** When the bubble did it, null if it only tried. The next time needs newer words. */
   readonly done?: number | null;
   /** The refused call it is about, with its texts for as long as the question is in its words. */
-  readonly tried?: Pick<Tried, "call" | "texts">;
+  readonly tried?: Pick<Tried, "call" | "texts"> & {
+    /** The question is in the call's words, which don't name whom it is for. */
+    readonly unnamed?: true;
+  };
 }
 
 /** A bubble took the steps it had approvals for. */
@@ -137,7 +140,8 @@ export const askTried = (
   {
     approval: { id: newId, bubbleId, version: 1, ...stepOf(step) },
     versions: [stepOf(step)],
-    tried: { call, texts },
+    // Nobody receives a deletion, and its words are what is deleted.
+    tried: { call, texts, ...(step.action !== "delete" && { unnamed: true as const }) },
   },
 ];
 
@@ -303,29 +307,29 @@ export const usesOf = (
 
 /** The user said no to a step, whatever they had said about it until then. */
 export interface No {
-  readonly bubbleId: string;
   readonly at: number;
   readonly step: Step;
-  /** The Hub asked in a refused call's words, which don't name whom it was for. */
-  readonly toAnyone: boolean;
+  /** Nobody knows whom that step was for. */
+  readonly unnamed: boolean;
 }
 
 /** The questions among these, now that the user said no to them. */
-export const noTo = (records: Records, bubbleId: string, at: number): ReadonlyArray<No> =>
+export const noTo = (records: Records, at: number): ReadonlyArray<No> =>
   records.filter(isAsked).map(({ approval, tried }) => ({
-    bubbleId,
     at,
     step: stepOf(approval),
-    toAnyone: tried !== undefined,
+    unnamed: tried?.unnamed === true,
   }));
 
-/** Every no to this step, which uses up the words from before it as doing the step does. */
-export const noesTo = (noes: ReadonlyArray<No>, bubbleId: string, step: Step): ReadonlyArray<Use> =>
-  noes.filter(
-    (no) =>
-      sameEnd(no.step, step) ||
-      (no.toAnyone && no.bubbleId === bubbleId && no.step.action === step.action),
-  );
+/** Every no to this step, and every one that may have been: each uses up the words from before it. */
+export const noesTo = (noes: ReadonlyArray<No>, step: Step) => ({
+  sure: noes.filter((no) => !no.unnamed && sameEnd(no.step, step)),
+  unsure: noes.filter((no) => no.unnamed && no.step.action === step.action),
+});
+
+/** Whether one of these is for the step that got the no. */
+export const isInstead = (records: Records, { unnamed, step }: No) =>
+  !unnamed && records.some(({ approval }) => sameEnd(approval, step));
 
 /** Words from before this are used up. Uses known to rest on other words than `by` don't matter. */
 export const spentAt = (uses: ReadonlyArray<Use>, by?: By) =>
