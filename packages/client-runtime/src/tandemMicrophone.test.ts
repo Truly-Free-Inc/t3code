@@ -155,6 +155,8 @@ it("a dropped call's words are finished, and the next call hears what came after
       id: "a:1",
       text: "open my",
       call: { callId: "a", rev: 4, settled: 1, audioMs: 200 },
+      // The call had been sent 100 ms more than these words cover.
+      quietMs: 100,
     },
     { event: "call", callId: "a", state: "ended", reason: "dropped" },
   ]);
@@ -207,9 +209,11 @@ it("a held key is heard from its press, and the microphone goes off after the la
   expect(capturing()).toBe(false);
   const relay = join("a");
   expect(relay.got).toEqual(["hello", "mic open", 2, 3, "mic closed"]);
+  // No audio follows a closed microphone, so the wait for the words counts too.
+  vi.advanceTimersByTime(800);
   words(relay, 1, 200, ["Stop"], [], true);
   expect(said.slice(-2)).toMatchObject([
-    { event: "utterance", text: "Stop" },
+    { event: "utterance", text: "Stop", quietMs: 800 },
     { event: "listening", state: "off" },
   ]);
 
@@ -325,16 +329,17 @@ it("without a call this PC hears, and the microphone stays on however the call i
   speak(...QUIET);
   expect(heardHere.at(-1)).toBe("finish");
   // Its words end in the middle of a sentence, so the rest belongs to it.
-  hear("Open the.", true);
   speak(70);
+  microphone.localWords(1, "Open the.", true);
   hear("mail");
   speak(...QUIET);
   hear("mail for Sam", true);
   expect(said.slice(2)).toEqual([
-    { event: "transcript", id: "pc:1", text: "Open the" },
-    { event: "transcript", id: "pc:1", text: "Open the." },
-    { event: "transcript", id: "pc:1", text: "Open the. mail" },
-    { event: "utterance", id: "pc:1", text: "Open the. mail for Sam" },
+    { event: "transcript", id: "pc:1", text: "Open the", quietMs: 0 },
+    // As old as they are, whatever is being said by the time they come.
+    { event: "transcript", id: "pc:1", text: "Open the.", quietMs: 900 },
+    { event: "transcript", id: "pc:1", text: "Open the. mail", quietMs: 0 },
+    { event: "utterance", id: "pc:1", text: "Open the. mail for Sam", quietMs: 800 },
   ]);
   vi.advanceTimersByTime(60_000);
   expect(capturing()).toBe(true);
@@ -389,8 +394,8 @@ it("the call takes over in a pause, and this PC goes on from its last settled wo
   // It can miss the word it was to begin with.
   hear("my mail now.", true);
   expect(said.slice(1)).toEqual([
-    { event: "transcript", id: "a:1", text: "Open my mail" },
-    { event: "utterance", id: "a:1", text: "Open my mail now." },
+    { event: "transcript", id: "a:1", text: "Open my mail", quietMs: 0 },
+    { event: "utterance", id: "a:1", text: "Open my mail now.", quietMs: 800 },
   ]);
 });
 
@@ -413,7 +418,12 @@ it("asleep or off, this PC hears nothing", () => {
   speak(63);
   hear("Stop.", true);
   expect(heardHere).toEqual([60, "drop", 62, "finish"]);
-  expect(said.at(-1)).toEqual({ event: "utterance", id: "pc:2", text: "Stop." });
+  expect(said.at(-1)).toEqual({
+    event: "utterance",
+    id: "pc:2",
+    text: "Stop.",
+    quietMs: 0,
+  });
   microphone.end();
   speak(64);
   expect(heardHere).toHaveLength(4);
@@ -431,9 +441,10 @@ it("a held key is heard here from its press, and the microphone goes off after t
   expect(capturing()).toBe(false);
   expect(heardHere).toEqual([60, 61, "finish"]);
   expect(microphone.isOn).toBe(true);
+  vi.advanceTimersByTime(900);
   hear("Stop.", true);
   expect(said.slice(-2)).toEqual([
-    { event: "utterance", id: "pc:1", text: "Stop." },
+    { event: "utterance", id: "pc:1", text: "Stop.", quietMs: 900 },
     { event: "listening", state: "off" },
   ]);
 

@@ -84,6 +84,8 @@ interface Stream {
   readonly id: number;
   readonly startedAt: number;
   text: string;
+  /** When its last sound was heard. */
+  spokeAt: number;
   /** When its words last changed. */
   changedAt: number;
   done: boolean;
@@ -111,6 +113,8 @@ export interface TandemLocalHearingPorts {
     readonly id: string;
     readonly text: string;
     readonly final: boolean;
+    /** How much audio was heard after these words. */
+    readonly behindMs: number;
   }) => void;
   /** Every word of what was heard is out. */
   readonly heardOut: () => void;
@@ -158,6 +162,7 @@ export class TandemLocalHearing {
       this.send(pcm);
     }
     const stream = this.stream!;
+    if (this.spokeAt === this.now) stream.spokeAt = this.now;
     if (this.now - this.spokeAt >= PAUSE_MS) this.endStream();
     else if (this.now - Math.max(stream.startedAt, stream.changedAt) >= WORDLESS_MS) {
       this.endStream();
@@ -254,6 +259,7 @@ export class TandemLocalHearing {
       id: this.streams,
       startedAt: this.now,
       text: "",
+      spokeAt: this.now,
       changedAt: this.now,
       done: false,
     };
@@ -283,6 +289,8 @@ export class TandemLocalHearing {
       const all = streams.flatMap(({ text }) => (text === "" ? [] : [text])).join(" ");
       const heard = withoutRepeats(all, repeats);
       const done = streams.every((stream) => stream.done);
+      const spokeAt = streams.findLast((stream) => stream.text !== "")?.spokeAt ?? this.spokeAt;
+      const behindMs = this.now - spokeAt;
       const text = heard === "" && done ? before.shown : [before.stands, heard].join(" ").trim();
       const final = done && (utterance.over || this.now - this.spokeAt >= pauseAfter(text));
       if (catchingUp !== undefined && !final) {
@@ -292,11 +300,11 @@ export class TandemLocalHearing {
       }
       if (final) {
         this.utterances.shift();
-        if (isMeaningfulUtterance(text)) this.ports.say({ id, text, final });
+        if (isMeaningfulUtterance(text)) this.ports.say({ id, text, final, behindMs });
       } else {
         if (text !== utterance.told && isMeaningfulUtterance(text)) {
           utterance.told = text;
-          this.ports.say({ id, text, final });
+          this.ports.say({ id, text, final, behindMs });
         }
         return;
       }

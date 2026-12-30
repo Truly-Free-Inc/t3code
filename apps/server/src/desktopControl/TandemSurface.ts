@@ -115,7 +115,13 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
     case "prompt":
       return { kind: "prompt", text: event.text, generation: event.generation };
     case "transcript":
-      return { kind: "transcript", id: event.id, text: event.text, call: event.call };
+      return {
+        kind: "transcript",
+        id: event.id,
+        text: event.text,
+        quietMs: event.quietMs,
+        call: event.call,
+      };
     case "utterance":
       return {
         kind: "utterance",
@@ -126,6 +132,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
         interrupt: false,
         text: event.text,
         generation: 0,
+        quietMs: event.quietMs,
         call: event.call,
       };
     case "call": {

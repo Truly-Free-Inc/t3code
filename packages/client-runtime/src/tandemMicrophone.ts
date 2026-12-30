@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers -- Plain callbacks: its owner is a window, not an Effect.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Plain callbacks: its owner is a window, not an Effect.
 /**
  * The live session's microphone for an app that holds it and the cluster call: who hears it and what the
  * server is told. The Mac's copy is native/desktop-control/{Launcher,TandemCallPill}.swift. This PC hears
@@ -65,6 +65,8 @@ export class TandemMicrophone {
   private closing: ReturnType<typeof setTimeout> | undefined;
   private waiting: ReturnType<typeof setTimeout> | undefined;
   private turn = 0;
+  /** When the newest audio came. */
+  private heardAt = 0;
   private capturing = false;
   private call: TandemCallConnection | undefined;
   private readonly held = new UnheardAudio();
@@ -84,9 +86,10 @@ export class TandemMicrophone {
     this.ports = ports;
     this.local = new TandemLocalHearing({
       emit: ports.emit,
-      say: ({ id, text, final }) => {
+      say: ({ id, text, final, behindMs }) => {
         if (final) ports.hush();
-        ports.emit({ event: final ? "utterance" : "transcript", id, text });
+        const quietMs = this.quietMs(behindMs);
+        ports.emit({ event: final ? "utterance" : "transcript", id, text, quietMs });
       },
       heardOut: () => {
         if (this.closing !== undefined && this.call?.joined !== true) this.stop();
@@ -202,6 +205,7 @@ export class TandemMicrophone {
 
   hears(turn: number, pcm: Uint8Array) {
     if (turn !== this.turn || !this.capturing) return;
+    this.heardAt = Date.now();
     if (this.talk === "armed") return this.held.add(pcm);
     const level = loudness(pcm);
     const ms = pcmMs(pcm.length);
@@ -390,7 +394,7 @@ export class TandemMicrophone {
         this.show();
         return this.ports.emit({ event: "call", callId, state: "live" });
       case "words":
-        for (const utterance of event.utterances) this.say(callId, utterance, event);
+        for (const utterance of event.utterances) this.say(call, utterance, event);
         return;
       case "heard-out":
         if (this.closing !== undefined) this.stop();
@@ -404,7 +408,7 @@ export class TandemMicrophone {
         // Before the end, so that whoever decides next has every word.
         const { unfinished } = call;
         if (unfinished !== undefined && !heardHere) {
-          this.say(callId, unfinished.utterance, unfinished);
+          this.say(call, unfinished.utterance, unfinished);
         }
         this.ports.emit({ event: "call", callId, state: "ended", reason: event.reason });
         if (heardHere) {
@@ -428,7 +432,7 @@ export class TandemMicrophone {
   }
 
   private say(
-    callId: string,
+    { callId, behindMs }: TandemCallConnection,
     { id, text, settled, final }: CallUtterance,
     { rev, audioMs }: { readonly rev: number; readonly audioMs: number },
   ) {
@@ -439,8 +443,14 @@ export class TandemMicrophone {
       event: finished ? "utterance" : "transcript",
       id,
       text,
+      quietMs: this.quietMs(behindMs),
       call: { callId, rev, settled, audioMs },
     });
+  }
+
+  /** `behindMs`: how much audio followed the words. A closed microphone brings none, but time passes. */
+  private quietMs(behindMs: number) {
+    return Math.round(behindMs + Date.now() - this.heardAt);
   }
 
   private unheard() {
