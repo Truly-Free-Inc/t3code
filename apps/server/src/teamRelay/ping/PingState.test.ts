@@ -508,30 +508,33 @@ describe("PingState", () => {
     ),
   );
 
-  it.effect("a first Threads visit loses to an older explicit read on another computer", () =>
-    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
-      Effect.gen(function* () {
-        const desktop = yield* openComputer(fake, ALICE_KEY);
-        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
-        yield* watch(desktop.ping);
-        yield* watch(laptop.ping);
-        const mark = { id: "prefs", value: { readAt: 1000 } } as const;
-        const baseline = {
-          doc: "threads",
-          import: true,
-          changes: [{ id: "prefs", value: { readAt: 2000 }, expectedUpdatedAt: null }],
-        } as const;
-        yield* desktop.ping.update({ doc: "threads", changes: [mark] });
-        const first = yield* laptop.ping.update(baseline);
-        expect.soft(first.entries[0]?.updatedAt).toBe(1);
-        yield* pass("5 seconds");
-        for (const { ping } of [desktop, laptop]) {
-          expect((yield* ping.read("threads")).prefs).toMatchObject(mark);
-          yield* ping.update(baseline);
-          expect((yield* ping.read("threads")).prefs).toMatchObject(mark);
-        }
-      }),
-    ),
+  it.effect.each(["explicit read", "first visit"])(
+    "a first Threads visit loses to an older %s on another computer",
+    (source) =>
+      withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+        Effect.gen(function* () {
+          const desktop = yield* openComputer(fake, ALICE_KEY);
+          const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+          yield* watch(desktop.ping);
+          yield* watch(laptop.ping);
+          const mark = { id: "prefs", value: { readAt: 1000 } } as const;
+          const baseline = {
+            doc: "threads",
+            import: true,
+            changes: [{ id: "prefs", value: { readAt: 2000 }, expectedUpdatedAt: null }],
+          } as const;
+          const prior = source === "first visit" ? baseline : { doc: "threads" as const };
+          yield* desktop.ping.update({ ...prior, changes: [mark] });
+          const first = yield* laptop.ping.update(baseline);
+          expect.soft(first.entries[0]?.updatedAt).toBe(1);
+          yield* pass("5 seconds");
+          for (const { ping } of [desktop, laptop]) {
+            expect((yield* ping.read("threads")).prefs).toMatchObject(mark);
+            yield* ping.update(baseline);
+            expect((yield* ping.read("threads")).prefs).toMatchObject(mark);
+          }
+        }),
+      ),
   );
 
   it.effect("keeps what two of a person's computers each changed", () =>

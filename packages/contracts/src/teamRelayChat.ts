@@ -536,6 +536,11 @@ export const TeamRelayChatEvent = Schema.Union([
     status: Schema.NullOr(TeamRelayPersonStatus),
     at: Schema.Number,
   }),
+  /** Targeted live invalidation for Ping pins, bookmarks, attachments or links (flag `files`). */
+  Schema.TaggedStruct("pingFilesChanged", {
+    key: Schema.String,
+    kind: Schema.Literals(["pins", "bookmarks", "files", "links"]),
+  }),
 ]);
 export type TeamRelayChatEvent = typeof TeamRelayChatEvent.Type;
 

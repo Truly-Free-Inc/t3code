@@ -5,6 +5,7 @@ import type { LinkProps } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import {
   BellIcon,
+  FolderIcon,
   BookmarkIcon,
   SendIcon,
   MessageSquareTextIcon,
@@ -58,6 +59,13 @@ const PING_VIEWS: ReadonlyArray<PingView> = [
     to: "/ping/drafts",
     icon: SendIcon,
     replaces: "drafts",
+  },
+  {
+    id: "files",
+    feature: "files",
+    icon: FolderIcon,
+    label: msg("Files"),
+    to: "/ping/files",
   },
 ];
 

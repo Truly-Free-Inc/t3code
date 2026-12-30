@@ -1,3 +1,4 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
   matchPingCommands,
   parsePingCommand,
@@ -15,11 +16,12 @@ import { pingBotCommands, pingEmojiMatches } from "@t3tools/client-runtime/state
 import { PingEmojiGlyph, usePingEmoji } from "./ping/PingEmojiAdminImages";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  TeamRelayAttachment,
-  TeamRelayChatOverview,
-  TeamRelayChatPerson,
-  TeamRelayGroupMention,
+import {
+  TEAM_RELAY_MAX_UPLOAD_BYTES,
+  type TeamRelayAttachment,
+  type TeamRelayChatOverview,
+  type TeamRelayChatPerson,
+  type TeamRelayGroupMention,
 } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -56,14 +58,14 @@ import { Toggle } from "../ui/toggle";
 import {
   applyMention,
   displayName,
-  fileTooLarge,
-  MAX_UPLOAD_MB,
   mentionAt,
   mentionCandidates,
   mentionedPubkeys,
   operationIdFor,
   readFileAsBase64,
 } from "./teamRelayChat.logic";
+import { pingFileUploadLimit, uploadPingFile } from "./ping/PingFilesHttp";
+import { useServerConfigs } from "~/state/entities";
 import { applyFormat, FORMAT_SHORTCUT_KEYS, type TeamRelayFormat } from "./teamRelayComposerFormat";
 import {
   COMPOSER_ICON,
@@ -190,6 +192,13 @@ export function TeamRelayComposer({
     resolveConflict,
     actions,
   } = useComposerDraft(environmentId, overview, drafts, draftKey, initialDraft, groups);
+  const serverConfig = useServerConfigs().get(environmentId);
+  const filesEnabled = isPingFeatureOn(serverConfig, "files");
+  const uploadLimit = filesEnabled
+    ? pingFileUploadLimit(serverConfig, environmentId)
+    : { maxBytes: TEAM_RELAY_MAX_UPLOAD_BYTES, indirect: false };
+  const maxUploadBytes = uploadLimit.maxBytes;
+  const maxUploadMb = Math.floor(maxUploadBytes / (1024 * 1024));
   const { text: draft, picked, attachments } = current;
   const [caret, setCaret] = useState(draft.length);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
@@ -468,8 +477,12 @@ export function TeamRelayComposer({
     if (groupId === null) return;
 
     for (const file of files) {
-      if (fileTooLarge(file.size)) {
-        setFailure(gt`${{ name: file.name }} is larger than ${{ size: MAX_UPLOAD_MB }} MB.`);
+      if (file.size > maxUploadBytes) {
+        setFailure(
+          uploadLimit.indirect
+            ? gt`This connection accepts files up to 50 MB.`
+            : gt`${{ name: file.name }} is larger than ${{ size: maxUploadMb }} MB.`,
+        );
         continue;
       }
       if (file.size === 0) {
@@ -477,15 +490,22 @@ export function TeamRelayComposer({
         continue;
       }
       setUploadingNames((names) => [...names, file.name]);
-      const result = await act({
-        _tag: "upload",
-        groupId,
-        name: file.name,
-        mime: file.type || "application/octet-stream",
-        dataBase64: await readFileAsBase64(file),
-      });
+      let attachment: TeamRelayAttachment | undefined;
+      if (filesEnabled) {
+        const uploaded = await uploadPingFile(environmentId, groupId, file, m);
+        if (uploaded.ok) attachment = uploaded.attachment;
+        else setFailure(uploaded.error);
+      } else {
+        const result = await act({
+          _tag: "upload",
+          groupId,
+          name: file.name,
+          mime: file.type || "application/octet-stream",
+          dataBase64: await readFileAsBase64(file),
+        });
+        attachment = result?.attachment;
+      }
       setUploadingNames((names) => names.filter((name) => name !== file.name));
-      const attachment = result?.attachment;
       if (attachment) {
         const files = latest().attachments;
         changeDraft({ attachments: [...files, attachment] });
@@ -813,7 +833,7 @@ export function TeamRelayComposer({
                               disabled={uploading}
                               onClick={() => fileInput.current?.click()}
                             >
-                              {gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                              {gt`Attach files (up to ${{ size: maxUploadMb }} MB each)`}
                             </MenuItem>
                           ) : null}
                           <MenuItem
@@ -833,13 +853,13 @@ export function TeamRelayComposer({
                       </Menu>
                     ) : (
                       <ComposerTool
-                        label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                        label={gt`Attach files (up to ${{ size: maxUploadMb }} MB each)`}
                         render={
                           <Button
                             type="button"
                             size="icon"
                             variant="ghost-muted"
-                            aria-label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                            aria-label={gt`Attach files (up to ${{ size: maxUploadMb }} MB each)`}
                             disabled={uploading}
                             onClick={() => fileInput.current?.click()}
                           />

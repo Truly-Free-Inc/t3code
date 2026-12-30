@@ -1,5 +1,6 @@
 import { PingChannelRules, PingSetEmoji } from "@t3tools/contracts/pingAdmin";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PingFileCategory } from "@t3tools/contracts/pingFiles";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -17,6 +18,9 @@ export const MESSAGING_SEND_TOOL = "t3_messaging_send";
 export const MESSAGING_ADMIN_TOOL = "t3_messaging_admin";
 export const MESSAGING_INBOX_TOOL = "t3_messaging_inbox";
 export const MESSAGING_READ_TOOL = "t3_messaging_read";
+export const MESSAGING_FILES_TOOL = "t3_messaging_files";
+export const MESSAGING_PINS_TOOL = "t3_messaging_pins";
+export const MESSAGING_BOOKMARKS_TOOL = "t3_messaging_bookmarks";
 
 /** One message an agent may send; people write longer ones themselves. */
 export const MESSAGING_MAX_TEXT_LENGTH = 4_000;
@@ -151,6 +155,121 @@ const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const FilesTool = Tool.make(MESSAGING_FILES_TOOL, {
+  description: `List or search files shared in Ping (or links in one conversation when \`kind\` is \`"links"\`). Requires the Ping \`files\` Labs flag. Omit \`conversationId\` to search files across every readable channel and DM.`,
+  parameters: Schema.Struct({
+    kind: Schema.optionalKey(Schema.Literals(["files", "links"])),
+    conversationId: Schema.optionalKey(ConversationId),
+    query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+    category: Schema.optionalKey(PingFileCategory),
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(100)),
+    ),
+  }),
+  success: Schema.Struct({
+    files: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          sha256: Schema.String,
+          name: Schema.String,
+          mime: Schema.String,
+          size: Schema.Number,
+          category: PingFileCategory,
+          conversationId: ConversationId,
+          messageId: Schema.String,
+          authorName: Schema.String,
+          sentAt: Schema.String,
+        }),
+      ),
+    ),
+    links: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          url: Schema.String,
+          host: Schema.String,
+          label: Schema.optionalKey(Schema.String),
+          conversationId: ConversationId,
+          messageId: Schema.String,
+          authorName: Schema.String,
+          sentAt: Schema.String,
+          excerpt: Schema.String,
+        }),
+      ),
+    ),
+    hasMore: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "List Ping files or links")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
+
+const PinsTool = Tool.make(MESSAGING_PINS_TOOL, {
+  description: `List pinned messages in a Ping channel or DM, or pin/unpin a message when \`messageId\` and \`pinned\` are given. Requires the Ping \`files\` Labs flag and relay kind 39010 support.`,
+  parameters: Schema.Struct({
+    conversationId: ConversationId,
+    messageId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+    pinned: Schema.optionalKey(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    conversationId: ConversationId,
+    pins: Schema.Array(Schema.String),
+    messages: Schema.optionalKey(Schema.Array(ReadMessage)),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "List or change Ping channel pins")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
+
+const BookmarksTool = Tool.make(MESSAGING_BOOKMARKS_TOOL, {
+  description: `List bookmarks and bookmark folders in a Ping channel or DM, or add/remove one. Requires the Ping \`files\` Labs flag.`,
+  parameters: Schema.Struct({
+    conversationId: ConversationId,
+    action: Schema.optionalKey(
+      Schema.Literals(["list", "add_bookmark", "remove_bookmark", "add_folder", "remove_folder"]),
+    ),
+    id: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/))),
+    url: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+    title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
+    name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(80))),
+    emoji: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16))),
+    folderId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/))),
+  }),
+  success: Schema.Struct({
+    conversationId: ConversationId,
+    bookmarks: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        url: Schema.String,
+        title: Schema.String,
+        emoji: Schema.optionalKey(Schema.String),
+        folderId: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    folders: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        emoji: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "List or manage Ping channel bookmarks")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
+
 const AdminTool = Tool.make(MESSAGING_ADMIN_TOOL, {
   description:
     "Change Ping only when the user asks. Use a channel's conversationId from t3_messaging_contacts as groupId. Channel admins set posting and group mention permissions. Org admins archive or restore channels and manage custom emoji. For setEmoji supply a raster image up to 256 KiB, or null to remove the name.",
@@ -248,6 +367,9 @@ export const MessagingToolkit = Toolkit.make(
   ContactsTool,
   SendTool,
   ReadTool,
+  FilesTool,
+  PinsTool,
+  BookmarksTool,
   AdminTool,
   InboxTool,
   ScheduleTool,
