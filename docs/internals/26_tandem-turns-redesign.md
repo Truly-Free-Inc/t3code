@@ -15,8 +15,8 @@ Braden's decisions (2026-12-29):
 - **The main path is a phone call to our AI cluster.** Self-hosted streaming speech-to-text and a
   small self-hosted orchestrator model run on the cluster (the tf-ai mini boxes). Words stream into
   the model's memory one by one (incremental prefill with prefix caching), and it decides
-  continuously while the user is still speaking: bubbles start mid-sentence, corrections cut in at
-  once, and newer words replace older actions. The end-of-speech pause gates only spoken replies
+  continuously while the user is still speaking: corrections cut in at once and newer words replace
+  older actions. When a bubble may start is reopened (open question 18). The end-of-speech pause gates only spoken replies
   and steps that cannot be undone. Everyone reaches it through TruSphere
   over one live connection, as the click finder is reached today.
 - **The fallback is the earlier design.** When the cluster is busy or down, the session cuts events
@@ -63,7 +63,8 @@ Six pieces, from Braden's description, now hosted by the live session:
 
 1. **Orchestrator (surface).** Always listening, fast, never does the heavy thinking, so it answers
    at once. A small model on our cluster, fed word by word; a warm subscription model on the fallback.
-2. **Bubbles (workers).** A bubble spawns as soon as an idea shows up in speech, drafts included.
+2. **Bubbles (workers).** A bubble starts once there is enough in the speech to start it from
+   (the rule is open question 18), drafts included.
    Before the utterance is finished a bubble only reads and prepares (Tandem's rule: no sends,
    deletes, purchases or role changes until finished). Bubbles with the same goal merge and share
    what they found. A bubble that later words contradict pops; the others keep going. A bubble with
@@ -188,9 +189,8 @@ At quiet moments the call rebuilds its context from the rules, the current board
 ~30 s of transcript, so it stays small.
 
 **Continuous decisions (decided).** The orchestrator reads and acts on the live transcript while
-the user is still speaking; nothing waits for them to stop. A prepare-only bubble starts
-mid-sentence as soon as a clear idea appears, and a correction word ("no", "not", "wait") triggers a
-decision at once. If newer words change the answer, the earlier action is replaced or the bubble
+the user is still speaking; nothing waits for them to stop. A correction word ("no", "not",
+"wait") triggers a decision at once. When a new bubble may start is open (below). If newer words change the answer, the earlier action is replaced or the bubble
 popped. **The end-of-speech pause gates only two things:** spoken replies, and steps that cannot be
 undone (send, delete, buy, role changes), which also wait for the final transcript (150 / 210 ms
 after the pause).
@@ -200,6 +200,44 @@ next safe step), `steer` (a conflict: cancel the bubble's slice and restart it w
 `merge`, `pop`, `reply` (a brief answer, shown and spoken at the pause), `ignore`, or **`keep`** (no
 change). The output grammar makes `keep` a single token, because most decisions while someone talks
 change nothing, and decode time is the cost that grows with the decision rate.
+
+**When a bubble may start (open, pending Braden).** _Superseded: "a prepare-only bubble starts
+mid-sentence as soon as a clear idea appears."_ Braden reopened it: something has to gather the
+thoughts and make sure there is enough to start a bubble from, and a bubble cannot start until
+there is. Continuous decisions, `add`, `steer`, `pop` and the pause gate are unchanged; only the
+`start` rule is open (question 18). The options:
+
+- **(a) The orchestrator decides.** On each transcript update it answers `hold`, `start`, `update`
+  or `pop`, and says `start` only when an action (find, open, draft, check) and a target (a person
+  or thing) are both present and unchanged across 2 to 3 updates. New bubbles are "forming": reads
+  and prep only. _Against:_ the steadiness check lives inside the model, so it is hard to test and
+  tune, and the model has to remember its own last answers; at the per-clause rate, 2 to 3 updates
+  can be several seconds.
+- **(b) A plain rule.** A verb plus a noun, steady for about 0.5 s, with no model. _Against:_ it is
+  exactly the rule that lets side talk through ("hand me the remote" is a verb and a noun), so it
+  brings back the 2026-12-29 bug of speech to someone else becoming a request, and it cannot read
+  "pull up what she sent" as find plus a person.
+- **(c) Start early and pop.** Speculative read-only bubbles from the first hint, popping the wrong
+  ones. _Against:_ it is what Braden objected to. Bubbles run on the user's subscription, so wrong
+  ones cost real usage, and a popped bubble may already have changed the screen.
+
+**Proposal only (a hybrid):** since the orchestrator is already asked continuously, `hold` is just
+one of its answers (the one-token `keep`). Each answer also carries an **intent slip**: `action` and
+`target`, each filled or empty, read from stable words only. **Session code, not the model, starts
+the bubble** once both fields are filled and unchanged for about 0.5 s or 2 updates, whichever comes
+later. That costs no extra model calls, keeps the language judgement (including "that wasn't for
+me") in the model, and keeps the start rule in plain code that tests can pin. If the slip is still
+incomplete when the user stops speaking, Tandem asks one short clarifying question (`reply`). With
+only an action, the session may prefetch cheaply (warm a bubble session, take a fresh frame, run a
+read-only lookup) but starts no bubble and changes nothing on screen. Irreversible steps still wait
+for the end of speech.
+
+_Against the proposal:_ a slip of action plus target does not cover every request. "Make it
+shorter" has no new target (it is an `add` to an existing bubble, which the slip must allow), and
+"find the invoice and send it to finance" is two actions in one goal (one slip with the first action
+and the goal text, or one bubble per action?). And the wait depends on the decision rate: at per
+clause with a 1 s cap, "2 updates" is at least a second, so the steady rule should be counted in
+time, not updates, if the rate stays low.
 
 **How often to decide.** Prefill costs the same in every option, since every settled word already
 goes into the model's memory; what changes is how many decodes run per second of speech.
@@ -226,8 +264,8 @@ call splits the transcript in two:
 
 Every decision records how much of the stable prefix it used. If a later re-read changes a word
 inside that span, the call decides again and the session replaces the earlier action. Actions taken
-on tentative words must be reversible: `start` a prepare-only bubble, `add` to one, `ignore`,
-`keep`.
+on tentative words must be reversible: `add` to a prepare-only bubble, `ignore`, `keep`, and,
+if the start rule allows it, `start` a prepare-only bubble.
 
 **Replacing an action.** Every action carries a decision id, and a newer decision about the same
 bubble supersedes the older one:
@@ -527,6 +565,13 @@ type TandemEvent =
     }
   | { kind: "bubble-report"; id: string; bubbleId: string; text: string };
 
+// Proposal only (open question 18): every answer carries the intent slip; session code starts a
+// bubble once both fields are filled and steady.
+type Answer = {
+  actions: Array<Action>;
+  slip?: { action: string | null; target: string | null };
+};
+
 type Action =
   | { kind: "start"; goal: string }
   | { kind: "add"; bubbleId: string; text: string } // next safe step
@@ -640,6 +685,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - The fallback, when the cluster is busy or down, is per-clause events to a warm fast model on the
   user's subscription.
 - The orchestrator decides conflicts; on the call, corrections cut in mid-sentence.
+- Superseded, pending open question 18: "bubbles start mid-sentence as soon as a clear idea
+  appears."
 - Rollout: Braden and a few others first, then wider.
 
 ## Open questions for Braden
@@ -684,3 +731,9 @@ phases in this doc; each ships behind the setting and a person turns it on.
 17. **`steer` on tentative words:** decisions mid-speech give the add-versus-steer misread more
     chances. Allow `steer` from any decision, or only from decisions triggered by a correction word
     or on stable words?
+18. **When a bubble may start:** (a) the orchestrator decides, steady across 2–3 updates; (b) a plain
+    verb-plus-noun rule steady for ~0.5 s; (c) speculative bubbles popped when wrong; or the proposed
+    hybrid: the orchestrator fills an intent slip (action, target) on every answer, session code
+    starts the bubble once both are filled and steady for ~0.5 s or 2 updates, an incomplete slip at
+    the end of speech gets one short clarifying question, and an action alone allows only a cheap
+    prefetch?
