@@ -119,16 +119,17 @@ What today's code offers and what it does not:
 - **Windows** needs its own source (UI Automation for elements, window move events for bounds) and
   a surface to draw on; the Windows helper has neither today.
 
-**When the target goes out of view: Braden's leanings, being confirmed together (question 23):**
+**When the target goes out of view (decided by Braden):**
 
 - **Covered by another window:** the bubble hides until the target is back, and Tandem suggests
-  returning to the task he asked for, if he still wants it.
+  returning to the task, gently, if he still wants it.
 - **Scrolled away, or another conversation opened:** the bubble moves to the edge of the target's
   window.
 - **Window closed:** the bubble goes away, as if he had said no.
-- **App crashed:** the bubble moves near the cursor and becomes a recovery offer ("Slack crashed.
-  Do you want me to reopen it and continue doing what you asked?"); on yes, Tandem reopens the app
-  and carries on with the original task.
+- **App crashed:** the bubble moves near the cursor and offers to reopen the app and continue what
+  he asked ("Slack crashed. Do you want me to reopen it and continue?"); on yes, Tandem does both.
+
+How the bubble follows a moving target stays a proposal (above).
 
 ### Everything that assumes a fixed place today
 
@@ -933,8 +934,9 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - **Nothing waits for the user to stop talking;** decisions are live, newer words replace older
   actions, and the orchestrator decides conflicts.
 - **Irreversible steps:** a clear, completed instruction is the approval; an approval bubble,
-  answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target and show
-  during screen sharing.
+  answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show
+  during screen sharing, and hide, move to the window's edge, go away or offer recovery when the
+  target is covered, scrolled away, closed or its app crashes.
 - **Listening:** push-to-talk next to the always-on session; "stop listening" holds until the user
   says they are ready; listening can be turned off altogether.
 - **Bubbles** are a `kind: "bubble"` thread. **Rollout:** Braden and a few others first.
@@ -988,9 +990,9 @@ phases in this doc; each ships behind the setting and a person turns it on.
     said to someone in the room approving a send.
 22. **The pill's job:** Braden leans toward just the microphone and an on/off control (the proposal
     keeps mic, on/off, Stop, lights and a hidden type box). Agree?
-23. **When an approval bubble's target goes out of view:** confirm the four leanings (covered,
-    scrolled away, closed, crashed). How it follows a moving target is open (element, window plus
-    offset, visual matching), and a single-window screen share does not show its bubbles today.
+23. **Following a moving target:** how (Accessibility element, window id plus offset, visual
+    matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
+    bubbles must show during sharing.
 24. **Does releasing push-to-talk count as "I'm done"?** (see Listening)
 25. **Stopping and starting besides voice:** a key, the pill's button, or both?
 26. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
