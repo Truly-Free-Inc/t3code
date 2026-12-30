@@ -52,6 +52,7 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
     "t3_messaging_read",
     "t3_messaging_search",
     "t3_messaging_inbox",
+    "t3_messaging_schedule",
     "t3_messaging_files",
     "t3_messaging_pins",
     "t3_messaging_bookmarks",

@@ -3,6 +3,7 @@ import type { PingInboxPatch } from "@t3tools/contracts/pingInbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isPingStateDocumentOn,
+  PING_STATE_IMPORTED_AT,
   PING_STATE_DOCUMENT_FEATURES,
   type PingStateDocument,
   type PingStateDocumentEntries,
@@ -14,11 +15,12 @@ import {
 } from "@t3tools/contracts/pingState";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -34,6 +36,8 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   type AtomCommandScheduler,
 } from "./runtime.ts";
+
+const isRelayError = Schema.is(TeamRelayError);
 
 interface Entry {
   readonly id: string;
@@ -53,6 +57,7 @@ interface PingState {
   readonly sync: PingSyncStatus | null;
   /** Another object for every snapshot. */
   readonly snapshot: object | null;
+  readonly subscribedAt?: number | undefined;
 }
 export const EMPTY_PING_STATE: PingState = { docs: {}, sync: null, snapshot: null };
 
@@ -78,7 +83,9 @@ export function applyPingStateEvent(
       const snapshot = event._tag === "snapshot";
       const docs: { [Doc in PingStateDocument]?: Entries } = snapshot ? {} : { ...state.docs };
       for (const { doc, entries } of event.docs) docs[doc] = { ...docs[doc], ...byId(entries) };
-      return snapshot ? { docs, sync: event.sync, snapshot: {} } : { ...state, docs };
+      return snapshot
+        ? { docs, sync: event.sync, snapshot: {}, subscribedAt: event.subscribedAt }
+        : { ...state, docs };
     }
   }
 }
@@ -165,7 +172,13 @@ export function withLocalChanges(
     if (change.doc !== doc || !mayShow(change, state)) continue;
     const { id, value, savedAt } = change;
     const held = shown[id]?.updatedAt ?? entries[id]?.updatedAt;
-    if (savedAt === null) shown[id] = { id, value, updatedAt: held ?? 0 };
+    // Over an import it is already the person's own, as the server will stamp it.
+    if (savedAt === null)
+      shown[id] = {
+        id,
+        value,
+        updatedAt: held === PING_STATE_IMPORTED_AT ? held + 1 : (held ?? 0),
+      };
     else if (savedAt > (held ?? -1)) shown[id] = { id, value, updatedAt: savedAt };
   }
   return Object.keys(shown).length === 0 ? entries : { ...entries, ...shown };
@@ -218,7 +231,8 @@ export function createPingStateAtoms<R, E>(
   const subscription = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:team-relay:ping-state",
     subscribe: (_input: Record<string, never>) =>
-      followPingState(subscribe(WS_METHODS.teamRelayPingState, {})),
+      // A refresh must retain the last document until the server supplies its replacement.
+      followPingState(subscribe(WS_METHODS.teamRelayPingState, {})).pipe(Stream.drop(1)),
     // It ended when every flag was off.
     restartTrigger: ({ environmentId }) => isAnyOn(environmentId),
   });
@@ -284,6 +298,8 @@ export function createPingStateAtoms<R, E>(
         readonly updatedAt: number;
       } | null>,
     /** How that computer keeps up with the person's others; null before it said. */
+    pingSubscribedAt: (environmentId: EnvironmentId) =>
+      Atom.make((get) => get(pingState(environmentId)).subscribedAt),
     pingSyncStatus: (environmentId: EnvironmentId): Atom.Atom<PingSyncStatus | null> =>
       syncStatus(environmentId),
     /**
@@ -322,6 +338,19 @@ export function createPingStateAtoms<R, E>(
               Effect.sync(() =>
                 registry.update(local, (all) => saveLocalChanges(all, update, saved)),
               ),
+            ),
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (
+                  (doc === "drafts" || doc === "scheduled") &&
+                  isRelayError(error) &&
+                  error.reason === "conflict"
+                ) {
+                  registry.refresh(
+                    subscription({ environmentId: target.environmentId, input: {} }),
+                  );
+                }
+              }),
             ),
             Effect.onError(() =>
               Effect.sync(() =>

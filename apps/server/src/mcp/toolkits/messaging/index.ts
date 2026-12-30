@@ -10,5 +10,6 @@ export {
   MESSAGING_SEARCH_TOOL,
   MESSAGING_INBOX_TOOL,
   MESSAGING_SEND_TOOL,
+  MESSAGING_SCHEDULE_TOOL,
   MessagingToolkit,
 } from "./tools.ts";

@@ -45,18 +45,26 @@ export const PingSidebarSection = Schema.Struct({
 });
 export type PingSidebarSection = typeof PingSidebarSection.Type;
 
-/** `conversation:<conversation key>` */
-export const PingSidebarConversation = Schema.Struct({
-  sectionId: Schema.optionalKey(Schema.String),
-  order: Schema.optionalKey(Schema.Number),
-  starred: Schema.optionalKey(Schema.Boolean),
-  muted: Schema.optionalKey(Schema.Boolean),
-});
-export type PingSidebarConversation = typeof PingSidebarConversation.Type;
+/*
+ * What a person sets for one conversation, an entry for each thing, so that two computers changing
+ * different things about it both keep their change.
+ */
+/**
+ * `star:<conversation key>`; a starred conversation shows in Starred, whatever its place. A star or
+ * place that was only imported gives way to the other once the person set that one.
+ */
+export const PingSidebarStar = Schema.Struct({ starred: Schema.Boolean });
+/** `mute:<conversation key>` */
+export const PingSidebarMute = Schema.Struct({ muted: Schema.Boolean });
+/** `place:<conversation key>`; without a section, or in one that is gone, it is in its own list. */
+export const PingSidebarPlace = Schema.Struct({ sectionId: Schema.optionalKey(Schema.String) });
+/** `order:<conversation key>`; its place among the ones someone put in an order, lowest first. */
+export const PingSidebarOrder = Schema.Struct({ order: Schema.Number });
 
 export const PingSidebarPrefs = Schema.Struct({
   hideInactiveDays: Schema.Union([Schema.Number, Schema.Literal("never")]),
-  sort: PingSidebarSort,
+  /** Absent, each list keeps its own order: channels A to Z, direct messages newest first. */
+  sort: Schema.optionalKey(PingSidebarSort),
   unreadOnly: Schema.Boolean,
   showMuted: Schema.Boolean,
 });
@@ -71,6 +79,8 @@ export const PingLaterItem = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["in_progress", "done", "archived"]),
   remindAt: Schema.optionalKey(Millis),
+  /** The computer that delivered this reminder. Keep remindAt for Activity. */
+  notifiedBy: Schema.optionalKey(Pubkey),
   createdAt: Millis,
 });
 export type PingLaterItem = typeof PingLaterItem.Type;
@@ -104,6 +114,12 @@ export const PingScheduledMessage = Schema.Struct({
   attachments: Schema.Array(TeamRelayAttachment),
   ...PostOptions,
   sendAt: Millis,
+  /** The host stamps a short lease on each edit heartbeat. */
+  holdUntil: Schema.optionalKey(Millis),
+  /** A negative relay receipt allows cancellation until the next claim. */
+  retryAt: Schema.optionalKey(Millis),
+  /** Signing time stays fixed across the retry's changes to updatedAt. */
+  signedAt: Schema.optionalKey(Millis),
   /** The computer that sends it: only the server with this key does, so two never both send. */
   hostKey: Pubkey,
   state: Schema.Literals(["pending", "sent", "failed"]),
@@ -161,6 +177,17 @@ const change = <Id extends Schema.Top, Value extends Schema.Top>(id: Id, value: 
     expectedUpdatedAt: Schema.optionalKey(Schema.NullOr(Millis)),
   });
 
+const conversationChange = <Kind extends string, Value extends Schema.Top>(
+  kind: Kind,
+  value: Value,
+) =>
+  change(
+    Schema.TemplateLiteral([`${kind}:`, Schema.String]).check(
+      Schema.isPattern(new RegExp(`^${kind}:(g:[a-z0-9_-]{1,64}|c:[0-9a-f]{64})$`)),
+    ),
+    value,
+  );
+
 const Changes = {
   section: change(
     Schema.TemplateLiteral(["section:", Schema.String]).check(
@@ -168,12 +195,10 @@ const Changes = {
     ),
     PingSidebarSection,
   ),
-  conversation: change(
-    Schema.TemplateLiteral(["conversation:", Schema.String]).check(
-      Schema.isPattern(/^conversation:(g:[a-z0-9_-]{1,64}|c:[0-9a-f]{64})$/),
-    ),
-    PingSidebarConversation,
-  ),
+  star: conversationChange("star", PingSidebarStar),
+  mute: conversationChange("mute", PingSidebarMute),
+  place: conversationChange("place", PingSidebarPlace),
+  order: conversationChange("order", PingSidebarOrder),
   sidebarPrefs: change(PREFS, PingSidebarPrefs),
   later: change(ItemId, PingLaterItem),
   draft: change(
@@ -233,9 +258,26 @@ export const PING_STATE_IMPORTED_AT = 1;
 
 /** Changes to one document. The server stamps the time. */
 export const PingStateUpdate = Schema.Union([
-  updateOf("sidebar", Schema.Union([Changes.section, Changes.conversation, Changes.sidebarPrefs])),
+  updateOf(
+    "sidebar",
+    Schema.Union([
+      Changes.section,
+      Changes.star,
+      Changes.mute,
+      Changes.place,
+      Changes.order,
+      Changes.sidebarPrefs,
+    ]),
+  ),
   updateOf("later", Changes.later),
-  updateOf("drafts", Changes.draft),
+  updateOf(
+    "drafts",
+    Schema.Struct({
+      ...Changes.draft.fields,
+      /** Exact prior write whose acknowledgement was lost. */
+      previousDraft: Schema.optionalKey(Schema.NullOr(PingDraft)),
+    }),
+  ),
   updateOf("scheduled", Changes.scheduled),
   updateOf("threads", Schema.Union([Changes.thread, Changes.threadRead, Changes.readPrefs])),
   updateOf("notifications", Changes.notificationPrefs),
@@ -254,7 +296,10 @@ export const PingStateDocumentEntries = Schema.Union([
     "sidebar",
     Schema.Union([
       stamped(Changes.section),
-      stamped(Changes.conversation),
+      stamped(Changes.star),
+      stamped(Changes.mute),
+      stamped(Changes.place),
+      stamped(Changes.order),
       stamped(Changes.sidebarPrefs),
     ]),
   ),
@@ -285,6 +330,7 @@ export type PingSyncStatus = typeof PingSyncStatus.Type;
 export const PingStateEvent = Schema.Union([
   /** Every document whose flag is on; replaces what the client had. */
   Schema.TaggedStruct("snapshot", {
+    subscribedAt: Schema.optionalKey(Millis),
     sync: PingSyncStatus,
     docs: Schema.Array(PingStateDocumentEntries),
   }),

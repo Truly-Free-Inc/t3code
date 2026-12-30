@@ -1,4 +1,3 @@
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useEnvironmentScope } from "../../state/session";
@@ -51,6 +50,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { isElectron } from "../../env";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
@@ -106,6 +106,7 @@ import {
   whenAstToExpression,
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
+import { PING_SHORTCUT_COMMANDS } from "../teamRelay/ping/pingShortcutCommands";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch";
@@ -1523,18 +1524,17 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
-  const config = useSettingsScope().environment?.serverConfig;
-  const serverKeybindings = config?.keybindings;
-  const visible = (command: KeybindingCommand) =>
-    command !== "messaging.switcher" ||
-    (config?.settings?.pingFeatures !== undefined && isPingFeatureOn(config, "search"));
+  const serverConfig = useSettingsScope().environment?.serverConfig;
+  const serverKeybindings = serverConfig?.keybindings;
+  const hidden = new Set<KeybindingCommand>(
+    isPingFeatureOn(serverConfig, "shortcuts") ? [] : PING_SHORTCUT_COMMANDS,
+  );
+  if (!isPingFeatureOn(serverConfig, "search")) hidden.add("messaging.switcher");
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
-    commandOptions: buildKeybindingCommandOptions(merged, m).filter(visible),
-    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m).filter((row) =>
-      visible(row.command),
-    ),
+    commandOptions: buildKeybindingCommandOptions(merged, m, hidden),
+    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m, hidden),
   };
 }
 

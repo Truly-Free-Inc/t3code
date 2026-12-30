@@ -7,6 +7,8 @@ import {
   UsersIcon,
   BellIcon,
   FolderIcon,
+  BookmarkIcon,
+  SendIcon,
   MessageSquareTextIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -44,6 +46,22 @@ const PING_VIEWS: ReadonlyArray<PingView> = [
     replaces: "threads",
   },
   {
+    id: "later",
+    feature: "later",
+    label: msg("Later"),
+    to: "/ping/later",
+    icon: BookmarkIcon,
+    replaces: "saved",
+  },
+  {
+    id: "drafts",
+    feature: "drafts",
+    label: msg("Drafts & sent"),
+    to: "/ping/drafts",
+    icon: SendIcon,
+    replaces: "drafts",
+  },
+  {
     id: "directory",
     feature: "directory",
     icon: UsersIcon,
@@ -64,7 +82,11 @@ export const pingViewsOn = (
   config: Pick<ServerConfig, "settings"> | null | undefined,
   all: ReadonlyArray<PingView> = PING_VIEWS,
 ) => {
-  const views = all.filter((view) => isPingFeatureOn(config, view.feature));
+  const views = all.filter(
+    (view) =>
+      isPingFeatureOn(config, view.feature) ||
+      (view.id === "drafts" && isPingFeatureOn(config, "scheduledSend")),
+  );
   return {
     views,
     replaced: new Set(views.flatMap(({ replaces }) => (replaces ? [replaces] : []))),

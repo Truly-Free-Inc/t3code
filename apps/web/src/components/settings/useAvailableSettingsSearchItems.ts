@@ -1,6 +1,6 @@
 import { useMessages } from "gt-react";
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
@@ -82,6 +82,8 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig !== null &&
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
+  const hasPingShortcutsEnvironment =
+    environments.some(({ serverConfig }) => isPingFeatureOn(serverConfig, "shortcuts")) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const hasTandemEnabledEnvironment = useHasTandemEnabledEnvironment();
   const hasTandemTelemetryEnvironment =
@@ -113,10 +115,7 @@ export function useAvailableSettingsSearchItems() {
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
   const pingSearch = environments.some(
-    (e) =>
-      e.connection.phase === "connected" &&
-      e.serverConfig?.settings?.pingFeatures !== undefined &&
-      isPingFeatureOn(e.serverConfig, "search"),
+    (e) => e.connection.phase === "connected" && isPingFeatureOn(e.serverConfig, "search"),
   );
   const items = filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
@@ -138,6 +137,7 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasPingShortcutsEnvironment,
   });
   return pingSearch
     ? items

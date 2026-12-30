@@ -497,6 +497,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       studio: settings.studioEnabled,
       pingAdmin: settings.pingFeatures.channelAdmin || settings.pingFeatures.emoji,
       designCatalog: settings.designCatalogEnabled,
+      pingSchedule: settings.pingFeatures.later || settings.pingFeatures.scheduledSend,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -516,6 +517,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       studio: false,
       pingAdmin: false,
       designCatalog: false,
+      pingSchedule: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -700,6 +702,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       studio,
       pingAdmin,
       designCatalog,
+      pingSchedule,
     } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
@@ -732,6 +735,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       studio,
       pingAdmin,
       designCatalog,
+      pingSchedule,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),

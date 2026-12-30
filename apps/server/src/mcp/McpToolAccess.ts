@@ -519,6 +519,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.ownerThreadsWhilePingAdminOn,
   McpInvocationContext.ownerThreadsWhilePingSearchOn,
   McpInvocationContext.ownerThreadsWhilePingInboxOn,
+  McpInvocationContext.ownerThreadsWhilePingScheduleOn,
   McpInvocationContext.ownerThreadsWhileTandemMemoryOn,
   McpInvocationContext.ownerThreadsWhileTandemTaskLedgerOn,
   McpInvocationContext.ownerThreadsWhileTandemExtendedToolsOn,
