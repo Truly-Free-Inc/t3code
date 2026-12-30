@@ -144,7 +144,8 @@ export const make = Effect.gen(function* () {
       let next = now;
       const left: Array<Refusal> = [];
       const unasked: Array<Refusal> = [];
-      for (const one of yield* Ref.get(open)) {
+      const all = yield* Ref.get(open);
+      for (const one of all) {
         const { bubbleId, step, toldTo } = one;
         const bubble = now.board.bubbles.find(({ id }) => id === bubbleId);
         if (
@@ -156,16 +157,20 @@ export const make = Effect.gen(function* () {
         ) {
           continue;
         }
-        const known = TandemBoardLogic.claimed(next, bubbleId, one);
+        const answered =
+          from === undefined
+            ? one.read
+            : toldTo?.callId === from.callId && from.heard.rev >= toldTo.rev;
+        const alike = all.filter(
+          (other) => other.bubbleId === bubbleId && other.step.action === step.action,
+        );
+        const isOnly = answered && alike.length === 1;
+        const known = TandemBoardLogic.claimed(next, bubbleId, one, isOnly);
         if (known !== undefined) {
           next = known;
           continue;
         }
         if (yield* saidNo(bubbleId, one)) continue;
-        const answered =
-          from === undefined
-            ? one.read
-            : toldTo?.callId === from.callId && from.heard.rev >= toldTo.rev;
         const isHeard = TandemBoardLogic.mayDo(now, bubbleId, step.action) === "hearing";
         (answered && !isHeard ? unasked : left).push(one);
       }

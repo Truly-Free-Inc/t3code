@@ -444,17 +444,24 @@ export const claimed = (
   state: SessionState,
   bubbleId: string,
   tried: Records.Tried,
+  /** The model read of it, and of no other of its kind that this bubble tried. */
+  isOnly: boolean,
 ): SessionState | undefined => {
   const { approvals } = state.work.get(bubbleId) ?? NO_WORK;
-  const own = approvals.find(
-    (one) =>
-      Records.isAbout(one, tried) &&
-      (Records.isPending(one)
-        ? Records.isAsked(one)
-        : Records.standing([one], tried.step.action, -Infinity, (step) =>
-            Records.usesOf(state, step, bubbleId),
-          ) === "approved"),
+  const standing = approvals.filter((one) =>
+    Records.isPending(one)
+      ? Records.isAsked(one)
+      : Records.standing([one], tried.step.action, -Infinity, (step) =>
+          Records.usesOf(state, step, bubbleId),
+        ) === "approved",
   );
+  // The model may describe a message in its own words, and one with one can only be the same.
+  const free = standing.filter(
+    (one) => one.tried === undefined && one.approval.action === tried.step.action,
+  );
+  const own =
+    standing.find((one) => Records.isAbout(one, tried)) ??
+    (isOnly && free.length === 1 ? free[0] : undefined);
   if (own === undefined) return undefined;
   if (own.tried !== undefined) return state;
   return withApprovals(

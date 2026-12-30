@@ -327,7 +327,9 @@ before the handler):
   was already said or shows the question. When its answer does neither, or can't be read, the session
   shows the question itself, in the words of the call. A refused call is known by its tool and by
   whom or what it names, so two people are two questions. The orchestrator's words are about a call
-  when they repeat its text, or when the call has none. Other words are a question of their own:
+  when they repeat its text, or when the call has none. They are too when that is the bubble's only
+  refused call of its kind and theirs the only question or approval that belongs to no call yet, as
+  the model often describes a message instead of quoting it. Other words are a question of their own:
   asking twice is the safer mistake, and the bubble is told only of the one they said yes to. The
   check itself still lets any step of that kind in the bubble through after a yes. A call that
   goes out closes its question. The session asks nothing when the answer dropped or corrected that

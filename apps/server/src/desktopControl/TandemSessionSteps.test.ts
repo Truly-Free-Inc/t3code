@@ -1031,6 +1031,43 @@ it.effect("the model's words for a refused message take over its question, and n
   }).pipe(Effect.scoped),
 );
 
+const LONG_FOR_SAM = {
+  ...TRY_SAM,
+  text: "Hey Sam, I'm running about ten minutes late, sorry about that!",
+};
+
+it.effect.each(
+  ["Running late", "a text that you're running ten minutes late"].flatMap((what) =>
+    (["asks after it was refused", "asked before", "approves it"] as const).map(
+      (how) => [what, how] as const,
+    ),
+  ),
+)("a refused message that the model words as %s is asked about once: it %s", ([what, how]) =>
+  Effect.gen(function* () {
+    const { session, decide, tries, keep, questions, bubbleId } = yield* sending;
+    const own = { kind: "approve", bubbleId, action: "send", what, to: "Sam" } as const;
+    if (how === "asked before") yield* decide({ actions: [own] });
+    yield* tries(LONG_FOR_SAM);
+    if (how === "asked before") yield* keep;
+    if (how === "asks after it was refused") yield* decide({ actions: [own] });
+    if (how === "approves it") {
+      yield* session.hear({ ...said("text Sam I'm late", true), id: "u2" });
+      const words = "text Sam I'm late";
+      yield* decide({
+        actions: [own, { kind: "approved", bubbleId, via: "instruction", words }],
+      });
+    }
+    // Kim's message is still one of its own.
+    if (how !== "approves it") yield* tries(TRY_KIM);
+    yield* keep;
+    assert.deepEqual(
+      yield* questions,
+      how === "approves it" ? [] : [`${what} > Sam`, `The budget is approved > ${GOAL}`],
+    );
+    assert.strictEqual(yield* tries(LONG_FOR_SAM), how === "approves it" ? "approved" : "refused");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a call that goes out leaves no question about itself", () =>
   Effect.gen(function* () {
     const { session, decide, tries, keep, question, bubbleId } = yield* sending;
