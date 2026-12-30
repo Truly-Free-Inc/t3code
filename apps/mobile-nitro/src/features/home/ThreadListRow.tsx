@@ -1966,7 +1966,7 @@ const SWIPE_BUTTONS = {
   },
   pin: { label: msg({ context: "verb, thread action" })`Pin`, icon: "pin" },
   unpin: { label: msg({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" },
-  "copy-thread": { label: msg("Copy link"), shortLabel: msg("Copy"), icon: "text.bubble" },
+  "copy-thread": { label: msg("Copy link"), shortLabel: msg("Copy"), icon: "link" },
   "mark-unread": {
     label: msg("Mark unread"),
     shortLabel: msg({ context: "short swipe button to mark a thread unread" })`Unread`,
@@ -2021,7 +2021,7 @@ function threadRowMenu(input: {
   const { thread, context, resolve: m } = input;
   const DELETE: RowMenuAction = {
     id: "delete",
-    title: m(msg({ context: "verb, thread action" })`Delete`),
+    title: m(msg({ context: "verb, thread action" })`Delete…`),
     image: "trash",
     destructive: true,
   };
@@ -2186,7 +2186,7 @@ function threadRowMenu(input: {
       : []),
   ];
   const copy: RowMenuAction[] = [
-    { id: "copy-thread", title: m(msg("Copy link")), image: "text.bubble" },
+    { id: "copy-thread", title: m(msg("Copy link")), image: "link" },
     { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
     ...(thread.branch
       ? [

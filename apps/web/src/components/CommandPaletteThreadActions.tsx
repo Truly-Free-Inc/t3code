@@ -6,6 +6,7 @@ import {
   CheckIcon,
   CircleCheckIcon,
   ClockIcon,
+  Columns2Icon,
   CopyIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -21,11 +22,14 @@ import {
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
+  ReplaceIcon,
+  Rows2Icon,
   SquareArrowDownLeftIcon,
   SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
   UserPlusIcon,
+  XIcon,
 } from "lucide-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
@@ -43,6 +47,7 @@ const ICONS: Record<string, LucideIcon> = {
   archive: ArchiveIcon,
   "circle-check": CircleCheckIcon,
   clock: ClockIcon,
+  "columns-2": Columns2Icon,
   copy: CopyIcon,
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,
@@ -55,11 +60,14 @@ const ICONS: Record<string, LucideIcon> = {
   pin: PinIcon,
   "pin-off": PinOffIcon,
   "refresh-cw": RefreshCwIcon,
+  replace: ReplaceIcon,
+  "rows-2": Rows2Icon,
   "square-arrow-down-left": SquareArrowDownLeftIcon,
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
   "user-plus": UserPlusIcon,
+  x: XIcon,
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.

@@ -408,7 +408,7 @@ const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
   { id: "settle", title: msg({ context: "verb, thread action" })`Settle`, image: "checkmark" },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
@@ -422,7 +422,7 @@ const SLIM_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
@@ -432,7 +432,7 @@ const SNOOZED_MENU_ACTIONS: UnresolvedMenuAction[] = [
   { id: "unsnooze", title: msg({ context: "verb, thread action" })`Wake`, image: "clock" },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
@@ -446,7 +446,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
@@ -2053,7 +2053,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : []),
     ];
     const copyActions: MenuAction[] = [
-      { id: "copy-thread", title: gt`Copy link`, image: "text.bubble" },
+      { id: "copy-thread", title: gt`Copy link`, image: "link" },
       { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
       ...(thread.branch
         ? [
@@ -2374,7 +2374,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : id === "unpin"
           ? ([gt({ context: "verb, thread action" })`Unpin`, "pin.slash"] as const)
           : id === "copy-thread"
-            ? ([gt`Copy`, "text.bubble"] as const)
+            ? ([gt`Copy`, "link"] as const)
             : ([
                 gt({ context: "short swipe button to mark a thread unread" })`Unread`,
                 "envelope.badge",
