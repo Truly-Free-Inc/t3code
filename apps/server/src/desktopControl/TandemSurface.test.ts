@@ -14,13 +14,14 @@ const decodeRequest = Schema.decodeSync(Schema.fromJsonString(TandemSurfaceReque
 /** A helper that names every call it gets, and the desktop app's end of the pipes. */
 const setup = Effect.gen(function* () {
   const helperCalls: Array<string> = [];
-  const exits = yield* Queue.unbounded<void>();
+  const gone = yield* Queue.unbounded<void>();
   const said = (name: string) => () => Effect.sync(() => void helperCalls.push(name));
   /** It answers nothing while it runs a batch. */
   const busy = { now: false };
   // Only what the surface touches.
   const helper = {
-    exits: Stream.fromQueue(exits),
+    exits: Stream.never,
+    gone: Stream.fromQueue(gone),
     stops: Stream.never,
     prompts: Stream.never,
     stop: said("stop")(),
@@ -49,7 +50,7 @@ const setup = Effect.gen(function* () {
   return {
     busy,
     helperCalls,
-    exits,
+    gone,
     app,
     toApp,
     tandem: yield* TandemSurface.drawnBy(helper, surface),
@@ -58,7 +59,7 @@ const setup = Effect.gen(function* () {
 
 it.effect("the desktop app gets the pill only while the live session is on", () =>
   Effect.gen(function* () {
-    const { helperCalls, exits, app, tandem } = yield* setup;
+    const { helperCalls, gone, app, tandem } = yield* setup;
     const pointer = [{ kind: "click", at: { x: 1, y: 1 } }] as never;
     yield* tandem.voice(false, false, "apple", false);
     yield* tandem.status(true, "Reading");
@@ -90,8 +91,15 @@ it.effect("the desktop app gets the pill only while the live session is on", () 
     expect(yield* app.next).toEqual({ op: "pointer-passthrough", on: false });
     yield* Fiber.join(typing);
 
-    yield* Queue.offer(exits, undefined);
+    // However the helper ended, the server knows nothing of the app's call or cards any more.
+    yield* Queue.offer(gone, undefined);
+    expect(yield* app.next).toEqual({ op: "helper-gone" });
+    const stopping = yield* Effect.forkChild(tandem.stop);
     expect(yield* app.next).toEqual({ op: "voice", session: false });
+    yield* Fiber.join(stopping);
+    yield* Queue.offer(gone, undefined);
+    yield* Effect.yieldNow;
+    expect(yield* app.asked).toBe(0);
   }).pipe(Effect.scoped),
 );
 

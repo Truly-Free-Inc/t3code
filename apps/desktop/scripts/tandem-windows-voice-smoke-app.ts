@@ -8,6 +8,7 @@ import type { TandemSurfaceEvent } from "@t3tools/contracts/tandemSurface";
 import * as Electron from "electron";
 import { WebSocketServer, type WebSocket } from "ws";
 
+import { TANDEM_VOICE_CHANNEL } from "../src/ipc/channels.ts";
 import { TandemWindows } from "../src/tandem/TandemWindows.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -218,6 +219,14 @@ async function main() {
   const again = second.bytes;
   await until("it can be turned on again", () => second.bytes > again);
 
+  const contents = voicePage()!.webContents;
+  Electron.ipcMain.emit(
+    TANDEM_VOICE_CHANNEL,
+    { sender: contents, senderFrame: contents.mainFrame },
+    { type: "failed", turn: 1, why: "failed" },
+  );
+  check("an earlier capture's failure leaves it on", state()?.state === "listening");
+
   second.socket.close(4503);
   await until("with nobody to hear, it goes off", () => state()?.state === "off");
   tandem.handle({ op: "listening", on: true });
@@ -225,6 +234,14 @@ async function main() {
   check("a refusal turns it off", state()?.state === "off");
   await sleep(500);
   await shoot("refused");
+
+  tandem.handle({ op: "listening", on: true });
+  const stuck = await connect("stuck");
+  await until("the call hears", () => stuck.bytes > 0);
+  tandem.handle({ op: "helper-gone" });
+  check("the helper's end turns it off", state()?.state === "off");
+  await quiet("and nothing more is sent", stuck);
+  await shoot("helper-gone");
 
   tandem.handle({ op: "listening", on: true });
   const third = await connect("c");

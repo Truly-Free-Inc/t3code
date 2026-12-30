@@ -25,13 +25,16 @@ function setup() {
     /** Frames by type, and each audio frame by its number. */
     readonly got: Array<string | number>;
     closed: boolean;
+    /** Whether it answers pings. */
+    answers: boolean;
   }> = [];
   let turn: number | null = null;
   let face: TandemMicrophoneFace | undefined;
   const microphone = new TandemMicrophone({
     capture: (next) => (turn = next),
-    openSocket: (_grant, on) => {
-      const relay = { on, got: [] as Array<string | number>, closed: false };
+    openSocket: ({ endpoint }, on) => {
+      if (!URL.canParse(endpoint)) throw new SyntaxError("Invalid URL");
+      const relay = { on, got: [] as Array<string | number>, closed: false, answers: true };
       relays.push(relay);
       return {
         send: (data) => {
@@ -43,7 +46,9 @@ function setup() {
               : frame.type,
           );
         },
-        ping: () => on.pong(),
+        ping: () => {
+          if (relay.answers) on.pong();
+        },
         close: () => (relay.closed = true),
       };
     },
@@ -233,4 +238,60 @@ it("what the session decides reaches an open microphone, and never opens one", (
   microphone.line({ microphone: "off" });
   expect(capturing()).toBe(false);
   expect(relay.got.slice(-2)).toEqual(["mic closed", "listening off"]);
+});
+
+it("a connection that goes quiet counts as dropped, and the next call hears the rest", () => {
+  const { microphone, said, join, speak, words, problems, capturing } = setup();
+  microphone.toggle();
+  const first = join("a");
+  words(first, 1, 0, [], []);
+  first.answers = false;
+  speak(1);
+  vi.advanceTimersByTime(10_000);
+  expect(said.at(-1)).toEqual({ event: "call", callId: "a", state: "ended", reason: "dropped" });
+  speak(2);
+  expect(join("b").got).toEqual(["hello", "mic open", 1, 2]);
+  expect(capturing()).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+it("what was heard under one account never reaches a call under another", () => {
+  const { microphone, join, speak, problems, capturing } = setup();
+  microphone.toggle();
+  speak(1);
+  microphone.line({ accountChanged: true });
+  speak(2);
+  const relay = join("a");
+  expect(relay.got).toEqual(["hello", "mic open", 2]);
+  // Also when the server had already forgotten the call.
+  microphone.line({ accountChanged: true });
+  speak(3);
+  expect(relay.closed).toBe(true);
+  expect(relay.got).toHaveLength(3);
+  expect(capturing()).toBe(false);
+  expect(problems).toHaveLength(1);
+});
+
+it("a helper that ended takes the call and the microphone with it, and says so", () => {
+  const { microphone, said, join, speak, problems, capturing } = setup();
+  microphone.controlKey("pressed");
+  microphone.helperGone();
+  expect(capturing()).toBe(false);
+  expect(problems).toEqual([]);
+  microphone.toggle();
+  const relay = join("a");
+  microphone.helperGone();
+  speak(1);
+  expect(relay.closed).toBe(true);
+  expect(relay.got).toEqual(["hello", "mic open"]);
+  expect(said.at(-1)).toEqual({ event: "listening", state: "off" });
+  expect(problems).toHaveLength(1);
+});
+
+it("a call whose address can't be opened ends like any other", () => {
+  const { microphone, said } = setup();
+  microphone.toggle();
+  microphone.line({ connect: { callId: "a", endpoint: "not an address", token: "t" } });
+  vi.advanceTimersByTime(0);
+  expect(said.at(-1)).toEqual({ event: "call", callId: "a", state: "ended", reason: "dropped" });
 });

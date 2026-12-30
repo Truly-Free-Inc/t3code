@@ -64,8 +64,12 @@ def send_inputs(*inputs):
     assert sent == len(inputs), f"SendInput sent {sent} of {len(inputs)}"
 
 
-def key(vk, up=False):
-    return INPUT(type=1, u=_INPUTUNION(ki=KEYBDINPUT(wVk=vk, dwFlags=2 if up else 0)))
+# How the helper marks its own input (state.rs), which its hooks leave alone.
+TAG = 0x54444357
+
+
+def key(vk, up=False, extra=0):
+    return INPUT(type=1, u=_INPUTUNION(ki=KEYBDINPUT(wVk=vk, dwFlags=2 if up else 0, dwExtraInfo=extra)))
 
 
 def nudge_mouse(dx, dy):
@@ -289,6 +293,21 @@ def main(exe):
         helper.call("act", steps=[{"kind": "hold", "flags": 0x40000}, {"kind": "wait", "seconds": 0.05}], generation=0)
     events = said()
     check("the agent's Control is not the person's", events == [], str(events))
+    # A release no hook sees, as when an administrator's window takes the keyboard.
+    control((False, 0.05), (True, 0.05), (False, 1.3))
+    send_inputs(key(0xA2, True, TAG))
+    time.sleep(1)
+    events = said()
+    check("a release nobody reported still ends push-to-talk", events == ["pressed", "hold", "hold-ended"], str(events))
+    # Held on, the key repeats, also when the agent's own Control goes up meanwhile.
+    control((False, 0.05), (True, 0.05), (False, 1.3))
+    request_id = helper.send("act", steps=[{"kind": "hold", "flags": 0x40000}, {"kind": "wait", "seconds": 0.05}], generation=0)
+    control(*[(False, 0.1)] * 12)
+    helper.reply(request_id)
+    events = said()
+    check("the agent's Control doesn't end push-to-talk", events == ["pressed", "hold"], str(events))
+    control((True, 0))
+    check("letting go then does", said() == ["hold-ended"])
     helper.call("voice", careful=False, realtime=False, provider="apple")
     control(*double)
     check("the live session's end ends the gestures", said() == [])
