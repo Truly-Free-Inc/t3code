@@ -185,8 +185,8 @@ six is fine" answers someone else. That goes for every approval of a step that a
 whatever the orchestrator calls it. A clear instruction for a step that nobody was asked about is
 its own approval. Its work still starts as the user speaks, but the approval counts only once its
 sentence is finished: a test sent a message in the middle of "message Sam and Kim, but check with me
-before you send anything". Braden's decision named the yes alone, so that second exception is his to
-confirm. "No", corrections and Stop act at once. The pause question is closed as not needed,
+before you send anything". Braden's decision named the yes alone, so that second exception is still to be
+confirmed by Braden. "No", corrections and Stop act at once. The pause question is closed as not needed,
 and how often the orchestrator decides is a tuning detail for the spike. The only other place that
 detects the end of speech is the last-resort path, today's Tandem thread, which is kept unchanged.
 The pill leaves that path once a signed-in provider offers such a model or the pill is opened again,
@@ -1193,8 +1193,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
   orchestrator with incremental prefill) through TruSphere; fallback asks a warm subscription model
   about once a second while words change; bubbles run on the user's subscription.
 - **Nothing waits for the user to stop talking,** except the approval of a step that can't be undone,
-  which counts once its sentence is finished (Braden, 2026-12-30, for a yes; an instruction's is his
-  to confirm); decisions are live, newer words replace older
+  which counts once its sentence is finished (Braden, 2026-12-30, for a yes; an instruction's is
+  still to be confirmed by Braden); decisions are live, newer words replace older
   actions; the Decision Engine decides conflicts and the orchestrator acts.
 - **Irreversible steps:** a clear, completed instruction is the approval; an approval bubble,
   answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show
