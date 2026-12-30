@@ -132,6 +132,8 @@ export class TandemMicrophone {
     if (!this.on) return;
     this.held.clear();
     this.local.drop();
+    // The key was let go, and asleep nothing is left to hear.
+    if (sleeping && this.closing !== undefined && this.call?.joined !== true) return this.stop();
     this.tune();
     this.report();
   }
@@ -201,6 +203,10 @@ export class TandemMicrophone {
       return;
     }
     if ("accountChanged" in line) {
+      // This PC still hears what waited for a call.
+      if (this.hearsLocally && this.state === "listening" && this.call?.joined !== true) {
+        this.hearHere();
+      }
       this.held.clear();
       this.pressed.clear();
       this.local.accountChanged();
@@ -310,10 +316,10 @@ export class TandemMicrophone {
     this.ports.chime("start");
   }
 
-  /** Asleep only the call hears, so without one the microphone closes until the next has joined. */
+  /** Asleep only the call hears, so without one the microphone closes until the next is live. */
   private tune() {
     if (this.talk === "armed") return;
-    const opens = this.isOn && (!this.sleeping || this.call?.joined === true);
+    const opens = this.isOn && (!this.sleeping || this.call?.isLive === true);
     if (opens === this.capturing) return;
     if (opens) this.open();
     else this.close();
@@ -414,7 +420,7 @@ export class TandemMicrophone {
       this.isHeld = true;
       this.askToJoin(call);
     } else {
-      if (this.hearsLocally) this.hearHere();
+      if (this.hearsLocally && state === "listening") this.hearHere();
       if (call === undefined) this.ports.emit({ event: "call", state: "wanted" });
     }
   }
@@ -448,6 +454,7 @@ export class TandemMicrophone {
         else if (this.on) this.joinInPause();
         return;
       case "live":
+        this.tune();
         this.show();
         return this.ports.emit({ event: "call", callId, state: "live" });
       case "words":
@@ -463,16 +470,15 @@ export class TandemMicrophone {
         this.offered = false;
         this.tune();
         const heardHere = this.hearsLocally && this.state === "listening";
-        // Before the end, so that whoever decides next has every word.
         const { unfinished } = call;
-        if (unfinished !== undefined && !heardHere) {
+        const rest = heardHere && call.joined ? call.takeRest() : undefined;
+        // Before the end, so that whoever decides next has every word.
+        if (unfinished !== undefined && rest?.again === undefined) {
           this.say(call, unfinished.utterance, unfinished);
         }
         this.ports.emit({ event: "call", callId, state: "ended", reason: event.reason });
         if (heardHere) {
-          if (call.joined) {
-            this.local.resume(call.takeRest(), call.otherAccount);
-          }
+          if (rest !== undefined) this.local.resume(rest, call.otherAccount);
           if (this.closing !== undefined) this.awaitLastWords();
           this.hearHere();
         } else if (this.state === "listening") {

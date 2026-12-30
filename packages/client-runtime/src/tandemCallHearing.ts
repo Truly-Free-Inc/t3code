@@ -16,25 +16,19 @@ export interface CallUtterance {
   readonly final: boolean;
 }
 
-export interface CallRest {
-  /** The utterance being said: its words that stand, and all of them. */
-  readonly cutOff:
-    | { readonly id: string; readonly stands: string; readonly shown: string }
-    | undefined;
-  /** Words that stand and are in the audio all the same, at its start. */
-  readonly repeats: ReadonlyArray<string>;
-}
-
-/** Recognition misses the first words of audio that begins right at them, so it begins earlier. */
-const RUN_UP_MS = 1_500;
-/** A word the call hasn't told after this long wasn't said. */
+/** Told within this, the call has every word, and before a first word there is this much to begin with. */
 const TOLD_WITHIN_MS = 3_000;
+
+/** A word is told before all of it was said, by less than this. */
+const LONGEST_REST_MS = 600;
 
 interface Span {
   readonly id: string;
   readonly start: number;
+  /** How much audio the call had when it told the first word. */
+  readonly firstMs: number;
   /** Where it ended, once every word of it was settled. */
-  end?: number | undefined;
+  end?: { readonly words: number; readonly ms: number } | undefined;
 }
 
 /** Cuts the call's running transcript into utterances. */
@@ -43,27 +37,16 @@ export class TandemCallWords {
   private settled = 0;
   private readonly spans: Span[] = [];
   private count = 0;
-  /** How many words the call had at a moment, and how far in the audio that was. */
-  private marks: Array<{ readonly words: number; readonly ms: number }> = [{ words: 0, ms: 0 }];
-  /** The newest mark that settled words reached. */
-  private passed = { words: 0, ms: 0 };
-  /** Words up to here may be from before the audio somebody would hear again. */
-  private old = { words: 0, fromMs: 0, untilMs: 0 };
+  private audioMs = 0;
+  /** How much audio the call had when a word last changed. That word may only have begun by then. */
+  private changedMs = 0;
   private readonly callId: string;
+  private readonly pauseIn: (fromMs: number, toMs: number) => number;
 
-  constructor(callId: string) {
+  /** `pauseIn`: where the speaking stopped between two moments of the call's audio. */
+  constructor(callId: string, pauseIn: (fromMs: number, toMs: number) => number) {
     this.callId = callId;
-  }
-
-  /** Audio from before `ms` is not heard again, and its words can still be on their way. */
-  startOver(ms: number) {
-    if (ms === this.old.fromMs) return;
-    this.old = { words: this.words.length, fromMs: ms, untilMs: ms + TOLD_WITHIN_MS };
-  }
-
-  /** The call told every word of the audio it has. */
-  toldAll() {
-    this.old.untilMs = 0;
+    this.pauseIn = pauseIn;
   }
 
   take({
@@ -77,18 +60,16 @@ export class TandemCallWords {
     this.words = [...before.slice(0, kept), ...settled, ...tail];
     this.settled = kept + settled.length;
     const { words, spans } = this;
-    if (audioMs < this.old.untilMs) this.old.words = words.length;
     const changedAt = words.findIndex((word, at) => word !== before[at]);
     const same = changedAt === -1 ? words.length : changedAt;
-    this.marks = this.marks.filter((mark) => mark.words <= same);
-    // The next word may already be in the audio before the call tells it, so the first moment counts.
-    if (this.marks.at(-1)?.words !== words.length) {
-      this.marks.push({ words: words.length, ms: audioMs });
+    this.audioMs = audioMs;
+    // Settling can still change how a word is written.
+    if (
+      words.length !== before.length ||
+      words.some((word, at) => keyOf(word) !== keyOf(before[at]!))
+    ) {
+      this.changedMs = audioMs;
     }
-    const passed = this.marks.findLast((mark) => mark.words <= this.settled) ?? this.passed;
-    this.passed = { words: passed.words, ms: Math.max(passed.ms, audioMs - TOLD_WITHIN_MS) };
-    const again = this.marks.findLastIndex(({ ms }) => ms <= this.passed.ms - RUN_UP_MS);
-    if (again > 0) this.marks.splice(0, again);
 
     const changed: CallUtterance[] = [];
     while (spans.length > 1) {
@@ -102,13 +83,13 @@ export class TandemCallWords {
       if (words.length === 0) return changed;
       this.begin(0);
     } else if (last.end !== undefined) {
-      if (same < last.end) last.end = undefined;
-      else if (words.length > last.end) this.begin(last.end);
+      if (same < last.end.words) last.end = undefined;
+      else if (words.length > last.end.words) this.begin(last.end.words);
       else return changed;
     }
     const now = spans.at(-1)!;
     const final = tail.length === 0 && words.length > now.start;
-    if (final) now.end = words.length;
+    if (final) now.end = { words: words.length, ms: this.pauseIn(this.changedMs, audioMs) };
     changed.push(this.utterance(now, final));
     return changed;
   }
@@ -122,20 +103,16 @@ export class TandemCallWords {
     return this.utterance(last, true);
   }
 
-  /** Where in the audio somebody else would have to begin to hear what doesn't stand yet. */
-  get againFromMs() {
-    return this.marks[0]?.ms ?? this.passed.ms;
+  /** Where the audio of what isn't finished begins. A finished utterance is in the audio before it. */
+  get unfinishedFromMs() {
+    const ended = this.spans.findLast(({ end }) => end !== undefined)?.end?.ms ?? 0;
+    const from = this.unfinished === undefined ? this.audioMs : this.spans.at(-1)!.firstMs;
+    return Math.max(ended, from - TOLD_WITHIN_MS);
   }
 
-  /** For whoever hears the audio from `againFromMs` on again. */
-  get rest(): CallRest {
-    const { unfinished, words, passed } = this;
-    const from = Math.max(this.marks[0]?.words ?? passed.words, this.old.words);
-    const repeats = words.slice(from, passed.words);
-    if (unfinished === undefined) return { cutOff: undefined, repeats };
-    const { start } = this.spans.at(-1)!;
-    const stands = words.slice(start, Math.max(start, passed.words)).join(" ");
-    return { cutOff: { id: unfinished.id, stands, shown: unfinished.text }, repeats };
+  /** Where the audio that is in none of its words begins. */
+  get untoldFromMs() {
+    return this.pauseIn(this.changedMs, this.changedMs + LONGEST_REST_MS);
   }
 
   private utterance({ id, start }: Span, final: boolean): CallUtterance {
@@ -149,7 +126,7 @@ export class TandemCallWords {
 
   private begin(start: number) {
     this.count += 1;
-    this.spans.push({ id: `${this.callId}:${this.count}`, start });
+    this.spans.push({ id: `${this.callId}:${this.count}`, start, firstMs: this.audioMs });
     // A re-read reaches back a few utterances at most.
     if (this.spans.length > 8) this.spans.shift();
   }
@@ -197,6 +174,30 @@ export class UnheardAudio {
     return dropped;
   }
 
+  /** Where the longest quiet between two places in it begins, or the first of them without any. */
+  pauseIn(from: number, to: number) {
+    const all = new Uint8Array(this.bytes);
+    let end = 0;
+    for (const { pcm } of this.pieces) {
+      all.set(pcm, end);
+      end += pcm.length;
+    }
+    const step = pcmBytes(20);
+    const levels: number[] = [];
+    for (let at = from; at + step <= Math.min(to, end); at += step) {
+      levels.push(loudness(all.subarray(at, at + step)));
+    }
+    // A noisy room is never quiet, only quieter than speech.
+    const quiet = Math.max(HEARD, Math.min(...levels) * 1.5);
+    let longest = { at: 0, steps: 0 };
+    let steps = 0;
+    levels.forEach((level, index) => {
+      steps = level <= quiet ? steps + 1 : 0;
+      if (steps > longest.steps) longest = { at: index + 1 - steps, steps };
+    });
+    return from + longest.at * step;
+  }
+
   take(): ReadonlyArray<HeardAudio> {
     const { pieces } = this;
     this.clear();
@@ -212,7 +213,7 @@ export class UnheardAudio {
 /** A clock that a change of the PC's time doesn't move. */
 export const monotonicMs = () => performance.now();
 
-export const keyOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const keyOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** When the words of some audio were heard, which is before they come and before newer audio. */
 export class WordTimes {

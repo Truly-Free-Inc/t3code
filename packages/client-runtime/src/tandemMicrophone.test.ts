@@ -193,8 +193,12 @@ it("the microphone goes off when nobody can hear, and asleep it is open only for
   vi.advanceTimersByTime(60_000);
   expect(capturing()).toBe(false);
   expect(problems).toHaveLength(2);
-  // There again to hear the user come back.
-  const next = join("c");
+  // There again to hear the user come back, once the call can.
+  const slow = connect("c");
+  microphone.line({ callId: "c", hello: HELLO });
+  expect(capturing()).toBe(false);
+  slow.on.closed(1006);
+  const next = join("d");
   expect(capturing()).toBe(true);
   speak(1);
   expect(next.got).toEqual(["hello", "mic open", 1]);
@@ -204,7 +208,7 @@ it("the microphone goes off when nobody can hear, and asleep it is open only for
   expect(capturing()).toBe(true);
   // Off, no call opens it.
   microphone.toggle();
-  join("d");
+  join("e");
   expect(capturing()).toBe(false);
 });
 
@@ -403,7 +407,7 @@ it("without a call this PC hears, and the microphone stays on however the call i
   expect(problems).toHaveLength(1);
 });
 
-it("the call takes over in a pause, and this PC goes on from its last settled word", () => {
+it("the call takes over in a pause, and this PC hears what it hadn't finished again", () => {
   const { microphone, said, speak, heardHere, hear, connect, words } = setup();
   microphone.localHearing(true);
   microphone.toggle();
@@ -434,16 +438,15 @@ it("the call takes over in a pause, and this PC goes on from its last settled wo
 
   said.length = 0;
   relay.on.closed(1006);
-  // From before "Open", as the first word of any audio is easily missed. It isn't said twice.
+  // All of it again, whatever was settled.
   expect(heardHere.slice(-4)).toEqual([62, 63, 64, 65]);
-  // Fewer words than the call had shown would look like a correction.
-  hear("open my");
+  // Until this PC is where the call was, less would look like a correction.
+  hear("Open", false, 200);
   speak(66);
   expect(said).toEqual([{ event: "call", callId: "a", state: "ended", reason: "dropped" }]);
-  hear("open my mail");
+  hear("Open my mail");
   speak(...QUIET);
-  // It can miss the word it was to begin with.
-  hear("my mail now.", true);
+  hear("Open my mail now.", true);
   expect(said.slice(1)).toEqual([
     { event: "transcript", id: "a:1", text: "Open my mail", quietMs: 0 },
     { event: "utterance", id: "a:1", text: "Open my mail now.", quietMs: 800 },
@@ -610,28 +613,195 @@ it("what this PC heard before the account changed is marked, however late its wo
   expect(said.at(-1)).not.toHaveProperty("otherAccount");
 });
 
-it.each([
-  ["the mail", "send it the mail"],
-  ["send it to Sam", "send it to Sam"],
-  // It can miss the word it was to begin with.
-  ["it to Sam", "send it to Sam"],
-  // Losing any of these would turn it around.
-  ["send not today", "send it send not today"],
-  ["to Sam", "send it to Sam"],
-  ["in March", "send it in March"],
-])('after the call\'s "send it", hearing %j here is %j', (heard, whole) => {
-  const { microphone, said, join, speak, words, hear } = setup();
+it("wherever a call drops, nothing finished comes back and nothing unfinished mixes two versions", () => {
+  // When each word is said, in 100 ms pieces. The call writes the third as "w3" and this PC as "W3".
+  const said = [
+    [5, 8],
+    [8, 10],
+    [10, 13],
+    [22, 25],
+    [31, 34],
+    [36, 40],
+    [55, 58],
+    [63, 66],
+    [66, 68],
+    [82, 85],
+  ].map(([from, to], at) => ({ word: at, from: from!, to: to! }));
+  const timeline = Array.from(
+    { length: 110 },
+    (_, at) => said.findIndex(({ from, to }) => from <= at && at < to) + 2,
+  ).map((piece) => (piece === 1 ? 0 : piece + 10));
+  // Every so many words this PC misses one, and the call reads at one of three moments.
+  for (const [missesEvery, phase] of [Infinity, 4, 3, 1].flatMap((every) =>
+    [0, 1, 2].map((read) => [every, read] as const),
+  )) {
+    for (let dropAt = 3; dropAt < 100; dropAt += 1) {
+      const { microphone, said: events, join, speak, words, heardHere } = setup();
+      const missed = (word: number) => (word + dropAt) % missesEvery === 0;
+      microphone.localHearing(true);
+      microphone.toggle();
+      const relay = join("a");
+
+      // The call reads it again every 300 ms, and what two more reads leave alone is settled. It tells a
+      // word before all of it was said.
+      let settled = 0;
+      const reads = [0, 0];
+      const callHears = (pieces: number) => {
+        const all = said.filter(({ from }) => from + 2 <= pieces).length;
+        settled = Math.max(settled, Math.min(all, ...reads.slice(-2)));
+        reads.push(all);
+        const texts = said.slice(0, all).map(({ word }) => `w${word}`);
+        words(relay, reads.length, pieces * 100, texts.slice(0, settled), texts.slice(settled));
+      };
+      const texts: string[] = [];
+      let stream: number[] = [];
+      let taken = 0;
+      let streams = 0;
+      const pcHears = () => {
+        const tell = (done: boolean) => {
+          const inTime = done ? stream : stream.slice(0, -5);
+          const text = said
+            .filter(({ word, from, to }) => {
+              const count = inTime.filter((piece) => piece === word + 12).length;
+              const over = done || inTime.at(-1) !== word + 12;
+              const cut = inTime[0] === word + 12 && count < to - from && over;
+              return cut || (count === to - from && !missed(word));
+            })
+            .map(({ word, from, to }) =>
+              inTime.filter((piece) => piece === word + 12).length === to - from
+                ? `W${word}`
+                : "half a word",
+            )
+            .join(" ");
+          microphone.localWords(streams, text, done, inTime.length * 100);
+        };
+        for (; taken < heardHere.length; taken += 1) {
+          const piece = heardHere[taken]!;
+          if (stream.length === 0) streams += 1;
+          if (typeof piece === "number") stream.push(piece);
+          else {
+            tell(true);
+            stream = [];
+          }
+        }
+        if (stream.length > 0) tell(false);
+      };
+
+      timeline.forEach((piece, at) => {
+        speak(piece);
+        if (at < dropAt && at % 3 === phase) callHears(at);
+        if (at === dropAt) relay.on.closed(1006);
+        pcHears();
+      });
+      microphone.toggle();
+      pcHears();
+
+      const told = new Map<string, string>();
+      for (const event of events as ReadonlyArray<{ event: string; id: string; text: string }>) {
+        if (event.event === "utterance") texts.push(event.text);
+        if (event.event !== "utterance" && event.event !== "transcript") continue;
+        told.set(event.id, event.text);
+      }
+      const where = `drop at ${dropAt}, reads at ${phase}, misses every ${missesEvery}: ${texts.join(" | ")}`;
+      // Everything told was finished, once.
+      expect([...told.values()].toSorted(), where).toEqual(texts.toSorted());
+      for (const text of texts) expect(text, where).toMatch(/^(w\d+ ?)+$|^(W\d+ ?)+$/);
+      const heard = texts.flatMap((text) => text.split(" ").map((word) => Number(word.slice(1))));
+      const all = said.map(({ word }) => word);
+      expect(heard, where).toEqual(all.filter((word) => heard.includes(word)));
+      expect(
+        all.filter((word) => !heard.includes(word) && !missed(word)),
+        where,
+      ).toEqual([]);
+    }
+  }
+});
+
+it("what the call had finished isn't heard again when this PC writes it differently", () => {
+  const { microphone, said, join, speak, words, heardHere, hear } = setup();
   microphone.localHearing(true);
   microphone.toggle();
   const relay = join("a");
-  speak(60, 61, 62);
-  words(relay, 1, 200, [], ["send", "it"]);
-  words(relay, 2, 300, ["send", "it"], ["now"]);
+  speak(60, 61, 62, ...QUIET);
+  words(relay, 1, 300, [], ["add", "3", "rows"]);
+  words(relay, 2, 1_100, ["add", "3", "rows."], []);
+  speak(70);
+  words(relay, 3, 1_200, ["add", "3", "rows."], ["don't"]);
   relay.on.closed(1006);
+  expect(heardHere.filter((piece) => Number(piece) >= 60)).toEqual([70]);
+  speak(71, ...QUIET);
+  hear("Don't send it.", true);
+  expect(said.filter((event) => (event as { event: string }).event === "utterance")).toEqual([
+    expect.objectContaining({ id: "a:1", text: "add 3 rows." }),
+    expect.objectContaining({ id: "a:2", text: "Don't send it." }),
+  ]);
+});
+
+it("an utterance whose sound is partly gone keeps the call's words, and what follows is another", () => {
+  const { microphone, said, join, speak, words, heardHere, hear } = setup();
+  microphone.localHearing(true);
+  microphone.toggle();
+  const relay = join("a");
+  speak(60, 61);
+  words(relay, 1, 200, [], ["delete", "the"]);
+  microphone.sleep(true);
+  microphone.sleep(false);
+  speak(62, 1, 63);
+  words(relay, 2, 300, [], ["delete", "the", "line"]);
+  relay.on.closed(1006);
+  expect(heardHere).toEqual([1, 63]);
+  expect(said).toContainEqual(
+    expect.objectContaining({ event: "utterance", id: "a:1", text: "delete the line" }),
+  );
   speak(...QUIET);
-  hear(heard, true);
+  hear("Wait.", true);
+  expect(said.at(-1)).toMatchObject({ event: "utterance", id: "pc:1", text: "Wait." });
+});
+
+it("a long utterance is heard again as one, and what follows its pause is another", () => {
+  const { microphone, said, join, speak, words, heardHere, hear } = setup();
+  microphone.localHearing(true);
+  microphone.toggle();
+  const relay = join("a");
+  speak(60, 60, 60);
+  words(relay, 1, 300, [], ["long"]);
+  speak(...Array.from({ length: 107 }, () => 60));
+  words(relay, 2, 11_000, [], ["long", "story"]);
+  speak(...QUIET, 61);
+  relay.on.closed(1006);
+  expect(heardHere.filter((piece) => typeof piece === "string")).toEqual(["finish"]);
+  microphone.localWords(1, "Long story.", true, 11_600);
   speak(...QUIET);
-  expect(said.at(-1)).toMatchObject({ event: "utterance", id: "a:1", text: whole });
+  hear("Wait.", true);
+  expect(said.slice(-2)).toEqual([
+    expect.objectContaining({ event: "utterance", id: "a:1", text: "Long story." }),
+    expect.objectContaining({ event: "utterance", id: "pc:1", text: "Wait." }),
+  ]);
+});
+
+it("a held key that is told to sleep before its last words are in is let go", () => {
+  const { microphone, said, speak, face } = setup();
+  microphone.localHearing(true);
+  microphone.controlKey("pressed");
+  speak(60);
+  microphone.controlKey("hold");
+  microphone.controlKey("hold-ended");
+  said.length = 0;
+  microphone.line({ microphone: "sleeping" });
+  expect(said).toEqual([{ event: "listening", state: "off" }]);
+  expect(face()).toMatchObject({ listening: false });
+});
+
+it("what waited for a call when the account changed is heard here, and marked", () => {
+  const { microphone, said, speak, hear, connect } = setup();
+  microphone.toggle();
+  speak(60);
+  connect("a");
+  microphone.localHearing(true);
+  microphone.line({ accountChanged: true });
+  speak(...QUIET);
+  hear("Email Sam.", true);
+  expect(said.at(-1)).toMatchObject({ event: "utterance", text: "Email Sam.", otherAccount: true });
 });
 
 it.each(["off", "sleeping"] as const)(

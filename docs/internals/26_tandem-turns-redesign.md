@@ -340,12 +340,16 @@ dictation offers first, turns it into words. English only.
   minutes, and exists only while the live session is on.
 - **The app decides who hears,** on the audio's own clock. The call takes over only in a pause, once
   every local word is out.
-- **When the call drops, hearing resumes 1.5 s before its last settled word.** Parakeet loses the
-  first word or two of audio that begins right at them. The words that come twice are left out only
-  when they are the same words up to the last the call had: a doubled word is better than a lost one,
-  which can turn "send it, not today" into "send it today".
+- **When the call drops, no words of the two recognizers are joined.** They write the same words
+  differently, so comparing them can double a command or turn it around. A finished utterance is never
+  heard again. An unfinished one is heard again from its start and replaced as a whole; until then,
+  and if nothing is heard in it, the call's version stands. If its start is no longer kept, the call's
+  version is final and hearing goes on after it.
+- **A finished utterance ends at the pause after its last word,** not when the call told that word.
+  Recognition can guess a word before all of it was said, and the rest of it would come back as a new
+  command ("Thursday afternoon." then "Afternoon, but only if").
 - **Asleep without a call, the microphone is closed,** as nothing there could hear the user come back.
-  It opens again when the next call has joined, and never from off.
+  It opens again when the next call is ready, and never from off.
 - **Nobody downloads the model but the person,** in Settings. Until it is there, a microphone that
   can't get a call says so and turns off instead of looking as if it listens.
 - **A slow PC hears in bigger steps.** Words come about 1.1 s after they are said at 560 ms and 1.7 s
