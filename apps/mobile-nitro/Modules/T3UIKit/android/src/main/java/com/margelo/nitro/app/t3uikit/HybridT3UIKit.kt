@@ -1686,10 +1686,35 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           else -> null
         }
       }
+      if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && event.isShiftPressed) {
+        return when (event.keyCode) {
+          KeyEvent.KEYCODE_ESCAPE -> "pingMarkAllRead"
+          else -> null
+        }
+      }
+      if (!event.isCtrlPressed && !event.isMetaPressed && event.isAltPressed) {
+        return if (event.isShiftPressed) {
+          when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "pingPreviousUnread"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "pingNextUnread"
+            else -> null
+          }
+        } else {
+          when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "pingPrevious"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "pingNext"
+            else -> null
+          }
+        }
+      }
       if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_I -> "toggleInspector"
           KeyEvent.KEYCODE_O -> "arrangeThreads"
+          KeyEvent.KEYCODE_M -> "pingViewAll"
+          KeyEvent.KEYCODE_A -> "pingViewActivity"
+          KeyEvent.KEYCODE_T -> "pingViewThreads"
+          KeyEvent.KEYCODE_F -> "pingViewFiles"
           else -> null
         }
       }

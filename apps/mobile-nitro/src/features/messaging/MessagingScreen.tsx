@@ -1,12 +1,5 @@
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import {
-  pingScope,
-  pingActivity,
-  mobilePingList,
-  type SectionEdit,
-} from "@t3tools/client-runtime/state/ping-sidebar";
-import { messagingLayout } from "@t3tools/client-runtime/state/team-relay-messaging-prefs";
 import { useAtomValue } from "@effect/atom-react";
+import { nextPingRow, pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
@@ -15,41 +8,61 @@ import {
   type PingRecipient,
   type PingRow,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
-import { useSecondClock } from "../../lib/useSecondClock.ts";
-import { Pressable } from "../../ui/Pressable.tsx";
-import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { FieldRow } from "../settings/controls.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import {
+  useHardwareKeyboardCommand,
+  type HardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands.ts";
+import { FieldRow } from "../settings/controls.tsx";
+import {
+  flipConversationMute,
   flipSavedMessage,
   useMessagingPrefs,
-  updatePingLayout,
-  flipConversationMute,
 } from "./messagingPrefsStore.ts";
 import {
   teamRelayEnvironment,
   useMessagingEnvironmentId,
   useTruSphereCards,
 } from "./messagingState.ts";
+import { PingActivityView } from "./PingActivityView.tsx";
 import { PingAvatar } from "./PingAvatar.tsx";
+import { PingEmojiAdminPanel } from "./PingCustomEmoji.tsx";
+import { PingFilesBrowserView } from "./PingFilesBrowserView.tsx";
+import { buildNitroPingList, type NitroSectionEdit } from "./pingNitroInbox.ts";
+import {
+  markAllPingRead,
+  toggleRevealedSection,
+  useDrawnPingSections,
+  useIsPingOrgAdmin,
+  useNitroPingSidebar,
+  useNitroPingSidebarImport,
+  usePingFeature,
+  usePingViewRequests,
+  useRevealedSections,
+} from "./pingSidebarStorage.ts";
+import { PingThreadsView } from "./PingThreadsView.tsx";
 
 /** apps/mobile's Messaging tab: every channel and DM on this server's relay. */
 export function MessagingScreen() {
@@ -102,7 +115,7 @@ function ConversationList(props: {
   readonly environmentId: EnvironmentId;
   readonly query: string;
 }) {
-  const { environmentId } = props;
+  const { environmentId, query } = props;
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -113,7 +126,6 @@ function ConversationList(props: {
   const liveResult = useAtomValue(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
-  const { query } = props;
   const now = useSecondClock(true, (ms) => Math.floor(ms / 30000) * 30000);
 
   const overview = AsyncResult.getOrElse(overviewResult, () => null);
@@ -122,8 +134,33 @@ function ConversationList(props: {
   const scope = pingScope(environmentId, overview?.me ?? "");
   const activity = useAtomValue(pingActivity(scope));
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
+
+  const flags = {
+    sidebar: usePingFeature(environmentId, "sidebar"),
+    activity: usePingFeature(environmentId, "activity"),
+    threads: usePingFeature(environmentId, "threads"),
+    files: usePingFeature(environmentId, "files"),
+    shortcuts: usePingFeature(environmentId, "shortcuts"),
+    emoji: usePingFeature(environmentId, "emoji"),
+  };
+  const isOrgAdmin = useIsPingOrgAdmin(environmentId);
+  const { layout, change, synced, syncMute, effectiveNotifyOverrides } = useNitroPingSidebar(
+    environmentId,
+    scope,
+    prefs,
+  );
+  const revealed = useRevealedSections(scope);
+
   const [filter, setFilter] = useState("all");
-  const [editor, edit] = useState<SectionEdit | null>(null);
+  const [editor, edit] = useState<NitroSectionEdit | null>(null);
+  const [emojiAdminOpen, setEmojiAdminOpen] = useState(false);
+
+  usePingViewRequests((requested) => {
+    setEmojiAdminOpen(false);
+    edit(null);
+    setFilter(requested);
+  });
+
   const open = (conversationKey: string, thread?: string) =>
     navigation.navigate("MessagingConversation", {
       environmentId,
@@ -131,7 +168,110 @@ function ConversationList(props: {
       ...(thread ? { thread } : {}),
     });
 
-  if (overview === null) {
+  const inbox =
+    overview === null
+      ? []
+      : pingInbox(
+          overview,
+          live,
+          now,
+          synced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs,
+          query,
+          m(msg("You")),
+          m(msg("Attachment")),
+          cards,
+        );
+  const allRows = inbox.flatMap((group) => group.rows);
+
+  useNitroPingSidebarImport(
+    environmentId,
+    scope,
+    overview === null ? null : synced,
+    prefs,
+    allRows.map((row) => row.key),
+  );
+
+  const list =
+    overview === null
+      ? null
+      : buildNitroPingList({
+          rows: allRows,
+          overview,
+          layout,
+          synced,
+          flags,
+          isOrgAdmin,
+          filter,
+          query,
+          now,
+          revealed,
+          activity,
+          recent,
+          m,
+          setFilter,
+          change,
+          editor,
+          edit,
+          directory: () => navigation.navigate("NewMessage", { environmentId }),
+          mute: (row) => {
+            const nextMuted = !row.muted;
+            flipConversationMute({ key: row.key, kind: row.kind, global: "dms-and-mentions" });
+            syncMute(row.key, nextMuted);
+          },
+          markAllRead: () => {
+            void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
+          },
+          openEmojiAdmin: () => setEmojiAdminOpen(true),
+        });
+
+  useDrawnPingSections(scope, list?.sections ?? []);
+
+  const enabledShortcuts: HardwareKeyboardCommand[] = [];
+  if (overview !== null && !editor && !emojiAdminOpen) {
+    if (flags.sidebar || flags.shortcuts) {
+      enabledShortcuts.push("pingPrevious", "pingNext");
+    }
+    if (flags.shortcuts) {
+      enabledShortcuts.push("pingPreviousUnread", "pingNextUnread", "pingMarkAllRead");
+    }
+    if (flags.activity || flags.threads || flags.files) {
+      enabledShortcuts.push("pingViewAll");
+    }
+    if (flags.activity) enabledShortcuts.push("pingViewActivity");
+    if (flags.threads) enabledShortcuts.push("pingViewThreads");
+    if (flags.files) enabledShortcuts.push("pingViewFiles");
+  }
+
+  useHardwareKeyboardCommand(enabledShortcuts, (command) => {
+    if (list === null) return false;
+    if (command === "pingViewAll") {
+      setFilter("all");
+      return true;
+    }
+    if (command === "pingViewActivity") {
+      setFilter("activity");
+      return true;
+    }
+    if (command === "pingViewThreads") {
+      setFilter("threads");
+      return true;
+    }
+    if (command === "pingViewFiles") {
+      setFilter("files");
+      return true;
+    }
+    if (command === "pingMarkAllRead") {
+      void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
+      return true;
+    }
+    const step = command === "pingPrevious" || command === "pingPreviousUnread" ? -1 : 1;
+    const unreadOnly = command === "pingPreviousUnread" || command === "pingNextUnread";
+    const target = nextPingRow(list.sections, null, step, unreadOnly);
+    if (target) open(target.key);
+    return true;
+  });
+
+  if (overview === null || list === null) {
     return overviewResult._tag === "Failure" ? (
       <ScrollPage paddingTop={24} paddingHorizontal={16}>
         <ListMessage
@@ -144,18 +284,12 @@ function ConversationList(props: {
     ) : null;
   }
 
-  const inbox = pingInbox(
-    overview,
-    live,
-    now,
-    prefs,
-    query,
-    m(msg("You")),
-    m(msg("Attachment")),
-    cards,
-  );
-  const layout = messagingLayout(prefs, scope);
-  const change = (next: typeof layout) => updatePingLayout(scope, next);
+  if (emojiAdminOpen && flags.emoji && isOrgAdmin) {
+    return (
+      <PingEmojiAdminPanel environmentId={environmentId} onClose={() => setEmojiAdminOpen(false)} />
+    );
+  }
+
   const {
     actions,
     submit,
@@ -168,26 +302,15 @@ function ConversationList(props: {
     rowMenu,
     grouped,
     filter: current,
-  } = mobilePingList({
-    rows: inbox.flatMap((group) => group.rows),
-    overview,
-    layout,
-    filter,
-    query,
-    activity,
-    recent,
-    m,
-    setFilter,
-    change,
-    editor,
-    edit,
-    directory: () => navigation.navigate("NewMessage", { environmentId }),
-    mute: (row) =>
-      flipConversationMute({ key: row.key, kind: row.kind, global: "dms-and-mentions" }),
-  });
+    sidebarOptions,
+    unreadOnlyActive,
+    clearUnreadOnly,
+    activeCustomView,
+  } = list;
+
   return (
     <ScrollPage
-      key={editor ? "editor" : "list"}
+      key={editor ? "editor" : (activeCustomView ?? "list")}
       gap={20}
       paddingTop={12}
       paddingBottom={16}
@@ -198,14 +321,25 @@ function ConversationList(props: {
           {editor.remove ? (
             <GroupedRow title={editor.name} />
           ) : (
-            <FieldRow
-              key={editor.id ?? "new"}
-              placeholder={label}
-              defaultValue={editor.name}
-              autoFocus
-              maxLength={48}
-              onChange={(name) => edit({ ...editor, name })}
-            />
+            <>
+              <FieldRow
+                key={editor.id ?? "new"}
+                placeholder={label}
+                defaultValue={editor.name}
+                autoFocus
+                maxLength={48}
+                onChange={(name) => edit({ ...editor, name })}
+              />
+              {flags.sidebar ? (
+                <FieldRow
+                  key={`${editor.id ?? "new"}-emoji`}
+                  placeholder={m(msg("Emoji (optional)"))}
+                  defaultValue={editor.emoji ?? ""}
+                  maxLength={16}
+                  onChange={(emoji) => edit({ ...editor, emoji })}
+                />
+              ) : null}
+            </>
           )}
           <GroupedRow title={confirm} disabled={!valid} onPress={submit} />
           <GroupedRow title={m(msg("Cancel"))} onPress={() => edit(null)} />
@@ -213,88 +347,166 @@ function ConversationList(props: {
       ) : (
         <>
           {!query.trim() ? (
-            <View>
-              <GroupedRow title={title} icon="line.3.horizontal.decrease.circle" />
-              <MenuOverlay
-                accessibilityTitle={title}
-                items={actions.map(({ id, title }) => ({
-                  id,
-                  title,
-                  group: "",
-                  on: id === current,
-                }))}
-                onSelect={(id) => actions.find((action) => action.id === id)?.select()}
-              />
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View layout={{ flex: 1 }}>
+                <GroupedRow title={title} icon="line.3.horizontal.decrease.circle" />
+                <MenuOverlay
+                  accessibilityTitle={title}
+                  items={actions.map(({ id, title: itemTitle }) => ({
+                    id,
+                    title: itemTitle,
+                    group: "",
+                    on: id === current,
+                  }))}
+                  onSelect={(id) => actions.find((action) => action.id === id)?.select()}
+                />
+              </View>
+              {sidebarOptions.length > 0 ? (
+                <View
+                  layout={{ paddingHorizontal: 12, paddingVertical: 10 }}
+                  style={{ background: theme.groupedCard, cornerRadius: 12 }}
+                >
+                  <Text fontSize={14} fontWeight="medium" color={theme.primary}>
+                    {m(msg("Options"))}
+                  </Text>
+                  <MenuOverlay
+                    accessibilityTitle={m(msg("Sidebar options"))}
+                    items={sidebarOptions.map(({ id, title: itemTitle, group, on }) => ({
+                      id,
+                      title: itemTitle,
+                      group,
+                      on: on === true,
+                    }))}
+                    onSelect={(id) => sidebarOptions.find((option) => option.id === id)?.select()}
+                  />
+                </View>
+              ) : null}
             </View>
           ) : null}
-          {(grouped && !sections.length) || (!grouped && current !== "saved" && !links.length) ? (
-            <Text color={theme.muted} fontSize={15}>
-              {m(msg("No conversations found"))}
-            </Text>
+
+          {!query.trim() && unreadOnlyActive && grouped ? (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Button compact label={`${m(msg("Unread only"))} ✕`} onPress={clearUnreadOnly} />
+            </View>
           ) : null}
-          {sections.map((section) => (
-            <GroupedSection key={section.id}>
-              <ContextMenu
-                items={section.options.map(({ id, title }) => ({ id, title }))}
-                onSelect={(id) => section.options.find((option) => option.id === id)?.select()}
-              >
-                <GroupedRow
-                  title={section.name}
-                  icon={section.open ? "chevron.down" : "chevron.right"}
-                  detail={section.unread ? String(section.unread) : ""}
-                  onPress={section.toggle}
-                  disabled={current !== "all" || !!query.trim()}
-                />
-              </ContextMenu>
-              {section.rows.map((row) => {
-                const menu = rowMenu(row);
-                return (
+
+          {activeCustomView === "activity" ? (
+            <PingActivityView
+              environmentId={environmentId}
+              overview={overview}
+              cards={cards}
+              onOpen={open}
+            />
+          ) : activeCustomView === "threads" ? (
+            <PingThreadsView
+              environmentId={environmentId}
+              overview={overview}
+              activity={activity}
+              cards={cards}
+              onOpen={(conversationKey, thread) => open(conversationKey, thread)}
+            />
+          ) : activeCustomView === "files" ? (
+            <PingFilesBrowserView
+              environmentId={environmentId}
+              overview={overview}
+              live={live}
+              navigation={navigation}
+              onOpenConversation={(conversationKey) => open(conversationKey)}
+            />
+          ) : (
+            <>
+              {(grouped && !sections.length) ||
+              (!grouped && current !== "saved" && !links.length) ? (
+                <Text color={theme.muted} fontSize={15}>
+                  {m(msg("No conversations found"))}
+                </Text>
+              ) : null}
+              {sections.map((section) => (
+                <GroupedSection key={section.id}>
                   <ContextMenu
-                    key={row.key}
-                    items={menu.map(({ id, title }) => ({ id, title }))}
-                    onSelect={(id) => menu.find((option) => option.id === id)?.select()}
+                    items={section.options.map(({ id, title: optTitle }) => ({
+                      id,
+                      title: optTitle,
+                    }))}
+                    onSelect={(id) => section.options.find((option) => option.id === id)?.select()}
                   >
-                    <ConversationRow row={row} onOpen={() => open(row.key)} />
+                    <GroupedRow
+                      title={section.name}
+                      icon={section.open ? "chevron.down" : "chevron.right"}
+                      detail={section.unread ? String(section.unread) : ""}
+                      onPress={section.toggle}
+                      disabled={current !== "all" || !!query.trim()}
+                    />
                   </ContextMenu>
-                );
-              })}
-            </GroupedSection>
-          ))}
-          {links.length ? (
-            <GroupedSection>
-              {links.map((link) => (
-                <GroupedRow
-                  key={link.sentId ?? link.key + (link.rootId ?? "")}
-                  title={link.title}
-                  subtitle={link.excerpt}
-                  onPress={() => open(link.key, link.rootId)}
-                />
+                  {section.rows.map((row) => {
+                    const menu = rowMenu(row, section);
+                    return (
+                      <ContextMenu
+                        key={row.key}
+                        items={menu.map(({ id, title: optTitle }) => ({ id, title: optTitle }))}
+                        onSelect={(id) => menu.find((option) => option.id === id)?.select()}
+                      >
+                        <ConversationRow row={row} onOpen={() => open(row.key)} />
+                      </ContextMenu>
+                    );
+                  })}
+                  {section.open && section.inactive > 0 ? (
+                    <GroupedRow
+                      title={
+                        section.revealed
+                          ? m(msg("Hide inactive"))
+                          : m(
+                              msg`${plural(
+                                { count: section.inactive },
+                                {
+                                  one: part`Show ${{ count: section.inactive }} inactive`,
+                                  other: part`Show all (${{ count: section.inactive }} inactive)`,
+                                },
+                              )}`,
+                            )
+                      }
+                      onPress={() => toggleRevealedSection(scope, section.id)}
+                    />
+                  ) : null}
+                </GroupedSection>
               ))}
-            </GroupedSection>
-          ) : null}
-          {current === "saved" && !prefs.savedMessages.length ? (
-            <Text> {m(msg("No saved messages yet."))}</Text>
-          ) : null}
-          {current !== "saved" || prefs.savedMessages.length === 0 ? null : (
-            <GroupedSection
-              title={m(
-                msg({ context: "Messaging list section, messages this person saved" })`Saved`,
-              )}
-            >
-              {prefs.savedMessages.map((saved) => (
-                <ContextMenu
-                  key={saved.messageId}
-                  items={[{ id: "remove", title: m(msg("Remove from saved")) }]}
-                  onSelect={() => void flipSavedMessage(saved)}
+              {links.length ? (
+                <GroupedSection>
+                  {links.map((link) => (
+                    <GroupedRow
+                      key={link.sentId ?? link.key + (link.rootId ?? "")}
+                      title={link.title}
+                      subtitle={link.excerpt}
+                      onPress={() => open(link.key, link.rootId)}
+                    />
+                  ))}
+                </GroupedSection>
+              ) : null}
+              {current === "saved" && !prefs.savedMessages.length ? (
+                <Text> {m(msg("No saved messages yet."))}</Text>
+              ) : null}
+              {current !== "saved" || prefs.savedMessages.length === 0 ? null : (
+                <GroupedSection
+                  title={m(
+                    msg({ context: "Messaging list section, messages this person saved" })`Saved`,
+                  )}
                 >
-                  <GroupedRow
-                    title={saved.author}
-                    subtitle={saved.excerpt || m(msg("Open the conversation"))}
-                    onPress={() => open(saved.conversationKey)}
-                  />
-                </ContextMenu>
-              ))}
-            </GroupedSection>
+                  {prefs.savedMessages.map((saved) => (
+                    <ContextMenu
+                      key={saved.messageId}
+                      items={[{ id: "remove", title: m(msg("Remove from saved")) }]}
+                      onSelect={() => void flipSavedMessage(saved)}
+                    >
+                      <GroupedRow
+                        title={saved.author}
+                        subtitle={saved.excerpt || m(msg("Open the conversation"))}
+                        onPress={() => open(saved.conversationKey)}
+                      />
+                    </ContextMenu>
+                  ))}
+                </GroupedSection>
+              )}
+            </>
           )}
         </>
       )}
