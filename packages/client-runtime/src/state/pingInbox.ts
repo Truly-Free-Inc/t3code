@@ -1,5 +1,10 @@
-import type { PingInbox, PingInboxEvent } from "@t3tools/contracts/pingInbox";
-import type { PingStateEntries } from "@t3tools/contracts/pingState";
+import { unreadReplies, type PingInbox, type PingInboxEvent } from "@t3tools/contracts/pingInbox";
+import {
+  pingStateValue,
+  type PingStateChange,
+  type PingThreadState,
+  type PingStateEntries,
+} from "@t3tools/contracts/pingState";
 import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import type { PingDestination } from "./pingSidebar.ts";
 
@@ -83,15 +88,21 @@ export function threadRows(
   return inbox.threads
     .flatMap((thread) => {
       const key = thread.groupId + ":" + thread.id;
-      const state = entries[key]?.value;
+      const state = pingStateValue(entries, key);
       const group = groups.get(thread.groupId);
       if (!group || state?.follow === false) return [];
-      const readAt = state?.readAt ?? (group.readCursor?.at ?? 0) * 1000;
-      const unread = thread.replies.filter((reply) => reply.at > readAt && !mine.has(reply.author));
-      const at = thread.replies.at(-1)?.at ?? thread.at;
-      return [{ thread, key, unread, at }];
+      const unread = unreadReplies(
+        thread.replies,
+        mine,
+        entries,
+        key,
+        (group.readCursor?.at ?? 0) * 1000,
+      );
+      const unreadCount =
+        unread.length === thread.replies.length ? thread.unreadCount : unread.length;
+      return [{ thread, key, unread, unreadCount, at: thread.lastReplyAt }];
     })
-    .sort((a, b) => Number(b.unread.length > 0) - Number(a.unread.length > 0) || b.at - a.at);
+    .sort((a, b) => Number(b.unreadCount > 0) - Number(a.unreadCount > 0) || b.at - a.at);
 }
 
 /** Only import visits that predate enabling Threads. Later visits mustn't undo an unfollow. */
@@ -108,31 +119,40 @@ export function importVisits(
   });
 }
 
-// English source labels shared by the inbox and its entry points.
-export const pingInboxCopy = {
-  back: "Back to chat",
-  activityWindow:
-    "Up to 100 recent events, plus due reminders. Older activity and confidential messages are excluded.",
-  threadsWindow:
-    "Recent threads and up to 100 saved follows. Older replies and confidential messages are excluded.",
-  denied: "You don't have access to this inbox.",
-  all: "All",
-  mentions: "Mentions",
-  apps: "Apps",
-  filter: "Filter activity",
-  markAll: "Mark all read",
-  markRead: "Mark read",
-  empty: "No recent activity here.",
-  reminder: "Reminder",
-  reacted: (name: string, emoji: string) => name + " reacted " + emoji,
-  mentioned: (name: string) => name + " mentioned you",
-  invited: (name: string) => name + " added you",
-  replied: (name: string) => name + " replied",
-  noThreads:
-    "No followed threads yet. Choose Follow thread on a message or join a thread by replying.",
-  open: "Open and reply",
-  follow: "Follow thread",
-  unfollow: "Unfollow thread",
-  jumpActivity: "Jump to Activity",
-  jumpThreads: "Jump to Threads",
-};
+type ThreadEntry = { value: PingThreadState; updatedAt: number } | null;
+export function threadReadChange(id: string, entry: ThreadEntry, readAt: number) {
+  return { id, value: { ...entry?.value, readAt }, expectedUpdatedAt: entry?.updatedAt ?? null };
+}
+
+export async function saveThreadRead(
+  id: string,
+  at: number,
+  current: () => ThreadEntry,
+  save: (
+    change: ReturnType<typeof threadReadChange>,
+    retry: boolean,
+  ) => Promise<"conflict" | "failed" | "saved">,
+) {
+  for (const retry of [true, false]) {
+    const entry = current();
+    if ((entry?.value.readAt ?? 0) >= at) return;
+    if ((await save(threadReadChange(id, entry, at), retry)) !== "conflict") return;
+  }
+}
+
+/** The first visit establishes a baseline without replacing a watermark synced from another device. */
+export function threadReadMark(
+  entries: PingStateEntries<"threads">,
+  now: number,
+  firstVisit: boolean,
+): PingStateChange<"threads">[] {
+  const prior = entries.prefs;
+  if (firstVisit && prior?.value) return [];
+  return [
+    {
+      id: "prefs",
+      value: { readAt: Math.max(now, prior?.value?.readAt ?? 0) },
+      ...(firstVisit ? { expectedUpdatedAt: prior?.updatedAt ?? null } : {}),
+    },
+  ];
+}

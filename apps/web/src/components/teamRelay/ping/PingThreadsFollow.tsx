@@ -1,15 +1,20 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useGT } from "gt-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
-import { pingInboxCopy, inboxPeople, participates } from "@t3tools/client-runtime/state/ping-inbox";
+import {
+  inboxPeople,
+  participates,
+  saveThreadRead,
+} from "@t3tools/client-runtime/state/ping-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 
 import { BellIcon, BellOffIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useContext, useEffect, useEffectEvent, useRef } from "react";
 import { useEnvironmentQuery } from "~/state/query";
 import { useServerConfigs } from "~/state/entities";
 import { teamRelayEnvironment } from "~/state/teamRelay";
-import { useAtomCommand } from "~/state/use-atom-command";
+import { useInboxUpdate } from "./PingActivityUpdate";
 import { Button } from "../../ui/button";
 import { MenuItem } from "../../ui/menu";
 import type { TeamRelayMessageItem } from "../teamRelayChat.logic";
@@ -60,11 +65,14 @@ export function PingThreadsFollow({
   overview,
   drawer,
 }: Props) {
+  const gt = useGT();
   const id = groupId + ":" + rootId;
   const allowed = useAtomValue(teamRelayEnvironment.updatePingState.permissionAtom(environmentId));
-  const entry = useAtomValue(teamRelayEnvironment.pingEntry(environmentId, "threads", id));
+  const registry = useContext(RegistryContext);
+  const atom = teamRelayEnvironment.pingEntry(environmentId, "threads", id);
+  const entry = useAtomValue(atom);
   const ready = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "threads"), Boolean);
-  const update = useAtomCommand(teamRelayEnvironment.updatePingState);
+  const update = useInboxUpdate(environmentId);
   const messages = items
     .filter((i) => !i.removed && (i.id === rootId || i.message.rootId === rootId))
     .map((i) => i.message);
@@ -75,30 +83,24 @@ export function PingThreadsFollow({
   const markRead = useEffectEvent((at: number) => {
     if (attempted.current === at) return;
     attempted.current = at;
-    void update({
-      environmentId,
-      input: {
-        doc: "threads",
-        changes: [
-          { id, value: { follow: true, readAt: at }, expectedUpdatedAt: entry?.updatedAt ?? null },
-        ],
-      },
-    });
+    void saveThreadRead(
+      id,
+      at,
+      () => registry.get(atom),
+      (change, retry) => update({ doc: "threads", changes: [change] }, retry),
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sync the newest loaded reply while the drawer is open, without overwriting another device's unfollow.
   useEffect(() => {
-    if (allowed && ready && drawer && follow && last && last * 1000 > readAt) markRead(last * 1000);
-  }, [allowed, ready, drawer, follow, last, readAt]);
+    if (allowed && ready && drawer && last && last * 1000 > readAt) markRead(last * 1000);
+  }, [allowed, ready, drawer, last, readAt]);
   if (!allowed || !ready) return null;
   const toggle = () =>
     void update({
-      environmentId,
-      input: {
-        doc: "threads",
-        changes: [{ id, value: { follow: !follow, readAt: Math.max(readAt, (last ?? 0) * 1000) } }],
-      },
+      doc: "threads",
+      changes: [{ id, value: { follow: !follow, readAt: Math.max(readAt, (last ?? 0) * 1000) } }],
     });
-  const label = follow ? pingInboxCopy.unfollow : pingInboxCopy.follow;
+  const label = follow ? gt`Unfollow thread` : gt`Follow thread`;
   const icon = follow ? <BellOffIcon /> : <BellIcon />;
   return drawer ? (
     <Button size="icon-sm" variant="ghost" aria-label={label} title={label} onClick={toggle}>

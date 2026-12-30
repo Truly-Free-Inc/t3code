@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
   activityRows,
-  pingInboxCopy,
   type ActivityFilter,
   type ActivityRow,
 } from "@t3tools/client-runtime/state/ping-inbox";
@@ -22,7 +21,7 @@ import { useNowAfterDeadlines } from "~/hooks/useDeadline";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
-import { useAtomCommand } from "~/state/use-atom-command";
+import { useInboxUpdate } from "./PingActivityUpdate";
 import { useComms } from "../../comms/CommsPage";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
@@ -58,14 +57,16 @@ function Inbox({ view, environmentId }: PingInboxInput & { environmentId: Enviro
             {view === "activity" ? gt`Activity` : gt`Threads`}
           </h1>
           <Button render={<Link to="/ping/chat" />} size="sm" variant="ghost">
-            {pingInboxCopy.back}
+            {gt`Back to chat`}
           </Button>
         </div>
         <p className="text-sm text-muted-foreground">
-          {view === "activity" ? pingInboxCopy.activityWindow : pingInboxCopy.threadsWindow}
+          {view === "activity"
+            ? gt`Activity from the last 30 days. Confidential messages are excluded.`
+            : gt`Threads from the last 30 days. Confidential messages are excluded.`}
         </p>
         {!allowed ? (
-          <p role="alert">{pingInboxCopy.denied}</p>
+          <p role="alert">{gt`You don't have access to this inbox.`}</p>
         ) : error ? (
           <div role="alert">
             {error}{" "}
@@ -104,7 +105,7 @@ function Activity({
   const [limit, setLimit] = useState(50);
   const entries = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "activity"));
   const later = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "later"));
-  const update = useAtomCommand(teamRelayEnvironment.updatePingState);
+  const update = useInboxUpdate(environmentId);
   const now = useNowAfterDeadlines(
     Object.values(later ?? {}).flatMap(({ value }) =>
       value?.state === "in_progress" && value.remindAt !== undefined ? [value.remindAt] : [],
@@ -112,19 +113,19 @@ function Activity({
   );
   const rows = activityRows(inbox, overview, filter, later, now);
   const filters = {
-    all: pingInboxCopy.all,
-    mentions: pingInboxCopy.mentions,
+    all: gt`All`,
+    mentions: gt`Mentions`,
     threads: gt`Threads`,
     reactions: gt`Reactions`,
-    apps: pingInboxCopy.apps,
+    apps: gt`Apps`,
   };
   const mark = (id: string, read: boolean) =>
-    void update({ environmentId, input: { doc: "activity", changes: [{ id, value: { read } }] } });
+    void update({ doc: "activity", changes: [{ id, value: { read } }] });
   if (!entries) return <Skeleton className="h-20 w-full" />;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1" role="group" aria-label={pingInboxCopy.filter}>
+        <div className="flex flex-wrap gap-1" role="group" aria-label={gt`Filter activity`}>
           {(Object.keys(filters) as ActivityFilter[]).map((key) => (
             <Button
               key={key}
@@ -143,14 +144,14 @@ function Activity({
         <Button
           variant="outline"
           size="sm"
-          onClick={() => void update({ environmentId, input: readAll(entries, Date.now()) })}
+          onClick={() => void update(readAll(entries, Date.now()))}
         >
-          {pingInboxCopy.markAll}
+          {gt`Mark all read`}
         </Button>
       </div>
       {!rows.length ? (
         <p role="status" className="py-10 text-center text-sm text-muted-foreground">
-          {pingInboxCopy.empty}
+          {gt`No recent activity here.`}
         </p>
       ) : null}
       <ul className="divide-y divide-border">
@@ -189,15 +190,15 @@ function ActivityItem({
   const where = group ? channelTitle(group, overview) : "";
   const label =
     row.kind === "reminder"
-      ? pingInboxCopy.reminder
+      ? gt`Reminder`
       : row.kind === "reaction"
-        ? pingInboxCopy.reacted(who, row.reaction ?? "")
+        ? gt`${{ name: who }} reacted ${{ emoji: row.reaction ?? "" }}`
         : row.kind === "mention"
-          ? pingInboxCopy.mentioned(who)
+          ? gt`${{ name: who }} mentioned you`
           : row.kind === "invite"
-            ? pingInboxCopy.invited(who)
-            : pingInboxCopy.replied(who);
-  const action = read ? gt`Mark unread` : pingInboxCopy.markRead;
+            ? gt`${{ name: who }} added you`
+            : gt`${{ name: who }} replied`;
+  const action = read ? gt`Mark unread` : gt`Mark read`;
   const content = (
     <>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">

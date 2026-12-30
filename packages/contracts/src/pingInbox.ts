@@ -11,6 +11,7 @@ const Message = Schema.Struct({
   author: Schema.String,
   text: Schema.String,
   at: Schema.Number,
+  alsoToChannel: Schema.optionalKey(Schema.Boolean),
 });
 
 export const PingInbox = Schema.Struct({
@@ -19,6 +20,7 @@ export const PingInbox = Schema.Struct({
     Schema.Struct({
       ...Message.fields,
       kind: Schema.Literals(["mention", "reaction", "reply", "invite"]),
+      rootId: Schema.optionalKey(Schema.String),
       target: Schema.optionalKey(Schema.String),
       reaction: Schema.optionalKey(Schema.String),
       inThread: Schema.Boolean,
@@ -27,6 +29,9 @@ export const PingInbox = Schema.Struct({
   threads: Schema.Array(
     Schema.Struct({
       ...Message.fields,
+      replyCount: Schema.Number,
+      unreadCount: Schema.Number,
+      lastReplyAt: Schema.Number,
       replies: Schema.Array(Message),
     }),
   ),
@@ -58,4 +63,19 @@ export function readAll(entries: PingStateEntries<"activity">, now: number): Pin
         .map(({ id }) => ({ id, value: null })),
     ],
   };
+}
+
+/** Own replies and the two thread read marks apply to every reply. Channel reads apply to broadcasts only. */
+export function unreadReplies<T extends { at: number; author: string; alsoToChannel?: boolean }>(
+  replies: readonly T[],
+  mine: ReadonlySet<string>,
+  entries: PingStateEntries<"threads">,
+  id: string,
+  channelReadAt: number,
+) {
+  let readAt = Math.max(entries.prefs?.value?.readAt ?? 0, entries[id]?.value?.readAt ?? 0);
+  for (const reply of replies) if (mine.has(reply.author)) readAt = Math.max(readAt, reply.at);
+  return replies.filter(
+    (reply) => reply.at > readAt && (!reply.alsoToChannel || reply.at > channelReadAt),
+  );
 }

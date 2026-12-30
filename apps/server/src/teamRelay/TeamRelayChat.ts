@@ -102,7 +102,9 @@ import { openRelayConnection, type RelayConnection } from "./relayConnection.ts"
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 
-type ChatSubscription = TeamRelayChatSubscribeInput & { readonly inbox?: "activity" | "threads" };
+type ChatSubscription = TeamRelayChatSubscribeInput & {
+  readonly inbox?: (event: NostrEvent) => boolean;
+};
 
 export class TeamRelayChat extends Context.Service<
   TeamRelayChat,
@@ -148,6 +150,8 @@ export interface PersonSession {
   readonly connection: RelayConnection;
   /** Every active key of this person, one per computer, this server's first; asks the relay. */
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
+  readonly membership: Effect.Effect<Membership, TeamRelayError>;
+  readonly channelReadAt: (id: string) => number;
 }
 
 export interface AgentPost {
@@ -257,7 +261,7 @@ const activityOf = (event: NostrEvent): TeamRelayThreadActivityEntry | null => {
 };
 
 /** The newest event per `d` tag (replaceable state such as 39000), NIP-01 order. */
-export const newestByD = (events: ReadonlyArray<NostrEvent>) => {
+const newestByD = (events: ReadonlyArray<NostrEvent>) => {
   const out = new Map<string, NostrEvent>();
   for (const event of events) {
     const d = tagValue(event, "d") ?? "";
@@ -316,7 +320,13 @@ interface Counts {
   mentionCount: number;
 }
 
+interface Membership {
+  readonly members: ReadonlyMap<string, NostrEvent>;
+  readonly shared: ReadonlySet<string>;
+}
+
 interface Session {
+  membership?: Membership;
   counts: Map<string, Counts>;
   revision: number;
   /** The conversations the last overview listed, and any heard from since; null before the first. */
@@ -616,6 +626,8 @@ const make = Effect.gen(function* () {
               created.counts.delete(groupId);
               created.revision++;
             }
+            if (event.kind === KIND.groupMembers || event.kind === KIND.threadGrant)
+              delete created.membership;
             if (event.kind === KIND.groupMembers) {
               created.counts.clear();
               created.revision++;
@@ -826,6 +838,8 @@ const make = Effect.gen(function* () {
       const best = h ? grantsByGroup.get(h) : undefined;
       if (h && (!best || grant.created_at > best.created_at)) grantsByGroup.set(h, grant);
     }
+    if (revision === s.revision)
+      s.membership = { members: membersByGroup, shared: new Set(grantsByGroup.keys()) };
     const channels: Array<TeamRelayChatChannel> = [];
     const byGroup = newestByD(metadata);
     const preview = (message: TeamRelayChatMessage) => ({
@@ -1266,16 +1280,8 @@ const make = Effect.gen(function* () {
               Stream.filter((item) => item.connection === s.connection),
               Stream.mapEffect((item) => {
                 if (input.inbox) {
-                  const kind = item.event?.kind;
-                  const refresh =
-                    kind === KIND.chat ||
-                    kind === KIND.groupMembers ||
-                    kind === KIND.deletion ||
-                    kind === KIND.messageEdit ||
-                    (input.inbox === "activity" &&
-                      (kind === KIND.reaction || kind === KIND.groupPutUser));
                   return Effect.succeed<TeamRelayChatEvent[]>(
-                    refresh ? [{ _tag: "overviewChanged" }] : [],
+                    item.event && input.inbox(item.event) ? [{ _tag: "overviewChanged" }] : [],
                   );
                 }
                 return Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
@@ -1778,6 +1784,23 @@ const make = Effect.gen(function* () {
       me: s.me,
       secretKey: s.secretKey,
       connection: s.connection,
+      channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
+      membership: Effect.gen(function* () {
+        if (s.membership) return s.membership;
+        const revision = s.revision;
+        const events = yield* s.connection.query([
+          { kinds: [KIND.groupMembers], limit: 5000 },
+          { kinds: [KIND.threadGrant], "#p": [s.me], limit: 5000 },
+        ]);
+        const membership = {
+          members: newestByD(events.filter((e) => e.kind === KIND.groupMembers)),
+          shared: new Set(
+            events.flatMap((e) => (e.kind === KIND.threadGrant ? [tagValue(e, "h") ?? ""] : [])),
+          ),
+        };
+        if (revision === s.revision) s.membership = membership;
+        return membership;
+      }),
       keys: Effect.gen(function* () {
         const { pubkeys } = yield* relay
           .call("teamrelay.whoami", [])

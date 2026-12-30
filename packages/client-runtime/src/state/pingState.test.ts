@@ -33,6 +33,7 @@ import {
   createPingStateAtoms,
   EMPTY_PING_STATE,
   followPingState,
+  followPingInbox,
   saveLocalChanges,
   withLocalChanges,
   type PingStateLocalChange,
@@ -152,6 +153,30 @@ describe("Ping state on a client", () => {
     synced = applyPingStateEvent(synced, { _tag: "changed", docs: docsOf(starred(null, 30)) });
     expect(shown(saved)).toBe(null);
   });
+
+  it.effect("keeps the last inbox during a relay outage and resumes after backoff", () =>
+    Effect.gen(function* () {
+      const away = new TeamRelayError({ reason: "unreachable", detail: "away" });
+      const answers = ["first", "second"];
+      const windows = yield* Queue.unbounded<string>();
+      yield* followPingInbox(
+        Stream.suspend(() =>
+          Stream.concat(
+            Stream.succeed({ me: answers.shift()!, threads: [], activity: [] }),
+            Stream.fail(away),
+          ),
+        ),
+      ).pipe(
+        Stream.runForEach((w) => Queue.offer(windows, w.me)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(windows)).toBe("first");
+      yield* TestClock.adjust("900 millis");
+      expect(yield* Queue.clear(windows)).toEqual([]);
+      yield* TestClock.adjust("100 millis");
+      expect(yield* Queue.clear(windows)).toEqual(["second"]);
+    }),
+  );
 
   it.effect("asks again after the relay went away, and keeps showing what it had", () =>
     Effect.gen(function* () {

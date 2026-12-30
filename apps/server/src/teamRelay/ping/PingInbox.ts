@@ -4,19 +4,24 @@ import type {
   PingInboxInput,
   PingInboxThread,
 } from "@t3tools/contracts/pingInbox";
-import type { PingStateEntries } from "@t3tools/contracts/pingState";
+import { unreadReplies } from "@t3tools/contracts/pingInbox";
+import { pingStateValue, type PingStateEntries } from "@t3tools/contracts/pingState";
 import type { TeamRelayChatEvent } from "@t3tools/contracts/teamRelayChat";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";
 
-import { newestByD, type TeamRelayChat } from "../TeamRelayChat.ts";
+import type { RelayConnection, NostrFilter } from "../relayConnection.ts";
+import * as Clock from "effect/Clock";
+import type { TeamRelayChat } from "../TeamRelayChat.ts";
 import { makeChatMessages } from "../chatMessages.ts";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "../nostr.ts";
 import { parseInviteReaction, reactionTarget } from "../threadInvites.ts";
 import type { PingState } from "./PingState.ts";
 
-const WINDOW = 100;
+const DAYS = 30 * 86400;
+const PAGE = 5000;
+const CHUNK = 500;
 const HEX = /^[0-9a-f]{64}$/;
 const rootOf = (event: NostrEvent) => threadRefsOf(event).rootId ?? event.id;
 const groupOf = (event: NostrEvent) => tagValue(event, "h") ?? "";
@@ -35,7 +40,8 @@ function inboxOf(
   groups: ReadonlySet<string>,
   state: PingStateEntries<"threads">,
   events: readonly NostrEvent[],
-  text: ReadonlyMap<string, string>,
+  channelReadAt: (id: string) => number,
+  since: number,
 ): PingInbox {
   const messages = new Map<string, NostrEvent>();
   const automatic = new Set<string>();
@@ -52,13 +58,14 @@ function inboxOf(
       replies.set(id, list);
     }
   }
-  const follows = (id: string) => state[id]?.value?.follow ?? automatic.has(id);
+  const follows = (id: string) => pingStateValue(state, id)?.follow ?? automatic.has(id);
   const excerpt = (e: NostrEvent) => ({
     id: e.id,
     groupId: groupOf(e),
     author: e.pubkey,
     at: e.created_at * 1000,
-    text: text.get(e.id) ?? "",
+    text: "",
+    ...(threadRefsOf(e).alsoToChannel ? { alsoToChannel: true } : {}),
   });
   const activity: PingInboxEvent[] = [];
   const threads: PingInboxThread[] = [];
@@ -66,16 +73,19 @@ function inboxOf(
     const id = threadId(event);
     if (view === "threads") {
       if (event.kind !== KIND.chat || rootOf(event) !== event.id || !follows(id)) continue;
-      const children = replies.get(id) ?? [];
-      // An ordinary post becomes a thread with its first reply, or an explicit follow.
-      if (!children.length && !state[id]?.value?.follow) continue;
+      const children = (replies.get(id) ?? []).map(excerpt).sort((a, b) => a.at - b.at);
+      if (!children.length && !pingStateValue(state, id)?.follow) continue;
+      const unread = unreadReplies(children, keys, state, id, channelReadAt(groupOf(event)));
       threads.push({
         ...excerpt(event),
-        replies: children.map(excerpt).sort((a, b) => a.at - b.at),
+        lastReplyAt: children.at(-1)?.at ?? event.created_at * 1000,
+        replyCount: children.length,
+        unreadCount: unread.length,
+        replies: unread.slice(-3),
       });
       continue;
     }
-    if (keys.has(event.pubkey)) continue;
+    if (keys.has(event.pubkey) || event.created_at < since) continue;
     if (event.kind === KIND.chat) {
       const root = messages.get(rootOf(event));
       const inThread =
@@ -86,6 +96,7 @@ function inboxOf(
           ...excerpt(event),
           kind: mention ? "mention" : "reply",
           target: event.id,
+          rootId: rootOf(event),
           inThread,
         });
     } else if (event.kind === KIND.groupPutUser && mentions(event, keys)) {
@@ -103,13 +114,20 @@ function inboxOf(
         ...excerpt(event),
         kind: "reaction",
         target: target.id,
-        text: text.get(target.id) ?? "",
+        rootId: rootOf(target),
         reaction: event.content || "+",
         inThread: false,
       });
     }
   }
-  return { me, activity: activity.sort((a, b) => b.at - a.at).slice(0, WINDOW), threads };
+  return {
+    me,
+    activity: activity.sort((a, b) => b.at - a.at),
+    threads: threads.sort(
+      (a, b) =>
+        Number(b.unreadCount > 0) - Number(a.unreadCount > 0) || b.lastReplyAt - a.lastReplyAt,
+    ),
+  };
 }
 
 const readThreads = (state: Pick<PingState["Service"], "read">) =>
@@ -120,69 +138,201 @@ const readThreads = (state: Pick<PingState["Service"], "read">) =>
     ),
   );
 
-/** Rebuild a bounded window on demand. The chat cache holds only pages opened on this computer. */
+/** REQ has an inclusive, second-resolution until. Re-read the boundary second and deduplicate by id. */
+const pages = Effect.fn("PingInbox.pages")(function* (
+  connection: RelayConnection,
+  filter: NostrFilter,
+  since: number,
+) {
+  let until: number | undefined;
+  const events = new Map<string, NostrEvent>();
+  while (until === undefined || until >= since) {
+    const page = yield* connection.query([
+      { ...filter, since, limit: PAGE, ...(until === undefined ? {} : { until }) },
+    ]);
+    for (const e of page) events.set(e.id, e);
+    if (page.length < PAGE) break;
+    const oldest = Math.min(...page.map((e) => e.created_at));
+    until = oldest === until ? oldest - 1 : oldest;
+  }
+  return [...events.values()];
+});
+
+const tagged = Effect.fn("PingInbox.tagged")(function* (
+  connection: RelayConnection,
+  kinds: number[],
+  tag: string,
+  values: string[],
+  since: number,
+) {
+  const events: NostrEvent[] = [];
+  for (let i = 0; i < values.length; i += CHUNK) {
+    const batch = values.slice(i, i + CHUNK);
+    const matches = yield* pages(connection, { kinds, [tag]: batch }, since);
+    for (const event of matches) events.push(event);
+  }
+  return events;
+});
+
+/** NIP-29 puts also edit roles. Replay membership for groups with a possible invitation. */
+const invitations = Effect.fn("PingInbox.invitations")(function* (
+  connection: RelayConnection,
+  own: Set<string>,
+  candidates: NostrEvent[],
+) {
+  const groups = new Set(candidates.filter((e) => e.kind === KIND.groupPutUser).map(groupOf));
+  if (!groups.size) return [];
+  const changes = yield* tagged(
+    connection,
+    [KIND.groupCreate, KIND.groupPutUser, KIND.groupRemoveUser],
+    "#p",
+    [...own],
+    0,
+  );
+  const self = yield* tagged(
+    connection,
+    [KIND.groupCreate, KIND.groupJoin, KIND.groupLeave],
+    "authors",
+    [...own],
+    0,
+  );
+  const joined = new Set<string>();
+  const invites: NostrEvent[] = [];
+  for (const e of distinct([...changes, ...self]).sort((a, b) => a.created_at - b.created_at)) {
+    const group = groupOf(e);
+    if (!groups.has(group)) continue;
+    if (e.kind === KIND.groupRemoveUser || e.kind === KIND.groupLeave) joined.delete(group);
+    else {
+      if (e.kind === KIND.groupPutUser && !joined.has(group)) invites.push(e);
+      joined.add(group);
+    }
+  }
+  return invites;
+});
+
+type Interested = (event: NostrEvent) => boolean;
+function interested(
+  view: PingInboxInput["view"],
+  own: Set<string>,
+  groups: Set<string>,
+  roots: Set<string>,
+  mine: Set<string>,
+  known: Set<string>,
+): Interested {
+  return (event) => {
+    if (event.kind === KIND.groupMembers)
+      return groups.has(tagValue(event, "d") ?? "") || mentions(event, own);
+    if (event.kind === KIND.threadGrant) return mentions(event, own);
+    if (!groups.has(groupOf(event))) return false;
+    switch (event.kind) {
+      case KIND.chat:
+        return own.has(event.pubkey) || mentions(event, own) || roots.has(rootOf(event));
+      case KIND.reaction:
+        return (
+          view === "activity" &&
+          !own.has(event.pubkey) &&
+          (mine.has(reactionTarget(event) ?? "") || mentions(event, own))
+        );
+      case KIND.messageEdit:
+        return known.has(tagValue(event, "d") ?? "");
+      case KIND.deletion:
+        return tagValues(event, "e").some((id) => known.has(id));
+      default:
+        return false;
+    }
+  };
+}
+
+/** Query all relevant ids in chunks. Saved roots can predate the reply window. */
 export const read = Effect.fn("PingInbox.read")(function* (
   chat: Pick<TeamRelayChat["Service"], "personSession">,
   state: Pick<PingState["Service"], "read">,
   { view }: PingInboxInput,
+  watch?: (filter: Interested) => void,
 ) {
   if (view === "activity") yield* state.read("activity");
   const threads = view === "threads" ? yield* state.read("threads") : yield* readThreads(state);
-  const { connection, secretKey, me, keys } = yield* chat.personSession;
-  const mine = yield* keys;
-  const own = new Set(mine);
-  const members = newestByD(yield* connection.query([{ kinds: [KIND.groupMembers] }]));
+  const { connection, secretKey, me, keys, membership, channelReadAt } = yield* chat.personSession;
+  const since = Math.max(0, Math.floor((yield* Clock.currentTimeMillis) / 1000) - DAYS);
+  const own = new Set(yield* keys);
+  const { members, shared } = yield* membership;
   const groups = new Set<string>();
   for (const list of members.values()) {
     for (const [name, ...aliases] of list.tags) {
       if (name === "keys" && aliases.includes(me)) for (const key of aliases) own.add(key);
     }
   }
-  for (const [id, list] of members) if (mentions(list, own)) groups.add(id);
-  const seed = distinct(
-    yield* connection.query([
-      { kinds: [KIND.chat], authors: [...own], limit: WINDOW },
-      { kinds: [KIND.chat], "#p": [...own], limit: WINDOW },
-      ...(view === "activity"
-        ? [{ kinds: [KIND.groupPutUser, KIND.reaction], "#p": [...own], limit: WINDOW }]
-        : []),
-    ]),
-  ).filter((e) => groups.has(groupOf(e)));
-  const saved = Object.values(threads)
-    .filter((entry) => entry.value?.follow)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, WINDOW)
-    .map((entry) => entry.id.split(":")[1]!);
-  const posts = seed.filter((e) => e.kind === KIND.chat);
-  const roots = [...new Set([...saved, ...posts.map(rootOf).filter((id) => HEX.test(id))])];
-  const ownPosts = posts.filter((e) => own.has(e.pubkey)).map((e) => e.id);
-  const filters = [
-    ...(roots.length ? [{ kinds: [KIND.chat], "#e": roots, limit: WINDOW }] : []),
-    ...(view === "activity" && ownPosts.length
-      ? [{ kinds: [KIND.reaction], "#e": ownPosts, limit: WINDOW }]
-      : []),
-  ];
-  const related = filters.length ? yield* connection.query(filters) : [];
-  const known = new Set(posts.map((e) => e.id));
-  const targets = seed
-    .filter((e) => e.kind === KIND.reaction)
-    .map(reactionTarget)
-    .filter((id): id is string => !!id && HEX.test(id));
-  const ids = [...new Set([...roots, ...targets])].filter((id) => !known.has(id));
-  const missing = ids.length
-    ? yield* connection.query([{ kinds: [KIND.chat], ids, limit: ids.length }])
-    : [];
-  const events = distinct([...seed, ...related, ...missing]);
-  const messages = events.filter((e) => e.kind === KIND.chat && groups.has(groupOf(e)));
-  const projector = makeChatMessages(connection, secretKey);
-  // A relay filter takes at most 500 tag values, including the ids used for edits.
-  const projected = yield* projector.project(messages.slice(0, 500), false, true);
-  if (messages.length > 500)
-    projected.push(...(yield* projector.project(messages.slice(500), false, true)));
-  const text = new Map(
-    projected.map((m) => [m.id, m.content.trim().replace(/\s+/gu, " ").slice(0, 240)]),
+  for (const [id, list] of members) if (!shared.has(id) && mentions(list, own)) groups.add(id);
+  const posts = yield* tagged(connection, [KIND.chat], "authors", [...own], since);
+  const taggedMe = yield* tagged(
+    connection,
+    view === "activity" ? [KIND.chat, KIND.groupPutUser, KIND.reaction] : [KIND.chat],
+    "#p",
+    [...own],
+    since,
   );
-  return inboxOf(view, me, own, groups, threads, events, text);
+  const seed = distinct([...posts, ...taggedMe]).filter((e) => groups.has(groupOf(e)));
+  const roots = new Set<string>();
+  for (const id of Object.keys(threads)) {
+    const [group, root] = id.split(":");
+    if (group && root && groups.has(group) && pingStateValue(threads, id)?.follow) roots.add(root);
+  }
+  const mine = new Set<string>();
+  for (const event of seed) {
+    if (event.kind !== KIND.chat) continue;
+    if (own.has(event.pubkey)) mine.add(event.id);
+    if (HEX.test(rootOf(event)) && pingStateValue(threads, threadId(event))?.follow !== false)
+      roots.add(rootOf(event));
+  }
+  const replies = yield* tagged(connection, [KIND.chat], "#e", [...roots], since);
+  const reactions =
+    view === "activity" ? yield* tagged(connection, [KIND.reaction], "#e", [...mine], since) : [];
+  const invites = yield* invitations(connection, own, seed);
+  const known = new Set(seed.map((e) => e.id));
+  const needed = new Set(roots);
+  for (const e of seed) {
+    const target = e.kind === KIND.reaction ? reactionTarget(e) : null;
+    if (target && HEX.test(target)) needed.add(target);
+  }
+  const missing = yield* tagged(
+    connection,
+    [KIND.chat],
+    "ids",
+    [...needed].filter((id) => !known.has(id)),
+    0,
+  );
+  const events = distinct([
+    ...seed.filter((e) => e.kind !== KIND.groupPutUser),
+    ...replies,
+    ...reactions,
+    ...missing,
+    ...invites,
+  ]).filter((e) => groups.has(groupOf(e)));
+  for (const e of events) known.add(e.id);
+  watch?.(interested(view, own, groups, roots, mine, known));
+  const inbox = inboxOf(view, me, own, groups, threads, events, channelReadAt, since);
+  // Project edits only for excerpts we actually send.
+  const shown = new Set(inbox.activity.map((e) => e.target));
+  for (const thread of inbox.threads) {
+    shown.add(thread.id);
+    for (const reply of thread.replies) shown.add(reply.id);
+  }
+  const messages = events.filter((e) => e.kind === KIND.chat && shown.has(e.id));
+  const projector = makeChatMessages(connection, secretKey);
+  const text = new Map<string, string>();
+  for (let i = 0; i < messages.length; i += CHUNK) {
+    const projected = yield* projector.project(messages.slice(i, i + CHUNK), false, true);
+    for (const m of projected) text.set(m.id, m.content.trim().replace(/\s+/gu, " ").slice(0, 240));
+  }
+  return {
+    me,
+    activity: inbox.activity.map((item) => ({ ...item, text: text.get(item.target ?? "") ?? "" })),
+    threads: inbox.threads.map((thread) => ({
+      ...thread,
+      text: text.get(thread.id) ?? "",
+      replies: thread.replies.map((reply) => ({ ...reply, text: text.get(reply.id) ?? "" })),
+    })),
+  };
 });
 
 /** Use chat's participation check unless an explicit choice or an earlier mention decides it. */
@@ -196,8 +346,8 @@ export const notification = Effect.fn("PingInbox.notification")(function* (
   const groupId = event.key.slice(2);
   const root = event.message.rootId;
   const entries = yield* state.read("threads");
-  const choice = entries[groupId + ":" + root]?.value;
-  if (choice) return { ...event, inThread: choice.follow };
+  const choice = pingStateValue(entries, groupId + ":" + root)?.follow;
+  if (choice !== undefined) return { ...event, inThread: choice };
   if (event.inThread) return event;
   const person = yield* chat.personSession;
   const mine = yield* person.keys;
@@ -217,8 +367,9 @@ export const changes = (
   Stream.unwrap(
     Effect.gen(function* () {
       yield* state.read(input.view);
+      let relevant: Interested = () => true;
       const live = chat
-        .subscribe({ conversation: null, inbox: input.view }, { present: true })
+        .subscribe({ conversation: null, inbox: (event) => relevant(event) }, { present: true })
         .pipe(
           Stream.filter((event) => event._tag === "overviewChanged"),
           Stream.map(() => undefined),
@@ -234,7 +385,11 @@ export const changes = (
       return Stream.merge(live, synced).pipe(
         Stream.groupedWithin(100, "1 second"),
         Stream.filter((batch) => batch.length > 0),
-        Stream.mapEffect(() => read(chat, state, input)),
+        Stream.mapEffect(() =>
+          read(chat, state, input, (filter) => {
+            relevant = filter;
+          }),
+        ),
         Stream.changesWith((a, b) => Equal.equals(a, b)),
       );
     }),

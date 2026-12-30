@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pingInboxCopy, importVisits, threadRows } from "@t3tools/client-runtime/state/ping-inbox";
+import { importVisits, threadRows, threadReadMark } from "@t3tools/client-runtime/state/ping-inbox";
 import {
   pingActivity,
   pingScope,
@@ -12,7 +12,7 @@ import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 import { teamRelayEnvironment } from "~/state/teamRelay";
-import { useAtomCommand } from "~/state/use-atom-command";
+import { useInboxUpdate } from "./PingActivityUpdate";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { TeamRelayAvatar } from "../TeamRelayAvatar";
@@ -33,29 +33,43 @@ export function PingThreads({
   const [limit, setLimit] = useState(40);
   const entries = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "threads"));
   const activity = useAtomValue(pingActivity(pingScope(environmentId, overview.me)));
-  const update = useAtomCommand(teamRelayEnvironment.updatePingState);
+  const update = useInboxUpdate(environmentId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Import the previous session shortcut once after the synced document arrives.
   useEffect(() => {
     if (!entries || imported.has(activity)) return;
     imported.add(activity);
-    const changes = importVisits(activity.read().threads, entries);
+    const changes = [
+      ...importVisits(activity.read().threads, entries),
+      ...threadReadMark(entries, Date.now(), true),
+    ];
     if (changes.length)
-      void update({ environmentId, input: { doc: "threads", changes } }).then((result) => {
-        if (result._tag === "Failure") imported.delete(activity);
+      void update({ doc: "threads", changes }).then((result) => {
+        if (result === "failed") imported.delete(activity);
       });
-  }, [activity, entries, environmentId, update]);
+  }, [activity, entries, update]);
   if (!entries) return <Skeleton className="h-20 w-full" />;
   const rows = threadRows(inbox, overview, entries);
   if (!rows.length)
     return (
       <p role="status" className="py-10 text-center text-sm text-muted-foreground">
-        {pingInboxCopy.noThreads}
+        {gt`No followed threads yet. Choose Follow thread on a message or join a thread by replying.`}
       </p>
     );
   return (
     <>
+      <Button
+        className="self-end"
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          void update({
+            doc: "threads",
+            changes: threadReadMark(entries, Date.now(), false),
+          })
+        }
+      >{gt`Mark all read`}</Button>
       <ul className="divide-y divide-border">
-        {rows.slice(0, limit).map(({ thread, key, unread, at }) => {
+        {rows.slice(0, limit).map(({ thread, key, unread, unreadCount, at }) => {
           const group = overview.channels.find((c) => c.groupId === thread.groupId)!;
           return (
             <li key={key} className="py-1">
@@ -69,7 +83,7 @@ export function PingThreads({
                   <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
                     <span className="truncate font-semibold">{channelTitle(group, overview)}</span>
                     {unread.length ? (
-                      <span className="font-semibold text-info-foreground">{gt`${{ count: unread.length }} unread`}</span>
+                      <span className="font-semibold text-info-foreground">{gt`${{ count: unreadCount }} unread`}</span>
                     ) : null}
                     <time className="ms-auto text-xs text-muted-foreground">
                       {new Date(at).toLocaleString([], {
@@ -99,7 +113,7 @@ export function PingThreads({
                     </div>
                   ) : null}
                   <span className="text-xs text-info-foreground">
-                    {group.archived ? gt`Open thread` : pingInboxCopy.open}
+                    {group.archived ? gt`Open thread` : gt`Open and reply`}
                   </span>
                 </div>
               </Link>

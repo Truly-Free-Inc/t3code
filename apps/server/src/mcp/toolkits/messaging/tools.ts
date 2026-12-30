@@ -1,4 +1,3 @@
-import { PingInbox } from "@t3tools/contracts/pingInbox";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -149,10 +148,21 @@ const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const InboxMessage = Schema.Struct({
+  conversationId: ConversationId,
+  authorName: Schema.String,
+  at: Schema.Number,
+  text: Schema.String,
+  read: Schema.Boolean,
+});
+const ThreadMessage = Schema.Struct({ ...InboxMessage.fields, rootId: Schema.String });
 const InboxTool = Tool.make(MESSAGING_INBOX_TOOL, {
   description:
-    "Read recent Ping activity or followed threads. Only on request, follow or unfollow with conversationId and rootId, or mark an activity item read or unread with itemId. Returns the updated relay window. No confidential messages or personal reminders.",
+    "Ping activity or followed threads from the last 30 days, with names, read status and IDs (default 10). Only on request: follow/unfollow by conversationId and rootId, read/unread by itemId, readAll marks all Activity read across filters. Returns the updated view without reminders or confidential DMs.",
   parameters: Schema.Struct({
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MESSAGING_MAX_READ })),
+    ),
     action: Schema.Literals([
       "activity",
       "threads",
@@ -166,7 +176,26 @@ const InboxTool = Tool.make(MESSAGING_INBOX_TOOL, {
     rootId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
     itemId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
   }),
-  success: PingInbox,
+  success: Schema.Struct({
+    activity: Schema.Array(
+      Schema.Struct({
+        ...InboxMessage.fields,
+        itemId: Schema.String,
+        kind: Schema.String,
+        rootId: Schema.optionalKey(Schema.String),
+        reaction: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    threads: Schema.Array(
+      Schema.Struct({
+        ...ThreadMessage.fields,
+        replyCount: Schema.Number,
+        unreadCount: Schema.Number,
+        replies: Schema.Array(ThreadMessage),
+      }),
+    ),
+    hasMore: Schema.Boolean,
+  }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [...dependencies, PingState.PingState],

@@ -376,7 +376,7 @@ export function TeamRelayConversationPane({
   };
 
   const handlers: TeamRelayMessageHandlers = {
-    ...(syncedThreads && groupId && can.reply
+    ...(syncedThreads && groupId && member && channel?.kind !== "t3_thread"
       ? { pingThread: { environmentId, groupId, overview, items } }
       : {}),
     isSaved: (message) => saved.some((entry) => entry.messageId === message.id),

@@ -89,6 +89,8 @@ it.effect(
       yield* post(KIND.groupCreate, "");
       const invite = yield* post(KIND.groupPutUser, "", [["p", ALICE]]);
       yield* post(KIND.groupCreate, "", [["p", ALICE]], false, "elsewhere");
+      yield* post(KIND.groupPutUser, "", [["p", ALICE, "admin"]]);
+      yield* post(KIND.groupPutUser, "", [["p", ALICE, "admin"]], false, "elsewhere");
       const root = yield* post(KIND.chat, "Mine", [], true);
       const tag = ["e", root, "", "root"];
       const reply = yield* post(KIND.chat, "Reply", [tag]);
@@ -192,6 +194,21 @@ it.effect("refreshes an open inbox on a new mention without a channel page", () 
     );
     yield* flush;
     expect(yield* Queue.clear(windows)).toEqual([[]]);
+    const requested: unknown[] = [];
+    relay.setRefuseQuery((filters) => {
+      requested.push(...filters.map((f) => f.kinds));
+      return null;
+    });
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.chat,
+        content: "Unrelated",
+        tags: [["h", "general"]],
+        created_at: NOW + 1,
+      }),
+    );
+    yield* flush;
+    expect.soft(requested).toEqual([]);
     const message = signEvent(BOB_KEY, {
       kind: KIND.chat,
       content: "Hi",
@@ -204,5 +221,143 @@ it.effect("refreshes an open inbox on a new mention without a channel page", () 
     yield* bob.publish(message);
     yield* flush;
     expect(yield* Queue.clear(windows)).toEqual([[message.id]]);
+    expect(requested).not.toContainEqual([KIND.groupMembers]);
+  }),
+);
+
+it.effect(
+  "keeps a quiet thread after 100 posts and 100 replies elsewhere, including every saved follow",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW * 1000);
+      const { relay, chat, state } = yield* setup();
+      const bob = yield* bobConnection(relay);
+      yield* bob.publish(
+        signEvent(BOB_KEY, {
+          kind: KIND.groupCreate,
+          tags: [
+            ["h", "general"],
+            ["p", ALICE],
+          ],
+          content: "",
+          created_at: NOW - 4000,
+        }),
+      );
+      let at = NOW - 3000;
+      const add = (text: string, root?: string, own = false) => {
+        const event = signEvent(own ? ALICE_KEY : BOB_KEY, {
+          kind: KIND.chat,
+          content: text,
+          created_at: at++,
+          tags: [["h", "general"], ...(root ? [["e", root, "", "root"]] : [])],
+        });
+        relay.events.push(event);
+        return event.id;
+      };
+      const quiet = add("quiet");
+      add("joining", quiet, true);
+      const saved = add("saved");
+      yield* state.update({
+        doc: "threads",
+        changes: [{ id: "general:" + saved, value: { follow: true } }],
+      });
+      yield* TestClock.adjust("1 second");
+      yield* state.update({
+        doc: "threads",
+        changes: Array.from({ length: 101 }, (_, i) => ({
+          id: "general:" + i.toString(16).padStart(64, "0"),
+          value: { follow: true },
+        })),
+      });
+      for (let i = 0; i < 101; i++) add("post", undefined, true);
+      const busy = add("busy", undefined, true);
+      const answer = add("answer", quiet);
+      for (let i = 0; i < 101; i++) add("reply", busy);
+      const activity = yield* read(chat, state, { view: "activity" });
+      expect.soft(activity.activity.some((a) => a.id === answer)).toBe(true);
+      const { threads } = yield* read(chat, state, { view: "threads" });
+      expect.soft(threads.map((t) => t.id)).toContain(saved);
+      expect.soft(threads.find((t) => t.id === quiet)?.replies.map((r) => r.id)).toEqual([answer]);
+      expect.soft(threads.find((t) => t.id === busy)?.replies.length).toBeLessThan(10);
+      expect(threads.find((t) => t.id === busy)?.unreadCount).toBe(101);
+    }),
+);
+
+it.effect("pages through a full relay response, keeps the last day and chunks root tags", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { chat, state } = yield* setup();
+    const person = yield* chat.personSession;
+    const cutoff = NOW - 30 * 86400;
+    const base = signEvent(ALICE_KEY, {
+      kind: KIND.chat,
+      created_at: cutoff,
+      tags: [
+        ["h", "general"],
+        ["p", ALICE],
+      ],
+      content: "posted",
+    });
+    const posts = Array.from({ length: 5002 }, (_, index) => ({
+      ...base,
+      id: index.toString(16).padStart(64, "0"),
+      created_at: cutoff + 5000 - index,
+    }));
+    const quiet = posts[5000]!;
+    const answer = {
+      ...base,
+      pubkey: BOB,
+      created_at: NOW,
+      tags: [
+        ["h", "general"],
+        ["e", quiet.id, "", "root"],
+      ],
+    };
+    const seen = new Set<string>();
+    const connection: typeof person.connection = {
+      ...person.connection,
+      query: ([filter]) => {
+        if (filter?.authors)
+          return Effect.succeed(
+            posts
+              .filter(
+                (p) =>
+                  p.created_at >= Number(filter.since) &&
+                  p.created_at <= Number(filter.until ?? NOW),
+              )
+              .slice(0, Number(filter.limit)),
+          );
+        const roots = filter?.["#e"];
+        if (Array.isArray(roots)) {
+          expect(roots.length).toBeLessThanOrEqual(500);
+          for (const id of roots) seen.add(id);
+          if (roots.includes(quiet.id)) return Effect.succeed([answer]);
+        }
+        return Effect.succeed([]);
+      },
+    };
+    const session = {
+      ...person,
+      connection,
+      membership: Effect.succeed({
+        members: new Map([["general", base]]),
+        shared: new Set<string>(),
+      }),
+    };
+    const { threads } = yield* read({ personSession: Effect.succeed(session) }, state, {
+      view: "threads",
+    });
+    expect(seen.size).toBe(5001);
+    expect(threads.map((t) => t.id)).toEqual([quiet.id]);
+    const hidden = {
+      ...session,
+      membership: Effect.succeed({
+        members: new Map([["general", base]]),
+        shared: new Set(["general"]),
+      }),
+    };
+    expect(
+      (yield* read({ personSession: Effect.succeed(hidden) }, state, { view: "threads" })).threads,
+    ).toEqual([]);
   }),
 );

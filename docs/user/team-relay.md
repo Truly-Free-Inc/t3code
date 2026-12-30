@@ -36,7 +36,7 @@ On web and desktop, turn on **Activity** or **Threads** under **Settings → Lab
 - **Activity** collects mentions, reactions to your messages, thread replies and channel invitations. Filter by **Mentions**, **Threads**, **Reactions** or **Apps** (bots). **All** also includes due reminders when Later is on. Open an item to read it, use the envelope to change its read status, or choose **Mark all read** across all filters.
 - **Threads** puts unread replies first. Open a thread to reply. You follow threads you start, reply to or are mentioned in. Use **Follow thread** or **Unfollow thread** in a message menu or the bell in the thread. Your choice overrides automatic following. Reply alerts respect the conversation’s notification setting.
 
-Read status and follow choices sync between your computers. The relay lookup uses up to 100 recent posts of your own, 100 mentions, 100 saved follows and 100 recent replies across those threads. Activity shows up to 100 events plus reminders. Older items can fall outside these windows. Confidential messages stay out of both views.
+Both views cover the last 30 days and exclude confidential messages. Read status and follow choices sync across computers. The first time you open Threads, existing replies count as read. Choose **Mark all read** in Threads to catch up again. Opening a channel only marks replies that also appeared in the channel. Opening a thread or replying catches you up in that thread.
 
 ## Share a thread
 

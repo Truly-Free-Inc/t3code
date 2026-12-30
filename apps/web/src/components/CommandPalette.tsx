@@ -320,7 +320,6 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
-import { pingInboxCopy } from "@t3tools/client-runtime/state/ping-inbox";
 import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
@@ -2311,7 +2310,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:ping-" + view.id,
       searchTerms: ["ping", "messaging", view.id],
-      title: view.id === "activity" ? pingInboxCopy.jumpActivity : pingInboxCopy.jumpThreads,
+      title: view.id === "activity" ? gt`Jump to Activity` : gt`Jump to Threads`,
       icon: <view.icon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
