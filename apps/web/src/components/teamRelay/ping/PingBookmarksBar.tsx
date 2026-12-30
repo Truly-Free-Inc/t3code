@@ -19,7 +19,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useState } from "react";
 
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
@@ -51,12 +51,10 @@ export function PingBookmarksBar({
   environmentId,
   groupId,
   canEdit,
-  liveVersion = 0,
 }: {
   readonly environmentId: EnvironmentId;
   readonly groupId: string;
   readonly canEdit: boolean;
-  readonly liveVersion?: number | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -64,15 +62,6 @@ export function PingBookmarksBar({
     teamRelayEnvironment.pingBookmarksList({ environmentId, input: { groupId } }),
     messages,
   );
-  const lastLiveVersion = useRef(liveVersion);
-  const refreshBookmarks = useEffectEvent(() => query.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refreshes channel bookmarks only when a live bookmark event arrives for this conversation.
-  useEffect(() => {
-    if (liveVersion !== lastLiveVersion.current) {
-      lastLiveVersion.current = liveVersion;
-      refreshBookmarks();
-    }
-  }, [liveVersion]);
   const runAction = useAtomCommand(teamRelayEnvironment.pingBookmarkAction, {
     label: "Ping bookmarks",
     reportFailure: false,

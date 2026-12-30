@@ -32,6 +32,8 @@ const BLOSSOM_AUTH_SECONDS = 300;
 const UPLOAD_TIMEOUT = "5 minutes";
 const DOWNLOAD_TIMEOUT = "5 minutes";
 const TEMP_FILE_PREFIXES = ["ping-upload-", "ping-copy-"] as const;
+/** Subdirectory under this server's own `stateDir` for staged uploads and copies. */
+export const PING_FILES_TEMP_SUBDIR = "ping-files-tmp";
 
 const isDiskFullError = (error: unknown): boolean => {
   const seen = new Set<unknown>();
@@ -68,9 +70,12 @@ const tempWriteError = (cause: unknown, fallbackDetail: string) =>
       })
     : new TeamRelayError({ reason: "failed", detail: fallbackDetail });
 
-/** Removes leftover `ping-upload-*` and `ping-copy-*` temp files from prior runs. */
+/**
+ * Removes leftover `ping-upload-*` and `ping-copy-*` temp files inside this server's own
+ * staging directory (`directory` is required so shared `os.tmpdir()` is never swept).
+ */
 export const cleanupLeftoverPingTempFiles = Effect.fn("PingFiles.cleanupLeftoverTempFiles")(
-  function* (directory: string = NodeOS.tmpdir()) {
+  function* (directory: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const entries = yield* fs
@@ -144,6 +149,7 @@ export const streamUploadToBlossom = Effect.fn("PingFiles.streamUploadToBlossom"
   readonly mime: string;
   readonly expectedSize: number;
   readonly bodyStream: Stream.Stream<Uint8Array, E, R>;
+  readonly tempDir?: string | undefined;
 }) {
   if (input.expectedSize <= 0) {
     return yield* new TeamRelayError({ reason: "refused", detail: "The file is empty." });
@@ -158,8 +164,18 @@ export const streamUploadToBlossom = Effect.fn("PingFiles.streamUploadToBlossom"
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;
+  const stagingDir = input.tempDir ?? NodeOS.tmpdir();
+  if (input.tempDir !== undefined) {
+    yield* fs
+      .makeDirectory(stagingDir, { recursive: true, mode: 0o700 })
+      .pipe(
+        Effect.mapError((cause) =>
+          tempWriteError(cause, "Could not prepare upload staging folder."),
+        ),
+      );
+  }
   const tempId = bytesToHex(randomBytes(12));
-  const tempPath = path.join(NodeOS.tmpdir(), `ping-upload-${tempId}.part`);
+  const tempPath = path.join(stagingDir, `ping-upload-${tempId}.part`);
 
   return yield* Effect.gen(function* () {
     const hash = NodeCrypto.createHash("sha256");
@@ -274,6 +290,20 @@ export const streamDownloadFromBlossom = Effect.fn("PingFiles.streamDownloadFrom
 
     const rawLength = response.headers["content-length"];
     const parsedLength = rawLength !== undefined ? Number(rawLength) : undefined;
+    const rawWebBody =
+      "source" in response &&
+      response.source !== null &&
+      typeof response.source === "object" &&
+      "body" in response.source &&
+      response.source.body instanceof ReadableStream
+        ? response.source.body
+        : null;
+    const cancel = rawWebBody
+      ? Effect.tryPromise({
+          try: () => rawWebBody.cancel(),
+          catch: () => undefined,
+        }).pipe(Effect.asVoid, Effect.ignore)
+      : Effect.scoped(Stream.toPull(response.stream)).pipe(Effect.asVoid, Effect.ignore);
     return {
       status: response.status,
       mime: response.headers["content-type"] ?? "application/octet-stream",
@@ -283,6 +313,7 @@ export const streamDownloadFromBlossom = Effect.fn("PingFiles.streamDownloadFrom
           : undefined,
       contentRange: response.headers["content-range"],
       stream: response.stream,
+      cancel,
     };
   },
 );
@@ -298,6 +329,7 @@ export const streamCopyBlossomBlob = Effect.fn("PingFiles.streamCopyBlossomBlob"
     readonly sha256: string;
     readonly destinationGroupId: string;
     readonly mime: string;
+    readonly tempDir?: string | undefined;
   }) {
     const downloaded = yield* streamDownloadFromBlossom({
       relayUrl: input.relayUrl,
@@ -308,6 +340,7 @@ export const streamCopyBlossomBlob = Effect.fn("PingFiles.streamCopyBlossomBlob"
       downloaded.contentLength !== undefined &&
       downloaded.contentLength > PING_FILES_MAX_UPLOAD_BYTES
     ) {
+      yield* downloaded.cancel;
       return yield* new TeamRelayError({
         reason: "too-large",
         detail: `Files are at most ${Math.floor(PING_FILES_MAX_UPLOAD_BYTES / (1024 * 1024))} MB.`,
@@ -317,8 +350,18 @@ export const streamCopyBlossomBlob = Effect.fn("PingFiles.streamCopyBlossomBlob"
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const http = yield* HttpClient.HttpClient;
+    const stagingDir = input.tempDir ?? NodeOS.tmpdir();
+    if (input.tempDir !== undefined) {
+      yield* fs
+        .makeDirectory(stagingDir, { recursive: true, mode: 0o700 })
+        .pipe(
+          Effect.mapError((cause) =>
+            tempWriteError(cause, "Could not prepare copy staging folder."),
+          ),
+        );
+    }
     const tempId = bytesToHex(randomBytes(12));
-    const tempPath = path.join(NodeOS.tmpdir(), `ping-copy-${tempId}.part`);
+    const tempPath = path.join(stagingDir, `ping-copy-${tempId}.part`);
 
     return yield* Effect.gen(function* () {
       const hash = NodeCrypto.createHash("sha256");

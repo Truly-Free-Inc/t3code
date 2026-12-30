@@ -19,6 +19,8 @@ import {
   type PingFileShareResult,
   type PingFilesListInput,
   type PingFilesListResult,
+  type PingFilesScannedCursor,
+  type PingFilesScannedEdge,
   type PingFileUploadUrlInput,
   type PingFileUploadUrlResult,
   type PingLinkEntry,
@@ -38,15 +40,21 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { KIND, signEvent, tagValue, tagValues, type NostrEvent } from "../nostr.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
-import { cleanupLeftoverPingTempFiles, streamCopyBlossomBlob } from "./PingFilesBlossom.ts";
+import {
+  cleanupLeftoverPingTempFiles,
+  PING_FILES_TEMP_SUBDIR,
+  streamCopyBlossomBlob,
+} from "./PingFilesBlossom.ts";
 import {
   BOOKMARK_STATE_TOPIC,
   BOOKMARK_TOPIC,
@@ -136,6 +144,99 @@ const isPostableConversation = (channel: TeamRelayChatChannel): boolean => {
   return TEAM_RELAY_CONVERSATION_CAPABILITIES[cls].attachmentStorage === "group_blob";
 };
 
+/**
+ * Counts only messages not already counted on an earlier page for `groupEvents`, and returns the
+ * updated per-group scan edge plus the next `before` timestamp if this group hit its scan cap.
+ */
+function accountGroupScan(
+  groupEvents: ReadonlyArray<NostrEvent>,
+  perGroup: number,
+  prevEdge: PingFilesScannedEdge | undefined,
+): {
+  readonly newlyScanned: number;
+  readonly nextEdge: PingFilesScannedEdge;
+  readonly scanEdgeBefore: number | undefined;
+} {
+  const hitCap = groupEvents.length >= perGroup;
+  let oldest = Number.POSITIVE_INFINITY;
+  let newest = Number.NEGATIVE_INFINITY;
+  for (const event of groupEvents) {
+    if (event.created_at < oldest) oldest = event.created_at;
+    if (event.created_at > newest) newest = event.created_at;
+  }
+  const countAtOldest =
+    hitCap && Number.isFinite(oldest)
+      ? groupEvents.filter((event) => event.created_at === oldest).length
+      : 0;
+
+  let newlyScanned: number;
+  if (prevEdge?.before === 0) {
+    newlyScanned = 0;
+  } else if (prevEdge !== undefined) {
+    let strictlyOlder = 0;
+    let atPrevEdge = 0;
+    for (const event of groupEvents) {
+      if (event.created_at < prevEdge.before) strictlyOlder += 1;
+      else if (event.created_at === prevEdge.before) atPrevEdge += 1;
+    }
+    newlyScanned = strictlyOlder + Math.max(0, atPrevEdge - prevEdge.atEdge);
+  } else {
+    newlyScanned = groupEvents.length;
+  }
+
+  const nextEdge: PingFilesScannedEdge = !hitCap
+    ? { before: 0, atEdge: 0 }
+    : {
+        before: oldest,
+        atEdge:
+          prevEdge !== undefined && oldest === prevEdge.before
+            ? Math.max(prevEdge.atEdge, countAtOldest)
+            : countAtOldest,
+      };
+  // Include the edge second again on the next page unless every event in the window shared one
+  // second, in which case stepping to `oldest - 1` guarantees strict progress.
+  const scanEdgeBefore =
+    hitCap && Number.isFinite(oldest) ? (oldest < newest ? oldest : oldest - 1) : undefined;
+  return { newlyScanned, nextEdge, scanEdgeBefore };
+}
+
+/**
+ * Slices `items` (sorted newest-first) without cutting inside a single second, and computes the
+ * next `before` timestamp from the newer of `scanNextBefore` and the next unseen item's date.
+ */
+function slicePageWithNextBefore<T extends { readonly createdAt: number }>(
+  items: ReadonlyArray<T>,
+  limit: number,
+  scanNextBefore: number | undefined,
+  inputBefore: number | undefined,
+): {
+  readonly kept: ReadonlyArray<T>;
+  readonly hasMore: boolean;
+  readonly nextBefore: number | undefined;
+} {
+  let kept: ReadonlyArray<T>;
+  let limitNextBefore: number | undefined;
+  if (items.length > limit) {
+    const cutSecond = items[limit - 1]!.createdAt;
+    let end = limit;
+    while (end < items.length && items[end]!.createdAt === cutSecond) end += 1;
+    kept = items.slice(0, end);
+    limitNextBefore = end < items.length ? items[end]!.createdAt : undefined;
+  } else {
+    kept = items;
+    limitNextBefore = undefined;
+  }
+
+  let nextBefore =
+    limitNextBefore !== undefined && scanNextBefore !== undefined
+      ? Math.max(limitNextBefore, scanNextBefore)
+      : (limitNextBefore ?? scanNextBefore);
+  if (inputBefore !== undefined && nextBefore !== undefined && nextBefore >= inputBefore) {
+    nextBefore = inputBefore - 1;
+  }
+  return { kept, hasMore: nextBefore !== undefined, nextBefore };
+}
+
 const make = Effect.gen(function* () {
   const relay = yield* TeamRelay.TeamRelay;
   const chat = yield* TeamRelayChat.TeamRelayChat;
@@ -144,13 +245,31 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const tempDir = Option.isSome(serverConfig)
+    ? path.join(serverConfig.value.stateDir, PING_FILES_TEMP_SUBDIR)
+    : undefined;
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
-  // Remove leftover staged upload/copy files from prior crashed runs.
-  yield* cleanupLeftoverPingTempFiles().pipe(
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-    Effect.ignore,
+  let cleanedUp = false;
+
+  const cleanupOwnTempDirOnce = Effect.fn("PingFiles.cleanupOwnTempDirOnce")(function* () {
+    if (cleanedUp || tempDir === undefined) return;
+    cleanedUp = true;
+    yield* cleanupLeftoverPingTempFiles(tempDir).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.ignore,
+    );
+  });
+
+  // Clean only this server's own staging folder, and do nothing while pingFeatures.files is off.
+  const initiallyEnabled = yield* settings.getSettings.pipe(
+    Effect.map((current) => current.pingFeatures.files === true),
+    Effect.orElseSucceed(() => false),
   );
+  if (initiallyEnabled) {
+    yield* cleanupOwnTempDirOnce();
+  }
 
   const requireEnabled = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(
@@ -164,6 +283,7 @@ const make = Effect.gen(function* () {
       ),
     );
     if (!current.pingFeatures.files) return yield* turnedOff;
+    if (!cleanedUp) yield* cleanupOwnTempDirOnce();
   });
 
   const queryDeletedIds = Effect.fn("PingFiles.queryDeletedIds")(function* (
@@ -210,9 +330,14 @@ const make = Effect.gen(function* () {
     const perGroup = input.groupId
       ? SINGLE_CONVERSATION_SCAN_LIMIT
       : ALL_CONVERSATIONS_SCAN_PER_GROUP;
-    const until = input.before === undefined ? {} : { until: input.before - 1 };
+    // NIP-01 `until` is inclusive so messages sharing the edge second are never skipped.
+    const until = input.before === undefined ? {} : { until: input.before };
     const rawEvents: Array<NostrEvent> = [];
-    const cappedOldest: Array<number> = [];
+    const cappedEdges: Array<number> = [];
+    const nextScannedCursor: Record<string, PingFilesScannedEdge> = {
+      ...input.scannedCursor,
+    };
+    let newlyScannedTotal = 0;
     for (let i = 0; i < groups.length; i += FILTERS_PER_REQUEST) {
       const slice = groups.slice(i, i + FILTERS_PER_REQUEST);
       const fetched = yield* person.connection.query(
@@ -225,14 +350,14 @@ const make = Effect.gen(function* () {
       );
       for (const groupId of slice) {
         const groupEvents = fetched.filter((event) => tagValue(event, "h") === groupId);
-        if (groupEvents.length >= perGroup) {
-          cappedOldest.push(Math.min(...groupEvents.map((event) => event.created_at)));
-        }
+        const accounted = accountGroupScan(groupEvents, perGroup, input.scannedCursor?.[groupId]);
+        newlyScannedTotal += accounted.newlyScanned;
+        nextScannedCursor[groupId] = accounted.nextEdge;
+        if (accounted.scanEdgeBefore !== undefined) cappedEdges.push(accounted.scanEdgeBefore);
       }
       rawEvents.push(...fetched);
     }
-    const hitScanCap = cappedOldest.length > 0;
-    const scanNextBefore = hitScanCap ? Math.max(...cappedOldest) : undefined;
+    const scanNextBefore = cappedEdges.length > 0 ? Math.max(...cappedEdges) : undefined;
 
     const withAttachments = rawEvents.filter(
       (event) =>
@@ -280,14 +405,13 @@ const make = Effect.gen(function* () {
       return true;
     });
     const limit = input.limit ?? DEFAULT_RESULT_LIMIT;
-    const files = filtered.slice(0, limit);
-    const hasMore = hitScanCap || filtered.length > limit;
-    const nextBefore = filtered.length > limit ? files.at(-1)?.createdAt : scanNextBefore;
+    const page = slicePageWithNextBefore(filtered, limit, scanNextBefore, input.before);
     return {
-      files,
-      hasMore,
-      ...(hasMore && nextBefore !== undefined ? { nextBefore } : {}),
-      scannedMessages: rawEvents.length,
+      files: page.kept,
+      hasMore: page.hasMore,
+      ...(page.hasMore && page.nextBefore !== undefined ? { nextBefore: page.nextBefore } : {}),
+      scannedMessages: newlyScannedTotal,
+      scannedCursor: nextScannedCursor as PingFilesScannedCursor,
     } satisfies PingFilesListResult;
   });
 
@@ -301,7 +425,7 @@ const make = Effect.gen(function* () {
       return yield* refused("You can't read links in that conversation.");
     }
 
-    const until = input.before === undefined ? {} : { until: input.before - 1 };
+    const until = input.before === undefined ? {} : { until: input.before };
     const rawEvents = yield* person.connection.query([
       {
         kinds: [KIND.chat],
@@ -310,11 +434,15 @@ const make = Effect.gen(function* () {
         ...until,
       },
     ]);
-    const hitScanCap = rawEvents.length >= SINGLE_CONVERSATION_SCAN_LIMIT;
-    const scanNextBefore =
-      hitScanCap && rawEvents.length > 0
-        ? Math.min(...rawEvents.map((event) => event.created_at))
-        : undefined;
+    const accounted = accountGroupScan(
+      rawEvents.filter((event) => tagValue(event, "h") === input.groupId),
+      SINGLE_CONVERSATION_SCAN_LIMIT,
+      input.scannedCursor?.[input.groupId],
+    );
+    const nextScannedCursor: Record<string, PingFilesScannedEdge> = {
+      ...input.scannedCursor,
+      [input.groupId]: accounted.nextEdge,
+    };
     const visible = rawEvents.filter(
       (event) =>
         event.kind === KIND.chat &&
@@ -386,14 +514,13 @@ const make = Effect.gen(function* () {
     }
 
     const limit = input.limit ?? DEFAULT_RESULT_LIMIT;
-    const slicedLinks = links.slice(0, limit);
-    const hasMore = hitScanCap || links.length > limit;
-    const nextBefore = links.length > limit ? slicedLinks.at(-1)?.createdAt : scanNextBefore;
+    const page = slicePageWithNextBefore(links, limit, accounted.scanEdgeBefore, input.before);
     return {
-      links: slicedLinks,
-      hasMore,
-      ...(hasMore && nextBefore !== undefined ? { nextBefore } : {}),
-      scannedMessages: rawEvents.length,
+      links: page.kept,
+      hasMore: page.hasMore,
+      ...(page.hasMore && page.nextBefore !== undefined ? { nextBefore: page.nextBefore } : {}),
+      scannedMessages: accounted.newlyScanned,
+      scannedCursor: nextScannedCursor as PingFilesScannedCursor,
     } satisfies PingLinksListResult;
   });
 
@@ -601,6 +728,7 @@ const make = Effect.gen(function* () {
         sha256: input.attachment.sha256,
         destinationGroupId: destination.groupId,
         mime: input.attachment.mime,
+        tempDir,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),

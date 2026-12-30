@@ -18,6 +18,7 @@ import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -27,12 +28,17 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode, isDirectRouteRequest } from "../../auth/utils.ts";
+import * as ServerConfig from "../../config.ts";
 import { downloadContentDisposition } from "../../http.ts";
 import { allowLongUpload } from "../../httpResponseErrorGuard.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TeamRelay from "../TeamRelay.ts";
-import { streamDownloadFromBlossom, streamUploadToBlossom } from "./PingFilesBlossom.ts";
+import {
+  PING_FILES_TEMP_SUBDIR,
+  streamDownloadFromBlossom,
+  streamUploadToBlossom,
+} from "./PingFilesBlossom.ts";
 
 const TOKEN_TTL_MS = 15 * 60_000;
 const SIGNED_URL_ROUTE_OPTIONS = { redactedParams: ["*"] };
@@ -262,6 +268,11 @@ export const layerPingFileUploadRoute = HttpRouter.add(
       });
     }
 
+    const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const path = yield* Path.Path;
+    const tempDir = Option.isSome(serverConfig)
+      ? path.join(serverConfig.value.stateDir, PING_FILES_TEMP_SUBDIR)
+      : undefined;
     const scope = yield* Effect.scope;
     const uploaded = yield* streamUploadToBlossom({
       relayUrl: credentials.success.url,
@@ -269,6 +280,7 @@ export const layerPingFileUploadRoute = HttpRouter.add(
       groupId: claims.groupId,
       mime: claims.mime,
       expectedSize: claims.size,
+      tempDir,
       bodyStream: Stream.fromPull(
         Effect.suspend(() => {
           allowLongUpload(NodeHttpServerRequest.toIncomingMessage(request));
@@ -490,6 +502,7 @@ const handlePingFileDownload = Effect.fn("PingFilesHttp.download")(function* () 
   if (rangeHeader && blob.success.contentLength !== undefined) {
     const parsed = parseByteRange(rangeHeader, blob.success.contentLength);
     if (parsed._tag === "unsatisfiable") {
+      yield* blob.success.cancel;
       return HttpServerResponse.empty({
         status: 416,
         headers: {

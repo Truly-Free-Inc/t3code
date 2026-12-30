@@ -50,6 +50,7 @@ import { PingFilesPreviewDialog } from "./ping/PingFilesPreviewDialog";
 import {
   PingConversationTabPanel,
   PingConversationTabs,
+  usePingConversationLiveRefresh,
   type PingConversationTab,
 } from "./ping/PingTabs";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
@@ -157,10 +158,6 @@ export function TeamRelayConversationPane({
   const [removing, setRemoving] = useState<TeamRelayChatMessage | null>(null);
   const [forwarding, setForwarding] = useState<TeamRelayChatMessage | null>(null);
   const [activeTab, setActiveTab] = useState<PingConversationTab>("messages");
-  const [loadedPinCount, setLoadedPinCount] = useState<{
-    readonly groupId: string;
-    readonly count: number;
-  } | null>(null);
   const [previewingFile, setPreviewingFile] = useState<{
     readonly attachment: TeamRelayAttachment;
     readonly messageId?: string;
@@ -169,6 +166,13 @@ export function TeamRelayConversationPane({
   const filesEnabled =
     isPingFeatureOn(useServerConfigs().get(environmentId), "files") &&
     conversation._tag === "group";
+  const groupId = conversation._tag === "group" ? conversation.groupId : null;
+  usePingConversationLiveRefresh({
+    environmentId,
+    groupId,
+    enabled: filesEnabled,
+    live: live.data,
+  });
   const onMessagesTab = !filesEnabled || activeTab === "messages";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation only while its Messages tab is shown.
   useEffect(
@@ -193,7 +197,6 @@ export function TeamRelayConversationPane({
     conversation._tag === "group"
       ? overview.channels.find((candidate) => candidate.groupId === conversation.groupId)
       : undefined;
-  const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
   const archived = channel?.archived === true;
   const pages = newest.data ? [newest.data, ...older] : older;
@@ -641,18 +644,9 @@ export function TeamRelayConversationPane({
               <PingConversationTabs
                 active={activeTab}
                 onChange={setActiveTab}
-                pinCount={
-                  loadedPinCount?.groupId === groupId
-                    ? loadedPinCount.count
-                    : (channel?.pins?.length ?? 0)
-                }
+                pinCount={channel?.pins?.length ?? 0}
               />
-              <PingBookmarksBar
-                environmentId={environmentId}
-                groupId={groupId}
-                canEdit={canPost}
-                liveVersion={live.data?.pingBookmarksVersion ?? 0}
-              />
+              <PingBookmarksBar environmentId={environmentId} groupId={groupId} canEdit={canPost} />
               {activeTab !== "messages" && failure ? (
                 <p
                   className="border-b border-destructive/30 bg-destructive/5 px-3 py-1.5 text-destructive text-xs @md/messaging:px-5"
@@ -671,13 +665,11 @@ export function TeamRelayConversationPane({
               groupId={groupId}
               overview={overview}
               canPin={can.pin}
-              live={live.data}
               onPreview={(attachment, messageId) => setPreviewingFile({ attachment, messageId })}
               onDownload={(attachment) => void download(attachment)}
               onShare={setSharingFile}
               onJump={jumpToMessage}
               onChanged={onOverviewChanged}
-              onPinCount={(count) => setLoadedPinCount({ groupId, count })}
             />
           ) : (
             <section

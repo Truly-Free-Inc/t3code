@@ -48,14 +48,27 @@ export const PingFileEntry = Schema.Struct({
 });
 export type PingFileEntry = typeof PingFileEntry.Type;
 
+export const PingFilesScannedEdge = Schema.Struct({
+  /** Oldest scanned timestamp for this group, or 0 once the group has been fully scanned. */
+  before: Schema.Number,
+  /** How many messages at `before` were already counted on prior pages. */
+  atEdge: Schema.Int,
+});
+export type PingFilesScannedEdge = typeof PingFilesScannedEdge.Type;
+
+export const PingFilesScannedCursor = Schema.Record(GroupId, PingFilesScannedEdge);
+export type PingFilesScannedCursor = typeof PingFilesScannedCursor.Type;
+
 export const PingFilesListInput = Schema.Struct({
   /** Omit to browse across every readable channel and standard DM. */
   groupId: Schema.optionalKey(GroupId),
   query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   category: Schema.optionalKey(PingFileCategory),
   author: Schema.optionalKey(Pubkey),
-  /** Unix seconds: scan messages strictly older than this timestamp to load older pages. */
+  /** Unix seconds (inclusive): scan messages at or older than this timestamp to load older pages. */
   before: Schema.optionalKey(Schema.Number),
+  /** Optional cursor from the previous page so `scannedMessages` counts each message once. */
+  scannedCursor: Schema.optionalKey(PingFilesScannedCursor),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 });
 export type PingFilesListInput = typeof PingFilesListInput.Type;
@@ -65,8 +78,9 @@ export const PingFilesListResult = Schema.Struct({
   hasMore: Schema.Boolean,
   /** Pass as `before` to scan the next older window of messages. */
   nextBefore: Schema.optionalKey(Schema.Number),
-  /** Number of messages scanned in this page, so empty partial scans can explain what was searched. */
+  /** Number of newly scanned messages in this page, so partial scans explain what was searched. */
   scannedMessages: Schema.optionalKey(Schema.Int),
+  scannedCursor: Schema.optionalKey(PingFilesScannedCursor),
 });
 export type PingFilesListResult = typeof PingFilesListResult.Type;
 
@@ -85,8 +99,9 @@ export type PingLinkEntry = typeof PingLinkEntry.Type;
 export const PingLinksListInput = Schema.Struct({
   groupId: GroupId,
   query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
-  /** Unix seconds: scan messages strictly older than this timestamp to load older pages. */
+  /** Unix seconds (inclusive): scan messages at or older than this timestamp to load older pages. */
   before: Schema.optionalKey(Schema.Number),
+  scannedCursor: Schema.optionalKey(PingFilesScannedCursor),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 });
 export type PingLinksListInput = typeof PingLinksListInput.Type;
@@ -96,6 +111,7 @@ export const PingLinksListResult = Schema.Struct({
   hasMore: Schema.Boolean,
   nextBefore: Schema.optionalKey(Schema.Number),
   scannedMessages: Schema.optionalKey(Schema.Int),
+  scannedCursor: Schema.optionalKey(PingFilesScannedCursor),
 });
 export type PingLinksListResult = typeof PingLinksListResult.Type;
 

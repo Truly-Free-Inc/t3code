@@ -109,14 +109,15 @@ export function PingFilesBrowser() {
   const olderPages = olderState.scope === groupId ? olderState.pages : [];
   const pages = filesQuery.data ? [filesQuery.data, ...olderPages] : olderPages;
   const deduped = new Map<string, PingFileEntry>();
-  let totalScanned = 0;
   for (const page of pages) {
-    totalScanned += page.scannedMessages ?? 0;
     for (const file of page.files) {
       const key = `${file.groupId}:${file.messageId}:${file.sha256}`;
       if (!deduped.has(key)) deduped.set(key, file);
     }
   }
+  const countedPages =
+    olderPages.length > 0 ? olderPages : filesQuery.data ? [filesQuery.data] : [];
+  const totalScanned = countedPages.reduce((sum, page) => sum + (page.scannedMessages ?? 0), 0);
   const lastPage = pages.at(-1);
   const hasMore = lastPage?.hasMore === true;
   const nextBefore = lastPage?.nextBefore;
@@ -137,13 +138,22 @@ export function PingFilesBrowser() {
     setPageError(null);
     const result = await fetchOlder({
       environmentId,
-      input: { ...(groupId ? { groupId } : {}), before: nextBefore },
+      input: {
+        ...(groupId ? { groupId } : {}),
+        before: nextBefore,
+        ...(lastPage?.scannedCursor ? { scannedCursor: lastPage.scannedCursor } : {}),
+      },
     });
     setLoadingOlder(false);
     if (result._tag === "Success") {
       setOlderState((current) => ({
         scope: groupId,
-        pages: current.scope === groupId ? [...current.pages, result.value] : [result.value],
+        pages:
+          current.scope === groupId && current.pages.length > 0
+            ? [...current.pages, result.value]
+            : filesQuery.data
+              ? [filesQuery.data, result.value]
+              : [result.value],
       }));
       return;
     }

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
@@ -44,35 +45,100 @@ import { displayName } from "../teamRelayChat.logic";
 
 export type PingConversationTab = "messages" | "files" | "pins" | "links";
 
+/**
+ * Refreshes conversation pins, files, links and bookmarks atoms from the conversation pane
+ * whenever live relay events arrive, even while the user is viewing another tab.
+ */
+export function usePingConversationLiveRefresh({
+  environmentId,
+  groupId,
+  enabled,
+  live,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly groupId: string | null;
+  readonly enabled: boolean;
+  readonly live: {
+    readonly pingPinsVersion?: number;
+    readonly pingAttachmentsVersion?: number;
+    readonly pingLinksVersion?: number;
+    readonly pingBookmarksVersion?: number;
+  } | null;
+}) {
+  const pinsVersion = live?.pingPinsVersion ?? 0;
+  const filesVersion = live?.pingAttachmentsVersion ?? 0;
+  const linksVersion = live?.pingLinksVersion ?? 0;
+  const bookmarksVersion = live?.pingBookmarksVersion ?? 0;
+  const last = useRef({
+    pins: pinsVersion,
+    files: filesVersion,
+    links: linksVersion,
+    bookmarks: bookmarksVersion,
+  });
+  const refresh = useEffectEvent((kind: "pins" | "files" | "links" | "bookmarks") => {
+    if (!enabled || groupId === null) return;
+    if (kind === "pins") {
+      appAtomRegistry.refresh(
+        teamRelayEnvironment.pingPinsList({ environmentId, input: { groupId } }),
+      );
+    } else if (kind === "files") {
+      appAtomRegistry.refresh(
+        teamRelayEnvironment.pingFilesList({ environmentId, input: { groupId } }),
+      );
+      appAtomRegistry.refresh(teamRelayEnvironment.pingFilesList({ environmentId, input: {} }));
+    } else if (kind === "links") {
+      appAtomRegistry.refresh(
+        teamRelayEnvironment.pingLinksList({ environmentId, input: { groupId } }),
+      );
+    } else {
+      appAtomRegistry.refresh(
+        teamRelayEnvironment.pingBookmarksList({ environmentId, input: { groupId } }),
+      );
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Invalidates cached Ping tab atoms when matching live relay events arrive, even off-tab.
+  useEffect(() => {
+    if (pinsVersion !== last.current.pins) {
+      last.current.pins = pinsVersion;
+      refresh("pins");
+    }
+    if (filesVersion !== last.current.files) {
+      last.current.files = filesVersion;
+      refresh("files");
+    }
+    if (linksVersion !== last.current.links) {
+      last.current.links = linksVersion;
+      refresh("links");
+    }
+    if (bookmarksVersion !== last.current.bookmarks) {
+      last.current.bookmarks = bookmarksVersion;
+      refresh("bookmarks");
+    }
+  }, [pinsVersion, filesVersion, linksVersion, bookmarksVersion]);
+}
+
 export function PingConversationTabPanel({
   activeTab,
   environmentId,
   groupId,
   overview,
   canPin,
-  live,
   onPreview,
   onDownload,
   onShare,
   onJump,
   onChanged,
-  onPinCount,
 }: {
   readonly activeTab: Exclude<PingConversationTab, "messages">;
   readonly environmentId: EnvironmentId;
   readonly groupId: string;
   readonly overview: TeamRelayChatOverview;
   readonly canPin: boolean;
-  readonly live: {
-    readonly pingAttachmentsVersion?: number;
-    readonly pingPinsVersion?: number;
-  } | null;
   readonly onPreview: (attachment: TeamRelayAttachment, messageId: string) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
   readonly onShare: (attachment: TeamRelayAttachment) => void;
   readonly onJump: (messageId: string) => void;
   readonly onChanged: () => void;
-  readonly onPinCount: (count: number) => void;
 }) {
   if (activeTab === "files") {
     return (
@@ -80,7 +146,6 @@ export function PingConversationTabPanel({
         environmentId={environmentId}
         groupId={groupId}
         overview={overview}
-        liveVersion={live?.pingAttachmentsVersion ?? 0}
         onPreview={onPreview}
         onDownload={onDownload}
         onShare={(file) =>
@@ -97,11 +162,9 @@ export function PingConversationTabPanel({
         groupId={groupId}
         overview={overview}
         canPin={canPin}
-        liveVersion={live?.pingPinsVersion ?? 0}
         onDownload={onDownload}
         onJump={onJump}
         onChanged={onChanged}
-        onPinCount={onPinCount}
       />
     );
   }
@@ -238,7 +301,6 @@ function PingConversationFilesTab({
   environmentId,
   groupId,
   overview,
-  liveVersion = 0,
   onPreview,
   onDownload,
   onShare,
@@ -247,7 +309,6 @@ function PingConversationFilesTab({
   readonly environmentId: EnvironmentId;
   readonly groupId: string;
   readonly overview: TeamRelayChatOverview;
-  readonly liveVersion?: number | undefined;
   readonly onPreview: (attachment: TeamRelayAttachment, messageId: string) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
   readonly onShare: (file: PingFileEntry) => void;
@@ -263,31 +324,23 @@ function PingConversationFilesTab({
     label: "Older Ping files",
     reportFailure: false,
   });
+  // Snapshots page 1 when "Load older" starts so a live refresh of page 1 never drops files in the gap.
   const [olderPages, setOlderPages] = useState<ReadonlyArray<PingFilesListResult>>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<PingFileCategory | "all">("all");
-  const lastLiveVersion = useRef(liveVersion);
-  const refreshFiles = useEffectEvent(() => query.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refreshes conversation files only when a new attachment arrives live.
-  useEffect(() => {
-    if (liveVersion !== lastLiveVersion.current) {
-      lastLiveVersion.current = liveVersion;
-      refreshFiles();
-    }
-  }, [liveVersion]);
 
   const pages = query.data ? [query.data, ...olderPages] : olderPages;
   const deduped = new Map<string, PingFileEntry>();
-  let totalScanned = 0;
   for (const page of pages) {
-    totalScanned += page.scannedMessages ?? 0;
     for (const file of page.files) {
       const key = `${file.messageId}:${file.sha256}`;
       if (!deduped.has(key)) deduped.set(key, file);
     }
   }
+  const countedPages = olderPages.length > 0 ? olderPages : query.data ? [query.data] : [];
+  const totalScanned = countedPages.reduce((sum, page) => sum + (page.scannedMessages ?? 0), 0);
   const lastPage = pages.at(-1);
   const hasMore = lastPage?.hasMore === true;
   const nextBefore = lastPage?.nextBefore;
@@ -301,10 +354,21 @@ function PingConversationFilesTab({
     if (!hasMore || nextBefore === undefined || loadingOlder) return;
     setLoadingOlder(true);
     setPageError(null);
-    const result = await fetchOlder({ environmentId, input: { groupId, before: nextBefore } });
+    const result = await fetchOlder({
+      environmentId,
+      input: {
+        groupId,
+        before: nextBefore,
+        ...(lastPage?.scannedCursor ? { scannedCursor: lastPage.scannedCursor } : {}),
+      },
+    });
     setLoadingOlder(false);
     if (result._tag === "Success") {
-      setOlderPages((current) => [...current, result.value]);
+      setOlderPages((current) =>
+        current.length === 0 && query.data
+          ? [query.data, result.value]
+          : [...current, result.value],
+      );
       return;
     }
     setPageError(
@@ -494,21 +558,17 @@ function PingConversationPinsTab({
   groupId,
   overview,
   canPin,
-  liveVersion = 0,
   onDownload,
   onJump,
   onChanged,
-  onPinCount,
 }: {
   readonly environmentId: EnvironmentId;
   readonly groupId: string;
   readonly overview: TeamRelayChatOverview;
   readonly canPin: boolean;
-  readonly liveVersion?: number | undefined;
   readonly onDownload?: ((attachment: TeamRelayAttachment) => void) | undefined;
   readonly onJump: (messageId: string) => void;
   readonly onChanged: () => void;
-  readonly onPinCount?: ((count: number) => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -516,21 +576,6 @@ function PingConversationPinsTab({
     teamRelayEnvironment.pingPinsList({ environmentId, input: { groupId } }),
     messages,
   );
-  const lastLiveVersion = useRef(liveVersion);
-  const refreshPins = useEffectEvent(() => query.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refreshes channel pins only when a live kind 39010 pin event arrives.
-  useEffect(() => {
-    if (liveVersion !== lastLiveVersion.current) {
-      lastLiveVersion.current = liveVersion;
-      refreshPins();
-    }
-  }, [liveVersion]);
-  const reportPinCount = useEffectEvent((count: number) => onPinCount?.(count));
-  const loadedPinCount = query.data?.pins.length;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the parent tab badge equal to the live loaded pin list count.
-  useEffect(() => {
-    if (loadedPinCount !== undefined) reportPinCount(loadedPinCount);
-  }, [loadedPinCount]);
   const setPin = useAtomCommand(teamRelayEnvironment.pingPinsSet, {
     label: "Ping pins",
     reportFailure: false,
@@ -675,14 +720,14 @@ function PingConversationLinksTab({
 
   const pages = query.data ? [query.data, ...olderPages] : olderPages;
   const deduped = new Map<string, PingLinkEntry>();
-  let totalScanned = 0;
   for (const page of pages) {
-    totalScanned += page.scannedMessages ?? 0;
     for (const link of page.links) {
       const key = `${link.messageId}:${link.url}`;
       if (!deduped.has(key)) deduped.set(key, link);
     }
   }
+  const countedPages = olderPages.length > 0 ? olderPages : query.data ? [query.data] : [];
+  const totalScanned = countedPages.reduce((sum, page) => sum + (page.scannedMessages ?? 0), 0);
   const lastPage = pages.at(-1);
   const hasMore = lastPage?.hasMore === true;
   const nextBefore = lastPage?.nextBefore;
@@ -700,10 +745,21 @@ function PingConversationLinksTab({
     if (!hasMore || nextBefore === undefined || loadingOlder) return;
     setLoadingOlder(true);
     setPageError(null);
-    const result = await fetchOlder({ environmentId, input: { groupId, before: nextBefore } });
+    const result = await fetchOlder({
+      environmentId,
+      input: {
+        groupId,
+        before: nextBefore,
+        ...(lastPage?.scannedCursor ? { scannedCursor: lastPage.scannedCursor } : {}),
+      },
+    });
     setLoadingOlder(false);
     if (result._tag === "Success") {
-      setOlderPages((current) => [...current, result.value]);
+      setOlderPages((current) =>
+        current.length === 0 && query.data
+          ? [query.data, result.value]
+          : [...current, result.value],
+      );
       return;
     }
     setPageError(

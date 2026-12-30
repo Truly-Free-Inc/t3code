@@ -163,10 +163,11 @@ export interface TeamRelayLiveState {
   readonly receipts?: Readonly<Record<string, TeamRelayReadReceipt>>;
   /** Key → their newest custom status from the relay; `status: null` means they cleared it. */
   readonly statuses?: Readonly<Record<string, TeamRelayLiveStatus>>;
-  /** Monotonic counters for targeted Ping files/pins/bookmarks live refresh (flag `files`). */
+  /** Monotonic counters for targeted Ping files/pins/bookmarks/links live refresh (flag `files`). */
   readonly pingPinsVersion?: number;
   readonly pingBookmarksVersion?: number;
   readonly pingAttachmentsVersion?: number;
+  readonly pingLinksVersion?: number;
 }
 
 export interface TeamRelayLiveStatus {
@@ -209,9 +210,6 @@ export function applyTeamRelayChatEvent(
         ...state,
         messages: [...rest, event.message].slice(-LIVE_LIMIT),
         typing,
-        ...(event.message.attachments.length > 0
-          ? { pingAttachmentsVersion: (state.pingAttachmentsVersion ?? 0) + 1 }
-          : {}),
       };
     }
     case "presence":
@@ -252,6 +250,9 @@ export function applyTeamRelayChatEvent(
       }
       if (event.kind === "bookmarks") {
         return { ...state, pingBookmarksVersion: (state.pingBookmarksVersion ?? 0) + 1 };
+      }
+      if (event.kind === "links") {
+        return { ...state, pingLinksVersion: (state.pingLinksVersion ?? 0) + 1 };
       }
       return { ...state, pingAttachmentsVersion: (state.pingAttachmentsVersion ?? 0) + 1 };
     case "overviewChanged":
