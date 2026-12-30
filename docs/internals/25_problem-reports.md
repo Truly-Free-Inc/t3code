@@ -21,7 +21,7 @@ desktop main ──detects──▶ spool (logs/problem-reports/*.json)
                      phase 2: Work webhook (Team Relay) ──▶ software-factory workflows (shared server)
                                                                                │
                                          phase 3: reproduce → failing test → fix → PR → merge
-                                                  → patch release gated on the auto-update check
+                                                  → patch release: build → release → publish
 ```
 
 ## Boundaries
@@ -69,7 +69,7 @@ directory (the desktop's `stateDir/logs` is the same folder).
 
 ```ts
 interface ProblemReport {
-  reportId: string; // UUID v7, made once when the report is created; idempotency key per report
+  reportId: string; // UUID, made once per report (from the call, for `t3_report_problem`); idempotency key
   kind: "crash" | "hang" | "backend-exit" | "unclean-exit" | "manual";
   signature: string | null; // see below; null for manual reports
   title: string; // ≤ 200 chars, built from fixed text, never from log content
@@ -176,7 +176,9 @@ with one agent working at a time (pool `factory-agents`) and one release at a ti
    pinned commit's line above every version published, drafted, tagged or ever dispatched (a
    dispatch publishes the Work add-on, so a used version is never rebuilt); ask a person unless
    `factory/release-mode` is `"auto"`; then an agent runs the release coordinator's procedure and
-   publishes only if every update-path gate passes.
+   publishes once both release runs (Mac/Linux and Windows) have built. Releases wait on build →
+   release → publish only, not on full test suites or update-path runs: Braden's rule (2026-12-30).
+   The update-path test covers startup-crash recovery and is run by the release coordinators.
 6. **done**: summary comment, item to Done.
 
 Any agent failure comments `failed: <reason>`, hands the item to the lead and stops. In
@@ -224,15 +226,18 @@ forwarder, the `truly-free-software-factory` GitHub App.
 For Braden; nothing below is decided here unless it says so.
 
 1. **Release approval.** Decided: the factory asks before publishing (`factory/release-mode`
-   `"ask"`) until its stage rehearsal passes, then switches to `"auto"`. The update-path gate
-   always applies, and releases ship from `main` only.
+   `"ask"`) until its stage rehearsal passes, then switches to `"auto"`. Releases wait on build →
+   release → publish only, and ship from `main` only.
 2. **Replies to users.** Do reporters see a reply or status (in The Hub, by Slack, by email), or is
    the report one-way?
 3. **Log retention and access in TruSphere.** Phase 1's reversible default: logs are Work
    attachments on the item, kept as long as the item, visible to `HUB` project members only. Should
    they expire (e.g. 90 days) or be limited further?
-4. **Agent reach.** AGENTS.md wants every user capability reachable by an MCP tool. A
-   `report_problem` tool is model-facing text, which needs the mcp-tool-use evals, and those are not
-   to be run here. Phase 1 adds the service method but no tool. Add the tool (and run the evals) later?
+4. **Agent reach.** Decided: `t3_report_problem` lets an agent file a report when the person asks
+   for one, by voice through Tandem or in a chat. Their asking is the approval, so nothing asks
+   again. It exists only while `problemReportsEnabled` is on, in the owner's own threads (work a
+   linked environment started is refused, as for other owner work). Its `reportId` comes from the
+   thread, the run and the words: the same call retried in a run files one report, and other words or
+   a later run file another.
 5. **Safeguards not in the brief**: rate limits on the intake, a preview of exactly what is sent
    before Send, a size cap per person per day. None are built; say which, if any, you want.
