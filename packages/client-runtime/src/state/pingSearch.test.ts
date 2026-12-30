@@ -65,6 +65,11 @@ it("ranks recent destinations first but exact matches ahead of typos", () => {
 it("keeps quoted words, unfinished modifiers and ordinary colon phrases searchable", () => {
   const text = '"hi from:bob" is: on: in:progress';
   expect(parsePingSearch(text, choices).input?.query).toBe(text);
+  expect(parsePingSearch('19" monitor has:file in:#"release team"', choices).input).toMatchObject({
+    query: '19" monitor',
+    has: ["file"],
+    groupIds: ["project"],
+  });
   const same = [
     { name: "Alex", id: "11111111" + "a".repeat(56) },
     { name: "Alex", id: "22222222" + "b".repeat(56) },

@@ -130,7 +130,7 @@ export function parsePingSearch(text: string, choices: PingChoices) {
     thread = false;
   const query = text
     .replace(
-      /"[^"]*"?|(?<!\S)(from|in|before|after|on|has|is):([@#]?(?:"[^"]*"?|[^\s]*))/giu,
+      /(?<!\S)"[^"]*"|(?<!\S)(from|in|before|after|on|has|is):([@#]?(?:"[^"]*"?|[^\s]*))/giu,
       (raw: string, keyword: string | undefined, token: string, start: number) => {
         if (!keyword || !token) return raw;
         const key = lower(keyword) as PingFilter;

@@ -18,6 +18,7 @@ import {
   TEST_ENV_ID,
 } from "../sidebar/sidebarTestFixtures";
 import { AppSidebarLayout } from "../AppSidebarLayout";
+import { TeamRelayChat } from "../teamRelay/TeamRelayChatPage";
 import { activateSidebarMode, useSidebarModeStore } from "../../sidebarModeStore";
 import {
   configureSplitViewPersistence,
@@ -151,6 +152,41 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
     await expect
       .element(screen.getByTestId(`pane-body-messaging-chat:${TEST_ENV_ID}:g:engineering`))
       .toBeVisible();
+  });
+
+  it("opens one search dialog that takes the typing with two chats side by side", async () => {
+    using env = setup(true);
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1440, 900);
+    await using _restoreViewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    await using screen = await render(
+      <RegistryContext value={env.registry}>
+        <AppSidebarLayout>
+          <WorkspaceSplitHost
+            renderPaneBody={() => <TeamRelayChat environmentId={TEST_ENV_ID} />}
+          />
+        </AppSidebarLayout>
+      </RegistryContext>,
+      { router: "/ping/chat?c=g%3Ageneral" },
+    );
+    await expect
+      .poll(() => screen.container.querySelectorAll("[data-workspace-pane]").length)
+      .toBe(1);
+    useSplitViewStore.getState().openBeside({
+      kind: "messaging-chat",
+      environmentId: TEST_ENV_ID,
+      conversationKey: "g:engineering",
+    });
+    await expect
+      .poll(() => screen.container.querySelectorAll("[data-workspace-pane]").length)
+      .toBe(2);
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    const box = page.getByRole("combobox", { name: "Search messages" });
+    await expect.element(box).toBeVisible();
+    await userEvent.keyboard("deploy");
+    await expect.element(box).toHaveValue("in:#engineering deploy");
   });
 
   it("opens Messaging, Bot Hub, Bot Computer, Manage, and Settings beside a Code thread via Alt+Click, middle-click, and context menu, and deduplicates", async () => {
