@@ -140,6 +140,10 @@ export class TandemWindows {
     if (this.pill !== undefined) return;
     this.state = OFF;
     this.pill = this.open("pill", false, (message) => this.onPill(message));
+    // Windows makes no window lower than a title bar, which at 100% is a little more than the pill.
+    if (this.platform === "win32") {
+      this.pill.window.setShape([{ x: 0, y: 0, ...TANDEM_PILL_SIZE }]);
+    }
     this.composer = this.open("composer", true, (message) => this.onComposer(message));
     this.cards = new TandemCardsWindow(
       this.create,

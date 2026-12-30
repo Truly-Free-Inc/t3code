@@ -39,9 +39,6 @@ export class TandemWindow {
       transparent: true,
       backgroundColor: "#00000000",
       hasShadow: false,
-      // Otherwise Windows makes it as tall as a title bar.
-      minWidth: 1,
-      minHeight: 1,
       resizable: false,
       minimizable: false,
       maximizable: false,

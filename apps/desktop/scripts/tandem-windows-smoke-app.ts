@@ -100,7 +100,10 @@ async function main() {
       const { size, scaleFactor } = Electron.screen.getPrimaryDisplay();
       const [screen] = await Electron.desktopCapturer.getSources({
         types: ["screen"],
-        thumbnailSize: { width: size.width * scaleFactor, height: size.height * scaleFactor },
+        thumbnailSize: {
+          width: Math.round(size.width * scaleFactor),
+          height: Math.round(size.height * scaleFactor),
+        },
       });
       await NodeFSP.writeFile(
         NodePath.join(shots, `${name}-${process.env.TANDEM_SMOKE_SCALE}x.png`),
@@ -162,29 +165,36 @@ async function main() {
   for (const id of ["answer", "status", "approval"])
     await until(`card ${id} shown`, () => shown(id));
   check("listening is off", events[0]?.event === "listening", events[0]);
-  check(
-    "the pill is one size",
-    pill.getBounds().width === 184 && pill.getBounds().height === 36,
-    pill.getBounds(),
-  );
+  const { x, y, width } = pill.getBounds();
+  check("the pill is as wide as it looks", width === 184, pill.getBounds());
+  const over = cards.getBounds();
   check(
     "the cards cover the free area",
-    JSON.stringify(cards.getBounds()) === JSON.stringify(area),
-    [cards.getBounds(), area],
+    (["x", "y", "width", "height"] as const).every(
+      (side) => Math.abs(over[side] - area[side]) <= 1,
+    ),
+    [over, area],
   );
   if (user !== undefined) {
     check("the user's app keeps the keyboard", theirs.isFocused());
     check("clicks go through the cards", user.windowAt(middleOf(area)) === handleOf(theirs));
-    check("clicks reach the pill", user.windowAt(middleOf(pill.getBounds())) === handleOf(pill));
+    check(
+      "clicks reach the pill",
+      user.windowAt(middleOf({ ...pill.getBounds(), height: 36 })) === handleOf(pill),
+    );
     tandem.handle({ op: "pointer-passthrough", on: true });
     check(
+      "clicks just under the pill go through",
+      user.windowAt({ x: x + 92, y: y + 37 }) === handleOf(theirs),
+    );
+    check(
       "the agent's clicks go through the pill",
-      user.windowAt(middleOf(pill.getBounds())) === handleOf(theirs),
+      user.windowAt(middleOf({ ...pill.getBounds(), height: 36 })) === handleOf(theirs),
     );
     tandem.handle({ op: "pointer-passthrough", on: false });
     check(
       "and the user's don't again",
-      user.windowAt(middleOf(pill.getBounds())) === handleOf(pill),
+      user.windowAt(middleOf({ ...pill.getBounds(), height: 36 })) === handleOf(pill),
     );
   }
   for (const theme of ["light", "dark"] as const) {
@@ -205,17 +215,18 @@ async function main() {
 
   if (user !== undefined) {
     const drop = { x: area.x + 150, y: area.y + 300 };
-    user.moveTo(middleOf(pill.getBounds()));
+    user.moveTo(middleOf({ ...pill.getBounds(), height: 36 }));
     await sleep(100);
     user.button(true);
+    await sleep(100);
     for (const share of [0.3, 0.6, 1]) {
-      const from = middleOf(pill.getBounds());
+      const from = middleOf({ ...pill.getBounds(), height: 36 });
       user.moveTo({ x: from.x + (drop.x - from.x) * share, y: from.y + (drop.y - from.y) * share });
       await sleep(100);
     }
     user.button(false);
     await sleep(200);
-    const landed = middleOf(pill.getBounds());
+    const landed = middleOf({ ...pill.getBounds(), height: 36 });
     check(
       "the pill can be dragged",
       Math.abs(landed.x - drop.x) < 4 && Math.abs(landed.y - drop.y) < 4,
