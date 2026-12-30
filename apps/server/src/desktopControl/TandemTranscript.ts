@@ -171,6 +171,15 @@ export const endOf = ({ dropped, words }: Transcript, index: number) => {
   return dropped + words.findLastIndex(({ source }) => source === word.source) + 1;
 };
 
+/** All of the utterance with word `index`. */
+export const sentenceOf = ({ dropped, words }: Transcript, index: number) => {
+  const source = words[index - dropped]?.source;
+  return words
+    .filter((word) => word.source === source)
+    .map(({ text }) => text)
+    .join(" ");
+};
+
 /** Nobody will hear how the utterance that is still open ends. */
 export const cutOff = (transcript: Transcript): Transcript => ({
   ...transcript,

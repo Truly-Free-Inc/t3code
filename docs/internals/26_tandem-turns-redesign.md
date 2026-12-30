@@ -343,7 +343,18 @@ before the handler):
   goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
   helper crash, once something else is said.
 - **Both paths follow the same rules.** The session judges an approval from the call exactly as one
-  from the fallback, by when the words were spoken, not when they arrived.
+  from the fallback, by when the words were spoken, not when they arrived. One thing is added for
+  the call.
+- **On the call, a yes to a step that already waited is asked about first.** The call's model reads
+  "yes, dinner at six is fine" as an answer to Tandem. So once the sentence has ended, a fast model on
+  the subscription gets the step and that one sentence, and says whether it was meant for the step
+  (`TandemYesQuestion.ts`). That goes for every approval of a step that waited when the words were
+  read, also one the call names an instruction: that label would let it out before the sentence ends.
+  An instruction that brings its own step isn't asked about. The question takes about a second and
+  holds up nothing else. When its answer comes, the approval counts only if the step still waits,
+  there was no Stop and the words weren't rewritten. After "other", an answer nobody can read or no
+  answer at all, the step waits on with its card, and there is no timeout. After "other" the same
+  sentence can't approve it again. The user can then say yes again.
 
 **Proposals, not decided:**
 

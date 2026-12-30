@@ -38,18 +38,19 @@ const openSource = Effect.gen(function* () {
   }>();
   const decisions = yield* Queue.unbounded<Answer>();
   const source = yield* TandemFallbackSource.make(
-    Queue.offer(chats, undefined).pipe(
-      Effect.as({
-        ask: Effect.fnUntraced(function* () {
-          const answer = yield* Deferred.make<string, TextGenerationError>();
-          const cutOff = yield* Deferred.make<void>();
-          yield* Queue.offer(questions, { answer, cutOff });
-          return yield* Deferred.await(answer).pipe(
-            Effect.onInterrupt(() => Deferred.succeed(cutOff, undefined)),
-          );
+    () =>
+      Queue.offer(chats, undefined).pipe(
+        Effect.as({
+          ask: Effect.fnUntraced(function* () {
+            const answer = yield* Deferred.make<string, TextGenerationError>();
+            const cutOff = yield* Deferred.make<void>();
+            yield* Queue.offer(questions, { answer, cutOff });
+            return yield* Deferred.await(answer).pipe(
+              Effect.onInterrupt(() => Deferred.succeed(cutOff, undefined)),
+            );
+          }),
         }),
-      }),
-    ),
+      ),
     Effect.succeed(true),
   ).open(
     () => situation,
@@ -109,12 +110,13 @@ it.effect("has recovered once there is a model, if a missing one made it fail", 
     const model = yield* Ref.make(false);
     const failures = yield* Queue.unbounded<void>();
     const source = yield* TandemFallbackSource.make(
-      Effect.gen(function* () {
-        if (!(yield* Ref.get(model))) {
-          return yield* new TandemFallbackSource.NoFallbackModelError();
-        }
-        return yield* new TextGenerationError({ operation: "unsavedChat", detail: "Limit." });
-      }),
+      () =>
+        Effect.gen(function* () {
+          if (!(yield* Ref.get(model))) {
+            return yield* new TandemFallbackSource.NoFallbackModelError();
+          }
+          return yield* new TextGenerationError({ operation: "unsavedChat", detail: "Limit." });
+        }),
       Ref.get(model),
     ).open(
       () => situation,

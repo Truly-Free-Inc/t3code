@@ -59,6 +59,7 @@ import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemThreadPath from "./TandemThreadPath.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
 import * as TandemUnread from "./TandemUnread.ts";
+import * as TandemYesQuestion from "./TandemYesQuestion.ts";
 
 /** What the pill does for the session. */
 export type SessionOutput =
@@ -169,6 +170,7 @@ export const make = Effect.gen(function* () {
   const leftOut = yield* Ref.make<string | undefined>(undefined);
   const asked = yield* Ref.make<TandemReading.Asked | undefined>(undefined);
   const stop = yield* TandemStop.make;
+  const yesQuestion = yield* TandemYesQuestion.make(fallback.chat(TandemYesQuestion.INSTRUCTIONS));
   /** The last Stop that the board shows. */
   const shownStop = yield* Ref.make(-Infinity);
   /** Each version of its words that the cluster call can decide on. */
@@ -429,6 +431,27 @@ export const make = Effect.gen(function* () {
     });
     yield* SubscriptionRef.set(state, applied.state);
     yield* carryOut(applied.effects, false);
+    yield* Effect.forEach(applied.questions, (one) =>
+      // Forked, as it takes a second and the board goes on meanwhile.
+      askIfMeant(one, TandemTranscript.sentenceOf(words, one.held.words - 1)).pipe(
+        Effect.forkIn(scope),
+      ),
+    );
+  });
+
+  const askIfMeant = Effect.fn("TandemSession.askIfMeant")(function* (
+    question: TandemBoardLogic.Question,
+    sentence: string,
+  ) {
+    const stoppedAt = yield* stop.at;
+    const meant = yield* yesQuestion.ask(question.step, sentence);
+    yield* Effect.gen(function* () {
+      yield* dropRewritten;
+      if ((yield* stop.at) !== stoppedAt) return;
+      const applied = TandemBoardLogic.answered(yield* SubscriptionRef.get(state), question, meant);
+      yield* SubscriptionRef.set(state, applied.state);
+      yield* carryOut(applied.effects, false);
+    }).pipe(lock.withPermits(1));
   });
 
   /** A call's question can't be dated, so it counts as knowing all that the call was told. */
@@ -567,6 +590,7 @@ export const make = Effect.gen(function* () {
             : undefined
           : byCall?.words,
       stale: stale || unheard,
+      confirms: from !== undefined,
       ...(settled ? {} : { unsettled: read.words }),
     };
     const before = yield* SubscriptionRef.get(state);
@@ -614,6 +638,14 @@ export const make = Effect.gen(function* () {
     yield* PubSub.publish(outputs, { kind: "decided" });
     if (from === undefined) yield* call.settled;
   }, lock.withPermits(1));
+  yield* SubscriptionRef.changes(state).pipe(
+    Stream.map(
+      ({ board }) => board.path === "call" && board.bubbles.some(TandemBoardLogic.asksUser),
+    ),
+    Stream.changes,
+    Stream.runForEach((asking) => (asking ? yesQuestion.warm : Effect.void)),
+    Effect.forkScoped,
+  );
   const source: DecisionSource = yield* fallback.open(situation, decide);
   const call: TandemCallSource.CallSource = yield* calls.open({
     on: Stream.unwrap(

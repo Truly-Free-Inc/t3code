@@ -107,9 +107,28 @@ export interface ApplyContext {
   ) => TandemTranscript.Ground | undefined;
   /** What more is known of a yes, which counts once the sentence it is in has ended. */
   readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
+  /** From the call, whose approval of a step that already waited is asked about. */
+  readonly confirms?: boolean;
+  /** Those steps, once the decision is applied. */
+  readonly waiting?: ReadonlySet<string>;
   /** It decided on all words up to here, so a yes still waiting counts only if it is given again. */
   readonly readTo?: number | undefined;
 }
+
+/** What the approval of a step that waited rests on. */
+const confirmOf = (
+  { waiting, yes }: ApplyContext,
+  ground: TandemTranscript.Ground,
+): Pick<Records.Grounds, "confirm"> =>
+  waiting === undefined
+    ? {}
+    : {
+        confirm: {
+          waiting,
+          words: ground.words,
+          read: yes?.(ground).read ?? ground.words,
+        },
+      };
 
 const NO_APPROVALS: ReadonlyArray<Records.ApprovalRecord> = [];
 const NO_WORK: BubbleWork = {
@@ -487,7 +506,12 @@ const askedClearly = (
     asked,
     bubbleId,
     "instruction",
-    { ...ground, unsettled: context.unsettled, stale: context.stale },
+    {
+      ...ground,
+      unsettled: context.unsettled,
+      stale: context.stale,
+      ...confirmOf(context, ground),
+    },
     step,
   );
   if (told === undefined) return { state, effects: applied.effects };
@@ -606,7 +630,7 @@ const applyAction = (
         // No words for it that are new enough, so the question stays.
         if (ground === undefined) return unchanged;
         const { unsettled, stale } = context;
-        const grounds = { ...ground, unsettled, stale };
+        const grounds = { ...ground, unsettled, stale, ...confirmOf(context, ground) };
         const given = approve(state, bubble.id, action.via, grounds, step);
         return tellApproved(given.state, bubble.id, given.told, decisionId);
       }
@@ -620,6 +644,7 @@ const applyAction = (
       const given = approve(state, bubble.id, action.via, {
         ...ground,
         ...context.yes?.(ground),
+        ...confirmOf(context, ground),
       });
       return tellApproved(
         given.state === state
@@ -727,8 +752,17 @@ const applySlip = (
 export const applyDecision = (
   state: SessionState,
   decision: TandemDecision,
-  context: ApplyContext,
+  given: ApplyContext,
 ): Applied => {
+  const context: ApplyContext =
+    given.confirms === true
+      ? {
+          ...given,
+          waiting: new Set(
+            [...state.work.values()].flatMap(({ approvals }) => Records.waiting(approvals)),
+          ),
+        }
+      : given;
   let next = context.readTo === undefined ? state : yesTakenBack(state, context.readTo);
   const effects: Array<SessionEffect> = [];
   let started: string | undefined;
@@ -877,7 +911,9 @@ export const rewritten = (state: SessionState, from: number): SessionState => {
 /** The words that a yes, which waits for the end of its sentence, ends with. */
 export const heldYesEnds = (state: SessionState): ReadonlyArray<number> =>
   heldBy(state).flatMap(([, { approvals }]) =>
-    approvals.flatMap(({ held }) => (held?.via === "spoken-yes" ? [held.words] : [])),
+    approvals.flatMap((one) =>
+      one.held !== undefined && Records.isOpen(one) ? [one.held.words] : [],
+    ),
   );
 
 /** The words of a yes that was none are not used up. */
@@ -896,11 +932,20 @@ function yesTakenBack(state: SessionState, readTo: number): SessionState {
   return left === state ? left : yesUnused(left);
 }
 
-/** The words moved on, so approvals that waited for them count now. */
-export const settle = (state: SessionState, words: Records.Hearing): Applied => {
+export interface Question extends Records.Question {
+  readonly bubbleId: string;
+}
+
+/** The words moved on, so approvals that waited for them count now, or are asked about. */
+export const settle = (
+  state: SessionState,
+  words: Records.Hearing,
+): Applied & { readonly questions: ReadonlyArray<Question> } => {
   let applied: Applied = { state, effects: [] };
+  const questions: Array<Question> = [];
   for (const [bubbleId, { approvals }] of heldBy(state)) {
-    const { records, told } = Records.settle(approvals, words);
+    const { records, told, questions: open } = Records.settle(approvals, words);
+    questions.push(...open.map((one) => ({ ...one, bubbleId })));
     const next = tellApproved(
       withApprovals(applied.state, bubbleId, records),
       bubbleId,
@@ -909,7 +954,21 @@ export const settle = (state: SessionState, words: Records.Hearing): Applied => 
     );
     applied = { state: next.state, effects: [...applied.effects, ...next.effects] };
   }
-  return applied;
+  return { ...applied, questions };
+};
+
+/** Whether the user meant the step. Nothing changes if the words or the step did meanwhile. */
+export const answered = (
+  state: SessionState,
+  { bubbleId, held }: Question,
+  meant: boolean | undefined,
+): Applied => {
+  const given = Records.answered(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, held, meant);
+  if (given === undefined) return { state, effects: [] };
+  const next = withApprovals(state, bubbleId, given.records);
+  // Nobody said what it was, so their words can still approve it.
+  const free = meant === undefined && next.yes?.words === held.words;
+  return tellApproved(free ? yesUnused(next) : next, bubbleId, given.told, "answered");
 };
 
 /** Nobody could read how the user went on, so what they were still asking for is theirs to confirm. */
