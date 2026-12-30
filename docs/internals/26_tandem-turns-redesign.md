@@ -14,18 +14,22 @@ Braden's decisions (2026-12-29):
   screen show live status, answers and the board, with no chat to scroll.
 - **The main path is a phone call to our AI cluster.** Self-hosted streaming speech-to-text and a
   small self-hosted orchestrator model run on the cluster (the tf-ai mini boxes). Words stream into
-  the model's memory one by one (incremental prefill with prefix caching), so it is ready the moment
-  the user pauses, and a correction can cut in mid-sentence. Everyone reaches it through TruSphere
+  the model's memory one by one (incremental prefill with prefix caching), and it decides
+  continuously while the user is still speaking: bubbles start mid-sentence, corrections cut in at
+  once, and newer words replace older actions. The end-of-speech pause gates only spoken replies
+  and steps that cannot be undone. Everyone reaches it through TruSphere
   over one live connection, as the click finder is reached today.
 - **The fallback is the earlier design.** When the cluster is busy or down, the session cuts events
-  itself and sends each one, early at a pause, to a warm fast model on the user's subscription.
+  itself, per clause and on correction words, and sends each one to a warm fast model on the
+  user's subscription.
 - **Rollout:** Braden and a few others first, then wider.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
-Its bottom line: once a pause is detected, speech-to-text, model and TruSphere together take about
-300 to 400 ms, so **how long we wait before deciding the user has stopped now matters more than any
-model**. Full tables are in the "Spike results" section of Braden's live notes page.
+Its bottom line was that once a pause is detected, speech-to-text, model and TruSphere together
+take about 300 to 400 ms, so waiting for the pause dominated. That led to the decision to decide
+continuously instead; the spike measured decisions at pauses only, so capacity at a higher decision
+rate is unmeasured. Full tables are in the "Spike results" section of Braden's live notes page.
 
 ## What went wrong on 2026-12-29
 
@@ -104,7 +108,8 @@ bubble at its next slice, a correction becomes cancel and restart (`steer`), sid
 orchestrator meanwhile.
 
 **Corrections cut in mid-sentence.** On the cluster path the orchestrator has every word in memory
-as it is said, so "no, not that one" can produce `steer` before the sentence ends. This does not
+as it is said and decides continuously, so "no, not that one" can produce `steer` before the
+sentence ends. This does not
 break the honest limit: the orchestrator is not generating while it listens, it is reading
 (prefill). It generates only a short list of actions, and if a word arrives while it does, that
 generation is cut and redone on the longer prefix, which is cheap because the prefix is cached.
@@ -112,8 +117,9 @@ generation is cut and redone on the longer prefix, which is cheap because the pr
 **Interrupts become a decision, not a pattern match.** The helper no longer decides from words. The
 orchestrator, which sees every bubble, decides whether anything stops.
 
-**What it does not fix by itself.** A message end that lands mid-sentence still arms bubbles early;
-the 1.1 s pause makes that rarer, and it changes only what a bubble may do, not whether it starts.
+**What it does not fix by itself.** Acting before the user finishes means acting on words that may
+change. Only reversible actions run on them, newer words replace older actions, and a pause that
+lands mid-sentence can still lift prepare-only early; the 1.1 s pause makes that rarer.
 
 **The strongest case against.** Two parts.
 
@@ -160,10 +166,9 @@ fallback that needs neither the cluster nor a thread.
 is the reference: Nova Control runs `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` (about 0.1 to
 0.3 s per finished request on its machine), and The Hub already ships Parakeet for composer
 dictation in `SpeechService` (`apps/server/src/speech`, default `parakeet-unified-en-0.6b`, Q8 GGUF,
-731 MB, with streaming partial text). A message ends after about a 1.1 s pause, Nova Control's
-setting, which leaves room for "uh" and "um" (today's endpointer ends at 600 ms after a period).
-That wait is now the largest part of the delay, and the right value is unmeasured (open
-question 15).
+731 MB, with streaming partial text). The end of speech is about a 1.1 s pause, Nova Control's
+setting, which leaves room for "uh" and "um" (today's endpointer ends at 600 ms after a period). It
+no longer delays decisions; it gates only spoken replies and steps that cannot be undone.
 
 Measured: Parakeet TDT v2 (Nova's model) on the mini's CPU, re-reading the audio every 300 ms, shows
 a word about 100 ms after it is spoken (p50; p95 ~1,050 ms, from early words being rewritten in a
@@ -176,22 +181,65 @@ cache only grows at the end:
 
 1. the rules (fixed, cached for every call),
 2. at call start, the board and a one-line screen summary,
-3. then, as they happen: each word as it settles, board changes, bubble reports and screen-summary
-   changes.
+3. then, as they happen: each word once it is stable (see below), board changes, bubble reports
+   and screen-summary changes.
 
-Speech-to-text revises its partials. Words are appended once they settle; when a settled word is
-revised anyway, the cache is cut back to the last unchanged token and refilled, which costs only
-the tail. At quiet moments the call rebuilds its context from the rules, the current board and the
-last ~30 s of transcript, so it stays small.
+At quiet moments the call rebuilds its context from the rules, the current board and the last
+~30 s of transcript, so it stays small.
 
-**When it speaks.** The model generates only on triggers that plain code on the call detects: the
-start of a pause, a correction word ("no", "not", "wait"), a new idea (a clause boundary that starts
-a request), the end of a message, and a bubble report. Each generation is a short structured list
-of actions: `start` (a bubble), `add` (to a bubble at its next safe step), `steer` (a conflict:
-cancel the bubble's slice and restart it with the fix), `merge`, `pop`, `reply` (a brief answer,
-shown and spoken), `ignore`. A generation at a pause start whose pause does not last is replaced by
-the next one; only reversible actions (`start` a prepare-only bubble, `ignore`) apply before the pause
-completes.
+**Continuous decisions (decided).** The orchestrator reads and acts on the live transcript while
+the user is still speaking; nothing waits for them to stop. A prepare-only bubble starts
+mid-sentence as soon as a clear idea appears, and a correction word ("no", "not", "wait") triggers a
+decision at once. If newer words change the answer, the earlier action is replaced or the bubble
+popped. **The end-of-speech pause gates only two things:** spoken replies, and steps that cannot be
+undone (send, delete, buy, role changes), which also wait for the final transcript (150 / 210 ms
+after the pause).
+
+Each decision is a short structured list of actions: `start` (a bubble), `add` (to a bubble at its
+next safe step), `steer` (a conflict: cancel the bubble's slice and restart it with the fix),
+`merge`, `pop`, `reply` (a brief answer, shown and spoken at the pause), `ignore`, or **`keep`** (no
+change). The output grammar makes `keep` a single token, because most decisions while someone talks
+change nothing, and decode time is the cost that grows with the decision rate.
+
+**How often to decide.** Prefill costs the same in every option, since every settled word already
+goes into the model's memory; what changes is how many decodes run per second of speech.
+
+| Rate                                                            | Decodes per speaker               | Feel                                                                         | Cost on the cluster                                                                                                                               |
+| --------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Per phrase or clause, plus at once on a correction word         | about one every 1.5–3 s of speech | Acts at each clause; a bubble can start a second or two into a long sentence | Close to the spike's load, which decided at pauses of callers talking nonstop: about 16 callers under 500 ms on 8B                                |
+| Every ~0.5–1 s of speech, plus correction words                 | 1–2 per second                    | Smooth; ideas caught within a second even with no clause boundary            | About 2 to 4 times the spike's decode load; with `keep` costing one token, likely 8 to 12 callers per mini on 8B, more on 4B (unmeasured)         |
+| Per settled word, each new decision cancelling the previous one | ~2.5 per second at speaking pace  | Fastest possible reaction; many decisions cancelled mid-decode               | About 5 to 8 times the spike's decode load; likely only a handful of callers per mini on 8B; 4B is the realistic model for this rate (unmeasured) |
+
+Recommendation: start per clause plus correction words, with a 1 s cap so a long clause still gets
+a decision every second (the second row's behaviour only when there is no boundary). Move toward
+per word only if measured capacity allows it. The decision rate is open question 15.
+
+**Unstable early words.** Parakeet re-reads the audio every 300 ms and rewrites early words in a
+long sentence (the spike's p95 of ~1,050 ms for a word to settle comes from those rewrites). The
+call splits the transcript in two:
+
+- **The stable prefix:** words unchanged across two re-reads (about 600 ms). Only these go into the
+  model's append-only memory. When a re-read changes a word already there, the cache is cut back to
+  the last unchanged token and refilled, which costs only the tail.
+- **The volatile tail:** the newest words, re-sent as a short suffix with each decision and marked
+  as tentative. A correction word in the tail still triggers a decision at once.
+
+Every decision records how much of the stable prefix it used. If a later re-read changes a word
+inside that span, the call decides again and the session replaces the earlier action. Actions taken
+on tentative words must be reversible: `start` a prepare-only bubble, `add` to one, `ignore`,
+`keep`.
+
+**Replacing an action.** Every action carries a decision id, and a newer decision about the same
+bubble supersedes the older one:
+
+- a superseded `start` whose bubble has not run a step yet is cancelled silently; one that has run
+  steps is popped, with a session-log line;
+- a superseded `add` not yet delivered is dropped; one already delivered is followed by an `add`
+  that corrects it;
+- `steer` cancels work, so a wrong one costs the most. The spike's busy-board misses were all `add`
+  read as `steer`, and deciding more often gives that misread more chances; evals must cover it at
+  the chosen rate (open question 17);
+- a `reply` waits for the pause, so newer words simply replace it before it is spoken.
 
 **Model.** Qwen3-8B (Q4) on a llama.cpp server, one slot per caller (16 slots on a mini), fed each
 word as it arrives. The reply is forced to start with the tool-call opening, so the model can only
@@ -255,8 +303,10 @@ to someone else while the pill listens; "tell her I'll be late" (for Tandem, abo
 TV dialogue that sounds like a command.
 
 **First acknowledgement.** The pill's status changes the moment actionable words are heard, with no
-model. After a pause is detected, the first action follows in about 300 to 400 ms: 150 to 210 ms
-for the final transcript, under 100 ms for the action name, and the network. Home to TruSphere
+model. A decision mid-speech follows a stable word by the action-name time (79 / 98 ms on 8B at
+light load) plus the network, so a bubble can start while the sentence is still going. A spoken
+reply follows the pause by about 300 to 400 ms: 150 to 210 ms for the final transcript, under
+100 ms for the action name, and the network. Home to TruSphere
 measured 40 ms per request on an open connection; an outside user through TruSphere to the cluster
 and back is estimated at 80 to 150 ms per pause.
 
@@ -268,10 +318,12 @@ connection drops, the session runs the earlier design for as long as needed:
 - **Hearing** moves to the Mac: local Parakeet through `SpeechService` if installed, else Apple
   `SpeechTranscriber` as today (open question 4). The session keeps the transcript it was shown, so
   a drop mid-sentence continues where it was.
-- **Events.** Session code cuts the transcript at the same triggers as the call. Each event sends one
-  packet to the fallback orchestrator: the rules (cached by the provider), the board, the last
-  ~30 s of transcript, a one-line screen summary and the event. It answers with the same actions.
-  Packets sent at a pause start are replaced if the user keeps talking.
+- **Events.** Continuous decisions per word would cost too much on a subscription, so the fallback
+  decides per clause and at once on correction words, without waiting for a pause. Each event sends
+  one packet to the fallback orchestrator: the rules (cached by the provider), the board, the last
+  ~30 s of transcript, a one-line screen summary and the event. It answers with the same actions,
+  and newer packets replace older actions the same way. The pause gates replies and irreversible
+  steps here too.
 - **Model.** A fast hosted model on the user's own subscription: Haiku through Claude, Gemini Flash
   through Antigravity, or a GPT mini through Codex. One warm, reused provider session, because agent
   providers cost seconds to start one (doc 20). In today's code a provider session belongs to a
@@ -469,7 +521,7 @@ type QueueEntry = {
 
 type TandemEvent =
   | {
-      kind: "pause" | "new-idea" | "correction" | "end"; // fallback packets; decode triggers on the call
+      kind: "clause" | "tick" | "correction" | "end"; // what triggered a decision
       id: string;
       text: string;
     }
@@ -508,8 +560,11 @@ times from the helper's monotonic clock and the `tandem.voice` log.
 | --------------------------------------------------------- | ------------------------------------------------------------------------ |
 | First acknowledgement (pill state) after actionable words | under 500 ms                                                             |
 | Word spoken to word in the call's transcript              | spike: ~100 ms p50 (p95 ~1,050 with rewrites)                            |
-| Pause detected to first action, on the call               | spike: ~300–400 ms estimated end to end; target p95 ≤ 500 ms             |
-| Action name decoded after the pause (8B)                  | spike: 79 / 98 ms; ≤ 500 ms p95 up to 16 callers                         |
+| Stable word to decision applied, on the call (mid-speech) | not measured; target p95 ≤ 500 ms at the chosen rate                     |
+| Pause detected to spoken reply, on the call               | spike: ~300–400 ms estimated end to end; target p95 ≤ 500 ms             |
+| Action name decoded (8B, decisions at pauses)             | spike: 79 / 98 ms; ≤ 500 ms p95 up to 16 callers                         |
+| Callers per mini at the chosen decision rate              | not measured; per-clause close to the spike's ~16 on 8B                  |
+| Actions replaced or bubbles popped by newer words         | reported; watched for churn                                              |
 | Correction word to `steer` applied, on the call           | not measured                                                             |
 | Right action on a busy board                              | spike: 90% (misses were add read as steer); target set from a larger set |
 | Concurrent calls per mini                                 | spike: ~8 talking at once (speech-to-text), ~16 (8B model)               |
@@ -559,12 +614,13 @@ phases in this doc; each ships behind the setting and a person turns it on.
    measure what the spike could not: the real outside path through TruSphere, real microphones and
    accents, speech-to-text and the model loaded together, live partials whose words change feeding
    the model, Qwen3-4B on the busy board, capacity on an otherwise empty box, MLX or speech-to-text
-   on the GPU, and how long a pause means the user has stopped.
+   on the GPU, how long a pause means the user has stopped, and callers per mini at each decision
+   rate (per clause, every 0.5–1 s, per word) with `keep` as one token.
    `TandemSession` shows the transcript and applies `reply` and `ignore`; an end of message goes to
    today's planner thread as a single bubble. Measure every call-path row in the table above.
 2. **Actions and the fallback.** All actions, explicit-stop-only interrupts, `steer` as cancel and
    restart, the helper's `cancel` reader, subject-change clear, pings to the board. The fallback
-   path (local hearing, events, early packets, the warm subscription model) behind the same actions.
+   path (local hearing, per-clause events, the warm subscription model) behind the same actions.
 3. **Bubbles.** The `kind: "bubble"` thread with every row of the feature table, a warm spare,
    prepare-only until final, merge, pop, promote, the session log, findings,
    landing, ledger tasks for long jobs. Board views on all clients.
@@ -576,10 +632,13 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - Tandem becomes a live session in the server, not a thread, migrated behind a setting.
 - The main path is a phone-call-style session on our AI cluster: self-hosted streaming
   speech-to-text and a small self-hosted orchestrator model with incremental prefill, reached
-  through TruSphere over one live connection. A message ends after about a 1.1 s pause.
+  through TruSphere over one live connection.
+- Live decisions: the orchestrator acts on the live transcript while the user speaks; newer words
+  replace older actions; the end-of-speech pause (about 1.1 s) gates only spoken replies and steps
+  that cannot be undone.
 - Bubbles' heavy work stays on the user's own subscription models, in threads.
-- The fallback, when the cluster is busy or down, is events with early send to a warm fast model on
-  the user's subscription.
+- The fallback, when the cluster is busy or down, is per-clause events to a warm fast model on the
+  user's subscription.
 - The orchestrator decides conflicts; on the call, corrections cut in mid-sentence.
 - Rollout: Braden and a few others first, then wider.
 
@@ -617,7 +676,11 @@ phases in this doc; each ships behind the setting and a person turns it on.
     persist a board snapshot?
 14. **Audio to our cluster:** any notice on the pill while a call streams (Gemini Live shows "To
     Google")? This would be new, so it is not in the design unless you ask.
-15. **How long a pause ends a message:** now the largest delay. Start at Nova's 1.1 s and tune from
-    real use, or measure first?
+15. **Decision rate:** per clause plus correction words with a 1 s cap (recommended), every
+    0.5–1 s, or per word with cancellation? And the end-of-speech pause for replies and irreversible
+    steps: start at Nova's 1.1 s?
 16. **The promotion triggers:** code changes or a worktree, a long task, a linked pull request, a
     delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
+17. **`steer` on tentative words:** decisions mid-speech give the add-versus-steer misread more
+    chances. Allow `steer` from any decision, or only from decisions triggered by a correction word
+    or on stable words?
