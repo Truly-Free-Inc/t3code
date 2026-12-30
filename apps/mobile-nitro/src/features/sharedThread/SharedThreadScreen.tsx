@@ -497,7 +497,8 @@ function SharedThreadComposer(props: {
                   : m(msg("Comment for the people in this thread…"))
               }
               onTextChanged={(change) => setDraft(change.text)}
-              layout={{ flex: 1, minHeight: 40 }}
+              // A multiline field doesn't grow with its text and defaults to 120; more text scrolls.
+              layout={{ flex: 1, height: 64 }}
             />
             <Button
               compact

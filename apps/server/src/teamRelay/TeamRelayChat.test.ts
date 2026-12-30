@@ -2359,8 +2359,14 @@ describe("A thread someone else shared", () => {
           Effect.map((view) => view.channels.some((c) => c.groupId === groupId)),
         );
         expect(yield* listed).toBe(true);
+        const otherDevice = yield* Queue.unbounded<TeamRelayChatEvent>();
+        yield* chat.subscribe({ conversation: null }).pipe(
+          Stream.runForEach((event) => Queue.offer(otherDevice, event)),
+          Effect.forkScoped,
+        );
         // Bob's server hasn't ended the share yet; it may even be off.
         yield* chat.act({ _tag: "leaveThread", groupId });
+        expect(yield* Queue.take(otherDevice)).toEqual({ _tag: "overviewChanged" });
         expect(yield* listed).toBe(false);
         // The relay renews an old grant for the action itself.
         yield* fake.shareThread(groupId, "p-alice", "view");

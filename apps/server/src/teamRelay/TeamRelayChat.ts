@@ -1635,6 +1635,7 @@ const make = Effect.gen(function* () {
         });
         // The owner's server ends the share when it next runs; the list doesn't wait for it.
         s.left.set(action.groupId, event.created_at);
+        yield* PubSub.publish(live, { connection: s.connection });
         return { eventId: event.id, groupId: action.groupId };
       }
       case "archiveChannel":
