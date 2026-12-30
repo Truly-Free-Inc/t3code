@@ -186,11 +186,9 @@ orchestrator decides is a tuning detail for the spike. The one place that still 
 speech is the last-resort path, today's Tandem thread, which is kept unchanged.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
-  unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
-  1.0% still changed after 0 / 1 / 2 / 3 unchanged re-reads, the latest change up to 0.9 s later
-  after two. Names settle worse (27 names: 67% / 12% / 5% / 1 of 13), and some stay wrong even in
-  the final transcript (Bryant → Brian, Shawn → Sean, Jon → John, Collin → Colin, March → Marge,
-  Marcus → "markers"). Misheard names are for later; nothing is added for them now.
+  unchanged across two of Parakeet's 300 ms re-reads; measured, 1.1% of words (5% of names) still
+  changed after that, and some names stay wrong even in the final transcript (Bryant → Brian, March →
+  Marge). Misheard names are for later; nothing is added for them now.
 - **Decisions** run continuously on the live transcript, on the call and on the fallback.
 - **Irreversible steps** need an approval, and a clear, completed instruction is itself the
   approval (next section).
@@ -247,16 +245,11 @@ actions (question 9).
 - **Merge and pop.** An approval belongs to the action it approves; on merge everything is shared
   (decided), so it moves with the action, and on pop it goes with the bubble.
 
-**Measured, not tuned** (the spike's approval test: 19 send, delete or buy requests, 10 with a late
-correction and 5 with similar-sounding names, 6 that only mention such a step, one prompt for every
-model telling it the transcript is live, asked on every partial): no model got run-or-ask right out
-of the box, and the models split two ways. Qwen3-8B, Qwen3-4B and Qwen3.5 9B ran too early on
-half-heard sentences (14 to 17 wrong runs out of 17 to 19); for Qwen3-8B, 7 were misheard names that
-are wrong in Parakeet's final text too (so no correction ever arrives), 3 were rewrites and 6 user
-changes, with corrections arriving 0.4 to 0.8 s after the run. Granite 4.2 8B, Ministral 3 8B, Gemma
-4 12B and Qwen3.5 4B asked for approval on 17 to 19 of 19 clear instructions. On the six
-mention-only samples: 0 to 2 runs and 1 to 5 bubbles. The choice depends on the model and the
-prompt; nothing was tuned or added.
+**Measured, not tuned** (the spike's approval test, 19 send, delete or buy requests and 6 that only
+mention one, one prompt for every model, asked on every partial): no model got run-or-ask right out
+of the box. The Qwen3 family ran too early on half-heard sentences (14 to 17 wrong runs of 17 to 19;
+for Qwen3-8B, 7 were misheard names wrong in Parakeet's final text too); Granite, Ministral, Gemma
+and Qwen3.5 4B asked for approval on 17 to 19 of 19 clear instructions. Nothing was tuned.
 
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
 orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes" counts, more clearly soon
@@ -289,7 +282,12 @@ Decided by Braden:
     only, with no set wake word (decided). Leaning: something small on the cluster hears it rather
     than the user's computer, since Tandem has to work on Windows too. **The
     privacy trade-off:** while sleeping, audio still goes to the cluster, including anything else
-    said near the microphone, though it does not reach the orchestrator.
+    said near the microphone, though it does not reach the orchestrator. Measured (synthetic, 69
+    utterances): paused speech-to-text reads once per finished utterance, about 5.8 times cheaper
+    than active (roughly 45 paused people talking at once per mini, an estimate). An intent check on
+    every utterance wrongly resumed on 10 / 7 of 39 near misses ("get back to me on the invoice")
+    and missed 3 / 4 of 30 resumes (Ministral / Qwen3.5 4B); checking only after a "Tandem"-like word
+    had no wrong resumes but missed 7 of 30, because Parakeet heard "Tandem" as "Tadam" or "Adam".
   - **Off:** the microphone is off and nothing is heard until the user clicks the pill or
     double-presses Control (decided). Tandem can be told to turn off.
 - **Internal tools, extended rather than added.** `tandem_listening` today takes only
@@ -532,29 +530,29 @@ chosen decision rate and caller count. Candidates:
 
 - **Qwen3-8B (Q4)**, measured in the spike below; the current default.
 - **Qwen3-4B**, measured on the small board only; more callers per mini.
-- **Round 1 of the spike's model screen** (mini-1, Q4_K_M, each model through llama.cpp's own chat
-  template and tool-call parser, thinking off, same prompts and samples; small / busy board):
+- **Round 1** screened ten models through llama.cpp's own chat template and tool-call parser
+  (thinking off, same prompts): Granite 4.2 8B, Qwen3.5 4B and 9B and Gemma 4 12B got 100% on both
+  boards, Ministral 3 8B 100% / 90%, Qwen3-8B 90% / 80%, Granite 4.2 3B was out (answers in prose).
+- **Round 2, the finalists** (mini-1, Q4_K_M, 32 slots, start rule (a); 11 recordings, so
+  differences of one request cannot be separated):
 
-  | Model                 | Right action | Action name p50 / p95  | Rewrite cost       | Memory  |
-  | --------------------- | ------------ | ---------------------- | ------------------ | ------- |
-  | Granite 4.2 8B        | 100% / 100%  | 167 / 188 ms           | 8–15 tokens        | 12.3 GB |
-  | Ministral 3 8B        | 100% / 90%   | 60 / 80 ms             | 2–9 tokens         | 10.8 GB |
-  | Qwen3.5 4B            | 100% / 100%  | 98 / 111 ms            | ~25 tokens, 86 ms  | 6.1 GB  |
-  | Qwen3.5 9B            | 100% / 100%  | 160 / 180 ms           | ~25 tokens, 139 ms | 8.9 GB  |
-  | Gemma 4 12B           | 100% / 100%  | 209 / 238 ms           | up to 219 ms       | 14.8 GB |
-  | Gemma 4 12B, swa-full | 100% / 100%  | 148 / 177 ms           | ~90 ms             | 20.9 GB |
-  | Qwen3-8B (baseline)   | 90% / 80%    | 151 / 251 ms           | 10–17 tokens       | 11.1 GB |
-  | Qwen3-4B              | 100% / 90%   | 91 / 139 ms            |                    |         |
-  | Gemma 4 E4B           | 90% / 90%    | 75 / 89 ms             |                    |         |
-  | Granite 4.2 3B        | 80% / 50%    | out (answers in prose) |                    |         |
+  | Model          | Right action (small / busy / 25 bubbles) | Action name on 25 bubbles | Held up / wasted | Rewrite re-read | Memory (32 slots) |
+  | -------------- | ---------------------------------------- | ------------------------- | ---------------- | --------------- | ----------------- |
+  | Ministral 3 8B | 100% / 90% / 100%                        | 63 / 84 ms                | 1/8 / 8          | 2–9 tokens      | ~22–24 GB         |
+  | Qwen3.5 4B     | 100% / 100% / 100%                       | 98 / 111 ms               | 2/8 / 8          | ~25 tokens      | 12.1 GB           |
+  | Granite 4.2 8B | 100% / 100% / 100%                       | 171 / 192 ms              | 2/8 / 5          | 8–15 tokens     | ~22–24 GB         |
+  | Qwen3-8B       | 90% / 80% / 80%                          | 157 / 528 ms              | 0/8 / 9          | 10–17 tokens    | ~22–24 GB         |
 
-  Qwen3.5 can only roll back to a checkpoint, so it re-reads about 25 tokens on every update:
-  slower than plain-attention models, not a deal-breaker. Qwen3-8B through the parser wrote an
-  action as text with `tool_choice` auto (16/20 valid calls). **Round 2, running:** Ministral 3 8B,
-  Qwen3.5 4B and Granite 4.2 8B next to Qwen3-8B, measuring the 25-bubble board, held-up rate and
-  wasted starts for the start rule, and callers per mini deciding on every word and every 0.3 s.
-  Nemotron 3 Nano 4B is out until its licence is read; Qwen4-35B-A3B and Gemma 4 26B wait for a test
-  window from Braden.
+  Deciding on every word, every finalist answers within about 250 ms only up to about 4 people
+  talking at once per mini (tails past 1.5 s at 6 to 8); every 0.3 s all are about 300–345 ms p50 at
+  4 callers. No model missed a start or ignored a real request.
+
+- **For the build:** use the raw `/completion` path with each model's own tool-call opening
+  appended, not `/v1/chat/completions` with `tool_choice` required: the grammar and parser add about
+  ten generated tokens per answer and made every-word decisions 5 to 8 times slower under load
+  (Qwen3-8B: 1,154 ms p50 instead of 134 at 4 callers).
+- Qwen4-35B-A3B and Gemma 4 26B wait for a test window from Braden; Nemotron 3 Nano 4B until its
+  licence is read.
 
 The choice is open question 1, settled by the same tests for each: first token and action name with
 words streamed in, the busy-board add-versus-steer test, and callers per mini at the chosen rate.
@@ -636,7 +634,9 @@ connection drops, the session runs the earlier design for as long as needed:
   trips only (TruSphere passes OpenRouter's reply through without `Server-Timing`). On the cluster
   path this puts a TruSphere round trip into every conflict decision. Limits: 60 calls a minute per
   person and 20 per `X-Kev-Bot` label, and every agent call uses `hub-agent` today, so Tandem needs
-  its own label or a raised limit. It fails open: no answer means the orchestrator decides.
+  its own label or a raised limit. It fails open: no answer means the orchestrator decides. A
+  conflict end to end: action name 60–250 ms, the Decision Engine 351 ms median, TruSphere about
+  80–150 ms (estimate).
 - **Last resort.** If the subscription model is slow or near its limit too, speech goes to today's
   Tandem thread as in doc 21. This is the one path that still detects the end of speech, unchanged.
 
@@ -943,8 +943,9 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 
 1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 12 to 16
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
-   rollout, and which model? Round 1 put Ministral 3 8B, Qwen3.5 4B and Granite 4.2 8B into round 2
-   next to Qwen3-8B. Deciding on every word holds about 4 callers per mini on Qwen3-8B.
+   rollout, and which model? Round 2: Qwen3.5 4B and Granite 4.2 8B were right on every board,
+   Ministral 3 8B is fastest, Qwen3.5 4B uses half the memory; every-word decisions hold about 4
+   callers per mini on any of them.
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
