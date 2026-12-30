@@ -33,6 +33,7 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { createPingStateAtoms, followPingInbox } from "./pingState.ts";
+import { createPingFilesAtoms } from "./pingFilesAtoms.ts";
 
 /**
  * Team Relay (Labs) per environment: that server's key, who the relay says it belongs to, the
@@ -84,6 +85,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     holds,
     ...chat,
     ...createPingStateAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
+    ...createPingFilesAtoms(runtime, commandScheduler),
     pingWebhooks: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:ping-webhooks",
       tag: WS_METHODS.teamRelayPingWebhooks,
@@ -166,6 +168,11 @@ export interface TeamRelayLiveState {
   readonly receipts?: Readonly<Record<string, TeamRelayReadReceipt>>;
   /** Key → their newest custom status from the relay; `status: null` means they cleared it. */
   readonly statuses?: Readonly<Record<string, TeamRelayLiveStatus>>;
+  /** Monotonic counters for targeted Ping files/pins/bookmarks/links live refresh (flag `files`). */
+  readonly pingPinsVersion?: number;
+  readonly pingBookmarksVersion?: number;
+  readonly pingAttachmentsVersion?: number;
+  readonly pingLinksVersion?: number;
 }
 
 export interface TeamRelayLiveStatus {
@@ -204,7 +211,11 @@ export function applyTeamRelayChatEvent(
     case "message": {
       const rest = state.messages.filter((m) => m.id !== event.message.id);
       const { [event.message.author]: _typed, ...typing } = state.typing ?? {};
-      return { ...state, messages: [...rest, event.message].slice(-LIVE_LIMIT), typing };
+      return {
+        ...state,
+        messages: [...rest, event.message].slice(-LIVE_LIMIT),
+        typing,
+      };
     }
     case "presence":
       return {
@@ -238,6 +249,17 @@ export function applyTeamRelayChatEvent(
       return { ...state, deleted: new Set([...state.deleted, ...event.ids]) };
     case "ping":
       return { ...state, pings: { ...state.pings, [event.key]: event.at } };
+    case "pingFilesChanged":
+      if (event.kind === "pins") {
+        return { ...state, pingPinsVersion: (state.pingPinsVersion ?? 0) + 1 };
+      }
+      if (event.kind === "bookmarks") {
+        return { ...state, pingBookmarksVersion: (state.pingBookmarksVersion ?? 0) + 1 };
+      }
+      if (event.kind === "links") {
+        return { ...state, pingLinksVersion: (state.pingLinksVersion ?? 0) + 1 };
+      }
+      return { ...state, pingAttachmentsVersion: (state.pingAttachmentsVersion ?? 0) + 1 };
     case "overviewChanged":
     case "incoming":
       return state;
@@ -252,6 +274,7 @@ export interface TeamRelayIncomingState {
     readonly key: string;
     readonly message: TeamRelayChatMessage;
     readonly inThread: boolean;
+    readonly groupMentioned: boolean;
   }>;
 }
 
@@ -264,7 +287,13 @@ function applyIncoming(
 ): TeamRelayIncomingState {
   if (event._tag !== "incoming") return state;
   const sequence = state.sequence + 1;
-  const entry = { sequence, key: event.key, message: event.message, inThread: event.inThread };
+  const entry = {
+    sequence,
+    key: event.key,
+    message: event.message,
+    inThread: event.inThread,
+    groupMentioned: event.groupMentioned === true,
+  };
   return { sequence, events: [...state.events, entry].slice(-INCOMING_LIMIT) };
 }
 

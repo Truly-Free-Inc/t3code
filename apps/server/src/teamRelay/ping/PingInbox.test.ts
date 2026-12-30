@@ -27,6 +27,7 @@ import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import { KIND, signEvent, type NostrEvent } from "../nostr.ts";
 import * as PingState from "./PingState.ts";
+import { bookmarkDraft, bookmarkRemoveDraft } from "./PingFilesBookmarks.ts";
 import { make, notification, read } from "./PingInbox.ts";
 
 const setup = Effect.fnUntraced(function* (enabled = true) {
@@ -128,6 +129,20 @@ it.effect(
         ["e", reply],
         ["p", ALICE],
       ]);
+      // Channel bookmarks travel as messages, and removing one as a reaction to it.
+      const bookmark = bookmarkDraft({
+        groupId: "general",
+        id: "handbook",
+        title: "Handbook",
+        url: "https://example.com",
+      });
+      const bookmarkId = yield* post(bookmark.kind, bookmark.content, bookmark.tags.slice(1), true);
+      const removal = bookmarkRemoveDraft({
+        groupId: "general",
+        targetEventId: bookmarkId,
+        itemId: "handbook",
+      });
+      yield* post(removal.kind, removal.content, removal.tags.slice(1));
       yield* post(
         KIND.reaction,
         "!",

@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import type { PingFeature, PingFeatures } from "./pingFeatures.ts";
-import { TeamRelayAttachment } from "./teamRelayChat.ts";
+import { TeamRelayAttachment, TeamRelayGroupMention } from "./teamRelayChat.ts";
 
 /**
  * Ping state: what a person sets up for themselves in Ping (sections, saved items, drafts…),
@@ -76,8 +76,8 @@ export const PingLaterItem = Schema.Struct({
 export type PingLaterItem = typeof PingLaterItem.Type;
 
 /** A mention of everyone in a conversation, or everyone there who is online. */
-export const PingGroupMention = Schema.Literals(["channel", "here", "everyone"]);
-export type PingGroupMention = typeof PingGroupMention.Type;
+export const PingGroupMention = TeamRelayGroupMention;
+export type PingGroupMention = TeamRelayGroupMention;
 
 /** What a message carries besides its text and files, named as the `post` action names it. */
 const PostOptions = {

@@ -1,3 +1,4 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   TeamRelayChatChannel,
@@ -10,6 +11,7 @@ import { useState, type ReactNode } from "react";
 
 import { PingWebhooks } from "./ping/PingWebhooks";
 import { cn } from "~/lib/utils";
+import { useServerConfigs } from "~/state/entities";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -379,8 +381,11 @@ export function TeamRelayChannelInfoDialog({
   onChanged,
   onLeft,
   confirmLeave = false,
+  confirmArchive = false,
 }: {
+  /** Shows only the question, closing the dialog with the answer. */
   readonly confirmLeave?: boolean;
+  readonly confirmArchive?: boolean;
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly channel: TeamRelayChatChannel;
@@ -393,8 +398,13 @@ export function TeamRelayChannelInfoDialog({
   const { act, failure, busy } = useTeamRelayChatAction(environmentId);
   const [name, setName] = useState(channel.name);
   const [about, setAbout] = useState(channel.about ?? "");
-  const [confirm, setConfirm] = useState<"leave" | "archive" | null>(confirmLeave ? "leave" : null);
+  const [confirm, setConfirm] = useState<"leave" | "archive" | null>(
+    confirmLeave ? "leave" : confirmArchive ? "archive" : null,
+  );
+  const onlyConfirm = confirmLeave || confirmArchive;
   const editable = channel.member && !channel.archived && channel.kind !== "dm";
+  // Group mentions also say who is an admin; changing the rules has its own flag.
+  const managed = isPingFeatureOn(useServerConfigs().get(environmentId), "channelAdmin");
   const metadataChanged = name.trim() !== channel.name || about.trim() !== (channel.about ?? "");
   const addable = channelPeople(overview).filter(
     (person) => !channel.members.includes(person.pubkey),
@@ -413,12 +423,13 @@ export function TeamRelayChannelInfoDialog({
       ...(about.trim() !== (channel.about ?? "") ? { about: about.trim() } : {}),
     });
   const leave = async () => {
-    if (!confirmLeave) setConfirm(null);
+    if (!onlyConfirm) setConfirm(null);
     if ((await run({ _tag: "leave", groupId: channel.groupId })) !== null) onLeft();
   };
   const archive = async () => {
-    setConfirm(null);
-    await run({ _tag: "archiveChannel", groupId: channel.groupId });
+    if (!onlyConfirm) setConfirm(null);
+    const archived = await run({ _tag: "archiveChannel", groupId: channel.groupId });
+    if (onlyConfirm && archived !== null) onClose();
   };
 
   const confirmation = (
@@ -426,7 +437,7 @@ export function TeamRelayChannelInfoDialog({
       open={confirm !== null}
       onOpenChange={(open) => {
         if (!open && !busy) {
-          if (confirmLeave) onClose();
+          if (onlyConfirm) onClose();
           else setConfirm(null);
         }
       }}
@@ -446,7 +457,7 @@ export function TeamRelayChannelInfoDialog({
                 : gt`You can rejoin this channel from Browse channels.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {confirmLeave && failure ? (
+        {onlyConfirm && failure ? (
           <p role="alert" className="text-sm text-destructive">
             {failure}
           </p>
@@ -466,7 +477,7 @@ export function TeamRelayChannelInfoDialog({
       </AlertDialogPopup>
     </AlertDialog>
   );
-  if (confirmLeave) return confirmation;
+  if (onlyConfirm) return confirmation;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -522,7 +533,7 @@ export function TeamRelayChannelInfoDialog({
                 ) : null}
               </form>
             ) : null}
-            {editable && channel.admin ? (
+            {editable && channel.admin && managed ? (
               <fieldset className="grid gap-2 text-sm">
                 <legend className="mb-2 font-medium">
                   <T>Channel permissions</T>

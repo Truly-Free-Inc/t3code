@@ -27,6 +27,7 @@ import type { TeamRelayChat } from "../TeamRelayChat.ts";
 import { makeChatMessages } from "../chatMessages.ts";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "../nostr.ts";
 import { parseInviteReaction, reactionTarget } from "../threadInvites.ts";
+import { isBookmarkEvent, isBookmarkReaction } from "./PingFilesBookmarks.ts";
 import type { PingState } from "./PingState.ts";
 
 const DAYS = 30 * 86400;
@@ -39,6 +40,8 @@ const threadId = (event: NostrEvent) => groupOf(event) + ":" + rootOf(event);
 const distinct = (events: readonly NostrEvent[]) => [
   ...new Map(events.map((e) => [e.id, e])).values(),
 ];
+/** Channel bookmarks travel as messages and reactions, but nobody wrote or reacted to anything. */
+const isBookmark = (event: NostrEvent) => isBookmarkEvent(event) || isBookmarkReaction(event);
 const mentions = (event: NostrEvent, keys: ReadonlySet<string>) =>
   tagValues(event, "p").some((key) => keys.has(key));
 
@@ -176,7 +179,7 @@ const tagged = Effect.fn("PingInbox.tagged")(function* (
   for (let i = 0; i < values.length; i += CHUNK) {
     const batch = values.slice(i, i + CHUNK);
     const matches = yield* pages(connection, { kinds, [tag]: batch }, since);
-    for (const event of matches) events.push(event);
+    for (const event of matches) if (!isBookmark(event)) events.push(event);
   }
   return events;
 });
@@ -230,7 +233,7 @@ function interested(
     if (event.kind === KIND.groupMembers)
       return groups.has(tagValue(event, "d") ?? "") || mentions(event, own);
     if (event.kind === KIND.threadGrant) return mentions(event, own);
-    if (!groups.has(groupOf(event))) return false;
+    if (!groups.has(groupOf(event)) || isBookmark(event)) return false;
     switch (event.kind) {
       case KIND.chat:
         return own.has(event.pubkey) || mentions(event, own) || roots.has(rootOf(event));

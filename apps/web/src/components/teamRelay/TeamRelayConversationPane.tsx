@@ -1,7 +1,7 @@
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
-import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import { PingEmojiProvider, usePingImagePreviews } from "./ping/PingEmojiAdminImages";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
@@ -22,7 +22,7 @@ import {
   type TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -45,7 +45,16 @@ import {
 } from "./TeamRelayComposer";
 import { TeamRelayConversationHeader } from "./TeamRelayConversationHeader";
 import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
-import { TeamRelayForwardDialog } from "./TeamRelayForwardDialog";
+import { TeamRelayForwardDialog, TeamRelayShareFileDialog } from "./TeamRelayForwardDialog";
+import { PingBookmarksBar } from "./ping/PingBookmarksBar";
+import { pingFilesImagePreviews, triggerPingFileDownload } from "./ping/PingFilesHttp";
+import { PingFilesPreviewDialog } from "./ping/PingFilesPreviewDialog";
+import {
+  PingConversationTabPanel,
+  PingConversationTabs,
+  usePingConversationLiveRefresh,
+  type PingConversationTab,
+} from "./ping/PingTabs";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
 import {
   TeamRelayReadReceiptLine,
@@ -57,6 +66,7 @@ import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
 import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
+import { usePingSlashCommands } from "./ping/PingSlashCommands";
 import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { presenceOf } from "./teamRelayAvatar.logic";
 import {
@@ -75,6 +85,7 @@ import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { syncSidebarModeForSection } from "~/sidebarModeStore";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -112,6 +123,7 @@ export function TeamRelayConversationPane({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
   const newest = useEnvironmentQuery(
@@ -137,11 +149,6 @@ export function TeamRelayConversationPane({
   const syncedThreads = isPingFeatureOn(useServerConfigs().get(environmentId), "threads");
   const { saved, toggleSaved } = useSavedMessages(scope);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation this pane shows while it is mounted.
-  useEffect(
-    () => markMessagingConversationOnScreen(conversationKey, inSplitPane),
-    [conversationKey, inSplitPane],
-  );
   const [older, setOlder] = useState<ReadonlyArray<TeamRelayChatHistory>>(
     jump?.page ? [jump.page] : [],
   );
@@ -149,6 +156,29 @@ export function TeamRelayConversationPane({
   const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
   const [removing, setRemoving] = useState<TeamRelayChatMessage | null>(null);
   const [forwarding, setForwarding] = useState<TeamRelayChatMessage | null>(null);
+  const [activeTab, setActiveTab] = useState<PingConversationTab>("messages");
+  const [previewingFile, setPreviewingFile] = useState<{
+    readonly attachment: TeamRelayAttachment;
+    readonly messageId?: string;
+  } | null>(null);
+  const [sharingFile, setSharingFile] = useState<TeamRelayAttachment | null>(null);
+  const filesEnabled =
+    isPingFeatureOn(useServerConfigs().get(environmentId), "files") &&
+    conversation._tag === "group";
+  const groupId = conversation._tag === "group" ? conversation.groupId : null;
+  usePingConversationLiveRefresh({
+    environmentId,
+    groupId,
+    enabled: filesEnabled,
+    live: live.data,
+  });
+  const onMessagesTab = !filesEnabled || activeTab === "messages";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation only while its Messages tab is shown.
+  useEffect(
+    () =>
+      onMessagesTab ? markMessagingConversationOnScreen(conversationKey, inSplitPane) : undefined,
+    [conversationKey, inSplitPane, onMessagesTab],
+  );
   const linkedReply = jump?.page?.messages.find((message) => message.id === jump.messageId)?.rootId;
   const [threadRoot, setThreadRoot] = useState<string | null>(
     linkedReply ?? (jump?.thread ? jump.messageId : null),
@@ -166,7 +196,6 @@ export function TeamRelayConversationPane({
     conversation._tag === "group"
       ? overview.channels.find((candidate) => candidate.groupId === conversation.groupId)
       : undefined;
-  const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
   const archived = channel?.archived === true;
   const pages = newest.data ? [newest.data, ...older] : older;
@@ -209,6 +238,7 @@ export function TeamRelayConversationPane({
     return item ? [item] : [];
   });
   const plain = groupId !== null && !archived;
+  const mentionsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "mentions");
   const can: TeamRelayMessageCapabilities = {
     reply: plain && member,
     react: plain && member,
@@ -216,9 +246,26 @@ export function TeamRelayConversationPane({
     pin: plain && member,
     markUnread: true,
     forward: groupId !== null,
+    groupMentions: mentionsOn,
   };
-  const readCursor = holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
+  const readCursor =
+    !onMessagesTab || holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
   const presenceNow = usePresenceClock();
+  const groups = mentionsOn
+    ? pingGroupTargets({ overview, channel, presence: live.data?.presence, now: presenceNow })
+    : undefined;
+  const [previewsShown, setPreviewsShown] = useState(true);
+  const slash = usePingSlashCommands({
+    environmentId,
+    overview,
+    channel,
+    isOrgAdmin,
+    onOverviewChanged,
+    onLeft: onBack,
+    onShowPreviews: setPreviewsShown,
+  });
+  /** Where command answers show: this conversation, or one of its threads. */
+  const placeOf = (rootId: string | null) => JSON.stringify([scope, conversationKey, rootId]);
   // Typing and receipts are separate runs: a relay that doesn't take them yet shows no error.
   const quiet = useAtomCommand(teamRelayEnvironment.chatAction, {
     label: "Messaging presence",
@@ -330,6 +377,8 @@ export function TeamRelayConversationPane({
         clientOperationId: submit.clientOperationId,
         ...(submit.attachments.length > 0 ? { attachments: submit.attachments } : {}),
         ...(submit.mentions.length > 0 ? { mentions: submit.mentions } : {}),
+        ...(submit.groupMention ? { groupMention: submit.groupMention } : {}),
+        ...(submit.userGroups ? { userGroups: submit.userGroups } : {}),
         ...(rootId !== undefined ? { rootId } : {}),
         ...(rootId !== undefined && alsoToChannel ? { alsoToChannel: true } : {}),
       };
@@ -348,9 +397,19 @@ export function TeamRelayConversationPane({
     return ok;
   };
 
-  const imagePreviews = usePingImagePreviews(environmentId);
+  const imagePreviews = pingFilesImagePreviews(
+    environmentId,
+    filesEnabled,
+    usePingImagePreviews(environmentId),
+  );
 
   const download = async (attachment: TeamRelayAttachment) => {
+    setFailure(null);
+    if (filesEnabled) {
+      const result = await triggerPingFileDownload(environmentId, attachment, messages);
+      if (!result.ok) setFailure(result.error);
+      return;
+    }
     const result = await act({ _tag: "download", sha256: attachment.sha256 });
     if (result?.file) saveBase64File(attachment.name, result.file.mime, result.file.dataBase64);
   };
@@ -427,7 +486,11 @@ export function TeamRelayConversationPane({
       });
     },
     onDownload: (attachment) => void download(attachment),
-    imagePreviews,
+    filesEnabled,
+    onPreviewFile: filesEnabled ? (attachment) => setPreviewingFile({ attachment }) : undefined,
+    onShareFile:
+      filesEnabled && groupId !== null ? (attachment) => setSharingFile(attachment) : undefined,
+    ...(previewsShown ? { imagePreviews } : {}),
     onAnswer: (approval, decision, writeWindow) =>
       void act({
         _tag: "threadAction",
@@ -489,6 +552,22 @@ export function TeamRelayConversationPane({
 
   const writeWindows = activeWriteWindows(items, overview.me, Math.floor(presenceNow / 1000));
 
+  const jumpToMessage = (messageId: string) => {
+    setActiveTab("messages");
+    const loaded = stream.find((candidate) => candidate.id === messageId);
+    if (loaded) {
+      setSourceShown(messageId);
+      requestAnimationFrame(() => {
+        void list.current?.scrollToItem({ item: loaded, animated: false, viewPosition: 0.3 });
+      });
+      return;
+    }
+    void navigate({
+      to: "/ping/chat",
+      search: { c: conversationKey, m: messageId },
+    });
+  };
+
   const header = (
     <TeamRelayConversationHeader
       presence={live.data?.presence}
@@ -502,6 +581,7 @@ export function TeamRelayConversationPane({
       onSearch={onSearch}
       onDetails={() => setInfoOpen(true)}
       threadOpen={threadRoot !== null}
+      hidePinsButton={filesEnabled}
     />
   );
 
@@ -539,6 +619,7 @@ export function TeamRelayConversationPane({
       closeThread();
       return;
     }
+    if (!onMessagesTab) return;
     setHoldRead(false);
     setBoundary(undefined);
     const cursor = nextReadCursor(items, holdRead ? undefined : channel?.readCursor);
@@ -571,180 +652,222 @@ export function TeamRelayConversationPane({
           )}
         >
           {header}
-          {children}
-          <section
-            aria-label={title}
-            className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col"
-          >
-            {jump && jumpIndex === -1 ? (
-              <p
-                className="border-b bg-muted/40 px-3 py-1.5 text-messaging-muted text-xs @md/pane:px-5"
-                role="status"
-              >
-                {gt`That message is further back. Scroll up to find it.`}
-              </p>
-            ) : null}
-            <TeamRelayTimeline
-              listRef={list}
-              status={
-                newest.isPending && newest.data === null
-                  ? "loading"
-                  : newest.error && newest.data === null
-                    ? "error"
-                    : "ready"
-              }
-              error={newest.error}
-              onRetry={() => newest.refresh()}
-              stream={stream}
-              replies={replies}
-              overview={overview}
-              intro={
-                hasMore ? null : (
-                  <TeamRelayConversationIntro
-                    presence={live.data?.presence}
-                    overview={overview}
-                    conversation={conversation}
-                    channel={channel}
-                    title={title}
-                    canEdit={channel !== undefined && member && !archived}
-                    onAddPeople={() => setInfoOpen(true)}
-                    onEditDetails={() => setInfoOpen(true)}
-                  />
-                )
-              }
-              firstUnread={firstUnread}
-              jumpIndex={jumpIndex}
-              highlightedId={sourceShown ?? jump?.messageId}
-              today={today}
-              loadingOlder={loadingOlder}
-              awayFromEnd={awayFromEnd !== null}
-              newCount={newCount}
-              can={can}
-              handlers={handlers}
-              busy={busy}
-              onAwayChange={(away) => setAwayFromEnd(away ? stream.at(-1)!.id : null)}
-              onStartReached={() => void loadOlder()}
-              receipt={
-                receipt
-                  ? {
-                      messageId: receipt.messageId,
-                      line: <TeamRelayReadReceiptLine summary={receipt} overview={overview} />,
-                    }
-                  : null
-              }
-            />
-            {writeWindows.map((window) => (
-              <TeamRelayWriteWindowBar
-                key={window.grantId}
-                expiresAt={window.expiresAt}
-                busy={busy}
-                onEnd={() =>
-                  void act({
-                    _tag: "threadAction",
-                    groupId: window.groupId,
-                    action: "answer_approval",
-                    endWriteWindow: window.grantId,
-                  })
-                }
+          {filesEnabled && groupId !== null ? (
+            <>
+              <PingConversationTabs
+                active={activeTab}
+                onChange={setActiveTab}
+                pinCount={channel?.pins?.length ?? 0}
               />
-            ))}
-            <div className="w-full px-3 pt-2 pb-3 @md/pane:px-5">
-              <div className="chat-content-lane">
-                {archived ? (
-                  <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
-                    <ArchiveIcon aria-hidden className="size-4" />
-                    <span className="flex-1">{gt`This channel is archived. Its history is kept forever and can't be changed.`}</span>
-                    {isOrgAdmin ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          void refreshing({ _tag: "restoreChannel", groupId: groupId! })
-                        }
-                      >
-                        <T>Restore channel</T>
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : !member ? (
-                  <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
-                    <span className="flex-1">{gt`Join ${{ channel: channelLabel }} to post here.`}</span>
-                    {channel?.kind === "public" ? (
-                      <Button
-                        size="xs"
-                        disabled={busy}
-                        onClick={() => void refreshing({ _tag: "join", groupId: channel.groupId })}
-                      >
-                        <T context="join a chat channel">Join</T>
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : pingRepliesOnly(channel) && editing === null ? (
-                  <p className="text-messaging-muted text-sm">
-                    <T>Only admins can post here. You can reply in threads.</T>
-                  </p>
-                ) : (
-                  <div className="relative">
-                    <TeamRelayTypingIndicator live={live.data} overview={overview} />
-                    <TeamRelayComposer
-                      key={editing?.id ?? "new"}
-                      onTyping={editing === null ? onTyping : undefined}
-                      banner={
-                        editing !== null ? (
-                          <div className="flex px-2 items-center gap-2 text-messaging-muted text-xs">
-                            <T>
-                              Editing a message. Others see it marked edited; the original is kept.
-                            </T>
-                            <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
-                              <T>Cancel</T>
-                            </Button>
-                          </div>
-                        ) : null
-                      }
-                      drafts={drafts}
-                      draftKey={editing ? null : conversationKey}
-                      environmentId={environmentId}
+              <PingBookmarksBar environmentId={environmentId} groupId={groupId} canEdit={canPost} />
+              {activeTab !== "messages" && failure ? (
+                <p
+                  className="border-b border-destructive/30 bg-destructive/5 px-3 py-1.5 text-destructive text-xs @md/messaging:px-5"
+                  role="alert"
+                >
+                  {failure}
+                </p>
+              ) : null}
+            </>
+          ) : null}
+          {children}
+          {filesEnabled && groupId !== null && activeTab !== "messages" ? (
+            <PingConversationTabPanel
+              activeTab={activeTab}
+              environmentId={environmentId}
+              groupId={groupId}
+              overview={overview}
+              canPin={can.pin}
+              onPreview={(attachment, messageId) => setPreviewingFile({ attachment, messageId })}
+              onDownload={(attachment) => void download(attachment)}
+              onShare={setSharingFile}
+              onJump={jumpToMessage}
+              onChanged={onOverviewChanged}
+            />
+          ) : (
+            <section
+              aria-label={title}
+              role={filesEnabled ? "tabpanel" : undefined}
+              id={filesEnabled ? "ping-tabpanel-messages" : undefined}
+              aria-labelledby={filesEnabled ? "ping-tab-messages" : undefined}
+              className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col"
+            >
+              {jump && jumpIndex === -1 ? (
+                <p
+                  className="border-b bg-muted/40 px-3 py-1.5 text-messaging-muted text-xs @md/pane:px-5"
+                  role="status"
+                >
+                  {gt`That message is further back. Scroll up to find it.`}
+                </p>
+              ) : null}
+              <TeamRelayTimeline
+                listRef={list}
+                status={
+                  newest.isPending && newest.data === null
+                    ? "loading"
+                    : newest.error && newest.data === null
+                      ? "error"
+                      : "ready"
+                }
+                error={newest.error}
+                onRetry={() => newest.refresh()}
+                stream={stream}
+                replies={replies}
+                overview={overview}
+                intro={
+                  hasMore ? null : (
+                    <TeamRelayConversationIntro
+                      presence={live.data?.presence}
                       overview={overview}
-                      groupId={groupId}
-                      channelName={channelLabel}
-                      members={channel?.members ?? []}
-                      initialDraft={
-                        editing?.forwarded
-                          ? teamRelayForwardComment(editing.content)
-                          : (editing?.content ?? "")
-                      }
-                      autoFocus={editing !== null}
-                      label={gt`Message ${{ channel: channelLabel }}`}
-                      placeholder={
-                        confidential
-                          ? gt`Confidential message`
-                          : gt`Message ${{ channel: channelLabel }}`
-                      }
-                      submitLabel={editing !== null ? gt`Save` : gt`Send`}
-                      allowAttachments={plain && editing === null}
-                      allowMentions={plain && editing === null}
-                      busy={busy}
-                      onSubmit={(submit) => send(submit)}
-                      onEditLast={plain ? editLast : undefined}
-                      onEscape={editing !== null ? () => setEditing(null) : undefined}
-                      invite={editing === null ? invite : undefined}
+                      conversation={conversation}
+                      channel={channel}
+                      title={title}
+                      canEdit={channel !== undefined && member && !archived}
+                      onAddPeople={() => setInfoOpen(true)}
+                      onEditDetails={() => setInfoOpen(true)}
                     />
-                    {confidential ? (
-                      <p className="mt-1 text-messaging-muted text-xs">
-                        {gt`Only you and this person can read it. Files, threads and reactions aren't available in confidential DMs.`}
-                      </p>
-                    ) : null}
-                  </div>
-                )}
-                {failure ? (
-                  <p className="mt-1 text-destructive text-xs" role="alert">
-                    {failure}
-                  </p>
-                ) : null}
+                  )
+                }
+                firstUnread={firstUnread}
+                jumpIndex={jumpIndex}
+                highlightedId={sourceShown ?? jump?.messageId}
+                today={today}
+                loadingOlder={loadingOlder}
+                awayFromEnd={awayFromEnd !== null}
+                newCount={newCount}
+                can={can}
+                handlers={handlers}
+                busy={busy}
+                onAwayChange={(away) => setAwayFromEnd(away ? stream.at(-1)!.id : null)}
+                onStartReached={() => void loadOlder()}
+                receipt={
+                  receipt
+                    ? {
+                        messageId: receipt.messageId,
+                        line: <TeamRelayReadReceiptLine summary={receipt} overview={overview} />,
+                      }
+                    : null
+                }
+                localReplies={slash.repliesIn(placeOf(null))}
+              />
+              {writeWindows.map((window) => (
+                <TeamRelayWriteWindowBar
+                  key={window.grantId}
+                  expiresAt={window.expiresAt}
+                  busy={busy}
+                  onEnd={() =>
+                    void act({
+                      _tag: "threadAction",
+                      groupId: window.groupId,
+                      action: "answer_approval",
+                      endWriteWindow: window.grantId,
+                    })
+                  }
+                />
+              ))}
+              <div className="w-full px-3 pt-2 pb-3 @md/pane:px-5">
+                <div className="chat-content-lane">
+                  {archived ? (
+                    <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
+                      <ArchiveIcon aria-hidden className="size-4" />
+                      <span className="flex-1">{gt`This channel is archived. Its history is kept forever and can't be changed.`}</span>
+                      {isOrgAdmin ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            void refreshing({ _tag: "restoreChannel", groupId: groupId! })
+                          }
+                        >
+                          <T>Restore channel</T>
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : !member ? (
+                    <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
+                      <span className="flex-1">{gt`Join ${{ channel: channelLabel }} to post here.`}</span>
+                      {channel?.kind === "public" ? (
+                        <Button
+                          size="xs"
+                          disabled={busy}
+                          onClick={() =>
+                            void refreshing({ _tag: "join", groupId: channel.groupId })
+                          }
+                        >
+                          <T context="join a chat channel">Join</T>
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : pingRepliesOnly(channel) && editing === null ? (
+                    <p className="text-messaging-muted text-sm">
+                      <T>Only admins can post here. You can reply in threads.</T>
+                    </p>
+                  ) : (
+                    <div className="relative">
+                      <TeamRelayTypingIndicator live={live.data} overview={overview} />
+                      <TeamRelayComposer
+                        key={editing?.id ?? "new"}
+                        onTyping={editing === null ? onTyping : undefined}
+                        banner={
+                          editing !== null ? (
+                            <div className="flex px-2 items-center gap-2 text-messaging-muted text-xs">
+                              <T>
+                                Editing a message. Others see it marked edited; the original is
+                                kept.
+                              </T>
+                              <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
+                                <T>Cancel</T>
+                              </Button>
+                            </div>
+                          ) : null
+                        }
+                        drafts={drafts}
+                        draftKey={editing ? null : conversationKey}
+                        environmentId={environmentId}
+                        overview={overview}
+                        groupId={groupId}
+                        channelName={channelLabel}
+                        members={channel?.members ?? []}
+                        initialDraft={
+                          editing?.forwarded
+                            ? teamRelayForwardComment(editing.content)
+                            : (editing?.content ?? "")
+                        }
+                        autoFocus={editing !== null}
+                        label={gt`Message ${{ channel: channelLabel }}`}
+                        placeholder={
+                          confidential
+                            ? gt`Confidential message`
+                            : gt`Message ${{ channel: channelLabel }}`
+                        }
+                        submitLabel={editing !== null ? gt`Save` : gt`Send`}
+                        allowAttachments={plain && editing === null}
+                        allowMentions={plain && editing === null}
+                        busy={busy}
+                        onSubmit={(submit) => send(submit)}
+                        onEditLast={plain ? editLast : undefined}
+                        onEscape={editing !== null ? () => setEditing(null) : undefined}
+                        invite={editing === null ? invite : undefined}
+                        commands={editing === null ? slash.commandsIn(placeOf(null)) : undefined}
+                        groups={editing === null ? groups : undefined}
+                      />
+                      {confidential ? (
+                        <p className="mt-1 text-messaging-muted text-xs">
+                          {gt`Only you and this person can read it. Files, threads and reactions aren't available in confidential DMs.`}
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+                  {failure ? (
+                    <p className="mt-1 text-destructive text-xs" role="alert">
+                      {failure}
+                    </p>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
+          )}
         </div>
         {threadRoot !== null && groupId !== null ? (
           <TeamRelayThreadDrawer
@@ -769,6 +892,9 @@ export function TeamRelayConversationPane({
                 : undefined
             }
             onClose={closeThread}
+            commands={slash.commandsIn(placeOf(threadRoot))}
+            groups={groups}
+            localReplies={slash.repliesIn(placeOf(threadRoot))}
             onInvite={
               invite && !confidential ? () => setInviting({ rootId: threadRoot }) : undefined
             }
@@ -797,13 +923,36 @@ export function TeamRelayConversationPane({
             }}
           />
         ) : null}
+        {slash.dialog}
         {forwarding !== null && groupId !== null ? (
           <TeamRelayForwardDialog
             environmentId={environmentId}
             overview={overview}
             sourceGroupId={groupId}
             message={forwarding}
+            filesEnabled={filesEnabled}
             onClose={() => setForwarding(null)}
+          />
+        ) : null}
+        {previewingFile !== null ? (
+          <PingFilesPreviewDialog
+            environmentId={environmentId}
+            attachment={previewingFile.attachment}
+            onDownload={() => void download(previewingFile.attachment)}
+            onShare={groupId !== null ? () => setSharingFile(previewingFile.attachment) : undefined}
+            onJump={
+              previewingFile.messageId ? () => jumpToMessage(previewingFile.messageId!) : undefined
+            }
+            onClose={() => setPreviewingFile(null)}
+          />
+        ) : null}
+        {sharingFile !== null && groupId !== null ? (
+          <TeamRelayShareFileDialog
+            environmentId={environmentId}
+            overview={overview}
+            sourceGroupId={groupId}
+            attachment={sharingFile}
+            onClose={() => setSharingFile(null)}
           />
         ) : null}
         <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
