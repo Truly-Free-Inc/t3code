@@ -1,0 +1,185 @@
+// oxlint-disable effecttsgo/global-timers -- Follows the pointer only while a card is on screen.
+import {
+  moveTandemCardAside,
+  type PlacedTandemCard,
+  placeTandemCards,
+  type Rect,
+  rectContains,
+  tandemCardUnderPointer,
+} from "@t3tools/client-runtime/tandem-card-placement";
+import type { TandemCard } from "@t3tools/contracts/tandemSession";
+import * as Electron from "electron";
+import { msg } from "gt-i18n";
+
+import { m } from "../i18n/messages.ts";
+import type { TandemCardFace, TandemWindowMessage } from "./TandemWindowMessages.ts";
+import { type CreateTandemWindow, TandemWindow } from "./TandemWindow.ts";
+
+const FOLLOW_MS = 100;
+const CLOSE_SIZE = 22;
+
+const headingOf = ({ action, to }: NonNullable<TandemCard["approval"]>) => {
+  switch (action) {
+    case "send":
+      return m(msg`Send to ${{ to }}`);
+    case "delete":
+      return m(msg`Delete · ${{ to }}`);
+    case "buy":
+      return m(msg`Buy · ${{ to }}`);
+    case "change-access":
+      return m(msg`Change access · ${{ to }}`);
+  }
+};
+
+const faceOf = (card: TandemCard, rev: number): TandemCardFace => ({
+  id: card.id,
+  rev,
+  kind: card.kind,
+  asking: card.approval !== undefined,
+  lines:
+    card.approval === undefined
+      ? [{ text: card.text, look: "body" }]
+      : [
+          { text: headingOf(card.approval), look: "heading" as const },
+          { text: card.approval.what, look: "body" as const },
+          { text: card.text, look: "note" as const },
+        ].filter(({ text }) => text !== ""),
+});
+
+/** On the top right corner of its card. */
+const closeButtonOf = (card: Rect): Rect => ({
+  x: card.x + card.width - CLOSE_SIZE + 7,
+  y: card.y - 7,
+  width: CLOSE_SIZE,
+  height: CLOSE_SIZE,
+});
+
+/**
+ * Every card near the cursor, in one window over the free area of the display the user is on. Clicks
+ * go through it, except on the close button.
+ */
+export class TandemCardsWindow {
+  private readonly page: TandemWindow;
+  /** The pill and the reader, which cards keep clear of. */
+  private readonly avoiding: () => ReadonlyArray<Rect>;
+  private readonly onShown: (card: TandemCard) => void;
+  private readonly cards = new Map<string, { readonly card: TandemCard; readonly rev: number }>();
+  private placed: ReadonlyArray<PlacedTandemCard> = [];
+  private displayId: number | undefined;
+  private closing: string | null = null;
+  private following: ReturnType<typeof setInterval> | undefined;
+  private rev = 0;
+  /** The agent has the pointer, so where it goes says nothing about the user. */
+  pointerIsAgents = false;
+
+  constructor(
+    create: CreateTandemWindow,
+    preload: string,
+    avoiding: () => ReadonlyArray<Rect>,
+    onShown: (card: TandemCard) => void,
+  ) {
+    this.avoiding = avoiding;
+    this.onShown = onShown;
+    this.page = new TandemWindow(create, preload, "cards", false, (message) =>
+      this.onMessage(message),
+    );
+    this.page.window.setIgnoreMouseEvents(true);
+  }
+
+  show(card: TandemCard) {
+    this.cards.set(card.id, { card, rev: ++this.rev });
+    this.draw();
+  }
+
+  clear(id: string) {
+    if (!this.cards.delete(id)) return;
+    this.placed = this.placed.filter((card) => card.id !== id);
+    if (this.closing === id) this.closing = null;
+    this.draw();
+    this.settle();
+  }
+
+  destroy() {
+    clearInterval(this.following);
+    this.page.destroy();
+  }
+
+  /** Finds a place for every card without one that still fits the display the user is on. */
+  settle() {
+    if (this.placed.length === 0) {
+      clearInterval(this.following);
+      this.following = undefined;
+      return this.page.hide();
+    }
+    const cursor = Electron.screen.getCursorScreenPoint();
+    const display = Electron.screen.getDisplayNearestPoint(cursor);
+    const room = display.workArea;
+    this.displayId = display.id;
+    this.placed = placeTandemCards(this.placed, { cursor, room, avoiding: this.avoiding() });
+    this.page.move(room);
+    this.page.show();
+    this.following ??= setInterval(() => this.follow(), FOLLOW_MS);
+    this.sendPlaces();
+  }
+
+  private draw() {
+    this.page.send({
+      view: "cards",
+      cards: [...this.cards.values()].map(({ card, rev }) => faceOf(card, rev)),
+    });
+  }
+
+  private sendPlaces() {
+    const origin = this.page.window.getBounds();
+    const closing = this.placed.find(({ id }) => id === this.closing)?.rect ?? null;
+    const button = closing === null ? null : closeButtonOf(closing);
+    this.page.send({
+      view: "places",
+      closeLabel: m(msg("Close")),
+      places: this.placed.flatMap(({ id, rect }) => {
+        const card = this.cards.get(id);
+        return rect === null || card === undefined
+          ? []
+          : [{ id, rev: card.rev, x: rect.x - origin.x, y: rect.y - origin.y }];
+      }),
+      close: button === null ? null : { x: button.x - origin.x, y: button.y - origin.y },
+    });
+  }
+
+  private follow() {
+    const cursor = Electron.screen.getCursorScreenPoint();
+    if (Electron.screen.getDisplayNearestPoint(cursor).id !== this.displayId) return this.settle();
+    const closing = this.placed.find(({ id }) => id === this.closing)?.rect ?? null;
+    const onButton =
+      !this.pointerIsAgents && closing !== null && rectContains(closeButtonOf(closing), cursor);
+    this.page.window.setIgnoreMouseEvents(!onButton);
+    if (onButton) return;
+    const under = this.pointerIsAgents ? null : tandemCardUnderPointer(this.placed, cursor);
+    if (under?.todo === "move") {
+      this.placed = moveTandemCardAside(this.placed, under.id);
+      return this.settle();
+    }
+    const offered =
+      under !== null && this.cards.get(under.id)?.card.approval === undefined ? under.id : null;
+    if (offered === this.closing) return;
+    this.closing = offered;
+    this.sendPlaces();
+  }
+
+  private onMessage(message: TandemWindowMessage) {
+    if (message.type === "close") {
+      if (this.closing !== null) this.clear(this.closing);
+      this.page.window.setIgnoreMouseEvents(true);
+      return;
+    }
+    if (message.type !== "measured" && message.type !== "shown") return;
+    const known = this.cards.get(message.id);
+    if (known?.rev !== message.rev) return;
+    if (message.type === "shown") return this.onShown(known.card);
+    const size = { width: message.width, height: message.height };
+    this.placed = this.placed.some(({ id }) => id === message.id)
+      ? this.placed.map((card) => (card.id === message.id ? { ...card, size } : card))
+      : [...this.placed, { id: message.id, size, rect: null, movedAside: false }];
+    this.settle();
+  }
+}

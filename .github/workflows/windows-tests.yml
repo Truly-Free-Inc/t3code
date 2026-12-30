@@ -21,7 +21,7 @@ on:
         type: string
         default: ""
       desktop-control-smoke:
-        description: "Build Tandem's Windows helper (native/desktop-control-win) and drive it on the runner's desktop instead of running tests."
+        description: "Drive Tandem's Windows helper (native/desktop-control-win) and its pill and cards on the runner's desktop instead of running tests."
         type: boolean
         default: false
 
@@ -131,6 +131,43 @@ jobs:
         with:
           name: desktop-control-win-capture
           path: native/desktop-control-win/capture.jpg
+          if-no-files-found: ignore
+
+  tandem-windows-smoke:
+    name: Tandem pill and cards smoke
+    if: ${{ inputs.desktop-control-smoke }}
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+ and install
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter={./apps/desktop}... --filter=@t3tools/shared... --filter=@t3tools/monorepo
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter "@t3tools/desktop" ensure:electron
+
+      - name: Open the windows
+        shell: pwsh
+        timeout-minutes: 5
+        working-directory: apps/desktop
+        run: vp exec node scripts/tandem-windows-smoke.mjs tandem-smoke
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-windows-smoke
+          path: apps/desktop/tandem-smoke
           if-no-files-found: ignore
 
   # The release cross-builds the helper on Linux (scripts/build-desktop-artifact.ts); prove that path.

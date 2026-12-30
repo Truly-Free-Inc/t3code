@@ -1,8 +1,10 @@
 import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
 import {
+  hasTandemLiveSession,
   hasTandemPill,
   isTandemEnabled,
   TANDEM_STREAM_FPS_OPTIONS,
+  tandemLiveSessionOnWindows,
   tandemVoiceModePatch,
 } from "@t3tools/client-runtime/tandem-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -63,10 +65,11 @@ export function TandemSettingsPanel() {
       </TandemNotice>
     );
   }
-  const pill = connectedEnvironments.some(
-    (environment) =>
-      isTandemEnabled(environment.serverConfig) && hasTandemPill(environment.serverConfig),
-  );
+  const configs = connectedEnvironments
+    .map((environment) => environment.serverConfig)
+    .filter(isTandemEnabled);
+  const pill = configs.some(hasTandemPill);
+  const liveSession = configs.some(hasTandemLiveSession);
   return (
     <SettingsPageContainer>
       {pill ? (
@@ -77,6 +80,7 @@ export function TandemSettingsPanel() {
       <SettingsSection {...subsection("tandem-voice")}>
         <TandemVoiceSettings />
         {pill ? <VoiceRows /> : null}
+        {liveSession ? <LiveSessionRow onMac={pill} /> : null}
       </SettingsSection>
       <SettingsSection {...subsection("tandem-answers")}>
         <TandemMemorySettings />
@@ -168,21 +172,35 @@ function VoiceRows() {
           />
         }
       />
-      <SettingsRow
-        serverScoped
-        {...searchableSetting("tandem-live-session")}
-        settingKeys={["tandemLiveSession"]}
-        description={gt`Tandem works while you talk: it starts before you finish, takes additions and corrections as you say them, and runs several things at once. What you say to the pill goes to a fast model on a subscription you're signed in to. Press Control twice to start or stop listening, or tap Control and then hold it to talk. The voice options above for listening don't apply while this is on.`}
-        control={
-          <ScopedSwitch
-            settingKeys={["tandemLiveSession"]}
-            checked={settings.tandemLiveSession}
-            onCheckedChange={(checked) => updateSettings({ tandemLiveSession: Boolean(checked) })}
-            aria-label={gt`Live session (experimental)`}
-          />
-        }
-      />
     </>
+  );
+}
+
+function LiveSessionRow({ onMac }: { readonly onMac: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-live-session")}
+      settingKeys={["tandemLiveSession"]}
+      description={
+        onMac
+          ? gt`Tandem works while you talk: it starts before you finish, takes additions and corrections as you say them, and runs several things at once. What you say to the pill goes to a fast model on a subscription you're signed in to. Press Control twice to start or stop listening, or tap Control and then hold it to talk. The voice options above for listening don't apply while this is on.`
+          : m(tandemLiveSessionOnWindows())
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemLiveSession"]}
+          checked={settings.tandemLiveSession}
+          onCheckedChange={(checked) => updateSettings({ tandemLiveSession: Boolean(checked) })}
+          aria-label={gt`Live session (experimental)`}
+        />
+      }
+    />
   );
 }
 
