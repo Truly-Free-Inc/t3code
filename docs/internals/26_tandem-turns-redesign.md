@@ -8,8 +8,8 @@ Status: design, phase 1 of the work. Nothing here is built. It starts from the c
 
 Braden's decisions (2026-12-29):
 
-- **Tandem stops being a thread.** It becomes an always-on live session inside The Hub's server.
-  The session holds the bubble board and the control queue. Bubbles do their heavy work in normal
+- **Tandem leaves the thread (decided).** In Braden's words: "Tandem becomes an always-on live
+  session whenever it's active, hosted by the Hub's server." The session holds the bubble board and the control queue. Bubbles do their heavy work in normal
   threads on the user's own subscription models, and those threads are the record. The pill and the
   screen show live status, answers and the board, with no chat to scroll.
 - **The main path is a phone call to our AI cluster.** Self-hosted streaming speech-to-text and a
@@ -313,8 +313,23 @@ bubble supersedes the older one:
   the chosen rate (open question 17);
 - a `reply` waits for the pause, so newer words simply replace it before it is spoken.
 
-**Model.** Qwen3-8B (Q4) on a llama.cpp server, one slot per caller (16 slots on a mini), fed each
-word as it arrives. The reply is forced to start with the tool-call opening, so the model can only
+**Model (open: which one).** The design does not depend on which model wins. Whatever runs the
+orchestrator must: keep one slot per caller with its prefix cached, so words can be appended as they
+settle and cut back on a rewrite; take a forced start to its reply (the tool-call opening) so it can
+only pick an action; answer `keep` in one token; and decode the action name fast enough at the
+chosen decision rate and caller count. Candidates:
+
+- **Qwen3-8B (Q4)**, measured in the spike below; the current default.
+- **Qwen3-4B**, measured on the small board only; more callers per mini.
+- **Qwen4-35B-A3B**, a new candidate: a mixture-of-experts model that, as its name says, holds about
+  35B weights and uses about 3B per token. Its facts and the memory situation on each mini are on
+  Braden's notes page under "Could we use Qwen4 for the orchestrator?". Not measured here.
+
+The choice is open question 1, settled by the same tests for each: first token and action name with
+words streamed in, the busy-board add-versus-steer test, and callers per mini at the chosen rate.
+
+The spike's setup: Qwen3-8B (Q4) on a llama.cpp server, one slot per caller (16 slots on a mini),
+fed each word as it arrives. The reply is forced to start with the tool-call opening, so the model can only
 pick an action. **The session acts on the action name as soon as it is decoded** and the arguments
 follow; for `steer` that means the bubble's slice is cancelled before the fix text is complete.
 Arguments stay short, because the full tool call is what slows down first under load. Speech-to-text
@@ -623,8 +638,9 @@ The board, event and action contracts go in `packages/contracts` so every client
 
 ## External dependencies
 
-- **Our AI cluster:** mini-1 (M5 Pro, 64 GB) with Parakeet TDT v2 on CPU and Qwen3-8B Q4 on
-  llama.cpp, 16 slots; mini-4 as a second box once its memory is freed.
+- **Our AI cluster:** mini-1 (M5 Pro, 64 GB) with Parakeet TDT v2 on CPU and the orchestrator
+  model on llama.cpp (Qwen3-8B Q4 with 16 slots in the spike; the model is open); mini-4 as a second
+  box once its memory is freed.
 - **TruSphere:** call grants (the rollout list), a concurrent live relay lane, refusals when full.
 - **The user's subscription:** every bubble, and the fallback orchestrator.
 - **Kokoro** for speaking back; **local Parakeet** (`SpeechService`) or **Apple
@@ -691,7 +707,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
    seed `pullRequests` from current snapshots at startup (or persist it) so a restart does not
    re-sight everything. Keep `updatedAt` in the key, so checks failing a second time still ping.
    Failing test first.
-1. **The call, for the first few.** mini-1 with Parakeet TDT v2 and Qwen3-8B (16 slots), launchd,
+1. **The call, for the first few.** mini-1 with Parakeet TDT v2 and the chosen orchestrator model
+   (Qwen3-8B with 16 slots unless another candidate wins the tests), launchd,
    an outbound wss bridge to TruSphere, Grafana metrics. TruSphere grants and relays calls. First,
    measure what the spike could not: the real outside path through TruSphere, real microphones and
    accents, speech-to-text and the model loaded together, live partials whose words change feeding
@@ -711,7 +728,10 @@ phases in this doc; each ships behind the setting and a person turns it on.
 
 ## Decided
 
-- Tandem becomes a live session in the server, not a thread, migrated behind a setting.
+- Tandem leaves the thread: "Tandem becomes an always-on live session whenever it's active, hosted
+  by the Hub's server." Migrated behind a setting.
+- Still open: when there is enough to start a bubble (question 18) and the orchestrator model
+  (question 1); the design is independent of which model wins.
 - The main path is a phone-call-style session on our AI cluster: self-hosted streaming
   speech-to-text and a small self-hosted orchestrator model with incremental prefill, reached
   through TruSphere over one live connection.
@@ -732,8 +752,9 @@ phases in this doc; each ships behind the setting and a person turns it on.
 
 1. **Cluster sizing:** one mini holds about 8 people talking at once (speech-to-text) and about 16
    callers under 500 ms (8B model). Is that enough for the first group, when do we free mini-4, and
-   is p95 pause-to-action ≤ 500 ms the bar for widening the rollout? Qwen3-8B, or Qwen3-4B for more
-   callers once it passes the busy-board test?
+   is p95 pause-to-action ≤ 500 ms the bar for widening the rollout? And which orchestrator model:
+   Qwen3-8B (measured), Qwen3-4B (more callers, once it passes the busy-board test) or
+   Qwen4-35B-A3B (new candidate; memory per mini on the notes page), judged by the same tests?
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the cluster inside the call's audio, or on the Mac?
