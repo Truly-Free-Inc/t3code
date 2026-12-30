@@ -1006,6 +1006,12 @@ it.effect(
         callId: "c1",
         frame: { type: "spoke", text: "Two are incomplete." },
       });
+      // With voice replies off they only read it, and a yes can answer it all the same.
+      yield* session.told("Shall I mail them?", false);
+      assert.deepStrictEqual(yield* line("frame"), {
+        callId: "c1",
+        frame: { type: "shown", text: "Shall I mail them?" },
+      });
     }).pipe(Effect.scoped),
 );
 

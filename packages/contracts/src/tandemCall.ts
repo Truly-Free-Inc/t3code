@@ -105,6 +105,11 @@ export const TandemCallClientFrame = Schema.Union([
   }),
   /** What Tandem is about to say, sent as it starts, so the call knows its own voice from the first word. */
   Schema.Struct({ type: Schema.Literal("spoke"), text: Schema.String }),
+  /**
+   * What Tandem told the user in writing only, sent once they can read it, so a yes from here on can
+   * answer it. An older service ignores it.
+   */
+  Schema.Struct({ type: Schema.Literal("shown"), text: Schema.String }),
 ]);
 export type TandemCallClientFrame = typeof TandemCallClientFrame.Type;
 

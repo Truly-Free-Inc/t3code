@@ -1221,7 +1221,7 @@ export const make = Effect.gen(function* () {
     }, lock.withPermits(1)),
     telling: replies.telling,
     told: Effect.fn("TandemSession.told")(function* (text, aloud) {
-      if (aloud) yield* call.tell({ type: "spoke", text });
+      yield* call.tell({ type: aloud ? "spoke" : "shown", text });
       const at = yield* Clock.currentTimeMillis;
       yield* Ref.update(told, (before) => TandemRelevance.tell(text, { aloud, at }, before));
     }),
