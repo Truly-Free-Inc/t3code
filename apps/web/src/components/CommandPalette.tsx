@@ -322,7 +322,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
-import { usePingSidebarStore } from "./teamRelay/ping/pingSidebarStore";
+import { jumpToPing } from "./teamRelay/ping/pingJump";
 import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
@@ -2281,22 +2281,17 @@ function OpenCommandPaletteDialog(props: {
       activateSidebarMode("messaging", { openSidebar: true });
     },
   });
-  if (teamRelayEnvId && isPingFeatureOn(serverConfigs.get(teamRelayEnvId), "sidebar")) {
-    // A page that took over the Unreads list opens in its place.
-    const unreads = pingViewsOn(serverConfigs.get(teamRelayEnvId)).views.find(
-      (view) => view.replaces === "unread",
-    );
+  const pingConfig = teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null;
+  const pingShortcutsOn = isPingFeatureOn(pingConfig, "shortcuts");
+  if (pingShortcutsOn || isPingFeatureOn(pingConfig, "sidebar")) {
     actionItems.push({
       kind: "action",
       value: "action:ping-unreads",
       searchTerms: ["ping", "jump to unreads", "unread", "messages", "all unreads"],
       title: gt`Ping: Jump to Unreads`,
       icon: <InboxIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        activateSidebarMode("messaging", { openSidebar: true });
-        if (unreads) await navigate({ to: unreads.to });
-        else usePingSidebarStore.getState().requestUnreads(true);
-      },
+      ...(pingShortcutsOn ? { shortcutCommand: "messaging.unreads" as const } : {}),
+      run: async () => jumpToPing("unread", pingConfig, { navigate }),
     });
   }
   actionItems.push({
@@ -2325,7 +2320,7 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
-  for (const view of pingViewsOn(teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null).views) {
+  for (const view of pingViewsOn(pingConfig).views) {
     if (view.id !== "activity" && view.id !== "threads") continue;
     actionItems.push({
       kind: "action",
@@ -2333,6 +2328,7 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: ["ping", "messaging", view.id],
       title: view.id === "activity" ? gt`Jump to Activity` : gt`Jump to Threads`,
       icon: <view.icon className={ITEM_ICON_CLASS} />,
+      ...(pingShortcutsOn ? { shortcutCommand: `messaging.${view.id}` as const } : {}),
       run: async () => {
         syncSidebarModeForSection("messaging");
         await navigate({ to: view.to });

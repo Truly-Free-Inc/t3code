@@ -1,3 +1,4 @@
+import type { PingNotifySynced } from "@t3tools/client-runtime/state/ping-notify";
 import type { TeamRelayIncomingState } from "@t3tools/client-runtime/state/team-relay";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -84,7 +85,9 @@ function message(id: string, extra: Partial<TeamRelayChatMessage> = {}): TeamRel
   };
 }
 
-function setup(options: { readonly doNotDisturb?: boolean } = {}) {
+function setup(
+  options: { readonly doNotDisturb?: boolean; readonly synced?: PingNotifySynced | null } = {},
+) {
   const stack = new AsyncDisposableStack();
   const registry = AtomRegistry.make();
   stack.defer(() => registry.dispose());
@@ -96,6 +99,7 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
   useSidebarModeStore.getState().setMode("messaging");
   const navigate = vi.fn();
   const badge = vi.fn();
+  const syncedAtom = Atom.make(options.synced ?? null);
   const deps: MessagingNotifierDeps = {
     getSettings: () => ({
       notificationMode: "notifications",
@@ -113,6 +117,7 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
     toast: { add: vi.fn(), close: vi.fn() } as never,
     now: () => NOW,
     doNotDisturb: () => options.doNotDisturb === true,
+    synced: () => syncedAtom,
   };
   const router = { navigate } as unknown as AnyRouter;
   let sequence = 0;
@@ -120,6 +125,7 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
   return {
     navigate,
     badge,
+    sync: (synced: PingNotifySynced) => registry.set(syncedAtom, synced),
     start: () => stack.defer(startMessagingNotifications(registry, router, deps)),
     show: (conversationKey: string) =>
       stack.defer(markMessagingConversationOnScreen(conversationKey, false)),
@@ -171,6 +177,28 @@ it("stays quiet under Do Not Disturb but still counts the message", async () => 
   app.receive("g:ann", message(key("1")));
   expect(TestNotification.sent).toEqual([]);
   expect(app.badge).toHaveBeenLastCalledWith(3);
+});
+
+it("follows a mute and a pause made on another computer", async () => {
+  await using app = setup({ synced: { muted: new Map(), prefs: null } });
+  app.start();
+  app.show("g:general");
+  expect(app.badge).toHaveBeenLastCalledWith(2);
+
+  // Muted there: the unread messages leave the badge, a mention still adds to it.
+  app.sync({ muted: new Map([["g:ann", true]]), prefs: null });
+  expect(app.badge).toHaveBeenLastCalledWith(0);
+  app.receive("g:ann", message(key("1")));
+  app.receive("g:ann", message(key("2"), { mentions: [ME] }));
+  expect(app.badge).toHaveBeenLastCalledWith(1);
+
+  app.sync({ muted: new Map(), prefs: { keywords: [], pausedUntil: (NOW + 60) * 1000 } });
+  app.receive("g:ann", message(key("3")));
+  expect(app.badge).toHaveBeenLastCalledWith(4);
+  expect(TestNotification.sent).toEqual([]);
+  app.sync({ muted: new Map(), prefs: { keywords: [], pausedUntil: (NOW - 60) * 1000 } });
+  app.receive("g:ann", message(key("4")));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Ann"]);
 });
 
 it("stays quiet for the conversation on screen and for plain channel messages", async () => {

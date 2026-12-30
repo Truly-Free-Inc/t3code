@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isInPingSchedule,
+  markPingKeywords,
   notificationPrefsChange,
   pingNotify,
   pingPausePresets,
@@ -259,6 +260,19 @@ describe("keywords and preferences", () => {
       "release",
     ]);
     expect(pingKeywordMatcher(["  "])).toBeNull();
+  });
+
+  it("marks keywords as mentions of this person and leaves real mentions whole", () => {
+    const parts = [
+      { text: "The deploy for ", mention: false, start: 0 },
+      { text: "@Deploy Bot", mention: true, start: 15 },
+    ];
+    expect(markPingKeywords(parts, pingKeywordMatcher(["deploy"])!)).toEqual([
+      { text: "The ", mention: false, start: 0 },
+      { text: "deploy", mention: true, start: 4, self: true },
+      { text: " for ", mention: false, start: 10 },
+      parts[1],
+    ]);
   });
 
   it("changes one preference and keeps the others", () => {

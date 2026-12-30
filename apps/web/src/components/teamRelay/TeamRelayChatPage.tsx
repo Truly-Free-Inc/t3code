@@ -42,6 +42,7 @@ import {
   type MessagingDialog,
 } from "./messagingDialog";
 import { parseConversationKey } from "./teamRelayChat.logic";
+import { PingKeywords } from "./ping/PingNotifyKeywords";
 import { usePingMarkAllRead } from "./ping/usePingMarkAllRead";
 import { usePingSidebarWalk } from "./ping/usePingSidebarWalk";
 import { usePingUnreadKeys } from "./ping/usePingUnreadKeys";
@@ -283,31 +284,33 @@ export function TeamRelayChat({
           <EmptyState overview={data} onDialog={setDialog} />
         </>
       ) : (
-        <TeamRelayConversationPane
-          drafts={drafts}
-          key={`${environmentId}:${data.me}:${teamRelayConversationKey(conversation)}:${activeJump?.key ?? 0}`}
-          environmentId={environmentId}
-          overview={data}
-          conversation={conversation}
-          isOrgAdmin={isOrgAdmin}
-          jump={activeJump}
-          onBack={() => {
-            select(null);
-            // Below md the sidebar is a sheet; going back means showing the conversation list.
-            if (isMobile) setOpenMobile(true);
-          }}
-          onSearch={() => setDialog("search")}
-          onOverviewChanged={() => overview.refresh()}
-        >
-          {notice && notice.groupId === groupId ? (
-            <p className="border-b bg-warning-surface px-4 py-1.5 text-xs" role="status">
-              {notice.text}
-              <Button size="xs" variant="link" onClick={() => setNotice(null)}>
-                <T context="dismiss a notice">Dismiss</T>
-              </Button>
-            </p>
-          ) : null}
-        </TeamRelayConversationPane>
+        <PingKeywords environmentId={environmentId}>
+          <TeamRelayConversationPane
+            drafts={drafts}
+            key={`${environmentId}:${data.me}:${teamRelayConversationKey(conversation)}:${activeJump?.key ?? 0}`}
+            environmentId={environmentId}
+            overview={data}
+            conversation={conversation}
+            isOrgAdmin={isOrgAdmin}
+            jump={activeJump}
+            onBack={() => {
+              select(null);
+              // Below md the sidebar is a sheet; going back means showing the conversation list.
+              if (isMobile) setOpenMobile(true);
+            }}
+            onSearch={() => setDialog("search")}
+            onOverviewChanged={() => overview.refresh()}
+          >
+            {notice && notice.groupId === groupId ? (
+              <p className="border-b bg-warning-surface px-4 py-1.5 text-xs" role="status">
+                {notice.text}
+                <Button size="xs" variant="link" onClick={() => setNotice(null)}>
+                  <T context="dismiss a notice">Dismiss</T>
+                </Button>
+              </p>
+            ) : null}
+          </TeamRelayConversationPane>
+        </PingKeywords>
       )}
       {dialog === "search" ? (
         <TeamRelaySearchDialog

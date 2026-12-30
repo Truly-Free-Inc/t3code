@@ -173,7 +173,7 @@ let notificationSequence = 0;
  * notification, which it returns. It asks nothing about Do Not Disturb, a pause or the schedule:
  * those silence messages (`pingNotify` decides that), never something the person asked to be told.
  */
-export function showPingNotice(
+function showPingNotice(
   notice: {
     readonly title: string;
     readonly body: string;

@@ -14,7 +14,11 @@ import type {
   TeamRelayChatMessage,
   TeamRelayChatOverview,
 } from "@t3tools/contracts/teamRelayChat";
-import { cleanPingKeywords, pingKeywordMatcher } from "@t3tools/shared/pingKeywords";
+import {
+  cleanPingKeywords,
+  pingKeywordMatcher,
+  type PingKeywordMatcher,
+} from "@t3tools/shared/pingKeywords";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -172,6 +176,40 @@ export function pingNotify(input: {
       pingQuiet(synced?.prefs ?? null, now * 1000) === null,
   };
 }
+
+interface MessagePart {
+  readonly text: string;
+  readonly mention: boolean;
+  readonly start: number;
+  readonly self?: true;
+}
+
+/** Marks the person's keywords in a message's text as mentions of them, around the real ones. */
+export const markPingKeywords = (
+  parts: ReadonlyArray<MessagePart>,
+  keywords: PingKeywordMatcher,
+): ReadonlyArray<MessagePart> =>
+  parts.flatMap((part) => {
+    if (part.mention) return [part];
+    const marked: MessagePart[] = [];
+    let from = 0;
+    const add = (to: number, isKeyword: boolean) => {
+      if (to > from)
+        marked.push({
+          text: part.text.slice(from, to),
+          mention: isKeyword,
+          start: part.start + from,
+          ...(isKeyword ? { self: true as const } : {}),
+        });
+      from = to;
+    };
+    for (const { start, end } of keywords.ranges(part.text)) {
+      add(start, false);
+      add(end, true);
+    }
+    add(part.text.length, false);
+    return marked;
+  });
 
 // Pause and schedule
 

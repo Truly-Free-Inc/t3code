@@ -61,6 +61,7 @@ import { usePresenceClock } from "./TeamRelayPresence";
 import type { MessagingDialog } from "./messagingDialog";
 import { distinctPeople, personKey, personOf } from "./teamRelayAvatar.logic";
 import { conversationBadge } from "./teamRelayConversationList.logic";
+import { PingPauseMenu } from "./ping/PingNotifyPause";
 import { PingSectionMenu, PingSidebarBar } from "./ping/PingSidebarMenus";
 import {
   openConversationKeys,
@@ -69,6 +70,7 @@ import {
   usePingSidebarStore,
 } from "./ping/pingSidebarStore";
 import { usePingMarkAllRead } from "./ping/usePingMarkAllRead";
+import { usePingNotifications } from "./ping/usePingNotifications";
 import { usePingSidebarDrag } from "./ping/usePingSidebarDrag";
 import { usePingCards, usePingSidebar, usePingSidebarImport } from "./usePingSidebar";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -163,18 +165,22 @@ export function TeamRelayConversationList({
   const { on, layout, change, synced, mutes } = usePingSidebar(environmentId, scope);
   const revealed = usePingSidebarStore((state) => revealedSections(state, scope));
   const toggleRevealed = usePingSidebarStore((state) => state.toggleRevealed);
-  const unreadsRequested = usePingSidebarStore((state) => state.unreadsRequested);
-  const requestUnreads = usePingSidebarStore((state) => state.requestUnreads);
+  const requestedView = usePingSidebarStore((state) => state.requestedView);
+  const requestView = usePingSidebarStore((state) => state.requestView);
+  const notifications = usePingNotifications(environmentId);
+  const pause = notifications ? (
+    <PingPauseMenu notifications={notifications} now={now} variant="sidebar" />
+  ) : null;
   const shortcutsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "shortcuts");
   const markAllRead = usePingMarkAllRead(environmentId);
   const [menu, setMenu] = useState<PingMenuTarget | null>(null);
   const [editor, edit] = useState<SectionEditor | null>(null);
   const [info, setInfo] = useState<{ id: string; leave: boolean } | null>(null);
   const [chosenView, chooseView] = useState<PingView>(null);
-  // The command palette may ask for the Unreads before this list is on screen.
-  const view = unreadsRequested ? "unread" : chosenView;
+  // The command palette or a key may ask for one before this list is on screen.
+  const view = requestedView ?? chosenView;
   const setView = (next: PingView) => {
-    requestUnreads(false);
+    requestView(null);
     chooseView(next);
   };
   const activity = useAtomValue(pingActivity(scope));
@@ -335,6 +341,9 @@ export function TeamRelayConversationList({
             onSelect={select}
           />
         )}
+        {!synced && pause && !query && !view ? (
+          <div className="flex h-7 items-center">{pause}</div>
+        ) : null}
         {synced && !query && !view ? (
           <PingSidebarBar
             synced={synced}
@@ -342,7 +351,9 @@ export function TeamRelayConversationList({
             mutedCount={rows.filter((row) => row.muted).length}
             onManage={() => edit({ mode: "manage" })}
             onMarkAllRead={shortcutsOn ? markAllRead : undefined}
-          />
+          >
+            {pause}
+          </PingSidebarBar>
         ) : null}
         {showGroups &&
         !sections.length &&
