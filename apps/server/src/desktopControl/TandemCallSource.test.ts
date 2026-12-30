@@ -2277,6 +2277,47 @@ it.effect.each(["crashes", "gives an unreadable answer"] as const)(
     }).pipe(Effect.scoped),
 );
 
+it.effect.each([
+  { when: "before the card", card: true, quietMs: 400 },
+  { when: "before the board had it", card: false, quietMs: 800 },
+  { when: "after the card", card: true, quietMs: 0 },
+])("a yes answers a question only if it was said after it: $when", ({ card, quietMs }) =>
+  Effect.gen(function* () {
+    const { hears, decides, told, meantAsked, approvals, session } = yield* texting;
+    yield* TestClock.adjust("10 seconds");
+    yield* decides("c1", "d2", 1, ask());
+    const { id } = (yield* session.board).bubbles[0]!.approval!;
+    yield* TestClock.adjust("300 millis");
+    if (card) yield* approvals.shown(id, 1);
+    yield* TestClock.adjust("200 millis");
+    yield* hears("c1", 200, "yes", { utterance: 2, final: true, quietMs });
+    yield* decides("c1", "d3", 200, yes());
+    yield* decides("c1", "d4", 200, yes());
+    const counts = quietMs === 0;
+    assert.strictEqual(yield* Queue.size(meantAsked), counts ? 1 : 0);
+    assert.deepStrictEqual(yield* told, counts ? [GIVEN] : []);
+    if (counts) return;
+    assert.strictEqual((yield* session.board).bubbles[0]!.approval?.id, id);
+    yield* hears("c1", 201, "yes", { utterance: 3, final: true });
+    yield* decides("c1", "d5", 201, yes());
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes to part of a question reaches the bubble in the user's words", () =>
+  Effect.gen(function* () {
+    const { hears, decides, told, approvals, session } = yield* texting;
+    yield* decides("c1", "d2", 1, { ...SEND_SAM, kind: "approve", bubbleId: "b1", to: "Sam, Kim" });
+    yield* approvals.shown((yield* session.board).bubbles[0]!.approval!.id, 1);
+    yield* hears("c1", 2, "Yes, send the one to Sam.", { utterance: 2, final: true });
+    yield* decides("c1", "d3", 2, ask(), yes());
+    const text = (yield* told).join("\n");
+    assert.include(text, "send (Sam, Kim): Running late");
+    assert.include(text, "Yes, send the one to Sam.");
+    assert.include(text, "changed since to: send (Sam): Running late");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("another message refused while a yes is asked about is asked about too", () =>
   Effect.gen(function* () {
     const { hears, decides, meant, meantAsked, approvals, session, report } = yield* texting;

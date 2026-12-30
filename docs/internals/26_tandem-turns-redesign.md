@@ -328,6 +328,13 @@ before the handler):
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
   before it went out. After any other failure it may have happened, and one yes must not do it
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
+- **A yes answers only a question that was there when it was said:** on screen by then or, for one that
+  no screen showed, open on the board. An earlier one leaves the question open. An approval that the
+  model calls an instruction is taken for a request of its own, so an early "yes" labelled that way
+  still counts on the fallback, and on the call goes to the question described below.
+- **A yes reaches the bubble in the user's words** when the question changed after it was shown. With
+  "yes, send the one to Sam" the model makes a question about two people one about Sam, so the
+  bubble gets what was asked, the answer and what it is now, and does what was answered.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. When its answer does neither, or can't be read, the session
   shows the question itself, in the words of the call. A refused call is known by its tool and by

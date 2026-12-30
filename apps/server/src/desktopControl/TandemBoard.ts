@@ -782,9 +782,11 @@ const applyAction = (
       const ground = context.ground(action.words, Records.usesOf(state, open.approval));
       if (ground === undefined) return unchanged;
       if (isUsed(state, action.via, ground, decisionId, open.approval.id)) return unchanged;
+      const yes = context.yes?.(ground);
+      if (yes?.isEarly?.(open.approval.id) === true) return unchanged;
       const given = approve(state, bubble.id, action.via, {
         ...ground,
-        ...context.yes?.(ground),
+        ...yes,
         confirms: context.confirms,
       });
       return tellApproved(
@@ -1025,6 +1027,12 @@ export const waitingKinds = (state: SessionState): ReadonlyArray<TandemIrreversi
 const heldBy = (state: SessionState) =>
   [...state.work].filter(([, { approvals }]) => approvals.some(({ held }) => held !== undefined));
 
+/** Every question that is open, also one behind another. */
+export const openQuestions = (state: SessionState): ReadonlyArray<string> =>
+  [...state.work.values()].flatMap(({ approvals }) =>
+    Records.waitingOn(approvals).map(({ approval }) => approval.id),
+  );
+
 /** Whether an approval waits for the words it rests on. */
 export const hasHeld = (state: SessionState) => heldBy(state).length > 0;
 
@@ -1137,8 +1145,10 @@ export const answered = (
   state: SessionState,
   { bubbleId, held }: Question,
   meant: boolean | undefined,
+  said: string,
 ): Applied => {
-  const given = Records.answered(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, held, meant);
+  const { approvals } = state.work.get(bubbleId) ?? NO_WORK;
+  const given = Records.answered(approvals, held, meant, said);
   if (given === undefined) return { state, effects: [] };
   const next = withApprovals(state, bubbleId, given.records);
   // Nobody said what it was, so their words can still approve this step, and no other.

@@ -50,6 +50,8 @@ export interface ApprovalRecord {
   };
   /** The sentence up to here was no answer to it. */
   readonly noAnswer?: number | undefined;
+  /** Once approved by a yes: the sentence it was in. */
+  readonly answer?: string | undefined;
   /** Once approved: when the words for it were said, so one from before Stop is known. */
   readonly said?: number;
   readonly by?: By;
@@ -248,6 +250,7 @@ const count = (
   via: TandemApprovalVia,
   version: number,
   { said, by }: Pick<Grounds, "said" | "by">,
+  answer?: string,
 ) => ({
   records: records.map((one): ApprovalRecord =>
     one === record
@@ -256,10 +259,11 @@ const count = (
           versions: record.versions,
           said,
           by,
+          answer,
         }
       : one,
   ),
-  told: approvedText(record.versions, version),
+  told: approvedText(record.versions, version, answer),
 });
 
 const isFor =
@@ -396,6 +400,8 @@ export interface Grounds {
   readonly by?: By;
   /** The version on screen as the user said yes. */
   readonly seen?: (approvalId: string) => number | undefined;
+  /** It was said before that question was there, so it answers something else. */
+  readonly isEarly?: (approvalId: string) => boolean;
   /** Words up to here can still change, and it counts once they no longer can. */
   readonly unsettled?: number | undefined;
   /** How far the model has read, where that is not up to `unsettled`. */
@@ -507,6 +513,7 @@ export interface Hearing {
   readonly over?: boolean;
   /** Where the sentence with a word ends. */
   readonly endOf: (word: number) => number | "open" | "lost";
+  readonly sentence?: (word: number) => string;
 }
 
 /** Whether they meant this step is asked before their words count. */
@@ -562,7 +569,8 @@ export const settle = (
     const whole = end !== undefined || readTo === undefined || readTo > words;
     const counts = sentence === "finished" && settled >= words && whole;
     if (typeof end === "number" ? end <= read : counts) {
-      const counted = count(next, record, via, version, record.held);
+      const answer = isAnswer(record.held) ? hearing.sentence?.(words - 1) : undefined;
+      const counted = count(next, record, via, version, record.held, answer);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
     } else if (over || end === "lost") {
@@ -593,10 +601,11 @@ export const answered = (
   records: Records,
   held: Held,
   meant: boolean | undefined,
+  said?: string,
 ): Approved | undefined => {
   const record = records.find((one) => one.held === held);
   if (record === undefined || !isPending(record)) return undefined;
-  if (meant === true) return count(records, record, held.via, held.version, held);
+  if (meant === true) return count(records, record, held.via, held.version, held, said);
   const { held: _, ...asked } = record;
   const left = meant === false ? { ...asked, noAnswer: held.asked } : asked;
   return { records: records.map((one) => (one === record ? left : one)), told: undefined };
@@ -614,7 +623,7 @@ export const stepText = ({ action, what, to }: Step) => `${VERB[action]} (${to})
 /** Every approval begins with this; the bubble's rules name it. */
 export const APPROVED = "[Approved by the user]";
 
-function approvedText(versions: ReadonlyArray<Step>, version: number) {
+function approvedText(versions: ReadonlyArray<Step>, version: number, answer = "") {
   const seen = versions[version - 1];
   if (seen === undefined) return undefined;
   const latest = versions.at(-1);
@@ -623,17 +632,17 @@ function approvedText(versions: ReadonlyArray<Step>, version: number) {
     ...(latest === undefined || latest === seen
       ? []
       : [
-          `They said yes to exactly that, and it has changed since to: ${stepText(latest)}\nDo what they said yes to, then edit it to match the change, or follow up if it can't be edited. That needs no second yes.`,
+          `They were asked exactly that${answer === "" ? "" : ` and answered: "${answer}"`}. It has changed since to: ${stepText(latest)}\nIf their answer is a yes to only a part of it, or changes it, do just what they answered. If it changed after their answer, do what they said yes to, then edit it to match the change, or follow up if it can't be edited. That needs no second yes.`,
         ]),
   ].join("\n\n");
 }
 
 /** What was approved, for a bubble that takes over another's work. */
 export const approvedTexts = (records: Records) =>
-  records.flatMap(({ approval, versions }) =>
+  records.flatMap(({ approval, versions, answer }) =>
     approval.approved === undefined
       ? []
-      : (approvedText(versions, approval.approved.version) ?? []),
+      : (approvedText(versions, approval.approved.version, answer) ?? []),
   );
 
 /** What the rest of an answer means for one of its actions. */
