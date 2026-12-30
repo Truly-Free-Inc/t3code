@@ -19,7 +19,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { PingFeature } from "@t3tools/contracts/pingFeatures";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
   teamRelayConversationKey,
@@ -90,7 +91,21 @@ import {
 } from "../../testkit/TeamRelayFakeRelay.ts";
 
 /** Server settings the chat reads on each use, changed by tests between steps. */
-const chatSettings = { messagingReadReceipts: true, messagingDoNotDisturb: false };
+const defaultChatSettings = {
+  messagingReadReceipts: true,
+  messagingDoNotDisturb: false,
+  messagingAway: false,
+  messagingDoNotDisturbFromStatus:
+    DEFAULT_SERVER_SETTINGS.messagingDoNotDisturbFromStatus as ServerSettings["messagingDoNotDisturbFromStatus"],
+  pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures,
+};
+const chatSettings = { ...defaultChatSettings };
+const turnOn = (...features: ReadonlyArray<PingFeature>) => {
+  chatSettings.pingFeatures = {
+    ...chatSettings.pingFeatures,
+    ...Object.fromEntries(features.map((feature) => [feature, true])),
+  };
+};
 
 const makeLayer = (
   fake: FakeRelay,
@@ -108,6 +123,11 @@ const makeLayer = (
         ...chatSettings,
         teamRelayUrl: RELAY_URL,
       })),
+      updateSettings: (patch) =>
+        Effect.sync(() => {
+          Object.assign(chatSettings, patch);
+          return DEFAULT_SERVER_SETTINGS;
+        }),
     }),
     Layer.mock(ServerSecretStore.ServerSecretStore)({
       get: (name) => Effect.succeed(Option.fromNullishOr(secrets.get(name))),
@@ -143,7 +163,7 @@ const withRelay = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeRelay(options);
-    Object.assign(chatSettings, { messagingReadReceipts: true, messagingDoNotDisturb: false });
+    Object.assign(chatSettings, defaultChatSettings);
     yield* TestClock.setTime(NOW * 1000);
     return yield* body(fake).pipe(Effect.scoped, Effect.provide(makeLayer(fake, orchestrator)));
   });
@@ -1025,6 +1045,224 @@ describe("TeamRelayChat", () => {
       }),
     );
   });
+
+  it.effect(
+    "mentions everyone in a channel only with the flag on, and counts it as a mention",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const channel = { _tag: "createChannel", name: "General", private: false } as const;
+          const groupId = (yield* chat.act(channel)).groupId!;
+          yield* chat.act({ _tag: "putUser", groupId, people: [BOB] });
+          const everyone = {
+            _tag: "post",
+            groupId,
+            content: "@channel lunch",
+            groupMention: "channel",
+          } as const;
+          const off = yield* chat.act(everyone).pipe(Effect.flip);
+          expect(off).toMatchObject({
+            reason: "refused",
+            detail: expect.stringMatching(/turned off/),
+          });
+
+          const bob = yield* bobConnection(fake);
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              tags: [
+                ["h", groupId],
+                ["t3_mention", "here"],
+              ],
+              content: "@here now",
+              created_at: NOW + 1,
+            }),
+          );
+          const counted = chat.overview.pipe(
+            Effect.map(({ channels }) => channels.find((c) => c.groupId === groupId)),
+          );
+          expect(yield* counted).toMatchObject({ unreadCount: 1, mentionCount: 0 });
+
+          turnOn("mentions");
+          expect(yield* counted).toMatchObject({ unreadCount: 1, mentionCount: 1 });
+          const { eventId } = yield* chat.act(everyone);
+          const sent = fake.events.find((event) => event.id === eventId)!;
+          // No `p` tag: a bot wakes only on one naming it.
+          expect(sent.tags).toEqual([
+            ["h", groupId],
+            ["t3_mention", "channel"],
+          ]);
+          const page = yield* chat.history({ conversation: { _tag: "group", groupId } });
+          expect(page.messages.map((message) => message.groupMention)).toEqual(["channel", "here"]);
+
+          // The channel now leaves mentioning everyone to its admins.
+          const limited = (created_at: number, kind: number, tags: Array<Array<string>>) =>
+            fake.events.push(
+              signEvent(HOST_KEY, {
+                kind,
+                tags: [["d", groupId], ["h", groupId], ...tags],
+                content: "",
+                created_at,
+              }),
+            );
+          limited(NOW + 1000, KIND.groupMetadata, [["public"], ["mention_all", "admins"]]);
+          limited(NOW + 1000, KIND.groupAdmins, [["p", BOB, "admin"]]);
+          expect(yield* counted).toMatchObject({ mentionAll: "admins", admin: false });
+          limited(NOW + 1001, KIND.groupAdmins, [["p", ALICE, "admin"]]);
+          expect(yield* counted).toMatchObject({ mentionAll: "admins", admin: true });
+        }),
+      ),
+  );
+
+  it.effect(
+    "archives a channel for slash commands, and lists it archived once the relay says so",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const channel = { _tag: "createChannel", name: "Old", private: false } as const;
+          const groupId = (yield* chat.act(channel)).groupId!;
+          const archive = chat.act({ _tag: "archiveChannel", groupId });
+          expect((yield* archive.pipe(Effect.flip)).reason).toBe("refused");
+          turnOn("slashCommands");
+          yield* archive;
+          expect(fake.events.at(-1)).toMatchObject({ kind: 9008, tags: [["h", groupId]] });
+          fake.events.push(
+            signEvent(HOST_KEY, {
+              kind: KIND.groupMetadata,
+              tags: [["d", groupId], ["h", groupId], ["public"], ["archived"]],
+              content: "",
+              created_at: NOW + 1000,
+            }),
+          );
+          const listed = (yield* chat.overview).channels.find((c) => c.groupId === groupId);
+          expect(listed?.archived).toBe(true);
+        }),
+      ),
+  );
+
+  it.effect("notifies of @here only while this person is online", () =>
+    withRelay({ checkLevels: true, presence: true }, (fake) =>
+      Effect.gen(function* () {
+        turnOn("mentions", "slashCommands");
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const channel = { _tag: "createChannel", name: "General", private: false } as const;
+        const groupId = (yield* chat.act(channel)).groupId!;
+        yield* chat.act({ _tag: "putUser", groupId, people: [BOB] });
+        const incoming = yield* Queue.unbounded<TeamRelayChatEvent>();
+        yield* chat.subscribe({ conversation: null, incoming: true }, { present: true }).pipe(
+          Stream.filter((event) => event._tag === "incoming"),
+          Stream.runForEach((event) => Queue.offer(incoming, event)),
+          Effect.forkScoped,
+        );
+        const bob = yield* bobConnection(fake);
+        const says = (mention: string, at: number) =>
+          bob
+            .publish(
+              signEvent(BOB_KEY, {
+                kind: KIND.chat,
+                tags: [
+                  ["h", groupId],
+                  ["t3_mention", mention],
+                ],
+                content: `@${mention} ${at}`,
+                created_at: NOW + at,
+              }),
+            )
+            .pipe(
+              Effect.andThen(Queue.take(incoming)),
+              Effect.map((event) => event._tag === "incoming" && event.groupMentioned === true),
+            );
+        expect(yield* says("here", 1)).toBe(true);
+        yield* chat.act({ _tag: "setPresence", away: true });
+        expect(yield* says("here", 2)).toBe(false);
+        expect(yield* says("everyone", 3)).toBe(true);
+        // Using The Hub doesn't undo it; they do.
+        yield* chat.act({ _tag: "reportActivity" });
+        expect(yield* says("here", 4)).toBe(false);
+        yield* chat.act({ _tag: "setPresence", away: false });
+        expect(yield* says("here", 5)).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("sets presence by hand only with slash commands on, and refuses a past end", () =>
+    withRelay({ checkLevels: true, presence: true }, () =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const dnd = (doNotDisturbUntil: number | null) =>
+          chat.act({ _tag: "setPresence", doNotDisturbUntil });
+        expect((yield* dnd(NOW * 1000 + 60_000).pipe(Effect.flip)).reason).toBe("refused");
+        expect(chatSettings.messagingDoNotDisturb).toBe(false);
+        turnOn("slashCommands");
+        expect((yield* dnd(NOW * 1000 - 1).pipe(Effect.flip)).reason).toBe("refused");
+        yield* dnd(NOW * 1000 + 60_000);
+        expect(chatSettings).toMatchObject({
+          messagingDoNotDisturb: true,
+          messagingDoNotDisturbFromStatus: {
+            until: DateTime.formatIso(DateTime.makeUnsafe(NOW * 1000 + 60_000)),
+            timed: true,
+          },
+        });
+        yield* dnd(null);
+        expect(chatSettings).toMatchObject({
+          messagingDoNotDisturb: false,
+          messagingDoNotDisturbFromStatus: null,
+        });
+      }),
+    ),
+  );
+
+  it.effect("mentions a user group's members in the channel, for an Admin who can list them", () =>
+    withRelay(
+      {
+        checkLevels: true,
+        contacts: true,
+        carol: true,
+        laptops: true,
+        groups: { "Customer Care": ["p-alice", "p-bob", "p-carol"] },
+      },
+      (fake) =>
+        Effect.gen(function* () {
+          turnOn("mentions");
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const channel = { _tag: "createChannel", name: "General", private: false } as const;
+          const groupId = (yield* chat.act(channel)).groupId!;
+          yield* chat.act({ _tag: "putUser", groupId, people: [BOB] });
+          const post = {
+            _tag: "post",
+            groupId,
+            content: "@customer-care hi",
+            userGroups: ["group-13"],
+          } as const;
+          // A member can't learn who is in it, so it isn't offered and can't be sent.
+          expect((yield* chat.overview).userGroups).toBeUndefined();
+          expect((yield* chat.act(post).pipe(Effect.flip)).reason).toBe("refused");
+
+          for (const key of [ALICE, ALICE_LAPTOP])
+            fake.people.set(key, {
+              id: "p-alice",
+              name: "Alice",
+              confidential: false,
+              orgRole: "admin",
+            });
+          expect((yield* chat.overview).userGroups).toEqual([
+            {
+              id: "group-13",
+              name: "Customer Care",
+              handle: "customer-care",
+              members: [ALICE, BOB, CAROL],
+            },
+          ]);
+          const { eventId } = yield* chat.act(post);
+          const sent = fake.events.find((event) => event.id === eventId)!;
+          expect(sent.tags).toContainEqual(["t3_group", "group-13", "customer-care"]);
+          // Carol isn't in the channel, and nobody mentions themselves.
+          expect(new Set(tagValues(sent, "p"))).toEqual(new Set([BOB, BOB_LAPTOP]));
+        }),
+    ),
+  );
 
   it.effect("sends a confidential DM only with confidential mode, end-to-end encrypted", () => {
     return withRelay({ checkLevels: true }, (fake) =>

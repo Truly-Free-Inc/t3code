@@ -41,6 +41,7 @@ new systems; keep it in step when a decision below changes.
 **Presence.** The server publishes one status for its key:
 
 - `dnd` while the server setting `messagingDoNotDisturb` is on;
+- otherwise `away` while `messagingAway` is on (`/away`, only with the `slashCommands` flag);
 - otherwise `online` if a client reported activity in the last 10 minutes, else `away`;
 - only while at least one client subscribes to Messaging. When the last one leaves it sends
   `offline` once and stops.
@@ -91,6 +92,7 @@ receipts and forwards none, so you can't see others' receipts either.
   clients (existing notification code reads the same setting). A custom status with Do Not
   Disturb turns it on through the server that saved the status, which turns it off again when the
   status clears or lapses. It never turns off a Do Not Disturb the person switched on themselves.
+  `/dnd` keeps its end in the same setting, marked `timed`, so a status neither ends nor extends it.
 - Turning receipts off is reciprocal. There is no per-conversation override.
 
 ## Relay work (not in this repo)

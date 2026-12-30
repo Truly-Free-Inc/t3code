@@ -55,6 +55,7 @@ export const KIND = {
   messageEdit: 31010,
   threadGrant: 31012,
   groupMetadata: 39000,
+  groupAdmins: 39001,
   groupMembers: 39002,
   /** NIP-78 app data: a person's own replaceable state, such as read cursors. */
   appData: 30078,

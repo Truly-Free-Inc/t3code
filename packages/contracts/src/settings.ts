@@ -457,6 +457,8 @@ export const MessagingNotifications = Schema.Literals(["off", "dms-and-mentions"
 /** `until` is the status's `expiresAt`; `null` lasts until the status is cleared. */
 export const MessagingDoNotDisturbFromStatus = Schema.Struct({
   until: Schema.NullOr(Schema.String),
+  /** Set for a while with `/dnd`, not by a status: only `until` or the person ends it. */
+  timed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type MessagingDoNotDisturbFromStatus = typeof MessagingDoNotDisturbFromStatus.Type;
 export type MessagingNotifications = typeof MessagingNotifications.Type;
@@ -1993,9 +1995,12 @@ export const ServerSettings = Schema.Struct({
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
   messagingDoNotDisturb: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Shows this person as away until they take it back (Ping's `/away` and `/active`). */
+  messagingAway: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * Set when a custom status turned Do Not Disturb on, with that status's expiry; the status
-   * clearing or lapsing turns it back off. `null` when Do Not Disturb is the person's own.
+   * clearing or lapsing turns it back off. Also holds a timed Do Not Disturb's end. `null` when
+   * Do Not Disturb is the person's own, with no end.
    */
   messagingDoNotDisturbFromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2824,6 +2829,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sharedEnvironmentUserDrivers: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
+  messagingAway: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturbFromStatus: Schema.optionalKey(
     Schema.NullOr(MessagingDoNotDisturbFromStatus),
   ),

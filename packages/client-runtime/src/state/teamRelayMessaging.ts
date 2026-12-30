@@ -649,6 +649,8 @@ export function messagingNotifyReason(input: {
   readonly key: string;
   readonly message: TeamRelayChatMessage;
   readonly inThread: boolean;
+  /** The server's word that a mention of everyone reaches this person. */
+  readonly groupMentioned?: boolean;
   readonly global: MessagingNotifications;
   readonly overrides: Readonly<Record<string, MessagingConversationNotify>>;
   /** Seconds since the epoch. */
@@ -678,7 +680,8 @@ export function messagingNotifyReason(input: {
   });
   if (level === "nothing") return null;
   if (level === "all" && (kind === "dm" || kind === "confidential")) return "dm";
-  if (message.mentions?.includes(overview.me) === true) return "mention";
+  if (message.mentions?.includes(overview.me) === true || input.groupMentioned === true)
+    return "mention";
   if (message.rootId !== undefined && input.inThread) return "thread_reply";
   return level === "all" ? "channel" : null;
 }

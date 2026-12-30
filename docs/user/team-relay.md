@@ -26,6 +26,10 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 - **Direct messages**: pick someone under **Message someone**. Standard DMs are readable by your organization, so retention and legal holds cover them. The conversation says so.
 - **Confidential messages** are end-to-end encrypted, so only you and the other person can read them. The option appears only when an Admin has given you confidential mode. Files can't be attached to them.
 - **Files** up to 8 MB can be attached in channels and standard DMs. They're stored on the relay.
+- **Commands** (a Labs feature, **Slash commands**, on web and desktop): type `/` at the start of a message to pick one, such as `/away`, `/dnd 1 hour`, `/status 🥪 Lunch`, `/topic`, `/invite @person` or `/msg #channel`. `/help` lists the ones you can use. Their answers are marked **Only visible to you**, are never sent, and go away when you reload. To send a message that starts with `/`, put a space first.
+- **Mention everyone** (a Labs feature, **Group mentions**; send them from web and desktop): `@channel` and `@everyone` notify everyone in a channel, and `@here` only the people online. The menu shows how many people that is. Bots don't react to them, and some channels let only their admins use them. Relay Admins can also mention a user group, such as `@eng`.
+
+`/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. `/dnd` ends by itself.
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 

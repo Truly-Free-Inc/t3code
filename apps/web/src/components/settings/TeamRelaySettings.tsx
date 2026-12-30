@@ -228,7 +228,10 @@ function PresenceSection() {
         description={
           settings.messagingDoNotDisturbFromStatus === null
             ? gt`Others see you as busy, and Ping doesn't notify you.`
-            : gt`On until your status clears. Others see you as busy, and Ping doesn't notify you.`
+            : settings.messagingDoNotDisturbFromStatus.timed &&
+                settings.messagingDoNotDisturbFromStatus.until !== null
+              ? gt`On until ${{ time: new Date(settings.messagingDoNotDisturbFromStatus.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) }}. Others see you as busy, and Ping doesn't notify you.`
+              : gt`On until your status clears. Others see you as busy, and Ping doesn't notify you.`
         }
         control={
           <ScopedSwitch
@@ -241,6 +244,22 @@ function PresenceSection() {
           />
         }
       />
+      {settings.pingFeatures.slashCommands ? (
+        <SettingsRow
+          serverScoped
+          title={gt`Appear away`}
+          settingKeys={["messagingAway"]}
+          description={gt`Others see you as away until you turn this off. /away and /active in Ping change it too.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["messagingAway"]}
+              checked={settings.messagingAway}
+              onCheckedChange={(checked) => updateSettings({ messagingAway: Boolean(checked) })}
+              aria-label={gt`Appear away`}
+            />
+          }
+        />
+      ) : null}
       <SettingsRow
         serverScoped
         title={gt`Send read receipts`}

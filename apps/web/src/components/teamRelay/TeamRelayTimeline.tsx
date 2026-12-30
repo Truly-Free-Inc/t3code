@@ -44,7 +44,10 @@ export function TeamRelayTimeline({
   onAwayChange,
   onStartReached,
   receipt,
+  localReplies,
 }: {
+  /** Command answers only this person sees, after the newest message. */
+  readonly localReplies?: ReactNode;
   /** The read-receipt line, shown inside this person's last message. */
   readonly receipt?: { readonly messageId: string; readonly line: ReactNode } | null;
   readonly listRef: RefObject<LegendListRef | null>;
@@ -113,7 +116,12 @@ export function TeamRelayTimeline({
       </div>
     );
   if (stream.length === 0)
-    return <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">{intro}</div>;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">
+        {intro}
+        {localReplies}
+      </div>
+    );
 
   const offset = intro ? 1 : 0;
   const rows = intro ? [INTRO_ROW, ...stream] : stream;
@@ -156,7 +164,12 @@ export function TeamRelayTimeline({
             ) : undefined
           }
           // The typing line floats just above the composer, over the list's bottom edge.
-          ListFooterComponent={<div aria-hidden className="h-6" />}
+          ListFooterComponent={
+            <>
+              {localReplies}
+              <div aria-hidden className="h-6" />
+            </>
+          }
           renderItem={({ item, index: row }) => {
             if ("kind" in item) return intro;
             const index = row - offset;
