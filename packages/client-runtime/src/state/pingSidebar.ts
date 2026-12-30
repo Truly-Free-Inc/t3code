@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import {
+  matchesPingName,
   newClientOperationId,
   type MessagingSectionId,
   type PingRow,
@@ -307,6 +308,36 @@ export function groupPingRows<Row extends PingSidebarItem>(
         revealed,
       },
     ];
+  });
+}
+
+/**
+ * What the sidebar lists: the sections, or what a search, Unreads or Mentions leaves of them.
+ * The list draws this and the keys walk it, so a key never opens what isn't listed.
+ */
+export function listPingRows<Row extends PingSidebarItem>(
+  rows: readonly Row[],
+  layout: PingLayout,
+  {
+    query,
+    only,
+    ...options
+  }: Omit<Parameters<typeof groupPingRows>[2], "searching" | "showEmpty"> & {
+    readonly query: string;
+    readonly only: "unread" | "mentions" | null;
+  },
+) {
+  const search = query.trim();
+  // A search looks through everything, whatever was shown before it.
+  const matches = search
+    ? rows.filter((row) => matchesPingName(row.title ?? "", search, row.section))
+    : only
+      ? rows.filter((row) => isPingRowUnread(row) && (only === "unread" || row.mentionCount > 0))
+      : rows;
+  return groupPingRows(matches, layout, {
+    ...options,
+    searching: search !== "" || only !== null,
+    showEmpty: true,
   });
 }
 

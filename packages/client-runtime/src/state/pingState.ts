@@ -1,8 +1,9 @@
+import { applyInboxPatch, type InboxPage } from "./pingInbox.ts";
+import type { PingInboxPatch } from "@t3tools/contracts/pingInbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isPingStateDocumentOn,
   PING_STATE_DOCUMENT_FEATURES,
-  PING_STATE_IMPORTED_AT,
   type PingStateDocument,
   type PingStateDocumentEntries,
   type PingStateEntries,
@@ -84,25 +85,20 @@ export function applyPingStateEvent(
 
 type PingStateFailure = EnvironmentRpcStreamFailure<typeof WS_METHODS.teamRelayPingState>;
 
-/**
- * The person's documents as `events` tells them. When the server stops because its relay is away,
- * this asks again, later each time, and keeps what it had. While every flag is off there is
- * nothing to ask for, so it ends.
- */
-export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
+/** Keep the previous value while a relay failure backs off. A disabled view stays closed. */
+const retryPing = <A, R, B>(
+  events: Stream.Stream<A, PingStateFailure, R>,
+  stopped: (error: TeamRelayError) => Stream.Stream<B>,
+) =>
   Stream.suspend(() => {
     let failures = 0;
-    const attempt = (): Stream.Stream<
-      PingStateEvent | PingStateStopped,
-      Exclude<PingStateFailure, TeamRelayError>,
-      R
-    > =>
+    const attempt = (): Stream.Stream<A | B, Exclude<PingStateFailure, TeamRelayError>, R> =>
       events.pipe(
         Stream.tap(() => Effect.sync(() => (failures = 0))),
-        Stream.catchTag("TeamRelayError", ({ reason }) =>
+        Stream.catchTag("TeamRelayError", (error) =>
           Stream.concat(
-            Stream.succeed<PingStateStopped>({ _tag: "stopped", reason }),
-            reason === "disabled"
+            stopped(error),
+            error.reason === "disabled"
               ? Stream.empty
               : Stream.unwrap(
                   Effect.sleep(subscriptionRetryDelay("1 second", failures++)).pipe(
@@ -113,7 +109,27 @@ export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingSta
         ),
       );
     return attempt();
-  }).pipe(Stream.scan(() => EMPTY_PING_STATE, applyPingStateEvent));
+  });
+
+export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
+  retryPing(events, ({ reason }) =>
+    Stream.succeed<PingStateStopped>({ _tag: "stopped", reason }),
+  ).pipe(Stream.scan(() => EMPTY_PING_STATE, applyPingStateEvent));
+
+export const followPingInbox = <R>(events: Stream.Stream<PingInboxPatch, PingStateFailure, R>) =>
+  retryPing(events, (error) => Stream.succeed({ error: error.detail })).pipe(
+    Stream.mapAccum(
+      (): InboxPage | undefined => undefined,
+      (
+        page,
+        event,
+      ): readonly [InboxPage | undefined, readonly (InboxPage | { error: string })[]] => {
+        if ("error" in event) return [page, page ? [] : [event]];
+        const next = applyInboxPatch(page, event);
+        return [next, [next]];
+      },
+    ),
+  );
 
 /** A change made here that the subscription may not show yet. */
 export interface PingStateLocalChange {
@@ -122,7 +138,7 @@ export interface PingStateLocalChange {
   readonly doc: PingStateDocument;
   readonly id: string;
   readonly value: unknown;
-  /** The server's stamp once saved, known from the start for an import; null until then. */
+  /** The server's stamp once saved; null while the request runs. */
   readonly savedAt: number | null;
   /** The snapshot that was shown when it was made. */
   readonly snapshot: object | null;
@@ -164,14 +180,11 @@ export function saveLocalChanges(
   update: number,
   saved: PingStateDocumentEntries,
 ): ReadonlyArray<PingStateLocalChange> {
-  const stored = byId(saved.entries);
+  const stamps = byId(saved.entries);
   return changes.flatMap((change) => {
-    const entry = change.doc === saved.doc ? stored[change.id] : undefined;
-    if (entry === undefined || change.update > update) return [change];
-    // An import may have given way to a value that isn't shown here yet.
-    return change.update === update
-      ? [{ ...change, value: entry.value, savedAt: entry.updatedAt }]
-      : [];
+    const stamp = change.doc === saved.doc ? stamps[change.id]?.updatedAt : undefined;
+    if (stamp === undefined || change.update > update) return [change];
+    return change.update === update ? [{ ...change, savedAt: stamp }] : [];
   });
 }
 
@@ -276,8 +289,7 @@ export function createPingStateAtoms<R, E>(
     /**
      * Changes one document. It shows at once and goes back if the server refuses it: `conflict`
      * when an `expectedUpdatedAt` no longer holds, `too-large` when there is no room. Every call
-     * writes to that computer's disk, so batch draft edits: at most one call a second. An `import`
-     * shows only where nothing was ever set or removed.
+     * writes to that computer's disk, so batch draft edits: at most one call a second.
      */
     updatePingState: {
       ...command,
@@ -286,9 +298,11 @@ export function createPingStateAtoms<R, E>(
         target: { readonly environmentId: EnvironmentId; readonly input: PingStateUpdate },
       ) =>
         Effect.suspend(() => {
+          // An import may lose to a real change already on this server. Show only what it accepts.
+          if (target.input.import) return command.run(registry, target);
           const update = ++updates;
           const local = localChanges(target.environmentId);
-          const { doc, changes, import: isImport } = target.input;
+          const { doc, changes } = target.input;
           // Only when something shows Ping: asking for its state would subscribe.
           const state = pingState(target.environmentId);
           const shown = registry.getNodes().has(state) ? registry.get(state) : EMPTY_PING_STATE;
@@ -299,8 +313,7 @@ export function createPingStateAtoms<R, E>(
               doc,
               id,
               value,
-              // As good as saved: what it gives way to never goes away for it.
-              savedAt: isImport ? PING_STATE_IMPORTED_AT : null,
+              savedAt: null,
               snapshot: shown.snapshot,
             })),
           ]);

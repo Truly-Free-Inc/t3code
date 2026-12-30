@@ -1,3 +1,5 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
@@ -70,6 +72,7 @@ import {
   cachedTeamRelayImagePreview,
   loadTeamRelayImagePreview,
 } from "./teamRelayImagePreview.logic";
+import { useOnPingMarkAllRead } from "./ping/usePingMarkAllRead";
 import { openTeamRelayShareDialog } from "./teamRelayShareDialogState";
 import { useSavedMessages } from "./usePingSidebar";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
@@ -135,6 +138,7 @@ export function TeamRelayConversationPane({
   const conversationKey = teamRelayConversationKey(conversation);
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
+  const syncedThreads = isPingFeatureOn(useServerConfigs().get(environmentId), "threads");
   const { saved, toggleSaved } = useSavedMessages(scope);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation this pane shows while it is mounted.
@@ -373,6 +377,9 @@ export function TeamRelayConversationPane({
   };
 
   const handlers: TeamRelayMessageHandlers = {
+    ...(syncedThreads && groupId && member && channel?.kind !== "t3_thread"
+      ? { pingThread: { environmentId, groupId, overview, items } }
+      : {}),
     isSaved: (message) => saved.some((entry) => entry.messageId === message.id),
     onSave: (message) =>
       toggleSaved({
@@ -388,11 +395,12 @@ export function TeamRelayConversationPane({
     },
     onReply: (messageId, invoker) => {
       threadInvoker.current = invoker;
-      activity.visitThread(
-        conversationKey,
-        messageId,
-        items.find((item) => item.id === messageId)?.message.content ?? "",
-      );
+      if (!syncedThreads)
+        activity.visitThread(
+          conversationKey,
+          messageId,
+          items.find((item) => item.id === messageId)?.message.content ?? "",
+        );
       setThreadRoot(messageId);
       setSourceShown(null);
     },
@@ -525,6 +533,14 @@ export function TeamRelayConversationPane({
     );
     return () => clearTimeout(timer);
   }, [today]);
+  /** Reads this conversation to its end, also after it was marked unread by hand. */
+  const readToEnd = () => {
+    setHoldRead(false);
+    setBoundary(undefined);
+    const cursor = nextReadCursor(items, holdRead ? undefined : channel?.readCursor);
+    if (cursor) markRead(cursor);
+  };
+  useOnPingMarkAllRead(environmentId, readToEnd);
   const escape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
     if (
@@ -538,10 +554,7 @@ export function TeamRelayConversationPane({
       closeThread();
       return;
     }
-    setHoldRead(false);
-    setBoundary(undefined);
-    const cursor = nextReadCursor(items, holdRead ? undefined : channel?.readCursor);
-    if (cursor) markRead(cursor);
+    readToEnd();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape also works immediately after selecting a channel from the sidebar.
   useEffect(() => {

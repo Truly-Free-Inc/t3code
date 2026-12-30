@@ -26,6 +26,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as Persistence from "../platform/persistence.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
@@ -33,11 +34,13 @@ import {
   createPingStateAtoms,
   EMPTY_PING_STATE,
   followPingState,
+  followPingInbox,
   saveLocalChanges,
   withLocalChanges,
   type PingStateLocalChange,
 } from "./pingState.ts";
 import { createAtomCommandScheduler } from "./runtime.ts";
+import { createTeamRelayEnvironmentAtoms } from "./teamRelay.ts";
 
 const DESK = EnvironmentId.make("desk");
 const configWith = (sidebar: boolean) =>
@@ -52,11 +55,14 @@ const configWith = (sidebar: boolean) =>
 const openClient = Effect.fnUntraced(function* (server: {
   readonly events: () => Stream.Stream<PingStateEvent, TeamRelayError>;
   readonly update: (input: PingStateUpdate) => Effect.Effect<unknown, TeamRelayError>;
+  readonly overview?: () => Effect.Effect<unknown>;
 }) {
   const session = {
     client: {
       [WS_METHODS.teamRelayPingState]: server.events,
       [WS_METHODS.teamRelayPingStateUpdate]: server.update,
+      [WS_METHODS.teamRelayChatOverview]: server.overview,
+      [WS_METHODS.teamRelayChatSubscribe]: () => Stream.never,
     },
   } as unknown as RpcSession;
   const target = new BearerConnectionTarget({
@@ -105,12 +111,16 @@ const openClient = Effect.fnUntraced(function* (server: {
         }),
       ),
       Layer.succeed(Clock.Clock, yield* Clock.Clock),
+      Layer.succeed(
+        Persistence.EnvironmentCacheStore,
+        {} as Persistence.EnvironmentCacheStore["Service"],
+      ),
     ),
   );
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const config = Atom.make<ServerConfig | null>(null);
-  const ping = createPingStateAtoms(runtime, createAtomCommandScheduler(), () => config);
+  const ping = createTeamRelayEnvironmentAtoms(runtime, { serverConfigValueAtom: () => config });
   return { ping, registry, config };
 });
 
@@ -152,6 +162,37 @@ describe("Ping state on a client", () => {
     synced = applyPingStateEvent(synced, { _tag: "changed", docs: docsOf(starred(null, 30)) });
     expect(shown(saved)).toBe(null);
   });
+
+  it.effect("keeps the last inbox during a relay outage and resumes after backoff", () =>
+    Effect.gen(function* () {
+      const away = new TeamRelayError({ reason: "unreachable", detail: "away" });
+      const answers = ["first", "second"];
+      const windows = yield* Queue.unbounded<string>();
+      yield* followPingInbox(
+        Stream.suspend(() =>
+          Stream.concat(
+            Stream.succeed({
+              me: answers.shift()!,
+              threads: [],
+              activity: [],
+              subscriptionId: "1",
+              removed: [],
+              hasMore: false,
+            }),
+            Stream.fail(away),
+          ),
+        ),
+      ).pipe(
+        Stream.runForEach((w) => Queue.offer(windows, "error" in w ? w.error : w.me)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(windows)).toBe("first");
+      yield* TestClock.adjust("900 millis");
+      expect(yield* Queue.clear(windows)).toEqual([]);
+      yield* TestClock.adjust("100 millis");
+      expect(yield* Queue.clear(windows)).toEqual(["second"]);
+    }),
+  );
 
   it.effect("asks again after the relay went away, and keeps showing what it had", () =>
     Effect.gen(function* () {
@@ -310,43 +351,60 @@ describe("Ping state on a client", () => {
     }),
   );
 
-  it.effect("shows an import only where nobody set or removed anything", () =>
+  it.effect("asks for the overview again when the sidebar is switched on or off", () =>
+    Effect.gen(function* () {
+      const asked = yield* Queue.unbounded<void>();
+      const { ping, registry, config } = yield* openClient({
+        events: () => Stream.never,
+        update: () => Effect.die("unexpected"),
+        overview: () =>
+          Queue.offer(asked, undefined).pipe(
+            Effect.as({
+              me: "a".repeat(64),
+              people: [],
+              channels: [],
+              confidentialPeers: [],
+              confidentialMode: false,
+            }),
+          ),
+      });
+      registry.set(config, configWith(false));
+      const answers = yield* Queue.unbounded<void>();
+      registry.subscribe(ping.chatOverview({ environmentId: DESK, input: {} }), (result) => {
+        if (result._tag === "Success" && !result.waiting) Queue.offerUnsafe(answers, undefined);
+      });
+      yield* Queue.take(answers);
+      // Any other change of the settings says nothing about the times in it.
+      registry.set(config, configWith(false));
+      for (const on of [true, false]) {
+        registry.set(config, configWith(on));
+        yield* Queue.take(answers);
+      }
+      expect(yield* Queue.size(asked)).toBe(3);
+    }),
+  );
+
+  it.effect("shows of an import only what the server says it kept", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<PingStateEvent>();
-      const other = { ...starred(false, 40), id: "star:g:design" as const };
       const { ping, registry } = yield* openClient({
         events: () => Stream.fromQueue(events),
-        // Another computer set the second one, which this client hasn't heard yet.
-        update: () => Effect.succeed({ doc: "sidebar", entries: [starred(null, 10), other] }),
+        // Removed on another computer, which this client hasn't heard yet.
+        update: () => Effect.succeed({ doc: "sidebar", entries: [starred(null, 10)] }),
       });
-      const seen: unknown[] = [];
-      const ready = yield* Queue.unbounded<void>();
-      const [removed, added] = (["star:g:launch", "star:g:design"] as const).map((id) =>
-        ping.pingEntry(DESK, "sidebar", id),
-      );
-      registry.subscribe(removed!, (entry) => seen.push(entry));
-      registry.subscribe(added!, (entry) => seen.push(entry));
-      registry.subscribe(ping.pingDocument(DESK, "sidebar"), () =>
-        Queue.offerUnsafe(ready, undefined),
-      );
-      yield* Queue.offer(events, snapshot(starred(null, 10)));
-      yield* Queue.take(ready);
+      const row = ping.pingEntry(DESK, "sidebar", "star:g:launch");
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(row, (entry) => Queue.offerUnsafe(seen, entry));
       yield* ping.updatePingState.run(registry, {
         environmentId: DESK,
         input: {
           doc: "sidebar",
           import: true,
-          changes: [
-            { id: "star:g:launch", value: { starred: true } },
-            { id: "star:g:design", value: { starred: true } },
-          ],
+          changes: [{ id: "star:g:launch", value: { starred: true } }],
         },
       });
-      expect(registry.get(removed!)).toBe(null);
-      expect(seen).toEqual([
-        { value: { starred: true }, updatedAt: 1 },
-        { value: { starred: false }, updatedAt: 40 },
-      ]);
+      yield* Queue.offer(events, snapshot(starred(false, 20)));
+      expect(yield* Queue.take(seen)).toEqual({ value: { starred: false }, updatedAt: 20 });
     }),
   );
 
@@ -425,3 +483,32 @@ describe("Ping state on a client", () => {
     }),
   );
 });
+
+it.effect("reports a failed first inbox load and keeps retrying", () =>
+  Effect.gen(function* () {
+    const away = new TeamRelayError({ reason: "unreachable", detail: "Relay connection lost." });
+    let first = true;
+    const seen = yield* Queue.unbounded<unknown>();
+    yield* followPingInbox(
+      Stream.suspend(() => {
+        if (first) {
+          first = false;
+          return Stream.fail(away);
+        }
+        return Stream.succeed({
+          me: "back",
+          activity: [],
+          threads: [],
+          subscriptionId: "new",
+          hasMore: false,
+          removed: [],
+        });
+      }),
+    ).pipe(
+      Stream.runForEach((value) => Queue.offer(seen, value)),
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("1 second");
+    expect(yield* Queue.clear(seen)).toMatchObject([{ error: away.detail }, { me: "back" }]);
+  }),
+);

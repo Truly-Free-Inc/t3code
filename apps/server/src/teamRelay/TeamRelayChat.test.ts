@@ -1624,7 +1624,8 @@ describe("TeamRelayChat presence, typing and receipts", () => {
           );
           expect((yield* look).at).toBe(NOW + 200);
           chatSettings.pingFeatures = features;
-          expect(yield* look).toEqual(off);
+          const { requests: _, ...times } = off;
+          expect(yield* look).toMatchObject(times);
         }),
       ),
   );

@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   EMPTY_LAYOUT,
   groupPingRows,
+  listPingRows,
   moveConversation,
   nextPingRow,
   removeSection,
@@ -187,6 +188,25 @@ describe("sorting and filtering", () => {
     expect(nextPingRow(sections, "g:d", 1, true)?.key).toBe("g:c");
     expect(nextPingRow(sections, "g:c", -1, true)?.key).toBe("g:d");
     expect(nextPingRow([{ rows: [row("a")] }], "g:a", 1, true)).toBeNull();
+  });
+
+  it("walks only what a search, Unreads or Mentions leaves on screen", () => {
+    const all = [
+      row("alpha", { title: "alpha" }),
+      row("beta", { title: "beta", unreadCount: 1 }),
+      row("gamma", { title: "gamma" }),
+      row("alps", { title: "alps", mentionCount: 1, unreadCount: 1 }),
+    ];
+    const walk = (query: string, only: "unread" | "mentions" | null) => {
+      const sections = listPingRows(all, EMPTY_LAYOUT, { query, only, selected: "g:alpha" });
+      const next = nextPingRow(sections, "g:alpha", 1)?.key;
+      return [next, next && nextPingRow(sections, next, 1)?.key];
+    };
+    expect(walk("", null)).toEqual(["g:beta", "g:gamma"]);
+    expect(walk("", "unread")).toEqual(["g:beta", "g:alps"]);
+    expect(walk("", "mentions")).toEqual(["g:alps", undefined]);
+    expect(walk("#alp", "unread")).toEqual(["g:alps", undefined]);
+    expect(walk("nothing", null)).toEqual([undefined, undefined]);
   });
 });
 

@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
-  groupPingRows,
   isPingRowUnread,
+  listPingRows,
   moveConversation,
   pingScope,
   pingActivity,
@@ -14,7 +14,6 @@ import {
   placeConversation,
 } from "@t3tools/client-runtime/state/ping-sidebar-document";
 import {
-  matchesPingName,
   messageAvatars,
   pingSidebarRows,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -69,6 +68,7 @@ import { PingSectionMenu, PingSidebarBar } from "./ping/PingSidebarMenus";
 import {
   openConversationKeys,
   revealedSections,
+  useDrawnPingSections,
   usePingSidebarStore,
 } from "./ping/pingSidebarStore";
 import { usePingMarkAllRead } from "./ping/usePingMarkAllRead";
@@ -102,6 +102,8 @@ function dmIconForChannel(
     />
   );
 }
+
+const NO_SECTIONS: ReturnType<typeof listPingRows<ReturnType<typeof pingSidebarRows>[number]>> = [];
 
 /** Arrow keys move between conversations, Home and End jump to the ends. */
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
@@ -208,17 +210,11 @@ export function TeamRelayConversationList({
   const drafts = new Set(recent.drafts.map((item) => item.key));
   const unread = rows.filter(isPingRowUnread);
   const mentions = unread.filter((row) => row.mentionCount);
-  const matches = query
-    ? rows.filter((row) => matchesPingName(row.title, query, row.section))
-    : activeView === "unread"
-      ? unread
-      : activeView === "mentions"
-        ? mentions
-        : rows;
-  const sections = groupPingRows(matches, layout, {
-    searching: !!query || !!activeView,
+  const showGroups = !activeView || activeView === "unread" || activeView === "mentions";
+  const listed = listPingRows(rows, layout, {
+    query,
+    only: activeView === "unread" || activeView === "mentions" ? activeView : null,
     selected: selectedKey,
-    showEmpty: true,
     confidentialMode: overview.confidentialMode,
     view: synced
       ? {
@@ -231,6 +227,9 @@ export function TeamRelayConversationList({
         }
       : undefined,
   });
+  // Drafts, Threads and the others take the place of the conversations.
+  const sections = showGroups ? listed : NO_SECTIONS;
+  useDrawnPingSections(scope, sections);
   /** Puts a conversation just above another in a section, or at its end. */
   const place = (key: string, sectionId: string, above: string | null) => {
     if (!synced) return;
@@ -303,7 +302,6 @@ export function TeamRelayConversationList({
       onMoveDown: index < layout.custom.length - 1 ? move(1) : undefined,
     };
   };
-  const showGroups = !activeView || activeView === "unread" || activeView === "mentions";
   return (
     <TeamRelayPhotosContext value={(key) => avatars(key).picture}>
       <nav
@@ -349,8 +347,8 @@ export function TeamRelayConversationList({
           />
         ) : null}
         {showGroups &&
-        ((!matches.length && (query || activeView)) ||
-          (synced?.settings.prefs.unreadOnly && !sections.length)) ? (
+        !sections.length &&
+        (query || activeView || synced?.settings.prefs.unreadOnly) ? (
           <p className="px-2 py-3 text-sm text-sidebar-muted-foreground">
             {query ? gt`No conversations found` : gt`You're all caught up.`}
           </p>

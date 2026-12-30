@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
-  groupPingRows,
+  listPingRows,
   nextPingRow,
   pingActivity,
   type PingLayout,
@@ -17,14 +17,20 @@ import { useContext } from "react";
 
 import { parseConversationKey } from "../teamRelayChat.logic";
 import type { SyncedPingSidebar } from "../usePingSidebar";
-import { openConversationKeys, revealedSections, usePingSidebarStore } from "./pingSidebarStore";
+import {
+  drawnPingSections,
+  openConversationKeys,
+  revealedSections,
+  usePingSidebarStore,
+} from "./pingSidebarStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useSplitViewStore } from "~/splitViewStore";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 
 /**
- * The next conversation up or down as the sidebar lists them. What changes with every message is
- * read when a key is pressed, so the page doesn't draw again for it.
+ * The next conversation up or down in the list on screen, or in the whole sidebar while no list is
+ * (another sidebar shows, or a phone's is closed). What changes with every message is read when a
+ * key is pressed, so the page doesn't draw again for it.
  */
 export function usePingSidebarWalk({
   environmentId,
@@ -45,6 +51,8 @@ export function usePingSidebarWalk({
     step: 1 | -1,
     unreadOnly: boolean,
   ): TeamRelayConversation | null => {
+    const onScreen = drawnPingSections(scope);
+    if (onScreen) return nextPingRow(onScreen, selected, step, unreadOnly)?.conversation ?? null;
     const live = Option.getOrUndefined(
       AsyncResult.value(
         registry.get(
@@ -56,11 +64,12 @@ export function usePingSidebarWalk({
       ),
     );
     const { drafts } = registry.get(pingActivity(scope)).read();
-    const sections = groupPingRows(
+    const sections = listPingRows(
       pingSidebarRows(overview, overrides, selected, live?.pings, synced?.settings.muted),
       layout,
       {
-        searching: false,
+        query: "",
+        only: null,
         selected,
         view: synced
           ? {

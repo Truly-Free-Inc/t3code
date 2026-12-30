@@ -2325,6 +2325,20 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+  for (const view of pingViewsOn(teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null).views) {
+    if (view.id !== "activity" && view.id !== "threads") continue;
+    actionItems.push({
+      kind: "action",
+      value: "action:ping-" + view.id,
+      searchTerms: ["ping", "messaging", view.id],
+      title: view.id === "activity" ? gt`Jump to Activity` : gt`Jump to Threads`,
+      icon: <view.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        syncSidebarModeForSection("messaging");
+        await navigate({ to: view.to });
+      },
+    });
+  }
   if (commsTabs.includes("bots")) {
     actionItems.push({
       kind: "action",

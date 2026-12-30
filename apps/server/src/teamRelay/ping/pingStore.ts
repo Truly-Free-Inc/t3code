@@ -159,11 +159,11 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
   };
 
   const update = Effect.fn("PingState.apply")(
-    function* ({ doc, changes, import: isImport = false }: PingStateUpdate) {
+    function* ({ doc, changes, import: importing }: PingStateUpdate) {
       const now = yield* Clock.currentTimeMillis;
       const document = documentOf(doc);
       const isStale =
-        !isImport &&
+        !importing &&
         changes.some(({ id, expectedUpdatedAt: expected }) => {
           if (expected === undefined) return false;
           const held = entryOf(doc, document, id);
@@ -174,24 +174,27 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
           reason: "conflict",
           detail: "This changed on another device. Look at it again and retry.",
         });
-      const staged = new Map<string, RawEntry>(
-        isImport
-          ? newerEntries(
-              doc,
-              document,
-              changes.map(({ id, value }) => [id, { value, updatedAt: PING_STATE_IMPORTED_AT }]),
-            )
-          : [],
-      );
-      for (const { id, value } of isImport ? [] : changes) {
+      // Imports compete just like entries received from another computer, at the lowest stamp.
+      const staged = new Map<string, RawEntry>();
+      for (const { id, value } of changes) {
         const held = staged.get(id) ?? entryOf(doc, document, id);
-        // Setting what an import brought in makes it the person's own, so it does get a new time.
-        if (held && held.updatedAt > PING_STATE_IMPORTED_AT && sameValue(held.value, value))
+        if (
+          !importing &&
+          held &&
+          held.updatedAt > PING_STATE_IMPORTED_AT &&
+          sameValue(held.value, value)
+        )
           continue;
-        staged.set(id, { value, updatedAt: Math.max(now, (held?.updatedAt ?? 0) + 1) });
+        staged.set(id, {
+          value,
+          updatedAt: importing
+            ? PING_STATE_IMPORTED_AT
+            : Math.max(now, (held?.updatedAt ?? PING_STATE_IMPORTED_AT) + 1),
+        });
       }
-      if (staged.size > 0) {
-        const { document: next, buckets } = withEntries(doc, document, staged);
+      const accepted = importing ? newerEntries(doc, document, staged) : staged;
+      if (accepted.size > 0) {
+        const { document: next, buckets } = withEntries(doc, document, accepted);
         for (const bucket of buckets) {
           const after = encodeBucket(next.get(bucket)!.entries);
           if (!after.tooLarge) continue;
@@ -205,7 +208,7 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
         yield* save(doc, next);
         const since = due.get(doc)?.since ?? now;
         queue(doc, buckets, Math.min(now + SEND_DELAY_MS[doc], since + SEND_MAX_WAIT_MS), since);
-        yield* publishChange({ _tag: "changed", docs: [typedEntries(doc, staged)] });
+        yield* publishChange({ _tag: "changed", docs: [typedEntries(doc, accepted)] });
       }
       const stored = documentOf(doc);
       return new Map(changes.map(({ id }) => [id, entryOf(doc, stored, id)!]));

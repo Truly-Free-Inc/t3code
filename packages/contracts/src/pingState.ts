@@ -122,7 +122,7 @@ export type PingScheduledMessage = typeof PingScheduledMessage.Type;
 
 /** `<group id>:<root id>` */
 export const PingThreadState = Schema.Struct({
-  follow: Schema.Boolean,
+  follow: Schema.optionalKey(Schema.Boolean),
   readAt: Schema.optionalKey(Millis),
 });
 export type PingThreadState = typeof PingThreadState.Type;
@@ -200,7 +200,7 @@ const Changes = {
     PingThreadState,
   ),
   notificationPrefs: change(PREFS, PingNotificationPrefs),
-  activityPrefs: change(PREFS, PingActivityPrefs),
+  readPrefs: change(PREFS, PingActivityPrefs),
   activityItem: change(ItemId, PingActivityItem),
 };
 
@@ -231,15 +231,11 @@ const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
   Schema.Struct({
     doc: Schema.Literal(doc),
     changes: Schema.Array(changes),
-    /**
-     * For what nobody asked for just now, such as a device's layout from before syncing. The
-     * entries get the lowest `updatedAt` there is, so they lose to everything a person ever set or
-     * removed, on any computer and whenever that arrives. It never fails with `conflict`.
-     */
-    import: Schema.optionalKey(Schema.Boolean),
+    /** A first visit or device import always loses to an explicit change, even one yet to arrive. */
+    import: Schema.optionalKey(Schema.Literal(true)),
   });
 
-/** The `updatedAt` of entries an `import` update brought in. */
+/** The `updatedAt` of what an `import` brought in: the lowest there is. */
 export const PING_STATE_IMPORTED_AT = 1;
 
 /** Changes to one document. The server stamps the time. */
@@ -258,9 +254,9 @@ export const PingStateUpdate = Schema.Union([
   updateOf("later", Changes.later),
   updateOf("drafts", Changes.draft),
   updateOf("scheduled", Changes.scheduled),
-  updateOf("threads", Changes.thread),
+  updateOf("threads", Schema.Union([Changes.thread, Changes.readPrefs])),
   updateOf("notifications", Changes.notificationPrefs),
-  updateOf("activity", Schema.Union([Changes.activityPrefs, Changes.activityItem])),
+  updateOf("activity", Schema.Union([Changes.readPrefs, Changes.activityItem])),
 ]);
 export type PingStateUpdate = typeof PingStateUpdate.Type;
 
@@ -285,12 +281,9 @@ export const PingStateDocumentEntries = Schema.Union([
   entriesOf("later", stamped(Changes.later)),
   entriesOf("drafts", stamped(Changes.draft)),
   entriesOf("scheduled", stamped(Changes.scheduled)),
-  entriesOf("threads", stamped(Changes.thread)),
+  entriesOf("threads", Schema.Union([stamped(Changes.thread), stamped(Changes.readPrefs)])),
   entriesOf("notifications", stamped(Changes.notificationPrefs)),
-  entriesOf(
-    "activity",
-    Schema.Union([stamped(Changes.activityPrefs), stamped(Changes.activityItem)]),
-  ),
+  entriesOf("activity", Schema.Union([stamped(Changes.readPrefs), stamped(Changes.activityItem)])),
 ]);
 export type PingStateDocumentEntries = typeof PingStateDocumentEntries.Type;
 
