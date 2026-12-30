@@ -1,3 +1,4 @@
+import { reminderTarget, scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
 import { RegistryContext } from "@effect/atom-react";
 import { githubEmojiMap } from "@t3tools/client-runtime/pull-request-markdown";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
@@ -180,9 +181,47 @@ export function usePingSlashCommands({
     };
 
   const handlers: Partial<Record<PingCommandId, Handler>> = {
-    remind: async ({ args, reply, refuse }) => {
-      if (/^[@#]/.test(args))
-        return refuse(gt`Reminders are only for you for now. Start with “me”.`);
+    remind: async (command) => {
+      const { args, reply, refuse, picked } = command;
+      if (/^[@#]/.test(args)) {
+        if (!channel || !isPingFeatureOn(config, "scheduledSend"))
+          return refuse(
+            gt`Turn on Scheduled messages in Labs and use a standard conversation to remind others.`,
+          );
+        const target = reminderTarget(args, overview, picked);
+        if (!target) return refuse(gt`Choose one person or a channel you’ve joined.`);
+        const parsed = parsePingReminder(target.rest, new Date());
+        if (!parsed)
+          return refuse(
+            gt`Say what and when, such as “/remind #design post notes tomorrow at 9am”.`,
+          );
+        let groupId = target.groupId;
+        if (target.pubkey) {
+          const { value, refused } = await act(
+            { _tag: "startDm", people: [target.pubkey] },
+            command,
+          );
+          if (refused) return refused;
+          groupId = value?.groupId;
+          onOverviewChanged();
+        }
+        if (!groupId) return refuse(gt`Could not open this conversation.`);
+        const result = await updatePingState({
+          environmentId,
+          input: scheduleMessage(randomUUID(), {
+            groupId,
+            content: gt`Reminder: ${{ what: parsed.what }}`,
+            attachments: [],
+            sendAt: parsed.at,
+            hostKey: overview.me,
+          }),
+        });
+        if (result._tag !== "Success") return refuse(failed(result));
+        reply(
+          gt`Reminder scheduled for ${{ time: timeLabel(parsed.at) }}. This computer sends it when it’s on.`,
+        );
+        return DONE;
+      }
       const reminder = parsePingReminder(args.replace(/^me(?:\s+|$)/i, ""), new Date());
       if (!reminder)
         return refuse(gt`Say what and when, such as “/remind me send the notes tomorrow at 9am”.`);

@@ -1,0 +1,128 @@
+import { type PingScheduledMessage, type PingStateUpdate } from "@t3tools/contracts/pingState";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+
+import { agentTag } from "../chatMessages.ts";
+import { KIND, mentionTags, signEvent, threadReplyTags } from "../nostr.ts";
+import type { PersonSession } from "../TeamRelayChat.ts";
+import { groupMentionTags } from "./pingMentions.ts";
+import { typedEntries, type PingStore } from "./pingStore.ts";
+
+const conflict = () =>
+  new TeamRelayError({
+    reason: "conflict",
+    detail:
+      "The scheduled message changed or is already sending. Check its status on the sending computer.",
+  });
+
+const scheduled = (store: PingStore) => {
+  const doc = typedEntries("scheduled", store.entries("scheduled"));
+  return doc.doc === "scheduled" ? doc.entries : [];
+};
+
+export const hasScheduled = (store: PingStore) =>
+  scheduled(store).some(({ value }) => value?.state === "pending" && value.hostKey === store.me);
+
+// A compare-and-set only protects edits on the sending computer. Other computers can read them.
+export function checkSchedule(
+  store: PingStore,
+  input: Extract<PingStateUpdate, { doc: "scheduled" }>,
+) {
+  const entries = new Map(scheduled(store).map((entry) => [entry.id, entry]));
+  for (const { id, value, expectedUpdatedAt } of input.changes) {
+    const held = entries.get(id)?.value;
+    if (
+      expectedUpdatedAt === undefined ||
+      (held &&
+        (held.hostKey !== store.me ||
+          held.state === "sent" ||
+          (held.state === "pending" && held.eventId)))
+    )
+      return conflict();
+    if (
+      value &&
+      (value.hostKey !== store.me ||
+        value.eventId ||
+        value.state !== "pending" ||
+        (!value.content.trim() && !value.attachments.length) ||
+        (!value.rootId && (value.replyTo || value.alsoToChannel)))
+    ) {
+      return new TeamRelayError({
+        reason: "refused",
+        detail: "Choose a message and a valid destination on this computer.",
+      });
+    }
+  }
+}
+
+const eventFor = (person: PersonSession, id: string, message: PingScheduledMessage, at: number) =>
+  signEvent(person.secretKey, {
+    kind: KIND.chat,
+    created_at: Math.floor(at / 1000),
+    content: message.content,
+    tags: [
+      ["h", message.groupId],
+      // Two identical messages scheduled for one second are still two distinct posts.
+      ["t3_scheduled", id],
+      ...(id.startsWith("agent:") ? [agentTag({ environmentId: "", threadId: "" })] : []),
+      ...(message.rootId ? threadReplyTags({ ...message, rootId: message.rootId }) : []),
+      ...mentionTags(message.mentions ?? []),
+      ...groupMentionTags(message.groupMention, []),
+      ...message.attachments.map((a) => [
+        "imeta",
+        `x ${a.sha256}`,
+        `m ${a.mime}`,
+        `size ${a.size}`,
+        `name ${a.name}`,
+      ]),
+    ],
+  });
+
+/** One pass of PingState's existing loop. A conflict wakes it to read the winner again. */
+export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
+  store: PingStore,
+  person: PersonSession,
+  mentions: boolean,
+) {
+  let next = Number.POSITIVE_INFINITY;
+  for (const { id, value, updatedAt } of scheduled(store)) {
+    if (!value || value.hostKey !== person.me || value.state !== "pending") continue;
+    const now = yield* Clock.currentTimeMillis;
+    if (value.sendAt > now) {
+      next = Math.min(next, value.sendAt);
+      continue;
+    }
+    // The claim stamp is also the exact signing time. After a lost acknowledgement or a restart
+    // we can recreate the very same event. The relay acknowledges duplicate ids as success.
+    const at = value.eventId ? updatedAt : Math.max(now, updatedAt + 1);
+    const event = eventFor(person, id, value, at);
+    const save = (message: PingScheduledMessage, expectedUpdatedAt: number) =>
+      store.update({ doc: "scheduled", changes: [{ id, value: message, expectedUpdatedAt }] }, at);
+    if (!value.eventId) yield* save({ ...value, eventId: event.id }, updatedAt);
+    const rejected =
+      value.eventId && event.id !== value.eventId
+        ? "The original scheduled event could not be recovered."
+        : value.groupMention && !mentions
+          ? "Group mentions are turned off on this computer."
+          : yield* person.connection.publish(event).pipe(
+              Effect.as(undefined),
+              // A connection loss does not say whether the relay received the event.
+              Effect.catchIf(
+                (e) => e.reason === "refused",
+                (e) => Effect.succeed(e.detail),
+              ),
+            );
+    yield* save(
+      {
+        ...value,
+        eventId: event.id,
+        ...(rejected === undefined
+          ? { state: "sent" as const }
+          : { state: "failed" as const, error: rejected }),
+      },
+      at,
+    );
+  }
+  return next;
+});

@@ -16,14 +16,25 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import {
+  ALICE,
+  ALICE_KEY,
+  makeFakeRelay,
+  memorySecrets,
+  RELAY_URL,
+} from "../../../../testkit/TeamRelayFakeRelay.ts";
+import * as TeamRelay from "../../../teamRelay/TeamRelay.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import {
+  MESSAGING_SCHEDULE_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_READ_TOOL,
@@ -156,6 +167,26 @@ const seedBotHelperThread = Effect.fn("seedBotHelperThread")(function* () {
   `;
 });
 
+const pingLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    const fake = yield* makeFakeRelay({ checkLevels: true, appData: true });
+    return PingState.layer.pipe(
+      Layer.provide(TeamRelayChat.layer.pipe(Layer.provideMerge(TeamRelay.layer))),
+      Layer.provide(
+        Layer.mergeAll(
+          fake.http,
+          fake.socket,
+          memorySecrets(new Map([["team-relay-nostr-key", ALICE_KEY]])),
+          ServerSettings.ServerSettingsService.layerTest({
+            teamRelayUrl: RELAY_URL,
+            pingFeatures: { scheduledSend: true, later: true },
+          }),
+        ),
+      ),
+    );
+  }),
+);
+
 const handlersWith = (
   options: {
     readonly chat?: Partial<TeamRelayChat.TeamRelayChat["Service"]>;
@@ -167,6 +198,7 @@ const handlersWith = (
     Layer.provideMerge(
       Layer.mergeAll(
         inMemoryChat(recorded, options.chat),
+        pingLayer,
         McpToolAccessTestkit.liveThreadsLayer,
         BotThreads.layerWithProjections.pipe(
           Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -200,6 +232,34 @@ const callTool = (name: string, input: Record<string, unknown>) =>
       Effect.map((parts): any => parts.at(-1)?.result),
     );
   });
+
+it.effect(
+  "an owner can create, list and cancel a scheduled post and a personal reminder without posting now",
+  () =>
+    Effect.gen(function* () {
+      const { layer, recorded } = handlersWith({
+        chat: { overview: Effect.succeed({ ...OVERVIEW, me: ALICE }) },
+      });
+      yield* Effect.gen(function* () {
+        for (const kind of ["message", "reminder"]) {
+          const call = (params: Record<string, unknown>) =>
+            callTool(MESSAGING_SCHEDULE_TOOL, { kind, ...params });
+          const { id } = yield* call({
+            action: "create",
+            at: 2_000_000_000_000,
+            text: "Check the plan",
+            ...(kind === "message" ? { conversationId: "general" } : {}),
+          });
+          expect((yield* call({ action: "list" })).items).toMatchObject([
+            { id, text: "Check the plan" },
+          ]);
+          yield* call({ action: "cancel", id });
+          expect((yield* call({ action: "list" })).items).toEqual([]);
+        }
+      }).pipe(Effect.provide(layer));
+      expect(recorded.posts).toEqual([]);
+    }),
+);
 
 it.effect("contacts resolves one person by name, with their existing DM", () =>
   Effect.gen(function* () {
@@ -548,6 +608,7 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
       providerInstanceId: INSTANCE,
     };
     const calls = [
+      [MESSAGING_SCHEDULE_TOOL, { kind: "message", action: "list" }],
       [MESSAGING_CONTACTS_TOOL, {}],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
       [MESSAGING_READ_TOOL, { conversationId: "general" }],
@@ -579,7 +640,12 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
 
 it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
   const policy = { mcpServers: [], allow: ["mcp__t3-code__*", "*"], deny: [] };
-  for (const tool of [MESSAGING_CONTACTS_TOOL, MESSAGING_SEND_TOOL, MESSAGING_READ_TOOL]) {
+  for (const tool of [
+    MESSAGING_CONTACTS_TOOL,
+    MESSAGING_SEND_TOOL,
+    MESSAGING_READ_TOOL,
+    MESSAGING_SCHEDULE_TOOL,
+  ]) {
     expect(botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, tool))).toBe(false);
   }
 });

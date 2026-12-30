@@ -1,3 +1,4 @@
+import { useLaterMessages } from "./ping/PingLaterSync";
 import { EMPTY_LAYOUT, PingLayout } from "@t3tools/client-runtime/state/ping-sidebar";
 import {
   EMPTY_MESSAGING_PREFS,
@@ -15,7 +16,8 @@ import { teamRelayEnvironment } from "~/state/teamRelay";
 
 const savedSchema = Schema.Array(SavedMessagingItem);
 
-export function useSavedMessages(scope: string) {
+export function useSavedMessages(scope: string, environmentId: EnvironmentId) {
+  const relay = useLaterMessages(environmentId);
   const [saved, setSaved] = useLocalStorage(
     "ping-saved:" + scope,
     EMPTY_MESSAGING_PREFS.savedMessages,
@@ -26,7 +28,13 @@ export function useSavedMessages(scope: string) {
       (savedMessages) =>
         toggleSavedMessage({ ...EMPTY_MESSAGING_PREFS, savedMessages }, entry).prefs.savedMessages,
     );
-  return { saved, toggleSaved };
+  return {
+    local: saved,
+    saved: relay.later ? relay.synced : saved,
+    toggleSaved: relay.later ? relay.toggle : toggleSaved,
+    remind: relay.remind,
+    dialog: relay.dialog,
+  };
 }
 
 export function usePingLayout(scope: string) {

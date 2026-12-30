@@ -139,7 +139,12 @@ export function TeamRelayConversationPane({
   const conversationKey = teamRelayConversationKey(conversation);
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
-  const { saved, toggleSaved } = useSavedMessages(scope);
+  const {
+    saved,
+    toggleSaved,
+    remind,
+    dialog: reminderDialog,
+  } = useSavedMessages(scope, environmentId);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation this pane shows while it is mounted.
   useEffect(
@@ -343,7 +348,9 @@ export function TeamRelayConversationPane({
         ...(submit.mentions.length > 0 ? { mentions: submit.mentions } : {}),
         ...(submit.groupMention ? { groupMention: submit.groupMention } : {}),
         ...(submit.userGroups ? { userGroups: submit.userGroups } : {}),
-        ...(rootId !== undefined ? { rootId } : {}),
+        ...(rootId !== undefined
+          ? { rootId, ...(submit.replyTo ? { replyTo: submit.replyTo } : {}) }
+          : {}),
         ...(rootId !== undefined && alsoToChannel ? { alsoToChannel: true } : {}),
       };
     }
@@ -397,6 +404,15 @@ export function TeamRelayConversationPane({
 
   const handlers: TeamRelayMessageHandlers = {
     isSaved: (message) => saved.some((entry) => entry.messageId === message.id),
+    ...(!confidential && remind
+      ? {
+          onRemind: (message: TeamRelayChatMessage) =>
+            remind({
+              ...messageReference({ conversationKey, overview, message }),
+              savedAt: Date.now(),
+            }),
+        }
+      : {}),
     onSave: (message) =>
       toggleSaved({
         ...messageReference({ conversationKey, overview, message }),
@@ -580,6 +596,7 @@ export function TeamRelayConversationPane({
       now={presenceNow}
       onMessage={(person) => void messagePerson(person)}
     >
+      {reminderDialog}
       <div
         {...workspaceAreaProps("conversation", 1)}
         className="relative flex min-h-0 min-w-0 flex-1 [--chat-content-max-width:100%]"

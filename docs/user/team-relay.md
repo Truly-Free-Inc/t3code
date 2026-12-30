@@ -33,6 +33,15 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
+## Later, drafts and scheduled messages
+
+On web and desktop, turn these on separately in **Settings → Labs → Ping**.
+
+- **Later** replaces Saved. Choose **Save for later** or **Remind me** from a message’s menu. In **Later**, add a personal to-do, choose a reminder, mark it done, archive it, reopen it or remove it. A due reminder appears in Ping when you return. Removing a reminder keeps the item.
+- **Synced drafts** keeps channel, standard DM and thread drafts across sessions and computers. Open **Drafts & sent → Drafts** and select the conversation to resume, or choose **Discard**. An active edit stays in your composer if another computer changes the draft. Confidential drafts stay in this session. Confidential messages can be bookmarked without their text, but cannot be scheduled or given reminders.
+- **Scheduled messages** adds a menu beside Send. Choose a preset or a local date and time. The computer you scheduled on sends the message. If offline, it sends when it reconnects. On that computer, use **Drafts & sent → Scheduled** to edit, send now, cancel or see a failure. **Sent** includes messages from this session and delivered scheduled messages, including late deliveries.
+- With **Slash commands** and **Later**, try `/remind me check the plan tomorrow at 9am`. With **Scheduled messages** too, replace `me` with a picked person or a channel you’ve joined to schedule a message there.
+
 ## Share a thread
 
 Choose **Share in Ping** from a thread's menu or the command palette. Share with a person, a user group or a channel at one of four levels:

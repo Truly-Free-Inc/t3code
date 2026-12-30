@@ -1,3 +1,5 @@
+import { createDraftQueue } from "./pingDrafts.ts";
+import type { TeamRelayGroupMention } from "@t3tools/contracts/teamRelayChat";
 import * as Schema from "effect/Schema";
 import {
   newClientOperationId,
@@ -176,6 +178,9 @@ export function groupPingRows<
 }
 
 export interface PingDraft {
+  groupMention?: TeamRelayGroupMention;
+  alsoToChannel?: boolean;
+  replyTo?: string;
   text: string;
   picked: ReadonlyArray<TeamRelayChatPerson>;
   attachments: ReadonlyArray<TeamRelayAttachment>;
@@ -210,6 +215,8 @@ function createActivity() {
     });
   return {
     drafts: {
+      queue: createDraftQueue(),
+      entries: () => drafts.entries(),
       get: (id: string) => drafts.get(id),
       set: (id: string, draft: PingDraft) => {
         const existing = drafts.has(id);

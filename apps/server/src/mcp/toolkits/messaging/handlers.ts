@@ -12,11 +12,13 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { schedule } from "./schedule.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  MESSAGING_SCHEDULE_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_READ_TOOL,
@@ -174,6 +176,9 @@ const toReadMessage = (
 };
 
 export const layer = McpToolAccess.toLayer(MessagingToolkit, {
+  [MESSAGING_SCHEDULE_TOOL]: McpToolAccess.actsAsCaller((params) =>
+    refuseBotThreads(MESSAGING_SCHEDULE_TOOL).pipe(Effect.andThen(schedule(params))),
+  ),
   [MESSAGING_CONTACTS_TOOL]: McpToolAccess.readsAsCaller((params) =>
     Effect.gen(function* () {
       yield* refuseBotThreads(MESSAGING_CONTACTS_TOOL);

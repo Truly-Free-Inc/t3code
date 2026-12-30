@@ -388,6 +388,8 @@
       "types": "./src/state/pingMentions.ts",
       "default": "./src/state/pingMentions.ts"
     },
+    "./state/ping-drafts": "./src/state/pingDrafts.ts",
+    "./state/ping-later": "./src/state/pingLater.ts",
     "./state/ping-sidebar": {
       "types": "./src/state/pingSidebar.ts",
       "default": "./src/state/pingSidebar.ts"

@@ -31,6 +31,8 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import { isSyncable, PING_STATE_DOCUMENTS } from "./pingDocuments.ts";
+import { remindDue } from "./PingLater.ts";
+import { checkSchedule, hasScheduled, sendDue } from "./PingScheduled.ts";
 import { openPingSession, type PingSession } from "./pingSession.ts";
 import { openPingStore, typedEntries, type PingStore } from "./pingStore.ts";
 
@@ -204,7 +206,10 @@ const make = Effect.gen(function* () {
   const hasUnsent = (docs: ReadonlyArray<PingStateDocument>) =>
     findStore(null).pipe(
       lock.withPermits(1),
-      Effect.map((saved) => saved?.isBehind(docs) === true),
+      Effect.map(
+        (saved) =>
+          !!saved && (saved.isBehind(docs) || (docs.includes("scheduled") && hasScheduled(saved))),
+      ),
       Effect.catchIf(
         (error) => error.reason === "not-configured",
         () => Effect.succeed(false),
@@ -229,8 +234,17 @@ const make = Effect.gen(function* () {
     // A relay too busy to answer may still take what this computer has.
     yield* session.send(docs);
     yield* read;
+    let next = Number.POSITIVE_INFINITY;
+    const saved = store;
+    if (saved && watchers > 0 && docs.includes("later")) next = yield* remindDue(saved);
+    if (saved && docs.includes("scheduled") && hasScheduled(saved)) {
+      const person = yield* chat.personSession;
+      const flags = (yield* settings.getSettings).pingFeatures;
+      if (flags.scheduledSend && person.connection === session.connection && person.me === saved.me)
+        next = Math.min(next, yield* sendDue(saved, person, flags.mentions));
+    }
     yield* forgetFailures;
-    return Math.max(session.nextSend(docs), retryAt);
+    return Math.max(Math.min(next, session.nextSend(docs)), retryAt);
   });
 
   yield* tend().pipe(
@@ -273,12 +287,16 @@ const make = Effect.gen(function* () {
 
   const update = Effect.fn("PingState.update")(function* (input: PingStateUpdate) {
     yield* requireOn(input.doc);
-    if (input.changes.some(({ id }) => !isSyncable(input.doc, id)))
+    if (input.changes.some(({ id, value }) => !isSyncable(input.doc, id, value)))
       return yield* new TeamRelayError({
         reason: "refused",
-        detail: "Drafts in confidential messages stay on the device you wrote them on.",
+        detail: "Confidential messages stay on this device.",
       });
     const saved = yield* connected;
+    if (input.doc === "scheduled") {
+      const error = checkSchedule(saved, input);
+      if (error) return yield* error;
+    }
     return typedEntries(
       input.doc,
       yield* saved.update(input).pipe(

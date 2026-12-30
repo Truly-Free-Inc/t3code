@@ -10,6 +10,7 @@ import {
   pingGroupMentionsIn,
   type PingGroupTarget,
 } from "@t3tools/client-runtime/state/ping-mentions";
+import { scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -34,7 +35,10 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ComposerSurface, composerMainSurfaceClassName } from "../chat/ComposerSurface";
 import { ComposerBanner } from "../chat/ComposerBanner";
 import { emojiMatches } from "./teamRelayEmoji";
-import { cn } from "~/lib/utils";
+import { PingSchedule } from "./ping/PingSchedule";
+import { useComposerDraft, type RelayDrafts } from "./ping/PingDraftsComposer";
+import { toastManager } from "../ui/toast";
+import { cn, randomUUID } from "~/lib/utils";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -76,13 +80,11 @@ import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 const RELAY_COMPOSER_OUTLINE =
   "[--chat-composer-contrast-outline:var(--border)] has-[textarea:focus-visible]:[--chat-composer-contrast-outline:var(--ring)]";
 
-export type RelayDrafts = {
-  get: (key: string) => PingDraft | undefined;
-  set: (key: string, draft: PingDraft) => void;
-  delete: (key: string) => void;
-};
+export type { RelayDrafts } from "./ping/PingDraftsComposer";
 
 export interface TeamRelayComposerSubmit {
+  readonly replyTo?: string;
+  readonly alsoToChannel?: boolean;
   readonly content: string;
   readonly mentions: ReadonlyArray<string>;
   readonly groupMention?: TeamRelayGroupMention;
@@ -127,7 +129,7 @@ export function TeamRelayComposer({
   busy,
   banner,
   extra,
-  footer,
+  renderFooter,
   autoFocus,
   onSubmit,
   onEditLast,
@@ -156,7 +158,7 @@ export function TeamRelayComposer({
   /** Sits in the toolbar, just before Send. */
   readonly extra?: ReactNode;
   /** A row under the box, for options that change who receives the message. */
-  readonly footer?: ReactNode;
+  readonly renderFooter?: (also: boolean, set: (next: boolean) => void) => ReactNode;
   readonly autoFocus?: boolean;
   /** Resolves true once sent; false keeps the draft for another try. */
   readonly onSubmit: (submit: TeamRelayComposerSubmit) => Promise<boolean>;
@@ -177,20 +179,18 @@ export function TeamRelayComposer({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const { act, failure, setFailure, busy: uploading } = useTeamRelayChatAction(environmentId);
-  const [current, setCurrent] = useState<PingDraft>(
-    () => (draftKey && drafts.get(draftKey)) || { text: initialDraft, picked: [], attachments: [] },
+  const { current, latest, changeDraft, actions } = useComposerDraft(
+    environmentId,
+    overview,
+    drafts,
+    draftKey,
+    initialDraft,
+    groups,
   );
   const { text: draft, picked, attachments } = current;
   const [caret, setCaret] = useState(draft.length);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [active, setActive] = useState(0);
-  const changeDraft = (patch: Partial<PingDraft>) => {
-    const next = { ...(draftKey ? (drafts.get(draftKey) ?? current) : current), ...patch };
-    setCurrent(next);
-    if (!draftKey) return;
-    if (!next.text && !next.attachments.length) drafts.delete(draftKey);
-    else drafts.set(draftKey, next);
-  };
   const [uploadingNames, setUploadingNames] = useState<ReadonlyArray<string>>([]);
   const [operation, setOperation] = useState<{ key: string; id: string } | null>(null);
   const [botsToAdd, setBotsToAdd] = useState<ReadonlyArray<TeamRelayChatPerson>>([]);
@@ -325,6 +325,43 @@ export function TeamRelayComposer({
     select(start + text.length);
   };
 
+  const replyOptions = {
+    ...(current.replyTo ? { replyTo: current.replyTo } : {}),
+    ...(current.alsoToChannel ? { alsoToChannel: true } : {}),
+  };
+  const schedule = async (sendAt: number) => {
+    if (!canSend || !groupId || !draftKey) return;
+    const rootId = draftKey.split("/")[1];
+    const { groupMention, userGroups } = pingGroupMentionFields(groupsNamed);
+    if (userGroups || botsNotified.some((bot) => !members.includes(bot.pubkey))) {
+      setFailure(gt`Send user group mentions now and invite bots before scheduling.`);
+      return;
+    }
+    setSending(true);
+    const ok = await actions.save(
+      scheduleMessage(randomUUID(), {
+        groupId,
+        hostKey: overview.me,
+        sendAt,
+        content: draft.trim(),
+        attachments,
+        mentions: mentioned,
+        ...(groupMention ? { groupMention } : {}),
+        ...(rootId ? { rootId, ...replyOptions } : {}),
+      }),
+    );
+    setSending(false);
+    if (!ok) return;
+    changeDraft({ text: "", picked: [], attachments: [], alsoToChannel: false });
+    setCaret(0);
+    setOperation(null);
+    toastManager.add({
+      type: "success",
+      title: gt`Message scheduled`,
+      description: new Date(sendAt).toLocaleString(),
+    });
+  };
+
   const send = async (skipBotCheck = false) => {
     if (!canSend) return;
     let content = draft.trim();
@@ -356,6 +393,7 @@ export function TeamRelayComposer({
     setSending(true);
     const ok = await onSubmit({
       content,
+      ...replyOptions,
       mentions: mentioned,
       ...pingGroupMentionFields(groupsNamed),
       attachments,
@@ -363,7 +401,7 @@ export function TeamRelayComposer({
     });
     setSending(false);
     if (!ok) return;
-    changeDraft({ text: "", picked: [], attachments: [] });
+    changeDraft({ text: "", picked: [], attachments: [], alsoToChannel: false });
     setCaret(0);
 
     setOperation(null);
@@ -404,7 +442,7 @@ export function TeamRelayComposer({
       setUploadingNames((names) => names.filter((name) => name !== file.name));
       const attachment = result?.attachment;
       if (attachment) {
-        const files = draftKey ? (drafts.get(draftKey)?.attachments ?? []) : attachments;
+        const files = latest().attachments;
         changeDraft({ attachments: [...files, attachment] });
       }
     }
@@ -800,6 +838,9 @@ export function TeamRelayComposer({
                     </>
                   ) : null}
                   <TeamRelaySendButton label={submitLabel} ready={canSend} />
+                  {actions.scheduled && groupId && draftKey?.startsWith("g:") && !command ? (
+                    <PingSchedule disabled={!canSend} choose={(at) => void schedule(at)} />
+                  ) : null}
                 </div>
               </div>
               {failure ? (
@@ -842,11 +883,15 @@ export function TeamRelayComposer({
       </ComposerSurface.Host>
     </ComposerSurface.Shell>
   );
-  if (!footer) return composer;
+  if (!renderFooter) return composer;
   return (
     <div className="grid gap-1.5">
       {composer}
-      <div className="flex min-w-0 items-center px-1 text-messaging-muted text-sm">{footer}</div>
+      <div className="flex min-w-0 items-center px-1 text-messaging-muted text-sm">
+        {renderFooter(current.alsoToChannel ?? false, (alsoToChannel) =>
+          changeDraft({ alsoToChannel }),
+        )}
+      </div>
     </div>
   );
 }

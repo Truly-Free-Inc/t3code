@@ -71,6 +71,8 @@ export const PingLaterItem = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["in_progress", "done", "archived"]),
   remindAt: Schema.optionalKey(Millis),
+  /** The computer that delivered this reminder. Keep remindAt for Activity. */
+  notifiedBy: Schema.optionalKey(Pubkey),
   createdAt: Millis,
 });
 export type PingLaterItem = typeof PingLaterItem.Type;

@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  AlarmClockIcon,
   CheckIcon,
   CopyIcon,
   DownloadIcon,
@@ -124,6 +125,7 @@ export interface TeamRelayMessageCapabilities {
 
 export interface TeamRelayMessageHandlers {
   readonly isSaved?: (message: TeamRelayChatMessage) => boolean;
+  readonly onRemind?: (message: TeamRelayChatMessage) => void;
   readonly onSave?: (message: TeamRelayChatMessage) => void;
   readonly messageLink: (message: TeamRelayChatMessage) => string;
   readonly onReply: (messageId: string, invoker: HTMLElement | null) => void;
@@ -795,6 +797,12 @@ function MessageMenuItems({
       ) : null}
       {full && image ? <ImageMenuItems image={image} /> : null}
       {full && (can.pin || can.markUnread || (own && can.edit)) ? <MenuSeparator /> : null}
+      {handlers.onRemind ? (
+        <MenuItem onClick={() => handlers.onRemind?.(message)}>
+          <AlarmClockIcon />
+          {gt`Remind me…`}
+        </MenuItem>
+      ) : null}
       {handlers.onSave ? (
         <MenuItem onClick={() => handlers.onSave?.(message)}>
           {handlers.isSaved?.(message) ? (

@@ -905,4 +905,93 @@ describe("PingState", () => {
       }),
     ),
   );
+  it.effect(
+    "sends overdue posts on the host after restart, respects cancellation and keeps refusals",
+    () =>
+      withRelay({ checkLevels: true, appData: true }, (fake) =>
+        Effect.gen(function* () {
+          const files = new Map<string, Uint8Array>();
+          const sendAt = NOW * 1000 + 6000;
+          yield* Effect.gen(function* () {
+            const { ping, chat } = yield* openComputer(fake, ALICE_KEY, { files });
+            const { groupId } = yield* chat.act({
+              _tag: "createChannel",
+              name: "Launch",
+              private: false,
+            });
+            const value = {
+              groupId: groupId!,
+              content: "Hello",
+              attachments: [],
+              sendAt,
+              state: "pending",
+              hostKey: ALICE,
+            } as const;
+            const save = yield* ping.update({
+              doc: "scheduled",
+              changes: ["go", "cancel", "bad"].map((id) => ({
+                id,
+                expectedUpdatedAt: null,
+                value: id === "bad" ? { ...value, groupId: "missing" } : value,
+              })),
+            });
+            const cancel = (stamp: number) =>
+              ping.update({
+                doc: "scheduled",
+                changes: [{ id: "cancel", value: null, expectedUpdatedAt: stamp }],
+              });
+            expect((yield* Effect.flip(cancel(1))).reason).toBe("conflict");
+            yield* cancel(save.entries[1]!.updatedAt);
+            yield* pass("2 seconds");
+          }).pipe(Effect.scoped);
+          yield* pass("10 seconds");
+          const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
+          yield* pass("2 seconds");
+          const posts = fake.events.filter((e) => e.kind === KIND.chat);
+          expect(posts).toHaveLength(1);
+          const result = yield* ping.read("scheduled");
+          expect(result.go?.value).toMatchObject({ state: "sent", eventId: posts[0]!.id });
+          expect(result.go!.updatedAt).toBeGreaterThan(sendAt);
+          expect(result.bad?.value).toMatchObject({
+            state: "failed",
+            error: expect.stringContaining("no such channel"),
+          });
+          expect(result.cancel?.value).toBeNull();
+        }),
+      ),
+  );
+
+  it.effect(
+    "marks a reminder once for both computers, leaves it in Activity and refuses confidential content",
+    () =>
+      withRelay({ checkLevels: true, appData: true, laptops: true }, (fake) =>
+        Effect.gen(function* () {
+          const { ping } = yield* openComputer(fake, ALICE_KEY);
+          const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+          yield* watch(ping);
+          yield* watch(laptop.ping);
+          const value = {
+            text: "check",
+            createdAt: NOW * 1000,
+            state: "in_progress",
+            remindAt: NOW * 1000 + 5000,
+          } as const;
+          const denied = yield* Effect.flip(
+            ping.update({
+              doc: "later",
+              changes: [{ id: "secret", value: { ...value, conversationKey: "c:" + CAROL } }],
+            }),
+          );
+          expect(denied.reason).toBe("refused");
+          yield* ping.update({ doc: "later", changes: [{ id: "task", value }] });
+          yield* pass("12 seconds");
+          const task = (yield* ping.read("later")).task;
+          expect(task?.value).toMatchObject({
+            ...value,
+            notifiedBy: [ALICE, ALICE_LAPTOP].sort()[0],
+          });
+          expect((yield* laptop.ping.read("later")).task).toEqual(task);
+        }),
+      ),
+  );
 });

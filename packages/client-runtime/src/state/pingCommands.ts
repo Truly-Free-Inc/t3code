@@ -44,10 +44,10 @@ const PING_COMMANDS = [
   {
     id: "remind",
     name: "remind",
-    args: msg("me [what] [when]"),
+    args: msg("me, @person or #channel [what] [when]"),
     help: msg("Save a reminder to Later, such as “me send the notes tomorrow at 9am”"),
     needsArgs: true,
-    available: ({ isOn }) => isOn("later"),
+    available: ({ isOn, kind }) => isOn("later") && kind !== "confidential",
   },
   {
     id: "status",

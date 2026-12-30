@@ -158,8 +158,8 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
   };
 
   const update = Effect.fn("PingState.apply")(
-    function* ({ doc, changes }: PingStateUpdate) {
-      const now = yield* Clock.currentTimeMillis;
+    function* ({ doc, changes }: PingStateUpdate, claimTime?: number) {
+      const now = claimTime ?? (yield* Clock.currentTimeMillis);
       const document = documentOf(doc);
       const isStale = changes.some(({ id, expectedUpdatedAt: expected }) => {
         if (expected === undefined) return false;

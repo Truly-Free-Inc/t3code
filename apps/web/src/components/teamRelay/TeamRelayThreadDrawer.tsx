@@ -4,7 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -70,7 +70,7 @@ export function TeamRelayThreadDrawer({
   readonly localReplies?: ReactNode;
 }) {
   const gt = useGT();
-  const [alsoToChannel, setAlsoToChannel] = useState(false);
+
   const { root, replies } = threadOf(items, rootId);
   const threadCan = { ...can, reply: false };
 
@@ -184,14 +184,10 @@ export function TeamRelayThreadDrawer({
               autoFocus
               commands={commands}
               groups={groups}
-              onSubmit={async (submit) => {
-                const ok = await onPost(submit, alsoToChannel);
-                if (ok) setAlsoToChannel(false);
-                return ok;
-              }}
+              onSubmit={(submit) => onPost(submit, submit.alsoToChannel === true)}
               onEscape={onClose}
               invite={onInvite ? { onInvite } : undefined}
-              footer={
+              renderFooter={(alsoToChannel, setAlsoToChannel) => (
                 <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
                   <Checkbox
                     checked={alsoToChannel}
@@ -199,7 +195,7 @@ export function TeamRelayThreadDrawer({
                   />
                   <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
                 </label>
-              }
+              )}
             />
           </div>
         </div>
