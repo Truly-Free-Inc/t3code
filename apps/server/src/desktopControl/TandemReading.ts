@@ -47,6 +47,8 @@ export interface Asked extends Basis {
   readonly about: "all" | "typed" | "news";
   /** The last Stop before it. */
   readonly stoppedAt: number;
+  /** How many messages had been typed. */
+  readonly typedCount: number;
   readonly knows: Knows;
 }
 
@@ -68,6 +70,8 @@ export interface MadeDecision {
   readonly id: string;
   /** How many words it had read. */
   readonly words: number;
+  /** For the fallback, which is asked again once they settle: where those that could change began. */
+  readonly rereads?: number | undefined;
   readonly rewritten: boolean;
   /** It decided on all of them, where the fallback leaves the call's to the call. */
   readonly onAll: boolean;

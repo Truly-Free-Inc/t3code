@@ -19,6 +19,7 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
+import { PING_SHORTCUT_COMMANDS } from "../teamRelay/ping/pingShortcutCommands";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -73,6 +74,7 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
+  readonly pingShortcutsOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -116,6 +118,7 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  readonly hasPingShortcutsEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
@@ -254,6 +257,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     keybindingCommand: command,
     searchTerms: [command, ...defaultKeys],
     secondary: true,
+    pingShortcutsOnly: PING_SHORTCUT_COMMANDS.has(command),
   };
 });
 
@@ -2704,7 +2708,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.tandemEnabledOnly || availability.hasTandemEnabledEnvironment === true) &&
       (!item.tandemTelemetryOnly || availability.hasTandemTelemetryEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
+      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
+      (!item.pingShortcutsOnly || availability.hasPingShortcutsEnvironment === true),
   );
 }
 

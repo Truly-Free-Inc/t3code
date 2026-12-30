@@ -3,6 +3,7 @@ import type { PingInboxPatch } from "@t3tools/contracts/pingInbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isPingStateDocumentOn,
+  PING_STATE_IMPORTED_AT,
   PING_STATE_DOCUMENT_FEATURES,
   type PingStateDocument,
   type PingStateDocumentEntries,
@@ -171,7 +172,13 @@ export function withLocalChanges(
     if (change.doc !== doc || !mayShow(change, state)) continue;
     const { id, value, savedAt } = change;
     const held = shown[id]?.updatedAt ?? entries[id]?.updatedAt;
-    if (savedAt === null) shown[id] = { id, value, updatedAt: held ?? 0 };
+    // Over an import it is already the person's own, as the server will stamp it.
+    if (savedAt === null)
+      shown[id] = {
+        id,
+        value,
+        updatedAt: held === PING_STATE_IMPORTED_AT ? held + 1 : (held ?? 0),
+      };
     else if (savedAt > (held ?? -1)) shown[id] = { id, value, updatedAt: savedAt };
   }
   return Object.keys(shown).length === 0 ? entries : { ...entries, ...shown };
