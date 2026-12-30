@@ -91,7 +91,7 @@ export const alwaysWithTools =
       : run(request);
 
 /** The model numbers messages from 1; one it made up is dropped. */
-export const pingSummaryResult = (
+const pingSummaryResult = (
   generated: ReturnType<typeof buildPingSummaryPrompt>["outputSchema"]["Type"],
   input: PingSummaryGenerationInput,
 ): PingSummaryGenerationResult => ({

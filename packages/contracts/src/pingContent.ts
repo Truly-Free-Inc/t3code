@@ -100,7 +100,7 @@ export type PingLinkPreviewsHideInput = typeof PingLinkPreviewsHideInput.Type;
 
 // Summaries
 
-export const PING_SUMMARY_MAX_DAYS = 30;
+const PING_SUMMARY_MAX_DAYS = 30;
 
 export const PingSummaryRange = Schema.Union([
   /** Messages after this moment (seconds since the epoch), where the person stopped reading. */
