@@ -128,16 +128,16 @@ export const asking = (records: Records) =>
 const kindOf = (bubbleId: string, { action }: Pick<Step, "action">) => `${bubbleId} ${action}`;
 
 /** The steps that wait for the user's answer, or for the end of the sentence with it. */
+export const waitingOn = (records: Records) =>
+  records.filter((record) => isPending(record) && !isBeingSaid(record));
+
+/** Those steps, and their kinds. */
 export const waiting = (records: Records) =>
-  records.flatMap((record) =>
-    isPending(record) && !isBeingSaid(record)
-      ? [
-          record.approval.id,
-          record.approval.action,
-          kindOf(record.approval.bubbleId, record.approval),
-        ]
-      : [],
-  );
+  waitingOn(records).flatMap(({ approval }) => [
+    approval.id,
+    approval.action,
+    kindOf(approval.bubbleId, approval),
+  ]);
 
 /**
  * Whether approving this step answers one of those that waited. One of its kind is enough, as the

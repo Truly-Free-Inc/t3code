@@ -317,7 +317,9 @@ before the handler):
   uses up is the words that approved it: a quote found in another utterance than theirs is a new
   yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
   both sent without a question. A spoken yes answers what was asked for before it, so it uses up
-  everything said until that step. The question is never dropped, and no list of words decides it, so it works in any language.
+  everything said until that step. Words that answered one of two questions don't answer the other in
+  a later decision, so after "send both" the second may wait on with its card, unless one decision
+  approves both. The question is never dropped, and no list of words decides it, so it works in any language.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
@@ -375,11 +377,14 @@ before the handler):
   (`TandemYesQuestion.ts`). That goes for every approval of a step that waited when the words were
   read, also one the call names an instruction: that label would let it out before the sentence ends.
   It goes for one in a slip or on a start too, and for a step of the same kind in another bubble, as
-  the call can replace the waiting step by a new bubble's. With no step of that kind waiting, a clear
-  instruction isn't asked about. The question takes about a second and
+  the call can replace the waiting step by a new bubble's. That can take it two decisions, so a step
+  that waited when the quoted words were said counts as well, though it is gone. With no step of that
+  kind waiting then or now, a clear instruction isn't asked about. The question takes about a second and
   holds up nothing else. When its answer comes, the approval counts only if the step still waits
   unchanged, there was no Stop and the words weren't rewritten. If the user said more meanwhile, in that
-  sentence or a new one, it is asked about again with all of it. A chat that ended since it was started is replaced once. After "other", an answer nobody can read or no
+  sentence or a new one, it is asked about again with all of it, one question at a time. So while
+  people keep talking the step waits for a lull as long as a question, since a "no" may be in what
+  nobody has judged yet; the words of the yes are kept until then, however old they get. A chat that ended since it was started is replaced once. After "other", an answer nobody can read or no
   answer at all, the step waits on with its card, and there is no timeout. After "other" the same
   sentence can't approve it again. The user can then say yes again.
 

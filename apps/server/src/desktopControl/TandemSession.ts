@@ -170,6 +170,8 @@ export const make = Effect.gen(function* () {
   const typedCount = yield* Ref.make(0);
   /** The utterance with a yes that an answer left out while it went on. */
   const leftOut = yield* Ref.make<string | undefined>(undefined);
+  /** When a step of each kind was last known to wait for an answer. */
+  const waitedAt = yield* Ref.make<ReadonlyMap<TandemIrreversibleAction, number>>(new Map());
   const asked = yield* Ref.make<TandemReading.Asked | undefined>(undefined);
   const stop = yield* TandemStop.make;
   const yesQuestion = yield* TandemYesQuestion.make(fallback.chat(TandemYesQuestion.INSTRUCTIONS));
@@ -226,6 +228,15 @@ export const make = Effect.gen(function* () {
   });
   const edit = (change: (state: TandemBoardLogic.SessionState) => TandemBoardLogic.SessionState) =>
     SubscriptionRef.update(state, change);
+
+  /** What is said now can answer the steps that wait now, also once they are gone. */
+  const noteWaiting = Effect.fnUntraced(function* (at: number) {
+    const kinds = TandemBoardLogic.waitingKinds(yield* SubscriptionRef.get(state));
+    return yield* Ref.updateAndGet(
+      waitedAt,
+      (all) => new Map([...all, ...kinds.map((kind) => [kind, at] as const)]),
+    );
+  });
 
   const situation = Effect.fnUntraced(function* (fresh: boolean): Effect.fn.Return<Situation> {
     const now = yield* Clock.currentTimeMillis;
@@ -609,6 +620,7 @@ export const make = Effect.gen(function* () {
           : byCall?.words,
       stale: stale || unheard,
       confirms: from !== undefined,
+      waitedAt: yield* noteWaiting(nowMs),
       ...(settled ? {} : { unsettled: read.words }),
     };
     const before = yield* SubscriptionRef.get(state);
@@ -767,11 +779,17 @@ export const make = Effect.gen(function* () {
     // A call that has ended can still have words on their way: they are the fallback's.
     const byCall =
       words.call !== undefined && words.call.callId === (yield* call.live) ? words.call : undefined;
+    yield* noteWaiting(at);
+    const askedYes = TandemBoardLogic.askedYesFrom(yield* SubscriptionRef.get(state));
     const heard = TandemTranscript.hear(yield* Ref.get(transcript), {
       ...words,
       at: at - (words.quietMs ?? 0),
       settled: byCall?.settled,
-      keep: TandemUnread.firstOf(yield* Ref.get(unread)),
+      // A yes that is being asked about isn't lost because they talk on.
+      keep: Math.min(
+        TandemUnread.firstOf(yield* Ref.get(unread)) ?? Infinity,
+        askedYes ?? Infinity,
+      ),
     });
     yield* Ref.set(transcript, heard.transcript);
     yield* handover.heard(words.id, heard.transcript);

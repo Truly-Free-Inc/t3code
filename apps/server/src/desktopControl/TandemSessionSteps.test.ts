@@ -892,27 +892,44 @@ it.effect.each([undefined, "please send this to Sam", "send it to Sam"])(
     }).pipe(Effect.scoped),
 );
 
-it.effect("send both reaches the second recipient an answer later", () =>
+it.effect.each(["send both", "yes"])(
+  "an answer to one of two questions doesn't reach the other an answer later: %s",
+  (words) =>
+    Effect.gen(function* () {
+      const { session, decide, bubbleId, say, sent } = yield* asking;
+      const kim = { ...SEND_SAM, to: "Kim" };
+      const both = [SEND_SAM, kim].flatMap((step) => [
+        { kind: "approve", bubbleId, ...step } as const,
+        { kind: "approved", bubbleId, via: "instruction", words } as const,
+      ]);
+      yield* decide({ actions: both.filter(({ kind }) => kind === "approve") });
+      yield* say(words, true);
+      yield* decide({ actions: both.slice(0, 2) });
+      yield* decide({ actions: both });
+      yield* TestClock.adjust("1 milli");
+      const texts = (yield* Queue.clear(sent)).map(({ text }) => text).join("\n");
+      assert.include(texts, "send (Sam)");
+      assert.notInclude(texts, "send (Kim)");
+      const { approval } = (yield* session.board).bubbles[0]!;
+      assert.include(approval, kim);
+      assert.isUndefined(approval?.approved);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("one answer that names both recipients sends to both", () =>
   Effect.gen(function* () {
-    const { session, decide, bubbleId, say, sent } = yield* asking;
+    const { decide, bubbleId, say, sent } = yield* asking;
     const kim = { ...SEND_SAM, to: "Kim" };
-    yield* decide({
-      actions: [
-        { kind: "approve", bubbleId, ...SEND_SAM },
-        { kind: "approve", bubbleId, ...kim },
-      ],
-    });
-    const both = [SEND_SAM, kim].flatMap((step) => [
-      { kind: "approve", bubbleId, ...step } as const,
-      { kind: "approved", bubbleId, via: "instruction", words: "send both" } as const,
-    ]);
     yield* say("send both", true);
-    yield* decide({ actions: both.slice(0, 2) });
-    yield* decide({ actions: both });
+    yield* decide({
+      actions: [SEND_SAM, kim].flatMap((step) => [
+        { kind: "approve", bubbleId, ...step } as const,
+        { kind: "approved", bubbleId, via: "instruction", words: "send both" } as const,
+      ]),
+    });
     yield* TestClock.adjust("1 milli");
     const texts = (yield* Queue.clear(sent)).map(({ text }) => text).join("\n");
     assert.include(texts, "send (Sam)");
     assert.include(texts, "send (Kim)");
-    assert.isDefined((yield* session.board).bubbles[0]?.approval?.approved);
   }).pipe(Effect.scoped),
 );

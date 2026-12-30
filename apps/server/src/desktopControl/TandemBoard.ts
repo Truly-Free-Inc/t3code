@@ -55,8 +55,6 @@ export interface SessionState {
     /** Where its words end, and what tells them from others. */
     readonly words: number;
     readonly by: ReadonlyArray<string>;
-    /** What waited then, as "send both" can reach the second of them an answer later. */
-    readonly waited: ReadonlySet<string>;
   }>;
 }
 
@@ -114,6 +112,8 @@ export interface ApplyContext {
   readonly confirms?: boolean;
   /** The steps that waited for an answer before this decision. */
   readonly waiting?: ReadonlySet<string>;
+  /** When a step of each kind was last known to wait, in any bubble. */
+  readonly waitedAt?: ReadonlyMap<TandemIrreversibleAction, number>;
   /** It decided on all words up to here, so a yes still waiting counts only if it is given again. */
   readonly readTo?: number | undefined;
 }
@@ -521,14 +521,6 @@ const askedClearly = (
 };
 
 const NONE_WAITING: ReadonlySet<string> = new Set();
-const idOf = (approvals: ReadonlyArray<Records.ApprovalRecord>, step: Records.Step) =>
-  approvals.findLast(
-    ({ approval }) =>
-      approval.approved === undefined &&
-      approval.action === step.action &&
-      approval.what === step.what &&
-      approval.to === step.to,
-  )?.approval.id;
 
 /**
  * Whether an earlier decision used these words as an answer. A spoken yes uses up everything said
@@ -539,13 +531,10 @@ const isUsed = (
   via: TandemApprovalVia,
   ground: TandemTranscript.Ground,
   decisionId: string,
-  /** The question that an instruction answers. */
-  approvalId?: string,
 ) =>
   answers.some(
     (one) =>
       one.decisionId !== decisionId &&
-      !(approvalId !== undefined && one.waited.has(approvalId)) &&
       ground.words <= one.words &&
       ((via === "spoken-yes" && one.via === "spoken-yes") ||
         // The last of them is the quote's text.
@@ -558,11 +547,8 @@ const withAnswer = (
   via: TandemApprovalVia,
   { words, by = [] }: TandemTranscript.Ground,
   decisionId: string,
-  { waiting: waited = NONE_WAITING }: ApplyContext,
 ): SessionState =>
-  now === before
-    ? before
-    : { ...now, answers: [...now.answers, { via, decisionId, words, by, waited }] };
+  now === before ? before : { ...now, answers: [...now.answers, { via, decisionId, words, by }] };
 
 /** An instruction for a step, which is an answer when such a step waited already. */
 const instruct = (
@@ -574,15 +560,12 @@ const instruct = (
   context: ApplyContext,
 ) => {
   const approvals = state.work.get(bubbleId)?.approvals ?? NO_APPROVALS;
-  const answers = Records.answersOne(
-    approvals,
-    bubbleId,
-    step,
-    context.waiting ?? NONE_WAITING,
-    // The call can also replace a waiting step by one of a new bubble.
-    context.confirms === true,
-  );
-  if (answers && isUsed(state, "instruction", ground, decisionId, idOf(approvals, step))) {
+  // The call can also replace a waiting step by one of a new bubble, in one decision or in two.
+  const anyBubble = context.confirms === true;
+  const answers =
+    Records.answersOne(approvals, bubbleId, step, context.waiting ?? NONE_WAITING, anyBubble) ||
+    (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
+  if (answers && isUsed(state, "instruction", ground, decisionId)) {
     return { state, told: undefined };
   }
   const grounds = instructed(context, ground, answers);
@@ -590,7 +573,7 @@ const instruct = (
   return answers
     ? {
         ...given,
-        state: withAnswer(state, given.state, "instruction", ground, decisionId, context),
+        state: withAnswer(state, given.state, "instruction", ground, decisionId),
       }
     : given;
 };
@@ -712,7 +695,7 @@ const applyAction = (
         confirms: context.confirms,
       });
       return tellApproved(
-        withAnswer(state, given.state, action.via, ground, decisionId, context),
+        withAnswer(state, given.state, action.via, ground, decisionId),
         bubble.id,
         given.told,
         decisionId,
@@ -940,6 +923,12 @@ export const resumed = (state: SessionState, bubble: TandemBubble, own: boolean)
       })
     : state;
 
+/** The kinds of steps that wait for the user's answer. */
+export const waitingKinds = (state: SessionState): ReadonlyArray<TandemIrreversibleAction> =>
+  [...state.work.values()].flatMap(({ approvals }) =>
+    Records.waitingOn(approvals).map(({ approval }) => approval.action),
+  );
+
 const heldBy = (state: SessionState) =>
   [...state.work].filter(([, { approvals }]) => approvals.some(({ held }) => held !== undefined));
 
@@ -970,6 +959,14 @@ export const heldYesEnds = (state: SessionState): ReadonlyArray<number> =>
       one.held !== undefined && Records.isOpen(one) ? [one.held.words] : [],
     ),
   );
+
+/** The first word of a yes that is being asked about. */
+export const askedYesFrom = (state: SessionState): number | undefined => {
+  const from = heldBy(state).flatMap(([, { approvals }]) =>
+    approvals.flatMap(({ held }) => (held?.asked === undefined ? [] : [held.words - 1])),
+  );
+  return from.length === 0 ? undefined : Math.min(...from);
+};
 
 /** The words of an answer that turned out to be none are not used up, and those of others still are. */
 const withoutUnused = (before: SessionState, now: SessionState): SessionState => {
