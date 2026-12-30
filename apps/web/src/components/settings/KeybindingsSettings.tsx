@@ -1,3 +1,4 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useEnvironmentScope } from "../../state/session";
@@ -1522,12 +1523,18 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
-  const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
+  const config = useSettingsScope().environment?.serverConfig;
+  const serverKeybindings = config?.keybindings;
+  const visible = (command: KeybindingCommand) =>
+    command !== "messaging.switcher" ||
+    (config?.settings?.pingFeatures !== undefined && isPingFeatureOn(config, "search"));
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
-    commandOptions: buildKeybindingCommandOptions(merged, m),
-    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
+    commandOptions: buildKeybindingCommandOptions(merged, m).filter(visible),
+    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m).filter((row) =>
+      visible(row.command),
+    ),
   };
 }
 

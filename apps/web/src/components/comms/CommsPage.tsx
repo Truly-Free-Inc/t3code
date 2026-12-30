@@ -15,6 +15,7 @@ import { Skeleton } from "../ui/skeleton";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { PingSwitcherHost } from "../teamRelay/ping/PingSwitcher";
 import { MessagingHeader } from "../teamRelay/MessagingHeader";
 import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
@@ -56,6 +57,7 @@ export function CommsLayout() {
           </>
         ) : (
           <CommsBody key={environmentId} environmentId={environmentId}>
+            <PingSwitcherHost environmentId={environmentId} />
             <Outlet />
           </CommsBody>
         )}

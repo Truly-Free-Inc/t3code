@@ -1,4 +1,5 @@
 import { useMessages } from "gt-react";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
@@ -111,7 +112,13 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
-  return filterAvailableSettingsSearchItems({
+  const pingSearch = environments.some(
+    (e) =>
+      e.connection.phase === "connected" &&
+      e.serverConfig?.settings?.pingFeatures !== undefined &&
+      isPingFeatureOn(e.serverConfig, "search"),
+  );
+  const items = filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,
@@ -132,4 +139,7 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
   });
+  return pingSearch
+    ? items
+    : items.filter((item) => item.keybindingCommand !== "messaging.switcher");
 }

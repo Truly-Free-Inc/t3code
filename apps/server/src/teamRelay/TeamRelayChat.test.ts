@@ -421,7 +421,33 @@ describe("TeamRelayChat", () => {
           expect((yield* chat.act({ _tag: "search", search })).found).toMatchObject([
             { groupId, message: { content: "deploy tonight" } },
           ]);
+          const filtered = {
+            _tag: "search",
+            search: { query: "", has: ["link", "reaction"], thread: true },
+          } as const;
+          expect(yield* chat.act(filtered).pipe(Effect.flip)).toMatchObject({ reason: "disabled" });
+          turnOn("search");
+          const rootId = (yield* chat.act({
+            _tag: "post",
+            groupId,
+            content: "https://example.com",
+          })).eventId!;
+          const reply = (yield* chat.act({
+            _tag: "post",
+            groupId,
+            rootId,
+            content: "https://example.com/release",
+          })).eventId!;
+          yield* chat.act({ _tag: "react", groupId, eventId: reply, author: ALICE, emoji: "👍" });
+          expect(yield* chat.act(filtered)).toMatchObject({
+            found: [{ groupId, message: { id: reply } }],
+            searchPartial: true,
+          });
+          expect(
+            (yield* chat.act({ _tag: "search", search: { query: "", has: ["file"] } })).found,
+          ).toEqual([]);
           yield* chat.act({ _tag: "removeUser", groupId, pubkey: ALICE });
+          expect((yield* chat.act(filtered)).found).toEqual([]);
           expect((yield* chat.act({ _tag: "search", search })).found).toEqual([]);
           expect((yield* chat.act({ _tag: "search", search: { query: "deploy" } })).found).toEqual(
             [],

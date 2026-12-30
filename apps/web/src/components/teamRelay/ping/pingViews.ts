@@ -3,7 +3,13 @@ import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { LinkProps } from "@tanstack/react-router";
 import { msg } from "gt-react";
-import { BellIcon, FolderIcon, MessageSquareTextIcon, type LucideIcon } from "lucide-react";
+import {
+  UsersIcon,
+  BellIcon,
+  FolderIcon,
+  MessageSquareTextIcon,
+  type LucideIcon,
+} from "lucide-react";
 
 /** A page of its own in Ping, listed above the conversations while its flag is on. */
 interface PingView {
@@ -36,6 +42,13 @@ const PING_VIEWS: ReadonlyArray<PingView> = [
     label: msg("Threads"),
     to: "/ping/threads",
     replaces: "threads",
+  },
+  {
+    id: "directory",
+    feature: "directory",
+    icon: UsersIcon,
+    label: msg("People directory"),
+    to: "/ping/directory",
   },
   {
     id: "files",

@@ -2194,17 +2194,36 @@ const make = Effect.gen(function* () {
           yield* sendQuietly(s, typingDraft(action.groupId, yield* nowSeconds));
         return {};
       case "search": {
-        if (action.search.query.length > 256)
-          return yield* refused("Search for up to 256 characters.");
-        const filter = searchFilter(action.search);
-        const hits = (yield* s.connection.query([filter])).filter(
+        const input = action.search;
+        const advanced =
+          input.advanced || input.has !== undefined || input.thread !== undefined || !input.query;
+        if (advanced && !(yield* features)?.search) return yield* pingDisabled();
+        if (input.query.length > 256) return yield* refused("Search for up to 256 characters.");
+        const { search, limit, ...scope } = searchFilter(input);
+        const postFilter = input.has?.length || input.thread;
+        const scan = postFilter ? 200 : limit;
+        const authors =
+          advanced && input.authors
+            ? [...new Set(input.authors.flatMap((key) => keysOf(s, mainKey(s, key))))]
+            : scope.authors;
+        const events = yield* s.connection.query([
+          {
+            ...scope,
+            ...(authors ? { authors } : {}),
+            ...(search ? { search } : {}),
+            limit: scan,
+          },
+        ]);
+        const partial =
+          advanced && (events.length >= scan || input.has?.includes("reaction") === true);
+        const hits = events.filter(
           (event) =>
             event.kind === KIND.chat &&
             !isBookmarkEvent(event) &&
             tagValues(event, "h").length === 1 &&
-            (!action.search.groupIds || action.search.groupIds.includes(tagValue(event, "h")!)),
+            (!input.groupIds || input.groupIds.includes(tagValue(event, "h")!)),
         );
-        if (!hits.length) return { found: [] };
+        if (!hits.length) return { found: [], ...(partial ? { searchPartial: true } : {}) };
         // Recheck visibility through the authenticated metadata path, even for an unscoped search.
         const groups = [...new Set(hits.map((event) => tagValue(event, "h")!))];
         const metadata = yield* s.connection.query([
@@ -2214,13 +2233,18 @@ const make = Effect.gen(function* () {
         const visible = hits
           .filter((event) => readable.has(tagValue(event, "h")!))
           .sort((a, b) => b.created_at - a.created_at)
-          .slice(0, filter.limit);
+          .slice(0, scan);
         const messages = yield* s.messages.project(visible, false);
+        const found = messages.flatMap((message, index) => {
+          if (input.thread && !message.rootId) return [];
+          if (input.has?.includes("file") && !message.attachments.length) return [];
+          if (input.has?.includes("link") && !extractPingLinks(message.content).length) return [];
+          if (input.has?.includes("reaction") && !message.reactions?.length) return [];
+          return [{ groupId: tagValue(visible[index]!, "h")!, message }];
+        });
         return {
-          found: messages.map((message, index) => ({
-            groupId: tagValue(visible[index]!, "h")!,
-            message,
-          })),
+          found: found.slice(0, limit),
+          ...(advanced ? { searchPartial: partial || found.length > limit } : {}),
         };
       }
       case "redeemThreadInvite": {

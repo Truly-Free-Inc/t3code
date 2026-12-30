@@ -394,6 +394,8 @@
       "types": "./src/state/pingSidebar.ts",
       "default": "./src/state/pingSidebar.ts"
     },
+    "./state/ping-directory": "./src/state/pingDirectory.ts",
+    "./state/ping-search": "./src/state/pingSearch.ts",
     "./state/ping-files": "./src/state/pingFiles.ts",
     "./state/team-relay-messaging": {
       "types": "./src/state/teamRelayMessaging.ts",

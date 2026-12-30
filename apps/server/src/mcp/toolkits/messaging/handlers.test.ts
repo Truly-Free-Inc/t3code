@@ -36,6 +36,7 @@ import {
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_PINS_TOOL,
   MESSAGING_READ_TOOL,
+  MESSAGING_SEARCH_TOOL,
   MESSAGING_INBOX_TOOL,
   MESSAGING_SEND_TOOL,
   MessagingToolkit,
@@ -571,6 +572,7 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
     };
     const calls = [
       [MESSAGING_ADMIN_TOOL, { action: { _tag: "restoreChannel", groupId: "news" } }],
+      [MESSAGING_SEARCH_TOOL, { query: "release" }],
       [MESSAGING_INBOX_TOOL, { action: "threads" }],
       [MESSAGING_CONTACTS_TOOL, {}],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
@@ -608,6 +610,7 @@ it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
     MESSAGING_CONTACTS_TOOL,
     MESSAGING_SEND_TOOL,
     MESSAGING_READ_TOOL,
+    MESSAGING_SEARCH_TOOL,
     MESSAGING_INBOX_TOOL,
     MESSAGING_FILES_TOOL,
     MESSAGING_PINS_TOOL,
@@ -765,4 +768,34 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
       read: false,
     });
   }),
+);
+
+it.effect(
+  "keeps Ping search off by default and returns only readable conversations to owner threads",
+  () =>
+    Effect.gen(function* () {
+      const params = { query: "launch" };
+      const disabled = yield* callTool(MESSAGING_SEARCH_TOOL, params).pipe(
+        Effect.provide(handlersWith().layer),
+      );
+      expect(disabled.code).toBe("capability_denied");
+      const { layer } = handlersWith({
+        scope: { pingSearch: true },
+        chat: {
+          act: () =>
+            Effect.succeed({
+              found: ["general", "leadership"].map((groupId) => ({
+                groupId,
+                message: message("a", BRYANT_PHONE, 123, "launch"),
+              })),
+              searchPartial: true,
+            }),
+        },
+      });
+      const result = yield* callTool(MESSAGING_SEARCH_TOOL, params).pipe(Effect.provide(layer));
+      expect(result).toMatchObject({
+        partial: true,
+        hits: [{ conversationId: "general", authorId: BRYANT, text: "launch" }],
+      });
+    }),
 );

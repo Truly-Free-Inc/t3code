@@ -320,6 +320,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
+import { usePingPaletteItems } from "./teamRelay/ping/PingSwitcherItems";
 import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
@@ -620,6 +621,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const teamRelayEnvId = useTeamRelayChatEnvironmentId();
   const commsTabs = useCommsTabs(teamRelayEnvId).tabs;
+  const pingItems = usePingPaletteItems(teamRelayEnvId, deferredQuery.trim().length > 0);
   const splitColumns = useSplitViewStore((state) => state.columns);
   const splitFocusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
   const splitTotalPanes = countSplitPanes(splitColumns);
@@ -2304,13 +2306,19 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+  actionItems.push(...pingItems);
   for (const view of pingViewsOn(teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null).views) {
-    if (view.id !== "activity" && view.id !== "threads") continue;
+    if (view.id !== "activity" && view.id !== "threads" && view.id !== "directory") continue;
     actionItems.push({
       kind: "action",
       value: "action:ping-" + view.id,
       searchTerms: ["ping", "messaging", view.id],
-      title: view.id === "activity" ? gt`Jump to Activity` : gt`Jump to Threads`,
+      title:
+        view.id === "directory"
+          ? messages(view.label)
+          : view.id === "activity"
+            ? gt`Jump to Activity`
+            : gt`Jump to Threads`,
       icon: <view.icon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
