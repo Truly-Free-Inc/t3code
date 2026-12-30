@@ -1,6 +1,7 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -79,7 +80,6 @@ import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { syncSidebarModeForSection } from "~/sidebarModeStore";
-import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -139,6 +139,8 @@ export function TeamRelayConversationPane({
   const conversationKey = teamRelayConversationKey(conversation);
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
+  const config = useServerConfigs().get(environmentId);
+  const syncedThreads = isPingFeatureOn(config, "threads");
   const {
     saved,
     toggleSaved,
@@ -218,7 +220,7 @@ export function TeamRelayConversationPane({
     return item ? [item] : [];
   });
   const plain = groupId !== null && !archived;
-  const mentionsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "mentions");
+  const mentionsOn = isPingFeatureOn(config, "mentions");
   const can: TeamRelayMessageCapabilities = {
     reply: plain && member,
     react: plain && member,
@@ -403,6 +405,9 @@ export function TeamRelayConversationPane({
   };
 
   const handlers: TeamRelayMessageHandlers = {
+    ...(syncedThreads && groupId && member && channel?.kind !== "t3_thread"
+      ? { pingThread: { environmentId, groupId, overview, items } }
+      : {}),
     isSaved: (message) => saved.some((entry) => entry.messageId === message.id),
     ...(!confidential && remind
       ? {
@@ -427,11 +432,12 @@ export function TeamRelayConversationPane({
     },
     onReply: (messageId, invoker) => {
       threadInvoker.current = invoker;
-      activity.visitThread(
-        conversationKey,
-        messageId,
-        items.find((item) => item.id === messageId)?.message.content ?? "",
-      );
+      if (!syncedThreads)
+        activity.visitThread(
+          conversationKey,
+          messageId,
+          items.find((item) => item.id === messageId)?.message.content ?? "",
+        );
       setThreadRoot(messageId);
       setSourceShown(null);
     },

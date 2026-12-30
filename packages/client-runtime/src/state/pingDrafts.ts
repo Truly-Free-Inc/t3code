@@ -16,7 +16,7 @@ export function toWireDraft(draft: PingDraft, updatedAt: number): WireDraft {
 
 export function restoreDraft(
   { mentions, updatedAt: _, ...rest }: WireDraft,
-  overview: TeamRelayChatOverview,
+  overview: Pick<TeamRelayChatOverview, "people">,
 ): PingDraft {
   return { ...rest, picked: overview.people.filter((person) => mentions?.includes(person.pubkey)) };
 }

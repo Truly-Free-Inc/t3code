@@ -60,6 +60,7 @@ import {
   TeamRelayReactions,
   TeamRelayThreadSummary,
 } from "./TeamRelayMessageParts";
+import { PingThreadsFollow, type PingThreadContext } from "./ping/PingThreadsFollow";
 import { TeamRelayReactionPicker } from "./TeamRelayReactionPicker";
 import { personOf } from "./teamRelayAvatar.logic";
 import {
@@ -124,6 +125,7 @@ export interface TeamRelayMessageCapabilities {
 }
 
 export interface TeamRelayMessageHandlers {
+  readonly pingThread?: PingThreadContext;
   readonly isSaved?: (message: TeamRelayChatMessage) => boolean;
   readonly onRemind?: (message: TeamRelayChatMessage) => void;
   readonly onSave?: (message: TeamRelayChatMessage) => void;
@@ -802,6 +804,9 @@ function MessageMenuItems({
           <AlarmClockIcon />
           {gt`Remind me…`}
         </MenuItem>
+      ) : null}
+      {handlers.pingThread ? (
+        <PingThreadsFollow {...handlers.pingThread} rootId={message.rootId ?? message.id} />
       ) : null}
       {handlers.onSave ? (
         <MenuItem onClick={() => handlers.onSave?.(message)}>

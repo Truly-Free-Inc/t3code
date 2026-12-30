@@ -500,6 +500,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
   McpInvocationContext.botThreadsOnly,
   McpInvocationContext.ownerThreadsOnly,
+  McpInvocationContext.ownerThreadsWhilePingInboxOn,
   McpInvocationContext.ownerThreadsWhilePingScheduleOn,
   McpInvocationContext.ownerThreadsWhileTandemMemoryOn,
   McpInvocationContext.ownerThreadsWhileTandemTaskLedgerOn,

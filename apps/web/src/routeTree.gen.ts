@@ -69,12 +69,14 @@ import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.setting
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
+import { Route as ChatPingThreadsRouteImport } from './routes/_chat.ping.threads'
 import { Route as ChatPingPeopleRouteImport } from './routes/_chat.ping.people'
 import { Route as ChatPingOrgRouteImport } from './routes/_chat.ping.org'
 import { Route as ChatPingLaterRouteImport } from './routes/_chat.ping.later'
 import { Route as ChatPingDraftsRouteImport } from './routes/_chat.ping.drafts'
 import { Route as ChatPingComplianceRouteImport } from './routes/_chat.ping.compliance'
 import { Route as ChatPingChatRouteImport } from './routes/_chat.ping.chat'
+import { Route as ChatPingActivityRouteImport } from './routes/_chat.ping.activity'
 import { Route as ChatMessagingSplatRouteImport } from './routes/_chat.messaging.$'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatCommsSplatRouteImport } from './routes/_chat.comms.$'
@@ -389,6 +391,11 @@ const ChatSettingsAboutRoute = ChatSettingsAboutRouteImport.update({
   path: '/about',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatPingThreadsRoute = ChatPingThreadsRouteImport.update({
+  id: '/threads',
+  path: '/threads',
+  getParentRoute: () => ChatPingRoute,
+} as any)
 const ChatPingPeopleRoute = ChatPingPeopleRouteImport.update({
   id: '/people',
   path: '/people',
@@ -417,6 +424,11 @@ const ChatPingComplianceRoute = ChatPingComplianceRouteImport.update({
 const ChatPingChatRoute = ChatPingChatRouteImport.update({
   id: '/chat',
   path: '/chat',
+  getParentRoute: () => ChatPingRoute,
+} as any)
+const ChatPingActivityRoute = ChatPingActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
   getParentRoute: () => ChatPingRoute,
 } as any)
 const ChatMessagingSplatRoute = ChatMessagingSplatRouteImport.update({
@@ -500,12 +512,14 @@ export interface FileRoutesByFullPath {
   '/comms/$': typeof ChatCommsSplatRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/messaging/$': typeof ChatMessagingSplatRoute
+  '/ping/activity': typeof ChatPingActivityRoute
   '/ping/chat': typeof ChatPingChatRoute
   '/ping/compliance': typeof ChatPingComplianceRoute
   '/ping/drafts': typeof ChatPingDraftsRoute
   '/ping/later': typeof ChatPingLaterRoute
   '/ping/org': typeof ChatPingOrgRoute
   '/ping/people': typeof ChatPingPeopleRoute
+  '/ping/threads': typeof ChatPingThreadsRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -574,12 +588,14 @@ export interface FileRoutesByTo {
   '/comms/$': typeof ChatCommsSplatRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/messaging/$': typeof ChatMessagingSplatRoute
+  '/ping/activity': typeof ChatPingActivityRoute
   '/ping/chat': typeof ChatPingChatRoute
   '/ping/compliance': typeof ChatPingComplianceRoute
   '/ping/drafts': typeof ChatPingDraftsRoute
   '/ping/later': typeof ChatPingLaterRoute
   '/ping/org': typeof ChatPingOrgRoute
   '/ping/people': typeof ChatPingPeopleRoute
+  '/ping/threads': typeof ChatPingThreadsRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -652,12 +668,14 @@ export interface FileRoutesById {
   '/_chat/comms/$': typeof ChatCommsSplatRoute
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/_chat/messaging/$': typeof ChatMessagingSplatRoute
+  '/_chat/ping/activity': typeof ChatPingActivityRoute
   '/_chat/ping/chat': typeof ChatPingChatRoute
   '/_chat/ping/compliance': typeof ChatPingComplianceRoute
   '/_chat/ping/drafts': typeof ChatPingDraftsRoute
   '/_chat/ping/later': typeof ChatPingLaterRoute
   '/_chat/ping/org': typeof ChatPingOrgRoute
   '/_chat/ping/people': typeof ChatPingPeopleRoute
+  '/_chat/ping/threads': typeof ChatPingThreadsRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -730,12 +748,14 @@ export interface FileRouteTypes {
     | '/comms/$'
     | '/draft/$draftId'
     | '/messaging/$'
+    | '/ping/activity'
     | '/ping/chat'
     | '/ping/compliance'
     | '/ping/drafts'
     | '/ping/later'
     | '/ping/org'
     | '/ping/people'
+    | '/ping/threads'
     | '/settings/about'
     | '/settings/access'
     | '/settings/appearance'
@@ -804,12 +824,14 @@ export interface FileRouteTypes {
     | '/comms/$'
     | '/draft/$draftId'
     | '/messaging/$'
+    | '/ping/activity'
     | '/ping/chat'
     | '/ping/compliance'
     | '/ping/drafts'
     | '/ping/later'
     | '/ping/org'
     | '/ping/people'
+    | '/ping/threads'
     | '/settings/about'
     | '/settings/access'
     | '/settings/appearance'
@@ -881,12 +903,14 @@ export interface FileRouteTypes {
     | '/_chat/comms/$'
     | '/_chat/draft/$draftId'
     | '/_chat/messaging/$'
+    | '/_chat/ping/activity'
     | '/_chat/ping/chat'
     | '/_chat/ping/compliance'
     | '/_chat/ping/drafts'
     | '/_chat/ping/later'
     | '/_chat/ping/org'
     | '/_chat/ping/people'
+    | '/_chat/ping/threads'
     | '/_chat/settings/about'
     | '/_chat/settings/access'
     | '/_chat/settings/appearance'
@@ -1365,6 +1389,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsAboutRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/ping/threads': {
+      id: '/_chat/ping/threads'
+      path: '/threads'
+      fullPath: '/ping/threads'
+      preLoaderRoute: typeof ChatPingThreadsRouteImport
+      parentRoute: typeof ChatPingRoute
+    }
     '/_chat/ping/people': {
       id: '/_chat/ping/people'
       path: '/people'
@@ -1405,6 +1436,13 @@ declare module '@tanstack/react-router' {
       path: '/chat'
       fullPath: '/ping/chat'
       preLoaderRoute: typeof ChatPingChatRouteImport
+      parentRoute: typeof ChatPingRoute
+    }
+    '/_chat/ping/activity': {
+      id: '/_chat/ping/activity'
+      path: '/activity'
+      fullPath: '/ping/activity'
+      preLoaderRoute: typeof ChatPingActivityRouteImport
       parentRoute: typeof ChatPingRoute
     }
     '/_chat/messaging/$': {
@@ -1518,22 +1556,26 @@ const ChatMessagingRouteWithChildren = ChatMessagingRoute._addFileChildren(
 )
 
 interface ChatPingRouteChildren {
+  ChatPingActivityRoute: typeof ChatPingActivityRoute
   ChatPingChatRoute: typeof ChatPingChatRoute
   ChatPingComplianceRoute: typeof ChatPingComplianceRoute
   ChatPingDraftsRoute: typeof ChatPingDraftsRoute
   ChatPingLaterRoute: typeof ChatPingLaterRoute
   ChatPingOrgRoute: typeof ChatPingOrgRoute
   ChatPingPeopleRoute: typeof ChatPingPeopleRoute
+  ChatPingThreadsRoute: typeof ChatPingThreadsRoute
   ChatPingIndexRoute: typeof ChatPingIndexRoute
 }
 
 const ChatPingRouteChildren: ChatPingRouteChildren = {
+  ChatPingActivityRoute: ChatPingActivityRoute,
   ChatPingChatRoute: ChatPingChatRoute,
   ChatPingComplianceRoute: ChatPingComplianceRoute,
   ChatPingDraftsRoute: ChatPingDraftsRoute,
   ChatPingLaterRoute: ChatPingLaterRoute,
   ChatPingOrgRoute: ChatPingOrgRoute,
   ChatPingPeopleRoute: ChatPingPeopleRoute,
+  ChatPingThreadsRoute: ChatPingThreadsRoute,
   ChatPingIndexRoute: ChatPingIndexRoute,
 }
 

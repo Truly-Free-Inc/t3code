@@ -4,15 +4,16 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
-import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import { ScheduleInput, ScheduleResult } from "./schedule.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const MESSAGING_CONTACTS_TOOL = "t3_messaging_contacts";
 export const MESSAGING_SEND_TOOL = "t3_messaging_send";
+export const MESSAGING_INBOX_TOOL = "t3_messaging_inbox";
 export const MESSAGING_READ_TOOL = "t3_messaging_read";
 
 /** One message an agent may send; people write longer ones themselves. */
@@ -148,6 +149,62 @@ const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const InboxMessage = Schema.Struct({
+  conversationId: ConversationId,
+  authorName: Schema.String,
+  at: Schema.Number,
+  text: Schema.String,
+  read: Schema.Boolean,
+});
+const ThreadMessage = Schema.Struct({ ...InboxMessage.fields, rootId: Schema.String });
+const InboxTool = Tool.make(MESSAGING_INBOX_TOOL, {
+  description:
+    "Ping activity or followed threads from the last 30 days, with names, read status and IDs (default 10). Only on request: follow/unfollow by conversationId and rootId, read/unread by itemId, readAll marks all Activity read across filters. Returns the updated view without reminders or confidential DMs.",
+  parameters: Schema.Struct({
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MESSAGING_MAX_READ })),
+    ),
+    action: Schema.Literals([
+      "activity",
+      "threads",
+      "follow",
+      "unfollow",
+      "read",
+      "unread",
+      "readAll",
+    ]),
+    conversationId: Schema.optionalKey(ConversationId),
+    rootId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+    itemId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+  }),
+  success: Schema.Struct({
+    activity: Schema.Array(
+      Schema.Struct({
+        ...InboxMessage.fields,
+        itemId: Schema.String,
+        kind: Schema.String,
+        rootId: Schema.optionalKey(Schema.String),
+        reaction: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    threads: Schema.Array(
+      Schema.Struct({
+        ...ThreadMessage.fields,
+        replyCount: Schema.Number,
+        unreadCount: Schema.Number,
+        replies: Schema.Array(ThreadMessage),
+      }),
+    ),
+    hasMore: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...dependencies, PingState.PingState],
+})
+  .annotate(Tool.Title, "Manage Ping activity and threads")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingInboxOn);
+
 export const MESSAGING_SCHEDULE_TOOL = "t3_messaging_schedule";
 const ScheduleTool = Tool.make(MESSAGING_SCHEDULE_TOOL, {
   description:
@@ -163,4 +220,10 @@ const ScheduleTool = Tool.make(MESSAGING_SCHEDULE_TOOL, {
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingScheduleOn);
 
-export const MessagingToolkit = Toolkit.make(ContactsTool, SendTool, ReadTool, ScheduleTool);
+export const MessagingToolkit = Toolkit.make(
+  ContactsTool,
+  SendTool,
+  ReadTool,
+  InboxTool,
+  ScheduleTool,
+);

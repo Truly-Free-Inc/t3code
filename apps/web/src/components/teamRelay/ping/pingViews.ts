@@ -3,7 +3,13 @@ import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { LinkProps } from "@tanstack/react-router";
 import { msg } from "gt-react";
-import { BookmarkIcon, SendIcon, type LucideIcon } from "lucide-react";
+import {
+  BellIcon,
+  BookmarkIcon,
+  SendIcon,
+  MessageSquareTextIcon,
+  type LucideIcon,
+} from "lucide-react";
 
 /** A page of its own in Ping, listed above the conversations while its flag is on. */
 interface PingView {
@@ -21,6 +27,22 @@ export type PingShortcut = "unread" | "mentions" | "threads" | "drafts" | "saved
 
 /** In sidebar order. A view's package adds its entry here with its route file. */
 const PING_VIEWS: ReadonlyArray<PingView> = [
+  {
+    id: "activity",
+    feature: "activity",
+    icon: BellIcon,
+    label: msg("Activity"),
+    to: "/ping/activity",
+    replaces: "mentions",
+  },
+  {
+    id: "threads",
+    feature: "threads",
+    icon: MessageSquareTextIcon,
+    label: msg("Threads"),
+    to: "/ping/threads",
+    replaces: "threads",
+  },
   {
     id: "later",
     feature: "later",

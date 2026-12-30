@@ -56,7 +56,12 @@ export function checkSchedule(
   }
 }
 
-const eventFor = (person: PersonSession, id: string, message: PingScheduledMessage, at: number) =>
+const eventFor = (
+  person: Pick<PersonSession, "me" | "secretKey" | "connection">,
+  id: string,
+  message: PingScheduledMessage,
+  at: number,
+) =>
   signEvent(person.secretKey, {
     kind: KIND.chat,
     created_at: Math.floor(at / 1000),
@@ -82,7 +87,7 @@ const eventFor = (person: PersonSession, id: string, message: PingScheduledMessa
 /** One pass of PingState's existing loop. A conflict wakes it to read the winner again. */
 export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
   store: PingStore,
-  person: PersonSession,
+  person: Pick<PersonSession, "me" | "secretKey" | "connection">,
   mentions: boolean,
 ) {
   let next = Number.POSITIVE_INFINITY;
@@ -97,9 +102,12 @@ export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
     // we can recreate the very same event. The relay acknowledges duplicate ids as success.
     const at = value.eventId ? updatedAt : Math.max(now, updatedAt + 1);
     const event = eventFor(person, id, value, at);
-    const save = (message: PingScheduledMessage, expectedUpdatedAt: number) =>
-      store.update({ doc: "scheduled", changes: [{ id, value: message, expectedUpdatedAt }] }, at);
-    if (!value.eventId) yield* save({ ...value, eventId: event.id }, updatedAt);
+    const save = (message: PingScheduledMessage, expectedUpdatedAt: number, claimTime?: number) =>
+      store.update(
+        { doc: "scheduled", changes: [{ id, value: message, expectedUpdatedAt }] },
+        claimTime,
+      );
+    if (!value.eventId) yield* save({ ...value, eventId: event.id }, updatedAt, at);
     const rejected =
       value.eventId && event.id !== value.eventId
         ? "The original scheduled event could not be recovered."

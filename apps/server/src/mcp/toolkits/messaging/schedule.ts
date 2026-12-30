@@ -120,7 +120,7 @@ const change = Effect.fn("Messaging.schedule")(function* (
       changes: [
         {
           id: row.id,
-          value: row.value.conversationKey ? rest : null,
+          value: row.id.startsWith("agent:") && !row.value.conversationKey ? null : rest,
           expectedUpdatedAt: row.updatedAt,
         },
       ],
