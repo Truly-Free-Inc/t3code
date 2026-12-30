@@ -141,7 +141,8 @@ export const makeClaudeUnsavedChat = Effect.fn("makeClaudeUnsavedChat")(function
         Effect.catch(turns.stopped),
         Effect.forkScoped,
       );
-      return { ask: turns.ask };
+      // Claude Code runs it itself, in milliseconds; a new process takes a second or more.
+      return { ask: turns.ask, forget: Effect.asVoid(turns.ask("/clear")) };
     },
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),

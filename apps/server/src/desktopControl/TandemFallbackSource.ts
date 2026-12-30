@@ -77,13 +77,17 @@ const decode = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
       actions: Schema.Array(TandemAction),
-      slip: Schema.optionalKey(TandemIntentSlip),
+      slip: Schema.optionalKey(Schema.NullOr(TandemIntentSlip)),
     }),
   ),
 );
 
 /** What the model wrote, which may have words around the object. */
-export const decodeAnswer = (text: string) => decode(extractJsonObject(text));
+export const decodeAnswer = (text: string) =>
+  decode(extractJsonObject(text)).pipe(
+    // Some answers say "slip": null for none.
+    Effect.map(({ actions, slip }) => ({ actions, ...(slip == null ? {} : { slip }) })),
+  );
 
 /** No signed-in provider offers a fast model that keeps speech unsaved, or none has loaded yet. */
 export class NoFallbackModelError extends Schema.TaggedError<NoFallbackModelError>()(
@@ -132,9 +136,22 @@ export const make = (
       const chatting = yield* Ref.make(false);
       const lacksModel = yield* Ref.make(false);
 
+      /** It ignored words that were still being said, and would go on to repeat that. */
+      const ignoredEarly = yield* Ref.make(false);
+
       /** One question; false when newer words or Stop cut it off. */
       const ask = Effect.fn("TandemFallback.ask")(function* (chat: UnsavedChat, first: boolean) {
-        const now = yield* situation(first);
+        const forgets = !first && (yield* Ref.get(ignoredEarly));
+        if (forgets) {
+          yield* chat.forget.pipe(
+            Effect.timeoutOrElse({
+              duration: TOO_SLOW,
+              orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),
+            }),
+          );
+        }
+        yield* Ref.set(ignoredEarly, false);
+        const now = yield* situation(first || forgets);
         yield* PubSub.publish(events, { kind: "asked", heard: now.heard });
         const startedAt = yield* Clock.currentTimeMillis;
         const text = yield* Effect.raceFirst(
@@ -157,8 +174,15 @@ export const make = (
         if (Option.isNone(text)) return false;
         // An answer that can't be read decided nothing. Its text may quote what was said.
         const answer = yield* decodeAnswer(text.value).pipe(Effect.option);
-        if (Option.isSome(answer)) yield* decide(answer.value);
-        else {
+        if (Option.isSome(answer)) {
+          const { actions, slip } = answer.value;
+          const ignores = slip === undefined && actions.length > 0;
+          yield* Ref.set(
+            ignoredEarly,
+            now.heard.tentative && ignores && actions.every(({ kind }) => kind === "ignore"),
+          );
+          yield* decide(answer.value);
+        } else {
           yield* Effect.logWarning("Tandem could not read a decision");
           yield* PubSub.publish(events, { kind: "undecided" });
         }

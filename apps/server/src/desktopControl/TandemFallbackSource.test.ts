@@ -31,6 +31,10 @@ const situation: Effect.Effect<Situation> = Effect.succeed({
 
 /** The source with a chat whose every question the test answers. */
 const openSource = Effect.gen(function* () {
+  const tentative = yield* Ref.make(true);
+  /** Whether each question was asked in a chat that knows nothing of the last. */
+  const fresh = yield* Queue.unbounded<boolean>();
+  const forgotten = yield* Queue.unbounded<void>();
   const chats = yield* Queue.unbounded<void>();
   const questions = yield* Queue.unbounded<{
     readonly answer: Deferred.Deferred<string, TextGenerationError>;
@@ -41,6 +45,7 @@ const openSource = Effect.gen(function* () {
     () =>
       Queue.offer(chats, undefined).pipe(
         Effect.as({
+          forget: Queue.offer(forgotten, undefined).pipe(Effect.asVoid),
           ask: Effect.fnUntraced(function* () {
             const answer = yield* Deferred.make<string, TextGenerationError>();
             const cutOff = yield* Deferred.make<void>();
@@ -54,10 +59,15 @@ const openSource = Effect.gen(function* () {
     Effect.succeed(true),
     Effect.succeed("The rules."),
   ).open(
-    () => situation,
+    (isFresh) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(fresh, isFresh);
+        const now = yield* situation;
+        return { ...now, heard: { ...now.heard, tentative: yield* Ref.get(tentative) } };
+      }),
     (answer) => Queue.offer(decisions, answer).pipe(Effect.asVoid),
   );
-  return { source, chats, questions, decisions };
+  return { source, chats, questions, decisions, tentative, fresh, forgotten };
 });
 
 it.effect("cuts off an answer when a correction arrives, and decides on the next one", () =>
@@ -156,5 +166,41 @@ it.effect("starts a new chat when one that worked stops", () =>
     );
     yield* Queue.take(questions);
     assert.lengthOf(yield* Queue.takeAll(chats), 2);
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  ["ignore", true, true],
+  ["ignore", false, false],
+  ["keep", true, false],
+] as const)(
+  "asks without its answers after %s, with the sentence still going on: %s",
+  ([kind, goesOn, forgets]) =>
+    Effect.gen(function* () {
+      const { source, questions, decisions, tentative, fresh, forgotten } = yield* openSource;
+      yield* Ref.set(tentative, goesOn);
+      yield* source.changed(false);
+      yield* Deferred.succeed(
+        (yield* Queue.take(questions)).answer,
+        `{"actions":[{"kind":"${kind}"}]}`,
+      );
+      yield* Queue.take(decisions);
+      yield* source.changed(false);
+      yield* TestClock.adjust("1 second");
+      yield* Queue.take(questions);
+      assert.strictEqual(yield* Queue.size(forgotten), forgets ? 1 : 0);
+      assert.deepStrictEqual(yield* Queue.takeAll(fresh), [true, forgets]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("reads an answer that says it has no slip", () =>
+  Effect.gen(function* () {
+    const { source, questions, decisions } = yield* openSource;
+    yield* source.changed(false);
+    const answer = '{"actions":[{"kind":"start","goal":"Open Mail"}],"slip":null}';
+    yield* Deferred.succeed((yield* Queue.take(questions)).answer, answer);
+    assert.deepStrictEqual(yield* Queue.take(decisions), {
+      actions: [{ kind: "start", goal: "Open Mail" }],
+    });
   }).pipe(Effect.scoped),
 );

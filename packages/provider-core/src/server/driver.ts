@@ -51,6 +51,8 @@ export type ProviderWorkspaceSnapshot = ServerProvider &
 export interface UnsavedChat {
   /** One turn: what the model answered. Interrupting it ends the turn. */
   readonly ask: (text: string) => Effect.Effect<string, TextGenerationError>;
+  /** The next turn knows the instructions, and none of the turns so far. */
+  readonly forget: Effect.Effect<void, TextGenerationError>;
 }
 
 export interface ProviderInstance {
