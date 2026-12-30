@@ -90,6 +90,8 @@ export function usePingUpdate(environmentId: EnvironmentId) {
     const result = await update({ environmentId, input });
     if (result._tag === "Success") return "saved" as const;
     const error = squashAtomCommandFailure(result);
+    if (input.import && isTeamRelayError(error) && error.reason === "unreachable")
+      return "failed" as const;
     if (retry && isTeamRelayError(error) && error.reason === "conflict") return "conflict" as const;
     Dialog.alert(
       gt`Couldn't save your changes`,

@@ -410,6 +410,19 @@ function ShareFile({
   );
 }
 
+export function usePinMessage(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const update = useAtomCommand(relay.pingPinsSet, { reportFailure: false });
+  return async (groupId: string, eventId: string, pinned: boolean) => {
+    const result = await update({ environmentId, input: { groupId, eventId, pinned } });
+    if (result._tag === "Failure")
+      Dialog.alert(
+        pinned ? gt`Couldn't pin the message` : gt`Couldn't unpin the message`,
+        chatFailure(result, gt`Try again.`) ?? undefined,
+      );
+  };
+}
+
 export function PingPins({
   environmentId,
   overview,
@@ -421,7 +434,7 @@ export function PingPins({
   const gt = useGT();
   const query = useEnvironmentQuery(relay.pingPinsList({ environmentId, input: { groupId } }));
   useRefreshTab(live?.pingPinsVersion, query.refresh);
-  const update = useAtomCommand(relay.pingPinsSet);
+  const update = usePinMessage(environmentId);
   if (query.error)
     return (
       <>
@@ -454,9 +467,7 @@ export function PingPins({
               label={gt`Unpin`}
               tone="text"
               size="compact"
-              onPress={() =>
-                void update({ environmentId, input: { groupId, eventId: item.id, pinned: false } })
-              }
+              onPress={() => void update(groupId, item.id, false)}
             />
           ) : null}
         </View>
