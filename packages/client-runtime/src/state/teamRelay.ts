@@ -84,6 +84,11 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     holds,
     ...chat,
     ...createPingStateAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
+    pingWebhooks: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-webhooks",
+      tag: WS_METHODS.teamRelayPingWebhooks,
+      scheduler: commandScheduler,
+    }),
     personalSlack: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:personal-slack",
       tag: WS_METHODS.teamRelayPersonalSlack,
@@ -453,6 +458,10 @@ function createTeamRelayChatAtoms<R, E>(
           : Effect.void,
       onSuccess: ({ environmentId, input }, registry) =>
         [
+          "setEmoji",
+          "channelRules",
+          "restoreChannel",
+          "archiveChannel",
           "createChannel",
           "join",
           "leave",

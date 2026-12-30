@@ -376,6 +376,7 @@
       "types": "./src/state/teamRelay.ts",
       "default": "./src/state/teamRelay.ts"
     },
+    "./state/ping-emoji": "./src/state/pingEmoji.ts",
     "./state/ping-inbox": "./src/state/pingInbox.ts",
     "./state/ping-sidebar": {
       "types": "./src/state/pingSidebar.ts",

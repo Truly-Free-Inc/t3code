@@ -195,10 +195,13 @@ export interface McpInvocationScope {
   readonly tandemActor?: boolean;
   /** True while Tandem's live session is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemLiveSession?: boolean;
+  /** True while problem reports are on here; `/mcp` reads it per request. Unset is off. */
+  readonly problemReports?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
   readonly studio?: boolean;
   /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
   readonly designCatalog?: boolean;
+  readonly pingAdmin?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -291,6 +294,12 @@ export const ownerThreadsOnly = (): boolean => {
   return scope === undefined || (scope.thread !== undefined && !scope.capabilities.has("bot"));
 };
 
+export const ownerThreadsWhilePingAdminOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.pingAdmin === true);
+};
+
 export const ownerThreadsWhilePingInboxOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
@@ -330,6 +339,13 @@ export const ownerThreadsWhileTandemLiveSessionOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (ownerThreadsOnly() && scope.tandemLiveSession === true);
+};
+
+/** `ownerThreadsOnly`, while problem reports are on. Discovery only: the service refuses too. */
+export const ownerThreadsWhileProblemReportsOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.problemReports === true);
 };
 
 /** `ownerThreadsOnly`, and hidden while Tandem has no actor model. Discovery only. */
