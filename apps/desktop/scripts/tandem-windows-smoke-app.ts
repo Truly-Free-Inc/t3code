@@ -51,6 +51,12 @@ async function loadUser32() {
       const hit = call("WindowFromPoint", DataType.BigInt, packed) as unknown as bigint;
       return call("GetAncestor", DataType.BigInt, hit, 2) as unknown as bigint;
     },
+    key: (code: number) => {
+      call("keybd_event", DataType.Void, code, 0, 0, 0n);
+      call("keybd_event", DataType.Void, code, 0, 2, 0n);
+    },
+    /** Steps above the main display's recommended scale, as Settings changes it. */
+    scale: (steps: number) => call("SystemParametersInfoW", DataType.Boolean, 0x9f, steps, 0n, 1),
     button: (down: boolean) => call("mouse_event", DataType.Void, down ? 2 : 4, 0, 0, 0, 0n),
   };
 }
@@ -84,9 +90,11 @@ async function main() {
   const events: TandemSurfaceEvent[] = [];
   const shown = (id: string) =>
     events.some((event) => event.event === "card-shown" && event.cardId === id);
+  let broken = false;
   const tandem = new TandemWindows(
     process.platform,
     (options) => {
+      if (broken) throw new Error("Object has been destroyed");
       const window = new Electron.BrowserWindow(options);
       made.push(window);
       return window;
@@ -209,6 +217,49 @@ async function main() {
       check("a screen share sees the pill", blue < 80, blue);
     }
   }
+  if (user !== undefined) {
+    // The answer moves aside once, then offers to close.
+    const pick = async () => {
+      for (let tries = 0; tries < 40; tries += 1) {
+        const spot = await closeButton();
+        if (spot !== undefined) return spot;
+        const card = await cards.webContents.executeJavaScript(
+          "(({x,y,width,height}) => ({x,y,width,height}))(document.querySelector('.card.answer').getBoundingClientRect())",
+        );
+        user.moveTo(middleOf({ ...card, x: card.x + over.x, y: card.y + over.y }));
+        await sleep(150);
+      }
+      return undefined;
+    };
+    const closeButton = async () => {
+      const rect = await cards.webContents.executeJavaScript(
+        "(() => { const b = document.querySelector('#close-card'); if (b.hidden) return; const {x,y,width,height} = b.getBoundingClientRect(); return {x,y,width,height}; })()",
+      );
+      return rect && middleOf({ ...rect, x: rect.x + over.x, y: rect.y + over.y });
+    };
+    const spot = await pick();
+    check("a card offers to close", spot !== undefined, spot);
+    if (spot !== undefined) {
+      user.moveTo(spot);
+      await sleep(250);
+      check("clicks reach the close button", user.windowAt(spot) === handleOf(cards));
+      let swallowed = 0;
+      for (let tries = 0; tries < 10; tries += 1) {
+        user.moveTo(spot);
+        await sleep(130 + tries * 7);
+        const away = { x: spot.x, y: spot.y - 60 };
+        user.moveTo(away);
+        await sleep(15);
+        if (user.windowAt(away) === handleOf(cards)) swallowed += 1;
+      }
+      check("clicks beside it go through at once", swallowed === 0, swallowed);
+      user.moveTo(spot);
+      await sleep(250);
+      tandem.handle({ op: "pointer-passthrough", on: true });
+      check("the agent's clicks go through it", user.windowAt(spot) !== handleOf(cards));
+      tandem.handle({ op: "pointer-passthrough", on: false });
+    }
+  }
   for (const cardId of ["answer", "status", "approval"])
     tandem.handle({ op: "card-clear", cardId });
   check("no cards, no window over the screen", !cards.isVisible());
@@ -247,6 +298,103 @@ async function main() {
     await until("Enter sends it", () => events.some((event) => event.event === "prompt"));
     check("the pill is back", pill.isVisible() && !composer.isVisible());
     await until("the user's app has the keyboard back", () => theirs.isFocused());
+
+    // The agent types while the user does.
+    const field = (window: Electron.BrowserWindow) =>
+      window.webContents.executeJavaScript("document.querySelector('textarea').value");
+    tandem.handle({ op: "launcher" });
+    await until("the composer has the keyboard again", () => composer.isFocused());
+    await composer.webContents.insertText("Also tell");
+    tandem.handle({ op: "keyboard-passthrough", on: true });
+    await sleep(100);
+    user.key(0x58);
+    user.key(0x0d);
+    await sleep(200);
+    check("the agent's keys go to the user's app", (await field(theirs)) === "x\n", [
+      await field(theirs),
+      await field(composer),
+    ]);
+    tandem.handle({ op: "keyboard-passthrough", on: false });
+    await until("the user types on in the composer", () => composer.isFocused());
+    check("with what they had typed", (await field(composer)) === "Also tell");
+    check("and nothing was sent", events.filter(({ event }) => event === "prompt").length === 1);
+    tandem.handle({ op: "keyboard-passthrough", on: true });
+    tandem.handle({ op: "keyboard-passthrough", on: false });
+    await until("a second time too", () => composer.isFocused());
+    await sleep(200);
+    check("the composer is still open", composer.isVisible());
+
+    // Alt+F4.
+    const closes = () => events.filter(({ event }) => event === "closed").length;
+    const before = closes();
+    composer.close();
+    await until("closing the composer cancels it", () => closes() === before + 1);
+    check("and shows the pill", pill.isVisible());
+    await until("and gives the keyboard back", () => theirs.isFocused());
+    tandem.handle({ op: "launcher" });
+    const again = made.at(-1)!;
+    check("the composer opens again", again !== composer && again.isVisible());
+    await until("with the keyboard", () => again.isFocused());
+    await again.webContents.insertText("Half a thought");
+    tandem.handle({ op: "voice", session: false });
+    await until("ending the session gives the keyboard back", () => theirs.isFocused());
+    tandem.handle({ op: "voice", session: true });
+  }
+
+  // A page that crashes comes back with the next thing to show.
+  const crash = async (view: string) => {
+    const window = made.findLast(
+      (one) =>
+        !one.isDestroyed() &&
+        decodeURIComponent(one.webContents.getURL()).includes(`data-view="${view}"`),
+    )!;
+    await until(`the ${view} page is loaded`, () => !window.webContents.isLoading());
+    window.webContents.forcefullyCrashRenderer();
+    await until(`the crashed ${view} is gone`, () => window.isDestroyed());
+  };
+  await crash("pill");
+  check(
+    "a crashed pill is drawn again",
+    tandem.handle({ op: "status", working: true, text: "Working" }).ok,
+  );
+  const newPill = made.at(-1)!;
+  await until("and shown", () => newPill.isVisible());
+  tandem.handle({
+    op: "card",
+    card: { id: "first", kind: "answer", text: "One.", anchor: { kind: "cursor" } },
+  });
+  await until("card first shown", () => shown("first"));
+  await crash("cards");
+  tandem.handle({
+    op: "card",
+    card: { id: "second", kind: "answer", text: "Two.", anchor: { kind: "cursor" } },
+  });
+  await until("card second shown", () => shown("second"));
+  const cardsDrawn = await made
+    .at(-1)!
+    .webContents.executeJavaScript("document.querySelectorAll('.card.placed').length");
+  check("both cards are back", cardsDrawn === 2, cardsDrawn);
+  for (const cardId of ["first", "second"]) tandem.handle({ op: "card-clear", cardId });
+
+  if (user !== undefined && process.env.TANDEM_SMOKE_SCALE === "1") {
+    const scale = () => Electron.screen.getPrimaryDisplay().scaleFactor;
+    const was = scale();
+    user.scale(2);
+    for (let tries = 0; tries < 60 && scale() === was; tries += 1) await sleep(50);
+    if (scale() === was) console.log("SKIP this display has only one scale");
+    else {
+      await sleep(500);
+      const { x: left, y: top } = newPill.getBounds();
+      check(
+        `the whole pill is there at ${scale()}`,
+        user.windowAt({ x: left + 178, y: top + 18 }) === handleOf(newPill) &&
+          user.windowAt({ x: left + 92, y: top + 33 }) === handleOf(newPill),
+        newPill.getBounds(),
+      );
+      await shoot("pill-other-scale");
+      user.scale(0);
+      await sleep(1000);
+    }
   }
 
   tandem.handle({
@@ -257,11 +405,28 @@ async function main() {
   await until("the reader opens", () => shown("reader"));
   check("opening the reader leaves the keyboard alone", !onWindows || theirs.isFocused());
   await shoot("reader");
+  const reader = made.at(-1)!;
+  if (user !== undefined) {
+    const spot = middleOf(reader.getBounds());
+    user.moveTo(spot);
+    await sleep(100);
+    user.button(true);
+    user.button(false);
+    await until("a click gives the reader the keyboard", () => reader.isFocused());
+    tandem.handle({ op: "reader", title: "", text: "" });
+    await until("closing the reader gives it back", () => theirs.isFocused());
+    tandem.handle({ op: "reader", title: "Again", text: "One item." });
+    made.at(-1)!.close();
+    check("a closed reader opens again", tandem.handle({ op: "reader", title: "A", text: "B" }).ok);
+  }
   tandem.reset();
   check(
     "nothing is left",
     made.every((window) => window.isDestroyed()),
   );
+  broken = true;
+  check("what can't be drawn is answered", !tandem.handle({ op: "voice", session: true }).ok);
+  broken = false;
 }
 
 void Electron.app.whenReady().then(async () => {

@@ -69,6 +69,17 @@ it.effect("the desktop app gets the pill only while the live session is on", () 
     yield* Fiber.join(acting);
     expect(helperCalls).toEqual(["act"]);
 
+    // So do its keys, when the user is typing to Tandem.
+    const typing = yield* Effect.forkChild(
+      tandem.act([{ kind: "type", text: "yes" }, ...pointer] as never, 1),
+    );
+    expect(yield* app.next).toEqual({ op: "pointer-passthrough", on: true });
+    expect(yield* app.next).toEqual({ op: "keyboard-passthrough", on: true });
+    // The keyboard first: a click has already moved it.
+    expect(yield* app.next).toEqual({ op: "keyboard-passthrough", on: false });
+    expect(yield* app.next).toEqual({ op: "pointer-passthrough", on: false });
+    yield* Fiber.join(typing);
+
     yield* Queue.offer(exits, undefined);
     expect(yield* app.next).toEqual({ op: "voice", session: false });
   }).pipe(Effect.scoped),

@@ -23,6 +23,8 @@ export const TandemSurfaceOp = Schema.Union([
   Schema.Struct({ op: Schema.Literal("launcher") }),
   /** The agent has the pointer, so its clicks must go to what is under the pill. */
   Schema.Struct({ op: Schema.Literal("pointer-passthrough"), on: Schema.Boolean }),
+  /** The agent types, so the keyboard goes to the user's app while the user types to Tandem. */
+  Schema.Struct({ op: Schema.Literal("keyboard-passthrough"), on: Schema.Boolean }),
 ]);
 export type TandemSurfaceOp = typeof TandemSurfaceOp.Type;
 
