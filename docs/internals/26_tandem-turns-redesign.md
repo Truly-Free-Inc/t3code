@@ -684,7 +684,8 @@ bubble supersedes the older one:
 - a `reply` shown on screen is replaced by a newer one; when and whether it is spoken is open;
 - a `reply` is said only when it read words that no earlier `reply` had, or news since. What counts
   is how far it read, not what the words are, and rewritten words count as new. Beside a call the
-  fallback answers what is typed, so each of the two is held only against its own replies. A `reply`
+  fallback answers what is typed, so each of the two is held only against its own replies, and the
+  fallback's by how many messages were typed: the words said meanwhile move them. A `reply`
   the model was still thinking of when a bubble began to speak isn't said: the model hears what the
   bubble said, and is asked again. The next question holds the last `reply`, so that the model
   doesn't give it again once the rest of the words come;
