@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
-import { phoneLaterImport, phoneDraftImport, phoneReminderAlerts } from "./pingMobileMessages.ts";
+import {
+  phoneDraftValue,
+  phoneLaterImport,
+  phoneDraftImport,
+  phoneReminderAlerts,
+} from "./pingMobileMessages.ts";
 import { EMPTY_MESSAGING_PREFS } from "./teamRelayMessagingActions.ts";
 const message = {
   conversationKey: "g:work",
@@ -53,4 +58,10 @@ describe("phone Ping imports", () => {
     expect([alerts(5), alerts(20), alerts(30), alerts(40, "other")].flat()).toEqual([]);
     expect(alerts(40)).toMatchObject([{ id: "m", at: 40 }]);
   });
+});
+
+it("distinguishes a loaded empty draft document from one still loading", () => {
+  expect(phoneDraftValue(undefined)).toBeUndefined();
+  expect(phoneDraftValue(null)).toBeNull();
+  expect(phoneDraftValue({ id: "g:work", updatedAt: 5, value: null })).toBeNull();
 });

@@ -109,6 +109,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     let started: number | undefined;
     let stopLater: (() => void) | undefined;
     let enabled = false;
+    const cancelled = new Set<string>();
     const reconcile = () => {
       if (!enabled || !overview) return;
       started ??= registry.get(subscribedAt) ?? undefined;
@@ -122,12 +123,20 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
         const entry = items[alarm.messageId];
         if (
           entry &&
+          !cancelled.has(alarm.messageId) &&
           alarm.remindAt > Date.now() &&
           (entry.value?.state !== "in_progress" || entry.value.remindAt !== alarm.remindAt)
-        )
+        ) {
+          cancelled.add(alarm.messageId);
           void Notifications.cancelScheduledNotificationAsync(
             "messaging-reminder:" + alarm.messageId,
-          ).catch(() => undefined);
+          ).catch(() => cancelled.delete(alarm.messageId));
+        }
+      }
+      // A later edit of a reminder already settled before this subscription isn't a new delivery.
+      for (const { id, updatedAt, value } of Object.values(items)) {
+        if (updatedAt < started && value?.notifiedBy && value.remindAt !== undefined)
+          seen.set(id, value.remindAt);
       }
       for (const { id, at, value } of phoneReminderAlerts(
         items,

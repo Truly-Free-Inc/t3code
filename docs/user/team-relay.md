@@ -116,7 +116,7 @@ Up to **6 people** fit. Everyone sends their sound and video to everyone else, s
 
 **Some networks can't connect.** Sound and video go straight from one person to the other, and no server passes them on when that isn't possible. Some company networks, VPNs and mobile carriers block it. The panel then names who you can't hear and offers **Try again**; another network, such as a phone's hotspot, often works. To connect, the others in the huddle and the public servers that look up your address (Google's and Cloudflare's) see your IP address. The relay passes on how to connect in encrypted form, and doesn't store it.
 
-Huddles aren't on the mobile apps, in confidential messages or in shared threads. There is no background blur.
+You can see who's in a huddle in the main mobile app. Join on desktop or web. Confidential messages and shared threads have no huddles. There is no background blur.
 
 ## Share a thread
 
@@ -228,13 +228,17 @@ Sharing and Ping settings are on web and desktop. The mobile app has your conver
 
 Choose **Sign in with TruSphere** in the app. Your computers, threads, conversations and bots appear, as long as at least one of your computers is on and signed in to Ping. Signing out removes all of it from the phone.
 
-In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. With **Sidebar sections** off, muted and pinned conversations stay on that phone. Saved messages and reminders still stay on the phone.
+In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. With **Sidebar sections** off, muted and pinned conversations stay on that phone. With **Later** off, saved messages and reminders stay on the phone.
 
 On the main mobile app, turn on the Ping features you want in **Settings → Labs** for the computer you connect to.
 
 - **Sidebar sections** brings over this phone’s sections, stars and mutes once. Turning it off shows the original phone layout again. Long-press a conversation to move it or a section heading to change how it sorts and filters. **Show all** reveals inactive conversations.
 - Open the menu above the conversation list for **Activity**, **Threads** and **Files**. Long-press a message to follow its thread or pin it. Inside a conversation, swipe along the tab bar to find **Links** and **Bookmarks**. Tap a file to download it to the system share sheet.
 - Type `/` for commands, `@` for people and groups, or `:` for custom emoji. Tap a channel title to manage posting rules, custom emoji or incoming webhooks when you have access.
+- Open **Later** to manage saved messages, reminders and personal to-dos. The first time you turn it on, it imports this account's saved messages and upcoming reminders. An existing phone alarm still handles its original reminder. For new synced reminders, allow notifications and keep the app connected. Due reminders also appear in **Activity**.
+- Open **Drafts & sent** to resume a draft, see sent messages or manage scheduled sends. Confidential drafts stay on this phone for the session. If two devices edit a synced draft, choose **Keep mine** or **Use synced draft** before closing the app.
+- Tap **Schedule send** below a message and pick a local date and time. The connected computer sends it. In **Scheduled**, connect to that computer to edit, cancel or send now.
+- Tap the conversation or thread title to change **Link previews** or choose **Summarize**. Check the provider, model and date range before sending any messages for summarization. Use **Hide link previews** under a message you sent to hide its cards for everyone.
 - On iPad with **Keyboard shortcuts** enabled and the text field unfocused, use ↑ and ↓ to move between conversations and ⌘⇧H for the next unread conversation. ⌘⇧R opens Activity, ⌘⇧T opens Threads and ⌘⇧F opens Files.
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key belongs to the server, so it applies to the desktop app as well. A compliance session stays in the browser where you started it.

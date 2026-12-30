@@ -79,3 +79,8 @@ export function phoneReminderAlerts(
     return [{ id, at: value.remindAt, value }];
   });
 }
+
+// Undefined means the snapshot is still loading. A synced deletion must never revive the phone's import source.
+export function phoneDraftValue(remote: PingStateEntries<"drafts">[string] | null | undefined) {
+  return remote === undefined ? undefined : (remote?.value ?? null);
+}

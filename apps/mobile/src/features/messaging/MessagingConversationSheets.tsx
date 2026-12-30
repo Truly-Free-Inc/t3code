@@ -1,3 +1,4 @@
+import { usePingFeatures } from "./messagingState";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmojiPicker } from "./PingControls";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -282,6 +283,8 @@ export function MessageActionSheet(props: {
   readonly onDelete: () => void;
 }) {
   const gt = useGT();
+  const later = usePingFeatures(props.environmentId)("later");
+  const canRemind = !later || props.canReact;
   const [showRemind, setShowRemind] = useState(false);
 
   if (props.message === null) return null;
@@ -348,14 +351,24 @@ export function MessageActionSheet(props: {
           ) : null}
           <ActionRow label={gt`Copy link`} onPress={closeAnd(props.onCopyLink)} />
           <ActionRow
-            label={props.isSaved ? gt`Remove from saved` : gt`Save message`}
+            label={
+              later
+                ? props.isSaved
+                  ? gt`Remove from Later`
+                  : gt`Save for later`
+                : props.isSaved
+                  ? gt`Remove from saved`
+                  : gt`Save message`
+            }
             onPress={closeAnd(props.onToggleSave)}
           />
-          <ActionRow
-            label={showRemind ? gt`Hide reminder times` : gt`Remind me`}
-            onPress={() => setShowRemind((current) => !current)}
-          />
-          {showRemind ? (
+          {canRemind ? (
+            <ActionRow
+              label={showRemind ? gt`Hide reminder times` : gt`Remind me`}
+              onPress={() => setShowRemind((current) => !current)}
+            />
+          ) : null}
+          {canRemind && showRemind ? (
             <View className="flex-row flex-wrap gap-2 py-1 pl-3">
               <Button
                 label={gt`In 30 minutes`}

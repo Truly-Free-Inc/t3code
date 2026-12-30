@@ -1,3 +1,6 @@
+import { PingDrafts } from "./PingDrafts";
+import { PingLater } from "./PingLater";
+import { usePingMessages } from "./usePingMessages";
 import { nextPingRow, type PingSidebarItem } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
@@ -14,7 +17,7 @@ import { usePingFeatures } from "./messagingState";
 import { PingFiles, useFileMessage } from "./PingFiles";
 import { PingInbox } from "./PingInbox";
 
-export type ViewName = "activity" | "threads" | "files" | "mentions";
+export type ViewName = "activity" | "threads" | "files" | "mentions" | "later" | "drafts";
 type Sections = ReadonlyArray<{ rows: readonly PingSidebarItem[] }>;
 
 // The native registry exposes physical shortcuts under their existing workspace command names.
@@ -82,16 +85,37 @@ export function PingViewSheet({
   };
   const openFile = useFileMessage(environmentId, open);
   const id = view === "mentions" ? "activity" : view;
-  if (!on(id)) return null;
+  const messages = usePingMessages(environmentId, overview);
+  if (!on(id) && !(id === "drafts" && messages.scheduled)) return null;
   return (
     <Sheet
       fullHeight
       open
-      title={id === "files" ? gt`Files` : id === "threads" ? gt`Threads` : gt`Activity`}
+      title={
+        id === "later"
+          ? gt`Later`
+          : id === "drafts"
+            ? gt`Drafts & sent`
+            : id === "files"
+              ? gt`Files`
+              : id === "threads"
+                ? gt`Threads`
+                : gt`Activity`
+      }
       onClose={close}
     >
       <View className="flex-1 pt-14">
-        {id === "files" ? (
+        {id === "later" ? (
+          <PingLater messages={messages} overview={overview} open={open} source={openFile} />
+        ) : id === "drafts" ? (
+          <PingDrafts
+            environmentId={environmentId}
+            messages={messages}
+            overview={overview}
+            open={open}
+            source={openFile}
+          />
+        ) : id === "files" ? (
           <PingFiles
             environmentId={environmentId}
             overview={overview}

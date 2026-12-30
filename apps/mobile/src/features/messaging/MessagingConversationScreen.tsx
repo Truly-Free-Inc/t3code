@@ -335,7 +335,7 @@ function Conversation(props: {
 
   const focused = useIsFocused();
   const read =
-    tab !== "messages" || (on("threads") && (rootId || !focused)) || (view && on("shortcuts"))
+    tab !== "messages" || (on("threads") && (rootId || !focused)) || view
       ? null
       : readCursorAction({ conversation, items, me: overview.me, channel });
   const readKey = read?._tag === "setReadCursor" ? (read.cursor?.eventId ?? null) : null;
@@ -691,7 +691,8 @@ function Conversation(props: {
                 place: scope + id,
                 orgAdmin,
                 trusphere: cards !== undefined,
-                openMentions: () => setView("mentions"),
+                openView: setView,
+                summarize: () => setSettingsOpen(true),
                 search: (text) => {
                   setSearchText(text);
                   setSettingsOpen(true);

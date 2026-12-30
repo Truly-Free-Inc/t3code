@@ -225,6 +225,7 @@ function ScheduledRow({
       >
         <Text className="font-t3-medium text-primary-text">{title}</Text>
         <Text className="text-xs text-foreground-muted">
+          {sent && entry.updatedAt - message.sendAt >= 60000 ? gt`Sent late · ` : null}
           {new Date(sent ? entry.updatedAt : message.sendAt).toLocaleString()}
         </Text>
         <Text numberOfLines={4}>

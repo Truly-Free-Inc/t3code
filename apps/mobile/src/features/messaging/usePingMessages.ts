@@ -109,7 +109,7 @@ export function useMessageSaves(
     const title = gt`Reminder: ${{ name: ref.author }}`;
     const body = ref.excerpt || gt`Open the message`;
     const at = preset ? reminderTargetTimestamp(preset, nowMs) : null;
-    if (at !== null && (!later || conversationKey.startsWith("c:"))) {
+    if (at !== null && !later) {
       const ok = await remindAboutMessage({
         environmentId,
         nowMs,

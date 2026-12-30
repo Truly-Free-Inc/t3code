@@ -1,3 +1,4 @@
+import { phoneDraftValue } from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   restoreDraft,
@@ -69,8 +70,7 @@ export function usePingDraft(
   const blank: PingDraft = { text: edit ?? "", picked: [], attachments: [] };
   const [local, setLocal] = useState<{ sync: boolean; value: PingDraft } | null>(null);
   const typed = useRef<{ sync: boolean; value: PingDraft; version: DraftVersion } | null>(null);
-  const wire =
-    conflict ?? (queued ? queued.value : remote === undefined ? undefined : remote?.value);
+  const wire = conflict ?? (queued ? queued.value : phoneDraftValue(remote));
   const current =
     local?.sync === sync
       ? local.value

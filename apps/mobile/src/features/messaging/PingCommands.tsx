@@ -1,3 +1,6 @@
+import { reminderTarget, scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
+import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
+import { runtime } from "../../lib/runtime";
 import { githubEmojiMap } from "@t3tools/client-runtime/pull-request-markdown";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
@@ -11,7 +14,7 @@ import {
   withLocalReply,
   type PingLocalReply,
 } from "@t3tools/client-runtime/state/ping-commands";
-import { parsePingTime } from "@t3tools/client-runtime/state/ping-command-times";
+import { parsePingTime, parsePingReminder } from "@t3tools/client-runtime/state/ping-command-times";
 import { pingBotCommands } from "@t3tools/client-runtime/state/ping-emoji";
 import { newClientOperationId } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -38,7 +41,8 @@ export type CommandContext = {
   place: string;
   orgAdmin: boolean;
   trusphere: boolean;
-  openMentions: () => void;
+  openView: (view: "mentions" | "later" | "drafts") => void;
+  summarize: () => void;
   search: (text: string) => void;
 };
 export function usePingCommands({
@@ -48,7 +52,8 @@ export function usePingCommands({
   place,
   orgAdmin,
   trusphere,
-  openMentions,
+  openView,
+  summarize,
   search,
 }: CommandContext) {
   const gt = useGT();
@@ -62,6 +67,9 @@ export function usePingCommands({
   const profile = useAtomCommand(relay.updateMyProfile, { reportFailure: false });
   const canSetProfile = useAtomValue(relay.updateMyProfile.permissionAtom(environmentId));
   const allowed = useAtomValue(relay.chatAction.permissionAtom(environmentId));
+  const update = useAtomCommand(relay.updatePingState, { reportFailure: false });
+  const mayUpdate = useAtomValue(relay.updatePingState.permissionAtom(environmentId));
+  const maySummarize = useAtomValue(relay.summarizePing.permissionAtom(environmentId));
   const slash = on("slashCommands");
   const supported = new Set([
     "away",
@@ -80,6 +88,12 @@ export function usePingCommands({
     "help",
   ]);
   if (trusphere && canSetProfile) supported.add("status");
+  if (mayUpdate && on("later")) {
+    supported.add("saved");
+    supported.add("remind");
+  }
+  if (mayUpdate && (on("drafts") || on("scheduledSend"))) supported.add("drafts");
+  if (maySummarize) supported.add("summarize");
   if (on("activity")) supported.add("mentions");
   const commands = slash
     ? pingCommandsFor({ kind: channel?.kind ?? "confidential", orgAdmin, isOn: on }, (id) =>
@@ -259,8 +273,68 @@ export function usePingCommands({
       case "search":
         search(args);
         return true;
+      case "remind": {
+        const others = /^[@#]/.test(args);
+        const target = others ? reminderTarget(args, overview, picked) : null;
+        if (others && !on("scheduledSend"))
+          return error(gt`Turn on Scheduled messages to remind someone else.`);
+        if (others && !target) return error(gt`Choose a person or a channel you've joined.`);
+        const parsed = parsePingReminder(
+          target?.rest ?? args.replace(/^me(?:\s+|$)/i, ""),
+          new Date(),
+        );
+        if (!parsed) return error(gt`Try /remind me send the notes tomorrow at 9am.`);
+        const time = new Date(parsed.at).toLocaleString();
+        if (target) {
+          const destination =
+            target.groupId ??
+            (target.pubkey
+              ? (await call({ _tag: "startDm", people: [target.pubkey] }))?.groupId
+              : undefined);
+          if (!destination) return false;
+          const result = await update({
+            environmentId,
+            input: scheduleMessage(newClientOperationId(), {
+              groupId: destination,
+              content: gt`Reminder: ${{ what: parsed.what }}`,
+              attachments: [],
+              sendAt: parsed.at,
+              hostKey: overview.me,
+            }),
+          });
+          return result._tag === "Success"
+            ? say(gt`Scheduled for ${{ time }}. Your computer sends the reminder when it's online.`)
+            : error(chatFailure(result, gt`Couldn't schedule this reminder.`) ?? gt`Try again.`);
+        }
+        void runtime.runPromiseExit(requestAgentNotificationPermission);
+        const result = await update({
+          environmentId,
+          input: {
+            doc: "later",
+            changes: [
+              {
+                id: newClientOperationId(),
+                value: {
+                  text: parsed.what,
+                  state: "in_progress",
+                  createdAt: Date.now(),
+                  remindAt: parsed.at,
+                },
+              },
+            ],
+          },
+        });
+        return result._tag === "Success"
+          ? say(gt`Saved to Later for ${{ time }}.`)
+          : error(chatFailure(result, gt`Couldn't save this reminder.`) ?? gt`Try again.`);
+      }
+      case "summarize":
+        summarize();
+        return true;
+      case "saved":
+      case "drafts":
       case "mentions":
-        openMentions();
+        openView(command.id === "saved" ? "later" : command.id);
         return true;
       default:
         return error(gt`Command unavailable.`);
