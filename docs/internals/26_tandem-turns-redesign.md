@@ -328,7 +328,8 @@ before the handler):
   shows the question itself, in the words of the call. A refused call is known by its tool and by
   whom or what it names, so two people are two questions. The orchestrator's words are about a call
   when they repeat its text, or when the call has none. Other words are a question of their own:
-  asking twice is the safer mistake, and a yes to one never becomes a yes to the other. A call that
+  asking twice is the safer mistake, and the bubble is told only of the one they said yes to. The
+  check itself still lets any step of that kind in the bubble through after a yes. A call that
   goes out closes its question. The session asks nothing when the answer dropped or corrected that
   work, while an instruction or a yes for that kind of step is still being heard, or when the user
   closed that call's question and the bubble got no work since. Closing the window a question stands
