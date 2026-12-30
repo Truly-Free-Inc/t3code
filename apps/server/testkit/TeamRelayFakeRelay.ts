@@ -5,7 +5,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as HttpClient from "effect/http/HttpClient";
-import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
@@ -21,6 +20,7 @@ import {
 } from "../src/teamRelay/nostr.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import { refuseHuddleSignal } from "./TeamRelayFakeHuddles.ts";
+import { authEvent, rpcBody } from "./TeamRelayFakeHttp.ts";
 import { openRelayConnection } from "../src/teamRelay/relayConnection.ts";
 import * as TeamRelaySocket from "../src/teamRelay/TeamRelaySocket.ts";
 
@@ -77,20 +77,6 @@ interface Conn {
   readonly out: Queue.Queue<ReadonlyArray<unknown>, TeamRelayError>;
 }
 
-/** The NIP-98 or Blossom event a request signs in with. */
-const authEvent = (request: HttpClientRequest.HttpClientRequest) =>
-  JSON.parse(
-    Buffer.from(
-      (request.headers["authorization"] ?? "").replace(/^Nostr /, ""),
-      "base64",
-    ).toString(),
-  ) as NostrEvent;
-
-const rpcBody = (request: HttpClientRequest.HttpClientRequest) =>
-  JSON.parse(
-    request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}",
-  ) as { method: string; params: Array<unknown> };
-
 /**
  * A relay with team-relay's rules for what these tests touch: NIP-42 sign-in by a person's or a
  * host's key, channel and DM membership, gift wraps for the recipient only and only with
@@ -113,6 +99,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   readonly adminSeesAllBots?: boolean;
   /** Takes huddle signals (relayed, never stored), which the deployed relay refuses. */
   readonly huddles?: boolean;
+  /** User groups by name, with their members' person ids, for an Admin's `teamrelay.listgroups`. */
+  readonly groups?: Readonly<Record<string, ReadonlyArray<string>>>;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -665,7 +653,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
                 personId: caller.id,
                 email: "x@x.test",
                 displayName: caller.name,
-                orgRole: "member",
+                orgRole: caller.orgRole ?? "member",
                 pubkeys: keysOf(caller.id),
               },
             });
@@ -848,6 +836,16 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
                 })),
             });
           }
+          case "teamrelay.listgroups":
+            if (caller.orgRole !== "admin") return reply({ error: "admins only" }, 403);
+            return reply({
+              result: Object.entries(options.groups ?? {}).map(([name, memberIds]) => ({
+                id: `group-${name.length}`,
+                name,
+                memberIds,
+                createdAt: "2026-01-01T00:00:00Z",
+              })),
+            });
           case "teamrelay.listpeople": {
             if (caller.orgRole !== "admin") return reply({ error: "admins only" }, 403);
             const byId = new Map([...people.values()].map((p) => [p.id, p] as const));

@@ -36,6 +36,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -119,6 +120,8 @@ export interface TeamRelayMessageCapabilities {
   readonly markUnread: boolean;
   /** Copy the message into another conversation; never from a confidential DM. */
   readonly forward: boolean;
+  /** Highlight `@channel`, `@here`, `@everyone` and user groups. */
+  readonly groupMentions?: boolean;
 }
 
 export interface TeamRelayMessageHandlers {
@@ -278,7 +281,10 @@ export function TeamRelayMessageRow({
   const asker = message.approval?.askers.includes(overview.me) === true;
   const time = new Date(message.createdAt * 1000);
   const timeLabel = time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const mentioned = message.mentions?.includes(overview.me) && !item.removed;
+  const groups = can.groupMentions ? pingGroupHighlights(message, overview) : [];
+  const mentioned =
+    !item.removed &&
+    (message.mentions?.includes(overview.me) || groups.some((group) => group.self));
   const hasMenu =
     !item.removed &&
     (can.reply || can.react || can.pin || can.markUnread || can.forward || (own && can.edit));
@@ -491,12 +497,12 @@ export function TeamRelayMessageRow({
               parseRawHtml={false}
               renderInsights={false}
               extensions={
-                message.mentions?.length
+                message.mentions?.length || groups.length > 0
                   ? {
                       userMessage: true,
                       githubEmoji: true,
                       splitMentions: (text) =>
-                        splitMentions(text, message.mentions, overview.people, overview.me),
+                        splitMentions(text, message.mentions, overview.people, overview.me, groups),
                     }
                   : RELAY_MARKDOWN
               }
