@@ -156,6 +156,7 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
               status={current}
               canEdit={canEdit}
               onRotate={rotateKey}
+              webhooks={settings.pingFeatures?.webhooks === true}
               onCheckAgain={status.refresh}
               failure={failure}
             />
@@ -177,6 +178,7 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
         <>
           <RemoteAccessSection />
           <PresenceSection />
+          <LinkPreviewsSection />
           <CommsLinkSection />
         </>
       ) : null}
@@ -228,7 +230,10 @@ function PresenceSection() {
         description={
           settings.messagingDoNotDisturbFromStatus === null
             ? gt`Others see you as busy, and Ping doesn't notify you.`
-            : gt`On until your status clears. Others see you as busy, and Ping doesn't notify you.`
+            : settings.messagingDoNotDisturbFromStatus.timed &&
+                settings.messagingDoNotDisturbFromStatus.until !== null
+              ? gt`On until ${{ time: new Date(settings.messagingDoNotDisturbFromStatus.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) }}. Others see you as busy, and Ping doesn't notify you.`
+              : gt`On until your status clears. Others see you as busy, and Ping doesn't notify you.`
         }
         control={
           <ScopedSwitch
@@ -241,6 +246,22 @@ function PresenceSection() {
           />
         }
       />
+      {settings.pingFeatures.slashCommands ? (
+        <SettingsRow
+          serverScoped
+          title={gt`Appear away`}
+          settingKeys={["messagingAway"]}
+          description={gt`Others see you as away until you turn this off. /away and /active in Ping change it too.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["messagingAway"]}
+              checked={settings.messagingAway}
+              onCheckedChange={(checked) => updateSettings({ messagingAway: Boolean(checked) })}
+              aria-label={gt`Appear away`}
+            />
+          }
+        />
+      ) : null}
       <SettingsRow
         serverScoped
         title={gt`Send read receipts`}
@@ -254,6 +275,34 @@ function PresenceSection() {
               updateSettings({ messagingReadReceipts: Boolean(checked) })
             }
             aria-label={gt`Send read receipts`}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+/** Nothing until the feature is on in Labs, so there is no switch that does nothing. */
+function LinkPreviewsSection() {
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  if (!settings.pingFeatures.linkPreviews) return null;
+  return (
+    <SettingsSection title={gt`Link previews`}>
+      <SettingsRow
+        serverScoped
+        title={gt`Show link previews`}
+        settingKeys={["messagingLinkPreviews"]}
+        description={gt`This computer visits each linked page to show its title and picture. The site sees this computer's internet address, not who you are.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["messagingLinkPreviews"]}
+            checked={settings.messagingLinkPreviews}
+            onCheckedChange={(checked) =>
+              updateSettings({ messagingLinkPreviews: Boolean(checked) })
+            }
+            aria-label={gt`Show link previews`}
           />
         }
       />
@@ -498,12 +547,14 @@ function StatusRows({
   status,
   canEdit,
   onRotate,
+  webhooks,
   onCheckAgain,
   failure,
 }: {
   readonly status: TeamRelayStatus;
   readonly canEdit: boolean;
   readonly onRotate: () => void;
+  readonly webhooks: boolean;
   readonly onCheckAgain: () => void;
   readonly failure: string | null;
 }) {
@@ -561,7 +612,11 @@ function StatusRows({
               <ConfirmActionButton
                 label={<T>Replace key</T>}
                 title={gt`Replace this server's key?`}
-                description={gt`This server gets a new key that the relay doesn't know yet, so Ping stops working here until you sign in again or an Admin adds the new key to your account. The old key is deleted and can't be brought back.`}
+                description={
+                  webhooks
+                    ? gt`Replacing this key stops Ping until you sign in again or an admin adds the new key. All Ping webhook URLs made on this computer will stop working. The old key cannot be recovered.`
+                    : gt`This server gets a new key that the relay doesn't know yet, so Ping stops working here until you sign in again or an Admin adds the new key to your account. The old key is deleted and can't be brought back.`
+                }
                 disabled={!canEdit}
                 onConfirm={onRotate}
               />

@@ -305,6 +305,43 @@ import {
   TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
 import {
+  PingLinkPreviewImageResult,
+  PingLinkPreviewInput,
+  PingLinkPreviewResult,
+  PingLinkPreviewsHideInput,
+  PingSummary,
+  PingSummaryInput,
+} from "./pingContent.ts";
+import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
+import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
+import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
+import {
+  PingHuddleAction,
+  PingHuddleEvent,
+  PingHuddleJoinInput,
+  PingHuddlesState,
+} from "./pingHuddle.ts";
+import {
+  PingBookmarkAction,
+  PingBookmarkActionResult,
+  PingBookmarksListInput,
+  PingBookmarksListResult,
+  PingFileDownloadUrlInput,
+  PingFileDownloadUrlResult,
+  PingFileShareInput,
+  PingFileShareResult,
+  PingFilesListInput,
+  PingFilesListResult,
+  PingFileUploadUrlInput,
+  PingFileUploadUrlResult,
+  PingLinksListInput,
+  PingLinksListResult,
+  PingPinsListInput,
+  PingPinsListResult,
+  PingPinsSetInput,
+  PingPinsSetResult,
+} from "./pingFiles.ts";
+import {
   TeamRelayMyProfile,
   TeamRelayMyProfilePatch,
   TeamRelayMyProfileResult,
@@ -1033,6 +1070,27 @@ export const WS_METHODS = {
   teamRelayPersonProfile: "teamRelay.personProfile",
   teamRelayMyProfile: "teamRelay.myProfile",
   teamRelayUpdateMyProfile: "teamRelay.updateMyProfile",
+  teamRelayPingState: "teamRelay.pingState",
+  teamRelayPingStateUpdate: "teamRelay.pingStateUpdate",
+  teamRelayHuddles: "teamRelay.huddles",
+  teamRelayHuddleJoin: "teamRelay.huddleJoin",
+  teamRelayHuddleAction: "teamRelay.huddleAction",
+  teamRelayPingLinkPreview: "teamRelay.pingLinkPreview",
+  teamRelayPingLinkPreviewImage: "teamRelay.pingLinkPreviewImage",
+  teamRelayPingLinkPreviewsHide: "teamRelay.pingLinkPreviewsHide",
+  teamRelayPingSummary: "teamRelay.pingSummary",
+  teamRelayPingFilesList: "teamRelay.pingFilesList",
+  teamRelayPingLinksList: "teamRelay.pingLinksList",
+  teamRelayPingPinsList: "teamRelay.pingPinsList",
+  teamRelayPingPinsSet: "teamRelay.pingPinsSet",
+  teamRelayPingBookmarksList: "teamRelay.pingBookmarksList",
+  teamRelayPingBookmarkAction: "teamRelay.pingBookmarkAction",
+  teamRelayPingFileUploadUrl: "teamRelay.pingFileUploadUrl",
+  teamRelayPingFileDownloadUrl: "teamRelay.pingFileDownloadUrl",
+  teamRelayPingFileShare: "teamRelay.pingFileShare",
+  teamRelayPingWebhooks: "teamRelay.pingWebhooks",
+  teamRelayPingInbox: "teamRelay.pingInbox",
+  teamRelayPingInboxOlder: "teamRelay.pingInboxOlder",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -2243,6 +2301,141 @@ const WsTeamRelayMyProfileRpc = Rpc.make(WS_METHODS.teamRelayMyProfile, {
 const WsTeamRelayUpdateMyProfileRpc = Rpc.make(WS_METHODS.teamRelayUpdateMyProfile, {
   payload: TeamRelayMyProfilePatch,
   success: TeamRelayMyProfile,
+  error: TeamRelayRpcError,
+});
+
+/** The person's Ping documents whose flags are on: a snapshot, then what changes. */
+const WsTeamRelayPingStateRpc = Rpc.make(WS_METHODS.teamRelayPingState, {
+  payload: Schema.Struct({}),
+  success: PingStateEvent,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+/** Answers with the changed entries as stored, so a client can settle its optimistic copy. */
+const WsTeamRelayPingStateUpdateRpc = Rpc.make(WS_METHODS.teamRelayPingStateUpdate, {
+  payload: PingStateUpdate,
+  success: PingStateDocumentEntries,
+  error: TeamRelayRpcError,
+});
+
+/** The huddles and rings this person can see, whole again on each change. */
+const WsTeamRelayHuddlesRpc = Rpc.make(WS_METHODS.teamRelayHuddles, {
+  payload: Schema.Struct({}),
+  success: PingHuddlesState,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+/** Being in a huddle: it lasts as long as the stream. */
+const WsTeamRelayHuddleJoinRpc = Rpc.make(WS_METHODS.teamRelayHuddleJoin, {
+  payload: PingHuddleJoinInput,
+  success: PingHuddleEvent,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+const WsTeamRelayHuddleActionRpc = Rpc.make(WS_METHODS.teamRelayHuddleAction, {
+  payload: PingHuddleAction,
+  success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreview, {
+  payload: PingLinkPreviewInput,
+  success: PingLinkPreviewResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewImageRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreviewImage, {
+  payload: PingLinkPreviewInput,
+  success: PingLinkPreviewImageResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewsHideRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreviewsHide, {
+  payload: PingLinkPreviewsHideInput,
+  success: Schema.Struct({}),
+  error: TeamRelayRpcError,
+});
+
+/** Runs a model on this server's providers; the answer goes only to the client that asked. */
+const WsTeamRelayPingSummaryRpc = Rpc.make(WS_METHODS.teamRelayPingSummary, {
+  payload: PingSummaryInput,
+  success: PingSummary,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFilesListRpc = Rpc.make(WS_METHODS.teamRelayPingFilesList, {
+  payload: PingFilesListInput,
+  success: PingFilesListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinksListRpc = Rpc.make(WS_METHODS.teamRelayPingLinksList, {
+  payload: PingLinksListInput,
+  success: PingLinksListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingPinsListRpc = Rpc.make(WS_METHODS.teamRelayPingPinsList, {
+  payload: PingPinsListInput,
+  success: PingPinsListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingPinsSetRpc = Rpc.make(WS_METHODS.teamRelayPingPinsSet, {
+  payload: PingPinsSetInput,
+  success: PingPinsSetResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingBookmarksListRpc = Rpc.make(WS_METHODS.teamRelayPingBookmarksList, {
+  payload: PingBookmarksListInput,
+  success: PingBookmarksListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingBookmarkActionRpc = Rpc.make(WS_METHODS.teamRelayPingBookmarkAction, {
+  payload: PingBookmarkAction,
+  success: PingBookmarkActionResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFileUploadUrlRpc = Rpc.make(WS_METHODS.teamRelayPingFileUploadUrl, {
+  payload: PingFileUploadUrlInput,
+  success: PingFileUploadUrlResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFileDownloadUrlRpc = Rpc.make(WS_METHODS.teamRelayPingFileDownloadUrl, {
+  payload: PingFileDownloadUrlInput,
+  success: PingFileDownloadUrlResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFileShareRpc = Rpc.make(WS_METHODS.teamRelayPingFileShare, {
+  payload: PingFileShareInput,
+  success: PingFileShareResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingWebhooksRpc = Rpc.make(WS_METHODS.teamRelayPingWebhooks, {
+  payload: PingWebhookInput,
+  success: PingWebhookResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingInboxOlderRpc = Rpc.make(WS_METHODS.teamRelayPingInboxOlder, {
+  payload: PingInboxOlder,
+  success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingInboxRpc = Rpc.make(WS_METHODS.teamRelayPingInbox, {
+  payload: PingInboxInput,
+  success: PingInboxPatch,
+  stream: true,
   error: TeamRelayRpcError,
 });
 
@@ -3633,6 +3826,27 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPersonProfileRpc,
   WsTeamRelayMyProfileRpc,
   WsTeamRelayUpdateMyProfileRpc,
+  WsTeamRelayPingStateRpc,
+  WsTeamRelayPingStateUpdateRpc,
+  WsTeamRelayHuddlesRpc,
+  WsTeamRelayHuddleJoinRpc,
+  WsTeamRelayHuddleActionRpc,
+  WsTeamRelayPingLinkPreviewRpc,
+  WsTeamRelayPingLinkPreviewImageRpc,
+  WsTeamRelayPingLinkPreviewsHideRpc,
+  WsTeamRelayPingSummaryRpc,
+  WsTeamRelayPingFilesListRpc,
+  WsTeamRelayPingLinksListRpc,
+  WsTeamRelayPingPinsListRpc,
+  WsTeamRelayPingPinsSetRpc,
+  WsTeamRelayPingBookmarksListRpc,
+  WsTeamRelayPingBookmarkActionRpc,
+  WsTeamRelayPingFileUploadUrlRpc,
+  WsTeamRelayPingFileDownloadUrlRpc,
+  WsTeamRelayPingFileShareRpc,
+  WsTeamRelayPingWebhooksRpc,
+  WsTeamRelayPingInboxRpc,
+  WsTeamRelayPingInboxOlderRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

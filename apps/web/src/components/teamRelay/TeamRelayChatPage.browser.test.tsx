@@ -2,6 +2,9 @@ import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PingHuddle } from "@t3tools/contracts/pingHuddle";
+import type { PingSummary } from "@t3tools/contracts/pingContent";
+import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
   type TeamRelayChatHistory,
@@ -24,9 +27,15 @@ import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
+import { huddleCall } from "./ping/pingHuddleClient";
+import { isMessagingConversationOnScreen } from "./messagingOnScreen";
 import { resetTeamRelayImagePreviews } from "./teamRelayImagePreview.logic";
+import { useSidebarModeStore } from "../../sidebarModeStore";
 
 const environmentId = EnvironmentId.make("laptop");
+const pingSummary = Atom.family((_key: string) =>
+  Atom.make<PingSummary | null>(null).pipe(Atom.keepAlive),
+);
 const ME = "a".repeat(64);
 const BOB = "b".repeat(64);
 
@@ -37,6 +46,14 @@ const state = vi.hoisted(() => ({
   sharing: null as TeamRelayThreadSharing | null,
   status: null as unknown,
   cards: null as unknown,
+  pingFiles: null as unknown,
+  pingPins: null as unknown,
+  pingLinks: null as unknown,
+  pingBookmarks: null as unknown,
+  huddle: null as PingHuddle | null,
+  configs: new Map<string, unknown>(),
+  linkPreview: null as unknown,
+  historyError: null as string | null,
   run: vi.fn(
     async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
       _tag: "Success",
@@ -56,31 +73,40 @@ vi.mock("~/state/teamRelay", () => ({
     personProfile: () => "profile",
     myProfile: () => "mine",
     bots: () => "bots",
+    pingFilesList: () => "pingFiles",
+    pingFilesPage: {},
+    pingPinsList: () => "pingPins",
+    pingLinksList: () => "pingLinks",
+    pingLinksPage: {},
+    pingBookmarksList: () => "pingBookmarks",
+    pingBookmarkAction: {},
+    pingPinsSet: {},
+    pingFileShare: {},
     updateMyProfile: {},
+    updatePingState: {},
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
+    huddleAction: { permissionAtom: () => Atom.make(true) },
+    huddleIn: () => Atom.make(state.huddle),
+    hidePingLinkPreviews: { permissionAtom: () => Atom.make(true) },
+    pingLinkPreview: () => "linkPreview",
+    summarizePing: { permissionAtom: () => Atom.make(true) },
+    pingSummary: (key: string) => pingSummary(key),
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (
-    atom:
-      | "overview"
-      | "history"
-      | "live"
-      | "sharing"
-      | "status"
-      | "cards"
-      | "profile"
-      | "mine"
-      | "bots",
-  ) => ({
-    data: atom in state ? state[atom as keyof typeof state] : null,
+  useEnvironmentQuery: (atom: string | null) => ({
+    data: atom !== null && atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
-    error: null,
+    error: atom === "history" ? state.historyError : null,
     failure: null,
     refresh: () => {},
   }),
+}));
+vi.mock("~/state/entities", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useServerConfigs: () => state.configs,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
 vi.mock("./teamRelayAvailability", () => ({
@@ -149,6 +175,14 @@ const setup = (extra: Partial<typeof state> = {}) => {
     },
     live: null,
     sharing: null,
+    pingFiles: { files: [], hasMore: false },
+    pingPins: { groupId: "general", pins: [], messages: [] },
+    pingLinks: { links: [], hasMore: false },
+    pingBookmarks: { groupId: "general", bookmarks: [], folders: [] },
+    configs: new Map(),
+    linkPreview: null,
+    historyError: null,
+    huddle: null,
     ...extra,
   });
   state.run.mockReset();
@@ -196,6 +230,13 @@ const renderAt = async (conversation: string, width = 1280) => {
     },
   };
 };
+const pingFeaturesOn = (...features: ReadonlyArray<PingFeature>) =>
+  new Map([
+    [
+      environmentId as string,
+      { settings: { pingFeatures: Object.fromEntries(features.map((name) => [name, true])) } },
+    ],
+  ]);
 const post = (content: string, extra: Record<string, unknown> = {}) => ({
   environmentId,
   input: {
@@ -357,7 +398,7 @@ describe("TeamRelayChatPage", () => {
     });
   });
 
-  it("shows the relay's refusal in its own words", async () => {
+  it("shows the relay's refusal in its own words, and keeps the draft", async () => {
     setup();
     state.run.mockImplementation(async () => ({
       _tag: "Failure",
@@ -374,6 +415,7 @@ describe("TeamRelayChatPage", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("guests can message only their channel's members");
+    await expect.element(page.getByRole("textbox", { name: "Message #general" })).toHaveValue("hi");
   });
 
   it("badges a bot, and lets only the asker answer its Yes/No in the bot's thread", async () => {
@@ -1119,6 +1161,139 @@ describe("Messaging collaboration", () => {
     expect(state.run).toHaveBeenCalledWith(post("hi @Bob", { mentions: [BOB] }));
   });
 
+  it("runs a slash command from the keyboard and answers only here", async () => {
+    setup({ configs: pingFeaturesOn("slashCommands") });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "/to");
+    await expect.element(page.getByRole("option", { name: /^\/topic/ })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("/topic ");
+    await userEvent.keyboard("Launch week{Enter}");
+    await expect.element(box).toHaveValue("");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "editMetadata", groupId: "general", about: "Launch week" },
+    });
+    const replies = page.getByRole("log", { name: "Only visible to you" });
+    await expect.element(replies.getByText("Channel updated.")).toBeVisible();
+    await userEvent.click(replies.getByRole("button", { name: "Dismiss" }));
+    await expect.element(replies.getByText("Channel updated.")).not.toBeInTheDocument();
+
+    await userEvent.fill(box, "/nope");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(replies.getByText(/There's no \/nope command/)).toBeVisible();
+    await expect.element(box).toHaveValue("/nope");
+    expect(state.run).not.toHaveBeenCalledWith(post("/nope"));
+
+    await userEvent.fill(box, "/dm general");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(replies.getByText("Nobody here is called “general”.")).toBeVisible();
+  });
+
+  it("lists a bot's commands after Ping's own, and sends one to its bot", async () => {
+    const data = overview();
+    const bot = "c".repeat(64);
+    const news = { name: "topic-news", args: "[subject]", help: "Finds news" };
+    setup({
+      configs: pingFeaturesOn("slashCommands"),
+      overview: {
+        ...data,
+        channels: data.channels.map((channel) => ({
+          ...channel,
+          members: [...channel.members, bot],
+          botCommands: [{ bot, commands: [news] }],
+        })),
+        people: [...data.people, { pubkey: bot, displayName: "News Bot", bot: true }],
+      },
+    });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "/topic");
+    await expect
+      .element(page.getByRole("option").nth(1))
+      .toHaveTextContent("/topic-newsNews Bot[subject] · Finds news");
+    await userEvent.fill(box, "/topic-");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("/topic-news ");
+    await userEvent.keyboard("today{Enter}");
+    await expect.element(box).toHaveValue("");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        _tag: "botCommand",
+        groupId: "general",
+        bot,
+        mentions: [],
+        content: "/topic-news today",
+      },
+    });
+  });
+
+  it("joins the huddle with /huddle as the header's button does, only with huddles on", async () => {
+    const join = vi.spyOn(huddleCall, "join").mockResolvedValue();
+    onTestFinished(() => join.mockRestore());
+    const media = { audio: true, video: false, screenSince: null };
+    const huddle = { huddleId: "huddle-1", startedAt: 1, startedBy: BOB };
+    setup({
+      configs: pingFeaturesOn("slashCommands", "huddles"),
+      huddle: {
+        groupId: "general",
+        huddle,
+        participants: [{ pubkey: BOB, sessionId: "session-bob", joinedAt: 1, media }],
+      },
+    });
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    const button = page.getByRole("button", { name: /huddle/ });
+    {
+      await using _ = await renderAt("g:general");
+      await userEvent.click(button);
+      await userEvent.fill(box, "/huddle");
+      await userEvent.keyboard("{Enter}");
+      await expect.element(box).toHaveValue("");
+      const target = { environmentId, groupId: "general", huddle };
+      expect(join.mock.calls).toEqual([[target], [target]]);
+    }
+    setup({ configs: pingFeaturesOn("slashCommands") });
+    await using _ = await renderAt("g:general");
+    await userEvent.fill(box, "/h");
+    await expect.element(page.getByRole("option", { name: /help/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /huddle/ })).not.toBeInTheDocument();
+    await expect.element(button).not.toBeInTheDocument();
+  });
+
+  it("answers a command while the history can't load", async () => {
+    setup({ configs: pingFeaturesOn("slashCommands"), history: null, historyError: "Offline." });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("Offline.")).toBeVisible();
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "/help");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Commands you can use here:")).toBeVisible();
+  });
+
+  it("sends a leading slash as text while slash commands are off", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "/topic");
+    await expect.element(page.getByRole("option")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith(post("/topic"));
+  });
+
+  it("offers @channel with its reach and tags it on send", async () => {
+    setup({ configs: pingFeaturesOn("mentions") });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "ship it @chan");
+    await expect
+      .element(page.getByRole("option", { name: /@channel.*Notifies 1 person/ }))
+      .toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Will notify: @channel (1 person)")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith(post("ship it @channel", { groupMention: "channel" }));
+  });
+
   it("opens a thread, replies in it and also sends to the channel", async () => {
     setup({
       history: {
@@ -1847,5 +2022,222 @@ describe("Messaging composer", () => {
     await expect.element(thread.getByRole("button", { name: "Formatting" })).toBeVisible();
     await expect.element(thread.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();
     await expect.element(thread.getByRole("checkbox")).toBeVisible();
+  });
+
+  it("holds reading and clears on-screen state while viewing Files, Pins or Links tabs", async () => {
+    const configs = new Map<string, unknown>([
+      [
+        environmentId,
+        {
+          settings: { pingFeatures: { files: true } },
+          environment: { capabilities: {} },
+        },
+      ],
+    ]);
+    setup({ configs });
+    useSidebarModeStore.getState().setMode("messaging");
+    const hasFocusSpy = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => hasFocusSpy.mockRestore());
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByRole("tab", { name: "Files" })).toBeVisible();
+    // Initial render on Messages tab marks read and is on screen.
+    expect(isMessagingConversationOnScreen("g:general")).toBe(true);
+    const initialReads = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(initialReads.length).toBeGreaterThan(0);
+
+    // Switch to Files tab: must no longer count as on screen and must not mark new messages read.
+    await userEvent.click(page.getByRole("tab", { name: "Files" }));
+    await expect.element(page.getByRole("tabpanel", { name: "Files" })).toBeVisible();
+    expect(isMessagingConversationOnScreen("g:general")).toBe(false);
+
+    state.run.mockClear();
+    // Pressing Escape on Files tab must not mark unread messages as read either.
+    await userEvent.keyboard("{Escape}");
+    const readCalls = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(readCalls).toHaveLength(0);
+  });
+});
+
+describe("Ping summaries and link previews", () => {
+  const modelSelection = { instanceId: "custom-2", model: "gpt-x" };
+  const on = (...features: ReadonlyArray<PingFeature>) =>
+    new Map(
+      [...pingFeaturesOn("slashCommands", ...features)].map(([id, { settings }]) => [
+        id,
+        {
+          settings: {
+            ...settings,
+            messagingLinkPreviews: true,
+            textGenerationModelSelection: modelSelection,
+            textGenerators: {
+              "custom-2": {
+                kind: "openaiCompatible",
+                baseUrl: "https://llm.test/v1",
+                label: "Office server",
+              },
+            },
+          },
+        },
+      ]),
+    );
+  const message = (id: string, author: string, createdAt: number, content: string) => ({
+    id,
+    author,
+    createdAt,
+    content,
+    edited: false,
+    attachments: [],
+  });
+  const history = {
+    messages: [
+      message("root", BOB, 1_765_000_000, "deploy?"),
+      { ...message("r1", BOB, 1_765_000_010, "after lunch"), rootId: "root" },
+      message("m2", BOB, 1_765_000_020, "lunch is at noon"),
+    ],
+    activity: [],
+    hasMore: false,
+  };
+  const row = (id: string, within: ParentNode = document) =>
+    within.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+  const isHighlighted = (element: HTMLElement | null) =>
+    element?.classList.contains("bg-warning-surface") === true;
+
+  it("summarizes from /summarize with the model it named, and opens what it cites in place", async () => {
+    setup({ configs: on("summaries"), history });
+    const cite = (eventId: string, createdAt: number) => ({ eventId, author: BOB, createdAt });
+    state.run.mockImplementation(async (value) => ({
+      _tag: "Success",
+      value:
+        "range" in (value as { input: object }).input
+          ? {
+              points: [
+                { text: "The deploy waits.", messages: [cite("r1", 1_765_000_010)] },
+                { text: "Lunch is at noon.", messages: [cite("m2", 1_765_000_020)] },
+                { text: "Older news.", messages: [cite("gone", 1_764_000_000)] },
+              ],
+              messageCount: 3,
+              truncated: false,
+              modelSelection,
+            }
+          : {},
+    }));
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "/summarize");
+    await userEvent.keyboard("{Enter}");
+    const dialog = page.getByRole("dialog", { name: "Summarize #general" });
+    await expect
+      .element(dialog.getByText(/^The messages are sent to Office server, where gpt-x writes/))
+      .toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Summarize", exact: true }));
+    expect(state.run).toHaveBeenCalledWith(
+      {
+        environmentId,
+        input: {
+          conversation: { _tag: "group", groupId: "general" },
+          range: { _tag: "days", days: 7 },
+          modelSelection,
+        },
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+
+    // A reply opens in its thread.
+    await userEvent.click(dialog.getByRole("link").nth(0));
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(box).toHaveValue("");
+    const thread = page.getByRole("complementary", { name: "Thread" });
+    await expect.element(thread.getByText("after lunch")).toBeVisible();
+    expect(isHighlighted(row("r1", thread.element()))).toBe(true);
+
+    // A channel message shows beside the open thread.
+    await userEvent.click(page.getByRole("button", { name: "Summarize", exact: true }));
+    await userEvent.click(dialog.getByRole("link").nth(1));
+    await expect.poll(() => isHighlighted(row("m2"))).toBe(true);
+    await expect.element(thread.getByText("after lunch")).toBeVisible();
+    expect(isHighlighted(row("r1", thread.element()))).toBe(false);
+
+    // One that isn't loaded is fetched by its link.
+    await userEvent.click(page.getByRole("button", { name: "Summarize", exact: true }));
+    await userEvent.click(dialog.getByRole("link").nth(2));
+    await expect.element(page.getByText(/^That message is further back/)).toBeVisible();
+  });
+
+  it("stops a running summary when the conversation is left", async () => {
+    setup({ configs: on("summaries"), history });
+    await using _ = await renderAt("g:general");
+    await userEvent.click(page.getByRole("button", { name: "Summarize", exact: true }));
+    const signals: AbortSignal[] = [];
+    state.run.mockImplementation((...args: ReadonlyArray<unknown>) => {
+      const { signal } = (args[1] ?? {}) as { signal?: AbortSignal };
+      if (signal) signals.push(signal);
+      return new Promise(() => {});
+    });
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Summarize", exact: true }),
+    );
+    await expect.element(page.getByText("Summarizing…")).toBeVisible();
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
+    document.querySelector<HTMLElement>('a[href*="g%3Adm-1"], a[href*="g:dm-1"]')!.click();
+    await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toBeInTheDocument();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
+  it.each([
+    { where: "with summaries off", at: "g:general", features: [], name: "Message #general" },
+    {
+      where: "in a confidential DM",
+      at: `c:${BOB}`,
+      features: ["summaries"] as const,
+      name: "Message Bob",
+    },
+  ])("offers no /summarize $where", async ({ at, features, name }) => {
+    setup({ configs: on(...features), overview: overview({ confidentialMode: true }) });
+    await using _ = await renderAt(at);
+    const box = page.getByRole("textbox", { name });
+    await userEvent.fill(box, "/s");
+    await expect.element(page.getByRole("option", { name: /^\/search/ })).toBeVisible();
+    expect(page.getByRole("option", { name: /^\/summarize/ }).elements()).toHaveLength(0);
+    await userEvent.fill(box, "/summarize");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(/There's no \/summarize command/)).toBeVisible();
+    expect(page.getByRole("dialog").elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Summarize", exact: true }).elements()).toHaveLength(0);
+  });
+
+  it("offers hiding previews only where the message can still be edited", async () => {
+    const mine = { messages: [message("m", ME, 1_765_000_000, "https://news.test/a")] };
+    const linkPreview = {
+      preview: { title: "The news", description: null, siteName: null, hasImage: false },
+    };
+    const hide = page.getByRole("button", { name: "Hide link previews for everyone" });
+    const show = {
+      configs: on("linkPreviews"),
+      linkPreview,
+      history: { ...mine, activity: [], hasMore: false },
+    };
+    setup(show);
+    {
+      await using _ = await renderAt("g:general");
+      await expect.element(page.getByRole("link", { name: "The news" })).toBeVisible();
+      expect(hide.elements()).toHaveLength(1);
+    }
+    const data = overview();
+    setup({
+      ...show,
+      overview: {
+        ...data,
+        channels: data.channels.map((channel) => ({ ...channel, archived: true })),
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByRole("link", { name: "The news" })).toBeVisible();
+    expect(hide.elements()).toHaveLength(0);
   });
 });

@@ -1,9 +1,11 @@
+import type { PingGroupTarget } from "@t3tools/client-runtime/state/ping-mentions";
+import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import { draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeftIcon, ScrollTextIcon, XIcon } from "lucide-react";
+import { type ReactNode, type Ref } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -12,6 +14,7 @@ import { Checkbox } from "../ui/checkbox";
 import {
   TeamRelayComposer,
   type RelayDrafts,
+  type TeamRelayComposerCommands,
   type TeamRelayComposerSubmit,
 } from "./TeamRelayComposer";
 import {
@@ -19,9 +22,11 @@ import {
   type TeamRelayMessageCapabilities,
   type TeamRelayMessageHandlers,
 } from "./TeamRelayMessageRow";
+import { PingThreadsFollow, usePingThreadItems } from "./ping/PingThreadsFollow";
 import { threadOf, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 export function TeamRelayThreadDrawer({
+  ref,
   drafts,
   environmentId,
   overview,
@@ -30,7 +35,8 @@ export function TeamRelayThreadDrawer({
   members,
   rootId,
   highlightedId,
-  items,
+  citedId,
+  items: channelItems,
   can,
   handlers,
   canWrite,
@@ -39,7 +45,12 @@ export function TeamRelayThreadDrawer({
   onShowSource,
   onClose,
   onInvite,
+  onSummarize,
+  commands,
+  groups,
+  localReplies,
 }: {
+  readonly ref: Ref<HTMLElement>;
   readonly drafts: RelayDrafts;
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -47,6 +58,8 @@ export function TeamRelayThreadDrawer({
   readonly channelName: string;
   readonly members: ReadonlyArray<string>;
   readonly highlightedId: string | undefined;
+  /** The message a summary's link opened, which may also be the first one. */
+  readonly citedId: string | null;
   readonly rootId: string;
   readonly items: ReadonlyArray<TeamRelayMessageItem>;
   readonly can: TeamRelayMessageCapabilities;
@@ -59,14 +72,22 @@ export function TeamRelayThreadDrawer({
   readonly onClose: () => void;
   /** Opens the thread invite form for a reply here. */
   readonly onInvite?: (() => void) | undefined;
+  /** Opens a summary of this thread; undefined where summaries are off. */
+  readonly onSummarize?: (() => void) | undefined;
+  readonly commands?: TeamRelayComposerCommands | undefined;
+  readonly groups?: ReadonlyArray<PingGroupTarget> | undefined;
+  /** Command answers only this person sees, after the newest reply. */
+  readonly localReplies?: ReactNode;
 }) {
   const gt = useGT();
-  const [alsoToChannel, setAlsoToChannel] = useState(false);
+  const repliesOnly = pingRepliesOnly(overview.channels.find((c) => c.groupId === groupId));
+  const items = usePingThreadItems(environmentId, groupId, rootId, channelItems);
   const { root, replies } = threadOf(items, rootId);
   const threadCan = { ...can, reply: false };
 
   return (
     <aside
+      ref={ref}
       aria-label={gt`Thread`}
       className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-[26rem] @3xl/messaging:flex-none @3xl/messaging:border-border @3xl/messaging:border-s @3xl/messaging:bg-messaging-elevated/60"
       onKeyDown={(event) => {
@@ -98,6 +119,19 @@ export function TeamRelayThreadDrawer({
           </span>
           <span className="truncate text-messaging-muted text-sm">{channelName}</span>
         </h2>
+        {onSummarize ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`Summarize thread`}
+            onClick={onSummarize}
+          >
+            <ScrollTextIcon />
+          </Button>
+        ) : null}
+        {handlers.pingThread ? (
+          <PingThreadsFollow drawer {...{ environmentId, groupId, overview, rootId, items }} />
+        ) : null}
         <Button
           size="icon-sm"
           variant="ghost"
@@ -117,7 +151,7 @@ export function TeamRelayThreadDrawer({
               thread={null}
               can={threadCan}
               handlers={handlers}
-              highlighted={false}
+              highlighted={root.id === citedId}
               busy={busy}
             />
           ) : (
@@ -148,10 +182,11 @@ export function TeamRelayThreadDrawer({
               thread={null}
               can={threadCan}
               handlers={handlers}
-              highlighted={reply.id === highlightedId}
+              highlighted={reply.id === (citedId ?? highlightedId)}
               busy={busy}
             />
           ))}
+          {localReplies}
         </div>
       </div>
       {canWrite ? (
@@ -172,21 +207,23 @@ export function TeamRelayThreadDrawer({
               allowMentions
               busy={busy}
               autoFocus
-              onSubmit={async (submit) => {
-                const ok = await onPost(submit, alsoToChannel);
-                if (ok) setAlsoToChannel(false);
-                return ok;
-              }}
+              commands={commands}
+              groups={groups}
+              onSubmit={(submit) => onPost(submit, !repliesOnly && submit.alsoToChannel === true)}
               onEscape={onClose}
               invite={onInvite ? { onInvite } : undefined}
-              footer={
-                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
-                  <Checkbox
-                    checked={alsoToChannel}
-                    onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
-                  />
-                  <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
-                </label>
+              renderFooter={
+                repliesOnly
+                  ? undefined
+                  : (alsoToChannel, setAlsoToChannel) => (
+                      <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
+                        <Checkbox
+                          checked={alsoToChannel}
+                          onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
+                        />
+                        <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
+                      </label>
+                    )
               }
             />
           </div>

@@ -6,13 +6,22 @@ import {
   type TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
-import { ArchiveIcon, HashIcon, InfoIcon, LockIcon, PinIcon, SearchIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  HashIcon,
+  InfoIcon,
+  LockIcon,
+  PinIcon,
+  SearchIcon,
+  ScrollTextIcon,
+} from "lucide-react";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { MessagingHeader } from "./MessagingHeader";
 import { MessagingNotifyMenu } from "./MessagingNotifyMenu";
+import { PingHuddleButton } from "./ping/PingHuddleButton";
 import { TeamRelayAvatar, TeamRelayAvatarStack, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { presenceOf } from "./teamRelayAvatar.logic";
 import { TeamRelayPersonPopover } from "./TeamRelayProfile";
@@ -30,8 +39,10 @@ export function TeamRelayConversationHeader({
   onJoin,
   onSearch,
   onDetails,
+  onSummarize,
   threadOpen,
   presence,
+  hidePinsButton = false,
 }: {
   /** Live statuses from the conversation's subscription. */
   readonly presence?: TeamRelayLiveState["presence"];
@@ -44,8 +55,12 @@ export function TeamRelayConversationHeader({
   readonly onJoin: () => void;
   readonly onSearch: () => void;
   readonly onDetails: () => void;
+  /** Opens a summary of the conversation; undefined where summaries are off. */
+  readonly onSummarize?: (() => void) | undefined;
   /** A thread pane sits to the right, so it owns the window's trailing edge. */
   readonly threadOpen: boolean;
+  /** When Ping files tabs are enabled, Pins live in the conversation tab bar instead. */
+  readonly hidePinsButton?: boolean;
 }) {
   const gt = useGT();
   const now = usePresenceClock();
@@ -111,6 +126,7 @@ export function TeamRelayConversationHeader({
           <T context="join a chat channel">Join</T>
         </Button>
       ) : null}
+      <PingHuddleButton channel={channel} people={overview.people} />
       {channel && (channel.kind !== "dm" || others.length > 1) ? (
         <Button
           size="sm"
@@ -136,7 +152,12 @@ export function TeamRelayConversationHeader({
           <SearchIcon />
         </Button>
       ) : null}
-      {channel && (channel.pins?.length ?? 0) > 0 ? (
+      {onSummarize ? (
+        <Button size="icon-sm" variant="ghost" aria-label={gt`Summarize`} onClick={onSummarize}>
+          <ScrollTextIcon />
+        </Button>
+      ) : null}
+      {!hidePinsButton && channel && (channel.pins?.length ?? 0) > 0 ? (
         <Popover>
           <PopoverTrigger
             render={

@@ -3202,10 +3202,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSCalendarsWriteOnlyAccessUsageDescription:
           "Commands you run in Hub Tandem Test may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "Hub Tandem Test captures the active window when you use the window capture shortcut.",
+          "Hub Tandem Test captures the active window when you use the window capture shortcut, and the screen or window you share in a huddle.",
         NSCameraUsageDescription:
-          "Hub Tandem Test lets commands run by terminals and coding agents use the camera.",
-        NSMicrophoneUsageDescription: "Hub Tandem Test listens while you talk to Tandem.",
+          "Hub Tandem Test uses the camera when you turn on video in a huddle, and lets commands run by terminals and coding agents use it.",
+        NSMicrophoneUsageDescription:
+          "Hub Tandem Test uses the microphone when you talk in a huddle or dictate, and lets commands run by terminals and coding agents use it.",
         NSAppleEventsUsageDescription:
           "Hub Tandem Test lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:

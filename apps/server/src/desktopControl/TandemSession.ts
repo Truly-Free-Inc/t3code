@@ -37,6 +37,7 @@ import * as TandemCallSource from "./TandemCallSource.ts";
 import * as TandemConflict from "./TandemConflict.ts";
 import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemHandover from "./TandemHandover.ts";
+import * as TandemObserver from "./TandemObserver.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemReading from "./TandemReading.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
@@ -132,6 +133,8 @@ export class TandemSession extends Context.Service<
     readonly board: Effect.Effect<TandemBoard>;
     /** The board now, then after every change. */
     readonly boards: Stream.Stream<TandemBoard>;
+    /** The board with what clients don't get, for telemetry. */
+    readonly states?: Stream.Stream<TandemBoardLogic.SessionState>;
     readonly outputs: Stream.Stream<SessionOutput>;
     /** The cluster call, for a pill whose helper can hold its connection. */
     readonly call?: Pick<TandemCallSource.CallSource, "take" | "lines" | "gone">;
@@ -279,6 +282,7 @@ export const make = Effect.gen(function* () {
       changedFrom: null,
       about,
       stoppedAt: stopNow.at,
+      listening: (yield* SubscriptionRef.get(state)).board.listening,
       typedCount: yield* Ref.get(typedCount),
       knows,
     });
@@ -294,6 +298,7 @@ export const make = Effect.gen(function* () {
     yield* refusals.read(changed);
     return {
       heard,
+      spokenAt: open.mac?.typed === false ? startedAt + heard.audioMs : undefined,
       packet: {
         board: (yield* SubscriptionRef.get(state)).board,
         ...recent,
@@ -609,7 +614,14 @@ export const make = Effect.gen(function* () {
         ? (yield* SubscriptionRef.get(state)).board.listening === "sleeping"
         : byCall.slept && byCall.rev < from.heard.rev);
     const { slip } = input;
-    const actions = unheard ? decided.filter(({ kind }) => kind !== "approved") : decided;
+    // Woken or put to sleep since the question: its answer rests on words from before that.
+    const switched =
+      from === undefined &&
+      fromFallback !== undefined &&
+      fromFallback.listening !== (yield* SubscriptionRef.get(state)).board.listening;
+    const actions = decided.filter(
+      ({ kind }) => !(unheard && kind === "approved") && !(switched && kind === "listen"),
+    );
     if (from === undefined) {
       if (fromFallback !== undefined)
         yield* Ref.update(unread, (all) => TandemUnread.read(all, "mac", fromFallback));
@@ -886,7 +898,7 @@ export const make = Effect.gen(function* () {
       yield* Ref.update(unread, (all) =>
         TandemUnread.heard(all, "call", words, rev, needed ? from : null),
       );
-      yield* call.heard(byCall.rev, needed);
+      yield* call.heard(byCall.rev, needed, at - (words.quietMs ?? 0));
       if (late) yield* call.stop;
     } else {
       const { rev } = heard.transcript;
@@ -1260,6 +1272,7 @@ export const make = Effect.gen(function* () {
       Stream.map(({ board }) => board),
       Stream.changesWith((a, b) => a.revision === b.revision),
     ),
+    states: SubscriptionRef.changes(state),
     outputs: Stream.fromPubSub(outputs),
     call,
   });
@@ -1276,7 +1289,7 @@ export const fromOption = <A, E, R>(
 ): Effect.Effect<A, E | DesktopControlUnavailableError, R> =>
   Option.isNone(session) ? Effect.fail(unavailable) : use(session.value);
 
-export const layer = Layer.effect(TandemSession, make).pipe(
+export const layer = Layer.effect(TandemSession, Effect.flatMap(make, TandemObserver.observe)).pipe(
   Layer.provideMerge(Layer.merge(TandemQueue.layer, TandemApprovals.layer)),
   Layer.provide(
     Layer.mergeAll(

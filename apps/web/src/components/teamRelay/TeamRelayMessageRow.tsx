@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  AlarmClockIcon,
   CheckIcon,
   CopyIcon,
   DownloadIcon,
@@ -36,11 +37,13 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
-import ChatMarkdown from "../ChatMarkdown";
+import { PingMarkdown } from "./ping/PingEmojiAdminImages";
+import { PingMessageButtons } from "./ping/PingMessageButtons";
 import { useWriteWindowLabels } from "../bots/writeWindowLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -58,7 +61,13 @@ import {
   TeamRelayReactions,
   TeamRelayThreadSummary,
 } from "./TeamRelayMessageParts";
+import { PingThreadsFollow, type PingThreadContext } from "./ping/PingThreadsFollow";
 import { TeamRelayReactionPicker } from "./TeamRelayReactionPicker";
+import {
+  PingLinkPreviews,
+  PingLinkPreviewsMenuItem,
+  type PingLinkPreviewSource,
+} from "./ping/PingLinkPreviews";
 import { personOf } from "./teamRelayAvatar.logic";
 import {
   displayName,
@@ -117,10 +126,15 @@ export interface TeamRelayMessageCapabilities {
   readonly markUnread: boolean;
   /** Copy the message into another conversation; never from a confidential DM. */
   readonly forward: boolean;
+  /** Highlight `@channel`, `@here`, `@everyone` and user groups. */
+  readonly groupMentions?: boolean;
 }
 
 export interface TeamRelayMessageHandlers {
+  readonly onBotAction?: (eventId: string, button: string) => void;
+  readonly pingThread?: PingThreadContext;
   readonly isSaved?: (message: TeamRelayChatMessage) => boolean;
+  readonly onRemind?: (message: TeamRelayChatMessage) => void;
   readonly onSave?: (message: TeamRelayChatMessage) => void;
   readonly messageLink: (message: TeamRelayChatMessage) => string;
   readonly onReply: (messageId: string, invoker: HTMLElement | null) => void;
@@ -135,10 +149,15 @@ export interface TeamRelayMessageHandlers {
   readonly onMarkUnread: (messageId: string) => void;
   readonly onForward: (message: TeamRelayChatMessage) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
+  readonly filesEnabled?: boolean | undefined;
+  readonly onPreviewFile?: ((attachment: TeamRelayAttachment) => void) | undefined;
+  readonly onShareFile?: ((attachment: TeamRelayAttachment) => void) | undefined;
   /** Wraps an author's avatar or name so a click opens their profile. */
   readonly renderPerson?: (pubkey: string, children: ReactElement) => ReactElement;
   /** Inline previews of image attachments; without it every file shows as a card. */
   readonly imagePreviews?: TeamRelayImagePreviewSource;
+  /** Previews of the pages messages link to; without it links show as they are. */
+  readonly linkPreviews?: PingLinkPreviewSource | undefined;
   readonly onAnswer: (
     approval: NonNullable<TeamRelayChatMessage["approval"]>,
     decision: "accept" | "decline",
@@ -250,7 +269,9 @@ export function TeamRelayMessageRow({
     ? (message.threadInvite.note ?? "")
     : forwarded
       ? teamRelayForwardComment(message.content)
-      : message.content;
+      : message.sentByWebhook
+        ? message.content.replace(/^\*\*Webhook\*\* · /, "")
+        : message.content;
   const react = (emoji: string) =>
     handlers.onReact(
       message,
@@ -272,7 +293,10 @@ export function TeamRelayMessageRow({
   const asker = message.approval?.askers.includes(overview.me) === true;
   const time = new Date(message.createdAt * 1000);
   const timeLabel = time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const mentioned = message.mentions?.includes(overview.me) && !item.removed;
+  const groups = can.groupMentions ? pingGroupHighlights(message, overview) : [];
+  const mentioned =
+    !item.removed &&
+    (message.mentions?.includes(overview.me) || groups.some((group) => group.self));
   const hasMenu =
     !item.removed &&
     (can.reply || can.react || can.pin || can.markUnread || can.forward || (own && can.edit));
@@ -322,6 +346,11 @@ export function TeamRelayMessageRow({
       : null;
   const meta = (
     <>
+      {message.sentByWebhook && !item.removed ? (
+        <Badge variant="outline" size="sm" className="self-center">
+          <T>Webhook</T>
+        </Badge>
+      ) : null}
       {message.sentByAgent && !item.removed ? (
         <SharedTooltipTrigger
           variant="inverted"
@@ -473,19 +502,19 @@ export function TeamRelayMessageRow({
                 : undefined
             }
           >
-            <ChatMarkdown
+            <PingMarkdown
               text={text}
               cwd={undefined}
               lineBreaks
               parseRawHtml={false}
               renderInsights={false}
               extensions={
-                message.mentions?.length
+                message.mentions?.length || groups.length > 0
                   ? {
                       userMessage: true,
                       githubEmoji: true,
                       splitMentions: (text) =>
-                        splitMentions(text, message.mentions, overview.people, overview.me),
+                        splitMentions(text, message.mentions, overview.people, overview.me, groups),
                     }
                   : RELAY_MARKDOWN
               }
@@ -493,7 +522,7 @@ export function TeamRelayMessageRow({
             />
           </div>
         )}
-        {compact && (message.edited || message.pinned) && !item.removed ? (
+        {compact && (message.edited || message.pinned || message.sentByWebhook) && !item.removed ? (
           <div className="flex items-center gap-2">{meta}</div>
         ) : null}
         {!item.removed && message.threadInvite ? (
@@ -503,6 +532,18 @@ export function TeamRelayMessageRow({
             overview={overview}
             handlers={handlers.invites}
             busy={busy}
+          />
+        ) : null}
+        {!item.removed &&
+        !message.edited &&
+        message.buttons &&
+        author?.bot &&
+        handlers.onBotAction ? (
+          <PingMessageButtons
+            buttons={message.buttons}
+            people={overview.people}
+            disabled={busy || !can.react}
+            onPick={(button) => handlers.onBotAction?.(message.id, button)}
           />
         ) : null}
         {!item.removed && message.approval !== undefined ? (
@@ -532,6 +573,16 @@ export function TeamRelayMessageRow({
             attachments={message.attachments}
             onDownload={handlers.onDownload}
             previews={handlers.imagePreviews}
+            filesEnabled={handlers.filesEnabled}
+            onPreview={handlers.onPreviewFile}
+            onShare={handlers.onShareFile}
+          />
+        ) : null}
+        {!item.removed && handlers.linkPreviews ? (
+          <PingLinkPreviews
+            message={message}
+            canHide={own && can.edit}
+            source={handlers.linkPreviews}
           />
         ) : null}
         {!item.removed && (message.reactions?.length ?? 0) > 0 ? (
@@ -788,6 +839,15 @@ function MessageMenuItems({
       ) : null}
       {full && image ? <ImageMenuItems image={image} /> : null}
       {full && (can.pin || can.markUnread || (own && can.edit)) ? <MenuSeparator /> : null}
+      {handlers.onRemind ? (
+        <MenuItem onClick={() => handlers.onRemind?.(message)}>
+          <AlarmClockIcon />
+          {gt`Remind me…`}
+        </MenuItem>
+      ) : null}
+      {handlers.pingThread ? (
+        <PingThreadsFollow {...handlers.pingThread} rootId={message.rootId ?? message.id} />
+      ) : null}
       {handlers.onSave ? (
         <MenuItem onClick={() => handlers.onSave?.(message)}>
           {handlers.isSaved?.(message) ? (
@@ -822,6 +882,7 @@ function MessageMenuItems({
             <PencilIcon />
             <T context="verb, edit a message">Edit</T>
           </MenuItem>
+          <PingLinkPreviewsMenuItem message={message} source={handlers.linkPreviews} />
           <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
             <Trash2Icon />
             <T context="verb, remove a message from view">Remove</T>
