@@ -36,16 +36,25 @@ try {
       logLevel: "error",
     });
   }
-  const run = NodeChildProcess.spawnSync(
-    ensureElectronRuntime(),
-    [
-      NodePath.join(out, "tandem-windows-smoke-app.cjs"),
-      `--user-data-dir=${NodePath.join(out, "profile")}`,
-    ],
-    { stdio: "inherit", timeout: 120_000, env: { ...process.env, TANDEM_SMOKE_SHOTS: shots } },
-  );
-  if (run.error) throw run.error;
-  process.exitCode = run.status ?? 1;
+  const electron = ensureElectronRuntime();
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone script.
+  for (const scale of process.platform === "win32" ? ["1", "1.5"] : ["1"]) {
+    const run = NodeChildProcess.spawnSync(
+      electron,
+      [
+        NodePath.join(out, "tandem-windows-smoke-app.cjs"),
+        `--user-data-dir=${NodePath.join(out, "profile")}`,
+        ...(scale === "1" ? [] : [`--force-device-scale-factor=${scale}`]),
+      ],
+      {
+        stdio: "inherit",
+        timeout: 120_000,
+        env: { ...process.env, TANDEM_SMOKE_SHOTS: shots, TANDEM_SMOKE_SCALE: scale },
+      },
+    );
+    if (run.error) throw run.error;
+    process.exitCode ||= run.status ?? 1;
+  }
 } finally {
   await NodeFSP.rm(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 }

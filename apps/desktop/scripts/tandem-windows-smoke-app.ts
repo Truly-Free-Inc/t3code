@@ -102,7 +102,10 @@ async function main() {
         types: ["screen"],
         thumbnailSize: { width: size.width * scaleFactor, height: size.height * scaleFactor },
       });
-      await NodeFSP.writeFile(NodePath.join(shots, `${name}.png`), screen!.thumbnail.toPNG());
+      await NodeFSP.writeFile(
+        NodePath.join(shots, `${name}-${process.env.TANDEM_SMOKE_SCALE}x.png`),
+        screen!.thumbnail.toPNG(),
+      );
       return screen!.thumbnail;
     }
     for (const [at, window] of made.entries()) {

@@ -34,6 +34,8 @@ function pillView() {
   pill.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || (event.target as Element).closest("button")) return;
     pressed = { x: event.screenX, y: event.screenY };
+    // Where it was pressed, as a quick drag is far from there by its first move.
+    send({ type: "drag", phase: "press" });
     pill.setPointerCapture(event.pointerId);
   });
   pill.addEventListener("pointermove", (event) => {
@@ -42,7 +44,6 @@ function pillView() {
       const moved = Math.hypot(event.screenX - pressed.x, event.screenY - pressed.y);
       if (moved < DRAG_THRESHOLD) return;
       dragging = true;
-      send({ type: "drag", phase: "start" });
     }
     send({ type: "drag", phase: "move" });
   });

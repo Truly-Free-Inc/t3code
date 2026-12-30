@@ -16,7 +16,11 @@ import type {
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
-import { activateWindowsForeground } from "../electron/WindowsForeground.ts";
+import {
+  activateWindowsForeground,
+  loadWindowsForegroundApi,
+  type WindowsForegroundApi,
+} from "../electron/WindowsForeground.ts";
 import { m } from "../i18n/messages.ts";
 import { TandemCardsWindow } from "./TandemCardsWindow.ts";
 import type { TandemWindowMessage } from "./TandemWindowMessages.ts";
@@ -56,6 +60,9 @@ export class TandemWindows {
   /** The server was told the composer opened, and not yet that it closed. */
   private opened = false;
   private generation = 0;
+  private foreground: WindowsForegroundApi | undefined;
+  /** What had the keyboard before the composer took it. */
+  private before: bigint | undefined;
   private readonly onDisplays = () => {
     this.movePill();
     this.cards?.settle();
@@ -143,6 +150,12 @@ export class TandemWindows {
     Electron.screen.on("display-added", this.onDisplays);
     Electron.screen.on("display-removed", this.onDisplays);
     Electron.screen.on("display-metrics-changed", this.onDisplays);
+    if (this.platform === "win32") {
+      void loadWindowsForegroundApi().then(
+        (api) => (this.foreground = api),
+        () => {},
+      );
+    }
     this.displayId = undefined;
     this.drawPill();
     this.movePill();
@@ -251,10 +264,10 @@ export class TandemWindows {
     }
   }
 
-  private dragPill(phase: "start" | "move" | "end") {
+  private dragPill(phase: "press" | "move" | "end") {
     if (this.pill === undefined) return;
     const cursor = Electron.screen.getCursorScreenPoint();
-    if (phase === "start") {
+    if (phase === "press") {
       this.drag = { from: cursor, frame: this.pill.window.getBounds() };
       return;
     }
@@ -276,6 +289,7 @@ export class TandemWindows {
     if (page === undefined) return;
     if (!this.composing) {
       this.composing = true;
+      this.before = this.foreground?.getForegroundWindow();
       this.openedAt = now();
       this.moveComposer(COMPOSER.height);
       page.send({
@@ -299,8 +313,11 @@ export class TandemWindows {
 
   private stopComposing() {
     this.composing = false;
+    const hadKeyboard = this.composer?.window.isFocused() === true;
     this.pill?.show();
     this.composer?.hide();
+    // Windows leaves nothing in front when the window next in line is one that can't be.
+    if (hadKeyboard && this.before) this.foreground?.setForegroundWindow(this.before);
   }
 
   private closed() {

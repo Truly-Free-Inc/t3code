@@ -51,7 +51,7 @@ export type TandemWindowUpdate =
 /** From a Tandem window to the main process. */
 export type TandemWindowMessage =
   | { readonly type: "open" | "mic" | "stop" | "reset" }
-  | { readonly type: "drag"; readonly phase: "start" | "move" | "end" }
+  | { readonly type: "drag"; readonly phase: "press" | "move" | "end" }
   | { readonly type: "submit"; readonly text: string }
   | { readonly type: "height"; readonly height: number }
   | {
