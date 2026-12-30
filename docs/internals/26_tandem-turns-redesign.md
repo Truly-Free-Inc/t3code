@@ -247,6 +247,14 @@ actions (question 9).
 - **Merge and pop.** An approval belongs to the action it approves; on merge everything is shared
   (decided), so it moves with the action, and on pop it goes with the bubble.
 
+**Measured, not tuned** (the spike's approval test: 19 send, delete or buy requests, 10 with a late
+correction and 5 with similar-sounding names, 6 that only mention such a step, one prompt for every
+model telling it the transcript is live, asked on every partial): no model got run-or-ask right out
+of the box. Qwen3-8B ran too early (16 of 19 first runs wrong: 7 misheard names that are wrong in
+Parakeet's final text too, 3 rewrites, 6 user changes); Granite 4.2 8B and Ministral 3 8B were too
+cautious (17 and 16 of 19 clear requests got a needless bubble; 5 and 2 wrong runs). The choice
+depends on the model and the prompt; nothing was tuned or added.
+
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
 orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes" counts, more clearly soon
 after the bubble appears, with the orchestrator judging context. **Leaning:** if the bubble's text changes
@@ -510,8 +518,21 @@ chosen decision rate and caller count. Candidates:
 
 - **Qwen3-8B (Q4)**, measured in the spike below; the current default.
 - **Qwen3-4B**, measured on the small board only; more callers per mini.
-- **Next in the spike's screen:** Granite 4.2 8B and Ministral 3 8B, then Gemma 4 12B and Qwen3.5
-  4B and 9B. Qwen4-35B-A3B and Gemma 4 26B are out until Braden agrees a test window.
+- **Round 1 of the spike's model screen** (mini-1, Q4_K_M, 4 slots, each model through llama.cpp's
+  own chat template and tool-call parser with `tool_choice` required, thinking off, 10 commands × 3;
+  small / busy board):
+
+  | Model          | Valid tool calls | Right action | Action name p50 / p95 (small; busy p95) | Memory (4 × 8k) |
+  | -------------- | ---------------- | ------------ | --------------------------------------- | --------------- |
+  | Qwen3-8B       | 10/10 / 9/10     | 90% / 80%    | 151 / 251 ms (534)                      | 9.6–11.1 GB     |
+  | Granite 4.2 8B | 10/10 / 10/10    | 100% / 100%  | 167 / 188 ms (194)                      | 10.3–12.3 GB    |
+  | Ministral 3 8B | 10/10 / 10/10    | 100% / 90%   | 60 / 80 ms (84)                         | 9.4–10.8 GB     |
+
+  Qwen3-8B scored lower than in the first spike, which used Tandem's own forced tool-call prefix
+  instead of the parser, and with `tool_choice` auto it twice wrote an action as text. A Parakeet
+  rewrite costs little on all three (plain attention: 2–17 tokens re-read, 27–64 ms), about the same
+  as a new word. Next: Gemma 4 12B, Qwen3.5 4B and 9B, Qwen3-4B, Granite 3B and Gemma 4 E4B; round 2
+  is chosen on the numbers. Qwen4-35B-A3B and Gemma 4 26B wait for a test window from Braden.
 
 The choice is open question 1, settled by the same tests for each: first token and action name with
 words streamed in, the busy-board add-versus-steer test, and callers per mini at the chosen rate.
@@ -910,7 +931,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 
 1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 12 to 16
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
-   rollout, and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
+   rollout, and which model? Round 1: Granite 4.2 8B and Ministral 3 8B beat the Qwen3-8B baseline
+   on tool-call reliability and accuracy, and Ministral is about 2.5 times faster; round 2 pending.
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
