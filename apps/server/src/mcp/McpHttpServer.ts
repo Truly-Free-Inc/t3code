@@ -126,6 +126,8 @@ import {
   DesktopObserveToolkit,
   TandemTaskToolkit,
 } from "./toolkits/desktop/tools.ts";
+import * as ProblemReportHandlers from "./toolkits/problemReports/handlers.ts";
+import { ProblemReportToolkit } from "./toolkits/problemReports/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as TandemHandlers from "./toolkits/desktop/tandemHandlers.ts";
 import {
@@ -489,6 +491,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemRoutines: settings.tandemRoutinesEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       tandemLiveSession: settings.enableDesktopControl && settings.tandemLiveSession,
+      problemReports: settings.problemReportsEnabled,
       studio: settings.studioEnabled,
       pingAdmin: settings.pingFeatures.channelAdmin || settings.pingFeatures.emoji,
       designCatalog: settings.designCatalogEnabled,
@@ -506,6 +509,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemRoutines: false,
       tandemActor: false,
       tandemLiveSession: false,
+      problemReports: false,
       studio: false,
       pingAdmin: false,
       designCatalog: false,
@@ -688,6 +692,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemRoutines,
       tandemActor,
       tandemLiveSession,
+      problemReports,
       studio,
       pingAdmin,
       designCatalog,
@@ -718,6 +723,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemRoutines,
       tandemActor,
       tandemLiveSession,
+      problemReports,
       studio,
       pingAdmin,
       designCatalog,
@@ -2255,6 +2261,12 @@ const layerBotConfigureToolkit = toolkitRegistration(
 /** The Hub Messaging as the environment's person, for their own threads only. */
 const layerMessagingToolkit = toolkitRegistration(MessagingToolkit, MessagingHandlers.layer);
 
+/** The user's own problem reports to TruSphere; hidden unless they are on here. */
+const layerProblemReportToolkit = servedToolkitRegistration(
+  ProblemReportToolkit,
+  ProblemReportHandlers.layer,
+);
+
 /** TruSphere's decision engine, signed with this server's binding, for the owner's threads. */
 const layerDecisionEngineToolkit = toolkitRegistration(
   DecisionEngineToolkit,
@@ -2419,6 +2431,7 @@ export const layerTools = Layer.mergeAll(
   layerAttachmentToolkit,
   layerProjectRegistration,
   layerFeedbackToolkit,
+  layerProblemReportToolkit,
   layerEnvironmentToolkit,
   layerMemoryToolkit,
   layerThemeToolkit,
