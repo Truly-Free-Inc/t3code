@@ -1,3 +1,5 @@
+import { EmojiPicker } from "./PingControls";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import {
   displayName,
@@ -34,6 +36,8 @@ import { PRESENCE_DOT_CLASS } from "./MessagingConversationHeader";
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
 
 export function ConversationSettingsSheet(props: {
+  readonly initialQuery: string;
+  readonly controls: React.ReactNode;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly title: string;
@@ -44,13 +48,14 @@ export function ConversationSettingsSheet(props: {
   readonly live: TeamRelayLiveState | null;
   readonly presenceNow: number;
   readonly prefs: MessagingConversationPrefs;
+  readonly synced: boolean;
   readonly onToggleMute: () => void;
   readonly onTogglePin: () => void;
   readonly onChooseNotify: (level: MessagingConversationNotify) => void;
   readonly onSearch: (query: string) => Promise<ReadonlyArray<TeamRelayChatSearchHit>>;
 }) {
   const gt = useGT();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.initialQuery);
   const [searching, setSearching] = useState(false);
   const [hits, setHits] = useState<ReadonlyArray<TeamRelayChatSearchHit> | null>(null);
 
@@ -97,7 +102,9 @@ export function ConversationSettingsSheet(props: {
             <View className="min-w-0 flex-1 pr-3">
               <Text className="font-t3-medium text-base text-foreground">{gt`Mute`}</Text>
               <Text className="text-xs text-foreground-muted">
-                {gt`Silence notifications from this conversation on this phone.`}
+                {props.synced
+                  ? gt`Mute this conversation on your synced devices.`
+                  : gt`Silence notifications from this conversation on this phone.`}
               </Text>
             </View>
             <NativeSwitch
@@ -198,6 +205,7 @@ export function ConversationSettingsSheet(props: {
           )}
         </View>
 
+        {props.controls}
         {showMembers && props.channel !== undefined ? (
           <View className="gap-2">
             <Text className="text-xs uppercase text-foreground-muted">
@@ -246,9 +254,13 @@ export function ConversationSettingsSheet(props: {
 }
 
 export function MessageActionSheet(props: {
+  readonly environmentId: EnvironmentId;
+  readonly repliesOnly: boolean;
+  readonly customEmoji: boolean;
   readonly message: TeamRelayChatMessage | null;
   readonly onClose: () => void;
   readonly overview: TeamRelayChatOverview;
+  readonly extraActions?: React.ReactNode;
   readonly canReact: boolean;
   readonly canThread: boolean;
   readonly canForward: boolean;
@@ -270,7 +282,7 @@ export function MessageActionSheet(props: {
   const [showRemind, setShowRemind] = useState(false);
 
   if (props.message === null) return null;
-  const mine = props.message.author === props.overview.me;
+  const mine = props.message.author === props.overview.me && !props.message.sentByWebhook;
   const author = displayName(props.message.author, props.overview.people);
   const closeAnd = (fn: () => void) => () => {
     setShowRemind(false);
@@ -310,13 +322,21 @@ export function MessageActionSheet(props: {
           </View>
         ) : null}
 
+        {props.customEmoji && props.canReact && !props.readOnly && props.overview.emoji?.length ? (
+          <EmojiPicker
+            environmentId={props.environmentId}
+            catalog={props.overview.emoji}
+            pick={(emoji) => closeAnd(() => props.onReact(emoji))()}
+          />
+        ) : null}
         <View className="gap-1">
-          {!props.readOnly ? (
+          {!props.readOnly && !props.repliesOnly ? (
             <ActionRow label={gt`Reply`} onPress={closeAnd(props.onQuoteReply)} />
           ) : null}
           {props.canThread && !props.readOnly ? (
             <ActionRow label={gt`Reply in thread`} onPress={closeAnd(props.onReplyInThread)} />
           ) : null}
+          {props.extraActions}
           {props.canForward ? (
             <ActionRow label={gt`Forward`} onPress={closeAnd(props.onForward)} />
           ) : null}

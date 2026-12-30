@@ -1,3 +1,13 @@
+import { matchPingCommands, pingCommandQuery } from "@t3tools/client-runtime/state/ping-commands";
+import { pingEmojiMatches } from "@t3tools/client-runtime/state/ping-emoji";
+import {
+  matchPingGroupTargets,
+  pingGroupMentionsIn,
+  pingGroupMentionFields,
+  type PingGroupTarget,
+} from "@t3tools/client-runtime/state/ping-mentions";
+import { usePingCommands, type CommandContext } from "./PingCommands";
+import { usePingFeatures } from "./messagingState";
 import {
   MESSAGING_ATTACHMENT_MAX_BYTES,
   completeMention,
@@ -19,13 +29,14 @@ import type {
   TeamRelayAttachment,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
+  TeamRelayChatPerson,
 } from "@t3tools/contracts/teamRelayChat";
 import { useRoute, type RouteProp } from "@react-navigation/native";
 import { getDocumentAsync } from "expo-document-picker";
 import { File } from "expo-file-system";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Pressable, TextInput, View, type TextInputInstance } from "react-native";
+import { ScrollView, Pressable, TextInput, View, type TextInputInstance } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -34,6 +45,10 @@ import { MessagingFormatBar } from "./MessagingFormatBar";
 
 export function MessagingComposer(props: {
   readonly overview: TeamRelayChatOverview;
+  readonly context: CommandContext;
+  readonly groups: readonly PingGroupTarget[];
+  readonly onInputFocus: (focused: boolean) => void;
+  readonly repliesOnly: boolean;
   readonly draft: string;
   readonly onDraft: (text: string) => void;
   readonly confidential: boolean;
@@ -45,12 +60,21 @@ export function MessagingComposer(props: {
   readonly onTyping?: (() => void) | undefined;
   readonly onCancelEdit: () => void;
   readonly onCancelReply: () => void;
+  readonly streamUpload?:
+    | ((asset: {
+        name: string;
+        uri: string;
+        mimeType?: string;
+      }) => Promise<TeamRelayAttachment | null>)
+    | undefined;
   readonly onUpload: (file: {
     readonly name: string;
     readonly mime: string;
     readonly dataBase64: string;
   }) => Promise<TeamRelayAttachment | null>;
   readonly onSend: (send: {
+    readonly bot?: string;
+    readonly groups: ReturnType<typeof pingGroupMentionFields>;
     readonly content: string;
     readonly attachments: ReadonlyArray<TeamRelayAttachment>;
     readonly mentions: ReadonlyArray<string>;
@@ -59,10 +83,18 @@ export function MessagingComposer(props: {
   }) => Promise<boolean>;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const commands = usePingCommands(props.context);
+  const on = usePingFeatures(props.context.environmentId);
+  const [picked, setPicked] = useState<readonly TeamRelayChatPerson[]>([]);
   const initialDraft = props.editing?.content ?? props.draft;
   const [draft, changeDraft] = useState(initialDraft);
   const setDraft = (text: string) => {
     changeDraft(text);
+    if (!text) {
+      commands.select(null);
+      setPicked([]);
+    }
     if (!props.editing) props.onDraft(text);
   };
   const selection = useRef<TextSelection>({
@@ -81,13 +113,31 @@ export function MessagingComposer(props: {
     >();
   const inputRef = useRef<TextInputInstance>(null);
   const query = mentionQuery(draft);
+  const active = !props.editing && commands.list.length > 0;
+  const commandQuery = active ? pingCommandQuery(draft, draft.length) : null;
+  const choices = commandQuery === null ? [] : matchPingCommands(commandQuery, commands.list);
+  const commandName =
+    active && draft.startsWith("/") ? draft.split(/\s/, 1)[0]?.toLowerCase() : undefined;
+  const command = commandName ? commands.list.find((c) => "/" + c.name === commandName) : undefined;
+  const groupChoices =
+    !props.editing &&
+    query !== null &&
+    (!command || (command.sends && !command.id.startsWith("bot:")))
+      ? matchPingGroupTargets(query, props.groups)
+      : [];
+  const shortcode =
+    on("emoji") && !props.confidential ? /(?:^|\s):([a-z0-9_+-]{0,32})$/i.exec(draft) : null;
+  const custom = shortcode
+    ? pingEmojiMatches(props.overview.emoji ?? [], shortcode[1] ?? "", 8)
+    : [];
   const suggestions =
     query === null || props.confidential
       ? []
       : otherPeople(props.overview)
           .filter((person) => person.displayName.toLowerCase().startsWith(query.toLowerCase()))
           .slice(0, 5);
-  const canSend = (draft.trim().length > 0 || attachments.length > 0) && !props.busy;
+  const canSend =
+    (draft.trim().length > 0 || attachments.length > 0) && !props.busy && !commands.running;
 
   const handleChangeText = (next: string) => {
     setDraft(next);
@@ -115,6 +165,11 @@ export function MessagingComposer(props: {
     const result = await getDocumentAsync({ copyToCacheDirectory: true });
     const asset = result.canceled ? undefined : result.assets[0];
     if (asset === undefined) return;
+    if (props.streamUpload) {
+      const uploaded = await props.streamUpload(asset);
+      if (uploaded) setAttachments((current) => [...current, uploaded]);
+      return;
+    }
     if ((asset.size ?? 0) > MESSAGING_ATTACHMENT_MAX_BYTES) {
       Dialog.alert(gt`File too large`, gt`Files up to 10 MB can be sent from a phone.`);
       return;
@@ -129,13 +184,26 @@ export function MessagingComposer(props: {
   };
 
   const send = async () => {
-    const sent = await props.onSend({
-      content: draft.trim(),
-      attachments,
-      mentions: draftMentions(draft, props.overview),
-      alsoToChannel,
-      clientOperationId: operationId,
-    });
+    if (!canSend) return;
+    const outcome =
+      active && draft.startsWith("/")
+        ? await commands.run(draft, picked, attachments.length > 0)
+        : { content: draft.trim() };
+    if (typeof outcome === "boolean" && !outcome) return;
+    const sent =
+      typeof outcome === "boolean" ||
+      (await props.onSend({
+        content: outcome.content,
+        ...(outcome.bot ? { bot: outcome.bot } : {}),
+        groups:
+          outcome.bot || props.editing
+            ? {}
+            : pingGroupMentionFields(pingGroupMentionsIn(draft, props.groups, picked)),
+        attachments,
+        mentions: draftMentions(draft, props.overview, on("mentions") || active ? picked : []),
+        alsoToChannel: !props.repliesOnly && alsoToChannel,
+        clientOperationId: operationId,
+      }));
     if (!sent) return;
     setDraft("");
     selection.current = { start: 0, end: 0 };
@@ -144,8 +212,63 @@ export function MessagingComposer(props: {
     setOperationId(newClientOperationId());
   };
 
+  const complete = (text: string) => {
+    replaceDraft({ text, selection: { start: text.length, end: text.length } });
+    inputRef.current?.focus();
+  };
   return (
     <View className="gap-2 px-4 py-2">
+      {props.editing ? null : commands.answers}
+      {choices.length ? (
+        <View>
+          <ScrollView style={{ maxHeight: 154 }} keyboardShouldPersistTaps="handled">
+            {choices.map((choice) => {
+              const bot = commands.bots.find((b) => b.id === choice.id);
+              return (
+                <Pressable
+                  key={choice.id}
+                  accessibilityRole="button"
+                  className="gap-1 border-b border-border-subtle py-2"
+                  onPress={() => {
+                    commands.select(bot?.id ?? null);
+                    complete("/" + choice.name + " ");
+                  }}
+                >
+                  <Text className="font-t3-medium">
+                    /{choice.name} {m(choice.args)}{" "}
+                    {bot ? " · " + displayName(bot.bot, props.overview.people) : ""}
+                  </Text>
+                  <Text numberOfLines={2} className="text-xs text-foreground-muted">
+                    {m(choice.help)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+      {groupChoices.length || custom.length ? (
+        <View>
+          <ScrollView horizontal keyboardShouldPersistTaps="handled">
+            {groupChoices.map((group) => (
+              <Button
+                key={group.handle}
+                label={"@" + group.handle + " · " + group.count}
+                size="compact"
+                onPress={() => complete(completeMention(draft, group.handle))}
+              />
+            ))}
+            {custom.map((item) => (
+              <Button
+                key={item.alias}
+                label={item.emoji}
+                size="compact"
+                onPress={() => complete(draft.slice(0, draft.lastIndexOf(":")) + item.emoji + " ")}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
       {props.editing === null ? null : (
         <View className="flex-row items-center justify-between">
           <Text className="text-xs text-foreground-muted">
@@ -182,6 +305,8 @@ export function MessagingComposer(props: {
               key={person.pubkey}
               accessibilityRole="button"
               onPress={() => {
+                if (on("mentions") || active)
+                  setPicked((prev) => [...prev.filter((p) => p.pubkey !== person.pubkey), person]);
                 const completed = completeMention(draft, person.displayName);
                 replaceDraft({
                   text: completed,
@@ -214,7 +339,7 @@ export function MessagingComposer(props: {
           ))}
         </View>
       )}
-      {props.inThread && props.editing === null ? (
+      {props.inThread && !props.repliesOnly && props.editing === null ? (
         <Pressable
           accessibilityRole="checkbox"
           accessibilityState={{ checked: alsoToChannel }}
@@ -230,6 +355,10 @@ export function MessagingComposer(props: {
       <View className="flex-row items-end gap-2">
         <TextInput
           ref={inputRef}
+          onFocus={() => {
+            if (on("shortcuts")) props.onInputFocus(true);
+          }}
+          onBlur={() => props.onInputFocus(false)}
           autoFocus={route.params.focusComposer === true && props.editing === null}
           accessibilityLabel={gt`Message`}
           className="max-h-32 min-h-10 flex-1 rounded-2xl border border-border-subtle px-3 py-2 text-base text-foreground"

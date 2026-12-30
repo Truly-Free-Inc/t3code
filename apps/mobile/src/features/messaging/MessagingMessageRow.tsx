@@ -1,3 +1,8 @@
+import { pingEmojiIn } from "@t3tools/client-runtime/state/ping-emoji";
+import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EmojiImage } from "./PingControls";
+import { usePingFeatures } from "./messagingState";
 import { displayName } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { parseQuotedReply } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import { messageMarkdown } from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
@@ -20,6 +25,9 @@ import { PingAvatar, type PingAvatarFace } from "./PingAvatar";
 
 export function MessageRow(props: {
   readonly message: TeamRelayChatMessage;
+  readonly environmentId: EnvironmentId;
+  readonly actionsEnabled: boolean;
+  readonly onPick: (button: string) => void;
   readonly overview: TeamRelayChatOverview;
   readonly avatar: PingAvatarFace;
   /** First of a run from one person: shows the avatar, name and time. */
@@ -37,7 +45,12 @@ export function MessageRow(props: {
   const sent = new Date(message.createdAt * 1000);
   const sentAt = sent.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   const author = displayName(message.author, overview.people);
-  const mentionsMe = message.mentions?.includes(overview.me) === true;
+  const on = usePingFeatures(props.environmentId);
+  const catalog = new Map((on("emoji") ? (overview.emoji ?? []) : []).map((e) => [e.name, e]));
+  const glyphs = pingEmojiIn(message.content, catalog);
+  const groups = on("mentions") ? pingGroupHighlights(message, overview) : [];
+  const mentionsMe =
+    groups.some((group) => group.self) || message.mentions?.includes(overview.me) === true;
   const canAnswer = message.approval?.askers.includes(overview.me) === true;
   const quoted = parseQuotedReply(message.content);
   const body = quoted === null ? message.content : quoted.body;
@@ -47,6 +60,7 @@ export function MessageRow(props: {
     message.sentByAgent
       ? gt({ context: "label on a chat message an AI agent sent for a person" })`sent by agent`
       : null,
+    message.sentByWebhook && on("webhooks") ? gt`Webhook` : null,
     message.pinned ? gt`Pinned` : null,
     props.saved ? gt`Saved` : null,
   ].filter((tag) => tag !== null);
@@ -102,6 +116,13 @@ export function MessageRow(props: {
               onLinkPress={(href) => void tryOpenWebLink(href, "markdown-link")}
             />
           ) : null}
+          {glyphs.length ? (
+            <View className="flex-row flex-wrap gap-1">
+              {glyphs.map((emoji) => (
+                <EmojiImage key={emoji.name} environmentId={props.environmentId} emoji={emoji} />
+              ))}
+            </View>
+          ) : null}
           {!props.startsRun && tags.length > 0 ? (
             <Text className="text-xs text-foreground-muted">{tags.join(" · ")}</Text>
           ) : null}
@@ -130,8 +151,33 @@ export function MessageRow(props: {
                 )}
               >
                 <Text className="text-xs text-foreground">
-                  {reaction.emoji} {reaction.count}
+                  {catalog.has(reaction.emoji.slice(1, -1)) && reaction.emoji.startsWith(":") ? (
+                    <EmojiImage
+                      environmentId={props.environmentId}
+                      emoji={catalog.get(reaction.emoji.slice(1, -1))!}
+                    />
+                  ) : (
+                    reaction.emoji
+                  )}{" "}
+                  {reaction.count}
                 </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {on("messageActions") && message.buttons?.length ? (
+          <View className="mt-2 flex-row flex-wrap gap-2">
+            {message.buttons.map((button) => (
+              <View key={button.id} className="max-w-full gap-1">
+                <Button
+                  label={button.label}
+                  size="compact"
+                  disabled={!props.actionsEnabled}
+                  onPress={() => props.onPick(button.id)}
+                />
+                {button.chosenBy?.length ? (
+                  <Text className="text-xs text-foreground-muted">{gt`Chosen by ${{ names: button.chosenBy.map((key) => displayName(key, overview.people)).join(", ") }}`}</Text>
+                ) : null}
               </View>
             ))}
           </View>

@@ -1,6 +1,13 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import type { PingFeature } from "@t3tools/contracts/pingFeatures";
+import type { PingStateUpdate } from "@t3tools/contracts/pingState";
+import { useGT } from "gt-react-native";
+import * as Dialog from "../../components/ui/Dialog";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createTeamRelayEnvironmentAtoms,
+  isTeamRelayError,
   teamRelayFailure,
 } from "@t3tools/client-runtime/state/team-relay";
 import {
@@ -69,4 +76,25 @@ export function useTruSphereCards(
       : teamRelayEnvironment.personCards({ environmentId, input: { pubkeys } }),
   );
   return cards.data?.source === "trusphere" ? cards.data.cards : undefined;
+}
+
+export function usePingFeatures(environmentId: EnvironmentId) {
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  return (feature: PingFeature) => isPingFeatureOn(config, feature);
+}
+
+export function usePingUpdate(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const update = useAtomCommand(teamRelayEnvironment.updatePingState, { reportFailure: false });
+  return async (input: PingStateUpdate, retry = false) => {
+    const result = await update({ environmentId, input });
+    if (result._tag === "Success") return "saved" as const;
+    const error = squashAtomCommandFailure(result);
+    if (retry && isTeamRelayError(error) && error.reason === "conflict") return "conflict" as const;
+    Dialog.alert(
+      gt`Couldn't save your changes`,
+      teamRelayFailure(error) ?? gt`Try again in a moment.`,
+    );
+    return "failed" as const;
+  };
 }

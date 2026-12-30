@@ -1,3 +1,6 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
+import { phoneSidebar } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
 import { messagingNotifyReason } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
@@ -102,6 +105,20 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       },
       { immediate: true },
     );
+    let stopSidebar: (() => void) | undefined;
+    const sidebar = teamRelayEnvironment.pingDocument(environmentId, "sidebar");
+    const stopSettings = registry.subscribe(
+      environmentServerConfigsAtom,
+      (configs) => {
+        if (isPingFeatureOn(configs.get(environmentId), "sidebar"))
+          stopSidebar ??= registry.mount(sidebar);
+        else {
+          stopSidebar?.();
+          stopSidebar = undefined;
+        }
+      },
+      { immediate: true },
+    );
     const stopIncoming = registry.subscribe(
       teamRelayEnvironment.chatIncoming({
         environmentId,
@@ -122,7 +139,11 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
         }
         const serverConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
         if (serverConfig?.settings.messagingDoNotDisturb === true) return;
-        const overrides = readMessagingPrefs().notifyOverrides;
+        const device = readMessagingPrefs();
+        const overrides = stopSidebar
+          ? phoneSidebar(device, pingScope(environmentId, overview.me), registry.get(sidebar)).prefs
+              .notifyOverrides
+          : device.notifyOverrides;
         const now = Date.now() / 1000;
         for (const entry of fresh) {
           const reason = messagingNotifyReason({
@@ -150,6 +171,8 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     watching = {
       environmentId,
       stop: () => {
+        stopSettings();
+        stopSidebar?.();
         stopOverview();
         stopIncoming();
       },
