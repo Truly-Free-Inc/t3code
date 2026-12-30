@@ -250,10 +250,13 @@ actions (question 9).
 **Measured, not tuned** (the spike's approval test: 19 send, delete or buy requests, 10 with a late
 correction and 5 with similar-sounding names, 6 that only mention such a step, one prompt for every
 model telling it the transcript is live, asked on every partial): no model got run-or-ask right out
-of the box. Qwen3-8B ran too early (16 of 19 first runs wrong: 7 misheard names that are wrong in
-Parakeet's final text too, 3 rewrites, 6 user changes); Granite 4.2 8B and Ministral 3 8B were too
-cautious (17 and 16 of 19 clear requests got a needless bubble; 5 and 2 wrong runs). The choice
-depends on the model and the prompt; nothing was tuned or added.
+of the box, and the models split two ways. Qwen3-8B, Qwen3-4B and Qwen3.5 9B ran too early on
+half-heard sentences (14 to 17 wrong runs out of 17 to 19); for Qwen3-8B, 7 were misheard names that
+are wrong in Parakeet's final text too (so no correction ever arrives), 3 were rewrites and 6 user
+changes, with corrections arriving 0.4 to 0.8 s after the run. Granite 4.2 8B, Ministral 3 8B, Gemma
+4 12B and Qwen3.5 4B asked for approval on 17 to 19 of 19 clear instructions. On the six
+mention-only samples: 0 to 2 runs and 1 to 5 bubbles. The choice depends on the model and the
+prompt; nothing was tuned or added.
 
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
 orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes" counts, more clearly soon
@@ -478,9 +481,20 @@ one user on 8B / 4B, roughly 10 times the action name alone.
 them right after Parakeet rewrote earlier words; 4B on 11.5%. The final action was right 10/11
 (8B) and 8/11 (4B). Adding a "wait" action made 8B flip more (18%).
 
-**How often to decide** is a tuning detail for the spike. Callers per mini with the action name
-under 500 ms at p95 (8B / 4B): per phrase 12 / 24, every 1 s 12 / 16, every 0.5 s 8 / 16, every word
-with the previous answer cancelled 4 / 8.
+**How often to decide** is a tuning detail for the spike. The headline, Qwen3-8B deciding on every
+transcript update with the previous answer cancelled, timed from the word that completes the request
+to the right action name (p50 / p95 ms):
+
+| Rate        | 4 callers   | 8 callers   | 12 callers    |
+| ----------- | ----------- | ----------- | ------------- |
+| Every word  | 134 / 226   | 311 / 2,789 |               |
+| Every 0.3 s | 305 / 428   | 465 / 1,912 |               |
+| Every 0.5 s | 534 / 713   | 526 / 789   | 2,077 / 4,651 |
+| Every 1 s   | 570 / 1,087 |             |               |
+
+The trade-off for Braden: deciding on every word keeps the action name within about 230 ms only up
+to about four people talking at once per mini on Qwen3-8B; more callers needs a faster model (round
+2), a slower rate, or more minis.
 
 **Unstable early words.** Parakeet re-reads the audio every 300 ms and rewrites early words in a
 long sentence (the spike's p95 of ~1,050 ms for a word to settle comes from those rewrites). The
@@ -518,41 +532,43 @@ chosen decision rate and caller count. Candidates:
 
 - **Qwen3-8B (Q4)**, measured in the spike below; the current default.
 - **Qwen3-4B**, measured on the small board only; more callers per mini.
-- **Round 1 of the spike's model screen** (mini-1, Q4_K_M, 4 slots, each model through llama.cpp's
-  own chat template and tool-call parser with `tool_choice` required, thinking off, 10 commands × 3;
-  small / busy board):
+- **Round 1 of the spike's model screen** (mini-1, Q4_K_M, each model through llama.cpp's own chat
+  template and tool-call parser, thinking off, same prompts and samples; small / busy board):
 
-  | Model          | Valid tool calls | Right action | Action name p50 / p95 (small; busy p95) | Memory (4 × 8k) |
-  | -------------- | ---------------- | ------------ | --------------------------------------- | --------------- |
-  | Qwen3-8B       | 10/10 / 9/10     | 90% / 80%    | 151 / 251 ms (534)                      | 9.6–11.1 GB     |
-  | Granite 4.2 8B | 10/10 / 10/10    | 100% / 100%  | 167 / 188 ms (194)                      | 10.3–12.3 GB    |
-  | Ministral 3 8B | 10/10 / 10/10    | 100% / 90%   | 60 / 80 ms (84)                         | 9.4–10.8 GB     |
+  | Model                 | Right action | Action name p50 / p95  | Rewrite cost       | Memory  |
+  | --------------------- | ------------ | ---------------------- | ------------------ | ------- |
+  | Granite 4.2 8B        | 100% / 100%  | 167 / 188 ms           | 8–15 tokens        | 12.3 GB |
+  | Ministral 3 8B        | 100% / 90%   | 60 / 80 ms             | 2–9 tokens         | 10.8 GB |
+  | Qwen3.5 4B            | 100% / 100%  | 98 / 111 ms            | ~25 tokens, 86 ms  | 6.1 GB  |
+  | Qwen3.5 9B            | 100% / 100%  | 160 / 180 ms           | ~25 tokens, 139 ms | 8.9 GB  |
+  | Gemma 4 12B           | 100% / 100%  | 209 / 238 ms           | up to 219 ms       | 14.8 GB |
+  | Gemma 4 12B, swa-full | 100% / 100%  | 148 / 177 ms           | ~90 ms             | 20.9 GB |
+  | Qwen3-8B (baseline)   | 90% / 80%    | 151 / 251 ms           | 10–17 tokens       | 11.1 GB |
+  | Qwen3-4B              | 100% / 90%   | 91 / 139 ms            |                    |         |
+  | Gemma 4 E4B           | 90% / 90%    | 75 / 89 ms             |                    |         |
+  | Granite 4.2 3B        | 80% / 50%    | out (answers in prose) |                    |         |
 
-  Qwen3-8B scored lower than in the first spike, which used Tandem's own forced tool-call prefix
-  instead of the parser, and with `tool_choice` auto it twice wrote an action as text. A Parakeet
-  rewrite costs little on all three (plain attention: 2–17 tokens re-read, 27–64 ms), about the same
-  as a new word. Next: Gemma 4 12B, Qwen3.5 4B and 9B, Qwen3-4B, Granite 3B and Gemma 4 E4B; round 2
-  is chosen on the numbers. Qwen4-35B-A3B and Gemma 4 26B wait for a test window from Braden.
+  Qwen3.5 can only roll back to a checkpoint, so it re-reads about 25 tokens on every update:
+  slower than plain-attention models, not a deal-breaker. Qwen3-8B through the parser wrote an
+  action as text with `tool_choice` auto (16/20 valid calls). **Round 2, running:** Ministral 3 8B,
+  Qwen3.5 4B and Granite 4.2 8B next to Qwen3-8B, measuring the 25-bubble board, held-up rate and
+  wasted starts for the start rule, and callers per mini deciding on every word and every 0.3 s.
+  Nemotron 3 Nano 4B is out until its licence is read; Qwen4-35B-A3B and Gemma 4 26B wait for a test
+  window from Braden.
 
 The choice is open question 1, settled by the same tests for each: first token and action name with
 words streamed in, the busy-board add-versus-steer test, and callers per mini at the chosen rate.
 
-The spike's setup and results (Qwen3-8B Q4 on llama.cpp, one slot per caller, 16 per mini, words
-fed as they arrive; full tables on Braden's notes page under "Spike results"):
+The first spike (Qwen3-8B Q4, one slot per caller, words fed as they arrive, Tandem's own forced
+tool-call opening; full tables on Braden's notes page):
 
-- **Act on the action name.** The reply is forced to start with the tool-call opening, and the
-  session acts as soon as the action name is decoded; for `steer` the slice is cancelled before the
-  fix text is complete. Arguments stay short, since the full tool call slows first under load.
-- **Latency, p50 / p95 ms.** First token: cold 652 / 688 (small board) and 1,456 / 1,534 (busy);
-  with words streamed in, 60 / 60 and 64 / 65, reading only about 15 tokens per decision. Action
-  name 79 / 98; full tool call 441 / 756. Qwen3-4B streamed: first token 42, action name 56 / 67.
-- **Accuracy.** Right action 100% on the small board and 90% on the busy one; every miss was "add to
-  payments" read as `steer`, so evals must cover add-versus-steer on busy boards. Qwen3-4B: 100% on
-  the small board, busy board untested.
-- **Capacity on one mini** (callers talking nonstop, p95). Qwen3-8B first token stays under 500 ms
-  to about 16 callers (289 ms at 16, 533 at 24); Qwen3-4B to about 24. The full tool call slows much
-  sooner (8B: 1.3 s at 8 callers). Speech-to-text caps a mini at about 8 people talking at once, so
-  one mini serves one rollout group.
+- **Act on the action name** as soon as it is decoded (for `steer`, the slice is cancelled before
+  the fix text is complete); keep arguments short, since the full tool call slows first under load.
+- **Streaming the words in** cut first token from 652 ms cold to 60 ms (about 15 tokens read per
+  decision); action name 79 / 98 ms, full tool call 441 / 756 ms. Busy-board misses were all "add to
+  payments" read as `steer`.
+- **Capacity** at decisions per request: about 16 callers per mini under 500 ms on 8B; speech-to-text
+  caps a mini at about 8 people talking at once, so one mini serves one rollout group.
 
 **Boxes.** mini-1 runs the orchestrator and speech-to-text. mini-4 can be a second orchestrator once
 memory is freed (it runs two large llama-servers and is already swapping). mini-2 (Holo, GPU 88 to
@@ -767,7 +783,6 @@ type TandemSessionState = {
   bubbles: Map<string, Bubble>;
   queue: Array<QueueEntry>; // kind: "correction" | "approved" | "other"
   lease?: { bubbleId: string; since: number };
-  lastSpoken?: string; // for the echo filter
 };
 
 type Bubble = {
@@ -821,29 +836,26 @@ decision engine through the Kev binding (candidate, fails open); and the Holo cl
 Scripted live set on the Mac, recorded, baseline first (today's thread path), then each phase. All
 times from the helper's monotonic clock and the `tandem.voice` log.
 
-| Measure                                                   | Target                                                                   |
-| --------------------------------------------------------- | ------------------------------------------------------------------------ |
-| First acknowledgement (pill state) after actionable words | under 500 ms                                                             |
-| Irreversible steps run without the user wanting them      | 0; counted from the scripted set                                         |
-| Approval bubbles shown, approved, ignored                 | reported                                                                 |
-| Callers per mini at the chosen decision rate              | not measured; per-clause close to the spike's ~16 on 8B                  |
-| Actions replaced or bubbles popped by newer words         | reported; watched for churn                                              |
-| Correction word to `steer` applied, on the call           | not measured                                                             |
-| Right action on a busy board                              | spike: 90% (misses were add read as steer); target set from a larger set |
-| Outside user through TruSphere                            | not measured; estimated 80–150 ms per decision                           |
-| Board judgement on the fallback (decision engine)         | measured: 351 ms median warm, 5 of 5 correct                             |
-| Text actions on the fallback (subscription model)         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target)                             |
-| Correction to wrong bubble stopped                        | p90 ≤ 0.5 s if driving, ≤ 1.5 s otherwise                                |
-| Addition delivered to its bubble                          | p90 ≤ one slice                                                          |
-| Settled word to first visible action (clicks, navigation) | not measured; target p95 ≤ 500 ms on the call                            |
-| Filler replies ("Listening.", "…")                        | 0                                                                        |
-| Interrupts that were not conflicts                        | 0                                                                        |
-| Side talk acted on (outward)                              | 0; any action ≤ 1 in 20                                                  |
-| Relevant steering dropped                                 | ≤ 1 in 20                                                                |
-| Wrong early actions                                       | ≤ 1 in 20 (doc 21's bar)                                                 |
-| Replies still on screen after a subject change            | 0                                                                        |
-| Turns started by task pings                               | only when the orchestrator chose one                                     |
-| Utterances that fell back to the thread path, and why     | reported, not targeted                                                   |
+| Measure                                                   | Target                                         |
+| --------------------------------------------------------- | ---------------------------------------------- |
+| First acknowledgement (pill state) after actionable words | under 500 ms                                   |
+| Irreversible steps run without the user wanting them      | 0; counted from the scripted set               |
+| Approval bubbles shown, approved, ignored                 | reported                                       |
+| Actions replaced or bubbles popped by newer words         | reported; watched for churn                    |
+| Correction word to `steer` applied, on the call           | not measured                                   |
+| Outside user through TruSphere                            | not measured; estimated 80–150 ms per decision |
+| Text actions on the fallback (subscription model)         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target)   |
+| Correction to wrong bubble stopped                        | p90 ≤ 0.5 s if driving, ≤ 1.5 s otherwise      |
+| Addition delivered to its bubble                          | p90 ≤ one slice                                |
+| Settled word to first visible action (clicks, navigation) | not measured; target p95 ≤ 500 ms on the call  |
+| Filler replies ("Listening.", "…")                        | 0                                              |
+| Interrupts that were not conflicts                        | 0                                              |
+| Side talk acted on (outward)                              | 0; any action ≤ 1 in 20                        |
+| Relevant steering dropped                                 | ≤ 1 in 20                                      |
+| Wrong early actions                                       | ≤ 1 in 20 (doc 21's bar)                       |
+| Replies still on screen after a subject change            | 0                                              |
+| Turns started by task pings                               | only when the orchestrator chose one           |
+| Utterances that fell back to the thread path, and why     | reported, not targeted                         |
 
 Unit tests where the logic is pure: decision triggers, action handling, merge and pop, lease order, the ping dedupe.
 Evals for the orchestrator's prompt and `tandem_orchestrate` description, per `evals/README.md`,
@@ -931,8 +943,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 
 1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 12 to 16
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
-   rollout, and which model? Round 1: Granite 4.2 8B and Ministral 3 8B beat the Qwen3-8B baseline
-   on tool-call reliability and accuracy, and Ministral is about 2.5 times faster; round 2 pending.
+   rollout, and which model? Round 1 put Ministral 3 8B, Qwen3.5 4B and Granite 4.2 8B into round 2
+   next to Qwen3-8B. Deciding on every word holds about 4 callers per mini on Qwen3-8B.
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
