@@ -5,7 +5,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, ScrollTextIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode, type Ref } from "react";
+import { type ReactNode, type Ref } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
