@@ -819,13 +819,12 @@ do {
     // Playing out, or Apple's voice being done, is told of through these two queues.
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     return voiceAudioQueue.sync {
-      print("DBG", overs)
       defer { overs = [] }
       return overs
     }
   }
   func numbered(_ engine: AVAudioEngine) -> ReplyPlayer {
-    let player = ReplyPlayer(engine: engine)
+    let player = ReplyPlayer(engine: engine, played: .dataRendered)
     player.turn.over = { id, cut in overs.append("\(id) \(cut?.rawValue ?? "played")") }
     return player
   }
@@ -838,7 +837,7 @@ do {
   numberedPlayer.play(piece(8_192, 1_000), rate: 24_000, first: false)
   numberedPlayer.end(1, cut: false) {}
   let playing = over()
-  for _ in 0..<4 { _ = render(speakers, 2_000) }
+  _ = render(speakers, 2_000)
   check(
     between.isEmpty && playing.isEmpty && over() == ["1 played"],
     "a reply is over once all its pieces have played, not between two of them")
@@ -891,6 +890,8 @@ do {
 checkTandemCall()
 checkTandemDrops()
 checkScreenLock()
+checkSpeechParts()
+try await checkSpeechRelay()
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

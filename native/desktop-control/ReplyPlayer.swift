@@ -23,10 +23,16 @@ final class ReplyPlayer {
   /// Changed on `voiceAudioQueue` only.
   let turn = SpokenTurn()
 
+  private let played: AVAudioPlayerNodeCompletionCallbackType
   private var engine: AVAudioEngine { microphone ?? own }
 
-  init(engine: AVAudioEngine = AVAudioEngine()) {
+  /// `.dataPlayedBack` never comes from an engine that renders to memory.
+  init(
+    engine: AVAudioEngine = AVAudioEngine(),
+    played: AVAudioPlayerNodeCompletionCallbackType = .dataPlayedBack
+  ) {
     own = engine
+    self.played = played
     own.attach(node)
     turn.isQuiet = { [weak self] in self?.queued.isEmpty ?? true }
     // Its output went away, and nothing says that what is queued won't play.
@@ -132,7 +138,7 @@ final class ReplyPlayer {
     }
     queued.append(buffer)
     let scheduled = generation
-    node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+    node.scheduleBuffer(buffer, completionCallbackType: played) { [weak self] _ in
       voiceAudioQueue.async {
         guard let self, scheduled == self.generation else { return }
         self.finishedFrames += AVAudioFramePosition(self.queued.removeFirst().frameLength)

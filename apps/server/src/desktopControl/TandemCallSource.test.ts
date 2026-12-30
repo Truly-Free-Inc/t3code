@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  TandemCallClientFrame,
   TandemCallGrant,
   TandemCallRefusal,
   TandemCallServerFrame,
@@ -1088,6 +1089,29 @@ const texting = Effect.gen(function* () {
 });
 const GIVEN = "[Approved by the user] send (Sam): Running late";
 
+it.effect("a step dropped at No stays dropped when the whole sentence is judged a yes", () =>
+  Effect.gen(function* () {
+    // Heard as "No", the bubble goes; heard as "Yes", the same decision at the end sends.
+    for (const [first, middle, given] of [
+      ["no", { kind: "pop", bubbleId: "b1" }, []],
+      ["yes", yes(), [GIVEN]],
+    ] as const) {
+      yield* Effect.gen(function* () {
+        const { hears, decides, step, told, sent } = yield* texting;
+        yield* decides("c1", "d2", 1, ask());
+        yield* Queue.clear(sent);
+        yield* hears("c1", 2, first, { utterance: 2 });
+        yield* decides("c1", "d3", 2, middle);
+        yield* hears("c1", 3, `${first} don't send it`, { utterance: 2, final: true });
+        yield* decides("c1", "d4", 3, yes());
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* told, [...given]);
+        assert.strictEqual(yield* step(), given.length === 0 ? "off-board" : "approved");
+      }).pipe(Effect.scoped);
+    }
+  }),
+);
+
 it.effect("an approval from the call waits for its words, and one that was misheard is none", () =>
   Effect.gen(function* () {
     const { hears, decides, step, told } = yield* texting;
@@ -1104,9 +1128,46 @@ it.effect("an approval from the call waits for its words, and one that was mishe
     yield* say(4, "yesterday no yes", 2);
     yield* decides("c1", "d4", 4, yes());
     assert.deepStrictEqual(yield* told, []);
-    yield* say(5, "yesterday no yes", 3);
+    yield* hears("c1", 5, "yesterday no yes", { utterance: 2, final: true });
     assert.deepStrictEqual(yield* told, [GIVEN]);
     assert.strictEqual(yield* step(), "approved");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  { rest: "honey dinner at six is fine", again: [], counts: false },
+  { rest: "send it", again: [yes()], counts: true },
+  { rest: "", again: undefined, counts: true },
+  { rest: "actually no", again: undefined, counts: false },
+])("a yes on the call counts once its sentence ended and the call still means it: %o", (one) =>
+  Effect.gen(function* () {
+    const { hears, decides, step, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "yes", { utterance: 2 });
+    yield* decides("c1", "d3", 2, yes());
+    yield* hears("c1", 3, "yes", { utterance: 2, settled: 1 });
+    assert.deepStrictEqual(yield* told, []);
+    const all = `yes ${one.rest}`.trim();
+    yield* hears("c1", 4, all, { utterance: 2, settled: 1 });
+    if (one.again) yield* decides("c1", "d4", 4, ...one.again);
+    assert.deepStrictEqual(yield* told, []);
+    yield* hears("c1", 5, all, { utterance: 2, final: true });
+    assert.deepStrictEqual(yield* told, one.counts ? [GIVEN] : []);
+    assert.strictEqual(yield* step(), one.counts ? "approved" : "refused");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes in a sentence that the call dropped in the middle of sends nothing", () =>
+  Effect.gen(function* () {
+    const { hears, decides, drops, session, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "yes", { utterance: 2, settled: 1 });
+    yield* decides("c1", "d3", 2, yes());
+    yield* drops;
+    yield* session.hear({ id: "m1", text: "what's the weather", final: true, typed: false });
+    assert.deepStrictEqual(yield* told, []);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
   }).pipe(Effect.scoped),
 );
 
@@ -1263,6 +1324,33 @@ it.effect("the call hears of Stop, and what it quotes from before is a question"
     const { approval } = (yield* session.board).bubbles[0]!;
     assert.isTrue(approval !== undefined && approval.approved === undefined);
   }).pipe(Effect.scoped),
+);
+
+it.effect.each([{ bubbles: 0 }, { bubbles: 1 }])(
+  "the call is told of every Stop, once the board shows it: %o",
+  ({ bubbles }) =>
+    Effect.gen(function* () {
+      const { session, launched, line, joins, hears, decides } = yield* makeSession;
+      yield* joins("c1");
+      if (bubbles > 0) {
+        yield* hears("c1", 1, "open the dashboard", { final: true });
+        yield* decides("c1", "d1", 1, start("Open the dashboard"));
+        yield* Queue.take(launched);
+        yield* TestClock.adjust("1 milli");
+      }
+      for (const _ of [1, 2]) {
+        yield* session.stop;
+        yield* TestClock.adjust("1 milli");
+        const told: Array<TandemCallClientFrame> = [];
+        while (!told.some((frame) => frame.type === "board" && frame.stopped === true)) {
+          const next = yield* line("frame");
+          if ("frame" in next) told.push(next.frame);
+        }
+        const last = told.at(-1);
+        assert.isTrue(last?.type === "board" && Array.isArray(last.changed));
+        assert.isTrue(last?.type === "board" && Array.isArray(last.removed));
+      }
+    }).pipe(Effect.scoped),
 );
 
 it.effect("words rewritten across Stop approve nothing, on that call or on the next one", () =>
