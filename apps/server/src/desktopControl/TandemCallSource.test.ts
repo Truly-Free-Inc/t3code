@@ -2304,6 +2304,31 @@ it.effect.each([
   }).pipe(Effect.scoped),
 );
 
+it.effect("a yes for a question that was then closed doesn't answer the one behind it", () =>
+  Effect.gen(function* () {
+    const { hears, decides, told, approvals, session } = yield* texting;
+    yield* TestClock.adjust("10 seconds");
+    yield* decides("c1", "d2", 1, ask(), {
+      ...SEND_SAM,
+      kind: "approve",
+      bubbleId: "b1",
+      to: "Kim",
+    });
+    const question = Effect.map(session.board, ({ bubbles }) => bubbles[0]!.approval!);
+    assert.strictEqual((yield* question).to, "Sam");
+    yield* TestClock.adjust("1 second");
+    yield* hears("c1", 200, "yes", { utterance: 2, final: true });
+    yield* TestClock.adjust("100 millis");
+    yield* approvals.declined((yield* question).id);
+    assert.strictEqual((yield* question).to, "Kim");
+    yield* decides("c1", "d3", 200, yes());
+    assert.deepStrictEqual(yield* told, []);
+    yield* hears("c1", 201, "yes", { utterance: 3, final: true });
+    yield* decides("c1", "d4", 201, yes());
+    assert.include((yield* told).join(), "send (Kim)");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a yes to part of a question reaches the bubble in the user's words", () =>
   Effect.gen(function* () {
     const { hears, decides, told, approvals, session } = yield* texting;

@@ -232,7 +232,7 @@ export const make = Effect.gen(function* () {
     yield* Ref.update(news, (all) => [...all, line]);
     yield* source.changed(refused !== undefined);
   });
-  /** Since when each question is open, as an earlier yes is no answer to it. */
+  /** Since when each question is in front, as an earlier yes is no answer to it. */
   const askedSince = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const noteQuestions = Effect.gen(function* () {
     const at = yield* Clock.currentTimeMillis;
@@ -254,6 +254,7 @@ export const make = Effect.gen(function* () {
     Clock.currentTimeMillis.pipe(
       Effect.flatMap(noteWaiting),
       Effect.andThen(SubscriptionRef.update(state, change)),
+      Effect.andThen(noteQuestions),
     );
 
   const situation = Effect.fnUntraced(function* (fresh: boolean): Effect.fn.Return<Situation> {
@@ -504,6 +505,7 @@ export const make = Effect.gen(function* () {
         said,
       );
       yield* SubscriptionRef.set(state, applied.state);
+      yield* noteQuestions;
       yield* carryOut(applied.effects, false);
     }).pipe(lock.withPermits(1));
   });

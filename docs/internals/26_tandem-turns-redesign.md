@@ -328,7 +328,8 @@ before the handler):
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
   before it went out. After any other failure it may have happened, and one yes must not do it
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
-- **A yes answers only a question that was open on the board when it was said.** An earlier one leaves
+- **A yes answers only the question that was open on the board when it was said,** and none that
+  waited behind it. An earlier one leaves
   the question open. When its card came on screen doesn't matter, as that is reported a moment late.
   An approval that the
   model calls an instruction is taken for a request of its own, so an early "yes" labelled that way
@@ -345,8 +346,9 @@ before the handler):
   the model often describes a message instead of quoting it. Other words are a question of their own:
   asking twice is the safer mistake, and the bubble is told only of the one they said yes to. The
   check itself still lets any step of that kind in the bubble through after a yes. A call that
-  goes out closes its question. An answer that closes the bubble and also asks about or
-  approves a step of its keeps the bubble. The session asks nothing when the answer only dropped or
+  goes out closes its question. An answer that closes the
+  bubble and also asks about or approves a step of its contradicts itself, so the bubble stays and
+  the step is a question. The session asks nothing when the answer only dropped or
   corrected that work, while an instruction or a yes for that kind of step is still being heard, or
   when the user
   closed that call's question and the bubble got no work since. Closing the window a question stands

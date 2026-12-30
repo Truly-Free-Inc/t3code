@@ -917,24 +917,28 @@ export const applyDecision = (
   let started: string | undefined;
   // A yes comes last, so a change in the same breath is one more version and not another question.
   const isYes = ({ kind }: TandemAction) => kind === "approved";
-  // A bubble whose step this answer asks about or approves isn't done with, whatever else it says.
-  const kept = new Set(
-    decision.actions.flatMap((action) =>
-      action.kind === "approve" || action.kind === "approved" ? [action.bubbleId] : [],
-    ),
-  );
+  const of = (...kinds: ReadonlyArray<TandemAction["kind"]>) =>
+    new Set(
+      decision.actions.flatMap((action) =>
+        "bubbleId" in action && kinds.includes(action.kind) ? [action.bubbleId] : [],
+      ),
+    );
+  const popped = of("pop");
+  const steps = of("approve", "approved");
+  // Closing a bubble and approving its step contradict each other, so the step is the user's to confirm.
+  const counts = (action: TandemAction) =>
+    !(action.kind === "pop" && steps.has(action.bubbleId)) &&
+    !(action.kind === "approved" && popped.has(action.bubbleId));
   const actions = [
-    ...decision.actions.filter(
-      (action) => !isYes(action) && !(action.kind === "pop" && kept.has(action.bubbleId)),
-    ),
+    ...decision.actions.filter((action) => !isYes(action)),
     ...decision.actions.filter(isYes),
-  ];
+  ].filter(counts);
   const shown = new Set(
     state.board.bubbles.flatMap((bubble) =>
       bubble.approval !== undefined && asksUser(bubble) ? [bubble.approval.id] : [],
     ),
   );
-  const turnOf = Records.turnsIn(decision.actions);
+  const turnOf = Records.turnsIn(decision.actions.filter(counts));
   for (const action of actions) {
     const newest = `b${next.nextBubble}`;
     const applied = applyAction(next, action, decision.id, context, turnOf(action), shown);
@@ -1053,11 +1057,9 @@ export const waitingKinds = (state: SessionState): ReadonlyArray<TandemIrreversi
 const heldBy = (state: SessionState) =>
   [...state.work].filter(([, { approvals }]) => approvals.some(({ held }) => held !== undefined));
 
-/** Every question that is open, also one behind another. */
+/** The question each bubble shows, without those behind it. */
 export const openQuestions = (state: SessionState): ReadonlyArray<string> =>
-  [...state.work.values()].flatMap(({ approvals }) =>
-    Records.waitingOn(approvals).map(({ approval }) => approval.id),
-  );
+  [...state.work.values()].flatMap(({ approvals }) => Records.asking(approvals)?.approval.id ?? []);
 
 /** Whether an approval waits for the words it rests on. */
 export const hasHeld = (state: SessionState) => heldBy(state).length > 0;

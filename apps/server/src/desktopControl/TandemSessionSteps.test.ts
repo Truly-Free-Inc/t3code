@@ -644,15 +644,28 @@ it.effect("a yes that answered one step approves no new one, whatever the model 
   }).pipe(Effect.scoped),
 );
 
-it.effect.each(["before", "after"] as const)(
-  "a bubble closed in the answer that asks about its refused step keeps the question: %s",
-  (order) =>
+it.effect.each(["asks", "asks and approves", "approves"] as const)(
+  "a bubble closed by the answer that %s about its step keeps it as a question",
+  (how) =>
     Effect.gen(function* () {
-      const { decide, bubbleId, approvals, session } = yield* instructing;
-      assert.strictEqual(yield* mayStep(approvals), "refused");
-      const pop = { kind: "pop", bubbleId, why: "finished" } as const;
+      const { decide, bubbleId, alone, say, approvals, session, sent } = yield* instructing;
+      if (how === "approves") yield* alone;
+      else assert.strictEqual(yield* mayStep(approvals), "refused");
+      yield* say(how === "approves" ? "yes never mind" : "text Sam I'm late never mind", true);
       const ask = { kind: "approve", bubbleId, ...SEND_SAM } as const;
-      yield* decide({ actions: order === "before" ? [pop, ask] : [ask, pop] });
+      const approved = {
+        asks: [],
+        "asks and approves": [{ via: "instruction", words: "text Sam I'm late" }],
+        approves: [{ via: "spoken-yes", words: "yes" }],
+      } as const;
+      yield* decide({
+        actions: [
+          { kind: "pop", bubbleId, why: "finished" },
+          ...(how === "approves" ? [] : [ask]),
+          ...approved[how].map((one) => ({ kind: "approved", bubbleId, ...one }) as const),
+        ],
+      });
+      assert.deepStrictEqual(yield* lateNews(decide, sent), []);
       const [bubble] = (yield* session.board).bubbles;
       assert.strictEqual(bubble?.approval?.to, "Sam");
       assert.isUndefined(bubble?.approval?.approved);
