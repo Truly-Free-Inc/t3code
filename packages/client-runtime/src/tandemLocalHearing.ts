@@ -6,14 +6,17 @@
  */
 import type { TandemSurfaceEvent } from "@t3tools/contracts/tandemSurface";
 
+import type { TandemCallConnection } from "./tandemCallConnection.ts";
 import {
-  type CallRest,
   HEARD,
+  type HeardAudio,
   isMeaningfulUtterance,
+  keyOf,
   loudness,
   pcmBytes,
   pcmMs,
   UnheardAudio,
+  WordTimes,
 } from "./tandemCallHearing.ts";
 
 /** Quiet for this long ends a stream, which brings its last words. Where a finished sentence ends. */
@@ -46,60 +49,56 @@ const pauseAfter = (text: string) => {
 };
 
 const wordsOf = (text: string) => text.split(/\s+/).filter((word) => word !== "");
-const keyOf = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-
-/** How far each beginning of `heard` is from all of `said`: `differ` is 0 to 1, a missed item 0.5. */
-const distances = <A>(
-  heard: ReadonlyArray<A>,
-  said: ReadonlyArray<A>,
-  differ: (a: A, b: A) => number,
-) => {
-  let row = said.map((_, at) => (at + 1) / 2);
-  const all = [row.at(-1) ?? 0];
-  heard.forEach((item, index) => {
-    let corner = index / 2;
-    let left = (index + 1) / 2;
-    row = row.map((above, at) => {
-      left = Math.min(above + 0.5, left + 0.5, corner + differ(item, said[at]!));
-      corner = above;
-      return left;
-    });
-    all.push(left);
-  });
-  return all;
-};
-const wordsDiffer = (a: string, b: string) =>
-  distances([...a], [...b], (x, y) => (x === y ? 0 : 1)).at(-1)! / Math.max(a.length, b.length, 1);
-
-/** Without the words it begins with that the call had. It may hear them differently, or miss some. */
-const withoutRepeats = (text: string, repeats: ReadonlyArray<string>) => {
-  if (repeats.length === 0) return text;
+/**
+ * Without the words it begins with that the call had. A doubled word is better than a lost one, which can
+ * turn the meaning around, so only the same words, up to the last the call had, are taken for repeats.
+ */
+const withoutRepeats = (text: string, repeats: ReadonlyArray<string>, done: boolean) => {
   const words = wordsOf(text);
-  const heard = words.slice(0, repeats.length + 2).map(keyOf);
-  const all = distances(heard, repeats.map(keyOf), wordsDiffer);
-  return words.slice(all.lastIndexOf(Math.min(...all))).join(" ");
+  const heard = words.map(keyOf);
+  const had = repeats.map(keyOf);
+  for (let from = 0; from < had.length; from += 1) {
+    const again = had.slice(from);
+    if (again.every((word, at) => word === heard[at])) return words.slice(again.length).join(" ");
+    // The rest of them can still come.
+    if (!done && heard.length < again.length && heard.every((word, at) => word === again[at])) {
+      return "";
+    }
+  }
+  return text;
 };
 
 interface Stream {
   readonly id: number;
   readonly startedAt: number;
   text: string;
-  /** When its last sound was heard. */
-  spokeAt: number;
   /** When its words last changed. */
   changedAt: number;
+  /** How much of it was sent. */
+  sentMs: number;
+  readonly times: WordTimes;
+  /** When its words were said. */
+  heardAt: number;
   done: boolean;
+}
+
+interface Before {
+  readonly stands: string;
+  readonly shown: string;
+  readonly heardAt?: number | undefined;
 }
 
 interface Utterance {
   readonly id: string;
   /** What the call heard of it: the words that stand, and all of them. */
-  readonly before: { readonly stands: string; readonly shown: string };
+  readonly before: Before;
   /** Words its audio begins with that were the call's. */
   readonly repeats: ReadonlyArray<string>;
   readonly streams: Stream[];
   /** Whatever is said next is another one. */
   over: boolean;
+  /** Some of it was said before the account changed. */
+  otherAccount: boolean;
   /** While words the call had shown are heard again, fewer of them would look like a correction. */
   catchingUp: { readonly words: number; readonly until: number } | undefined;
   told: string;
@@ -113,8 +112,9 @@ export interface TandemLocalHearingPorts {
     readonly id: string;
     readonly text: string;
     readonly final: boolean;
-    /** How much audio was heard after these words. */
-    readonly behindMs: number;
+    /** When the last of these words were said. */
+    readonly heardAt: number;
+    readonly otherAccount: boolean;
   }) => void;
   /** Every word of what was heard is out. */
   readonly heardOut: () => void;
@@ -147,22 +147,22 @@ export class TandemLocalHearing {
     return this.utterances.length === 0;
   }
 
-  hears(pcm: Uint8Array) {
+  hears(piece: HeardAudio) {
+    const { pcm, heardAt } = piece;
     this.now += pcmMs(pcm.length);
     if (loudness(pcm) > HEARD) this.spokeAt = this.now;
     if (this.stream === undefined) {
-      this.lead.add(pcm);
+      this.lead.add(piece);
       if (this.spokeAt < this.now) {
         this.lead.keepLast(pcmBytes(LEAD_MS));
         return this.settle();
       }
-      this.begin();
-      for (const piece of this.lead.take()) this.send(piece);
+      this.begin(heardAt);
+      for (const before of this.lead.take()) this.send(before);
     } else {
-      this.send(pcm);
+      this.send(piece);
     }
     const stream = this.stream!;
-    if (this.spokeAt === this.now) stream.spokeAt = this.now;
     if (this.now - this.spokeAt >= PAUSE_MS) this.endStream();
     else if (this.now - Math.max(stream.startedAt, stream.changedAt) >= WORDLESS_MS) {
       this.endStream();
@@ -171,13 +171,14 @@ export class TandemLocalHearing {
     this.settle();
   }
 
-  /** What the server heard. */
-  words(id: number, text: string, done: boolean) {
+  /** What the server heard, in the first `audioMs` of the stream. */
+  words(id: number, text: string, done: boolean, audioMs: number) {
     const utterance = this.utterances.find((one) => one.streams.some((stream) => stream.id === id));
     const stream = utterance?.streams.find((one) => one.id === id);
     if (utterance === undefined || stream === undefined) return;
     if (text !== stream.text) stream.changedAt = this.now;
     stream.text = text;
+    if (text !== "") stream.heardAt = stream.times.of({ id: "", text }, audioMs);
     stream.done = done;
     // It ends one by itself only when it failed. The next sound starts another.
     if (done && this.stream === stream) this.stream = undefined;
@@ -185,19 +186,24 @@ export class TandemLocalHearing {
   }
 
   /** Goes on where the call stopped. */
-  resume({ cutOff, repeats }: CallRest, audio: ReadonlyArray<Uint8Array>) {
+  resume(
+    { rest, heardAt, audio }: ReturnType<TandemCallConnection["takeRest"]>,
+    otherAccount: boolean,
+  ) {
+    const { cutOff, repeats } = rest;
     this.lead.clear();
     this.repeats = repeats;
-    const utterance = cutOff && this.addUtterance(cutOff.id, cutOff);
+    const utterance = cutOff && this.addUtterance(cutOff.id, { ...cutOff, heardAt });
     if (utterance !== undefined) {
       this.spokeAt = this.now;
       utterance.told = utterance.before.shown;
     }
     // Quiet in there is no pause in what is being said now.
     this.resuming = true;
-    for (const pcm of audio) this.hears(pcm);
+    for (const piece of audio) this.hears(piece);
     this.resuming = false;
     this.repeats = [];
+    if (otherAccount) this.accountChanged();
     if (utterance !== undefined) {
       utterance.catchingUp = {
         words: wordsOf(utterance.told).length,
@@ -205,6 +211,12 @@ export class TandemLocalHearing {
       };
     }
     this.settle();
+  }
+
+  /** Whatever was said so far is for no call after this. */
+  accountChanged() {
+    this.lead.clear();
+    for (const utterance of this.utterances) utterance.otherAccount = true;
   }
 
   /** No more audio is coming, and what was said is wanted. */
@@ -238,13 +250,14 @@ export class TandemLocalHearing {
     return this.utterances.at(-1);
   }
 
-  private addUtterance(id: string, before = { stands: "", shown: "" }) {
+  private addUtterance(id: string, before: Before = { stands: "", shown: "" }) {
     const utterance: Utterance = {
       id,
       before,
       repeats: this.repeats,
       streams: [],
       over: false,
+      otherAccount: false,
       catchingUp: undefined,
       told: "",
     };
@@ -253,14 +266,16 @@ export class TandemLocalHearing {
     return utterance;
   }
 
-  private begin() {
+  private begin(heardAt: number) {
     this.streams += 1;
     const stream: Stream = {
       id: this.streams,
       startedAt: this.now,
       text: "",
-      spokeAt: this.now,
       changedAt: this.now,
+      sentMs: 0,
+      times: new WordTimes(),
+      heardAt,
       done: false,
     };
     const utterance =
@@ -269,8 +284,12 @@ export class TandemLocalHearing {
     this.stream = stream;
   }
 
-  private send(pcm: Uint8Array) {
-    this.ports.emit({ event: "local-audio", stream: this.stream!.id, pcm });
+  private send({ pcm, heardAt }: HeardAudio) {
+    const stream = this.stream!;
+    // Words are as old as their sound, whatever quiet came after it.
+    if (stream.sentMs === 0 || loudness(pcm) > HEARD) stream.times.add(stream.sentMs, heardAt);
+    stream.sentMs += pcmMs(pcm.length);
+    this.ports.emit({ event: "local-audio", stream: stream.id, pcm });
   }
 
   private endStream() {
@@ -285,12 +304,15 @@ export class TandemLocalHearing {
     for (;;) {
       const [utterance] = this.utterances;
       if (utterance === undefined) break;
-      const { id, before, repeats, streams, catchingUp } = utterance;
+      const { id, before, repeats, streams, catchingUp, otherAccount } = utterance;
       const all = streams.flatMap(({ text }) => (text === "" ? [] : [text])).join(" ");
-      const heard = withoutRepeats(all, repeats);
       const done = streams.every((stream) => stream.done);
-      const spokeAt = streams.findLast((stream) => stream.text !== "")?.spokeAt ?? this.spokeAt;
-      const behindMs = this.now - spokeAt;
+      const heard = withoutRepeats(all, repeats, done);
+      const newest = streams.findLast((stream) => stream.text !== "") ?? streams.at(-1);
+      const heardAt = Math.min(
+        newest?.heardAt ?? Infinity,
+        (heard === "" ? before.heardAt : undefined) ?? Infinity,
+      );
       const text = heard === "" && done ? before.shown : [before.stands, heard].join(" ").trim();
       const final = done && (utterance.over || this.now - this.spokeAt >= pauseAfter(text));
       if (catchingUp !== undefined && !final) {
@@ -300,11 +322,15 @@ export class TandemLocalHearing {
       }
       if (final) {
         this.utterances.shift();
-        if (isMeaningfulUtterance(text)) this.ports.say({ id, text, final, behindMs });
+        const said = isMeaningfulUtterance(text) ? text : "";
+        // Nothing was said after all.
+        if (said !== "" || utterance.told !== "") {
+          this.ports.say({ id, text: said, final, heardAt, otherAccount });
+        }
       } else {
         if (text !== utterance.told && isMeaningfulUtterance(text)) {
           utterance.told = text;
-          this.ports.say({ id, text, final, behindMs });
+          this.ports.say({ id, text, final, heardAt, otherAccount });
         }
         return;
       }

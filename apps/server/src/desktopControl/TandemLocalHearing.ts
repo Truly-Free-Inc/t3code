@@ -18,8 +18,8 @@ import * as Stream from "effect/Stream";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { getSpeechModel } from "../speech/model.ts";
 import { loadNativeSpeechModel } from "../speech/native.ts";
-import { SILERO_VAD } from "../speech/silero.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import { SpeechService } from "../speech/SpeechService.ts";
 
 /** Loading takes a few seconds and the loaded model about 1.2 GB, so it is let go after this. */
 const IDLE = Duration.minutes(5);
@@ -58,6 +58,7 @@ const attempt = <A>(run: () => Promise<A>) =>
 
 export const ears = Effect.gen(function* () {
   const store = yield* SpeechModelStore.SpeechModelStore;
+  const speech = yield* SpeechService;
   const settings = yield* ServerSettingsService;
   const parakeet = getSpeechModel(DEFAULT_SPEECH_MODEL_ID)!;
   return {
@@ -65,11 +66,8 @@ export const ears = Effect.gen(function* () {
     open: Effect.gen(function* () {
       const path = yield* store.installedPath(parakeet);
       if (path === undefined) return yield* new LocalHearingError({ cause: "missing-model" });
-      // Dictation gets this small one the same way. Without it silence is recognized too.
-      const vadPath = yield* store.download(SILERO_VAD).pipe(
-        Effect.timeout("15 seconds"),
-        Effect.orElseSucceed(() => undefined),
-      );
+      // Without it silence is recognized too.
+      const vadPath = yield* speech.silenceModel;
       const acceleration = yield* settings.getSettings.pipe(
         Effect.map(({ speechAcceleration }) => speechAcceleration),
         Effect.orElseSucceed(() => "auto" as const),
@@ -118,14 +116,23 @@ export const hear = Effect.fn("TandemLocalHearing.hear")(function* (
   let windowMs = WINDOW_MS;
   /** Streams up to here are done. */
   let doneTo = 0;
-  let open: { readonly stream: number; text: string; audioMs: number; busyMs: number } | undefined;
+  let open:
+    | {
+        readonly stream: number;
+        readonly windowMs: number;
+        text: string;
+        audioMs: number;
+        busyMs: number;
+      }
+    | undefined;
 
   const tell = (op: TandemSurfaceOp) => surface.request(op).pipe(Effect.ignore);
   const tellReady = Effect.flatMap(ears.ready, (ready) => tell({ op: "local-hearing", ready }));
   const finished = Effect.fnUntraced(function* (stream: number, text: string) {
+    const audioMs = open?.audioMs ?? 0;
     open = undefined;
     doneTo = stream;
-    yield* tell({ op: "local-words", stream, text, done: true });
+    yield* tell({ op: "local-words", stream, text, audioMs, done: true });
   });
 
   yield* surface.events.pipe(
@@ -157,7 +164,7 @@ export const hear = Effect.fn("TandemLocalHearing.hear")(function* (
         yield* attempt(() =>
           model.begin({ timestamps: "none" }, vadPath !== undefined, vadPath, windowMs),
         );
-        open = { stream, text: "", audioMs: 0, busyMs: 0 };
+        open = { stream, windowMs, text: "", audioMs: 0, busyMs: 0 };
       }
       const now = open;
       const startedAt = yield* Clock.currentTimeMillis;
@@ -168,7 +175,9 @@ export const hear = Effect.fn("TandemLocalHearing.hear")(function* (
       now.audioMs += event.pcm.length / 32;
       if (text === null) return;
       now.text = `${text.committed} ${text.tentative}`.trim();
-      return yield* tell({ op: "local-words", stream, text: now.text, done: false });
+      // It hears this much of what follows a word before it says it.
+      const audioMs = Math.max(0, now.audioMs - now.windowMs);
+      return yield* tell({ op: "local-words", stream, text: now.text, audioMs, done: false });
     }
     if (!event.finish) {
       if (open?.stream === stream) yield* attempt(() => model.reset());
@@ -189,6 +198,15 @@ export const hear = Effect.fn("TandemLocalHearing.hear")(function* (
   /** From one sound until none came for a while. */
   const listen = Effect.gen(function* () {
     if (waiting.length === 0) waiting = merged(yield* Queue.takeAll(heard));
+    waiting = waiting.filter(({ stream }) => stream > doneTo);
+    // Only sound is worth loading it for.
+    if (waiting.every(({ event }) => event === "local-end")) {
+      for (const event of waiting) {
+        if (event.event === "local-end" && event.finish) yield* finished(event.stream, "");
+      }
+      waiting = [];
+      return;
+    }
     let works = false;
     yield* Effect.gen(function* () {
       const startedAt = yield* Clock.currentTimeMillis;

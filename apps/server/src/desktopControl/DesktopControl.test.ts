@@ -23,7 +23,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import { classifyPillRequest } from "./PillAnswer.ts";
@@ -456,7 +458,9 @@ const layerScriptedHelper = (path: string) =>
   DesktopControl.layerMacHelper.pipe(
     Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: path })),
     Layer.provide(
-      SpeechModelStore.layer.pipe(
+      SpeechService.layer.pipe(
+        Layer.provide(SpeechCleanupTagger.layer),
+        Layer.provideMerge(SpeechModelStore.layer),
         Layer.provide(FetchHttpClient.layer),
         Layer.provide(NodeCrypto.layerSecureRandom),
       ),

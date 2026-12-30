@@ -72,10 +72,11 @@ const setup = Effect.fnUntraced(function* (options: { readonly installed?: boole
     next: Queue.take(told),
   };
 });
-const words = (stream: number, text: string, done = false) => ({
+const words = (stream: number, text: string, done = false, audioMs = expect.any(Number)) => ({
   op: "local-words",
   stream,
   text,
+  audioMs,
   done,
 });
 
@@ -91,14 +92,18 @@ it.effect("the model is loaded for the first sound and let go when none comes", 
     expect(yield* next).toEqual(words(1, "word word"));
     expect(yield* next).toEqual(words(1, "2 words.", true));
     // Nobody wants the second one.
-    yield* say(audio(2), end(2, false), audio(3), end(3));
-    expect(yield* next).toEqual(words(3, "word"));
-    expect(yield* next).toEqual(words(3, "1 words.", true));
+    yield* say(audio(2), end(2, false), audio(3, 1_000), end(3));
+    // A word comes only once what follows it was heard.
+    expect(yield* next).toEqual(words(3, "word", false, 440));
+    expect(yield* next).toEqual(words(3, "1 words.", true, 1_000));
     expect(model).toMatchObject({ loads: 1, loaded: true });
     yield* TestClock.adjust("5 minutes");
     expect(model.loaded).toBe(false);
-    yield* say(audio(4));
-    expect(yield* next).toEqual(words(4, "word"));
+    yield* say(end(4, false));
+    yield* TestClock.adjust("1 second");
+    expect(model.loads).toBe(1);
+    yield* say(audio(5));
+    expect(yield* next).toEqual(words(5, "word"));
     expect(model.loads).toBe(2);
   }).pipe(Effect.scoped),
 );

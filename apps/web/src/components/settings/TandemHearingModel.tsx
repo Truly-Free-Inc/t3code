@@ -17,9 +17,16 @@ import {
 } from "../../state/tandemHearing";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { SettingsRow } from "./settingsLayout";
 
-/** The speech model the live session needs to hear on a Windows PC by itself. */
-export function TandemHearingModel({ environmentId }: { readonly environmentId: EnvironmentId }) {
+/** The speech model the live session needs to hear on this Windows machine by itself. */
+export function TandemHearingModel({
+  environmentId,
+  machine,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly machine: string;
+}) {
   const gt = useGT();
   const m = useMessages();
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
@@ -31,7 +38,7 @@ export function TandemHearingModel({ environmentId }: { readonly environmentId: 
   const cancel = useAtomCommand(cancelTandemHearingModel, { reportFailure: false });
   const [requested, setRequested] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const model = tandemHearingModel(models, m);
+  const model = tandemHearingModel(models, problem, m);
   const polling = requested || model?.action === "cancel";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
@@ -42,33 +49,36 @@ export function TandemHearingModel({ environmentId }: { readonly environmentId: 
   if (model === null || prepared === null) return null;
   const { id, status, action } = model;
   return (
-    <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span role={problem === null ? undefined : "alert"}>{problem ?? status}</span>
-      {action !== null && canManage ? (
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={requested && action === "download"}
-          onClick={async () => {
-            setProblem(null);
-            if (action === "download") setRequested(true);
-            const run = action === "download" ? download : cancel;
-            const result = await run({ prepared, modelId: id });
-            if (action === "download") setRequested(false);
-            if (result._tag === "Failure") {
-              const failure = squashAtomCommandFailure(result);
-              setProblem(
-                failure instanceof Error
-                  ? (thrownErrorMessage(failure, m) ?? failure.message)
-                  : String(failure),
-              );
-            }
-            refresh();
-          }}
-        >
-          {action === "download" ? gt({ context: "verb" })`Download` : gt`Cancel`}
-        </Button>
-      ) : null}
-    </span>
+    <SettingsRow
+      title={gt`Speech model on ${{ machine }}`}
+      description={<span role={problem === null ? undefined : "alert"}>{status}</span>}
+      control={
+        action !== null && canManage ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={requested && action === "download"}
+            onClick={async () => {
+              setProblem(null);
+              if (action === "download") setRequested(true);
+              const run = action === "download" ? download : cancel;
+              const result = await run({ prepared, modelId: id });
+              if (action === "download") setRequested(false);
+              if (result._tag === "Failure") {
+                const failure = squashAtomCommandFailure(result);
+                setProblem(
+                  failure instanceof Error
+                    ? (thrownErrorMessage(failure, m) ?? failure.message)
+                    : String(failure),
+                );
+              }
+              refresh();
+            }}
+          >
+            {action === "download" ? gt({ context: "verb" })`Download` : gt`Cancel`}
+          </Button>
+        ) : null
+      }
+    />
   );
 }

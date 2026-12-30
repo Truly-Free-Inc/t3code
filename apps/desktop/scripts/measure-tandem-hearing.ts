@@ -152,7 +152,7 @@ const connect = Effect.fnUntraced(function* (openSocket: OpenTandemCallSocket) {
     },
     chime: () => {},
     hush: () => {},
-    problem: (text) => check("somebody hears", false, text),
+    problem: (what) => check("somebody hears", false, JSON.stringify(what)),
     changed: () => {},
   });
   const surface = yield* TandemSurface.fromLines(Stream.fromQueue(lines), (line) =>
@@ -160,7 +160,7 @@ const connect = Effect.fnUntraced(function* (openSocket: OpenTandemCallSocket) {
       const { id, request } = decodeRequest(line);
       if (request.op === "local-hearing") microphone.localHearing(request.ready);
       if (request.op === "local-words") {
-        microphone.localWords(request.stream, request.text, request.done);
+        microphone.localWords(request.stream, request.text, request.done, request.audioMs);
       }
       const reply: TandemSurfaceReply = { id, ok: true };
       Queue.offerUnsafe(lines, JSON.stringify(reply));

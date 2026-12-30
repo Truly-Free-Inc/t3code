@@ -30,7 +30,7 @@ export function TandemHearingModelRow(props: {
   const refresh = useAtomRefresh(modelsAtom);
   const [requested, setRequested] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const model = tandemHearingModel(models, m);
+  const model = tandemHearingModel(models, problem, m);
   const polling = requested || model?.action === "cancel";
   // The environment reports download progress only when asked, so poll while one runs.
   useEffect(() => {
@@ -44,8 +44,8 @@ export function TandemHearingModelRow(props: {
     <>
       <GroupedRow
         icon="waveform"
-        title={m(msg("Hearing on this PC"))}
-        subtitle={problem ?? status}
+        title={m(msg("Speech model"))}
+        subtitle={status}
         subtitleLines={0}
       />
       {action !== null && props.writable ? (

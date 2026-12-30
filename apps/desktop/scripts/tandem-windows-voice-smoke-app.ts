@@ -108,7 +108,14 @@ async function main() {
         else {
           const { stream } = event;
           setTimeout(
-            () => tandem.handle({ op: "local-words", stream, text: "Open Mail.", done: true }),
+            () =>
+              tandem.handle({
+                op: "local-words",
+                stream,
+                text: "Open Mail.",
+                audioMs: 10_000,
+                done: true,
+              }),
             50,
           );
         }

@@ -85,8 +85,10 @@ import * as TandemVoice from "./TandemVoice.ts";
 import * as TandemLocalHearing from "./TandemLocalHearing.ts";
 import * as TandemSurface from "./TandemSurface.ts";
 import { makeWindowsVoicePlayer } from "./WindowsVoicePlayer.ts";
+import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
 import * as LocalSpeechSynthesis from "../speech/LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
 import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -3376,7 +3378,13 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
 export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
-  Layer.provide(layerMacHelper.pipe(Layer.provide(SpeechModelStore.layer))),
+  // The same SpeechService dictation uses, so both fetch the silence model one at a time.
+  Layer.provide(
+    layerMacHelper.pipe(
+      Layer.provide(SpeechService.layer.pipe(Layer.provide(SpeechCleanupTagger.layer))),
+      Layer.provide(SpeechModelStore.layer),
+    ),
+  ),
   // The same LocalSpeechSynthesis layer Read Aloud uses, so both share one model and runtime.
   Layer.provide(
     TandemVoice.layer.pipe(

@@ -47,10 +47,23 @@ export class TandemCallWords {
   private marks: Array<{ readonly words: number; readonly ms: number }> = [{ words: 0, ms: 0 }];
   /** The newest mark that settled words reached. */
   private passed = { words: 0, ms: 0 };
+  /** Words up to here may be from before the audio somebody would hear again. */
+  private old = { words: 0, fromMs: 0, untilMs: 0 };
   private readonly callId: string;
 
   constructor(callId: string) {
     this.callId = callId;
+  }
+
+  /** Audio from before `ms` is not heard again, and its words can still be on their way. */
+  startOver(ms: number) {
+    if (ms === this.old.fromMs) return;
+    this.old = { words: this.words.length, fromMs: ms, untilMs: ms + TOLD_WITHIN_MS };
+  }
+
+  /** The call told every word of the audio it has. */
+  toldAll() {
+    this.old.untilMs = 0;
   }
 
   take({
@@ -64,6 +77,7 @@ export class TandemCallWords {
     this.words = [...before.slice(0, kept), ...settled, ...tail];
     this.settled = kept + settled.length;
     const { words, spans } = this;
+    if (audioMs < this.old.untilMs) this.old.words = words.length;
     const changedAt = words.findIndex((word, at) => word !== before[at]);
     const same = changedAt === -1 ? words.length : changedAt;
     this.marks = this.marks.filter((mark) => mark.words <= same);
@@ -116,7 +130,8 @@ export class TandemCallWords {
   /** For whoever hears the audio from `againFromMs` on again. */
   get rest(): CallRest {
     const { unfinished, words, passed } = this;
-    const repeats = words.slice(this.marks[0]?.words ?? passed.words, passed.words);
+    const from = Math.max(this.marks[0]?.words ?? passed.words, this.old.words);
+    const repeats = words.slice(from, passed.words);
     if (unfinished === undefined) return { cutOff: undefined, repeats };
     const { start } = this.spans.at(-1)!;
     const stands = words.slice(start, Math.max(start, passed.words)).join(" ");
@@ -147,9 +162,15 @@ const MOST_HELD_MS = 30_000;
 export const pcmBytes = (ms: number) => ms * BYTES_PER_MS;
 export const pcmMs = (bytes: number) => bytes / BYTES_PER_MS;
 
+/** A piece of the microphone's audio, and when its last sound was made. */
+export interface HeardAudio {
+  readonly pcm: Uint8Array;
+  readonly heardAt: number;
+}
+
 /** Audio nobody has turned into words yet, the newest 30 seconds of it. */
 export class UnheardAudio {
-  private pieces: Uint8Array[] = [];
+  private pieces: HeardAudio[] = [];
   private bytes = 0;
 
   keepLast(bytes: number) {
@@ -157,9 +178,9 @@ export class UnheardAudio {
   }
 
   /** Returns how much of the oldest had to go. */
-  add(pcm: Uint8Array) {
-    this.pieces.push(pcm);
-    this.bytes += pcm.length;
+  add(piece: HeardAudio) {
+    this.pieces.push(piece);
+    this.bytes += piece.pcm.length;
     return this.dropFirst(this.bytes - pcmBytes(MOST_HELD_MS));
   }
 
@@ -167,16 +188,16 @@ export class UnheardAudio {
     const dropped = Math.min(Math.max(0, bytes), this.bytes);
     let left = dropped;
     while (left > 0) {
-      const first = this.pieces[0]!;
-      if (first.length > left) this.pieces[0] = first.subarray(left);
+      const { pcm, heardAt } = this.pieces[0]!;
+      if (pcm.length > left) this.pieces[0] = { pcm: pcm.subarray(left), heardAt };
       else this.pieces.shift();
-      left -= Math.min(first.length, left);
+      left -= Math.min(pcm.length, left);
     }
     this.bytes -= dropped;
     return dropped;
   }
 
-  take(): ReadonlyArray<Uint8Array> {
+  take(): ReadonlyArray<HeardAudio> {
     const { pieces } = this;
     this.clear();
     return pieces;
@@ -191,16 +212,7 @@ export class UnheardAudio {
 /** A clock that a change of the PC's time doesn't move. */
 export const monotonicMs = () => performance.now();
 
-/** When each of these pieces ended, for pieces that followed each other and ended at `endedAt`. */
-export const timed = (pieces: ReadonlyArray<Uint8Array>, endedAt: number) => {
-  let after = pieces.reduce((ms, pcm) => ms + pcmMs(pcm.length), 0);
-  return pieces.map((pcm) => {
-    after -= pcmMs(pcm.length);
-    return { pcm, heardAt: endedAt - after };
-  });
-};
-
-const keyOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+export const keyOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** When the words of some audio were heard, which is before they come and before newer audio. */
 export class WordTimes {

@@ -18,6 +18,7 @@ import {
 } from "./tandemCallConnection.ts";
 import {
   type CallUtterance,
+  type HeardAudio,
   UnheardAudio,
   HearingGate,
   isMeaningfulUtterance,
@@ -46,8 +47,8 @@ export interface TandemMicrophonePorts {
   readonly chime: (which: "start" | "end") => void;
   /** Cuts off a reply being read aloud. */
   readonly hush: () => void;
-  /** Undefined: nobody could hear the user. */
-  readonly problem: (text: string | undefined) => void;
+  /** The microphone failed, or nobody could hear it, for which this PC may need the speech model. */
+  readonly problem: (what: { readonly failed: string } | { readonly needsModel: boolean }) => void;
   readonly changed: (face: TandemMicrophoneFace) => void;
 }
 
@@ -66,10 +67,10 @@ export class TandemMicrophone {
   private closing: ReturnType<typeof setTimeout> | undefined;
   private waiting: ReturnType<typeof setTimeout> | undefined;
   private turn = 0;
-  /** When the newest audio came. */
-  private heardAt = 0;
   private capturing = false;
   private call: TandemCallConnection | undefined;
+  /** Heard since the key was pressed, which may yet be nothing. */
+  private readonly pressed = new UnheardAudio();
   private readonly held = new UnheardAudio();
   /** What is said is kept until it is known who hears it. */
   private isHeld = true;
@@ -87,10 +88,16 @@ export class TandemMicrophone {
     this.ports = ports;
     this.local = new TandemLocalHearing({
       emit: ports.emit,
-      say: ({ id, text, final, behindMs }) => {
-        if (final) ports.hush();
-        const quietMs = this.quietMs(behindMs);
-        ports.emit({ event: final ? "utterance" : "transcript", id, text, quietMs });
+      say: ({ id, text, final, heardAt, otherAccount }) => {
+        const finished = final && text !== "";
+        if (finished) ports.hush();
+        ports.emit({
+          event: finished ? "utterance" : "transcript",
+          id,
+          text,
+          quietMs: Math.round(monotonicMs() - heardAt),
+          ...(otherAccount ? { otherAccount } : {}),
+        });
       },
       heardOut: () => {
         if (this.closing !== undefined && this.call?.joined !== true) this.stop();
@@ -98,30 +105,34 @@ export class TandemMicrophone {
     });
   }
 
+  /** Not while it only waits for the last words. */
   get isOn() {
-    return this.on;
+    return this.on && this.closing === undefined;
   }
 
   /** The microphone button. */
   toggle() {
-    if (this.on && this.sleeping) this.sleep(false);
+    if (this.closing !== undefined) this.reopen(false);
+    else if (this.on && this.sleeping) this.sleep(false);
     else if (this.on) this.stop();
     else this.start();
   }
 
   listen(on: boolean) {
-    if (on === this.on) return;
-    if (on) this.start();
+    if (on === this.isOn) return;
+    if (on && this.closing !== undefined) this.reopen(false);
+    else if (on) this.start();
     else this.stop();
   }
 
-  /** Asleep, it stays open for the call to hear the user come back. */
+  /** Asleep, it is open only for the call to hear the user come back. */
   sleep(sleeping: boolean) {
     if (sleeping === this.sleeping) return;
     this.sleeping = sleeping;
     if (!this.on) return;
     this.held.clear();
     this.local.drop();
+    this.tune();
     this.report();
   }
 
@@ -131,7 +142,7 @@ export class TandemMicrophone {
     this.hearsLocally = ready;
     if (!ready) {
       this.local.drop();
-      if (this.state === "listening" && this.call === undefined) return this.unheard();
+      if (this.state === "listening" && this.call === undefined) return this.unheard(false);
       this.isHeld = true;
       if (this.state === "listening" && this.call?.isOpen && !this.call.joined) {
         this.askToJoin(this.call);
@@ -140,14 +151,14 @@ export class TandemMicrophone {
     this.show();
   }
 
-  localWords(stream: number, text: string, done: boolean) {
-    this.local.words(stream, text, done);
+  localWords(...heard: Parameters<TandemLocalHearing["words"]>) {
+    this.local.words(...heard);
   }
 
   controlKey(action: TandemControlKey) {
     switch (action) {
       case "pressed":
-        if (this.on) return;
+        if (this.isOn) return;
         this.ports.hush();
         this.talk = "armed";
         return this.open();
@@ -157,14 +168,17 @@ export class TandemMicrophone {
       case "double-press":
         this.letGo();
         return this.toggle();
-      case "hold":
-        if (this.on) {
+      case "hold": {
+        if (this.isOn) {
           if (this.sleeping) this.sleep(false);
           return;
         }
         // Not armed when the microphone failed; starting over shows why.
-        this.start(this.talk === "armed");
+        const armed = this.talk === "armed";
+        if (this.closing !== undefined) this.reopen(armed);
+        else this.start(armed);
         this.talk = "holding";
+      }
     }
   }
 
@@ -183,10 +197,13 @@ export class TandemMicrophone {
       this.call = new TandemCallConnection(connect, this.ports.openSocket, (event) => {
         if (this.call?.callId === connect.callId) this.callSays(this.call, event);
       });
+      this.tune();
       return;
     }
     if ("accountChanged" in line) {
       this.held.clear();
+      this.pressed.clear();
+      this.local.accountChanged();
       if (this.call === undefined) return;
       this.call.otherAccount = true;
       this.call.close("closed");
@@ -208,30 +225,35 @@ export class TandemMicrophone {
 
   hears(turn: number, pcm: Uint8Array) {
     if (turn !== this.turn || !this.capturing) return;
-    this.heardAt = monotonicMs();
-    if (this.talk === "armed") return this.held.add(pcm);
+    const piece = { pcm, heardAt: monotonicMs() };
+    if (this.talk === "armed") return this.pressed.add(piece);
     const level = loudness(pcm);
     const ms = pcmMs(pcm.length);
     // Asleep, the talk in the room is not for Tandem.
     if (this.talkOver.hears(level, ms) && !this.sleeping) this.ports.hush();
     this.hearing = this.gate.hears(level, ms) && !this.sleeping;
-    if (this.call?.joined) this.call.hears(pcm, this.heardAt);
+    this.give(piece);
+    this.show();
+  }
+
+  private give(piece: HeardAudio) {
+    if (this.call?.joined) this.call.hears(piece);
     else if (this.sleeping) {
       // Only the call may hear the room while Tandem sleeps.
-    } else if (this.isHeld) this.held.add(pcm);
+    } else if (this.isHeld) this.held.add(piece);
     else {
-      this.local.hears(pcm);
+      this.local.hears(piece);
       this.joinInPause();
     }
-    this.show();
   }
 
   captureFailed(turn: number, text: string) {
     if (turn !== this.turn || !this.capturing) return;
     if (this.on) {
+      this.talk = "none";
       this.shut();
       this.report();
-      this.ports.problem(text);
+      this.ports.problem({ failed: text });
     } else {
       this.talk = "none";
       this.close();
@@ -244,7 +266,7 @@ export class TandemMicrophone {
     this.call = undefined;
     call?.close("closed");
     if (this.on) this.unheard();
-    else this.letGo();
+    this.letGo();
   }
 
   /** The live session or its server is gone. */
@@ -252,6 +274,7 @@ export class TandemMicrophone {
     const { call } = this;
     this.call = undefined;
     call?.close("closed");
+    this.talk = "none";
     this.shut();
     this.local.drop();
     this.hearsLocally = false;
@@ -260,12 +283,40 @@ export class TandemMicrophone {
 
   private start(armed = false) {
     this.ports.hush();
+    this.on = true;
+    this.held.clear();
+    this.isHeld = true;
+    for (const piece of this.pressed.take()) this.held.add(piece);
+    this.began(armed);
+    this.report();
+  }
+
+  /** Before the last words from before are in, which still come. */
+  private reopen(armed: boolean) {
+    this.ports.hush();
+    clearTimeout(this.closing);
+    this.closing = undefined;
+    this.call?.reopens(armed);
+    this.began(armed);
+    if (this.sleeping) this.sleep(false);
+    for (const piece of this.pressed.take()) this.give(piece);
+    this.show();
+  }
+
+  private began(armed: boolean) {
     this.talk = "none";
     this.pushToTalk = armed;
-    this.on = true;
     if (!armed) this.open();
     this.ports.chime("start");
-    this.report();
+  }
+
+  /** Asleep only the call hears, so without one the microphone closes until the next has joined. */
+  private tune() {
+    if (this.talk === "armed") return;
+    const opens = this.isOn && (!this.sleeping || this.call?.joined === true);
+    if (opens === this.capturing) return;
+    if (opens) this.open();
+    else this.close();
   }
 
   private stop() {
@@ -275,8 +326,7 @@ export class TandemMicrophone {
   }
 
   private open() {
-    this.held.clear();
-    this.isHeld = true;
+    this.pressed.clear();
     this.talkOver = new TalkOver();
     this.gate = new HearingGate();
     this.capturing = true;
@@ -294,10 +344,13 @@ export class TandemMicrophone {
   private shut() {
     this.on = false;
     this.sleeping = false;
-    this.talk = "none";
     clearTimeout(this.closing);
     this.closing = undefined;
-    this.close();
+    // A key pressed meanwhile begins the next one.
+    if (this.talk !== "armed") {
+      this.talk = "none";
+      this.close();
+    }
     this.held.clear();
     // What was said before it went off still counts, as it does on the call.
     this.local.finish();
@@ -308,7 +361,7 @@ export class TandemMicrophone {
     this.talk = "none";
     if (talk === "armed") {
       this.close();
-      this.held.clear();
+      this.pressed.clear();
     }
     // Told to sleep during the hold, it stays asleep.
     if (talk !== "holding" || this.sleeping) return;
@@ -336,7 +389,7 @@ export class TandemMicrophone {
   /** This PC hears from here on, and first whatever was held. */
   private hearHere() {
     this.isHeld = false;
-    for (const pcm of this.held.take()) this.local.hears(pcm);
+    for (const piece of this.held.take()) this.local.hears(piece);
     if (this.closing !== undefined) this.finishHere();
   }
 
@@ -355,7 +408,7 @@ export class TandemMicrophone {
     const { state, call } = this;
     this.show();
     this.ports.emit({ event: "listening", state });
-    if (call?.joined) call.listens(state, this.pushToTalk, this.held.take(), this.heardAt);
+    if (call?.joined) call.listens(state, this.pushToTalk, this.held.take());
     else if (state === "off") return;
     else if (call?.isOpen) {
       this.isHeld = true;
@@ -379,9 +432,10 @@ export class TandemMicrophone {
         this.offered = false;
         return;
       }
-      for (const pcm of this.local.takeLead()) this.held.add(pcm);
+      for (const piece of this.local.takeLead()) this.held.add(piece);
     }
-    call.join(hello, this.state, this.pushToTalk, this.held.take(), this.heardAt);
+    call.join(hello, this.state, this.pushToTalk, this.held.take());
+    this.tune();
     if (this.closing !== undefined) call.letGo(this.pushToTalk);
     this.show();
   }
@@ -407,6 +461,7 @@ export class TandemMicrophone {
       case "ended": {
         this.call = undefined;
         this.offered = false;
+        this.tune();
         const heardHere = this.hearsLocally && this.state === "listening";
         // Before the end, so that whoever decides next has every word.
         const { unfinished } = call;
@@ -416,8 +471,7 @@ export class TandemMicrophone {
         this.ports.emit({ event: "call", callId, state: "ended", reason: event.reason });
         if (heardHere) {
           if (call.joined) {
-            const { rest, audio } = call.takeRest();
-            this.local.resume(rest, audio);
+            this.local.resume(call.takeRest(), call.otherAccount);
           }
           if (this.closing !== undefined) this.awaitLastWords();
           this.hearHere();
@@ -425,7 +479,7 @@ export class TandemMicrophone {
           if (event.reason !== "dropped") return this.unheard();
           // The server asks for another at once, which hears what this one didn't.
           this.isHeld = true;
-          for (const pcm of call.takeUnheard()) this.held.add(pcm);
+          for (const piece of call.takeUnheard()) this.held.add(piece);
         } else if (this.closing !== undefined) {
           return this.stop();
         }
@@ -453,9 +507,9 @@ export class TandemMicrophone {
     });
   }
 
-  private unheard() {
+  private unheard(needsModel = !this.hearsLocally) {
     this.stop();
-    this.ports.problem(undefined);
+    this.ports.problem({ needsModel });
   }
 
   private show() {
@@ -471,11 +525,12 @@ export class TandemMicrophone {
       }, JOINS_WITHIN_MS);
     }
     const face: TandemMicrophoneFace = {
-      listening: this.on,
-      sleeping: this.on && this.sleeping,
-      connecting: this.state === "listening" && this.isHeld && this.call?.isLive !== true,
+      listening: this.isOn,
+      sleeping: this.isOn && this.sleeping,
+      connecting:
+        this.isOn && this.state === "listening" && this.isHeld && this.call?.isLive !== true,
       hearing: this.hearing,
-      onCall: this.on && this.call?.isLive === true,
+      onCall: this.isOn && this.call?.isLive === true,
     };
     const key = JSON.stringify(face);
     if (key === this.face) return;

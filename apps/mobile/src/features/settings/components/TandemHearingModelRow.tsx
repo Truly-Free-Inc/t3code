@@ -35,7 +35,7 @@ export function TandemHearingModelRow({
   const refresh = useAtomRefresh(modelsAtom);
   const [requested, setRequested] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const model = tandemHearingModel(models, m);
+  const model = tandemHearingModel(models, problem, m);
   const polling = requested || model?.action === "cancel";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
@@ -47,7 +47,7 @@ export function TandemHearingModelRow({
   const { id, status, action } = model;
   return (
     <View className="gap-2 border-t border-border-subtle px-4 py-3">
-      <Text className="text-sm text-foreground-muted">{problem ?? status}</Text>
+      <Text className="text-sm text-foreground-muted">{status}</Text>
       {action !== null && writable ? (
         <Button
           size="compact"

@@ -341,8 +341,11 @@ dictation offers first, turns it into words. English only.
 - **The app decides who hears,** on the audio's own clock. The call takes over only in a pause, once
   every local word is out.
 - **When the call drops, hearing resumes 1.5 s before its last settled word.** Parakeet loses the
-  first word or two of audio that begins right at them. The words that come twice are left out by
-  comparing them with the call's.
+  first word or two of audio that begins right at them. The words that come twice are left out only
+  when they are the same words up to the last the call had: a doubled word is better than a lost one,
+  which can turn "send it, not today" into "send it today".
+- **Asleep without a call, the microphone is closed,** as nothing there could hear the user come back.
+  It opens again when the next call has joined, and never from off.
 - **Nobody downloads the model but the person,** in Settings. Until it is there, a microphone that
   can't get a call says so and turns off instead of looking as if it listens.
 - **A slow PC hears in bigger steps.** Words come about 1.1 s after they are said at 560 ms and 1.7 s

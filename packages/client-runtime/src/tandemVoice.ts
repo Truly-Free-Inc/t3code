@@ -88,9 +88,13 @@ export function tandemSpeechModelStatus(
   }
 }
 
-/** The model the live session hears with on a Windows server, and what can be done about it. */
+/**
+ * The model the live session hears with on a Windows server, and what can be done about it. `problem` is
+ * why the last request failed, which a download still running can outlive.
+ */
 export function tandemHearingModel(
   models: ReadonlyArray<EnvironmentSpeechModel>,
+  problem: string | null,
   resolve: M = mSource,
 ): {
   readonly id: string;
@@ -100,31 +104,35 @@ export function tandemHearingModel(
   const model = models.find(({ id }) => id === DEFAULT_SPEECH_MODEL_ID);
   if (model === undefined) return null;
   const { id, state, size, downloaded } = model;
+  const running = (progress: string) =>
+    ({
+      id,
+      status: problem === null ? progress : `${progress} ${problem}`,
+      action: "cancel",
+    }) as const;
   switch (state) {
     case "installed":
       return {
         id,
         status: resolve(
-          msg("It can hear English on this PC when TruSphere isn't there to listen."),
+          msg("It can hear English on its own when TruSphere isn't there to listen."),
         ),
         action: null,
       };
     case "verifying":
-      return { id, status: resolve(msg("Checking its speech model…")), action: "cancel" };
+      return running(resolve(msg("Checking its speech model…")));
     case "downloading": {
       const percent = speechModelDownloadPercent(downloaded ?? 0, size);
-      return {
-        id,
-        status: resolve(msg`Downloading its speech model… ${{ percent }}%`),
-        action: "cancel",
-      };
+      return running(resolve(msg`Downloading its speech model… ${{ percent }}%`));
     }
     case "downloadable":
       return {
         id,
-        status: resolve(
-          msg`Download its speech model (${{ size: megabytes(size) }} MB) so it can hear English on this PC when TruSphere isn't there to listen.`,
-        ),
+        status:
+          problem ??
+          resolve(
+            msg`Download its speech model (${{ size: megabytes(size) }} MB) so it can hear English on its own when TruSphere isn't there to listen.`,
+          ),
         action: "download",
       };
   }

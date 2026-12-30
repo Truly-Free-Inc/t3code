@@ -62,11 +62,15 @@ export const TandemSurfaceOp = Schema.Union([
   Schema.Struct({ op: Schema.Literal("call"), line: TandemCallLine }),
   /** Whether this server can turn `local-audio` into words, which takes a downloaded model. */
   Schema.Struct({ op: Schema.Literal("local-hearing"), ready: Schema.Boolean }),
-  /** All the words of one stream of `local-audio` so far. Nothing follows `done`. */
+  /**
+   * All the words of one stream of `local-audio` so far, which are in its first `audioMs`. Nothing
+   * follows `done`.
+   */
   Schema.Struct({
     op: Schema.Literal("local-words"),
     stream: Schema.Int,
     text: Schema.String,
+    audioMs: Schema.Number,
     done: Schema.Boolean,
   }),
   /** Queues 16-bit mono PCM on the speaker; `first` cuts off what it was saying. */
