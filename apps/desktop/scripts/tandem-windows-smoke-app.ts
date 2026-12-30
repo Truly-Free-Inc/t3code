@@ -249,10 +249,11 @@ async function main() {
         await sleep(130 + tries * 7);
         const away = { x: spot.x, y: spot.y - 60 };
         user.moveTo(away);
-        await sleep(15);
+        // The page hears of a move with the next frame.
+        await sleep(50);
         if (user.windowAt(away) === handleOf(cards)) swallowed += 1;
       }
-      check("clicks beside it go through at once", swallowed === 0, swallowed);
+      check("clicks beside it go through right after", swallowed === 0, swallowed);
       user.moveTo(spot);
       await sleep(250);
       tandem.handle({ op: "pointer-passthrough", on: true });
@@ -343,12 +344,15 @@ async function main() {
 
   // A page that crashes comes back with the next thing to show.
   const crash = async (view: string) => {
-    const window = made.findLast(
-      (one) =>
-        !one.isDestroyed() &&
-        decodeURIComponent(one.webContents.getURL()).includes(`data-view="${view}"`),
-    )!;
-    await until(`the ${view} page is loaded`, () => !window.webContents.isLoading());
+    const pageOf = () =>
+      made.findLast(
+        (one) =>
+          !one.isDestroyed() &&
+          !one.webContents.isLoading() &&
+          decodeURIComponent(one.webContents.getURL()).includes(`data-view="${view}"`),
+      );
+    await until(`the ${view} page is loaded`, () => pageOf() !== undefined);
+    const window = pageOf()!;
     window.webContents.forcefullyCrashRenderer();
     await until(`the crashed ${view} is gone`, () => window.isDestroyed());
   };
@@ -377,24 +381,56 @@ async function main() {
   for (const cardId of ["first", "second"]) tandem.handle({ op: "card-clear", cardId });
 
   if (user !== undefined && process.env.TANDEM_SMOKE_SCALE === "1") {
-    const scale = () => Electron.screen.getPrimaryDisplay().scaleFactor;
-    const was = scale();
-    user.scale(2);
-    for (let tries = 0; tries < 60 && scale() === was; tries += 1) await sleep(50);
-    if (scale() === was) console.log("SKIP this display has only one scale");
-    else {
-      await sleep(500);
+    const wholePill = (name: string) => {
       const { x: left, y: top } = newPill.getBounds();
+      const at = Electron.screen.getDisplayMatching(newPill.getBounds()).scaleFactor;
       check(
-        `the whole pill is there at ${scale()}`,
-        user.windowAt({ x: left + 178, y: top + 18 }) === handleOf(newPill) &&
-          user.windowAt({ x: left + 92, y: top + 33 }) === handleOf(newPill),
+        `the whole pill is there ${name}, at ${at}`,
+        [
+          [6, 18],
+          [178, 18],
+          [92, 33],
+        ].every(([x, y]) => user.windowAt({ x: left + x!, y: top + y! }) === handleOf(newPill)),
         newPill.getBounds(),
       );
-      await shoot("pill-other-scale");
-      user.scale(0);
-      await sleep(1000);
+    };
+    const drag = async (to: Electron.Point) => {
+      const from = middleOf({ ...newPill.getBounds(), height: 36 });
+      user.moveTo(from);
+      await sleep(100);
+      user.button(true);
+      await sleep(100);
+      for (const share of [0.3, 0.6, 1]) {
+        user.moveTo({ x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share });
+        await sleep(100);
+      }
+      user.button(false);
+      await sleep(500);
+    };
+    const main = () => Electron.screen.getPrimaryDisplay();
+    const was = main().scaleFactor;
+    user.scale(2);
+    for (let tries = 0; tries < 60 && main().scaleFactor === was; tries += 1) await sleep(50);
+    await sleep(500);
+    if (main().scaleFactor === was) console.log("SKIP the main display has only one scale");
+    else wholePill("after its display changed scale");
+    const other = Electron.screen.getAllDisplays().find(({ id }) => id !== main().id);
+    if (other === undefined || other.scaleFactor === main().scaleFactor) {
+      console.log("SKIP no second display with another scale");
+    } else {
+      await drag(middleOf(other.workArea));
+      const { x: there } = newPill.getBounds();
+      check(
+        "the pill can be dragged to another display",
+        there >= other.bounds.x && there < other.bounds.x + other.bounds.width,
+        [newPill.getBounds(), other.bounds],
+      );
+      wholePill("on the other display");
+      await drag(middleOf(main().workArea));
+      wholePill("back on the main one");
     }
+    user.scale(0);
+    await sleep(1000);
   }
 
   tandem.handle({

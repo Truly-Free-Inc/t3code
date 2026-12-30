@@ -156,6 +156,20 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter "@t3tools/desktop" ensure:electron
 
+      # The runner's display is a virtual one that can be two, big enough for more than one scale.
+      - name: Add a second display
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $settings = 'C:\VirtualDisplayDriver\vdd_settings.xml'
+          $xml = [xml](Get-Content $settings)
+          $xml.vdd_settings.monitors.count = '2'
+          $xml.vdd_settings.resolutions.resolution[0].width = '1920'
+          $xml.vdd_settings.resolutions.resolution[0].height = '1080'
+          $xml.Save($settings)
+          pnputil /restart-device 'ROOT\DISPLAY\0000'
+          Start-Sleep -Seconds 5
+
       - name: Open the windows
         shell: pwsh
         timeout-minutes: 5
