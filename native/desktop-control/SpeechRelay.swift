@@ -20,8 +20,9 @@ final class SpeechRelay {
 
   private let transcriber: () -> SpeechTranscriber
   private let firstWaitsForSound: Bool
-  /// The words, and which of the recognizers they are from. Off the main thread.
-  private let onWords: (SpeechTranscriber.Result, Int) -> Void
+  /// The words, where in the audio they start, and which of the recognizers they are from. Off the
+  /// main thread.
+  private let onWords: (SpeechTranscriber.Result, CMTime, Int) -> Void
   private let onFailure: (Error) -> Void
   private let lock = NSLock()
   /// Nil until there is audio for it: without any, Apple's never ends.
@@ -35,7 +36,7 @@ final class SpeechRelay {
   init(
     _ transcriber: @escaping () -> SpeechTranscriber,
     firstWaitsForSound: Bool,
-    onWords: @escaping (SpeechTranscriber.Result, Int) -> Void,
+    onWords: @escaping (SpeechTranscriber.Result, CMTime, Int) -> Void,
     onFailure: @escaping (Error) -> Void
   ) {
     self.transcriber = transcriber
@@ -57,9 +58,9 @@ final class SpeechRelay {
       runner = hears
       if let still = stillness(before: silence) { hears.input.yield(still) }
       for one in silence { hears.input.yield(one) }
-      silence = []
       hears.input.yield(audio)
-      read(hears, part)
+      read(hears, part, from: silence.first?.bufferStartTime ?? audio.bufferStartTime ?? .zero)
+      silence = []
     }
   }
 
@@ -97,11 +98,15 @@ final class SpeechRelay {
     await reading?.value
   }
 
-  private func read(_ runner: Runner, _ part: Int) {
+  /// `begin`: where its audio starts, without the stillness, which was never heard. The account that
+  /// spoke is told by that.
+  private func read(_ runner: Runner, _ part: Int, from begin: CMTime) {
     reading = Task { [onWords, onFailure] in
       do {
         try await runner.analyzer.start(inputSequence: runner.audio)
-        for try await result in runner.transcriber.results { onWords(result, part) }
+        for try await result in runner.transcriber.results {
+          onWords(result, max(result.range.start, begin), part)
+        }
       } catch is CancellationError {
       } catch {
         // One that was relieved ends no listening.
