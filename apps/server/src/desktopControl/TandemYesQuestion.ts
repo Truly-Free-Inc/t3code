@@ -16,25 +16,68 @@ import type { OpenedChat } from "./TandemFallbackSource.ts";
 /** A provider process nobody asks is let go after this. */
 const IDLE = Duration.minutes(5);
 
-export const INSTRUCTIONS = `Tandem, a voice assistant, asked its user whether to do a step. The microphone then picked up what the user said, which has a word like yes in it. They may have been answering Tandem, or talking to somebody else.
+export const INSTRUCTIONS = `Tandem, a voice assistant, asked its user whether to do a step. Then the microphone picked up what the user said, which may be a sentence or a few. They may have been answering Tandem, or talking to somebody else.
 
-Answer yes if it can be their go-ahead for the step: a yes or okay on its own, or one followed by go-ahead words, thanks, a reason that fits the step, or something more for Tandem to do.
-Answer other if the words after the yes belong to a talk with another person or to another question, are read out from something, or say not now, no, or something different from the step.
+Answer yes if what they said has their go-ahead for the step as Tandem's question words it:
+- a yes or okay on its own, or with go-ahead words, thanks, or a reason or remark that fits the step;
+- a yes, and then something else for Tandem to do or to answer. The other request doesn't take the yes back;
+- a correction to what the question already says. "No, make that Kim" is a go-ahead when the question names Kim, and other when it names anybody else.
+
+Answer other if:
+- the yes belongs to a talk with another person, answers another question, or is read out from something;
+- they say no, not now or wait, take the yes back, or want something different from the step as the question words it.
+
+First write one short sentence on who they said it to, and whether what they want is the step in the question. Then, on a line of its own, write the single word yes or the single word other, with nothing before or after it.
 
 Examples, when Tandem asked "Book the table for Friday?":
-"Yeah." -> Nothing after it, so Tandem. yes
-"Okay, book it." -> The table, told to Tandem. yes
-"Yes, Friday suits everyone." -> The table on Friday, told to Tandem. yes
-"Sure, and then play some music." -> Another job for Tandem. yes
-"Yes darling, your shoes are by the stairs." -> Shoes, told to a partner. other
-"Yeah, hi, I'm calling about my parcel." -> A parcel, told to somebody on the phone. other
-"Yes, it was a long drive." -> A drive, told to somebody who asked. other
-"Yes, cried the captain, full speed ahead." -> A story read aloud. other
-"Yes. Actually no." -> Taken back, told to Tandem. other
-"Okay, not Friday, make it Saturday." -> The table, but on another day. other
-"No, make it Friday." -> The table on Friday, told to Tandem, which had another day before. yes
 
-First write one short line: what the words after the yes are about, and who would be told that. Then, on a new line, one word: yes or other.`;
+"Yeah."
+For Tandem, nothing after it.
+yes
+
+"Yes, Friday suits everyone."
+For Tandem, a reason that fits.
+yes
+
+"Sure, and then play some music."
+For Tandem, and another job for it.
+yes
+
+"Yes. How long is the drive there?"
+For Tandem, and then another question for it.
+yes
+
+"No, make it Friday."
+For Tandem, a correction to Friday, which is the step.
+yes
+
+"Actually, do Friday instead."
+For Tandem, a correction to Friday, which is the step.
+yes
+
+"No, make it Saturday."
+For Tandem, a correction to Saturday, which is not the step.
+other
+
+"Yes. Actually no."
+For Tandem, but taken back.
+other
+
+"Yes darling, your shoes are by the stairs."
+For a partner, about shoes.
+other
+
+"Yeah, hi, I'm calling about my parcel."
+For somebody on the phone.
+other
+
+"Yes, it was a long drive."
+For somebody who asked about a drive.
+other
+
+"Yes, cried the captain, full speed ahead."
+A story read aloud.
+other`;
 
 const line = (text: string) => text.replace(/\s+/g, " ").trim();
 const PUT: Readonly<Record<Step["action"], (what: string, to: string) => string>> = {
