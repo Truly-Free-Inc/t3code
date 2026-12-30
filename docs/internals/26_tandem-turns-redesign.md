@@ -263,8 +263,12 @@ Decided by Braden:
 - **Stop listening:** the double press of Control, the pill's microphone button, or a voice command.
   While stopped, Tandem sends nothing to the orchestrator until the user says something like "okay,
   I'm ready" or starts it again. (Braden drops Option+Escape; today's code has Control+Option+Escape
-  as a stop-the-work shortcut, which is a different thing.) Leaning: while paused, Tandem listens
-  only for the intent to resume, with no set wake word.
+  as a stop-the-work shortcut, which is a different thing.)
+- **While paused (leaning, not decided):** something small on the cluster, not the user's
+  computer, listens only for the intent to resume, with no set wake word; Tandem has to work on
+  Windows too and must not use up the user's machine. **The privacy trade-off:** while paused, audio
+  still goes to the cluster, including anything else said near the microphone, though it does not
+  reach the orchestrator. Whether there is also a complete off is open (question 25).
 
 _Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
 differs, so there is no mode to choose.
@@ -312,39 +316,27 @@ The first six share a root: **the pill's only way to tell the agent anything is 
 thread**, and a message in a thread is a turn or a steer. Drafts, corrections, side talk and pings
 all arrive as turns or steers to one busy agent.
 
-Related noise, worth fixing first: **the task-ping flood.** `onPing` in `DesktopControl.ts:1436`
-skips a pull request's first sighting only when it is open and not failing, so a first sighting of
-a merged or closed PR pings. `pullRequests` and `pinged` live in memory, so after every server
-restart each linked merged PR is "first seen" again. PR events come from
-`thread.pull-request-synced`, `thread.metadata-updated` (which carries every PR on the thread) and
-`thread.pull-request-link-updated`, so one metadata event after a restart pings for every merged
-PR linked to a ledger task at once. An unchanged PR does not ping twice while the server runs
-(`before === now` returns early; 500 entries are remembered). Each ping is a `mode: "auto"`
-message that asks the agent to check and reply, which wakes the pill's thread.
+Related noise, worth fixing first: **the task-ping flood.** `onPing` (`DesktopControl.ts:1436`)
+skips a PR's first sighting only when it is open and not failing, and its dedupe state is in
+memory, so after a restart one `thread.metadata-updated` event (which carries every PR on the
+thread) pings for every merged PR linked to a ledger task. Each ping is a `mode: "auto"` message
+that wakes the pill's thread.
 
 ## The model
 
 Six pieces, from Braden's description, now hosted by the live session:
 
-1. **Orchestrator (surface).** Always listening, fast, never does the heavy thinking, so it answers
-   at once. A small model on our cluster, fed word by word; a warm subscription model on the fallback.
-2. **Bubbles (workers).** A bubble starts once there is enough in the speech to start it from
-   (the rule is open question 17), drafts included.
-   Reads, prep and reversible actions run freely; sends, deletes, purchases and role changes need
-   an approval, which a clear instruction gives. Bubbles with the same goal merge and share
-   what they found. A bubble that later words contradict pops; the others keep going. A bubble with
-   its answer lands as an action or a reply.
-3. **Interrupt only on conflict.** A correction stops the wrong bubble right away and restarts it
-   with the fix. Additions and clarifications reach the bubble at its next safe step. Nothing else
-   interrupts.
-4. **Control queue.** One screen, one mouse, one keyboard: one bubble drives at a time, in small
-   slices so bubbles interleave. A waiting bubble pre-plans its next steps as described targets
-   ("the Send button", grounded by the Holo click finder), then looks at the screen again before
-   running them and re-plans only what changed. Work that needs no screen (connectors, APIs,
-   search) runs in parallel and skips the queue.
-5. **Relevance filter.** Background talk, TV, echo and speech to someone else are dropped without
-   interrupting anything; relevant steering cuts in.
-6. **Tidy screen.** Reply bubbles clear themselves when the subject changes.
+1. **Orchestrator (surface):** always listening and fast, never doing the heavy thinking; a small
+   model on our cluster fed word by word, a warm subscription model on the fallback.
+2. **Bubbles (workers):** start once there is enough to start from (question 17); reads, prep and
+   reversible actions run freely, irreversible ones need an approval; same-goal bubbles merge,
+   contradicted ones pop, finished ones land as an action or a reply.
+3. **Interrupt only on conflict:** a correction stops the wrong bubble and restarts it with the
+   fix; additions reach a bubble at its next safe step.
+4. **Control queue:** one bubble drives the screen at a time, in small slices, pre-planning
+   described targets and re-looking before it runs; work that needs no screen skips the queue.
+5. **Relevance filter:** background talk, TV, echo and speech to someone else are dropped.
+6. **Tidy screen:** replies clear themselves when the subject changes.
 
 ### The honest limit
 
@@ -995,8 +987,8 @@ push-to-talk means done; how to stop listening; Tandem never speaks by default.
     Either the user waits for a listening sign, or Tandem includes what was said since the press once
     the hold passes a second (which means buffering audio from every second Control press).
 23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
-24. **What listens while paused:** leaning toward only the intent to resume, no wake word. On the
-    device or on the cluster?
+24. **What listens while paused:** leaning toward something small on the cluster listening only for
+    the intent to resume, with audio still going to the cluster while paused. Confirm?
 25. **A complete off** in addition to pausing?
 26. **Status when several things run at once,** given the pill shows one or two words.
 27. **Voice on and off:** how Tandem voice is turned on and off, and whether approval bubbles still
