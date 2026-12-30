@@ -405,6 +405,8 @@ export class MacHelper extends Context.Service<
     readonly exits: Stream.Stream<void>;
     /** The helper is gone, by itself or ended by the server. */
     readonly gone?: Stream.Stream<void>;
+    /** The server ended the helper because it answered wrongly or not at all. */
+    readonly lost?: Stream.Stream<void>;
     /** What the helper sends the click finder while the mic is on. */
     readonly frames: Stream.Stream<StreamEvent>;
     /** Frames a second to stream while listening; 0 streams none. */
@@ -1319,18 +1321,25 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.forkScoped,
     );
   }
+  const restart = resetGenerations.pipe(
+    Effect.andThen(placed?.reset ?? Effect.void),
+    Effect.andThen(live?.reset ?? Effect.void),
+    Effect.andThen(finder.endStream),
+    Effect.andThen(Effect.sleep(HELPER_RESTART)),
+    Effect.andThen(keep),
+  );
   yield* helper.exits.pipe(
-    Stream.runForEach(() =>
-      resetGenerations.pipe(
-        Effect.andThen(placed?.reset ?? Effect.void),
-        Effect.andThen(live?.reset ?? Effect.void),
-        Effect.andThen(finder.endStream),
-        Effect.andThen(Effect.sleep(HELPER_RESTART)),
-        Effect.andThen(keep),
-      ),
-    ),
+    Stream.runForEach(() => restart),
     Effect.forkScoped,
   );
+  if (helper.lost !== undefined && Option.isSome(liveSession)) {
+    // Without the session, the next request starts a helper, as it always has.
+    const { on } = liveSession.value;
+    yield* helper.lost.pipe(
+      Stream.runForEach(() => Effect.flatMap(on, (session) => (session ? restart : Effect.void))),
+      Effect.forkScoped,
+    );
+  }
 
   // Forked so a slow upload holds back neither later tiles nor the wipe when the mic goes off;
   // started at once so they reach the click finder's bookkeeping in order.
@@ -2913,6 +2922,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
+  const lostHelpers = yield* PubSub.unbounded<void>();
   const gone = yield* PubSub.unbounded<void>();
   const live = yield* PubSub.unbounded<LiveVoiceBridge.LiveVoiceEvent>();
   const frames = yield* PubSub.unbounded<StreamEvent>();
@@ -3122,7 +3132,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         const running = Option.getOrUndefined(yield* Ref.get(current)) ?? (yield* start);
         const id = nextId++;
         const lost = (reason: string) =>
-          end(running).pipe(Effect.andThen(Effect.fail(unavailable(reason))));
+          end(running).pipe(
+            Effect.andThen(PubSub.publish(lostHelpers, undefined)),
+            Effect.andThen(Effect.fail(unavailable(reason))),
+          );
         const line = yield* encodeRequest({ ...body, id }).pipe(
           Effect.catch(() => lost("The Hub could not encode a desktop helper request.")),
         );
@@ -3319,6 +3332,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     prompts: Stream.fromPubSub(prompts),
     exits: Stream.fromPubSub(exits),
     gone: Stream.fromPubSub(gone),
+    lost: Stream.fromPubSub(lostHelpers),
     frames: Stream.fromPubSub(frames),
     stream,
     openLauncher,

@@ -159,6 +159,10 @@ export class TandemWindows {
       return { ok: false, error: m(msg("Tandem's live session is off.")) };
     }
     switch (op.op) {
+      case "helper-gone":
+        this.cards.clearAll();
+        this.microphone.helperGone();
+        return DONE;
       case "session-pill":
         if (op.sleeping !== undefined) this.microphone.sleep(op.sleeping);
         if (op.asking !== undefined) this.update({ asking: op.asking });

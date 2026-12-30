@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 
 const QUICK: Duration = Duration::from_millis(450);
 const HOLD_AFTER: Duration = Duration::from_secs(1);
+const CHECK_EVERY: Duration = Duration::from_millis(100);
+/// Longer than a held key takes to repeat, which puts it down again after the agent's own Control.
+const UP_FOR: Duration = Duration::from_millis(600);
 
 pub enum Input {
     /// `alone`: no other modifier is down.
@@ -25,6 +28,8 @@ enum Phase {
 pub struct Gesture {
     phase: Phase,
     held: bool,
+    /// Since when Windows says the key is up, though nobody saw it go.
+    up_since: Option<Instant>,
 }
 
 impl Gesture {
@@ -32,10 +37,14 @@ impl Gesture {
         Self {
             phase: Phase::Idle,
             held: false,
+            up_since: None,
         }
     }
 
     pub fn saw(&mut self, input: Input, now: Instant) -> Option<&'static str> {
+        if !matches!(input, Input::Other) {
+            self.up_since = None;
+        }
         match input {
             // A key held down repeats its key-down.
             Input::Down { .. } if self.held => None,
@@ -95,7 +104,7 @@ impl Gesture {
     }
 
     /// How long until the press is a hold, when nothing else happens.
-    pub fn holds_in(&self, now: Instant) -> Option<Duration> {
+    fn holds_in(&self, now: Instant) -> Option<Duration> {
         match self.phase {
             Phase::Second(pressed) => {
                 Some(HOLD_AFTER.saturating_sub(now.saturating_duration_since(pressed)))
@@ -104,7 +113,22 @@ impl Gesture {
         }
     }
 
-    pub fn tick(&mut self, now: Instant) -> Option<&'static str> {
+    /// How long until `tick` has something to look at.
+    pub fn next_tick(&self, now: Instant) -> Option<Duration> {
+        let check = self.held.then_some(CHECK_EVERY);
+        self.holds_in(now).into_iter().chain(check).min()
+    }
+
+    /// `down`: what Windows says of the key. A window with more rights can keep its release from the
+    /// hooks.
+    pub fn tick(&mut self, now: Instant, down: bool) -> Option<&'static str> {
+        if !self.held || down {
+            self.up_since = None;
+        } else if now.duration_since(*self.up_since.get_or_insert(now)) >= UP_FOR {
+            self.held = false;
+            self.up_since = None;
+            return self.interrupted();
+        }
         if self.holds_in(now) != Some(Duration::ZERO) {
             return None;
         }

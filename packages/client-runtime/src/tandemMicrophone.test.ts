@@ -288,10 +288,10 @@ it("a helper that ended takes the call and the microphone with it, and says so",
   expect(problems).toHaveLength(1);
 });
 
-it("a call whose address can't be opened ends like any other", () => {
+it("a call whose address can't be opened ends like any other", async () => {
   const { microphone, said } = setup();
   microphone.toggle();
   microphone.line({ connect: { callId: "a", endpoint: "not an address", token: "t" } });
-  vi.advanceTimersByTime(0);
+  await Promise.resolve();
   expect(said.at(-1)).toEqual({ event: "call", callId: "a", state: "ended", reason: "dropped" });
 });

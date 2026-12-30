@@ -359,6 +359,7 @@ const setup = (options: {
         ? Layer.empty
         : Layer.succeed(TandemSession.TandemSession, {
             ...idleSession,
+            on: Effect.succeed(options.liveSession ?? true),
             told: (text, aloud) => Effect.sync(() => void told.push({ text, aloud })),
           }),
     ),

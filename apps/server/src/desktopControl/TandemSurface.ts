@@ -177,9 +177,9 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
     );
   };
 
-  // The helper's own pill goes with it when it ends, and comes back when it is told to listen again.
-  yield* helper.exits.pipe(
-    Stream.runForEach(() => session(false).pipe(Effect.ignore)),
+  // The server forgets its call and cards with the helper, whoever ended it.
+  yield* (helper.gone ?? helper.exits).pipe(
+    Stream.runForEach(() => choose(ask({ op: "helper-gone" }), Effect.void).pipe(Effect.ignore)),
     Effect.forkScoped,
   );
 

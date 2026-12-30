@@ -144,6 +144,11 @@ export class TandemMicrophone {
       });
       return;
     }
+    if ("accountChanged" in line) {
+      this.held.clear();
+      this.call?.close("closed");
+      return;
+    }
     if ("refused" in line) {
       if (this.on && !this.sleeping && this.call === undefined) this.unheard();
       return;
@@ -178,6 +183,15 @@ export class TandemMicrophone {
       this.talk = "none";
       this.close();
     }
+  }
+
+  /** The server forgot the call, and no key says any more when it is let go. */
+  helperGone() {
+    const { call } = this;
+    this.call = undefined;
+    call?.close("closed");
+    if (this.on) this.unheard();
+    else this.letGo();
   }
 
   /** The live session or its server is gone. */

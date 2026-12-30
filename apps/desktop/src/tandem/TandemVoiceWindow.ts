@@ -81,7 +81,7 @@ export class TandemVoiceWindow {
       if (this.window !== window || event.sender !== window.webContents) return;
       if (event.senderFrame !== window.webContents.mainFrame) return;
       if (message.type === "audio") this.onAudio(message.turn, message.pcm);
-      else this.fail(message.why);
+      else if (message.turn === this.turn) this.fail(message.why);
     };
     Electron.ipcMain.on(TANDEM_VOICE_CHANNEL, listener);
     window.once("closed", () => {

@@ -97,7 +97,7 @@ export class TandemCallConnection {
     this.callId = grant.callId;
     this.words = new TandemCallWords(grant.callId);
     this.tell = tell;
-    this.socket = open(grant, {
+    const on: Parameters<OpenTandemCallSocket>[1] = {
       opened: () => {
         if (this.over) return;
         this.isOpen = true;
@@ -109,7 +109,14 @@ export class TandemCallConnection {
       },
       pong: () => (this.pinged = false),
       closed: (code) => this.close(this.refused ?? reasonOf(code) ?? "dropped"),
-    });
+    };
+    try {
+      this.socket = open(grant, on);
+    } catch {
+      this.socket = { send: () => {}, ping: () => {}, close: () => {} };
+      // Its owner has it only once this returns.
+      queueMicrotask(() => on.closed(undefined));
+    }
   }
 
   /** What was being said when the call ended. */
@@ -221,7 +228,7 @@ export class TandemCallConnection {
   }
 
   private watch() {
-    if (this.pinged) return this.close("slow");
+    if (this.pinged) return this.close("dropped");
     this.pinged = true;
     this.socket.ping();
   }

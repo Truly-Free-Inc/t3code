@@ -328,7 +328,8 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   changes nothing.
 - **Windows:** the helper's low-level hooks read the same gesture (`gesture.rs`) and the desktop
   app, which has the microphone, acts on it. Windows doesn't show a low-level hook the keys pressed
-  over a window running as administrator, so the gesture does nothing there.
+  over a window running as administrator, so the gesture does nothing there. It hides a release too,
+  so during a hold the helper also asks Windows whether the key is still down.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -646,7 +647,8 @@ what was heard and how far it has been acted on; neither path keeps its own.
 - _A decision that arrives after its call has ended_ is dropped, because the fallback now owns those
   words.
 - _Another account, relay key or TruSphere:_ the call ends before the binding changes, and a grant
-  asked for before that is not used, so nothing is heard under the old identity.
+  asked for before that is not used, so nothing is heard under the old identity. The desktop app,
+  which keeps sound until a call can hear it, drops that too.
 - Typed words go to the fallback on either path: the call has no frame for them, so opening the pill
   to type asks for no call.
 

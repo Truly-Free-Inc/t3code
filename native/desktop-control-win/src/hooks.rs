@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
@@ -140,7 +140,7 @@ pub fn install() {
         let mut gesture = Gesture::new();
         loop {
             // Whatever the person did before the second is over is in the queue by then.
-            let next = match gesture.holds_in(Instant::now()) {
+            let next = match gesture.next_tick(Instant::now()) {
                 Some(wait) => rx.recv_timeout(wait),
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -148,7 +148,10 @@ pub fn install() {
                 Ok(Event::Escape) => escape_pressed(),
                 Ok(Event::TookOver) => state::user_took_over(),
                 Ok(Event::Control(input, at)) => report(gesture.saw(input, at)),
-                Err(RecvTimeoutError::Timeout) => report(gesture.tick(Instant::now())),
+                Err(RecvTimeoutError::Timeout) => {
+                    let down = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
+                    report(gesture.tick(Instant::now(), down));
+                }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }

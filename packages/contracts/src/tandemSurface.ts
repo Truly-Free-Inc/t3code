@@ -29,6 +29,8 @@ export const TandemCallLine = Schema.Union([
       token: Schema.String,
     }),
   }),
+  /** What was heard so far, and any call, were another account's. */
+  Schema.Struct({ accountChanged: Schema.Literal(true) }),
   /** There is no call for now. */
   Schema.Struct({ refused: TandemCallRefusal }),
   Schema.Struct({ callId: Schema.String, hello: TandemCallClientFrame }),
@@ -43,6 +45,8 @@ export type TandemCallLine = typeof TandemCallLine.Type;
 export const TandemSurfaceOp = Schema.Union([
   /** The live session begins or ends, and the pill with it. */
   Schema.Struct({ op: Schema.Literal("voice"), session: Schema.Boolean }),
+  /** The desktop helper ended, and with it what the server knew of the call and the cards. */
+  Schema.Struct({ op: Schema.Literal("helper-gone") }),
   Schema.Struct({
     op: Schema.Literal("session-pill"),
     sleeping: Schema.optionalKey(Schema.Boolean),
