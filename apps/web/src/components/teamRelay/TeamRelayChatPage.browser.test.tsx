@@ -2,6 +2,7 @@ import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PingHuddle } from "@t3tools/contracts/pingHuddle";
 import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
@@ -25,6 +26,7 @@ import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
+import { huddleCall } from "./ping/pingHuddleClient";
 import { isMessagingConversationOnScreen } from "./messagingOnScreen";
 import { resetTeamRelayImagePreviews } from "./teamRelayImagePreview.logic";
 import { useSidebarModeStore } from "../../sidebarModeStore";
@@ -44,6 +46,7 @@ const state = vi.hoisted(() => ({
   pingPins: null as unknown,
   pingLinks: null as unknown,
   pingBookmarks: null as unknown,
+  huddle: null as PingHuddle | null,
   configs: new Map<string, unknown>(),
   historyError: null as string | null,
   run: vi.fn(
@@ -79,6 +82,8 @@ vi.mock("~/state/teamRelay", () => ({
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
+    huddleAction: { permissionAtom: () => Atom.make(true) },
+    huddleIn: () => Atom.make(state.huddle),
   },
 }));
 vi.mock("~/state/query", () => ({
@@ -167,6 +172,7 @@ const setup = (extra: Partial<typeof state> = {}) => {
     pingBookmarks: { groupId: "general", bookmarks: [], folders: [] },
     configs: new Map(),
     historyError: null,
+    huddle: null,
     ...extra,
   });
   state.run.mockReset();
@@ -1212,6 +1218,38 @@ describe("Messaging collaboration", () => {
         content: "/topic-news today",
       },
     });
+  });
+
+  it("joins the huddle with /huddle as the header's button does, only with huddles on", async () => {
+    const join = vi.spyOn(huddleCall, "join").mockResolvedValue();
+    onTestFinished(() => join.mockRestore());
+    const media = { audio: true, video: false, screenSince: null };
+    const huddle = { huddleId: "huddle-1", startedAt: 1, startedBy: BOB };
+    setup({
+      configs: pingFeaturesOn("slashCommands", "huddles"),
+      huddle: {
+        groupId: "general",
+        huddle,
+        participants: [{ pubkey: BOB, sessionId: "session-bob", joinedAt: 1, media }],
+      },
+    });
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    const button = page.getByRole("button", { name: /huddle/ });
+    {
+      await using _ = await renderAt("g:general");
+      await userEvent.click(button);
+      await userEvent.fill(box, "/huddle");
+      await userEvent.keyboard("{Enter}");
+      await expect.element(box).toHaveValue("");
+      const target = { environmentId, groupId: "general", huddle };
+      expect(join.mock.calls).toEqual([[target], [target]]);
+    }
+    setup({ configs: pingFeaturesOn("slashCommands") });
+    await using _ = await renderAt("g:general");
+    await userEvent.fill(box, "/h");
+    await expect.element(page.getByRole("option", { name: /help/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /huddle/ })).not.toBeInTheDocument();
+    await expect.element(button).not.toBeInTheDocument();
   });
 
   it("answers a command while the history can't load", async () => {

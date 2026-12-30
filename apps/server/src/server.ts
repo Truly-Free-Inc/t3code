@@ -121,6 +121,7 @@ import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayConnect from "./teamRelay/TeamRelayConnect.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
+import * as PingHuddle from "./teamRelay/ping/PingHuddle.ts";
 import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as PingFiles from "./teamRelay/ping/PingFiles.ts";
@@ -1310,6 +1311,7 @@ const layerMakeRoutes = Layer.mergeAll(
                   Layer.mergeAll(
                     TeamRelayPeople.layerLive,
                     PingState.layer,
+                    PingHuddle.layer,
                     PingFiles.layer,
                     PingPins.layer,
                     PingWebhooks.layer,

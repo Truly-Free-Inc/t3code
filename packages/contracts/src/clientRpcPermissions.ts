@@ -84,6 +84,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayUpdateMyProfile]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingStateUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayHuddleAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingWebhooks]: AuthAccessWriteScope,
   [WS_METHODS.teamRelayPingInbox]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingInboxOlder]: AuthSettingsWriteScope,

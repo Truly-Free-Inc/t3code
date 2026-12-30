@@ -1,5 +1,5 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { reminderTarget, scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
-import { RegistryContext } from "@effect/atom-react";
 import { githubEmojiMap } from "@t3tools/client-runtime/pull-request-markdown";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
@@ -43,6 +43,7 @@ import { openMessagingDialog } from "../messagingDialog";
 import { channelPeople } from "../teamRelayChat.logic";
 import { usePingCards } from "../usePingSidebar";
 import { PingEphemeral, pingLocalReplyElementId } from "./PingEphemeral";
+import { canHuddleIn, huddleCall, joinHuddleIn } from "./pingHuddleClient";
 import { pingViewsOn } from "./pingViews";
 
 interface CommandInput {
@@ -111,6 +112,7 @@ export function usePingSlashCommands({
     label: "Ping reminder",
     reportFailure: false,
   });
+  const mayHuddle = useAtomValue(teamRelayEnvironment.huddleAction.permissionAtom(environmentId));
   const [confirming, setConfirming] = useState<"leave" | "archive" | null>(null);
 
   const failed = (result: Parameters<typeof squashAtomCommandFailure>[0]) =>
@@ -356,6 +358,17 @@ export function usePingSlashCommands({
           : [],
       ),
     ),
+    ...(mayHuddle && canHuddleIn(config, channel)
+      ? {
+          huddle: ({ reply }) => {
+            const { call } = huddleCall.getState();
+            if (call?.groupId === channel.groupId && call.environmentId === environmentId)
+              reply(gt`You're already in this huddle.`);
+            else void joinHuddleIn(environmentId, channel.groupId);
+            return DONE;
+          },
+        }
+      : {}),
     shrug: ({ args }) => ({ _tag: "message", content: pingShrug(args) }),
     me: ({ args }) => ({ _tag: "message", content: pingMe(args) }),
     collapse: ({ reply }) => {
