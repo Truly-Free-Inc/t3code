@@ -236,6 +236,23 @@ user talks on, can't be told apart from new ones and count as new.
   existing piece to reuse. With echo cancellation on, macOS turns down everything played outside the
   microphone's own audio engine, so replies play inside it while it listens (`ReplyPlayer.swift`). The
   text filter (`TandemRelevance.ts`) is the same rule as the call's `relevance.py`; change both.
+- **One voice (decided).** Tandem finishes the reply it is saying and then says the next, in the
+  order they became ready, whoever they are from. The queue is in the server
+  (`TandemReplyTurns.ts`), for the subscription and the call alike. The Mac's helper and, on Windows,
+  the desktop app only play: they tell the server when a reply is over (`reply-over`), and must also
+  tell it when one was cut off, couldn't play or lost its sound device, as nothing else ends the wait
+  and there is no timeout. While replies wait:
+  - a bubble's newer reply replaces its older one, and what a popped bubble had to say is dropped;
+    Tandem's own thread keeps all of its replies;
+  - the user cutting off the one being said puts the others on cards, and Stop drops them
+    (`WAITING_ONCE_CUT`); they stay readable in their threads. Talking in the pause before the next
+    one, while it is still being made, does the same to that one: the player then has no reply to
+    name, so it sends a `reply-over` without a number;
+  - a bubble's question isn't said any more once its step was answered, as from its card;
+  - what the thread asks counts as asked once it is heard or shown, so no earlier yes answers it. The
+    session reads what a bubble says at once, as an approval card doesn't wait for the voice.
+
+  With the live session off a new reply still cuts off the one before.
 
 ## Irreversible steps and approval (decided)
 
@@ -435,7 +452,8 @@ command. Apple's recognizer has no sign of its own for that: `volatileRange` onl
 was given. It is done when all that was said is final, which happens by itself a second or two into a
 pause; or, while someone talks on, when words come from a second past what the call left; or when it was
 given 3 seconds past that and had nothing to say. It is not asked to finish while it
-catches up.
+catches up. If the first words end a second or more past what the call left, it heard nothing in that: when
+it had heard it, a result ended 0.84 s past it at most, with the call dropped 0.15 s into the first word.
 
 **In a pause, two recognizers.** Apple's recognizer, asked to finish in a pause
 (`SpeechAnalyzer.finalize(through:)`), often loses or garbles what is said within the next second: 29 of
@@ -479,6 +497,9 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   app, which has the microphone, acts on it. Windows doesn't show a low-level hook the keys pressed
   over a window running as administrator, so the gesture does nothing there. It hides a release too,
   so during a hold the helper also asks Windows whether the key is still down.
+- **Mac:** when macOS switched the event tap off for a while, the helper asks whether Control is still
+  down. By reading only: a Control held through screen sharing or remapping software might look
+  released then, which ends the hold.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
