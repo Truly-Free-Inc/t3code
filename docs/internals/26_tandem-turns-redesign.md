@@ -149,9 +149,10 @@ fallback that needs neither the cluster nor a thread.
   rules, one per goal. It drives the screen only through the control queue.
 - **Control queue (in the session, in front of `DesktopControl.act`).** Owns the screen lease and
   slices.
-- **What the server enforces.** Stops, the lease and, as today, the `t3_thread_send` forwarding
-  gate. Outward GUI actions before "finished" stay agent policy, as in doc 21, which rejected a
-  global blocker in the helper. A server gate for them would be a new safeguard (open question 9).
+- **What the server enforces.** Stops, the lease, the `t3_thread_send` forwarding gate, and a
+  bubble's prepare-only mode through tool fences on outward tools that can be named exactly.
+  Outward GUI actions (clicks and keys) before "finished" stay governed by the rules, as in doc 21,
+  which rejected a global blocker in the helper (open question 9).
 
 ## The call: orchestrator on our cluster (decided)
 
@@ -189,7 +190,7 @@ a request), the end of a message, and a bubble report. Each generation is a shor
 of actions: `start` (a bubble), `add` (to a bubble at its next safe step), `steer` (a conflict:
 cancel the bubble's slice and restart it with the fix), `merge`, `pop`, `reply` (a brief answer,
 shown and spoken), `ignore`. A generation at a pause start whose pause does not last is replaced by
-the next one; only reversible actions (`start` an unarmed bubble, `ignore`) apply before the pause
+the next one; only reversible actions (`start` a prepare-only bubble, `ignore`) apply before the pause
 completes.
 
 **Model.** Qwen3-8B (Q4) on a llama.cpp server, one slot per caller (16 slots on a mini), fed each
@@ -299,40 +300,82 @@ connection drops, the session runs the earlier design for as long as needed:
 Bubbles, the board and the queue do not change between paths. Which path is live is shown on the
 pill and logged.
 
-## Bubbles
+## Bubbles (decided: a bubble kind of thread)
 
-**What a bubble is.** A normal thread in the Tandem group, running the planner model with the Tandem
-rules, started by the session. It reuses everything a planner does today (every provider, all
-Tandem tools, steering, restarts, the ledger's links and pings) and is the record the user opens
-later. To beat startup cost, the session keeps one warm worker ready and starts the next when it is
-taken. An in-run subagent is the alternative for small reads, but it is provider-specific and
-cannot be steered or popped on its own, so it is not the default.
+**What a bubble is.** A thread of a new kind, `kind: "bubble"`, from the start. It runs on the same
+engine as every thread (provider sessions, persistence, resume, transcripts, tool fences), with the
+planner model on the user's subscription and the Tandem rules. It is owned by the Tandem session
+and shown on its board: hidden from the sidebar, no notifications, no task-ping watching, cheap to
+create. To beat provider startup cost the session keeps one warm bubble ready and starts the next
+when it is taken.
 
-Threads are heavy: event-sourced history, a provider session and subscription usage each, and a
-sidebar row. Mitigations: bubbles live in a snoozed group, start only on a `start` action (not per draft),
-and a cap on live bubbles is open question 7.
+**Why a kind and not a hidden thread.** Bot chats are today's precedent for threads that behave
+differently, and they are told apart only by an id prefix (`isPersistentBotChat`, `thread:bot:`),
+checked separately in the web sidebar, command palette, composer menus and elsewhere. Each place
+that forgets the check is a bug. `kind` is a field on the thread shell in `packages/contracts`
+(default `"thread"`), so every projection, query and client filters on one value, and a new thread
+feature has to decide what it does with bubbles.
 
-**Before finished.** A bubble spawned on a draft is unarmed: it may read, look, search, open and
-navigate, and type into a field without submitting. As today, the rules tell it so and the server
-gates only `t3_thread_send` forwarding; unarmed is a label the rules and the queue read, not a new
-block. The final arms every bubble whose goal it still supports.
+**First-class operations**, all `TandemSession` service methods (so MCP tools and scheduled tasks
+reach them) recorded as thread events:
 
-**Merge.** Two bubbles have the same goal when the orchestrator says so. The older one (or the one
-further along) survives; the other's findings go to it as one steer, and the other pops. Findings
-are short notes the bubble wrote (what it opened, what it found, a draft it prepared), not its
-transcript.
+- **Read and prepare only, until finished.** A bubble starts in this mode and the final utterance
+  that still supports its goal lifts it. While it holds, the engine's tool fences refuse outward
+  tools that can be named exactly: `t3_thread_send` forwarding, message and email sends, and other
+  MCP tools marked as writes to someone else. Clicks and keys on the screen cannot be classified
+  exactly (doc 21 rejected a global send blocker in the helper for that reason), so GUI sends stay
+  governed by the rules in this mode (open question 9).
+- **Merge.** Two bubbles have the same goal when the orchestrator says so. The older one (or the one
+  further along) survives; the other's findings go to it as one steer, and the other pops. Findings
+  are short notes the bubble wrote (what it opened, what it found, a draft it prepared), not its
+  transcript.
+- **Pop.** Later words contradict a bubble's goal: it stops at once if it holds the lease
+  (out-of-band `cancel`), else its run is interrupted. In prepare-only mode it did only reversible
+  things; the screen is left as it is. The thread is archived and the session log gets one line:
+  when, the goal, and why it popped.
+- **Promote.** A bubble that starts lasting work becomes a normal, visible thread: it changes code
+  or opens a worktree, starts a long task, links a pull request, delegates, or the user asks to
+  reopen it. Promotion flips `kind` to `"thread"`, gives it a title, and from then on every thread
+  feature applies. It is one-way; the way out of a promoted thread is the normal archive, and the
+  board shows it as promoted with a link.
+- **Land.** A bubble with its answer either acts (out of prepare-only, through the queue) or
+  reports it with `tandem_speak_reply`, tagged with its id. The report is an event: the orchestrator
+  decides what is shown and spoken.
+- **Correct.** A `steer` action cancels the bubble's slice and restarts its run with
+  `mode: "restart"`, carrying the correction and the bubble's findings.
 
-**Pop.** Later words contradict a bubble's goal: it stops at once if it holds the lease (out-of-band
-`cancel`), else its run is interrupted. Being unarmed, it did only reversible things; the screen is
-left as it is. A popped bubble's thread stays, archived with the group.
+**The session log** is a small persisted file next to the ledger (`<stateDir>`), one line per
+bubble that popped, merged or was promoted: ids, time, goal, outcome. It holds no transcript.
 
-**Land.** A bubble with its answer either acts (armed, through the queue) or reports it with
-`tandem_speak_reply`, tagged with its id. The report is an event: the orchestrator decides what is
-shown and spoken.
+### Every thread feature, and the rule for bubbles
 
-**Correct.** A correction ("not that person, the other one") is a conflict. The orchestrator names
-the bubble with a `steer` action; the session cancels its slice and restarts its run with `mode: "restart"`, carrying the
-correction and the bubble's findings.
+This is where the bugs will hide. Each feature filters on `kind`; the default for an unlisted
+feature is "bubbles excluded until promoted".
+
+| Thread feature                                                                    | Rule for a bubble                                                                                                                                 |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sidebar, thread lists on all four clients, command palette, home and recent lists | Hidden. Shown only on the Tandem board, with a link that opens its transcript read-only.                                                          |
+| Search (`ThreadSearch`, `t3_thread_search`)                                       | Excluded by default; included only when the search asks for bubbles (the board's own search).                                                     |
+| `t3_thread_list` / `t3_thread_read` / `t3_thread_send`                            | Not listed. Readable by id. Sends only from the session; an agent's send to a bubble is refused with a reason pointing at the session.            |
+| Sharing (Ping shares, guest share links)                                          | Not shareable. Promote first.                                                                                                                     |
+| Archive                                                                           | Popped and merged-away bubbles are archived automatically. Archived bubbles never appear in the archive list; the session log is their record.    |
+| Settle, snooze, pin, active ordering, auto-settle                                 | Not applied: the board owns a bubble's state. Promotion starts it as an active thread.                                                            |
+| Unread and last-visited markers                                                   | Not tracked.                                                                                                                                      |
+| Notifications (desktop, mobile push, run-finished and input-needed alerts)        | None. A bubble that needs input sends a bubble report to the orchestrator instead.                                                                |
+| Tandem task-ping watcher (`pingsOf` / `onPing`)                                   | Not watched: the session already gets every bubble report. Ledger tasks link promoted threads, which are watched as today.                        |
+| `delegate_task` and subagents                                                     | A bubble delegating is lasting work: it is promoted first, then the delegate links to the promoted thread. A bubble is never a delegation target. |
+| Pull request and issue linking                                                    | Linking promotes the bubble first.                                                                                                                |
+| Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Opening a worktree or changing code promotes. Checkpoints work as on any thread.                              |
+| Thread groups (`t3_thread_group`, the Tandem group)                               | Not a group member; the board is the grouping. Promoted threads join the Tandem group.                                                            |
+| Title generation                                                                  | Skipped; the orchestrator's one-line goal is the title. Promotion generates a real title.                                                         |
+| Forks, handoff, transfer, move to another environment                             | Promote first.                                                                                                                                    |
+| Scheduled tasks                                                                   | Cannot target a bubble.                                                                                                                           |
+| Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.              |
+| Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                       |
+| Problem reports                                                                   | Included, marked `kind: "bubble"`.                                                                                                                |
+| `t3_thread_send` forwarding gate (pill message id counts as the user's)           | Unchanged: messages the session sends carry pill message ids, so a bubble's allowed forward still counts as the user's.                           |
+| Product analytics                                                                 | Counted as bubbles, separately from threads.                                                                                                      |
+| Bot chats                                                                         | Unrelated kind. Bot chats keep their own rules.                                                                                                   |
 
 ## Control queue
 
@@ -347,7 +390,7 @@ correction and the bubble's findings.
   vanished. With a direct Holo URL, `truhub_prefetch` warms the click finder on waiting plans.
   Through TruSphere there is no prefetch, one lookup at a time for everyone, and `move` to a
   description fails, so pre-planning saves less there.
-- **Order.** Corrections first, then armed bubbles, then unarmed ones, first come first served
+- **Order.** Corrections first, then finished bubbles, then prepare-only ones, first come first served
   within each.
 - **The pointer.** Borrowed per lease and restored when no bubble is waiting, so the cursor does not
   fly home between interleaved slices.
@@ -407,10 +450,10 @@ type TandemSessionState = {
 type Bubble = {
   id: string; // "b-<uuid>"
   goal: string; // one line, orchestrator-written
-  threadId: ThreadId; // the worker thread, the record
+  threadId: ThreadId; // a thread with kind: "bubble", the record
   events: Array<string>; // the events it came from
   state: "preparing" | "waiting" | "driving" | "landed" | "popped";
-  armed: boolean; // true once a final still supports its goal
+  prepareOnly: boolean; // true until a final still supports its goal
   findings: Array<string>; // short notes, shared on merge
   plan: Array<DesktopStepInput>; // next steps, described targets
   planFrameAt?: number;
@@ -420,7 +463,7 @@ type Bubble = {
 
 type QueueEntry = {
   bubbleId: string;
-  kind: "correction" | "armed" | "unarmed";
+  kind: "correction" | "finished" | "prepare-only";
   enqueuedAt: number;
 };
 
@@ -522,7 +565,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
 2. **Actions and the fallback.** All actions, explicit-stop-only interrupts, `steer` as cancel and
    restart, the helper's `cancel` reader, subject-change clear, pings to the board. The fallback
    path (local hearing, events, early packets, the warm subscription model) behind the same actions.
-3. **Bubbles.** Worker threads with a warm spare, unarmed until final, merge and pop, findings,
+3. **Bubbles.** The `kind: "bubble"` thread with every row of the feature table, a warm spare,
+   prepare-only until final, merge, pop, promote, the session log, findings,
    landing, ledger tasks for long jobs. Board views on all clients.
 4. **Control queue.** Lease, slices, per-lease pointer, pre-planned described steps with re-look,
    parallel non-screen work.
@@ -552,14 +596,16 @@ phases in this doc; each ships behind the setting and a person turns it on.
    back to Apple `SpeechTranscriber` when it is not installed?
 5. **What is shared on merge:** short findings notes (recommended), the survivor reading the
    other's thread, or prepared screen state only?
-6. **Queue fairness:** corrections first, then armed, then unarmed is the proposal. Slice length?
+6. **Queue fairness:** corrections first, then finished, then prepare-only bubbles is the proposal. Slice length?
    Should a bubble that has waited long jump ahead?
 7. **Limits on speculative bubbles:** a cap on live bubbles, or none?
 8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
    someone has several subscriptions?
-9. **New safeguards, only if you want them:** a server block on outward GUI actions from an unarmed
-   bubble, or a bubble confirming a contact name when the transcript is uncertain. Neither is in the
-   design unless you ask.
+9. **Prepare-only and the screen:** tool fences cover outward tools that can be named; GUI clicks
+   and keys stay under the rules. Should prepare-only also fence some `desktop_act` lines (for
+   example `press return` in a messaging app), knowing doc 21 found that breaks navigation and
+   still misses buttons? And would you like a bubble to confirm a contact name when the transcript
+   is uncertain? Neither is in the design unless you ask.
 10. **Replies:** always spoken and shown, or spoken only when the user spoke? A timed fade in
     addition to clearing on subject change?
 11. **The decision engine on the fallback:** make it the board judge (measured 351 ms median warm,
@@ -573,3 +619,5 @@ phases in this doc; each ships behind the setting and a person turns it on.
     Google")? This would be new, so it is not in the design unless you ask.
 15. **How long a pause ends a message:** now the largest delay. Start at Nova's 1.1 s and tune from
     real use, or measure first?
+16. **The promotion triggers:** code changes or a worktree, a long task, a linked pull request, a
+    delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
