@@ -1,3 +1,15 @@
+import {
+  matchPingCommands,
+  parsePingCommand,
+  pingCommandQuery,
+  type PingCommand,
+} from "@t3tools/client-runtime/state/ping-commands";
+import {
+  matchPingGroupTargets,
+  pingGroupMentionFields,
+  pingGroupMentionsIn,
+  type PingGroupTarget,
+} from "@t3tools/client-runtime/state/ping-mentions";
 import { pingBotCommands, pingEmojiMatches } from "@t3tools/client-runtime/state/ping-emoji";
 import { PingEmojiGlyph, usePingEmoji } from "./ping/PingEmojiAdminImages";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
@@ -6,8 +18,9 @@ import type {
   TeamRelayAttachment,
   TeamRelayChatOverview,
   TeamRelayChatPerson,
+  TeamRelayGroupMention,
 } from "@t3tools/contracts/teamRelayChat";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   AtSignIcon,
   BotIcon,
@@ -15,6 +28,7 @@ import {
   LoaderIcon,
   PaperclipIcon,
   PlusIcon,
+  UsersIcon,
   XIcon,
 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -57,6 +71,7 @@ import {
   TeamRelaySendButton,
 } from "./TeamRelayComposerToolbar";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { PingCommandOption, PingGroupOption } from "./ping/PingSlashMenu";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
 // At rest the edge is the divider token, so the box never outshines the messages; only a
@@ -74,9 +89,26 @@ export interface TeamRelayComposerSubmit {
   readonly content: string;
   readonly bot?: string;
   readonly mentions: ReadonlyArray<string>;
+  readonly groupMention?: TeamRelayGroupMention;
+  /** User groups it mentions, by id. */
+  readonly userGroups?: ReadonlyArray<string>;
   readonly attachments: ReadonlyArray<TeamRelayAttachment>;
   readonly clientOperationId: string;
 }
+
+/** What a slash command did: it sends `content`, it's finished, or it kept the draft to fix. */
+export type PingCommandOutcome =
+  | { readonly _tag: "message"; readonly content: string }
+  | { readonly _tag: "done" }
+  | { readonly _tag: "keep" };
+
+export interface TeamRelayComposerCommands {
+  readonly list: ReadonlyArray<PingCommand>;
+  /** Runs the command a draft holds; null when the draft is a message. */
+  readonly run: (text: string, picked: PingDraft["picked"]) => Promise<PingCommandOutcome | null>;
+}
+
+const NO_GROUPS: ReadonlyArray<PingGroupTarget> = [];
 
 /**
  * The message box: `@` opens a picker of people and bots, files upload as they're picked and
@@ -106,6 +138,8 @@ export function TeamRelayComposer({
   onEscape,
   onTyping,
   invite,
+  commands,
+  groups = NO_GROUPS,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -136,8 +170,13 @@ export function TeamRelayComposer({
   readonly onTyping?: (() => void) | undefined;
   /** "Invite to The Hub thread…" in the + menu; `disabled` says why it can't be used here. */
   readonly invite?: { readonly onInvite: () => void; readonly disabled?: string } | undefined;
+  /** Slash commands; without them a leading `/` is text. */
+  readonly commands?: TeamRelayComposerCommands | undefined;
+  /** Mentions of everyone or a user group that this person can use here. */
+  readonly groups?: ReadonlyArray<PingGroupTarget> | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const listId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -172,41 +211,67 @@ export function TeamRelayComposer({
   const shortcode =
     dismissedAt !== caret && /(?:^|\s):([a-z0-9_+-]{1,40}:?)$/i.exec(draft.slice(0, caret));
   const custom = usePingEmoji();
-  const commands =
+  const botCommands =
     allowMentions && groupId
       ? pingBotCommands(overview.channels.find((c) => c.groupId === groupId)?.botCommands)
       : [];
   const commandName = draft.startsWith("/") ? draft.split(/\s/, 1)[0] : undefined;
-  const matches = commands.filter((c) => "/" + c.name === commandName);
-  const command = selectedCommand
-    ? matches.find((c) => c.id === selectedCommand)
-    : matches.length === 1
-      ? matches[0]
+  const botMatches = botCommands.filter((c) => "/" + c.name === commandName);
+  const botCommand = selectedCommand
+    ? botMatches.find((c) => c.id === selectedCommand)
+    : botMatches.length === 1
+      ? botMatches[0]
       : undefined;
-  const slash = commands.length > 0 && dismissedAt !== caret && /^\/[a-z-]*$/.test(draft);
-  const candidates = slash
-    ? commands.filter((c) => c.name.startsWith(draft.slice(1))).slice(0, 8)
-    : mention
-      ? mentionCandidates(mention.query, overview, members).filter(
-          (person) => !inDm || !person.bot || members.includes(person.pubkey),
-        )
-      : shortcode
-        ? [...pingEmojiMatches(custom, shortcode[1]!, 8), ...emojiMatches(shortcode[1]!, 8)].slice(
-            0,
-            8,
-          )
-        : [];
+  const commandQuery =
+    (commands || botCommands.length > 0) && dismissedAt !== caret && !sending
+      ? pingCommandQuery(draft, caret)
+      : null;
+  const command = commands ? parsePingCommand(draft, commands.list)?.command : null;
+  // A command that sends nothing only acts on the people it names.
+  const notifies = !command || command.sends === true;
+  // A bot's command goes to that bot, so it can't mention a group.
+  const matchedGroups =
+    mention && notifies && !botCommand
+      ? matchPingGroupTargets(mention.query, groups).map((group) => ({ group }))
+      : [];
+  const isExact = ({ group }: { readonly group: PingGroupTarget }) =>
+    group.handle.toLowerCase() === mention?.query.toLowerCase();
+  const candidates =
+    commandQuery !== null
+      ? [
+          ...matchPingCommands(commandQuery, commands?.list ?? []).map((match) => ({
+            command: match,
+          })),
+          ...botCommands.filter((c) => c.name.startsWith(commandQuery)).slice(0, 8),
+        ]
+      : mention
+        ? [
+            ...matchedGroups.filter(isExact),
+            ...mentionCandidates(mention.query, overview, members)
+              .filter((person) => !inDm || !person.bot || members.includes(person.pubkey))
+              // Leaves the groups in view when nothing narrows the list yet.
+              .slice(0, Math.max(8 - matchedGroups.length, 4)),
+            ...matchedGroups.filter((match) => !isExact(match)),
+          ]
+        : shortcode
+          ? [
+              ...pingEmojiMatches(custom, shortcode[1]!, 8),
+              ...emojiMatches(shortcode[1]!, 8),
+            ].slice(0, 8)
+          : [];
   const open = candidates.length > 0;
   const activeIndex = Math.min(active, Math.max(candidates.length - 1, 0));
   const mentioned = allowMentions
     ? mentionedPubkeys(draft, picked, overview).filter((key) => !inDm || members.includes(key))
     : [];
   const botsNotified =
-    mentioned.length === 0
+    mentioned.length === 0 || !notifies
       ? []
       : overview.people.filter(
           (person) => person.bot === true && mentioned.includes(person.pubkey),
         );
+  const groupsNamed =
+    allowMentions && notifies && !botCommand ? pingGroupMentionsIn(draft, groups, picked) : [];
   const canSend =
     !busy &&
     !sending &&
@@ -231,11 +296,20 @@ export function TeamRelayComposer({
   };
 
   const pick = (person: (typeof candidates)[number]) => {
-    if ("help" in person) {
-      const text = "/" + person.name + " ";
-      changeDraft({ text });
-      setSelectedCommand(person.id);
+    if ("command" in person || "help" in person) {
+      const { name, args } = "command" in person ? person.command : person;
+      const text = `/${name}${args || "help" in person ? " " : ""}`;
+      changeDraft({ text: text + draft.slice(caret).trimStart() });
+      if ("help" in person) setSelectedCommand(person.id);
       select(text.length);
+      setActive(0);
+      return;
+    }
+    if ("group" in person) {
+      if (!mention) return;
+      const next = applyMention(draft, mention.start, caret, person.group.handle);
+      changeDraft({ text: next.text });
+      select(next.caret);
       setActive(0);
       return;
     }
@@ -285,15 +359,28 @@ export function TeamRelayComposer({
 
   const send = async (skipBotCheck = false) => {
     if (!canSend) return;
-    if (!command && (matches.length || selectedCommand)) {
+    if (!botCommand && (botMatches.length || selectedCommand)) {
       setFailure(gt`Choose a bot from the slash menu before sending.`);
       return;
     }
-    if (command && attachments.length) {
+    if (botCommand && attachments.length) {
       setFailure(gt`Remove attachments before sending a bot command.`);
       return;
     }
-    const content = draft.trim();
+    let content = draft.trim();
+    if (commands && !botCommand) {
+      setSending(true);
+      const outcome = await commands.run(draft, picked);
+      setSending(false);
+      if (outcome?._tag === "keep") return;
+      if (outcome?._tag === "done") {
+        // Files picked for a message stay for the next one.
+        changeDraft({ text: "", picked: [] });
+        setCaret(0);
+        return;
+      }
+      if (outcome) content = outcome.content;
+    }
     if (!skipBotCheck && groupId !== null) {
       const outside = botsNotified.filter((bot) => !members.includes(bot.pubkey));
       if (outside.length > 0) {
@@ -308,9 +395,10 @@ export function TeamRelayComposer({
     setOperation(op);
     setSending(true);
     const ok = await onSubmit({
-      ...(command ? { bot: command.bot } : {}),
+      ...(botCommand ? { bot: botCommand.bot } : {}),
       content,
       mentions: mentioned,
+      ...pingGroupMentionFields(groupsNamed),
       attachments,
       clientOperationId: op.id,
     });
@@ -393,21 +481,28 @@ export function TeamRelayComposer({
               }}
             >
               {open ? (
-                <div className="absolute start-3 end-3 bottom-full z-20 mb-1 max-w-80 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg">
+                <div
+                  className={cn(
+                    "absolute start-3 end-3 bottom-full z-20 mb-1 max-w-80 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg",
+                    (commandQuery !== null || matchedGroups.length > 0) && "max-w-md",
+                  )}
+                >
                   {/* An opaque base, so the elevated tint stays readable over messages. */}
                   <div className="bg-messaging-elevated">
                     <p
                       aria-hidden
                       className="px-3 pt-2 pb-1 font-medium text-messaging-muted text-xs"
                     >
-                      {slash ? gt`Bot commands` : mention ? gt`People` : gt`Emoji`}
+                      {commandQuery !== null ? gt`Commands` : mention ? gt`People` : gt`Emoji`}
                     </p>
                     <ul
+                      // A new list for each search, so it opens scrolled to its first match.
+                      key={commandQuery ?? mention?.query}
                       id={listId}
                       role="listbox"
                       aria-label={
-                        slash
-                          ? gt`Bot commands`
+                        commandQuery !== null
+                          ? gt`Commands`
                           : mention
                             ? gt`People and bots to mention`
                             : gt`Emoji`
@@ -423,13 +518,18 @@ export function TeamRelayComposer({
                                 ? person.id
                                 : "emoji" in person
                                   ? person.emoji
-                                  : person.pubkey
+                                  : "command" in person
+                                    ? person.command.id
+                                    : "group" in person
+                                      ? `@${person.group.handle}`
+                                      : person.pubkey
                             }
                             id={`${listId}-${index}`}
                             role="option"
                             aria-selected={selected}
                             className={cn(
                               "flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm",
+                              "command" in person && "h-11",
                               selected && "bg-messaging-selected",
                             )}
                             onPointerMove={() => {
@@ -440,7 +540,11 @@ export function TeamRelayComposer({
                               pick(person);
                             }}
                           >
-                            {"help" in person ? (
+                            {"command" in person ? (
+                              <PingCommandOption command={person.command} />
+                            ) : "group" in person ? (
+                              <PingGroupOption target={person.group} />
+                            ) : "help" in person ? (
                               <>
                                 <strong>/{person.name}</strong>
                                 <span className="truncate font-medium">
@@ -523,10 +627,30 @@ export function TeamRelayComposer({
                   ))}
                 </div>
               ) : null}
-              {botsNotified.length > 0 ? (
+              {botsNotified.length > 0 || groupsNamed.length > 0 ? (
                 <p className="flex flex-wrap items-center gap-1 px-3 pt-2 text-messaging-muted text-xs">
-                  <BotIcon aria-hidden className="size-3.5" />
-                  {gt`Will notify: ${{ bots: botsNotified.map((bot) => `@${bot.displayName}`).join(", ") }}`}
+                  {botsNotified.length > 0 ? (
+                    <BotIcon aria-hidden className="size-3.5" />
+                  ) : (
+                    <UsersIcon aria-hidden className="size-3.5" />
+                  )}
+                  {gt`Will notify: ${{
+                    bots: [
+                      ...botsNotified.map((bot) => `@${bot.displayName}`),
+                      ...groupsNamed.map(
+                        ({ handle, count }) =>
+                          `@${handle} (${count === 1 ? gt`1 person` : gt`${{ count }} people`})`,
+                      ),
+                    ].join(", "),
+                  }}`}
+                </p>
+              ) : null}
+              {command?.args && commandQuery === null ? (
+                <p id={`${listId}-usage`} className="px-3 pt-2 text-messaging-muted text-xs">
+                  <span className="font-medium text-foreground">
+                    /{command.name} {m(command.args)}
+                  </span>{" "}
+                  {m(command.help)}
                 </p>
               ) : null}
               <textarea
@@ -541,9 +665,13 @@ export function TeamRelayComposer({
                 autoFocus={autoFocus}
                 aria-controls={open ? listId : undefined}
                 aria-autocomplete="list"
+                aria-describedby={
+                  command?.args && commandQuery === null ? `${listId}-usage` : undefined
+                }
                 aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
                 onChange={(event) => {
-                  if (event.currentTarget.value.trim() !== "") onTyping?.();
+                  const { value } = event.currentTarget;
+                  if (value.trim() !== "" && !(commands && value.startsWith("/"))) onTyping?.();
                   changeDraft({ text: event.currentTarget.value });
                   setActive(0);
                   setCaret(event.currentTarget.selectionStart);
@@ -569,12 +697,24 @@ export function TeamRelayComposer({
                     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                       event.preventDefault();
                       const step = event.key === "ArrowDown" ? 1 : -1;
-                      setActive((activeIndex + step + candidates.length) % candidates.length);
+                      const next = (activeIndex + step + candidates.length) % candidates.length;
+                      setActive(next);
+                      event.currentTarget.ownerDocument
+                        .getElementById(`${listId}-${next}`)
+                        ?.scrollIntoView({ block: "nearest" });
                       return;
                     }
                     if (!event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
                       event.preventDefault();
-                      pick(candidates[activeIndex]!);
+                      const choice = candidates[activeIndex]!;
+                      if (
+                        event.key === "Enter" &&
+                        "command" in choice &&
+                        choice.command.name === commandQuery &&
+                        !choice.command.needsArgs
+                      )
+                        void send();
+                      else pick(choice);
                       return;
                     }
                     if (event.key === "Escape") {

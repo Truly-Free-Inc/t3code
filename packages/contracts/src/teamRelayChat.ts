@@ -104,6 +104,14 @@ export const TeamRelayForwardSource = Schema.Union([
 ]);
 export type TeamRelayForwardSource = typeof TeamRelayForwardSource.Type;
 
+/** A mention of everyone in a channel, or everyone there who is online (tag `t3_mention`). */
+export const TeamRelayGroupMention = Schema.Literals(["channel", "here", "everyone"]);
+export type TeamRelayGroupMention = typeof TeamRelayGroupMention.Type;
+
+const UserGroupId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
+/** What people type after `@` for a user group, made from its name. */
+const UserGroupHandle = Schema.String.check(Schema.isPattern(/^[\p{L}\p{N}_.-]{1,64}$/u));
+
 /**
  * A forwarded message's snapshot of the original, taken when it was forwarded (tag
  * `["t3_forward", json]`). The forwarder signs the copy; `origin` lets a viewer who can read the
@@ -272,6 +280,11 @@ export const TeamRelayChatMessage = Schema.Struct({
   replyCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   /** People and bots the message mentions (NIP-27 `p` tags). */
   mentions: Schema.optionalKey(Schema.Array(Pubkey)),
+  groupMention: Schema.optionalKey(TeamRelayGroupMention),
+  /** User groups it mentions (tag `t3_group`); their members are in `mentions`. */
+  userGroups: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: UserGroupId, handle: UserGroupHandle })),
+  ),
   reactions: Schema.optionalKey(Schema.Array(TeamRelayReaction)),
   /** Pinned in its channel (kind 39010). */
   pinned: Schema.optionalKey(Schema.Boolean),
@@ -377,8 +390,11 @@ export const TeamRelayChatChannel = Schema.Struct({
   manualUnreadAfterEventId: Schema.optionalKey(EventId),
   /** Archived channels are read-only until restored; their content is kept forever. */
   archived: Schema.optionalKey(Schema.Boolean),
+  /** Only channel admins may post outside threads (39000 `posting`). */
   posting: Schema.optionalKey(Schema.Literal("admins")),
+  /** Only channel admins may mention everyone here (39000 `mention_all`). */
   mentionAll: Schema.optionalKey(Schema.Literal("admins")),
+  /** This person is one of those admins. */
   admin: Schema.optionalKey(Schema.Boolean),
   webhookRestriction: Schema.optionalKey(Schema.Literals(["archived", "admins"])),
   botCommands: Schema.optionalKey(Schema.Array(PingRegistration)),
@@ -416,6 +432,20 @@ export const TeamRelayChatOverview = Schema.Struct({
   ),
   /** Display names from profiles this person may see. */
   people: Schema.Array(TeamRelayChatPerson),
+  /**
+   * User groups this person can mention, with each member's main key. The relay tells only org
+   * admins who is in a group, so for anyone else it is absent.
+   */
+  userGroups: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: UserGroupId,
+        name: Schema.String,
+        handle: UserGroupHandle,
+        members: Schema.Array(Pubkey),
+      }),
+    ),
+  ),
 });
 export type TeamRelayChatOverview = typeof TeamRelayChatOverview.Type;
 
@@ -484,6 +514,8 @@ export const TeamRelayChatEvent = Schema.Union([
     key: Schema.String,
     message: TeamRelayChatMessage,
     inThread: Schema.Boolean,
+    /** It mentions everyone, this person included: for `@here`, they were online as it arrived. */
+    groupMentioned: Schema.optionalKey(Schema.Literal(true)),
   }),
   /** Refetch the overview. A directory change also invalidates other open people pickers. */
   Schema.TaggedStruct("overviewChanged", { people: Schema.optionalKey(Schema.Literal(true)) }),
@@ -594,6 +626,10 @@ export const TeamRelayChatAction = Schema.Union([
     alsoToChannel: Schema.optionalKey(Schema.Boolean),
     /** Mentioned people and bots, one NIP-27 `p` tag each; a mention wakes a bot. */
     mentions: Schema.optionalKey(Schema.Array(Pubkey)),
+    /** Mentions everyone in the channel, or everyone online; never wakes a bot. */
+    groupMention: Schema.optionalKey(TeamRelayGroupMention),
+    /** User groups to mention, by id; the server names their members who are in the channel. */
+    userGroups: Schema.optionalKey(Schema.Array(UserGroupId).check(Schema.isMaxLength(20))),
     clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   /**
@@ -722,6 +758,14 @@ export const TeamRelayChatAction = Schema.Union([
   Schema.TaggedStruct("leaveThread", { groupId: GroupId }),
   /** The person used a client just now (at most once a minute): keeps their presence online. */
   Schema.TaggedStruct("reportActivity", {}),
+  /**
+   * Sets this person's presence by hand. `away` lasts until it is taken back; Do Not Disturb
+   * ends at `doNotDisturbUntil` (epoch milliseconds), or now when that is null.
+   */
+  Schema.TaggedStruct("setPresence", {
+    away: Schema.optionalKey(Schema.Boolean),
+    doNotDisturbUntil: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  }),
   /** The person is typing in a channel, DM or shared thread (never a confidential DM). */
   Schema.TaggedStruct("typing", { groupId: GroupId }),
 ]);
