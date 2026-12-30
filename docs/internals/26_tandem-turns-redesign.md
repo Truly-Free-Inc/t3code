@@ -347,7 +347,8 @@ dictation offers first, turns it into words. English only.
   version is final and hearing goes on after it.
 - **A finished utterance ends at the pause after its last word,** not when the call told that word.
   Recognition can guess a word before all of it was said, and the rest of it would come back as a new
-  command ("Thursday afternoon." then "Afternoon, but only if").
+  command ("Thursday afternoon." then "Afternoon, but only if"). If the call finishes while an untold
+  word is being said, a drop before it tells that word can still lose it.
 - **Asleep without a call, the microphone is closed,** as nothing there could hear the user come back.
   It opens again when the next call is ready, and never from off.
 - **Nobody downloads the model but the person,** in Settings. Until it is there, a microphone that

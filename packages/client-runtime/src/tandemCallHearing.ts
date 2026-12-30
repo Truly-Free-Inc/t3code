@@ -22,11 +22,21 @@ const TOLD_WITHIN_MS = 3_000;
 /** A word is told before all of it was said, by less than this. */
 const LONGEST_REST_MS = 600;
 
+/** Words have shorter gaps than this in them. */
+const PAUSED_MS = 150;
+/** Less sound than this is no word. */
+const SOUND_MS = 60;
+
+/** The longest quiet between two moments of the call's audio. */
+type PauseIn = (fromMs: number, toMs: number) => { readonly atMs: number; readonly forMs: number };
+
 interface Span {
   readonly id: string;
   readonly start: number;
   /** How much audio the call had when it told the first word. */
   readonly firstMs: number;
+  /** Its first word isn't in the audio after the utterance before it. */
+  readonly isCut: boolean;
   /** Where it ended, once every word of it was settled. */
   end?: { readonly words: number; readonly ms: number } | undefined;
 }
@@ -41,10 +51,9 @@ export class TandemCallWords {
   /** How much audio the call had when a word last changed. That word may only have begun by then. */
   private changedMs = 0;
   private readonly callId: string;
-  private readonly pauseIn: (fromMs: number, toMs: number) => number;
+  private readonly pauseIn: PauseIn;
 
-  /** `pauseIn`: where the speaking stopped between two moments of the call's audio. */
-  constructor(callId: string, pauseIn: (fromMs: number, toMs: number) => number) {
+  constructor(callId: string, pauseIn: PauseIn) {
     this.callId = callId;
     this.pauseIn = pauseIn;
   }
@@ -89,7 +98,7 @@ export class TandemCallWords {
     }
     const now = spans.at(-1)!;
     const final = tail.length === 0 && words.length > now.start;
-    if (final) now.end = { words: words.length, ms: this.pauseIn(this.changedMs, audioMs) };
+    if (final) now.end = { words: words.length, ms: this.pauseIn(this.changedMs, audioMs).atMs };
     changed.push(this.utterance(now, final));
     return changed;
   }
@@ -110,9 +119,14 @@ export class TandemCallWords {
     return Math.max(ended, from - TOLD_WITHIN_MS);
   }
 
+  /** Whether the audio from there on has all of it. */
+  get isUnfinishedWhole() {
+    return this.spans.at(-1)?.isCut !== true;
+  }
+
   /** Where the audio that is in none of its words begins. */
   get untoldFromMs() {
-    return this.pauseIn(this.changedMs, this.changedMs + LONGEST_REST_MS);
+    return this.pauseIn(this.changedMs, this.changedMs + LONGEST_REST_MS).atMs;
   }
 
   private utterance({ id, start }: Span, final: boolean): CallUtterance {
@@ -125,8 +139,13 @@ export class TandemCallWords {
   }
 
   private begin(start: number) {
+    // Finished while this word was being said: with only quiet since, its sound is before that end.
+    const endMs = this.spans.at(-1)?.end?.ms;
+    const isCut =
+      endMs !== undefined &&
+      this.pauseIn(endMs, this.audioMs).forMs >= this.audioMs - endMs - SOUND_MS;
     this.count += 1;
-    this.spans.push({ id: `${this.callId}:${this.count}`, start, firstMs: this.audioMs });
+    this.spans.push({ id: `${this.callId}:${this.count}`, start, firstMs: this.audioMs, isCut });
     // A re-read reaches back a few utterances at most.
     if (this.spans.length > 8) this.spans.shift();
   }
@@ -174,7 +193,7 @@ export class UnheardAudio {
     return dropped;
   }
 
-  /** Where the longest quiet between two places in it begins, or the first of them without any. */
+  /** Where the longest quiet between two places in it begins, or the first of them if nobody paused. */
   pauseIn(from: number, to: number) {
     const all = new Uint8Array(this.bytes);
     let end = 0;
@@ -195,7 +214,8 @@ export class UnheardAudio {
       steps = level <= quiet ? steps + 1 : 0;
       if (steps > longest.steps) longest = { at: index + 1 - steps, steps };
     });
-    return from + longest.at * step;
+    const bytes = longest.steps * step;
+    return { at: bytes < pcmBytes(PAUSED_MS) ? from : from + longest.at * step, bytes };
   }
 
   take(): ReadonlyArray<HeardAudio> {

@@ -116,7 +116,8 @@ export class TandemCallConnection {
     this.callId = grant.callId;
     this.words = new TandemCallWords(grant.callId, (fromMs, toMs) => {
       const from = Math.max(0, pcmBytes(fromMs) - this.before);
-      return pcmMs(this.before + this.unheard.pauseIn(from, pcmBytes(toMs) - this.before));
+      const { at, bytes } = this.unheard.pauseIn(from, pcmBytes(toMs) - this.before);
+      return { atMs: pcmMs(this.before + at), forMs: pcmMs(bytes) };
     });
     this.tell = tell;
     const on: Parameters<OpenTandemCallSocket>[1] = {
@@ -163,8 +164,8 @@ export class TandemCallConnection {
    * call's words when some of it isn't there any more.
    */
   takeRest(): CallRest {
-    const { unfinished, unfinishedFromMs, untoldFromMs } = this.words;
-    const whole = this.before <= pcmBytes(unfinishedFromMs);
+    const { unfinished, isUnfinishedWhole, unfinishedFromMs, untoldFromMs } = this.words;
+    const whole = isUnfinishedWhole && this.before <= pcmBytes(unfinishedFromMs);
     this.keepFrom(unfinished === undefined || whole ? unfinishedFromMs : untoldFromMs);
     const saidMs = untoldFromMs - pcmMs(this.before);
     const audio = this.unheard.take();

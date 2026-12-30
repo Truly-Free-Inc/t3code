@@ -779,6 +779,28 @@ it("a long utterance is heard again as one, and what follows its pause is anothe
   ]);
 });
 
+it("a word that was being said when the call finished the one before it is kept", () => {
+  const { microphone, said, join, speak, words, heardHere } = setup();
+  microphone.localHearing(true);
+  microphone.toggle();
+  const relay = join("a");
+  // "are", then "incomplete" and a pause, whose first half would be another word.
+  speak(60, 60, 61, 61, 61, 61, 61, 61, 1, 1);
+  words(relay, 1, 300, [], ["are"]);
+  words(relay, 2, 1_000, ["are"], []);
+  speak(1);
+  words(relay, 3, 1_100, ["are"], ["incomplete"]);
+  speak(62, 62);
+  words(relay, 4, 1_300, ["are"], ["incomplete", "no"]);
+  speak(1, 1, 63);
+  relay.on.closed(1006);
+  expect(heardHere.filter((piece) => piece !== 1)).toEqual([63]);
+  expect(said.filter((event) => (event as { event: string }).event === "utterance")).toEqual([
+    expect.objectContaining({ id: "a:1", text: "are" }),
+    expect.objectContaining({ id: "a:2", text: "incomplete no" }),
+  ]);
+});
+
 it("a held key that is told to sleep before its last words are in is let go", () => {
   const { microphone, said, speak, face } = setup();
   microphone.localHearing(true);
