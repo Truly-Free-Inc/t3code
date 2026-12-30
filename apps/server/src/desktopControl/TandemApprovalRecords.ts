@@ -108,7 +108,9 @@ export const ask = (
     return [...records, { approval, versions: [stepOf(step)] }];
   }
   if (sameStep(known.approval, step)) return records;
-  const { held, ...asked } = known;
+  // While their yes is being asked about, the model has read on, and it changed the step instead.
+  const { held, ...asked } =
+    known.held?.asked === undefined ? known : { ...known, held: undefined };
   const changed: ApprovalRecord = {
     ...asked,
     // A yes is for the version they saw; an instruction being said is for what it ends up as.
@@ -129,21 +131,26 @@ const kindOf = (bubbleId: string, { action }: Pick<Step, "action">) => `${bubble
 export const waiting = (records: Records) =>
   records.flatMap((record) =>
     isPending(record) && !isBeingSaid(record)
-      ? [record.approval.id, kindOf(record.approval.bubbleId, record.approval)]
+      ? [
+          record.approval.id,
+          record.approval.action,
+          kindOf(record.approval.bubbleId, record.approval),
+        ]
       : [],
   );
 
 /**
  * Whether approving this step answers one of those that waited. One of its kind is enough, as the
- * same decision can replace the step they were asked about.
+ * same decision can replace the step they were asked about, in `anyBubble` also by one elsewhere.
  */
 export const answersOne = (
   records: Records,
   bubbleId: string,
   step: Step,
   waited: ReadonlySet<string>,
+  anyBubble: boolean,
 ) =>
-  waited.has(kindOf(bubbleId, step)) ||
+  waited.has(anyBubble ? step.action : kindOf(bubbleId, step)) ||
   records.some((one) => isFor(step)(one) && waited.has(one.approval.id));
 
 /** What clients see: the question that is open, or else what was last approved. */
@@ -381,8 +388,11 @@ export const unreadable = (records: Records): Records =>
 
 /** The words from here on changed, and an approval that rested on one of them was none. */
 export const rewritten = (records: Records, from: number): Records =>
-  records.some(({ held }) => held !== undefined && held.read > from)
-    ? records.flatMap((record): Records => {
+  records.some(
+    ({ held, noAnswer = 0 }) => noAnswer > from || (held !== undefined && held.read > from),
+  )
+    ? records.flatMap((one): Records => {
+        const record = (one.noAnswer ?? 0) > from ? { ...one, noAnswer: from } : one;
         const { held } = record;
         if (held === undefined || held.read <= from) return [record];
         return held.words > from
@@ -448,6 +458,14 @@ export const settle = (
   }
   return { records: next, told: told.length === 0 ? undefined : told.join("\n\n"), questions };
 };
+
+/** They said more while it was asked about, so it is asked about again once its sentence has ended. */
+export const reopened = (records: Records, held: Held, read: number): Records =>
+  records.map((one) =>
+    one.held === held
+      ? { ...one, held: { ...held, read: Math.max(held.read, read), asked: undefined } }
+      : one,
+  );
 
 /** The answer to a question, undefined for none. The step waits on, unless they meant it. */
 export const answered = (

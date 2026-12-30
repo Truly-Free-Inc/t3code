@@ -436,7 +436,7 @@ export const make = Effect.gen(function* () {
     yield* carryOut(applied.effects, false);
     yield* Effect.forEach(applied.questions, (one) =>
       // Forked, as it takes a second and the board goes on meanwhile.
-      askIfMeant(one, TandemTranscript.sentenceOf(words, one.held.words - 1)).pipe(
+      askIfMeant(one, TandemTranscript.saidFrom(words, one.held.words - 1)).pipe(
         Effect.forkIn(scope),
       ),
     );
@@ -444,13 +444,20 @@ export const make = Effect.gen(function* () {
 
   const askIfMeant = Effect.fn("TandemSession.askIfMeant")(function* (
     question: TandemBoardLogic.Question,
-    sentence: string,
-  ) {
+    said: string,
+  ): Effect.fn.Return<void> {
     const stoppedAt = yield* stop.at;
-    const meant = yield* yesQuestion.ask(question.step, sentence);
+    const meant = yield* yesQuestion.ask(question.step, said);
     yield* Effect.gen(function* () {
       yield* dropRewritten;
       if ((yield* stop.at) !== stoppedAt) return;
+      const words = yield* Ref.get(transcript);
+      // What they said meanwhile can take it back, as in "yes" and then "actually no".
+      if (TandemTranscript.saidFrom(words, question.held.words - 1) !== said) {
+        const read = (yield* Ref.get(decisions)).findLast((one) => one.onAll && !one.rewritten);
+        yield* edit((now) => TandemBoardLogic.reopened(now, question, read?.words ?? 0));
+        return yield* settleHeld;
+      }
       const applied = TandemBoardLogic.answered(yield* SubscriptionRef.get(state), question, meant);
       yield* SubscriptionRef.set(state, applied.state);
       yield* carryOut(applied.effects, false);

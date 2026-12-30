@@ -171,11 +171,13 @@ export const endOf = ({ dropped, words }: Transcript, index: number) => {
   return dropped + words.findLastIndex(({ source }) => source === word.source) + 1;
 };
 
-/** All of the utterance with word `index`. */
-export const sentenceOf = ({ dropped, words }: Transcript, index: number) => {
+/** All that was said from the start of the utterance with word `index` on. */
+export const saidFrom = ({ dropped, words }: Transcript, index: number) => {
   const source = words[index - dropped]?.source;
+  const first = words.findIndex((word) => word.source === source);
   return words
-    .filter((word) => word.source === source)
+    .slice(first === -1 ? words.length : first)
+    .filter((word) => !word.source.startsWith("typed:"))
     .map(({ text }) => text)
     .join(" ");
 };

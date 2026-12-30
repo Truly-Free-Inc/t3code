@@ -357,9 +357,12 @@ before the handler):
   the subscription gets the step and that one sentence, and says whether it was meant for the step
   (`TandemYesQuestion.ts`). That goes for every approval of a step that waited when the words were
   read, also one the call names an instruction: that label would let it out before the sentence ends.
-  An instruction that brings its own step isn't asked about. The question takes about a second and
-  holds up nothing else. When its answer comes, the approval counts only if the step still waits,
-  there was no Stop and the words weren't rewritten. After "other", an answer nobody can read or no
+  It goes for one in a slip or on a start too, and for a step of the same kind in another bubble, as
+  the call can replace the waiting step by a new bubble's. With no step of that kind waiting, a clear
+  instruction isn't asked about. The question takes about a second and
+  holds up nothing else. When its answer comes, the approval counts only if the step still waits
+  unchanged, there was no Stop and the words weren't rewritten. If the user said more meanwhile, in that
+  sentence or a new one, it is asked about again with all of it. A chat that ended since it was started is replaced once. After "other", an answer nobody can read or no
   answer at all, the step waits on with its card, and there is no timeout. After "other" the same
   sentence can't approve it again. The user can then say yes again.
 

@@ -16,7 +16,7 @@ import type { OpenedChat } from "./TandemFallbackSource.ts";
 /** A provider process nobody asks is let go after this. */
 const IDLE = Duration.minutes(5);
 
-export const INSTRUCTIONS = `Tandem, a voice assistant, asked its user whether to do a step. The microphone then picked up one sentence of the user's that starts with a word like yes. They may have been answering Tandem, or talking to somebody else.
+export const INSTRUCTIONS = `Tandem, a voice assistant, asked its user whether to do a step. The microphone then picked up what the user said, which has a word like yes in it. They may have been answering Tandem, or talking to somebody else.
 
 Answer yes if it can be their go-ahead for the step: a yes or okay on its own, or one followed by go-ahead words, thanks, a reason that fits the step, or something more for Tandem to do.
 Answer other if the words after the yes belong to a talk with another person or to another question, are read out from something, or say not now, no, or something different from the step.
@@ -30,7 +30,9 @@ Examples, when Tandem asked "Book the table for Friday?":
 "Yeah, hi, I'm calling about my parcel." -> A parcel, told to somebody on the phone. other
 "Yes, it was a long drive." -> A drive, told to somebody who asked. other
 "Yes, cried the captain, full speed ahead." -> A story read aloud. other
+"Yes. Actually no." -> Taken back, told to Tandem. other
 "Okay, not Friday, make it Saturday." -> The table, but on another day. other
+"No, make it Friday." -> The table on Friday, told to Tandem, which had another day before. yes
 
 First write one short line: what the words after the yes are about, and who would be told that. Then, on a new line, one word: yes or other.`;
 
@@ -46,10 +48,16 @@ const PUT: Readonly<Record<Step["action"], (what: string, to: string) => string>
 const questionText = ({ action, what, to }: Step, sentence: string) =>
   `Tandem asked: "${PUT[action](line(what), line(to))}"\nThe microphone heard: "${line(sentence)}"`;
 
-/** Its last word; undefined when that is neither of the two. */
+/** Its last line; undefined when that is neither of the two words. */
 const readAnswer = (text: string): boolean | undefined => {
-  const last = text.trim().split(/\s+/).at(-1)?.toLowerCase().replace(/[.*]/g, "") ?? "";
-  return last.startsWith("yes") ? true : last.startsWith("other") ? false : undefined;
+  const last = text
+    .trim()
+    .split("\n")
+    .at(-1)
+    ?.toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return last === "yes" ? true : last === "other" ? false : undefined;
 };
 
 export const make = Effect.fn("TandemYesQuestion.make")(function* (openChat: OpenedChat) {
@@ -79,16 +87,23 @@ export const make = Effect.fn("TandemYesQuestion.make")(function* (openChat: Ope
     /** Undefined when nobody could say. Each question has its own chat, so none colors the next. */
     ask: Effect.fn("TandemYesQuestion.ask")(function* (step: Step, sentence: string) {
       const startedAt = yield* Clock.currentTimeMillis;
-      const chat = (yield* Ref.getAndSet(ready, undefined)) ?? (yield* open);
-      const meant = yield* Fiber.join(chat.opening).pipe(
-        Effect.flatMap(({ ask }) => ask(questionText(step, sentence))),
-        Effect.map(readAnswer),
-        Effect.catch((error) =>
-          Effect.logWarning("Tandem could not ask whether a yes was meant", {
-            reason: error._tag,
-          }).pipe(Effect.as(undefined)),
-        ),
-        Effect.ensuring(chat.close),
+      const answerFrom = (chat: Chat) =>
+        Fiber.join(chat.opening).pipe(
+          Effect.flatMap(({ ask }) => ask(questionText(step, sentence))),
+          Effect.ensuring(chat.close),
+        );
+      const warmed = yield* Ref.getAndSet(ready, undefined);
+      const fresh = Effect.flatMap(open, answerFrom);
+      const meant = yield* (
+        // One that was started earlier may have ended since, or found nobody signed in.
+        (warmed === undefined ? fresh : answerFrom(warmed).pipe(Effect.catch(() => fresh))).pipe(
+          Effect.map(readAnswer),
+          Effect.catch((error) =>
+            Effect.logWarning("Tandem could not ask whether a yes was meant", {
+              reason: error._tag,
+            }).pipe(Effect.as(undefined)),
+          ),
+        )
       );
       yield* Effect.logInfo("tandem.yes", {
         action: step.action,
