@@ -93,6 +93,10 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   const { surface, session } = input;
   /** The cards that should be on screen. */
   const cards = yield* Ref.make<ReadonlyMap<string, TandemCard>>(new Map());
+  /** Cards whose latest words have been on screen. */
+  const shown = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const unshown = (id: string) =>
+    Ref.update(shown, (all) => new Set([...all].filter((one) => one !== id)));
   const reading = yield* Ref.make<ReaderInput | undefined>(undefined);
   /** What each thread last worked on. */
   const targets = yield* Ref.make<ReadonlyMap<ThreadId, TandemAnchor>>(new Map());
@@ -121,6 +125,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     );
 
   const show = Effect.fn("TandemCards.show")(function* (card: TandemCard) {
+    yield* unshown(card.id);
     yield* Ref.update(cards, (all) => new Map(all).set(card.id, card));
     yield* changed(card.id);
   });
@@ -199,10 +204,12 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     event: Extract<TandemSessionHelperEvent, { readonly event: "card-target" }>,
   ) {
     const app = event.app ?? "The app";
+    // Words about a window that closed before they appeared, such as "Closed it.", are still news.
+    const unread = !(yield* Ref.get(shown)).has(event.cardId);
     if (event.cardId === READER) {
       const open = yield* Ref.get(reading);
-      if (event.state === "closed") yield* Ref.set(reading, undefined);
-      if (event.state === "crashed" && open !== undefined) {
+      if (event.state === "closed" && !unread) yield* Ref.set(reading, undefined);
+      else if ((event.state === "closed" || event.state === "crashed") && open !== undefined) {
         yield* input.reader({ ...open, anchor: CURSOR }).pipe(Effect.ignore);
       }
       return;
@@ -232,8 +239,9 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     );
     const bubble = (yield* session.board).bubbles.find(({ id }) => id === card.bubbleId);
     if (event.state === "closed") {
+      if (unread && card.kind === "answer") yield* show({ ...card, anchor: CURSOR });
       // The helper took it down already.
-      yield* forget(card.id);
+      else yield* forget(card.id);
       if (bubble !== undefined) {
         yield* session.noted(`The ${app} window ${bubble.id} (${bubble.goal}) was in closed.`);
       }
@@ -251,7 +259,12 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     yield* session.noted(`${bubble.id} (${bubble.goal}): asked the user "${text}"`);
   });
   yield* surface.events.pipe(
-    Stream.runForEach((event) => (event.event === "card-target" ? onTarget(event) : Effect.void)),
+    Stream.runForEach((event) => {
+      if (event.event === "card-target") return onTarget(event);
+      return event.event === "card-shown"
+        ? Ref.update(shown, (all) => new Set(all).add(event.cardId))
+        : Effect.void;
+    }),
     Effect.forkScoped,
   );
 
@@ -281,6 +294,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       threadId: ThreadId | undefined,
     ) {
       const placed = { ...card, anchor: yield* targetOf(threadId) };
+      yield* unshown(READER);
       yield* Ref.set(reading, card.text === "" ? undefined : placed);
       yield* input.reader(placed);
     }),
@@ -334,6 +348,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       [
         Ref.set(cards, new Map()),
         Ref.set(dirty, new Set()),
+        Ref.set(shown, new Set()),
         Ref.set(targets, new Map()),
         Ref.set(reading, undefined),
       ],

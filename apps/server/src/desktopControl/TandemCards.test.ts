@@ -59,7 +59,8 @@ const makeCards = Effect.gen(function* () {
   });
   const target = (cardId: string, state: "covered" | "visible" | "closed" | "crashed") =>
     Queue.offer(events, { event: "card-target", cardId, state, app: "Slack", at: 1 });
-  return { cards, sent, board, news, target, next: Queue.take(sent) };
+  const shown = (cardId: string) => Queue.offer(events, { event: "card-shown", cardId, at: 1 });
+  return { cards, sent, board, news, target, shown, next: Queue.take(sent) };
 });
 
 const pressedSend = {
@@ -105,6 +106,35 @@ it.effect("keeps words about nothing on screen by the cursor until the subject c
     assert.deepStrictEqual("anchor" in shown && shown.anchor, { kind: "cursor" });
     yield* cards.subjectChanged;
     assert.deepStrictEqual(yield* next, { cleared: "answer:session" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("moves a reply to the cursor when its window closed before the user could read it", () =>
+  Effect.gen(function* () {
+    const { cards, target, shown, next } = yield* makeCards;
+    const reply = (text: string) => cards.answer(text, THREAD).pipe(Effect.andThen(next));
+    yield* cards.used(THREAD, "act_element", pressedSend);
+    yield* next;
+    yield* reply("Closed it.");
+    yield* target("answer:b1", "closed");
+    assert.deepStrictEqual(yield* next, {
+      id: "answer:b1",
+      kind: "answer",
+      bubbleId: "b1",
+      text: "Closed it.",
+      anchor: { kind: "cursor" },
+    });
+
+    yield* cards.used(THREAD, "act_element", pressedSend);
+    yield* reply("The draft is ready.");
+    yield* shown("answer:b1");
+    yield* target("answer:b1", "closed");
+    // Read already, so it went with its window: only the next card's news reaches the helper.
+    yield* cards.answer("It's 4 pm in Berlin.", undefined);
+    yield* next;
+    yield* target("answer:session", "crashed");
+    const after = yield* next;
+    assert.strictEqual("id" in after && after.id, "answer:session");
   }).pipe(Effect.scoped),
 );
 
