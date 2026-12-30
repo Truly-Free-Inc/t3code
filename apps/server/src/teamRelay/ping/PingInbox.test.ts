@@ -1,3 +1,4 @@
+import type { PingInboxPatch } from "@t3tools/contracts/pingInbox";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,9 +23,9 @@ import {
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
-import { KIND, signEvent } from "../nostr.ts";
+import { KIND, signEvent, type NostrEvent } from "../nostr.ts";
 import * as PingState from "./PingState.ts";
-import { changes, notification, read } from "./PingInbox.ts";
+import { make, notification, read } from "./PingInbox.ts";
 
 const setup = Effect.fnUntraced(function* (enabled = true) {
   const relay = yield* makeFakeRelay({ checkLevels: true, laptops: true, appData: true });
@@ -51,12 +52,22 @@ const setup = Effect.fnUntraced(function* (enabled = true) {
   };
 });
 
+// Drain the fake socket before advancing the batch timer and the projection afterwards.
+const flushInbox = Effect.gen(function* () {
+  const drain = Effect.repeat(Effect.yieldNow, { times: 100 });
+  yield* drain;
+  yield* TestClock.adjust("2 seconds");
+  yield* drain;
+});
+
 it.effect("rejects disabled inbox reads before opening a relay connection", () =>
   Effect.gen(function* () {
     const { relay, chat, state } = yield* setup(false);
     expect((yield* Effect.flip(read(chat, state, { view: "activity" }))).reason).toBe("disabled");
     expect(
-      (yield* Effect.flip(Stream.runHead(changes(chat, state, { view: "threads" })))).reason,
+      (yield* Effect.flip(
+        Stream.runHead(make(chat, state, Effect.succeed("test")).changes({ view: "threads" })),
+      )).reason,
     ).toBe("disabled");
     expect(relay.connectionAttempts()).toBe(0);
   }),
@@ -180,19 +191,18 @@ it.effect("refreshes an open inbox on a new mention without a channel page", () 
       }),
     );
     const windows = yield* Queue.unbounded<readonly string[]>();
-    // Drain the fake socket before advancing the batch timer and the projection afterwards.
-    const drain = Effect.repeat(Effect.yieldNow, { times: 50 });
-    const flush = drain.pipe(Effect.andThen(TestClock.adjust("2 seconds")), Effect.andThen(drain));
-    yield* changes(chat, state, { view: "activity" }).pipe(
-      Stream.runForEach(({ activity }) =>
-        Queue.offer(
-          windows,
-          activity.map((item) => item.id),
+    yield* make(chat, state, Effect.succeed("test"))
+      .changes({ view: "activity" })
+      .pipe(
+        Stream.runForEach(({ activity }) =>
+          Queue.offer(
+            windows,
+            activity.map((item) => item.id),
+          ),
         ),
-      ),
-      Effect.forkScoped,
-    );
-    yield* flush;
+        Effect.forkScoped,
+      );
+    yield* flushInbox;
     expect(yield* Queue.clear(windows)).toEqual([[]]);
     const requested: unknown[] = [];
     relay.setRefuseQuery((filters) => {
@@ -207,7 +217,7 @@ it.effect("refreshes an open inbox on a new mention without a channel page", () 
         created_at: NOW + 1,
       }),
     );
-    yield* flush;
+    yield* flushInbox;
     expect.soft(requested).toEqual([]);
     const message = signEvent(BOB_KEY, {
       kind: KIND.chat,
@@ -219,7 +229,7 @@ it.effect("refreshes an open inbox on a new mention without a channel page", () 
       created_at: NOW + 1,
     });
     yield* bob.publish(message);
-    yield* flush;
+    yield* flushInbox;
     expect(yield* Queue.clear(windows)).toEqual([[message.id]]);
     expect(requested).not.toContainEqual([KIND.groupMembers]);
   }),
@@ -359,5 +369,274 @@ it.effect("pages through a full relay response, keeps the last day and chunks ro
     expect(
       (yield* read({ personSession: Effect.succeed(hidden) }, state, { view: "threads" })).threads,
     ).toEqual([]);
+  }),
+);
+
+it.effect("sends a page then just one new item and the evicted id for a busy inbox", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { chat, state, relay } = yield* setup();
+    const bob = yield* bobConnection(relay);
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.groupCreate,
+        content: "",
+        tags: [
+          ["h", "general"],
+          ["p", ALICE],
+        ],
+        created_at: NOW - 5000,
+      }),
+    );
+    const person = yield* chat.personSession;
+    const base = signEvent(BOB_KEY, {
+      kind: KIND.chat,
+      content: "x".repeat(240),
+      tags: [["h", "general"]],
+      created_at: NOW,
+    });
+    const event = (i: number, tags: string[][]): NostrEvent => ({
+      ...base,
+      id: i.toString(16).padStart(64, "0"),
+      created_at: NOW - 4000 + i,
+      tags: [...base.tags, ...tags],
+    });
+    const posts = Array.from({ length: 1800 }, (_, i) => ({ ...event(i, []), pubkey: ALICE }));
+    const mentions = Array.from({ length: 400 }, (_, i) => event(1800 + i, [["p", ALICE]]));
+    const replies = Array.from({ length: 1500 }, (_, i) =>
+      event(2200 + i, [["e", posts[i]!.id, "", "root"]]),
+    );
+    const connection: typeof person.connection = {
+      ...person.connection,
+      query: ([filter]) => {
+        if (filter?.authors) return Effect.succeed(posts);
+        if (filter?.["#p"]) return Effect.succeed(mentions);
+        const ids = filter?.["#e"];
+        if (
+          Array.isArray(ids) &&
+          Array.isArray(filter?.kinds) &&
+          filter.kinds.includes(KIND.chat)
+        ) {
+          const roots = new Set(ids);
+          return Effect.succeed(replies.filter((r) => roots.has(r.tags[1]![1]!)));
+        }
+        return Effect.succeed([]);
+      },
+    };
+    const source = { ...chat, personSession: Effect.succeed({ ...person, connection }) };
+    const activity = yield* Queue.unbounded<PingInboxPatch>();
+    const threads = yield* Queue.unbounded<PingInboxPatch>();
+    let counter = 0;
+    const pages = make(
+      source,
+      state,
+      Effect.sync(() => String(++counter)),
+    );
+    for (const [view, queue] of [
+      ["activity", activity],
+      ["threads", threads],
+    ] as const) {
+      yield* pages.changes({ view }).pipe(
+        Stream.runForEach((window) => Queue.offer(queue, window)),
+        Effect.forkScoped,
+      );
+    }
+    const filtered = yield* Queue.unbounded<PingInboxPatch>();
+    yield* pages.changes({ view: "activity", filter: "mentions" }).pipe(
+      Stream.take(1),
+      Stream.runForEach((w) => Queue.offer(filtered, w)),
+      Effect.forkScoped,
+    );
+    yield* flushInbox;
+    const [first] = yield* Queue.clear(activity);
+    const [initial] = yield* Queue.clear(threads);
+    const [mentionsPage] = yield* Queue.clear(filtered);
+    expect(mentionsPage?.activity.map((item) => item.id)).toEqual(
+      mentions
+        .slice(-50)
+        .reverse()
+        .map((item) => item.id),
+    );
+    expect((yield* Effect.flip(pages.older(mentionsPage!.subscriptionId))).reason).toBe("refused");
+    expect.soft(first?.activity.length).toBe(50);
+    expect.soft(initial?.threads.length).toBe(40);
+    const mention = signEvent(BOB_KEY, {
+      kind: KIND.chat,
+      content: base.content,
+      tags: [
+        ["h", "general"],
+        ["p", ALICE],
+      ],
+      created_at: NOW,
+    });
+    mentions.push(mention);
+    yield* bob.publish(mention);
+    yield* flushInbox;
+    const [delta] = yield* Queue.clear(activity);
+    expect.soft(delta?.activity.length).toBe(1);
+    expect.soft(delta?.removed).toEqual([first!.activity[49]!.id]);
+    const reply = signEvent(BOB_KEY, {
+      kind: KIND.chat,
+      content: base.content,
+      tags: [
+        ["h", "general"],
+        ["e", posts[0]!.id, "", "root"],
+      ],
+      created_at: NOW + 1,
+    });
+    replies.push(reply);
+    yield* bob.publish(reply);
+    yield* flushInbox;
+    const [next] = yield* Queue.clear(threads);
+    expect.soft(next?.threads.length).toBe(1);
+    const sizes = [first, delta, initial, next].map((value) =>
+      Buffer.byteLength(JSON.stringify(value)),
+    );
+    expect(Math.max(...sizes)).toBeLessThan(65000);
+    yield* pages.older(first!.subscriptionId);
+    yield* pages.older(initial!.subscriptionId);
+    yield* flushInbox;
+    const older = yield* Queue.clear(activity);
+    expect(older.at(-1)?.activity.length).toBe(50);
+    expect(older.at(-1)?.removed).toEqual([]);
+    expect((yield* Queue.clear(threads)).at(-1)?.threads.length).toBe(40);
+  }),
+);
+
+it.effect("queues a reply received during the rebuild that discovers its new root", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { chat, state, relay } = yield* setup();
+    const bob = yield* bobConnection(relay);
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.groupCreate,
+        content: "",
+        tags: [
+          ["h", "general"],
+          ["p", ALICE],
+        ],
+        created_at: NOW,
+      }),
+    );
+    const person = yield* chat.personSession;
+    const root = signEvent(BOB_KEY, {
+      kind: KIND.chat,
+      content: "For you",
+      tags: [
+        ["h", "general"],
+        ["p", ALICE],
+      ],
+      created_at: NOW + 1,
+    });
+    const answer = signEvent(BOB_KEY, {
+      kind: KIND.chat,
+      content: "Also",
+      tags: [
+        ["h", "general"],
+        ["e", root.id, "", "root"],
+      ],
+      created_at: NOW + 2,
+    });
+    let arrived = false;
+    const connection: typeof person.connection = {
+      ...person.connection,
+      query: (filters) =>
+        person.connection.query(filters).pipe(
+          Effect.tap(() => {
+            if (
+              arrived ||
+              !filters.some((f) => Array.isArray(f["#e"]) && f["#e"].includes(root.id))
+            )
+              return Effect.void;
+            arrived = true;
+            return bob
+              .publish(answer)
+              .pipe(Effect.andThen(Effect.repeat(Effect.yieldNow, { times: 50 })));
+          }),
+        ),
+    };
+    const windows = yield* Queue.unbounded<string>();
+    yield* make(
+      { ...chat, personSession: Effect.succeed({ ...person, connection }) },
+      state,
+      Effect.succeed("race"),
+    )
+      .changes({ view: "activity" })
+      .pipe(
+        Stream.runForEach((w) =>
+          Queue.offerAll(
+            windows,
+            w.activity.map((e) => e.id),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+    yield* flushInbox;
+    yield* bob.publish(root);
+    yield* flushInbox;
+    yield* flushInbox;
+    expect(arrived).toBe(true);
+    expect(yield* Queue.clear(windows)).toContain(answer.id);
+  }),
+);
+
+it.effect("recounts the full thread when a channel read clears the last three broadcasts", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { chat, state, relay } = yield* setup();
+    const bob = yield* bobConnection(relay);
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.groupCreate,
+        content: "",
+        tags: [
+          ["h", "general"],
+          ["p", ALICE],
+        ],
+        created_at: NOW,
+      }),
+    );
+    const root = signEvent(ALICE_KEY, {
+      kind: KIND.chat,
+      content: "thread",
+      tags: [["h", "general"]],
+      created_at: NOW,
+    });
+    const replies = Array.from({ length: 7 }, (_, i) =>
+      signEvent(BOB_KEY, {
+        kind: KIND.chat,
+        content: String(i),
+        tags: [
+          ["h", "general"],
+          ["e", root.id, "", "root"],
+          ...(i >= 4 ? [["also", "channel"]] : []),
+        ],
+        created_at: NOW + i + 1,
+      }),
+    );
+    relay.events.push(root, ...replies);
+    const counts = yield* Queue.unbounded<number>();
+    yield* make(chat, state, Effect.succeed("cursor"))
+      .changes({ view: "threads" })
+      .pipe(
+        Stream.runForEach((w) =>
+          Queue.offerAll(
+            counts,
+            w.threads.map((t) => t.unreadCount),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+    yield* flushInbox;
+    expect(yield* Queue.clear(counts)).toEqual([7]);
+    yield* chat.act({
+      _tag: "setReadCursor",
+      conversation: { _tag: "group", groupId: "general" },
+      cursor: { at: NOW + 7, eventId: replies[6]!.id },
+    });
+    yield* flushInbox;
+    yield* flushInbox;
+    expect(yield* Queue.clear(counts)).toEqual([4]);
   }),
 );

@@ -1,7 +1,12 @@
 import { pingStateValue, type PingStateEntries, type PingStateUpdate } from "./pingState.ts";
 import * as Schema from "effect/Schema";
 
-export const PingInboxInput = Schema.Struct({ view: Schema.Literals(["activity", "threads"]) });
+export const PingInboxInput = Schema.Struct({
+  view: Schema.Literals(["activity", "threads"]),
+  filter: Schema.optionalKey(Schema.Literals(["all", "mentions", "threads", "reactions", "apps"])),
+  /** The bot keys the client's existing chat overview identifies, for the Apps filter. */
+  bots: Schema.optionalKey(Schema.Array(Schema.String)),
+});
 export type PingInboxInput = typeof PingInboxInput.Type;
 
 /** An excerpt only. Opening it fetches the current message through chat. Times are epoch ms. */
@@ -39,6 +44,41 @@ export const PingInbox = Schema.Struct({
 export type PingInbox = typeof PingInbox.Type;
 export type PingInboxEvent = PingInbox["activity"][number];
 export type PingInboxThread = PingInbox["threads"][number];
+
+export const PingInboxOlder = Schema.Struct({ subscriptionId: Schema.String });
+export const PingInboxPatch = Schema.Struct({
+  ...PingInbox.fields,
+  ...PingInboxOlder.fields,
+  hasMore: Schema.Boolean,
+  removed: Schema.Array(Schema.String),
+});
+export type PingInboxPatch = typeof PingInboxPatch.Type;
+export const inboxPageSize = (view: PingInboxInput["view"]) => (view === "threads" ? 40 : 50);
+export const compareActivity = (a: PingInboxEvent, b: PingInboxEvent) =>
+  b.at - a.at || a.id.localeCompare(b.id);
+export const compareThreads = (a: PingInboxThread, b: PingInboxThread) =>
+  Number(b.unreadCount > 0) - Number(a.unreadCount > 0) ||
+  b.lastReplyAt - a.lastReplyAt ||
+  a.id.localeCompare(b.id);
+
+export function matchesActivity(
+  item: PingInboxEvent,
+  filter: PingInboxInput["filter"],
+  bots: ReadonlySet<string>,
+) {
+  switch (filter) {
+    case "mentions":
+      return item.kind === "mention";
+    case "threads":
+      return item.inThread;
+    case "reactions":
+      return item.kind === "reaction";
+    case "apps":
+      return bots.has(item.author);
+    default:
+      return true;
+  }
+}
 
 export function activityRead(
   entries: PingStateEntries<"activity">,

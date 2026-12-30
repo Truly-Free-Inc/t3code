@@ -1,15 +1,20 @@
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { toastManager } from "../../ui/toast";
 import { useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
   activityRows,
   type ActivityFilter,
+  type InboxPage,
   type ActivityRow,
 } from "@t3tools/client-runtime/state/ping-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   activityRead,
   readAll,
-  type PingInbox,
+  inboxPageSize,
   type PingInboxInput,
 } from "@t3tools/contracts/pingInbox";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
@@ -43,12 +48,33 @@ function Inbox({ view, environmentId }: PingInboxInput & { environmentId: Enviro
   const overview = useEnvironmentQuery(
     allowed ? teamRelayEnvironment.chatOverview({ environmentId, input: {} }) : null,
   );
-  const inbox = useEnvironmentQuery(
-    allowed ? teamRelayEnvironment.pingInbox({ environmentId, input: { view } }) : null,
-  );
-  const error = overview.error ?? inbox.error;
-  const data = inbox.data;
+  const [filter, setFilter] = useState<ActivityFilter>("all");
   const people = overview.data;
+  const input = {
+    view,
+    filter,
+    ...(filter === "apps"
+      ? { bots: people?.people.filter((p) => p.bot).map((p) => p.pubkey) ?? [] }
+      : {}),
+  };
+  const inbox = useEnvironmentQuery(
+    allowed ? teamRelayEnvironment.pingInbox({ environmentId, input }) : null,
+  );
+  const data = inbox.data && !("error" in inbox.data) ? inbox.data : null;
+  const error =
+    overview.error ??
+    inbox.error ??
+    (inbox.data && "error" in inbox.data ? inbox.data.error : null);
+  const older = useAtomCommand(teamRelayEnvironment.pingInboxOlder, { reportFailure: false });
+  const loadOlder = async () => {
+    if (!data?.hasMore) return;
+    const result = await older({ environmentId, input: { subscriptionId: data.subscriptionId } });
+    if (result._tag === "Failure")
+      toastManager.add({
+        type: "error",
+        title: teamRelayFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`,
+      });
+  };
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both">
       <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-5 sm:px-6">
@@ -79,12 +105,28 @@ function Inbox({ view, environmentId }: PingInboxInput & { environmentId: Enviro
               }}
             >{gt`Retry`}</Button>
           </div>
-        ) : !data || !people || data.me !== people.me ? (
+        ) : !people || (data && data.me !== people.me) ? (
           <Skeleton className="h-20 w-full" />
         ) : view === "threads" ? (
-          <PingThreads environmentId={environmentId} inbox={data} overview={people} />
+          !data ? (
+            <Skeleton className="h-20 w-full" />
+          ) : (
+            <PingThreads
+              environmentId={environmentId}
+              inbox={data}
+              overview={people}
+              loadOlder={loadOlder}
+            />
+          )
         ) : (
-          <Activity environmentId={environmentId} inbox={data} overview={people} />
+          <Activity
+            filter={filter}
+            setFilter={setFilter}
+            environmentId={environmentId}
+            inbox={data}
+            overview={people}
+            loadOlder={loadOlder}
+          />
         )}
       </div>
     </div>
@@ -92,17 +134,23 @@ function Inbox({ view, environmentId }: PingInboxInput & { environmentId: Enviro
 }
 
 function Activity({
+  filter,
+  setFilter,
+  loadOlder,
   environmentId,
   inbox,
   overview,
 }: {
   environmentId: EnvironmentId;
-  inbox: PingInbox;
+  inbox: InboxPage | null;
+  filter: ActivityFilter;
+  setFilter: (filter: ActivityFilter) => void;
+  loadOlder: () => Promise<void>;
   overview: TeamRelayChatOverview;
 }) {
   const gt = useGT();
-  const [filter, setFilter] = useState<ActivityFilter>("all");
-  const [limit, setLimit] = useState(50);
+  const [localLimit, setLocalLimit] = useState(inboxPageSize("activity"));
+  const limit = Math.max(localLimit, inbox?.activity.length ?? 0);
   const entries = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "activity"));
   const later = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "later"));
   const update = useInboxUpdate(environmentId);
@@ -111,7 +159,7 @@ function Activity({
       value?.state === "in_progress" && value.remindAt !== undefined ? [value.remindAt] : [],
     ),
   );
-  const rows = activityRows(inbox, overview, filter, later, now);
+  const rows = inbox ? activityRows(inbox, overview, filter, later, now) : [];
   const filters = {
     all: gt`All`,
     mentions: gt`Mentions`,
@@ -134,7 +182,7 @@ function Activity({
               aria-pressed={filter === key}
               onClick={() => {
                 setFilter(key);
-                setLimit(50);
+                setLocalLimit(inboxPageSize("activity"));
               }}
             >
               {filters[key]}
@@ -149,7 +197,9 @@ function Activity({
           {gt`Mark all read`}
         </Button>
       </div>
-      {!rows.length ? (
+      {!inbox ? (
+        <Skeleton className="h-20 w-full" />
+      ) : !rows.length ? (
         <p role="status" className="py-10 text-center text-sm text-muted-foreground">
           {gt`No recent activity here.`}
         </p>
@@ -165,8 +215,13 @@ function Activity({
           />
         ))}
       </ul>
-      {rows.length > limit ? (
-        <Button variant="outline" onClick={() => setLimit(limit + 50)}>{gt`Show more`}</Button>
+      {inbox && (inbox.hasMore || rows.length > limit) ? (
+        <Button
+          variant="outline"
+          onClick={() =>
+            inbox.hasMore ? void loadOlder() : setLocalLimit(limit + inboxPageSize("activity"))
+          }
+        >{gt`Load older`}</Button>
       ) : null}
     </>
   );
