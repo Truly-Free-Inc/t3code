@@ -45,7 +45,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -81,7 +81,8 @@ import {
 } from "./PingConversationTabsView.tsx";
 import { downloadAndSharePingAttachment, previewPingAttachment } from "./pingFilesTransfer.ts";
 import {
-  threadFollowForMessage,
+  buildThreadFollowIndex,
+  findOrLoadConversationMessage,
   usePingInboxUpdate,
   usePingThreadFollow,
 } from "./pingInboxUpdate.ts";
@@ -95,6 +96,7 @@ import {
   useNitroPingSidebar,
   usePingFeature,
 } from "./pingSidebarStorage.ts";
+import { applyNitroMuteChoice, applyNitroNotifyChoice } from "./pingSidebarStorage.logic.ts";
 import { PingEphemeralReplies, useNitroPingSlashCommands } from "./pingSlashCommands.tsx";
 
 const NO_THREADS_DOC = Atom.make((): PingStateEntries<"threads"> | null => null);
@@ -134,7 +136,7 @@ export function MessagingConversationScreen() {
   }
   return (
     <Conversation
-      key={`${params.conversationKey}:${params.thread ?? ""}`}
+      key={`${pingScope(params.environmentId, overview.me)}:${params.conversationKey}:${params.thread ?? ""}`}
       environmentId={params.environmentId}
       conversationKey={params.conversationKey}
       conversation={conversation}
@@ -160,7 +162,7 @@ function Conversation(props: {
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
   const id = draftId(props.conversationKey, rootId);
-  const place = `${environmentId}:${id}`;
+  const place = `${scope}:${id}`;
   const cards = useTruSphereCards(environmentId, overview.people);
   const avatarOf = messageAvatars(overview.people, cards);
 
@@ -211,7 +213,11 @@ function Conversation(props: {
   const [sharingAttachment, setSharingAttachment] = useState<TeamRelayAttachment | null>(null);
   const [replyingTo, setReplyingTo] = useState<TeamRelayChatMessage | null>(null);
   const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
+  const [stagedAttachments, setStagedAttachments] = useState<ReadonlyArray<TeamRelayAttachment>>(
+    [],
+  );
   const [activeTab, setActiveTab] = useState<PingConversationTab>("messages");
+  const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   const [showAttachmentPreviews, setShowAttachmentPreviews] = useState(true);
 
   const lastReadSent = useRef<string | null>(null);
@@ -253,6 +259,7 @@ function Conversation(props: {
       : (channel?.name ?? "");
 
   const showConversationTabs = filesOn && rootId === null && groupId !== null && !confidential;
+  const effectiveTab: PingConversationTab = showConversationTabs ? activeTab : "messages";
   usePingConversationLiveRefresh({
     environmentId,
     groupId,
@@ -274,6 +281,14 @@ function Conversation(props: {
     overview,
     openInThread: rootId !== null,
   });
+  const threadFollowIndex = useMemo(
+    () =>
+      threadsOn && rootId === null && groupId !== null && !confidential && threadsDoc
+        ? buildThreadFollowIndex({ entries: threadsDoc, groupId, items, overview })
+        : null,
+    [confidential, groupId, items, overview, rootId, threadsDoc, threadsOn],
+  );
+  const pinnedIds = useMemo(() => (channel?.pins ? new Set(channel.pins) : null), [channel?.pins]);
 
   const savedIds = new Set(prefs.savedMessages.map((entry) => entry.messageId));
   const isMuted =
@@ -288,13 +303,21 @@ function Conversation(props: {
     : prefs.pinnedConversations.includes(props.conversationKey);
 
   const toggleMute = () => {
-    const nextMuted = !isMuted;
-    flipConversationMute({
+    applyNitroMuteChoice({
+      sidebarOn,
+      synced: synced !== null,
       key: props.conversationKey,
-      kind: conversationKind,
-      global: "dms-and-mentions",
+      nextMuted: !isMuted,
+      syncMute,
+      flipLocal: () =>
+        flipConversationMute({
+          key: props.conversationKey,
+          kind: conversationKind,
+          global: "dms-and-mentions",
+        }),
+      onLoading: () =>
+        showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment."))),
     });
-    syncMute(props.conversationKey, nextMuted);
   };
 
   const togglePin = () => {
@@ -326,7 +349,7 @@ function Conversation(props: {
   const readKey = read?._tag === "setReadCursor" ? (read.cursor?.eventId ?? null) : null;
   // Hold reading cursor while the user is browsing Files, Pins or Links tabs.
   useEffect(() => {
-    if (activeTab !== "messages") return;
+    if (effectiveTab !== "messages") return;
     if (read === null || readKey === null || lastReadSent.current === readKey) return;
     lastReadSent.current = readKey;
     void runAtomCommand(
@@ -335,7 +358,7 @@ function Conversation(props: {
       { environmentId, input: read },
       { reportFailure: false },
     );
-  }, [activeTab, environmentId, lastReadSent, read, readKey]);
+  }, [effectiveTab, environmentId, lastReadSent, read, readKey]);
 
   const slashCommands = useNitroPingSlashCommands({
     environmentId,
@@ -428,17 +451,42 @@ function Conversation(props: {
   };
 
   const openThread = (messageId: string) => {
-    const item = items.find((entry) => entry.id === messageId);
-    activity.visitThread(
-      props.conversationKey,
-      messageId,
-      item?.kind === "message" ? item.message.content : "",
-    );
+    if (!threadsOn) {
+      const item = items.find((entry) => entry.id === messageId);
+      activity.visitThread(
+        props.conversationKey,
+        messageId,
+        item?.kind === "message" ? item.message.content : "",
+      );
+    }
     navigation.push("MessagingConversation", {
       environmentId,
       conversationKey: props.conversationKey,
       thread: messageId,
     });
+  };
+
+  const jumpToMessage = async (messageId: string) => {
+    const { pages, target } = await findOrLoadConversationMessage({
+      environmentId,
+      conversation,
+      rootId,
+      messageId,
+      newest,
+      older,
+      live,
+    });
+    if (pages.length > older.length) setOlder(pages);
+    setActiveTab("messages");
+    if (target?._tag === "channel") {
+      setScrollTo({ key: messageId });
+      return;
+    }
+    if (target?._tag === "thread") {
+      openThread(target.rootId);
+      return;
+    }
+    showBriefToast(m(msg("Could not find that message in this conversation.")));
   };
 
   const searchConversation = async (
@@ -564,7 +612,7 @@ function Conversation(props: {
         overview={overview}
         live={live}
         presenceNow={presenceNow}
-        prefs={prefs}
+        prefs={synced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs}
         isMutedOverride={isMuted}
         isPinnedOverride={isPinned}
         initialSearchQuery={initialSearchQuery}
@@ -575,13 +623,23 @@ function Conversation(props: {
         onToggleMute={toggleMute}
         onTogglePin={togglePin}
         onChooseNotify={(level) => {
-          updateConversationNotifyLevel({
+          applyNitroNotifyChoice({
+            sidebarOn,
+            synced: synced !== null,
             key: props.conversationKey,
-            kind: conversationKind,
-            global: "dms-and-mentions",
             level,
+            deviceOverride: prefs.notifyOverrides[props.conversationKey],
+            syncMute,
+            updateLocalLevel: (nextLevel) =>
+              updateConversationNotifyLevel({
+                key: props.conversationKey,
+                kind: conversationKind,
+                global: "dms-and-mentions",
+                level: nextLevel,
+              }),
+            onLoading: () =>
+              showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment."))),
           });
-          syncMute(props.conversationKey, level === "nothing");
         }}
         onSearch={searchConversation}
       />
@@ -659,7 +717,7 @@ function Conversation(props: {
       {showConversationTabs ? (
         <>
           <PingConversationTabBar
-            active={activeTab}
+            active={effectiveTab}
             onChange={setActiveTab}
             pinCount={channel?.pins?.length ?? 0}
           />
@@ -671,9 +729,9 @@ function Conversation(props: {
         </>
       ) : null}
 
-      {showConversationTabs && activeTab !== "messages" ? (
+      {effectiveTab !== "messages" && groupId !== null ? (
         <PingConversationTabPanel
-          activeTab={activeTab}
+          activeTab={effectiveTab}
           environmentId={environmentId}
           groupId={groupId}
           overview={overview}
@@ -686,7 +744,7 @@ function Conversation(props: {
             void downloadAndSharePingAttachment(environmentId, attachment, m)
           }
           onShare={(attachment) => setSharingAttachment(attachment)}
-          onJump={() => setActiveTab("messages")}
+          onJump={(messageId) => void jumpToMessage(messageId)}
           onPinsChanged={() =>
             appAtomRegistry.refresh(teamRelayEnvironment.chatOverview({ environmentId, input: {} }))
           }
@@ -697,6 +755,7 @@ function Conversation(props: {
           paddingTop={8}
           paddingBottom={16}
           paddingHorizontal={16}
+          scrollTo={scrollTo}
           footer={
             <PingConversationComposer
               environmentId={environmentId}
@@ -720,6 +779,8 @@ function Conversation(props: {
               setReplyingTo={setReplyingTo}
               editing={editing}
               setEditing={setEditing}
+              stagedAttachments={stagedAttachments}
+              setStagedAttachments={setStagedAttachments}
               isOrgAdmin={isOrgAdmin}
               filesOn={filesOn}
               mentionsOn={mentionsOn}
@@ -727,7 +788,6 @@ function Conversation(props: {
               emojiCatalog={emojiCatalog}
               channelAdminOn={channelAdminOn}
               slashCommandsOn={slashCommandsOn}
-              messageActionsOn={messageActionsOn}
               slashCommands={slashCommands}
               runAction={run}
             />
@@ -748,16 +808,10 @@ function Conversation(props: {
           ) : null}
           {shown.flatMap((item, index) => {
             if (item.kind === "activity") return [];
-            const followState =
-              threadsOn && rootId === null && groupId !== null && !confidential && threadsDoc
-                ? threadFollowForMessage({
-                    entries: threadsDoc,
-                    groupId,
-                    messageId: item.message.id,
-                    items,
-                    overview,
-                  })
-                : null;
+            const threadRootId = item.message.rootId ?? item.message.id;
+            const followState = threadFollowIndex?.get(threadRootId) ?? null;
+            const isMessagePinned =
+              pinnedIds !== null ? pinnedIds.has(item.message.id) : item.message.pinned === true;
             return [
               <PingMessageBlock
                 key={item.id}
@@ -774,6 +828,7 @@ function Conversation(props: {
                   rootId === null && groupId !== null ? threadReplyCount(items, item.message) : 0
                 }
                 saved={savedIds.has(item.message.id)}
+                pinned={isMessagePinned}
                 canReact={!readOnly && groupId !== null}
                 canThread={!readOnly && groupId !== null && rootId === null}
                 canForward={groupId !== null}
@@ -851,7 +906,7 @@ function Conversation(props: {
                 onOpenAttachment={(attachment) =>
                   void previewPingAttachment(navigation, environmentId, attachment, m)
                 }
-                onOpenThread={() => openThread(item.message.id)}
+                onOpenThread={() => openThread(threadRootId)}
                 onQuoteReply={() => {
                   setEditing(null);
                   setReplyingTo(item.message);

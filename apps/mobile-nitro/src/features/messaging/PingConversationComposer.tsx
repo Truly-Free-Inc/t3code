@@ -99,6 +99,12 @@ export function PingConversationComposer(props: {
   readonly setReplyingTo: (message: TeamRelayChatMessage | null) => void;
   readonly editing: TeamRelayChatMessage | null;
   readonly setEditing: (message: TeamRelayChatMessage | null) => void;
+  readonly stagedAttachments: ReadonlyArray<TeamRelayAttachment>;
+  readonly setStagedAttachments: (
+    updater:
+      | ReadonlyArray<TeamRelayAttachment>
+      | ((current: ReadonlyArray<TeamRelayAttachment>) => ReadonlyArray<TeamRelayAttachment>),
+  ) => void;
   readonly isOrgAdmin: boolean;
   readonly filesOn: boolean;
   readonly mentionsOn: boolean;
@@ -106,7 +112,6 @@ export function PingConversationComposer(props: {
   readonly emojiCatalog: ReadonlyMap<string, PingEmoji>;
   readonly channelAdminOn: boolean;
   readonly slashCommandsOn: boolean;
-  readonly messageActionsOn: boolean;
   readonly slashCommands:
     | {
         readonly list: ReadonlyArray<PingCommand>;
@@ -139,6 +144,8 @@ export function PingConversationComposer(props: {
     setReplyingTo,
     editing,
     setEditing,
+    stagedAttachments,
+    setStagedAttachments,
     isOrgAdmin,
     filesOn,
     mentionsOn,
@@ -146,7 +153,6 @@ export function PingConversationComposer(props: {
     emojiCatalog,
     channelAdminOn,
     slashCommandsOn,
-    messageActionsOn,
     slashCommands,
     runAction,
   } = props;
@@ -155,9 +161,6 @@ export function PingConversationComposer(props: {
   const bottomInset = useBottomInset();
 
   const [pickedPeople, setPickedPeople] = useState<ReadonlyArray<TeamRelayChatPerson>>([]);
-  const [stagedAttachments, setStagedAttachments] = useState<ReadonlyArray<TeamRelayAttachment>>(
-    [],
-  );
   const [uploadingFile, setUploadingFile] = useState(false);
   const [selectedBotCommandId, setSelectedBotCommandId] = useState<string | null>(null);
   const [alsoToChannel, setAlsoToChannel] = useState(false);
@@ -177,8 +180,10 @@ export function PingConversationComposer(props: {
     if (!value.startsWith("/")) setSelectedBotCommandId(null);
   };
 
+  const effectiveAttachments = filesOn ? stagedAttachments : [];
+
   const botCommands =
-    messageActionsOn && groupId !== null && !confidential
+    slashCommandsOn && groupId !== null && !confidential
       ? pingBotCommands(channel?.botCommands)
       : [];
   const commandName = draft.startsWith("/") ? draft.split(/\s/, 1)[0] : undefined;
@@ -231,8 +236,8 @@ export function PingConversationComposer(props: {
       ].slice(0, 8)
     : [];
 
-  const notifyTyping = () => {
-    if (groupId === null || !canPostHere) return;
+  const notifyTyping = (nextText = draft) => {
+    if (groupId === null || !canPostHere || nextText.trimStart().startsWith("/")) return;
     const now = Date.now();
     if (now - lastTypedSent.current < 3000) return;
     lastTypedSent.current = now;
@@ -249,7 +254,7 @@ export function PingConversationComposer(props: {
     const formatted = applyMessagingFormat(draft, { start: end, end }, action);
     setDraft(formatted.text);
     bumpComposerKey();
-    notifyTyping();
+    notifyTyping(formatted.text);
   };
 
   const triggerMention = () => {
@@ -276,7 +281,7 @@ export function PingConversationComposer(props: {
 
   const send = async () => {
     let content = draft.trim();
-    if (content.length === 0 && stagedAttachments.length === 0) return;
+    if (content.length === 0 && effectiveAttachments.length === 0) return;
     if (editing !== null && groupId !== null) {
       const done = await runAction(
         { _tag: "edit", groupId, eventId: editing.id, content, clientOperationId: operationId },
@@ -293,7 +298,7 @@ export function PingConversationComposer(props: {
       setFailure(m(msg("Choose a bot from the slash menu before sending.")));
       return;
     }
-    if (activeBotCommand && stagedAttachments.length > 0) {
+    if (activeBotCommand && effectiveAttachments.length > 0) {
       setFailure(m(msg("Remove attachments before sending a bot command.")));
       return;
     }
@@ -352,7 +357,7 @@ export function PingConversationComposer(props: {
                 clientOperationId: operationId,
                 ...(mentions.length > 0 ? { mentions } : {}),
                 ...pingGroupMentionFields(groupsNamed),
-                ...(stagedAttachments.length > 0 ? { attachments: stagedAttachments } : {}),
+                ...(effectiveAttachments.length > 0 ? { attachments: effectiveAttachments } : {}),
                 ...(rootId === null
                   ? {}
                   : {
@@ -479,9 +484,9 @@ export function PingConversationComposer(props: {
                 </Pressable>
               </View>
             )}
-            {stagedAttachments.length > 0 ? (
+            {effectiveAttachments.length > 0 ? (
               <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {stagedAttachments.map((attachment) => (
+                {effectiveAttachments.map((attachment) => (
                   <Pressable
                     key={attachment.sha256}
                     onPress={() =>
@@ -558,7 +563,7 @@ export function PingConversationComposer(props: {
                 placeholder={rootId === null ? m(msg("Message")) : m(msg("Reply"))}
                 onTextChanged={(change) => {
                   setDraft(change.text);
-                  if (change.text.trim().length > 0) notifyTyping();
+                  if (change.text.trim().length > 0) notifyTyping(change.text);
                 }}
                 layout={{ flex: 1, minHeight: 40 }}
               />
@@ -567,7 +572,7 @@ export function PingConversationComposer(props: {
                 tone="primary"
                 label={editing === null ? m(msg("Send")) : m(msg("Save"))}
                 disabled={
-                  uploadingFile || (draft.trim().length === 0 && stagedAttachments.length === 0)
+                  uploadingFile || (draft.trim().length === 0 && effectiveAttachments.length === 0)
                 }
                 onPress={() => void send()}
               />

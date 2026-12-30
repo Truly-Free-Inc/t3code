@@ -102,7 +102,8 @@ export function PingFilesBrowserView(props: {
     (channel) => channel.kind !== "t3_thread" && (channel.member || channel.kind === "public"),
   );
   const uniquePeople = overview.people.filter((person) => person.sameAs === undefined);
-  const olderPages = olderState.scope === groupId ? olderState.pages : [];
+  const pageScope = `${environmentId}:${overview.me}:${groupId}`;
+  const olderPages = olderState.scope === pageScope ? olderState.pages : [];
   const pages = data ? [data, ...olderPages] : olderPages;
   const deduped = new Map<string, PingFileEntry>();
   for (const page of pages) {
@@ -204,9 +205,9 @@ export function PingFilesBrowserView(props: {
     setLoadingOlder(false);
     if (result._tag === "Success") {
       setOlderState((current) => ({
-        scope: groupId,
+        scope: pageScope,
         pages:
-          current.scope === groupId && current.pages.length > 0
+          current.scope === pageScope && current.pages.length > 0
             ? [...current.pages, result.value]
             : data
               ? [data, result.value]

@@ -6,14 +6,23 @@ import {
 } from "@t3tools/client-runtime/state/ping-inbox";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isTeamRelayError, teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
-import type { MessagingTimelineItem } from "@t3tools/client-runtime/state/team-relay-messaging";
+import {
+  channelTimeline,
+  mergeConversation,
+  type MessagingTimelineItem,
+} from "@t3tools/client-runtime/state/team-relay-messaging";
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PingStateEntries,
   PingStateUpdate,
   PingThreadState,
 } from "@t3tools/contracts/pingState";
-import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import type {
+  TeamRelayChatHistory,
+  TeamRelayChatOverview,
+  TeamRelayConversation,
+} from "@t3tools/contracts/teamRelayChat";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useEffectEvent, useRef } from "react";
@@ -135,4 +144,84 @@ export function usePingThreadFollow(input: {
   };
 }
 
-export { threadFollowForMessage } from "./pingSidebarStorage.logic.ts";
+export { buildThreadFollowIndex, threadFollowForMessage } from "./pingSidebarStorage.logic.ts";
+
+/**
+ * Finds `messageId` in the already-loaded conversation pages, loading up to `maxPages` older
+ * pages when needed. Returns whether the message is in the channel timeline, inside a thread, or
+ * not found, along with any newly loaded pages to merge into state.
+ */
+export async function findOrLoadConversationMessage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly conversation: TeamRelayConversation;
+  readonly rootId: string | null;
+  readonly messageId: string;
+  readonly newest: TeamRelayChatHistory | null;
+  readonly older: ReadonlyArray<TeamRelayChatHistory>;
+  readonly live: TeamRelayLiveState | null;
+  readonly maxPages?: number;
+}): Promise<{
+  readonly pages: ReadonlyArray<TeamRelayChatHistory>;
+  readonly target:
+    | { readonly _tag: "channel" }
+    | { readonly _tag: "thread"; readonly rootId: string }
+    | null;
+}> {
+  const locate = (merged: ReadonlyArray<MessagingTimelineItem>) => {
+    const timeline = channelTimeline(merged);
+    if (timeline.some((entry) => entry.id === input.messageId)) {
+      return { _tag: "channel" as const };
+    }
+    const reply = merged.find(
+      (entry) => entry.kind === "message" && entry.message.id === input.messageId,
+    );
+    if (reply?.kind === "message" && reply.message.rootId) {
+      return { _tag: "thread" as const, rootId: reply.message.rootId };
+    }
+    return null;
+  };
+
+  let pages = [...input.older];
+  let page = pages.at(-1) ?? input.newest;
+  let merged = mergeConversation(
+    input.newest === null ? pages : [input.newest, ...pages],
+    input.live,
+  );
+  let target = locate(merged);
+  let attempts = 0;
+  const cap = input.maxPages ?? 8;
+  const historyInput = {
+    conversation: input.conversation,
+    ...(input.rootId !== null ? { threadRootId: input.rootId } : {}),
+  };
+
+  while (target === null && page?.hasMore === true && attempts < cap) {
+    attempts += 1;
+    const oldest = merged.find(
+      (entry) => entry.kind === "message" && entry.message.id !== input.rootId,
+    );
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      teamRelayEnvironment.chatHistoryPage,
+      {
+        environmentId: input.environmentId,
+        input: {
+          ...historyInput,
+          ...(oldest?.kind === "message" ? { before: oldest.message.createdAt } : {}),
+          ...(page.nextCursor ? { cursor: page.nextCursor } : {}),
+        },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Success") break;
+    pages.push(result.value);
+    page = result.value;
+    merged = mergeConversation(
+      input.newest === null ? pages : [input.newest, ...pages],
+      input.live,
+    );
+    target = locate(merged);
+  }
+
+  return { pages, target };
+}

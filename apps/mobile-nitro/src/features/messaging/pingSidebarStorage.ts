@@ -19,6 +19,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import type { PingStateEntries, PingSyncStatus } from "@t3tools/contracts/pingState";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -158,7 +159,7 @@ export function useNitroPingSidebarImport(
   scope: string,
   synced: SyncedNitroPingSidebar | null,
   prefs: MessagingConversationPrefs,
-  conversationKeys: ReadonlyArray<string>,
+  overview: TeamRelayChatOverview | null,
 ): void {
   const m = useMessages();
   const imported = useSyncExternalStore(
@@ -168,40 +169,42 @@ export function useNitroPingSidebarImport(
   );
   const sync = useAtomValue(synced ? teamRelayEnvironment.pingSyncStatus(environmentId) : NO_SYNC);
   const entries = synced?.entries ?? null;
-  const ready = !imported && (sync === "syncing" || sync === "unsupported");
+  const ready = !imported && overview !== null && (sync === "syncing" || sync === "unsupported");
 
-  const runImport = useEffectEvent(async (currentEntries: PingStateEntries<"sidebar">) => {
-    const outcome = await runOneTimeSidebarImport({
-      scope,
-      entries: currentEntries,
-      deviceLayout: messagingLayout(prefs, scope),
-      notifyOverrides: prefs.notifyOverrides,
-      conversationKeys,
-      store: importedScopesStore,
-      inFlight: importingScopes,
-      sendImport: async (changes) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          teamRelayEnvironment.updatePingState,
-          { environmentId, input: { doc: "sidebar", changes, import: true } },
-          { reportFailure: false },
-        );
-        if (result._tag === "Success") return { ok: true };
-        const error = squashAtomCommandFailure(result);
-        const unreachable = isTeamRelayError(error) && error.reason === "unreachable";
-        const detail = teamRelayFailure(error);
-        if (!unreachable) {
-          showBriefToast(detail ?? m(msg("Couldn't bring over this device's sections.")));
-        }
-        return { ok: false, unreachable, error: detail };
-      },
-    });
-    return outcome;
-  });
+  const runImport = useEffectEvent(
+    async (currentEntries: PingStateEntries<"sidebar">, currentOverview: TeamRelayChatOverview) => {
+      const outcome = await runOneTimeSidebarImport({
+        scope,
+        entries: currentEntries,
+        deviceLayout: messagingLayout(prefs, scope),
+        notifyOverrides: prefs.notifyOverrides,
+        overview: currentOverview,
+        store: importedScopesStore,
+        inFlight: importingScopes,
+        sendImport: async (changes) => {
+          const result = await runAtomCommand(
+            appAtomRegistry,
+            teamRelayEnvironment.updatePingState,
+            { environmentId, input: { doc: "sidebar", changes, import: true } },
+            { reportFailure: false },
+          );
+          if (result._tag === "Success") return { ok: true };
+          const error = squashAtomCommandFailure(result);
+          const unreachable = isTeamRelayError(error) && error.reason === "unreachable";
+          const detail = teamRelayFailure(error);
+          if (!unreachable) {
+            showBriefToast(detail ?? m(msg("Couldn't bring over this device's sections.")));
+          }
+          return { ok: false, unreachable, error: detail };
+        },
+      });
+      return outcome;
+    },
+  );
 
   useEffect(() => {
-    if (ready && entries !== null) void runImport(entries);
-  }, [ready, entries]);
+    if (ready && entries !== null && overview !== null) void runImport(entries, overview);
+  }, [ready, entries, overview]);
 }
 
 /** Sections currently revealing their inactive conversations on this phone until restart. */

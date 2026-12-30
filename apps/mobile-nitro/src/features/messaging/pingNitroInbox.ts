@@ -141,6 +141,13 @@ export function buildNitroPingList(input: {
     edit,
   } = input;
 
+  // Normalize filter BEFORE checking `!anyFlagOn`, so turning off the switch of the open view
+  // returns to "all" instead of leaving an empty inbox.
+  let filter = query.trim() ? "all" : input.filter;
+  if (filter === "activity" && !flags.activity) filter = "all";
+  if (filter === "mentions" && flags.activity) filter = "activity";
+  if (filter === "files" && !flags.files) filter = "all";
+
   const anyFlagOn =
     flags.sidebar ||
     flags.activity ||
@@ -154,7 +161,7 @@ export function buildNitroPingList(input: {
       rows,
       overview,
       layout,
-      filter: input.filter,
+      filter,
       query,
       activity,
       recent,
@@ -197,12 +204,6 @@ export function buildNitroPingList(input: {
     edit(null);
     setFilter("all");
   };
-
-  // Normalize filter if a flag was turned off while that view was open.
-  let filter = query.trim() ? "all" : input.filter;
-  if (filter === "activity" && !flags.activity) filter = "all";
-  if (filter === "mentions" && flags.activity) filter = "activity";
-  if (filter === "files" && !flags.files) filter = "all";
 
   const unread = rows.filter((row) => row.joined && !row.archived && isPingRowUnread(row));
   const mentions = unread.filter((row) => row.mentionCount > 0);

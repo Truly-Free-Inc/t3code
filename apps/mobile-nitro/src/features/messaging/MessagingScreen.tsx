@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nextPingRow, pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+import {
+  teamRelayFailure,
+  type TeamRelayLiveState,
+} from "@t3tools/client-runtime/state/team-relay";
 import {
   pingInbox,
   pingRecipients,
@@ -9,6 +12,7 @@ import {
   type PingRow,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
@@ -53,6 +57,7 @@ import { PingFilesBrowserView } from "./PingFilesBrowserView.tsx";
 import { buildNitroPingList, type NitroSectionEdit } from "./pingNitroInbox.ts";
 import {
   markAllPingRead,
+  showBriefToast,
   toggleRevealedSection,
   useDrawnPingSections,
   useIsPingOrgAdmin,
@@ -62,6 +67,7 @@ import {
   usePingViewRequests,
   useRevealedSections,
 } from "./pingSidebarStorage.ts";
+import { applyNitroMuteChoice, nitroSyncedInboxRows } from "./pingSidebarStorage.logic.ts";
 import { PingThreadsView } from "./PingThreadsView.tsx";
 
 /** apps/mobile's Messaging tab: every channel and DM on this server's relay. */
@@ -105,7 +111,7 @@ export function MessagingScreen() {
           />
         </ScrollPage>
       ) : (
-        <ConversationList environmentId={environmentId} query={query} />
+        <ConversationList key={environmentId} environmentId={environmentId} query={query} />
       )}
     </>
   );
@@ -117,21 +123,55 @@ function ConversationList(props: {
 }) {
   const { environmentId, query } = props;
   const m = useMessages();
-  const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const prefs = useMessagingPrefs();
   const overviewResult = useAtomValue(
     teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
   );
   const liveResult = useAtomValue(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
-  const now = useSecondClock(true, (ms) => Math.floor(ms / 30000) * 30000);
-
   const overview = AsyncResult.getOrElse(overviewResult, () => null);
   const live = AsyncResult.getOrElse(liveResult, () => null);
-  const cards = useTruSphereCards(environmentId, overview?.people);
-  const scope = pingScope(environmentId, overview?.me ?? "");
+
+  if (overview === null) {
+    return overviewResult._tag === "Failure" ? (
+      <ScrollPage paddingTop={24} paddingHorizontal={16}>
+        <ListMessage
+          icon="bubble.left.and.bubble.right"
+          key="error"
+          title={m(msg("Ping is unavailable"))}
+          detail={formatQueryError(overviewResult.cause, m)}
+        />
+      </ScrollPage>
+    ) : null;
+  }
+
+  const scope = pingScope(environmentId, overview.me);
+  return (
+    <ConversationInbox
+      key={scope}
+      environmentId={environmentId}
+      scope={scope}
+      overview={overview}
+      live={live}
+      query={query}
+    />
+  );
+}
+
+function ConversationInbox(props: {
+  readonly environmentId: EnvironmentId;
+  readonly scope: string;
+  readonly overview: TeamRelayChatOverview;
+  readonly live: TeamRelayLiveState | null;
+  readonly query: string;
+}) {
+  const { environmentId, scope, overview, live, query } = props;
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const prefs = useMessagingPrefs();
+  const now = useSecondClock(true, (ms) => Math.floor(ms / 30000) * 30000);
+  const cards = useTruSphereCards(environmentId, overview.people);
   const activity = useAtomValue(pingActivity(scope));
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
 
@@ -144,11 +184,7 @@ function ConversationList(props: {
     emoji: usePingFeature(environmentId, "emoji"),
   };
   const isOrgAdmin = useIsPingOrgAdmin(environmentId);
-  const { layout, change, synced, syncMute, effectiveNotifyOverrides } = useNitroPingSidebar(
-    environmentId,
-    scope,
-    prefs,
-  );
+  const { layout, change, synced, syncMute } = useNitroPingSidebar(environmentId, scope, prefs);
   const revealed = useRevealedSections(scope);
 
   const [filter, setFilter] = useState("all");
@@ -168,66 +204,70 @@ function ConversationList(props: {
       ...(thread ? { thread } : {}),
     });
 
-  const inbox =
-    overview === null
-      ? []
-      : pingInbox(
-          overview,
-          live,
-          now,
-          synced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs,
-          query,
-          m(msg("You")),
-          m(msg("Attachment")),
-          cards,
-        );
-  const allRows = inbox.flatMap((group) => group.rows);
-
-  useNitroPingSidebarImport(
-    environmentId,
-    scope,
-    overview === null ? null : synced,
+  const rawRows = pingInbox(
+    overview,
+    live,
+    now,
     prefs,
-    allRows.map((row) => row.key),
-  );
+    query,
+    m(msg("You")),
+    m(msg("Attachment")),
+    cards,
+  ).flatMap((group) => group.rows);
+  const allRows = flags.sidebar
+    ? nitroSyncedInboxRows(
+        overview,
+        rawRows,
+        prefs.notifyOverrides,
+        live?.pings,
+        synced?.settings.muted,
+      )
+    : rawRows;
 
-  const list =
-    overview === null
-      ? null
-      : buildNitroPingList({
-          rows: allRows,
-          overview,
-          layout,
-          synced,
-          flags,
-          isOrgAdmin,
-          filter,
-          query,
-          now,
-          revealed,
-          activity,
-          recent,
-          m,
-          setFilter,
-          change,
-          editor,
-          edit,
-          directory: () => navigation.navigate("NewMessage", { environmentId }),
-          mute: (row) => {
-            const nextMuted = !row.muted;
-            flipConversationMute({ key: row.key, kind: row.kind, global: "dms-and-mentions" });
-            syncMute(row.key, nextMuted);
-          },
-          markAllRead: () => {
-            void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
-          },
-          openEmojiAdmin: () => setEmojiAdminOpen(true),
-        });
+  useNitroPingSidebarImport(environmentId, scope, synced, prefs, overview);
 
-  useDrawnPingSections(scope, list?.sections ?? []);
+  const list = buildNitroPingList({
+    rows: allRows,
+    overview,
+    layout,
+    synced,
+    flags,
+    isOrgAdmin,
+    filter,
+    query,
+    now,
+    revealed,
+    activity,
+    recent,
+    m,
+    setFilter,
+    change,
+    editor,
+    edit,
+    directory: () => navigation.navigate("NewMessage", { environmentId }),
+    mute: (row) => {
+      applyNitroMuteChoice({
+        sidebarOn: flags.sidebar,
+        synced: synced !== null,
+        key: row.key,
+        nextMuted: !row.muted,
+        syncMute,
+        flipLocal: () =>
+          flipConversationMute({ key: row.key, kind: row.kind, global: "dms-and-mentions" }),
+        onLoading: () =>
+          showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment."))),
+      });
+    },
+    markAllRead: () => {
+      void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
+    },
+    openEmojiAdmin: () => setEmojiAdminOpen(true),
+  });
+
+  useDrawnPingSections(scope, list.sections);
 
   const enabledShortcuts: HardwareKeyboardCommand[] = [];
-  if (overview !== null && !editor && !emojiAdminOpen) {
+  if (!editor && !emojiAdminOpen) {
     if (flags.sidebar || flags.shortcuts) {
       enabledShortcuts.push("pingPrevious", "pingNext");
     }
@@ -243,7 +283,6 @@ function ConversationList(props: {
   }
 
   useHardwareKeyboardCommand(enabledShortcuts, (command) => {
-    if (list === null) return false;
     if (command === "pingViewAll") {
       setFilter("all");
       return true;
@@ -270,19 +309,6 @@ function ConversationList(props: {
     if (target) open(target.key);
     return true;
   });
-
-  if (overview === null || list === null) {
-    return overviewResult._tag === "Failure" ? (
-      <ScrollPage paddingTop={24} paddingHorizontal={16}>
-        <ListMessage
-          icon="bubble.left.and.bubble.right"
-          key="error"
-          title={m(msg("Ping is unavailable"))}
-          detail={formatQueryError(overviewResult.cause, m)}
-        />
-      </ScrollPage>
-    ) : null;
-  }
 
   if (emojiAdminOpen && flags.emoji && isOrgAdmin) {
     return (
