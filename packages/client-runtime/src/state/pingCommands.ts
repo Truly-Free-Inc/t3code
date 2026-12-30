@@ -147,7 +147,7 @@ export const pingCommandsFor = (
 
 /** What's typed after the `/` while the caret is still in the command's name; null otherwise. */
 export function pingCommandQuery(draft: string, caret: number): string | null {
-  const match = /^\/([a-z]{0,32})$/i.exec(draft.slice(0, caret));
+  const match = /^\/([a-z-]{0,32})$/i.exec(draft.slice(0, caret));
   return match && !/^[^\s]/.test(draft.slice(caret)) ? match[1]!.toLowerCase() : null;
 }
 

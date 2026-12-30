@@ -507,15 +507,19 @@ export const threadRefsOf = (event: Pick<NostrEvent, "tags">) => {
 /** The most of a bot's message text the relay is sent. */
 export const BOT_POST_TEXT_LIMIT = 16 * 1024;
 
+export const boundedPostText = (text: string) =>
+  text.length >= BOT_POST_TEXT_LIMIT
+    ? text.slice(0, BOT_POST_TEXT_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "") + "…"
+    : text;
+
 /**
  * A bot's message carries an `["ai", "bot", <on behalf of>?]` tag for clients to badge; the text
  * stays the bot's own. `onBehalfOf` is a display name, never an email.
  */
 export const botPost = (text: string, onBehalfOf: string | undefined) => {
   const name = onBehalfOf?.replaceAll(/\s+/gu, " ").trim().slice(0, 80) ?? "";
-  const room = BOT_POST_TEXT_LIMIT - 1;
   return {
-    content: text.length > room ? `${text.slice(0, room)}…` : text,
+    content: boundedPostText(text),
     tags: [["ai", "bot", ...(name === "" ? [] : [name])]],
   };
 };

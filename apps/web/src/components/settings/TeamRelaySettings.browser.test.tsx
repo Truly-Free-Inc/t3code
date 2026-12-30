@@ -114,7 +114,7 @@ vi.mock("./useScopedSettings", async (importOriginal) => {
       teamRelayTruSphereUrl: state.truSphereUrl,
       teamRelayRemoteAccess: true,
       messagingDoNotDisturbFromStatus: null,
-      pingFeatures: {},
+      pingFeatures: { webhooks: true },
     }),
     useUpdateScopedSettings: () => state.update,
   };
@@ -305,6 +305,9 @@ describe("MessagingSettingsPanel", () => {
     await userEvent.click(page.getByRole("button", { name: "Replace key" }));
     const dialog = page.getByRole("alertdialog");
     await expect.element(dialog.getByText("Replace this server's key?")).toBeVisible();
+    await expect
+      .element(dialog.getByText(/Ping webhook URLs made on this computer will stop working/))
+      .toBeVisible();
     await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(state.run).not.toHaveBeenCalled();
     await expect.element(dialog).not.toBeInTheDocument();

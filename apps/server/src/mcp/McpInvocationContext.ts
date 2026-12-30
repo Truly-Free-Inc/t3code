@@ -200,6 +200,7 @@ export interface McpInvocationScope {
   /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
   readonly designCatalog?: boolean;
   readonly pingSchedule?: boolean;
+  readonly pingAdmin?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -290,6 +291,12 @@ export const ownerThreadsOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (scope.thread !== undefined && !scope.capabilities.has("bot"));
+};
+
+export const ownerThreadsWhilePingAdminOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.pingAdmin === true);
 };
 
 export const ownerThreadsWhilePingInboxOn = (): boolean => {

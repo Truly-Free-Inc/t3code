@@ -11,6 +11,8 @@ import {
   type PingGroupTarget,
 } from "@t3tools/client-runtime/state/ping-mentions";
 import { scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
+import { pingBotCommands, pingEmojiMatches } from "@t3tools/client-runtime/state/ping-emoji";
+import { PingEmojiGlyph, usePingEmoji } from "./ping/PingEmojiAdminImages";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -53,6 +55,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Toggle } from "../ui/toggle";
 import {
   applyMention,
+  displayName,
   fileTooLarge,
   MAX_UPLOAD_MB,
   mentionAt,
@@ -86,6 +89,7 @@ export interface TeamRelayComposerSubmit {
   readonly replyTo?: string;
   readonly alsoToChannel?: boolean;
   readonly content: string;
+  readonly bot?: string;
   readonly mentions: ReadonlyArray<string>;
   readonly groupMention?: TeamRelayGroupMention;
   /** User groups it mentions, by id. */
@@ -158,7 +162,7 @@ export function TeamRelayComposer({
   /** Sits in the toolbar, just before Send. */
   readonly extra?: ReactNode;
   /** A row under the box, for options that change who receives the message. */
-  readonly renderFooter?: (also: boolean, set: (next: boolean) => void) => ReactNode;
+  readonly renderFooter?: ((also: boolean, set: (next: boolean) => void) => ReactNode) | undefined;
   readonly autoFocus?: boolean;
   /** Resolves true once sent; false keeps the draft for another try. */
   readonly onSubmit: (submit: TeamRelayComposerSubmit) => Promise<boolean>;
@@ -179,18 +183,22 @@ export function TeamRelayComposer({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const { act, failure, setFailure, busy: uploading } = useTeamRelayChatAction(environmentId);
-  const { current, latest, changeDraft, actions } = useComposerDraft(
-    environmentId,
-    overview,
-    drafts,
-    draftKey,
-    initialDraft,
-    groups,
-  );
+  const {
+    current,
+    latest,
+    changeDraft: editDraft,
+    actions,
+  } = useComposerDraft(environmentId, overview, drafts, draftKey, initialDraft, groups);
   const { text: draft, picked, attachments } = current;
   const [caret, setCaret] = useState(draft.length);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [active, setActive] = useState(0);
+  const [selectedCommand, setSelectedCommand] = useState<string | null>(null);
+  const changeDraft = (patch: Partial<PingDraft>) => {
+    if (patch.text !== undefined && patch.text.split(/\s/, 1)[0] !== draft.split(/\s/, 1)[0])
+      setSelectedCommand(null);
+    editDraft(patch);
+  };
   const [uploadingNames, setUploadingNames] = useState<ReadonlyArray<string>>([]);
   const [operation, setOperation] = useState<{ key: string; id: string } | null>(null);
   const [botsToAdd, setBotsToAdd] = useState<ReadonlyArray<TeamRelayChatPerson>>([]);
@@ -203,21 +211,42 @@ export function TeamRelayComposer({
   );
   const shortcode =
     dismissedAt !== caret && /(?:^|\s):([a-z0-9_+-]{1,40}:?)$/i.exec(draft.slice(0, caret));
+  const custom = usePingEmoji();
+  const botCommands =
+    allowMentions && groupId
+      ? pingBotCommands(overview.channels.find((c) => c.groupId === groupId)?.botCommands)
+      : [];
+  const commandName = draft.startsWith("/") ? draft.split(/\s/, 1)[0] : undefined;
+  const botMatches = botCommands.filter((c) => "/" + c.name === commandName);
+  const botCommand = selectedCommand
+    ? botMatches.find((c) => c.id === selectedCommand)
+    : botMatches.length === 1
+      ? botMatches[0]
+      : undefined;
   const commandQuery =
-    commands && dismissedAt !== caret && !sending ? pingCommandQuery(draft, caret) : null;
+    (commands || botCommands.length > 0) && dismissedAt !== caret && !sending
+      ? pingCommandQuery(draft, caret)
+      : null;
   const parsedCommand = commands ? parsePingCommand(draft, commands.list) : null;
   const command = parsedCommand?.command;
+  const canSchedule = !parsedCommand && !botMatches.length && !selectedCommand;
   // A command that sends nothing only acts on the people it names.
   const notifies = !command || command.sends === true;
+  // A bot's command goes to that bot, so it can't mention a group.
   const matchedGroups =
-    mention && notifies
+    mention && notifies && !botCommand
       ? matchPingGroupTargets(mention.query, groups).map((group) => ({ group }))
       : [];
   const isExact = ({ group }: { readonly group: PingGroupTarget }) =>
     group.handle.toLowerCase() === mention?.query.toLowerCase();
   const candidates =
-    commandQuery !== null && commands
-      ? matchPingCommands(commandQuery, commands.list).map((match) => ({ command: match }))
+    commandQuery !== null
+      ? [
+          ...matchPingCommands(commandQuery, commands?.list ?? []).map((match) => ({
+            command: match,
+          })),
+          ...botCommands.filter((c) => c.name.startsWith(commandQuery)).slice(0, 8),
+        ]
       : mention
         ? [
             ...matchedGroups.filter(isExact),
@@ -228,7 +257,10 @@ export function TeamRelayComposer({
             ...matchedGroups.filter((match) => !isExact(match)),
           ]
         : shortcode
-          ? emojiMatches(shortcode[1]!, 8)
+          ? [
+              ...pingEmojiMatches(custom, shortcode[1]!, 8),
+              ...emojiMatches(shortcode[1]!, 8),
+            ].slice(0, 8)
           : [];
   const open = candidates.length > 0;
   const activeIndex = Math.min(active, Math.max(candidates.length - 1, 0));
@@ -241,7 +273,8 @@ export function TeamRelayComposer({
       : overview.people.filter(
           (person) => person.bot === true && mentioned.includes(person.pubkey),
         );
-  const groupsNamed = allowMentions && notifies ? pingGroupMentionsIn(draft, groups, picked) : [];
+  const groupsNamed =
+    allowMentions && notifies && !botCommand ? pingGroupMentionsIn(draft, groups, picked) : [];
   const canSend =
     !busy &&
     !sending &&
@@ -266,10 +299,11 @@ export function TeamRelayComposer({
   };
 
   const pick = (person: (typeof candidates)[number]) => {
-    if ("command" in person) {
-      const { name, args } = person.command;
-      const text = `/${name}${args ? " " : ""}`;
+    if ("command" in person || "help" in person) {
+      const { name, args } = "command" in person ? person.command : person;
+      const text = `/${name}${args || "help" in person ? " " : ""}`;
       changeDraft({ text: text + draft.slice(caret).trimStart() });
+      if ("help" in person) setSelectedCommand(person.id);
       select(text.length);
       setActive(0);
       return;
@@ -328,10 +362,10 @@ export function TeamRelayComposer({
 
   const replyOptions = {
     ...(current.replyTo ? { replyTo: current.replyTo } : {}),
-    ...(current.alsoToChannel ? { alsoToChannel: true } : {}),
+    ...(renderFooter && current.alsoToChannel ? { alsoToChannel: true } : {}),
   };
   const schedule = async (sendAt: number) => {
-    if (!canSend || !groupId || !draftKey || parsedCommand) return;
+    if (!canSend || !groupId || !draftKey || !canSchedule) return;
     const rootId = draftKey.split("/")[1];
     const { groupMention, userGroups } = pingGroupMentionFields(groupsNamed);
     if (userGroups || botsNotified.some((bot) => !members.includes(bot.pubkey))) {
@@ -365,15 +399,23 @@ export function TeamRelayComposer({
 
   const send = async (skipBotCheck = false) => {
     if (!canSend) return;
+    if (!botCommand && (botMatches.length || selectedCommand)) {
+      setFailure(gt`Choose a bot from the slash menu before sending.`);
+      return;
+    }
+    if (botCommand && attachments.length) {
+      setFailure(gt`Remove attachments before sending a bot command.`);
+      return;
+    }
     let content = draft.trim();
-    if (commands) {
+    if (commands && !botCommand) {
       setSending(true);
       const outcome = await commands.run(draft, picked);
       setSending(false);
       if (outcome?._tag === "keep") return;
       if (outcome?._tag === "done") {
         // Files picked for a message stay for the next one.
-        changeDraft({ text: "", picked: [], attachments: [] });
+        changeDraft({ text: "", picked: [], ...(attachments.length ? {} : { attachments: [] }) });
         setCaret(0);
         return;
       }
@@ -393,6 +435,7 @@ export function TeamRelayComposer({
     setOperation(op);
     setSending(true);
     const ok = await onSubmit({
+      ...(botCommand ? { bot: botCommand.bot } : {}),
       content,
       ...replyOptions,
       mentions: mentioned,
@@ -512,13 +555,15 @@ export function TeamRelayComposer({
                         return (
                           <li
                             key={
-                              "emoji" in person
-                                ? person.alias
-                                : "command" in person
-                                  ? person.command.id
-                                  : "group" in person
-                                    ? `@${person.group.handle}`
-                                    : person.pubkey
+                              "help" in person
+                                ? person.id
+                                : "emoji" in person
+                                  ? person.emoji
+                                  : "command" in person
+                                    ? person.command.id
+                                    : "group" in person
+                                      ? `@${person.group.handle}`
+                                      : person.pubkey
                             }
                             id={`${listId}-${index}`}
                             role="option"
@@ -540,13 +585,23 @@ export function TeamRelayComposer({
                               <PingCommandOption command={person.command} />
                             ) : "group" in person ? (
                               <PingGroupOption target={person.group} />
+                            ) : "help" in person ? (
+                              <>
+                                <strong>/{person.name}</strong>
+                                <span className="truncate font-medium">
+                                  {displayName(person.bot, overview.people)}
+                                </span>
+                                <span className="truncate">
+                                  {person.args} · {person.help}
+                                </span>
+                              </>
                             ) : "emoji" in person ? (
                               <>
                                 <span
                                   aria-hidden
                                   className="w-5 text-center text-base leading-none"
                                 >
-                                  {person.emoji}
+                                  <PingEmojiGlyph text={person.emoji} />
                                 </span>
                                 <span className="truncate">:{person.alias}:</span>
                               </>
@@ -839,7 +894,7 @@ export function TeamRelayComposer({
                     </>
                   ) : null}
                   <TeamRelaySendButton label={submitLabel} ready={canSend} />
-                  {actions.scheduled && groupId && draftKey?.startsWith("g:") && !parsedCommand ? (
+                  {actions.scheduled && groupId && draftKey?.startsWith("g:") && canSchedule ? (
                     <PingSchedule disabled={!canSend} choose={(at) => void schedule(at)} />
                   ) : null}
                 </div>

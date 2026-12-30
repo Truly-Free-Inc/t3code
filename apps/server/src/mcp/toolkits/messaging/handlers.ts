@@ -24,6 +24,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   MESSAGING_SCHEDULE_TOOL,
+  MESSAGING_ADMIN_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_INBOX_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
@@ -229,7 +230,7 @@ const toReadMessage = (
     id: message.id,
     authorId,
     authorName: people.nameOf(authorId),
-    fromMe: authorId === overview.me,
+    fromMe: authorId === overview.me && !message.sentByWebhook,
     sentAt: isoAt(message.createdAt),
     text: message.content,
     ...(message.sentByAgent === undefined ? {} : { sentByAgent: true as const }),
@@ -379,6 +380,22 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
         ambiguous,
         ...(note === undefined ? {} : { note }),
       };
+    }),
+  ),
+
+  [MESSAGING_ADMIN_TOOL]: McpToolAccess.actsAsCaller(({ action }) =>
+    Effect.gen(function* () {
+      const scope = yield* refuseBotThreads(MESSAGING_ADMIN_TOOL);
+      if (!scope.thread) return yield* denied("Only the user's own threads can manage Ping.");
+      const chat = yield* TeamRelayChat.TeamRelayChat;
+      yield* chat
+        .act(action)
+        .pipe(
+          Effect.mapError((error) =>
+            error.reason === "disabled" ? denied(error.detail) : messagingFailure(error),
+          ),
+        );
+      return { updated: true };
     }),
   ),
 

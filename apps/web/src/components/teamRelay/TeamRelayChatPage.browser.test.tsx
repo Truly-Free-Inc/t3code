@@ -1167,6 +1167,45 @@ describe("Messaging collaboration", () => {
     await expect.element(replies.getByText("Nobody here is called “general”.")).toBeVisible();
   });
 
+  it("lists a bot's commands after Ping's own, and sends one to its bot", async () => {
+    const data = overview();
+    const bot = "c".repeat(64);
+    const news = { name: "topic-news", args: "[subject]", help: "Finds news" };
+    setup({
+      configs: pingFeaturesOn("slashCommands"),
+      overview: {
+        ...data,
+        channels: data.channels.map((channel) => ({
+          ...channel,
+          members: [...channel.members, bot],
+          botCommands: [{ bot, commands: [news] }],
+        })),
+        people: [...data.people, { pubkey: bot, displayName: "News Bot", bot: true }],
+      },
+    });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "/topic");
+    await expect
+      .element(page.getByRole("option").nth(1))
+      .toHaveTextContent("/topic-newsNews Bot[subject] · Finds news");
+    await userEvent.fill(box, "/topic-");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("/topic-news ");
+    await userEvent.keyboard("today{Enter}");
+    await expect.element(box).toHaveValue("");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        _tag: "botCommand",
+        groupId: "general",
+        bot,
+        mentions: [],
+        content: "/topic-news today",
+      },
+    });
+  });
+
   it("answers a command while the history can't load", async () => {
     setup({ configs: pingFeaturesOn("slashCommands"), history: null, historyError: "Offline." });
     await using _ = await renderAt("g:general");

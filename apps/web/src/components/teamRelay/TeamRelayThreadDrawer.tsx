@@ -1,4 +1,5 @@
 import type { PingGroupTarget } from "@t3tools/client-runtime/state/ping-mentions";
+import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import { draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
@@ -71,6 +72,7 @@ export function TeamRelayThreadDrawer({
   readonly localReplies?: ReactNode;
 }) {
   const gt = useGT();
+  const repliesOnly = pingRepliesOnly(overview.channels.find((c) => c.groupId === groupId));
   const items = usePingThreadItems(environmentId, groupId, rootId, channelItems);
   const { root, replies } = threadOf(items, rootId);
   const threadCan = { ...can, reply: false };
@@ -188,18 +190,22 @@ export function TeamRelayThreadDrawer({
               autoFocus
               commands={commands}
               groups={groups}
-              onSubmit={(submit) => onPost(submit, submit.alsoToChannel === true)}
+              onSubmit={(submit) => onPost(submit, !repliesOnly && submit.alsoToChannel === true)}
               onEscape={onClose}
               invite={onInvite ? { onInvite } : undefined}
-              renderFooter={(alsoToChannel, setAlsoToChannel) => (
-                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
-                  <Checkbox
-                    checked={alsoToChannel}
-                    onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
-                  />
-                  <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
-                </label>
-              )}
+              renderFooter={
+                repliesOnly
+                  ? undefined
+                  : (alsoToChannel, setAlsoToChannel) => (
+                      <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
+                        <Checkbox
+                          checked={alsoToChannel}
+                          onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
+                        />
+                        <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
+                      </label>
+                    )
+              }
             />
           </div>
         </div>
