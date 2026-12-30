@@ -331,6 +331,24 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   over a window running as administrator, so the gesture does nothing there. It hides a release too,
   so during a hold the helper also asks Windows whether the key is still down.
 
+**Hearing without the call on Windows** (`TandemLocalHearing.ts` on both sides): the app sends its
+audio to the server on the same PC, over the file descriptors it already has, and Parakeet, the model
+dictation offers first, turns it into words. English only.
+
+- **Tandem has a model process of its own**, about 1.2 GB. Dictation's would make either wait for the
+  other, and may hold another model. It is loaded at the first sound and let go after five idle
+  minutes, and exists only while the live session is on.
+- **The app decides who hears,** on the audio's own clock. The call takes over only in a pause, once
+  every local word is out.
+- **When the call drops, hearing resumes 1.5 s before its last settled word.** Parakeet loses the
+  first word or two of audio that begins right at them. The words that come twice are left out by
+  comparing them with the call's.
+- **Nobody downloads the model but the person,** in Settings. Until it is there, a microphone that
+  can't get a call says so and turns off instead of looking as if it listens.
+- **A slow PC hears in bigger steps.** Words come about 1.1 s after they are said at 560 ms and 1.7 s
+  at 1,040 ms, for two thirds of the work. `apps/desktop/scripts/measure-tandem-hearing.ts` measures
+  a machine; `windows-tests.yml` runs it with `tandem-hearing`.
+
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
 Its bottom line was that once a pause is detected, speech-to-text, model and TruSphere together
@@ -926,8 +944,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 2. _Closed:_ the Mac helper holds the call's connection, as for Gemini Live, so audio stays off the
    server's request lane. On Windows the desktop app captures the audio and
    holds the connection (`TandemMicrophone`), in its main process so the page that captures never
-   has the token. Nothing there hears without a call yet, so a microphone that can't get one says
-   so and turns off instead of looking as if it listens.
+   has the token. Without a call the words come from this PC ("Hearing without the call on Windows").
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall

@@ -22,6 +22,7 @@ import { SecretInput } from "./SecretInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { TandemCursorSettings } from "./TandemCursorSettings";
+import { TandemHearingModel } from "./TandemHearingModel";
 import { TandemMemorySettings } from "./TandemMemorySettings";
 import { TandemModelSettings } from "./TandemModelSettings";
 import { TandemVoiceSettings } from "./TandemVoiceSettings";
@@ -69,7 +70,9 @@ export function TandemSettingsPanel() {
     .map((environment) => environment.serverConfig)
     .filter(isTandemEnabled);
   const pill = configs.some(hasTandemPill);
-  const inApp = configs.some(drawsTandemInApp);
+  const inApp = connectedEnvironments.find(
+    ({ serverConfig }) => isTandemEnabled(serverConfig) && drawsTandemInApp(serverConfig),
+  );
   return (
     <SettingsPageContainer>
       {pill ? (
@@ -80,7 +83,7 @@ export function TandemSettingsPanel() {
       <SettingsSection {...subsection("tandem-voice")}>
         <TandemVoiceSettings />
         {pill ? <VoiceRows /> : null}
-        {pill || inApp ? <LiveSessionRow onMac={pill} onWindows={inApp} /> : null}
+        {pill || inApp ? <LiveSessionRow onMac={pill} windowsPc={inApp?.environmentId} /> : null}
       </SettingsSection>
       <SettingsSection {...subsection("tandem-answers")}>
         <TandemMemorySettings />
@@ -178,10 +181,10 @@ function VoiceRows() {
 
 function LiveSessionRow({
   onMac,
-  onWindows,
+  windowsPc,
 }: {
   readonly onMac: boolean;
-  readonly onWindows: boolean;
+  readonly windowsPc: EnvironmentId | undefined;
 }) {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -197,15 +200,20 @@ function LiveSessionRow({
         onMac ? (
           <>
             {gt`Tandem works while you talk: it starts before you finish, takes additions and corrections as you say them, and runs several things at once. What you say to the pill goes to a fast model on a subscription you're signed in to. Press Control twice to start or stop listening, or tap Control and then hold it to talk. The voice options above for listening don't apply while this is on.`}
-            {onWindows ? (
+            {windowsPc !== undefined ? (
               <span className="mt-1 block">
-                {gt`On Windows, it can hear you only while it's connected through TruSphere. Otherwise, click its pill at the top of the screen to type to it.`}
+                {gt`On Windows, it hears you through TruSphere, or on the PC once its speech model is downloaded. You can also click its pill at the top of the screen to type to it.`}
               </span>
             ) : null}
           </>
         ) : (
           m(tandemLiveSessionOnWindows())
         )
+      }
+      status={
+        windowsPc !== undefined && settings.tandemLiveSession ? (
+          <TandemHearingModel environmentId={windowsPc} />
+        ) : null
       }
       control={
         <ScopedSwitch

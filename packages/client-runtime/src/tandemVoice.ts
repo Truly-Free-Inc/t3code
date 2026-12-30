@@ -1,10 +1,12 @@
 /** Settings > Tandem > Voice on every client: who reads replies aloud, and in which voice. */
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import type {
   TandemSpeechModelInstall,
   TandemKokoroVoice,
   TruSphereVoiceAvailability,
 } from "@t3tools/contracts/tandemVoice";
+import { DEFAULT_SPEECH_MODEL_ID, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { type M, mSource, msg } from "gt-i18n";
 
 import { effectiveTandemVoiceProvider, tandemVoiceProviderOptions } from "./tandemSettings.ts";
@@ -83,6 +85,48 @@ export function tandemSpeechModelStatus(
     }
     case "unavailable":
       return install.reason ?? resolve(msg`${{ name }} does not run on this machine.`);
+  }
+}
+
+/** The model the live session hears with on a Windows server, and what can be done about it. */
+export function tandemHearingModel(
+  models: ReadonlyArray<EnvironmentSpeechModel>,
+  resolve: M = mSource,
+): {
+  readonly id: string;
+  readonly status: string;
+  readonly action: "download" | "cancel" | null;
+} | null {
+  const model = models.find(({ id }) => id === DEFAULT_SPEECH_MODEL_ID);
+  if (model === undefined) return null;
+  const { id, state, size, downloaded } = model;
+  switch (state) {
+    case "installed":
+      return {
+        id,
+        status: resolve(
+          msg("It can hear English on this PC when TruSphere isn't there to listen."),
+        ),
+        action: null,
+      };
+    case "verifying":
+      return { id, status: resolve(msg("Checking its speech model…")), action: "cancel" };
+    case "downloading": {
+      const percent = speechModelDownloadPercent(downloaded ?? 0, size);
+      return {
+        id,
+        status: resolve(msg`Downloading its speech model… ${{ percent }}%`),
+        action: "cancel",
+      };
+    }
+    case "downloadable":
+      return {
+        id,
+        status: resolve(
+          msg`Download its speech model (${{ size: megabytes(size) }} MB) so it can hear English on this PC when TruSphere isn't there to listen.`,
+        ),
+        action: "download",
+      };
   }
 }
 

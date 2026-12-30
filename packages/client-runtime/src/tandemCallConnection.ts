@@ -69,13 +69,13 @@ export class TandemCallConnection {
   /** The call was told who is talking to it, so the microphone is its own. */
   joined = false;
   isLive = false;
-  /** Audio the call was sent that is in none of its words yet. */
-  readonly unheard = new UnheardAudio();
 
   private readonly socket: TandemCallSocket;
   private readonly tell: (event: TandemCallEvent) => void;
   private readonly words: TandemCallWords;
   private newest = { rev: 0, audioMs: 0 };
+  /** Audio the call was sent that somebody else may have to hear again. */
+  private readonly unheard = new UnheardAudio();
   /** How much audio the call was sent before `unheard` begins. */
   private before = 0;
   private sent = 0;
@@ -123,6 +123,17 @@ export class TandemCallConnection {
   get unfinished() {
     const utterance = this.words.unfinished;
     return utterance && { utterance, ...this.newest };
+  }
+
+  /** Audio that is in none of the call's words, for the next call. */
+  takeUnheard() {
+    this.before += this.unheard.dropFirst(pcmBytes(this.newest.audioMs) - this.before);
+    return this.unheard.take();
+  }
+
+  /** What hearing on this PC goes on from. */
+  takeRest() {
+    return { rest: this.words.rest, audio: this.unheard.take() };
   }
 
   /** Gives the call the microphone, and first the audio held for it. */
@@ -214,7 +225,7 @@ export class TandemCallConnection {
         const { rev, audioMs } = frame;
         this.newest = { rev, audioMs };
         const utterances = this.words.take(frame);
-        this.before += this.unheard.dropFirst(pcmBytes(audioMs) - this.before);
+        this.before += this.unheard.dropFirst(pcmBytes(this.words.againFromMs) - this.before);
         this.tell({ kind: "words", utterances, rev, audioMs });
         if (frame.final === true) this.tell({ kind: "heard-out" });
         return;

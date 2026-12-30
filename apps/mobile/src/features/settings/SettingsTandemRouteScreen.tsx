@@ -48,6 +48,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { TandemBoardSection } from "./components/TandemBoardSection";
+import { TandemHearingModelRow } from "./components/TandemHearingModelRow";
 import { TandemOpenTasksSection } from "./components/TandemOpenTasksSection";
 import { TandemVoiceRows } from "./components/TandemVoiceRows";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -251,6 +252,9 @@ function TandemMacSettings({
             disabled={locked("tandemLiveSession")}
             onValueChange={(value) => void save({ tandemLiveSession: value })}
           />
+        ) : null}
+        {!pill && hasTandemLiveSession(config) && settings.tandemLiveSession ? (
+          <TandemHearingModelRow environmentId={mac.environmentId} writable={writable} />
         ) : null}
       </SettingsSection>
       {hasTandemBoard(config) ? (

@@ -82,6 +82,7 @@ import * as TandemSession from "./TandemSession.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import { makeReplyVoice } from "./TandemReplyVoice.ts";
 import * as TandemVoice from "./TandemVoice.ts";
+import * as TandemLocalHearing from "./TandemLocalHearing.ts";
 import * as TandemSurface from "./TandemSurface.ts";
 import { makeWindowsVoicePlayer } from "./WindowsVoicePlayer.ts";
 import * as LocalSpeechSynthesis from "../speech/LocalSpeechSynthesis.ts";
@@ -3355,13 +3356,14 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ...(windows ? { controlKeys: Stream.fromPubSub(controlKeys) } : {}),
   });
   const surface = windows ? yield* TandemSurface.attached : undefined;
-  return surface === undefined ? helper : yield* TandemSurface.drawnBy(helper, surface);
+  if (surface === undefined) return helper;
+  return yield* TandemSurface.drawnBy(helper, surface, yield* TandemLocalHearing.ears);
 });
 
 export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
-  Layer.provide(layerMacHelper),
+  Layer.provide(layerMacHelper.pipe(Layer.provide(SpeechModelStore.layer))),
   // The same LocalSpeechSynthesis layer Read Aloud uses, so both share one model and runtime.
   Layer.provide(
     TandemVoice.layer.pipe(

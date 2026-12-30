@@ -122,7 +122,9 @@ export class TandemWindows {
           text:
             text ??
             m(
-              msg("Tandem can't hear you right now, so its microphone is off. Type to it instead."),
+              msg(
+                "Tandem can't hear you right now, so its microphone is off. Type to it instead, or download its speech model in Settings > Tandem so it can hear you on this PC.",
+              ),
             ),
           anchor: { kind: "cursor" },
         }),
@@ -185,6 +187,12 @@ export class TandemWindows {
         return DONE;
       case "call":
         this.microphone.line(op.line);
+        return DONE;
+      case "local-hearing":
+        this.microphone.localHearing(op.ready);
+        return DONE;
+      case "local-words":
+        this.microphone.localWords(op.stream, op.text, op.done);
         return DONE;
       case "play":
         this.voice.play(op.pcm, op.rate, op.first);

@@ -20,6 +20,9 @@ const HELLO: TandemCallClientFrame = {
 function setup() {
   const said: Array<unknown> = [];
   const problems: Array<string | undefined> = [];
+  /** What this PC was given to hear: each piece by its number, and where a stream ended. */
+  const heardHere: Array<number | string> = [];
+  let stream = 0;
   const relays: Array<{
     readonly on: Parameters<OpenTandemCallSocket>[1];
     /** Frames by type, and each audio frame by its number. */
@@ -52,7 +55,14 @@ function setup() {
         close: () => (relay.closed = true),
       };
     },
-    emit: (event) => said.push(event),
+    emit: (event) => {
+      if (event.event === "local-audio") {
+        stream = event.stream;
+        heardHere.push(event.pcm[0]!);
+      } else if (event.event === "local-end") {
+        heardHere.push(event.finish ? "finish" : "drop");
+      } else said.push(event);
+    },
     chime: () => {},
     hush: () => {},
     problem: (text) => problems.push(text),
@@ -74,6 +84,9 @@ function setup() {
     microphone,
     said,
     problems,
+    heardHere,
+    /** The words of the newest stream so far, or once it is done. */
+    hear: (text: string, done = false) => microphone.localWords(stream, text, done),
     connect,
     join,
     speak: (...pieces: ReadonlyArray<number>) => {
@@ -294,4 +307,142 @@ it("a call whose address can't be opened ends like any other", async () => {
   microphone.line({ connect: { callId: "a", endpoint: "not an address", token: "t" } });
   await Promise.resolve();
   expect(said.at(-1)).toEqual({ event: "call", callId: "a", state: "ended", reason: "dropped" });
+});
+
+/** Piece 1 is quiet, and the later ones are speech. */
+const QUIET = [1, 1, 1, 1, 1, 1, 1, 1];
+
+it("without a call this PC hears, and the microphone stays on however the call is refused", () => {
+  const { microphone, said, speak, heardHere, hear, problems, capturing, face } = setup();
+  microphone.localHearing(true);
+  microphone.toggle();
+  microphone.line({ refused: "busy" });
+  speak(...QUIET, 60, 61);
+  // The start of a word is quieter than the rest of it, and silence is not worth hearing.
+  expect(heardHere).toEqual([1, 1, 1, 1, 1, 1, 60, 61]);
+  hear("Open the");
+  hear("Open the");
+  speak(...QUIET);
+  expect(heardHere.at(-1)).toBe("finish");
+  // Its words end in the middle of a sentence, so the rest belongs to it.
+  hear("Open the.", true);
+  speak(70);
+  hear("mail");
+  speak(...QUIET);
+  hear("mail for Sam", true);
+  expect(said.slice(2)).toEqual([
+    { event: "transcript", id: "pc:1", text: "Open the" },
+    { event: "transcript", id: "pc:1", text: "Open the." },
+    { event: "transcript", id: "pc:1", text: "Open the. mail" },
+    { event: "utterance", id: "pc:1", text: "Open the. mail for Sam" },
+  ]);
+  vi.advanceTimersByTime(60_000);
+  expect(capturing()).toBe(true);
+  expect(problems).toEqual([]);
+  expect(face()).toMatchObject({ connecting: false, onCall: false });
+
+  // The model went away, and there is still no call.
+  microphone.localHearing(false);
+  expect(capturing()).toBe(false);
+  expect(problems).toHaveLength(1);
+});
+
+it("the call takes over in a pause, and this PC goes on from its last settled word", () => {
+  const { microphone, said, speak, heardHere, hear, connect, words } = setup();
+  microphone.localHearing(true);
+  microphone.toggle();
+  speak(60);
+  const relay = connect("a");
+  const offers = () => said.filter((event) => (event as { state?: string }).state === "idle");
+  expect(offers()).toHaveLength(0);
+  speak(...QUIET);
+  hear("Wait.", true);
+  speak(1);
+  expect(offers()).toHaveLength(1);
+  // Too late: the user speaks again.
+  speak(61);
+  microphone.line({ callId: "a", hello: HELLO });
+  expect(relay.got).toEqual([]);
+  speak(...QUIET);
+  hear("Go ahead.", true);
+  speak(1);
+  expect(offers()).toHaveLength(2);
+  microphone.line({ callId: "a", hello: HELLO });
+  heardHere.length = 0;
+  relay.got.splice(0, 2);
+  const before = relay.got.length;
+  speak(62, 63, 64, 65);
+  expect(heardHere).toEqual([]);
+  words(relay, 1, before * 100 + 100, [], ["Open"]);
+  words(relay, 2, before * 100 + 300, ["Open"], ["my", "male"]);
+
+  said.length = 0;
+  relay.on.closed(1006);
+  // From before "Open", as the first word of any audio is easily missed. It isn't said twice.
+  expect(heardHere.slice(-4)).toEqual([62, 63, 64, 65]);
+  // Fewer words than the call had shown would look like a correction.
+  hear("open my");
+  speak(66);
+  expect(said).toEqual([{ event: "call", callId: "a", state: "ended", reason: "dropped" }]);
+  hear("open my mail");
+  speak(...QUIET);
+  // It can miss the word it was to begin with.
+  hear("my mail now.", true);
+  expect(said.slice(1)).toEqual([
+    { event: "transcript", id: "a:1", text: "Open my mail" },
+    { event: "utterance", id: "a:1", text: "Open my mail now." },
+  ]);
+});
+
+it("asleep or off, this PC hears nothing", () => {
+  const { microphone, said, speak, heardHere, hear } = setup();
+  microphone.localHearing(true);
+  microphone.toggle();
+  speak(60);
+  microphone.sleep(true);
+  hear("Private", true);
+  speak(61);
+  expect(heardHere).toEqual([60, "drop"]);
+  expect(said).not.toContainEqual(expect.objectContaining({ event: "transcript" }));
+  microphone.sleep(false);
+  speak(62);
+  expect(heardHere).toEqual([60, "drop", 62]);
+
+  // What was said before it went off still counts, as on the call.
+  microphone.toggle();
+  speak(63);
+  hear("Stop.", true);
+  expect(heardHere).toEqual([60, "drop", 62, "finish"]);
+  expect(said.at(-1)).toEqual({ event: "utterance", id: "pc:2", text: "Stop." });
+  microphone.end();
+  speak(64);
+  expect(heardHere).toHaveLength(4);
+});
+
+it("a held key is heard here from its press, and the microphone goes off after the last words", () => {
+  const { microphone, said, speak, heardHere, hear, capturing, connect } = setup();
+  microphone.localHearing(true);
+  microphone.controlKey("pressed");
+  speak(60);
+  expect(heardHere).toEqual([]);
+  microphone.controlKey("hold");
+  speak(61);
+  microphone.controlKey("hold-ended");
+  expect(capturing()).toBe(false);
+  expect(heardHere).toEqual([60, 61, "finish"]);
+  expect(microphone.isOn).toBe(true);
+  hear("Stop.", true);
+  expect(said.slice(-2)).toEqual([
+    { event: "utterance", id: "pc:1", text: "Stop." },
+    { event: "listening", state: "off" },
+  ]);
+
+  // Nothing was said, and the open connection is asked first.
+  connect("a");
+  microphone.controlKey("pressed");
+  microphone.controlKey("hold");
+  microphone.controlKey("hold-ended");
+  expect(microphone.isOn).toBe(true);
+  microphone.line({ callId: "a", stay: true });
+  expect(microphone.isOn).toBe(false);
 });

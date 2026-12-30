@@ -1,9 +1,8 @@
 // oxlint-disable effecttsgo/global-timers -- Plain callbacks: its owner is a window, not an Effect.
 /**
- * The live session's microphone for an app that holds it and the cluster call: when it is open, who
- * hears it, and what the server is told. The Mac's helper has its own copy in Swift
- * (native/desktop-control/{Launcher,TandemCallPill}.swift). Here only the call hears, so until it has
- * joined what is said waits for it, and with no call to be had the microphone goes off.
+ * The live session's microphone for an app that holds it and the cluster call: who hears it and what the
+ * server is told. The Mac's copy is native/desktop-control/{Launcher,TandemCallPill}.swift. This PC hears
+ * whenever the call doesn't, if it has the model; otherwise what is said waits for a call.
  */
 import type { TandemListeningState } from "@t3tools/contracts/tandemSession";
 import type {
@@ -26,11 +25,12 @@ import {
   pcmMs,
   TalkOver,
 } from "./tandemCallHearing.ts";
+import { TandemLocalHearing } from "./tandemLocalHearing.ts";
 
 export interface TandemMicrophoneFace {
   readonly listening: boolean;
   readonly sleeping: boolean;
-  /** It is open, and the call that will hear it isn't there yet. */
+  /** It is open, and what will hear it isn't there yet. */
   readonly connecting: boolean;
   /** The user is being heard right now. */
   readonly hearing: boolean;
@@ -68,6 +68,13 @@ export class TandemMicrophone {
   private capturing = false;
   private call: TandemCallConnection | undefined;
   private readonly held = new UnheardAudio();
+  /** What is said is kept until it is known who hears it. */
+  private isHeld = true;
+  private readonly local: TandemLocalHearing;
+  /** The server has the model for that. */
+  private hearsLocally = false;
+  /** The call was offered the microphone in this pause. */
+  private offered = false;
   private talkOver = new TalkOver();
   private gate = new HearingGate();
   private hearing = false;
@@ -75,6 +82,16 @@ export class TandemMicrophone {
 
   constructor(ports: TandemMicrophonePorts) {
     this.ports = ports;
+    this.local = new TandemLocalHearing({
+      emit: ports.emit,
+      say: ({ id, text, final }) => {
+        if (final) ports.hush();
+        ports.emit({ event: final ? "utterance" : "transcript", id, text });
+      },
+      heardOut: () => {
+        if (this.closing !== undefined && this.call?.joined !== true) this.stop();
+      },
+    });
   }
 
   get isOn() {
@@ -100,7 +117,27 @@ export class TandemMicrophone {
     this.sleeping = sleeping;
     if (!this.on) return;
     this.held.clear();
+    this.local.drop();
     this.report();
+  }
+
+  /** Whether the server can hear for this microphone. */
+  localHearing(ready: boolean) {
+    if (ready === this.hearsLocally) return;
+    this.hearsLocally = ready;
+    if (!ready) {
+      this.local.drop();
+      if (this.state === "listening" && this.call === undefined) return this.unheard();
+      this.isHeld = true;
+      if (this.state === "listening" && this.call?.isOpen && !this.call.joined) {
+        this.askToJoin(this.call);
+      }
+    } else if (this.state === "listening" && !this.call?.isOpen) this.hearHere();
+    this.show();
+  }
+
+  localWords(stream: number, text: string, done: boolean) {
+    this.local.words(stream, text, done);
   }
 
   controlKey(action: TandemControlKey) {
@@ -150,13 +187,16 @@ export class TandemMicrophone {
       return;
     }
     if ("refused" in line) {
-      if (this.on && !this.sleeping && this.call === undefined) this.unheard();
+      const waits = this.on && !this.sleeping && this.call === undefined;
+      if (waits && !this.hearsLocally) this.unheard();
       return;
     }
     const { call } = this;
     if (call === undefined || line.callId !== call.callId) return;
     if ("hello" in line) this.join(call, line.hello);
-    else if ("frame" in line) call.pass(line.frame);
+    else if ("stay" in line) {
+      if (!call.joined && this.state === "listening" && this.hearsLocally) this.hearHere();
+    } else if ("frame" in line) call.pass(line.frame);
     else if ("close" in line) call.close("closed");
   }
 
@@ -169,7 +209,13 @@ export class TandemMicrophone {
     if (this.talkOver.hears(level, ms) && !this.sleeping) this.ports.hush();
     this.hearing = this.gate.hears(level, ms) && !this.sleeping;
     if (this.call?.joined) this.call.hears(pcm);
-    else if (!this.sleeping) this.held.add(pcm);
+    else if (this.sleeping) {
+      // Only the call may hear the room while Tandem sleeps.
+    } else if (this.isHeld) this.held.add(pcm);
+    else {
+      this.local.hears(pcm);
+      this.joinInPause();
+    }
     this.show();
   }
 
@@ -200,6 +246,8 @@ export class TandemMicrophone {
     this.call = undefined;
     call?.close("closed");
     this.shut();
+    this.local.drop();
+    this.hearsLocally = false;
     this.show();
   }
 
@@ -221,6 +269,7 @@ export class TandemMicrophone {
 
   private open() {
     this.held.clear();
+    this.isHeld = true;
     this.talkOver = new TalkOver();
     this.gate = new HearingGate();
     this.capturing = true;
@@ -243,6 +292,8 @@ export class TandemMicrophone {
     this.closing = undefined;
     this.close();
     this.held.clear();
+    // What was said before it went off still counts, as it does on the call.
+    this.local.finish();
   }
 
   private letGo() {
@@ -255,12 +306,37 @@ export class TandemMicrophone {
     // Told to sleep during the hold, it stays asleep.
     if (talk !== "holding" || this.sleeping) return;
     this.close();
+    this.awaitLastWords();
+    this.call?.letGo(this.pushToTalk);
+    if (!this.isHeld && this.call?.joined !== true) this.finishHere();
+    this.show();
+  }
+
+  private awaitLastWords() {
+    clearTimeout(this.closing);
     this.closing = setTimeout(() => {
       if (this.call?.joined) this.call.close("slow");
       else this.unheard();
     }, LAST_WORDS_WITHIN_MS);
-    this.call?.letGo(this.pushToTalk);
-    this.show();
+  }
+
+  /** The key was let go, so what this PC has heard is all there is. */
+  private finishHere() {
+    this.local.finish();
+    if (this.closing !== undefined && this.local.isHeardOut) this.stop();
+  }
+
+  /** This PC hears from here on, and first whatever was held. */
+  private hearHere() {
+    this.isHeld = false;
+    for (const pcm of this.held.take()) this.local.hears(pcm);
+    if (this.closing !== undefined) this.finishHere();
+  }
+
+  /** Asks once in every pause, as the server may still be deciding on what this PC heard. */
+  private joinInPause() {
+    if (!this.local.paused) this.offered = false;
+    else if (!this.offered && this.call?.isOpen) this.askToJoin(this.call);
   }
 
   private get state(): TandemListeningState {
@@ -274,17 +350,30 @@ export class TandemMicrophone {
     this.ports.emit({ event: "listening", state });
     if (call?.joined) call.listens(state, this.pushToTalk, this.held.take());
     else if (state === "off") return;
-    else if (call?.isOpen) this.askToJoin(call);
-    else if (call === undefined) this.ports.emit({ event: "call", state: "wanted" });
+    else if (call?.isOpen) {
+      this.isHeld = true;
+      this.askToJoin(call);
+    } else {
+      if (this.hearsLocally) this.hearHere();
+      if (call === undefined) this.ports.emit({ event: "call", state: "wanted" });
+    }
   }
 
   /** The server may still be deciding on earlier words, so it says when. */
   private askToJoin({ callId }: TandemCallConnection) {
+    this.offered = true;
     this.ports.emit({ event: "call", callId, state: "idle" });
   }
 
   private join(call: TandemCallConnection, hello: Parameters<TandemCallConnection["join"]>[0]) {
     if (!this.on || call.joined) return;
+    if (!this.isHeld && !this.sleeping) {
+      if (!this.local.paused) {
+        this.offered = false;
+        return;
+      }
+      for (const pcm of this.local.takeLead()) this.held.add(pcm);
+    }
     call.join(hello, this.state, this.pushToTalk, this.held.take());
     if (this.closing !== undefined) call.letGo(this.pushToTalk);
     this.show();
@@ -294,7 +383,8 @@ export class TandemMicrophone {
     const { callId } = call;
     switch (event.kind) {
       case "opened":
-        if (this.on) this.askToJoin(call);
+        if (this.on && (this.isHeld || this.sleeping)) this.askToJoin(call);
+        else if (this.on) this.joinInPause();
         return;
       case "live":
         this.show();
@@ -309,14 +399,26 @@ export class TandemMicrophone {
         return this.ports.emit({ event: "call", callId, frame: event.frame });
       case "ended": {
         this.call = undefined;
+        this.offered = false;
+        const heardHere = this.hearsLocally && this.state === "listening";
         // Before the end, so that whoever decides next has every word.
         const { unfinished } = call;
-        if (unfinished !== undefined) this.say(callId, unfinished.utterance, unfinished);
+        if (unfinished !== undefined && !heardHere) {
+          this.say(callId, unfinished.utterance, unfinished);
+        }
         this.ports.emit({ event: "call", callId, state: "ended", reason: event.reason });
-        if (this.state === "listening") {
+        if (heardHere) {
+          if (call.joined) {
+            const { rest, audio } = call.takeRest();
+            this.local.resume(rest, audio);
+          }
+          if (this.closing !== undefined) this.awaitLastWords();
+          this.hearHere();
+        } else if (this.state === "listening") {
           if (event.reason !== "dropped") return this.unheard();
           // The server asks for another at once, which hears what this one didn't.
-          for (const pcm of call.unheard.take()) this.held.add(pcm);
+          this.isHeld = true;
+          for (const pcm of call.takeUnheard()) this.held.add(pcm);
         } else if (this.closing !== undefined) {
           return this.stop();
         }
@@ -347,17 +449,21 @@ export class TandemMicrophone {
   }
 
   private show() {
-    const waits = this.state === "listening" && this.call?.joined !== true;
+    const waits = this.state === "listening" && this.isHeld && this.call?.joined !== true;
     if (!waits) {
       clearTimeout(this.waiting);
       this.waiting = undefined;
     } else {
-      this.waiting ??= setTimeout(() => this.unheard(), JOINS_WITHIN_MS);
+      this.waiting ??= setTimeout(() => {
+        if (!this.hearsLocally) return this.unheard();
+        this.hearHere();
+        this.show();
+      }, JOINS_WITHIN_MS);
     }
     const face: TandemMicrophoneFace = {
       listening: this.on,
       sleeping: this.on && this.sleeping,
-      connecting: this.state === "listening" && this.call?.isLive !== true,
+      connecting: this.state === "listening" && this.isHeld && this.call?.isLive !== true,
       hearing: this.hearing,
       onCall: this.on && this.call?.isLive === true,
     };

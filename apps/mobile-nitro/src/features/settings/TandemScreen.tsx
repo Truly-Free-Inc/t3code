@@ -38,6 +38,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
 import { TandemCursorSections } from "./TandemCursorSections.tsx";
 import { TandemBoardSection } from "./TandemBoardSection.tsx";
+import { TandemHearingModelRow } from "./TandemHearingModelRow.tsx";
 import { TandemOpenTasksSection } from "./TandemOpenTasksSection.tsx";
 import { TandemVoiceSection } from "./TandemVoiceSection.tsx";
 
@@ -197,6 +198,9 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
       ) : hasTandemLiveSession(config) ? (
         <GroupedSection key="live-session" title={m(msg`Tandem on ${{ machine: label }}`)}>
           {liveSessionRow}
+          {settings.tandemLiveSession ? (
+            <TandemHearingModelRow environmentId={environmentId} writable={writable} />
+          ) : null}
         </GroupedSection>
       ) : null}
       {hasTandemBoard(config) ? (

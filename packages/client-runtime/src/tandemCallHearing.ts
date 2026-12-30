@@ -1,7 +1,7 @@
 /**
  * What the cluster call has heard and the audio it hasn't, for an app that holds the call itself. The
- * Mac's helper has its own copy in Swift (native/desktop-control/TandemCallHearing.swift), which also
- * hands audio to the Mac's recognition. Held in memory only.
+ * Mac's helper has its own copy in Swift (native/desktop-control/TandemCallHearing.swift).
+ * Held in memory only.
  */
 import type { TandemCallServerFrame } from "@t3tools/contracts/tandemCall";
 
@@ -16,6 +16,20 @@ export interface CallUtterance {
   readonly final: boolean;
 }
 
+export interface CallRest {
+  /** The utterance being said: its words that stand, and all of them. */
+  readonly cutOff:
+    | { readonly id: string; readonly stands: string; readonly shown: string }
+    | undefined;
+  /** Words that stand and are in the audio all the same, at its start. */
+  readonly repeats: ReadonlyArray<string>;
+}
+
+/** Recognition misses the first words of audio that begins right at them, so it begins earlier. */
+const RUN_UP_MS = 1_500;
+/** A word the call hasn't told after this long wasn't said. */
+const TOLD_WITHIN_MS = 3_000;
+
 interface Span {
   readonly id: string;
   readonly start: number;
@@ -29,13 +43,22 @@ export class TandemCallWords {
   private settled = 0;
   private readonly spans: Span[] = [];
   private count = 0;
+  /** How many words the call had at a moment, and how far in the audio that was. */
+  private marks: Array<{ readonly words: number; readonly ms: number }> = [{ words: 0, ms: 0 }];
+  /** The newest mark that settled words reached. */
+  private passed = { words: 0, ms: 0 };
   private readonly callId: string;
 
   constructor(callId: string) {
     this.callId = callId;
   }
 
-  take({ keep, settled, tail }: Pick<Transcript, "keep" | "settled" | "tail">) {
+  take({
+    keep,
+    settled,
+    tail,
+    audioMs,
+  }: Pick<Transcript, "keep" | "settled" | "tail" | "audioMs">) {
     const before = this.words;
     const kept = Math.min(keep, before.length);
     this.words = [...before.slice(0, kept), ...settled, ...tail];
@@ -43,6 +66,15 @@ export class TandemCallWords {
     const { words, spans } = this;
     const changedAt = words.findIndex((word, at) => word !== before[at]);
     const same = changedAt === -1 ? words.length : changedAt;
+    this.marks = this.marks.filter((mark) => mark.words <= same);
+    // The next word may already be in the audio before the call tells it, so the first moment counts.
+    if (this.marks.at(-1)?.words !== words.length) {
+      this.marks.push({ words: words.length, ms: audioMs });
+    }
+    const passed = this.marks.findLast((mark) => mark.words <= this.settled) ?? this.passed;
+    this.passed = { words: passed.words, ms: Math.max(passed.ms, audioMs - TOLD_WITHIN_MS) };
+    const again = this.marks.findLastIndex(({ ms }) => ms <= this.passed.ms - RUN_UP_MS);
+    if (again > 0) this.marks.splice(0, again);
 
     const changed: CallUtterance[] = [];
     while (spans.length > 1) {
@@ -76,6 +108,21 @@ export class TandemCallWords {
     return this.utterance(last, true);
   }
 
+  /** Where in the audio somebody else would have to begin to hear what doesn't stand yet. */
+  get againFromMs() {
+    return this.marks[0]?.ms ?? this.passed.ms;
+  }
+
+  /** For whoever hears the audio from `againFromMs` on again. */
+  get rest(): CallRest {
+    const { unfinished, words, passed } = this;
+    const repeats = words.slice(this.marks[0]?.words ?? passed.words, passed.words);
+    if (unfinished === undefined) return { cutOff: undefined, repeats };
+    const { start } = this.spans.at(-1)!;
+    const stands = words.slice(start, Math.max(start, passed.words)).join(" ");
+    return { cutOff: { id: unfinished.id, stands, shown: unfinished.text }, repeats };
+  }
+
   private utterance({ id, start }: Span, final: boolean): CallUtterance {
     return {
       id,
@@ -104,6 +151,10 @@ export const pcmMs = (bytes: number) => bytes / BYTES_PER_MS;
 export class UnheardAudio {
   private pieces: Uint8Array[] = [];
   private bytes = 0;
+
+  keepLast(bytes: number) {
+    this.dropFirst(this.bytes - bytes);
+  }
 
   /** Returns how much of the oldest had to go. */
   add(pcm: Uint8Array) {
@@ -165,7 +216,8 @@ export class TalkOver {
   }
 }
 
-const HEARD = 0.04;
+/** The level of someone speaking, over the quiet a microphone's noise suppression leaves. */
+export const HEARD = 0.04;
 const HEARD_FOR_MS = 600;
 
 /** Whether the user is heard right now, holding steady through the short gaps between words. */
