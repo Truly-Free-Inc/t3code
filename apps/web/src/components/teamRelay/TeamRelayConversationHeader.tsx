@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { MessagingHeader } from "./MessagingHeader";
 import { MessagingNotifyMenu } from "./MessagingNotifyMenu";
+import { PingHuddleButton } from "./ping/PingHuddleButton";
 import { TeamRelayAvatar, TeamRelayAvatarStack, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { presenceOf } from "./teamRelayAvatar.logic";
 import { TeamRelayPersonPopover } from "./TeamRelayProfile";
@@ -111,6 +112,7 @@ export function TeamRelayConversationHeader({
           <T context="join a chat channel">Join</T>
         </Button>
       ) : null}
+      <PingHuddleButton channel={channel} people={overview.people} />
       {channel && (channel.kind !== "dm" || others.length > 1) ? (
         <Button
           size="sm"
