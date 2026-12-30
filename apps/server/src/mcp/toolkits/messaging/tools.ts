@@ -1,3 +1,4 @@
+import { PingChannelRules, PingSetEmoji } from "@t3tools/contracts/pingAdmin";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -11,6 +12,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const MESSAGING_CONTACTS_TOOL = "t3_messaging_contacts";
 export const MESSAGING_SEND_TOOL = "t3_messaging_send";
+export const MESSAGING_ADMIN_TOOL = "t3_messaging_admin";
 export const MESSAGING_READ_TOOL = "t3_messaging_read";
 
 /** One message an agent may send; people write longer ones themselves. */
@@ -146,4 +148,26 @@ const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
-export const MessagingToolkit = Toolkit.make(ContactsTool, SendTool, ReadTool);
+const AdminTool = Tool.make(MESSAGING_ADMIN_TOOL, {
+  description:
+    "Change Ping only when the user asks. Use a channel's conversationId from t3_messaging_contacts as groupId. Channel admins set posting and group mention permissions. Org admins archive or restore channels and manage custom emoji. For setEmoji supply a raster image up to 256 KiB, or null to remove the name.",
+  parameters: Schema.Struct({
+    action: Schema.Union([
+      PingChannelRules,
+      PingSetEmoji,
+      Schema.TaggedStruct("restoreChannel", { groupId: ConversationId }),
+      Schema.TaggedStruct("archiveChannel", { groupId: ConversationId }),
+    ]),
+  }),
+  success: Schema.Struct({ updated: Schema.Boolean }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "Manage Ping channels and emoji")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingAdminOn);
+
+export const MessagingToolkit = Toolkit.make(ContactsTool, SendTool, ReadTool, AdminTool);

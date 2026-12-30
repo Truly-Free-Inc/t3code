@@ -29,6 +29,23 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
+### Optional Ping controls on web and desktop
+
+Turn on the features you need in **Settings → Labs → Ping**. Custom emoji, channel permissions and restoring channels require an updated Team Relay.
+
+- **Channel controls**. Open **Channel details**. Channel admins can limit new posts or mentions of everyone to admins. Members can still reply in threads. Org admins can archive a channel or select **Restore channel** in an archived one.
+- **Custom emoji**. Org admins can add, replace and remove images under **Ping → Org admin → Custom emoji**. Use a PNG, JPEG, GIF or WebP up to 256 KiB. Everyone can search the emoji picker by name, type `:shortcode:` or react with it.
+- **Incoming webhooks**. In **Channel details**, choose **Manage incoming webhooks → Create webhook**. Copy the secret URL while it is visible. Anyone with it can post through your account to that channel. Send a JSON POST such as `{"text":"Build complete"}`. Simple Slack header, section, context and divider blocks are supported, with text as the fallback. Messages start with **Webhook**. Keep this computer and its Team Relay tunnel on. Open the same menu to see when each URL was used or revoke it.
+- **More message actions**. A bot can offer buttons. Choosing one sends a signed reply to the bot in that thread. Everyone who can read the thread can see who chose what. These buttons cannot approve a tool request.
+- **Slash commands**. Type `/` in a channel or standard DM with a bot to see its commands. Choose one, add arguments and send. The bot receives a mention with the command. A new top-level command in a channel starts a bot thread when mention wake-ups are enabled. A reply or DM continues the conversation.
+
+To register commands or offer buttons, have the bot end its Ping post with a separate line like the second line below. Enable the corresponding switches on the bot's host and the reader's server. The latest command list from that bot in the conversation replaces its earlier list. Send `"commands":[]` to clear it. Omit `commands` to leave it unchanged.
+
+```text
+Which report should I prepare?
+ping:{"buttons":[{"id":"weekly","label":"Weekly report"}],"commands":[{"name":"report","args":"period","help":"Prepare a report"}]}
+```
+
 ## Share a thread
 
 Choose **Share in Ping** from a thread's menu or the command palette. Share with a person, a user group or a channel at one of four levels:

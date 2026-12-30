@@ -17,6 +17,7 @@ import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  MESSAGING_ADMIN_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_READ_TOOL,
@@ -225,6 +226,22 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
         ambiguous,
         ...(note === undefined ? {} : { note }),
       };
+    }),
+  ),
+
+  [MESSAGING_ADMIN_TOOL]: McpToolAccess.actsAsCaller(({ action }) =>
+    Effect.gen(function* () {
+      const scope = yield* refuseBotThreads(MESSAGING_ADMIN_TOOL);
+      if (!scope.thread) return yield* denied("Only the user's own threads can manage Ping.");
+      const chat = yield* TeamRelayChat.TeamRelayChat;
+      yield* chat
+        .act(action)
+        .pipe(
+          Effect.mapError((error) =>
+            error.reason === "disabled" ? denied(error.detail) : messagingFailure(error),
+          ),
+        );
+      return { updated: true };
     }),
   ),
 

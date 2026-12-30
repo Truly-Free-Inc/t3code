@@ -24,6 +24,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import {
+  MESSAGING_ADMIN_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_READ_TOOL,
@@ -548,6 +549,7 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
       providerInstanceId: INSTANCE,
     };
     const calls = [
+      [MESSAGING_ADMIN_TOOL, { action: { _tag: "restoreChannel", groupId: "news" } }],
       [MESSAGING_CONTACTS_TOOL, {}],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
       [MESSAGING_READ_TOOL, { conversationId: "general" }],
@@ -579,7 +581,12 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
 
 it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
   const policy = { mcpServers: [], allow: ["mcp__t3-code__*", "*"], deny: [] };
-  for (const tool of [MESSAGING_CONTACTS_TOOL, MESSAGING_SEND_TOOL, MESSAGING_READ_TOOL]) {
+  for (const tool of [
+    MESSAGING_ADMIN_TOOL,
+    MESSAGING_CONTACTS_TOOL,
+    MESSAGING_SEND_TOOL,
+    MESSAGING_READ_TOOL,
+  ]) {
     expect(botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, tool))).toBe(false);
   }
 });

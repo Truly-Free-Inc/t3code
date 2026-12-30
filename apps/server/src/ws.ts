@@ -380,6 +380,7 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
+import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
@@ -3727,6 +3728,7 @@ const layerWsRpc = (
         const teamRelayChat = yield* TeamRelayChat.TeamRelayChat;
         const teamRelayPeople = yield* TeamRelayPeople.TeamRelayPeople;
         const pingState = yield* PingState.PingState;
+        const pingWebhooks = yield* PingWebhooks.PingWebhooks;
         const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
         const teamRelayInvites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -4027,6 +4029,7 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayUpdateMyProfile]: (patch) => teamRelayPeople.updateMyProfile(patch),
           [WS_METHODS.teamRelayPingState]: () => pingState.changes,
           [WS_METHODS.teamRelayPingStateUpdate]: (input) => pingState.update(input),
+          [WS_METHODS.teamRelayPingWebhooks]: (input) => pingWebhooks.manage(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
@@ -5708,6 +5711,7 @@ export const layer = Layer.unwrap(
     const teamRelayChat = yield* TeamRelayChat.TeamRelayChat;
     const teamRelayPeople = yield* TeamRelayPeople.TeamRelayPeople;
     const pingState = yield* PingState.PingState;
+    const pingWebhooks = yield* PingWebhooks.PingWebhooks;
     const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
     const teamRelayInvites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -5787,6 +5791,7 @@ export const layer = Layer.unwrap(
                     Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                     Layer.succeed(TeamRelayPeople.TeamRelayPeople, teamRelayPeople),
                     Layer.succeed(PingState.PingState, pingState),
+                    Layer.succeed(PingWebhooks.PingWebhooks, pingWebhooks),
                     Layer.succeed(StudioFigcraftSession.StudioFigcraftSession, studioFigcraft),
                     Layer.succeed(ProblemReportService.ProblemReportService, problemReports),
                     Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),

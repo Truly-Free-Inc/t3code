@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
+import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
+import { PingEmojiProvider } from "./ping/PingEmojiAdminImages";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
@@ -49,7 +51,7 @@ import {
   TeamRelayTypingIndicator,
   usePresenceClock,
 } from "./TeamRelayPresence";
-import { TeamRelayPeopleProvider, TeamRelayPersonPopover } from "./TeamRelayProfile";
+import { TeamRelayPersonPopover } from "./TeamRelayProfile";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
@@ -305,6 +307,14 @@ export function TeamRelayConversationPane({
           : submit.content,
         clientOperationId: submit.clientOperationId,
       };
+    } else if (submit.bot && groupId) {
+      input = {
+        _tag: "botCommand",
+        groupId,
+        bot: submit.bot,
+        content: submit.content,
+        ...(rootId ? { rootId } : {}),
+      };
     } else if (conversation._tag === "confidential") {
       input = {
         _tag: "sendConfidential",
@@ -373,6 +383,12 @@ export function TeamRelayConversationPane({
   };
 
   const handlers: TeamRelayMessageHandlers = {
+    ...(groupId && overview.messageActions
+      ? {
+          onBotAction: (eventId: string, button: string) =>
+            void act({ _tag: "botAction", groupId, eventId, button }),
+        }
+      : {}),
     isSaved: (message) => saved.some((entry) => entry.messageId === message.id),
     onSave: (message) =>
       toggleSaved({
@@ -550,7 +566,8 @@ export function TeamRelayConversationPane({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   return (
-    <TeamRelayPeopleProvider
+    <PingEmojiProvider
+      source={imagePreviews}
       environmentId={environmentId}
       overview={overview}
       live={live.data}
@@ -678,6 +695,10 @@ export function TeamRelayConversationPane({
                       </Button>
                     ) : null}
                   </div>
+                ) : pingRepliesOnly(channel) && editing === null ? (
+                  <p className="text-messaging-muted text-sm">
+                    <T>Only admins can post here. You can reply in threads.</T>
+                  </p>
                 ) : (
                   <div className="relative">
                     <TeamRelayTypingIndicator live={live.data} overview={overview} />
@@ -832,6 +853,6 @@ export function TeamRelayConversationPane({
           </AlertDialogPopup>
         </AlertDialog>
       </div>
-    </TeamRelayPeopleProvider>
+    </PingEmojiProvider>
   );
 }

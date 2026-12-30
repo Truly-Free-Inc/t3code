@@ -12,6 +12,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { botButtons } from "./ping/PingBotCommands.ts";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nostr.ts";
 import type { RelayConnection } from "./relayConnection.ts";
 import {
@@ -105,6 +106,7 @@ const writeWindowOf = (
 
 const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
   const botThread = tagValue(event, "t3_thread");
+  const buttons = botButtons(event);
   const sentByAgent = sentByAgentOf(event);
   const approval = event.tags.find((tag) => tag[0] === "approval");
   const refs = threadRefsOf(event);
@@ -130,6 +132,7 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
     content: event.content,
     edited: false,
     attachments: attachmentsOf(event),
+    ...(buttons ? { buttons } : {}),
     ...(botThread !== undefined && GROUP_ID.test(botThread) ? { botThread } : {}),
     ...(sentByAgent === undefined ? {} : { sentByAgent }),
     ...(approval?.[1] !== undefined && approval[2] !== undefined && GROUP_ID.test(approval[1])

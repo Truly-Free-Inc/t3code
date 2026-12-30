@@ -40,7 +40,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
-import ChatMarkdown from "../ChatMarkdown";
+import { PingMarkdown } from "./ping/PingEmojiAdminImages";
+import { PingMessageButtons } from "./ping/PingMessageButtons";
 import { useWriteWindowLabels } from "../bots/writeWindowLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -120,6 +121,7 @@ export interface TeamRelayMessageCapabilities {
 }
 
 export interface TeamRelayMessageHandlers {
+  readonly onBotAction?: (eventId: string, button: string) => void;
   readonly isSaved?: (message: TeamRelayChatMessage) => boolean;
   readonly onSave?: (message: TeamRelayChatMessage) => void;
   readonly messageLink: (message: TeamRelayChatMessage) => string;
@@ -473,7 +475,7 @@ export function TeamRelayMessageRow({
                 : undefined
             }
           >
-            <ChatMarkdown
+            <PingMarkdown
               text={text}
               cwd={undefined}
               lineBreaks
@@ -503,6 +505,17 @@ export function TeamRelayMessageRow({
             overview={overview}
             handlers={handlers.invites}
             busy={busy}
+          />
+        ) : null}
+        {!item.removed &&
+        !message.edited &&
+        message.buttons &&
+        author?.bot &&
+        handlers.onBotAction ? (
+          <PingMessageButtons
+            buttons={message.buttons}
+            disabled={busy || !can.react}
+            onPick={(button) => handlers.onBotAction?.(message.id, button)}
           />
         ) : null}
         {!item.removed && message.approval !== undefined ? (
