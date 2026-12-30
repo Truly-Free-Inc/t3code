@@ -312,6 +312,7 @@ import {
   PingSummary,
   PingSummaryInput,
 } from "./pingContent.ts";
+import { PingInbox, PingInboxInput } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
   TeamRelayMyProfile,
@@ -1048,6 +1049,7 @@ export const WS_METHODS = {
   teamRelayPingLinkPreviewImage: "teamRelay.pingLinkPreviewImage",
   teamRelayPingLinkPreviewsHide: "teamRelay.pingLinkPreviewsHide",
   teamRelayPingSummary: "teamRelay.pingSummary",
+  teamRelayPingInbox: "teamRelay.pingInbox",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -2298,6 +2300,13 @@ const WsTeamRelayPingLinkPreviewsHideRpc = Rpc.make(WS_METHODS.teamRelayPingLink
 const WsTeamRelayPingSummaryRpc = Rpc.make(WS_METHODS.teamRelayPingSummary, {
   payload: PingSummaryInput,
   success: PingSummary,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingInboxRpc = Rpc.make(WS_METHODS.teamRelayPingInbox, {
+  payload: PingInboxInput,
+  success: PingInbox,
+  stream: true,
   error: TeamRelayRpcError,
 });
 
@@ -3694,6 +3703,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPingLinkPreviewImageRpc,
   WsTeamRelayPingLinkPreviewsHideRpc,
   WsTeamRelayPingSummaryRpc,
+  WsTeamRelayPingInboxRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

@@ -102,6 +102,10 @@ import { openRelayConnection, type RelayConnection } from "./relayConnection.ts"
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 
+type ChatSubscription = TeamRelayChatSubscribeInput & {
+  readonly inbox?: (event: NostrEvent) => boolean;
+};
+
 export class TeamRelayChat extends Context.Service<
   TeamRelayChat,
   {
@@ -114,7 +118,7 @@ export class TeamRelayChat extends Context.Service<
      * subscribed, this server sends the person's presence.
      */
     readonly subscribe: (
-      input: TeamRelayChatSubscribeInput,
+      input: ChatSubscription,
       options?: { readonly present?: boolean },
     ) => Stream.Stream<TeamRelayChatEvent, TeamRelayError>;
     readonly act: (
@@ -146,6 +150,8 @@ export interface PersonSession {
   readonly connection: RelayConnection;
   /** Every active key of this person, one per computer, this server's first; asks the relay. */
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
+  readonly membership: Effect.Effect<Membership, TeamRelayError>;
+  readonly channelReadAt: (id: string) => number;
 }
 
 export interface AgentPost {
@@ -314,7 +320,13 @@ interface Counts {
   mentionCount: number;
 }
 
+interface Membership {
+  readonly members: ReadonlyMap<string, NostrEvent>;
+  readonly shared: ReadonlySet<string>;
+}
+
 interface Session {
+  membership?: Membership;
   counts: Map<string, Counts>;
   revision: number;
   /** The conversations the last overview listed, and any heard from since; null before the first. */
@@ -614,6 +626,8 @@ const make = Effect.gen(function* () {
               created.counts.delete(groupId);
               created.revision++;
             }
+            if (event.kind === KIND.groupMembers || event.kind === KIND.threadGrant)
+              delete created.membership;
             if (event.kind === KIND.groupMembers) {
               created.counts.clear();
               created.revision++;
@@ -824,6 +838,8 @@ const make = Effect.gen(function* () {
       const best = h ? grantsByGroup.get(h) : undefined;
       if (h && (!best || grant.created_at > best.created_at)) grantsByGroup.set(h, grant);
     }
+    if (revision === s.revision)
+      s.membership = { members: membersByGroup, shared: new Set(grantsByGroup.keys()) };
     const channels: Array<TeamRelayChatChannel> = [];
     const byGroup = newestByD(metadata);
     const preview = (message: TeamRelayChatMessage) => ({
@@ -1249,10 +1265,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const subscribeOnce = (
-    input: TeamRelayChatSubscribeInput,
-    mode: "agent" | "join" | "reconnect",
-  ) =>
+  const subscribeOnce = (input: ChatSubscription, mode: "agent" | "join" | "reconnect") =>
     Stream.unwrap(
       session.pipe(
         Effect.map((s) =>
@@ -1265,14 +1278,19 @@ const make = Effect.gen(function* () {
             ),
             Stream.fromPubSub(live).pipe(
               Stream.filter((item) => item.connection === s.connection),
-              Stream.mapEffect((item) =>
-                Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
+              Stream.mapEffect((item) => {
+                if (input.inbox) {
+                  return Effect.succeed<TeamRelayChatEvent[]>(
+                    item.event && input.inbox(item.event) ? [{ _tag: "overviewChanged" }] : [],
+                  );
+                }
+                return Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
                   Effect.map(([incoming, now, current]) => [
                     ...toEvents(input, s, item, now, current.receipts),
                     ...incoming,
                   ]),
-                ),
-              ),
+                );
+              }),
               Stream.flattenIterable,
             ),
           ).pipe(
@@ -1299,10 +1317,7 @@ const make = Effect.gen(function* () {
 
   // A dropped relay socket leaves the client RPC session healthy. Only retry the live
   // subscription, and refresh the directory once to cover events missed during the gap.
-  const subscribe = (
-    input: TeamRelayChatSubscribeInput,
-    options?: { readonly present?: boolean },
-  ) => {
+  const subscribe = (input: ChatSubscription, options?: { readonly present?: boolean }) => {
     if (!options?.present) return subscribeOnce(input, "agent");
     return Stream.suspend(() => {
       let reconnecting = false;
@@ -1770,6 +1785,23 @@ const make = Effect.gen(function* () {
       me: s.me,
       secretKey: s.secretKey,
       connection: s.connection,
+      channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
+      membership: Effect.gen(function* () {
+        if (s.membership) return s.membership;
+        const revision = s.revision;
+        const events = yield* s.connection.query([
+          { kinds: [KIND.groupMembers], limit: 5000 },
+          { kinds: [KIND.threadGrant], "#p": [s.me], limit: 5000 },
+        ]);
+        const membership = {
+          members: newestByD(events.filter((e) => e.kind === KIND.groupMembers)),
+          shared: new Set(
+            events.flatMap((e) => (e.kind === KIND.threadGrant ? [tagValue(e, "h") ?? ""] : [])),
+          ),
+        };
+        if (revision === s.revision) s.membership = membership;
+        return membership;
+      }),
       keys: Effect.gen(function* () {
         const { pubkeys } = yield* relay
           .call("teamrelay.whoami", [])

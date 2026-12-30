@@ -1,3 +1,5 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
@@ -140,6 +142,7 @@ export function TeamRelayConversationPane({
   const conversationKey = teamRelayConversationKey(conversation);
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
+  const syncedThreads = isPingFeatureOn(useServerConfigs().get(environmentId), "threads");
   const { saved, toggleSaved } = useSavedMessages(scope);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation this pane shows while it is mounted.
@@ -378,6 +381,9 @@ export function TeamRelayConversationPane({
   };
 
   const handlers: TeamRelayMessageHandlers = {
+    ...(syncedThreads && groupId && member && channel?.kind !== "t3_thread"
+      ? { pingThread: { environmentId, groupId, overview, items } }
+      : {}),
     isSaved: (message) => saved.some((entry) => entry.messageId === message.id),
     onSave: (message) =>
       toggleSaved({
@@ -393,11 +399,12 @@ export function TeamRelayConversationPane({
     },
     onReply: (messageId, invoker) => {
       threadInvoker.current = invoker;
-      activity.visitThread(
-        conversationKey,
-        messageId,
-        items.find((item) => item.id === messageId)?.message.content ?? "",
-      );
+      if (!syncedThreads)
+        activity.visitThread(
+          conversationKey,
+          messageId,
+          items.find((item) => item.id === messageId)?.message.content ?? "",
+        );
       setThreadRoot(messageId);
       setSourceShown(null);
     },

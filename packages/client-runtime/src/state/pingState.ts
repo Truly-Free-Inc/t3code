@@ -1,3 +1,4 @@
+import type { PingInbox } from "@t3tools/contracts/pingInbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isPingStateDocumentOn,
@@ -83,24 +84,19 @@ export function applyPingStateEvent(
 
 type PingStateFailure = EnvironmentRpcStreamFailure<typeof WS_METHODS.teamRelayPingState>;
 
-/**
- * The person's documents as `events` tells them. When the server stops because its relay is away,
- * this asks again, later each time, and keeps what it had. While every flag is off there is
- * nothing to ask for, so it ends.
- */
-export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
+/** Keep the previous value while a relay failure backs off. A disabled view stays closed. */
+const retryPing = <A, R, B>(
+  events: Stream.Stream<A, PingStateFailure, R>,
+  stopped: (reason: TeamRelayError["reason"]) => Stream.Stream<B>,
+) =>
   Stream.suspend(() => {
     let failures = 0;
-    const attempt = (): Stream.Stream<
-      PingStateEvent | PingStateStopped,
-      Exclude<PingStateFailure, TeamRelayError>,
-      R
-    > =>
+    const attempt = (): Stream.Stream<A | B, Exclude<PingStateFailure, TeamRelayError>, R> =>
       events.pipe(
         Stream.tap(() => Effect.sync(() => (failures = 0))),
         Stream.catchTag("TeamRelayError", ({ reason }) =>
           Stream.concat(
-            Stream.succeed<PingStateStopped>({ _tag: "stopped", reason }),
+            stopped(reason),
             reason === "disabled"
               ? Stream.empty
               : Stream.unwrap(
@@ -112,7 +108,15 @@ export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingSta
         ),
       );
     return attempt();
-  }).pipe(Stream.scan(() => EMPTY_PING_STATE, applyPingStateEvent));
+  });
+
+export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
+  retryPing(events, (reason) => Stream.succeed<PingStateStopped>({ _tag: "stopped", reason })).pipe(
+    Stream.scan(() => EMPTY_PING_STATE, applyPingStateEvent),
+  );
+
+export const followPingInbox = <R>(events: Stream.Stream<PingInbox, PingStateFailure, R>) =>
+  retryPing(events, () => Stream.empty);
 
 /** A change made here that the subscription may not show yet. */
 export interface PingStateLocalChange {

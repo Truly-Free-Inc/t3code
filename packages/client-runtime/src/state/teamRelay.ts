@@ -33,7 +33,7 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { createPingContentAtoms } from "./pingContent.ts";
-import { createPingStateAtoms } from "./pingState.ts";
+import { createPingStateAtoms, followPingInbox } from "./pingState.ts";
 
 /**
  * Team Relay (Labs) per environment: that server's key, who the relay says it belongs to, the
@@ -389,6 +389,12 @@ function createTeamRelayChatAtoms<R, E>(
   });
   return {
     chatOverview,
+    pingInbox: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:team-relay:ping-inbox",
+      tag: WS_METHODS.teamRelayPingInbox,
+      transform: followPingInbox,
+      idleTtlMs: 0,
+    }),
     people: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:people",
       tag: WS_METHODS.teamRelayPeople,

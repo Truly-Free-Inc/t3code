@@ -31,7 +31,7 @@ The relay decides what you may do. Guests, for example, can only message the peo
 
 ### Link previews
 
-Turn on **Link previews** under **Settings → Labs** to see a page's title, description and picture under a message that links to it. Up to three links in a message get one; links in code don't.
+Turn on **Link previews** under **Settings → Labs → Ping** to see a page's title, description and picture under a message that links to it. Up to three links in a message get one; links in code don't.
 
 The computer you're connected to visits the page, so the site sees that computer's internet address and roughly when a message with the link was shown, but not who you are. Everyone's own computer does this for the messages they see. Pages on private networks are never visited.
 
@@ -40,11 +40,20 @@ The computer you're connected to visits the page, so the site sees that computer
 
 ### Summaries
 
-Turn on **Summaries** under **Settings → Labs**, then choose **Summarize** at the top of a channel, direct message or thread. Pick what's unread or the last 1 to 30 days.
+Turn on **Summaries** under **Settings → Labs → Ping**, then choose **Summarize** at the top of a channel, direct message or thread. Pick what's unread or the last 1 to 30 days.
 
 The messages are sent to the provider and model that write text such as thread titles, which you choose in **Settings → Threads**. The dialog names them before you start. The model gets no tools, and providers that can't run without tools say so instead. Each point links to the messages it comes from. Only you see the summary: it isn't posted or saved.
 
 Confidential messages never get previews or summaries.
+
+### Activity and followed threads
+
+On web and desktop, turn on **Activity** or **Threads** under **Settings → Labs → Ping**. Each replaces its old sidebar shortcut. Open either from Ping or use **Jump to Activity** or **Jump to Threads** in the command palette. Choose **Back to chat** to return.
+
+- **Activity** collects mentions, reactions to your messages, thread replies and channel invitations. Filter by **Mentions**, **Threads**, **Reactions** or **Apps** (bots). **All** also includes due reminders when Later is on. Open an item to read it, use the envelope to change its read status, or choose **Mark all read** across all filters.
+- **Threads** puts unread replies first. Open a thread to reply. You follow threads you start, reply to or are mentioned in. Use **Follow thread** or **Unfollow thread** in a message menu or the bell in the thread. Your choice overrides automatic following. Reply alerts respect the conversation’s notification setting.
+
+Both views cover the last 30 days and exclude confidential messages. Read status and follow choices sync across computers. The first time you open Threads, existing replies count as read. Choose **Mark all read** in Threads to catch up again. Opening a channel only marks replies that also appeared in the channel. Opening a thread or replying catches you up in that thread.
 
 ## Share a thread
 

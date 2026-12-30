@@ -1,0 +1,396 @@
+import type {
+  PingInbox,
+  PingInboxEvent,
+  PingInboxInput,
+  PingInboxThread,
+} from "@t3tools/contracts/pingInbox";
+import { unreadReplies } from "@t3tools/contracts/pingInbox";
+import { pingStateValue, type PingStateEntries } from "@t3tools/contracts/pingState";
+import type { TeamRelayChatEvent } from "@t3tools/contracts/teamRelayChat";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Stream from "effect/Stream";
+
+import type { RelayConnection, NostrFilter } from "../relayConnection.ts";
+import * as Clock from "effect/Clock";
+import type { TeamRelayChat } from "../TeamRelayChat.ts";
+import { makeChatMessages } from "../chatMessages.ts";
+import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "../nostr.ts";
+import { parseInviteReaction, reactionTarget } from "../threadInvites.ts";
+import type { PingState } from "./PingState.ts";
+
+const DAYS = 30 * 86400;
+const PAGE = 5000;
+const CHUNK = 500;
+const HEX = /^[0-9a-f]{64}$/;
+const rootOf = (event: NostrEvent) => threadRefsOf(event).rootId ?? event.id;
+const groupOf = (event: NostrEvent) => tagValue(event, "h") ?? "";
+const threadId = (event: NostrEvent) => groupOf(event) + ":" + rootOf(event);
+const distinct = (events: readonly NostrEvent[]) => [
+  ...new Map(events.map((e) => [e.id, e])).values(),
+];
+const mentions = (event: NostrEvent, keys: ReadonlySet<string>) =>
+  tagValues(event, "p").some((key) => keys.has(key));
+
+/** Only kind 9 can supply excerpts. Both ends of a reaction or reply must be in the same group. */
+function inboxOf(
+  view: PingInboxInput["view"],
+  me: string,
+  keys: ReadonlySet<string>,
+  groups: ReadonlySet<string>,
+  state: PingStateEntries<"threads">,
+  events: readonly NostrEvent[],
+  channelReadAt: (id: string) => number,
+  since: number,
+): PingInbox {
+  const messages = new Map<string, NostrEvent>();
+  const automatic = new Set<string>();
+  const replies = new Map<string, NostrEvent[]>();
+  const eligible = events.filter((e) => groups.has(groupOf(e)));
+  for (const event of eligible) {
+    if (event.kind !== KIND.chat) continue;
+    messages.set(event.id, event);
+    const id = threadId(event);
+    if (keys.has(event.pubkey) || mentions(event, keys)) automatic.add(id);
+    if (rootOf(event) !== event.id) {
+      const list = replies.get(id) ?? [];
+      list.push(event);
+      replies.set(id, list);
+    }
+  }
+  const follows = (id: string) => pingStateValue(state, id)?.follow ?? automatic.has(id);
+  const excerpt = (e: NostrEvent) => ({
+    id: e.id,
+    groupId: groupOf(e),
+    author: e.pubkey,
+    at: e.created_at * 1000,
+    text: "",
+    ...(threadRefsOf(e).alsoToChannel ? { alsoToChannel: true } : {}),
+  });
+  const activity: PingInboxEvent[] = [];
+  const threads: PingInboxThread[] = [];
+  for (const event of eligible) {
+    const id = threadId(event);
+    if (view === "threads") {
+      if (event.kind !== KIND.chat || rootOf(event) !== event.id || !follows(id)) continue;
+      const children = (replies.get(id) ?? []).map(excerpt).sort((a, b) => a.at - b.at);
+      if (!children.length && !pingStateValue(state, id)?.follow) continue;
+      const unread = unreadReplies(children, keys, state, id, channelReadAt(groupOf(event)));
+      threads.push({
+        ...excerpt(event),
+        lastReplyAt: children.at(-1)?.at ?? event.created_at * 1000,
+        replyCount: children.length,
+        unreadCount: unread.length,
+        replies: unread.slice(-3),
+      });
+      continue;
+    }
+    if (keys.has(event.pubkey) || event.created_at < since) continue;
+    if (event.kind === KIND.chat) {
+      const root = messages.get(rootOf(event));
+      const inThread =
+        rootOf(event) !== event.id && !!root && groupOf(root) === groupOf(event) && follows(id);
+      const mention = mentions(event, keys);
+      if (mention || inThread)
+        activity.push({
+          ...excerpt(event),
+          kind: mention ? "mention" : "reply",
+          target: event.id,
+          rootId: rootOf(event),
+          inThread,
+        });
+    } else if (event.kind === KIND.groupPutUser && mentions(event, keys)) {
+      activity.push({ ...excerpt(event), kind: "invite", inThread: false });
+    } else if (event.kind === KIND.reaction && !parseInviteReaction(event)) {
+      const target = messages.get(reactionTarget(event) ?? "");
+      if (
+        !target ||
+        !keys.has(target.pubkey) ||
+        groupOf(target) !== groupOf(event) ||
+        event.content.length > 64
+      )
+        continue;
+      activity.push({
+        ...excerpt(event),
+        kind: "reaction",
+        target: target.id,
+        rootId: rootOf(target),
+        reaction: event.content || "+",
+        inThread: false,
+      });
+    }
+  }
+  return {
+    me,
+    activity: activity.sort((a, b) => b.at - a.at),
+    threads: threads.sort(
+      (a, b) =>
+        Number(b.unreadCount > 0) - Number(a.unreadCount > 0) || b.lastReplyAt - a.lastReplyAt,
+    ),
+  };
+}
+
+const readThreads = (state: Pick<PingState["Service"], "read">) =>
+  state.read("threads").pipe(
+    Effect.catchIf(
+      (e) => e.reason === "disabled",
+      () => Effect.succeed<PingStateEntries<"threads">>({}),
+    ),
+  );
+
+/** REQ has an inclusive, second-resolution until. Re-read the boundary second and deduplicate by id. */
+const pages = Effect.fn("PingInbox.pages")(function* (
+  connection: RelayConnection,
+  filter: NostrFilter,
+  since: number,
+) {
+  let until: number | undefined;
+  const events = new Map<string, NostrEvent>();
+  while (until === undefined || until >= since) {
+    const page = yield* connection.query([
+      { ...filter, since, limit: PAGE, ...(until === undefined ? {} : { until }) },
+    ]);
+    for (const e of page) events.set(e.id, e);
+    if (page.length < PAGE) break;
+    const oldest = Math.min(...page.map((e) => e.created_at));
+    until = oldest === until ? oldest - 1 : oldest;
+  }
+  return [...events.values()];
+});
+
+const tagged = Effect.fn("PingInbox.tagged")(function* (
+  connection: RelayConnection,
+  kinds: number[],
+  tag: string,
+  values: string[],
+  since: number,
+) {
+  const events: NostrEvent[] = [];
+  for (let i = 0; i < values.length; i += CHUNK) {
+    const batch = values.slice(i, i + CHUNK);
+    const matches = yield* pages(connection, { kinds, [tag]: batch }, since);
+    for (const event of matches) events.push(event);
+  }
+  return events;
+});
+
+/** NIP-29 puts also edit roles. Replay membership for groups with a possible invitation. */
+const invitations = Effect.fn("PingInbox.invitations")(function* (
+  connection: RelayConnection,
+  own: Set<string>,
+  candidates: NostrEvent[],
+) {
+  const groups = new Set(candidates.filter((e) => e.kind === KIND.groupPutUser).map(groupOf));
+  if (!groups.size) return [];
+  const changes = yield* tagged(
+    connection,
+    [KIND.groupCreate, KIND.groupPutUser, KIND.groupRemoveUser],
+    "#p",
+    [...own],
+    0,
+  );
+  const self = yield* tagged(
+    connection,
+    [KIND.groupCreate, KIND.groupJoin, KIND.groupLeave],
+    "authors",
+    [...own],
+    0,
+  );
+  const joined = new Set<string>();
+  const invites: NostrEvent[] = [];
+  for (const e of distinct([...changes, ...self]).sort((a, b) => a.created_at - b.created_at)) {
+    const group = groupOf(e);
+    if (!groups.has(group)) continue;
+    if (e.kind === KIND.groupRemoveUser || e.kind === KIND.groupLeave) joined.delete(group);
+    else {
+      if (e.kind === KIND.groupPutUser && !joined.has(group)) invites.push(e);
+      joined.add(group);
+    }
+  }
+  return invites;
+});
+
+type Interested = (event: NostrEvent) => boolean;
+function interested(
+  view: PingInboxInput["view"],
+  own: Set<string>,
+  groups: Set<string>,
+  roots: Set<string>,
+  mine: Set<string>,
+  known: Set<string>,
+): Interested {
+  return (event) => {
+    if (event.kind === KIND.groupMembers)
+      return groups.has(tagValue(event, "d") ?? "") || mentions(event, own);
+    if (event.kind === KIND.threadGrant) return mentions(event, own);
+    if (!groups.has(groupOf(event))) return false;
+    switch (event.kind) {
+      case KIND.chat:
+        return own.has(event.pubkey) || mentions(event, own) || roots.has(rootOf(event));
+      case KIND.reaction:
+        return (
+          view === "activity" &&
+          !own.has(event.pubkey) &&
+          (mine.has(reactionTarget(event) ?? "") || mentions(event, own))
+        );
+      case KIND.messageEdit:
+        return known.has(tagValue(event, "d") ?? "");
+      case KIND.deletion:
+        return tagValues(event, "e").some((id) => known.has(id));
+      default:
+        return false;
+    }
+  };
+}
+
+/** Query all relevant ids in chunks. Saved roots can predate the reply window. */
+export const read = Effect.fn("PingInbox.read")(function* (
+  chat: Pick<TeamRelayChat["Service"], "personSession">,
+  state: Pick<PingState["Service"], "read">,
+  { view }: PingInboxInput,
+  watch?: (filter: Interested) => void,
+) {
+  if (view === "activity") yield* state.read("activity");
+  const threads = view === "threads" ? yield* state.read("threads") : yield* readThreads(state);
+  const { connection, secretKey, me, keys, membership, channelReadAt } = yield* chat.personSession;
+  const since = Math.max(0, Math.floor((yield* Clock.currentTimeMillis) / 1000) - DAYS);
+  const own = new Set(yield* keys);
+  const { members, shared } = yield* membership;
+  const groups = new Set<string>();
+  for (const list of members.values()) {
+    for (const [name, ...aliases] of list.tags) {
+      if (name === "keys" && aliases.includes(me)) for (const key of aliases) own.add(key);
+    }
+  }
+  for (const [id, list] of members) if (!shared.has(id) && mentions(list, own)) groups.add(id);
+  const posts = yield* tagged(connection, [KIND.chat], "authors", [...own], since);
+  const taggedMe = yield* tagged(
+    connection,
+    view === "activity" ? [KIND.chat, KIND.groupPutUser, KIND.reaction] : [KIND.chat],
+    "#p",
+    [...own],
+    since,
+  );
+  const seed = distinct([...posts, ...taggedMe]).filter((e) => groups.has(groupOf(e)));
+  const roots = new Set<string>();
+  for (const id of Object.keys(threads)) {
+    const [group, root] = id.split(":");
+    if (group && root && groups.has(group) && pingStateValue(threads, id)?.follow) roots.add(root);
+  }
+  const mine = new Set<string>();
+  for (const event of seed) {
+    if (event.kind !== KIND.chat) continue;
+    if (own.has(event.pubkey)) mine.add(event.id);
+    if (HEX.test(rootOf(event)) && pingStateValue(threads, threadId(event))?.follow !== false)
+      roots.add(rootOf(event));
+  }
+  const replies = yield* tagged(connection, [KIND.chat], "#e", [...roots], since);
+  const reactions =
+    view === "activity" ? yield* tagged(connection, [KIND.reaction], "#e", [...mine], since) : [];
+  const invites = yield* invitations(connection, own, seed);
+  const known = new Set(seed.map((e) => e.id));
+  const needed = new Set(roots);
+  for (const e of seed) {
+    const target = e.kind === KIND.reaction ? reactionTarget(e) : null;
+    if (target && HEX.test(target)) needed.add(target);
+  }
+  const missing = yield* tagged(
+    connection,
+    [KIND.chat],
+    "ids",
+    [...needed].filter((id) => !known.has(id)),
+    0,
+  );
+  const events = distinct([
+    ...seed.filter((e) => e.kind !== KIND.groupPutUser),
+    ...replies,
+    ...reactions,
+    ...missing,
+    ...invites,
+  ]).filter((e) => groups.has(groupOf(e)));
+  for (const e of events) known.add(e.id);
+  watch?.(interested(view, own, groups, roots, mine, known));
+  const inbox = inboxOf(view, me, own, groups, threads, events, channelReadAt, since);
+  // Project edits only for excerpts we actually send.
+  const shown = new Set(inbox.activity.map((e) => e.target));
+  for (const thread of inbox.threads) {
+    shown.add(thread.id);
+    for (const reply of thread.replies) shown.add(reply.id);
+  }
+  const messages = events.filter((e) => e.kind === KIND.chat && shown.has(e.id));
+  const projector = makeChatMessages(connection, secretKey);
+  const text = new Map<string, string>();
+  for (let i = 0; i < messages.length; i += CHUNK) {
+    const projected = yield* projector.project(messages.slice(i, i + CHUNK), false, true);
+    for (const m of projected) text.set(m.id, m.content.trim().replace(/\s+/gu, " ").slice(0, 240));
+  }
+  return {
+    me,
+    activity: inbox.activity.map((item) => ({ ...item, text: text.get(item.target ?? "") ?? "" })),
+    threads: inbox.threads.map((thread) => ({
+      ...thread,
+      text: text.get(thread.id) ?? "",
+      replies: thread.replies.map((reply) => ({ ...reply, text: text.get(reply.id) ?? "" })),
+    })),
+  };
+});
+
+/** Use chat's participation check unless an explicit choice or an earlier mention decides it. */
+export const notification = Effect.fn("PingInbox.notification")(function* (
+  chat: Pick<TeamRelayChat["Service"], "personSession">,
+  state: Pick<PingState["Service"], "read">,
+  event: TeamRelayChatEvent,
+) {
+  if (event._tag !== "incoming" || !event.message.rootId || !event.key.startsWith("g:"))
+    return event;
+  const groupId = event.key.slice(2);
+  const root = event.message.rootId;
+  const entries = yield* state.read("threads");
+  const choice = pingStateValue(entries, groupId + ":" + root)?.follow;
+  if (choice !== undefined) return { ...event, inThread: choice };
+  if (event.inThread) return event;
+  const person = yield* chat.personSession;
+  const mine = yield* person.keys;
+  const mentions = yield* person.connection.query([
+    { kinds: [KIND.chat], "#h": [groupId], ids: [root], "#p": mine, limit: 1 },
+    { kinds: [KIND.chat], "#h": [groupId], "#e": [root], "#p": mine, limit: 1 },
+  ]);
+  return { ...event, inThread: mentions.some((e) => rootOf(e) === root) };
+});
+
+/** The normal chat stream covers reconnects. Collapse bursts and send only changed windows. */
+export const changes = (
+  chat: TeamRelayChat["Service"],
+  state: PingState["Service"],
+  input: PingInboxInput,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      yield* state.read(input.view);
+      let relevant: Interested = () => true;
+      const live = chat
+        .subscribe({ conversation: null, inbox: (event) => relevant(event) }, { present: true })
+        .pipe(
+          Stream.filter((event) => event._tag === "overviewChanged"),
+          Stream.map(() => undefined),
+        );
+      const synced = state.changes.pipe(
+        Stream.filter(
+          (event) =>
+            event._tag === "snapshot" ||
+            (event._tag === "changed" && event.docs.some((d) => d.doc === "threads")),
+        ),
+        Stream.map(() => undefined),
+      );
+      return Stream.merge(live, synced).pipe(
+        Stream.groupedWithin(100, "1 second"),
+        Stream.filter((batch) => batch.length > 0),
+        Stream.mapEffect(() =>
+          read(chat, state, input, (filter) => {
+            relevant = filter;
+          }),
+        ),
+        Stream.changesWith((a, b) => Equal.equals(a, b)),
+      );
+    }),
+  );
