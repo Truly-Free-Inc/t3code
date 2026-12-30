@@ -376,6 +376,18 @@
       "types": "./src/state/teamRelay.ts",
       "default": "./src/state/teamRelay.ts"
     },
+    "./state/ping-huddle": {
+      "types": "./src/state/pingHuddle.ts",
+      "default": "./src/state/pingHuddle.ts"
+    },
+    "./state/ping-huddle-call": {
+      "types": "./src/state/pingHuddleCall.ts",
+      "default": "./src/state/pingHuddleCall.ts"
+    },
+    "./state/ping-huddle-mesh": {
+      "types": "./src/state/pingHuddleMesh.ts",
+      "default": "./src/state/pingHuddleMesh.ts"
+    },
     "./state/ping-sidebar": {
       "types": "./src/state/pingSidebar.ts",
       "default": "./src/state/pingSidebar.ts"
