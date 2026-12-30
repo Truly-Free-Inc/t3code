@@ -40,7 +40,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
-import ChatMarkdown from "../ChatMarkdown";
+import { PingMarkdown } from "./ping/PingEmojiAdminImages";
+import { PingMessageButtons } from "./ping/PingMessageButtons";
 import { useWriteWindowLabels } from "../bots/writeWindowLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -121,6 +122,7 @@ export interface TeamRelayMessageCapabilities {
 }
 
 export interface TeamRelayMessageHandlers {
+  readonly onBotAction?: (eventId: string, button: string) => void;
   readonly pingThread?: PingThreadContext;
   readonly isSaved?: (message: TeamRelayChatMessage) => boolean;
   readonly onSave?: (message: TeamRelayChatMessage) => void;
@@ -252,7 +254,9 @@ export function TeamRelayMessageRow({
     ? (message.threadInvite.note ?? "")
     : forwarded
       ? teamRelayForwardComment(message.content)
-      : message.content;
+      : message.sentByWebhook
+        ? message.content.replace(/^\*\*Webhook\*\* · /, "")
+        : message.content;
   const react = (emoji: string) =>
     handlers.onReact(
       message,
@@ -324,6 +328,11 @@ export function TeamRelayMessageRow({
       : null;
   const meta = (
     <>
+      {message.sentByWebhook && !item.removed ? (
+        <Badge variant="outline" size="sm" className="self-center">
+          <T>Webhook</T>
+        </Badge>
+      ) : null}
       {message.sentByAgent && !item.removed ? (
         <SharedTooltipTrigger
           variant="inverted"
@@ -475,7 +484,7 @@ export function TeamRelayMessageRow({
                 : undefined
             }
           >
-            <ChatMarkdown
+            <PingMarkdown
               text={text}
               cwd={undefined}
               lineBreaks
@@ -495,7 +504,7 @@ export function TeamRelayMessageRow({
             />
           </div>
         )}
-        {compact && (message.edited || message.pinned) && !item.removed ? (
+        {compact && (message.edited || message.pinned || message.sentByWebhook) && !item.removed ? (
           <div className="flex items-center gap-2">{meta}</div>
         ) : null}
         {!item.removed && message.threadInvite ? (
@@ -505,6 +514,18 @@ export function TeamRelayMessageRow({
             overview={overview}
             handlers={handlers.invites}
             busy={busy}
+          />
+        ) : null}
+        {!item.removed &&
+        !message.edited &&
+        message.buttons &&
+        author?.bot &&
+        handlers.onBotAction ? (
+          <PingMessageButtons
+            buttons={message.buttons}
+            people={overview.people}
+            disabled={busy || !can.react}
+            onPick={(button) => handlers.onBotAction?.(message.id, button)}
           />
         ) : null}
         {!item.removed && message.approval !== undefined ? (

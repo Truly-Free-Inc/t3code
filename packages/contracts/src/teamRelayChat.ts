@@ -1,5 +1,14 @@
 import * as Schema from "effect/Schema";
 
+import {
+  PingButton,
+  PingChannelRules,
+  PingSetEmoji,
+  PingEmoji,
+  PingRegistration,
+  PingBotAction,
+  PingRunCommand,
+} from "./pingAdmin.ts";
 import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BotWriteWindowChoice } from "./bots.ts";
 import {
@@ -209,6 +218,15 @@ export const TeamRelayChatMessage = Schema.Struct({
   attachments: Schema.Array(TeamRelayAttachment),
   /** A bot's reply: the bot thread (a shared T3 thread) that answered it. */
   botThread: Schema.optionalKey(GroupId),
+  sentByWebhook: Schema.optionalKey(Schema.Literal(true)),
+  buttons: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...PingButton.fields,
+        chosenBy: Schema.optionalKey(Schema.Array(Pubkey)),
+      }),
+    ),
+  ),
   /**
    * Sent by an agent for its author (tag `["t3_agent", environmentId, threadId]`), with the T3
    * thread the agent ran in when its ids fit a tag. Only the author's environment can open it.
@@ -359,6 +377,11 @@ export const TeamRelayChatChannel = Schema.Struct({
   manualUnreadAfterEventId: Schema.optionalKey(EventId),
   /** Archived channels are read-only until restored; their content is kept forever. */
   archived: Schema.optionalKey(Schema.Boolean),
+  posting: Schema.optionalKey(Schema.Literal("admins")),
+  mentionAll: Schema.optionalKey(Schema.Literal("admins")),
+  admin: Schema.optionalKey(Schema.Boolean),
+  webhookRestriction: Schema.optionalKey(Schema.Literals(["archived", "admins"])),
+  botCommands: Schema.optionalKey(Schema.Array(PingRegistration)),
   /** Pinned messages, newest pin first (kind 39010). */
   pins: Schema.optionalKey(Schema.Array(EventId)),
   /** Shared threads only: whether the owner's copy of The Hub is running, and if they deleted it. */
@@ -372,6 +395,8 @@ export const TeamRelayChatChannel = Schema.Struct({
 export type TeamRelayChatChannel = typeof TeamRelayChatChannel.Type;
 
 export const TeamRelayChatOverview = Schema.Struct({
+  emoji: Schema.optionalKey(Schema.Array(PingEmoji)),
+  messageActions: Schema.optionalKey(Schema.Boolean),
   me: Pubkey,
   /** From `teamrelay.mypermissions`; false hides starting confidential DMs. */
   confidentialMode: Schema.Boolean,
@@ -554,6 +579,10 @@ export const TeamRelayChannelRole = Schema.Literals(["member", "admin"]);
 export type TeamRelayChannelRole = typeof TeamRelayChannelRole.Type;
 
 export const TeamRelayChatAction = Schema.Union([
+  PingChannelRules,
+  PingSetEmoji,
+  PingBotAction,
+  PingRunCommand,
   Schema.TaggedStruct("post", {
     groupId: GroupId,
     content: Schema.String,
@@ -670,7 +699,7 @@ export const TeamRelayChatAction = Schema.Union([
     groupId: GroupId,
     clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
-  /** Org admins only. The relay has no restore kind yet; it becomes a NIP-86 call. */
+  /** Org admins only. Restores through NIP-86. */
   Schema.TaggedStruct("restoreChannel", {
     groupId: GroupId,
     clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),

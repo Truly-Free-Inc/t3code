@@ -2,6 +2,8 @@ import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
+import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
+import { PingEmojiProvider, usePingImagePreviews } from "./ping/PingEmojiAdminImages";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
@@ -35,7 +37,6 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import type { TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import {
   TeamRelayComposer,
@@ -51,7 +52,7 @@ import {
   TeamRelayTypingIndicator,
   usePresenceClock,
 } from "./TeamRelayPresence";
-import { TeamRelayPeopleProvider, TeamRelayPersonPopover } from "./TeamRelayProfile";
+import { TeamRelayPersonPopover } from "./TeamRelayProfile";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
@@ -68,10 +69,6 @@ import {
   saveBase64File,
   activeWriteWindows,
 } from "./teamRelayChat.logic";
-import {
-  cachedTeamRelayImagePreview,
-  loadTeamRelayImagePreview,
-} from "./teamRelayImagePreview.logic";
 import { useOnPingMarkAllRead } from "./ping/usePingMarkAllRead";
 import { openTeamRelayShareDialog } from "./teamRelayShareDialogState";
 import { useSavedMessages } from "./usePingSidebar";
@@ -309,6 +306,16 @@ export function TeamRelayConversationPane({
           : submit.content,
         clientOperationId: submit.clientOperationId,
       };
+    } else if (submit.bot && groupId) {
+      input = {
+        _tag: "botCommand",
+        groupId,
+        bot: submit.bot,
+        mentions: submit.mentions,
+        ...(rootId && alsoToChannel ? { alsoToChannel: true } : {}),
+        content: submit.content,
+        ...(rootId ? { rootId } : {}),
+      };
     } else if (conversation._tag === "confidential") {
       input = {
         _tag: "sendConfidential",
@@ -342,26 +349,7 @@ export function TeamRelayConversationPane({
     return ok;
   };
 
-  // Previews use their own runner: a failed one falls back to the card, with no error banner.
-  const previewDownload = useAtomCommand(teamRelayEnvironment.chatAction, {
-    label: "Messaging image preview",
-    reportFailure: false,
-  });
-  const imagePreviews: TeamRelayImagePreviewSource = {
-    cached: (attachment) => cachedTeamRelayImagePreview(`${environmentId}:${attachment.sha256}`),
-    load: (attachment) =>
-      loadTeamRelayImagePreview(
-        `${environmentId}:${attachment.sha256}`,
-        attachment,
-        async ({ sha256 }) => {
-          const result = await previewDownload({
-            environmentId,
-            input: { _tag: "download", sha256 },
-          });
-          return result._tag === "Success" ? (result.value.file ?? null) : null;
-        },
-      ),
-  };
+  const imagePreviews = usePingImagePreviews(environmentId);
 
   const download = async (attachment: TeamRelayAttachment) => {
     const result = await act({ _tag: "download", sha256: attachment.sha256 });
@@ -377,6 +365,12 @@ export function TeamRelayConversationPane({
   };
 
   const handlers: TeamRelayMessageHandlers = {
+    ...(groupId && overview.messageActions
+      ? {
+          onBotAction: (eventId: string, button: string) =>
+            void act({ _tag: "botAction", groupId, eventId, button }),
+        }
+      : {}),
     ...(syncedThreads && groupId && member && channel?.kind !== "t3_thread"
       ? { pingThread: { environmentId, groupId, overview, items } }
       : {}),
@@ -487,7 +481,7 @@ export function TeamRelayConversationPane({
   const editLast = () => {
     for (let index = stream.length - 1; index >= 0; index -= 1) {
       const item = stream[index]!;
-      if (item.message.author === overview.me && !item.removed) {
+      if (item.message.author === overview.me && !item.message.sentByWebhook && !item.removed) {
         setEditing(item.message);
         return;
       }
@@ -563,7 +557,8 @@ export function TeamRelayConversationPane({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   return (
-    <TeamRelayPeopleProvider
+    <PingEmojiProvider
+      source={imagePreviews}
       environmentId={environmentId}
       overview={overview}
       live={live.data}
@@ -691,6 +686,10 @@ export function TeamRelayConversationPane({
                       </Button>
                     ) : null}
                   </div>
+                ) : pingRepliesOnly(channel) && editing === null ? (
+                  <p className="text-messaging-muted text-sm">
+                    <T>Only admins can post here. You can reply in threads.</T>
+                  </p>
                 ) : (
                   <div className="relative">
                     <TeamRelayTypingIndicator live={live.data} overview={overview} />
@@ -845,6 +844,6 @@ export function TeamRelayConversationPane({
           </AlertDialogPopup>
         </AlertDialog>
       </div>
-    </TeamRelayPeopleProvider>
+    </PingEmojiProvider>
   );
 }
