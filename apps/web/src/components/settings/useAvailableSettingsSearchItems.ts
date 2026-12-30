@@ -117,7 +117,10 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
-  return filterAvailableSettingsSearchItems({
+  const pingSearch = environments.some(
+    (e) => e.connection.phase === "connected" && isPingFeatureOn(e.serverConfig, "search"),
+  );
+  const items = filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,
@@ -140,4 +143,7 @@ export function useAvailableSettingsSearchItems() {
     hasPingShortcutsEnvironment,
     hasPingNotificationsEnvironment,
   });
+  return pingSearch
+    ? items
+    : items.filter((item) => item.keybindingCommand !== "messaging.switcher");
 }

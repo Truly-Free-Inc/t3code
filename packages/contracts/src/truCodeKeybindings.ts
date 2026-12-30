@@ -6,6 +6,7 @@ export const TRUCODE_KEYBINDING_COMMANDS = [
   "code.open",
   "bots.open",
   "bots.new",
+  "messaging.switcher",
   "messaging.search",
   "messaging.previous",
   "messaging.next",

@@ -326,6 +326,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { jumpToPing } from "./teamRelay/ping/pingJump";
 import { PING_JUMP_COMMANDS } from "./teamRelay/ping/pingShortcutCommands";
+import { usePingPaletteItems } from "./teamRelay/ping/PingSwitcherItems";
 import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
@@ -626,6 +627,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const teamRelayEnvId = useTeamRelayChatEnvironmentId();
   const commsTabs = useCommsTabs(teamRelayEnvId).tabs;
+  const pingItems = usePingPaletteItems(teamRelayEnvId, deferredQuery.trim().length > 0);
   const splitColumns = useSplitViewStore((state) => state.columns);
   const splitFocusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
   const splitTotalPanes = countSplitPanes(splitColumns);
@@ -2323,6 +2325,7 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+  actionItems.push(...pingItems);
   const pingJumps = [
     {
       id: "activity",
@@ -2353,7 +2356,9 @@ function OpenCommandPaletteDialog(props: {
         ? gt`Jump to Later`
         : view.id === "drafts"
           ? gt`Jump to Drafts & sent`
-          : null;
+          : view.id === "directory"
+            ? messages(view.label)
+            : null;
     if (!title) continue;
     actionItems.push({
       kind: "action",

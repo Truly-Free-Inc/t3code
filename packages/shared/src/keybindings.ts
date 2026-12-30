@@ -149,6 +149,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   },
   { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
   {
+    key: "mod+alt+k",
+    command: "messaging.switcher",
+    when: "messagingFocus && !terminalFocus",
+  },
+  {
     key: "alt+arrowup",
     command: "messaging.previous",
     when: "messagingFocus && !composerFocus && !terminalFocus",

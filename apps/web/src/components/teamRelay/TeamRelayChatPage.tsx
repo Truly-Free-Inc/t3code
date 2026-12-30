@@ -188,6 +188,8 @@ export function TeamRelayChat({
   });
   const openSearch = useEffectEvent(() => setDialog("search"));
   const paneFocused = pane ? pane.isFocused : true;
+  // Every chat pane reads the same dialog store, and stacked copies take the focus from each other.
+  const shownDialog = paneFocused ? dialog : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A window keydown listener: Mod+F opens Messaging search while this pane is focused.
   useEffect(() => {
     if (!paneFocused) return;
@@ -312,7 +314,7 @@ export function TeamRelayChat({
           </TeamRelayConversationPane>
         </PingKeywords>
       )}
-      {dialog === "search" ? (
+      {shownDialog === "search" ? (
         <TeamRelaySearchDialog
           environmentId={environmentId}
           overview={data}
@@ -330,7 +332,7 @@ export function TeamRelayChat({
           }
         />
       ) : null}
-      {dialog === "create" ? (
+      {shownDialog === "create" ? (
         <TeamRelayCreateChannelDialog
           environmentId={environmentId}
           overview={data}
@@ -343,7 +345,7 @@ export function TeamRelayChat({
           }}
         />
       ) : null}
-      {dialog === "browse" ? (
+      {shownDialog === "browse" ? (
         <TeamRelayBrowseChannelsDialog
           environmentId={environmentId}
           overview={data}
@@ -355,7 +357,7 @@ export function TeamRelayChat({
           }}
         />
       ) : null}
-      {dialog === "dm" ? (
+      {shownDialog === "dm" ? (
         <TeamRelayNewDmDialog
           environmentId={environmentId}
           overview={data}
