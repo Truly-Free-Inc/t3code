@@ -16,13 +16,9 @@ import type {
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
-import {
-  activateWindowsForeground,
-  loadWindowsForegroundApi,
-  type WindowsForegroundApi,
-} from "../electron/WindowsForeground.ts";
 import { m } from "../i18n/messages.ts";
 import { TandemCardsWindow } from "./TandemCardsWindow.ts";
+import { TandemKeyboard } from "./TandemKeyboard.ts";
 import type { TandemWindowMessage } from "./TandemWindowMessages.ts";
 import { type CreateTandemWindow, TandemWindow } from "./TandemWindow.ts";
 
@@ -44,8 +40,13 @@ const DONE: Answer = { ok: true };
 
 const now = () => performance.now();
 
-/** Tandem's pill, composer, cards and reader, drawn for a server whose desktop helper can't. */
+/**
+ * Tandem's pill, composer, cards and reader, drawn for a server whose desktop helper can't. A window
+ * that was closed or crashed is made again when there is something to show in it.
+ */
 export class TandemWindows {
+  /** The live session is on. */
+  private on = false;
   private pill: TandemWindow | undefined;
   private composer: TandemWindow | undefined;
   private cards: TandemCardsWindow | undefined;
@@ -60,9 +61,11 @@ export class TandemWindows {
   /** The server was told the composer opened, and not yet that it closed. */
   private opened = false;
   private generation = 0;
-  private foreground: WindowsForegroundApi | undefined;
-  /** What had the keyboard before the composer took it. */
-  private before: bigint | undefined;
+  private keyboard: TandemKeyboard | undefined;
+  private pointerIsAgents = false;
+  private keysAreAgents = false;
+  /** What gets the keyboard back when the agent is done with it. */
+  private typing: TandemWindow | undefined;
   private readonly onDisplays = () => {
     this.movePill();
     this.cards?.settle();
@@ -85,7 +88,19 @@ export class TandemWindows {
     this.emit = emit;
   }
 
+  /** Always answers, as the server waits for it. */
   handle(op: TandemSurfaceOp): Answer {
+    try {
+      return this.run(op);
+    } catch (cause) {
+      return {
+        ok: false,
+        error: cause instanceof Error ? cause.message : String(cause),
+      };
+    }
+  }
+
+  private run(op: TandemSurfaceOp): Answer {
     if (op.op === "voice") {
       if (op.session) this.begin();
       else this.end();
@@ -96,7 +111,7 @@ export class TandemWindows {
       this.read(op.title, op.text);
       return DONE;
     }
-    if (this.pill === undefined || this.cards === undefined) {
+    if (!this.on || this.cards === undefined) {
       return { ok: false, error: m(msg("Tandem's live session is off.")) };
     }
     switch (op.op) {
@@ -122,10 +137,14 @@ export class TandemWindows {
         this.compose();
         return DONE;
       case "pointer-passthrough":
-        this.cards.pointerIsAgents = op.on;
+        this.pointerIsAgents = op.on;
+        this.cards.passThrough(op.on);
         for (const page of [this.pill, this.composer, this.reader?.page]) {
           page?.window.setIgnoreMouseEvents(op.on);
         }
+        return DONE;
+      case "keyboard-passthrough":
+        this.lendKeyboard(op.on);
         return DONE;
     }
   }
@@ -137,46 +156,40 @@ export class TandemWindows {
   }
 
   private begin() {
-    if (this.pill !== undefined) return;
+    if (this.on) return;
     this.state = OFF;
-    this.pill = this.open("pill", false, (message) => this.onPill(message));
-    // Windows makes no window lower than a title bar, which at 100% is a little more than the pill.
-    if (this.platform === "win32") {
-      this.pill.window.setShape([{ x: 0, y: 0, ...TANDEM_PILL_SIZE }]);
-    }
-    this.composer = this.open("composer", true, (message) => this.onComposer(message));
-    this.cards = new TandemCardsWindow(
+    if (this.platform === "win32") this.keyboard ??= new TandemKeyboard();
+    this.displayId = undefined;
+    this.showPill();
+    this.composer ??= this.openComposer();
+    this.cards ??= new TandemCardsWindow(
       this.create,
       this.preload,
       () => this.ownFrames(),
       (card) => this.shown(card),
     );
+    this.on = true;
     Electron.screen.on("display-added", this.onDisplays);
     Electron.screen.on("display-removed", this.onDisplays);
     Electron.screen.on("display-metrics-changed", this.onDisplays);
-    if (this.platform === "win32") {
-      void loadWindowsForegroundApi().then(
-        (api) => (this.foreground = api),
-        () => {},
-      );
-    }
-    this.displayId = undefined;
-    this.drawPill();
-    this.movePill();
-    this.pill.show();
     this.emit({ event: "listening", state: "off" });
   }
 
   private end() {
-    if (this.pill === undefined) return;
+    if (!this.on && this.pill === undefined) return;
+    this.on = false;
     Electron.screen.removeListener("display-added", this.onDisplays);
     Electron.screen.removeListener("display-removed", this.onDisplays);
     Electron.screen.removeListener("display-metrics-changed", this.onDisplays);
-    this.pill.destroy();
+    if (this.composer?.hasKeyboard) this.keyboard?.giveBack();
+    this.pill?.destroy();
     this.composer?.destroy();
     this.cards?.destroy();
     this.pill = this.composer = this.cards = undefined;
     this.composing = false;
+    this.pointerIsAgents = false;
+    this.keysAreAgents = false;
+    this.typing = undefined;
     this.drag = undefined;
     this.closed();
   }
@@ -185,8 +198,19 @@ export class TandemWindows {
     view: "pill" | "composer" | "reader",
     takesKeyboard: boolean,
     onMessage: (message: TandemWindowMessage) => void,
+    onGone: () => void,
   ) {
-    return new TandemWindow(this.create, this.preload, view, takesKeyboard, onMessage);
+    const page = new TandemWindow(
+      this.create,
+      this.preload,
+      view,
+      takesKeyboard,
+      onMessage,
+      onGone,
+    );
+    if (takesKeyboard) this.keyboard?.watch(page.window);
+    if (this.pointerIsAgents) page.window.setIgnoreMouseEvents(true);
+    return page;
   }
 
   private ownFrames(): ReadonlyArray<Rect> {
@@ -204,6 +228,21 @@ export class TandemWindows {
     });
   }
 
+  /** The agent's keys go to whatever is in front, so that can't be where the user types to Tandem. */
+  private lendKeyboard(on: boolean) {
+    this.keysAreAgents = on;
+    if (on) {
+      this.typing = [this.composer, this.reader?.page].find((page) => page?.hasKeyboard);
+      if (this.typing !== undefined) this.keyboard?.giveBack();
+      return;
+    }
+    const page = this.typing;
+    this.typing = undefined;
+    // As on the Mac, a click elsewhere takes the keyboard for good.
+    if (page === undefined || this.pointerIsAgents || this.keyboard?.isBack !== true) return;
+    if (!page.window.isDestroyed() && page.window.isVisible()) this.keyboard.take(page.window);
+  }
+
   // The pill.
 
   private update(change: {
@@ -211,7 +250,23 @@ export class TandemWindows {
   }) {
     const known = Object.entries(change).filter(([, value]) => value !== undefined);
     this.state = { ...this.state, ...Object.fromEntries(known) };
+    if (this.composing) this.drawPill();
+    else this.showPill();
+  }
+
+  private showPill() {
+    this.pill ??= this.open(
+      "pill",
+      false,
+      (message) => this.onPill(message),
+      () => {
+        this.pill = undefined;
+        this.drag = undefined;
+      },
+    );
+    if (!this.pill.window.isVisible()) this.movePill();
     this.drawPill();
+    this.pill.show();
   }
 
   private drawPill() {
@@ -238,7 +293,17 @@ export class TandemWindows {
     const room = this.room();
     const frame = tandemPillFrame(this.place, room);
     this.pill?.move(frame);
+    this.shapePill();
     this.moveComposer(this.composer?.window.getBounds().height ?? COMPOSER.height);
+  }
+
+  /**
+   * Windows makes no window lower than a title bar, which at 100% is a little more than the pill. The
+   * shape is in the pixels of the display the pill is on, so another scale needs it again.
+   */
+  private shapePill() {
+    if (this.platform !== "win32") return;
+    this.pill?.window.setShape([{ x: 0, y: 0, ...TANDEM_PILL_SIZE }]);
   }
 
   /** In the pill's place, wider. */
@@ -278,7 +343,14 @@ export class TandemWindows {
     if (this.drag === undefined) return;
     const { from, frame } = this.drag;
     const moved = { ...frame, x: frame.x + cursor.x - from.x, y: frame.y + cursor.y - from.y };
-    if (phase === "move") return this.pill.move({ ...moved, ...TANDEM_PILL_SIZE });
+    if (phase === "move") {
+      const scale = () =>
+        Electron.screen.getDisplayMatching(this.pill!.window.getBounds()).scaleFactor;
+      const was = scale();
+      this.pill.move({ ...moved, ...TANDEM_PILL_SIZE });
+      if (scale() !== was) this.shapePill();
+      return;
+    }
     this.drag = undefined;
     const display = Electron.screen.getDisplayMatching(moved);
     this.displayId = display.id;
@@ -288,12 +360,27 @@ export class TandemWindows {
 
   // Typing.
 
+  private openComposer() {
+    return this.open(
+      "composer",
+      true,
+      (message) => this.onComposer(message),
+      () => {
+        // Closing it is cancelling.
+        if (this.composing) this.stopComposing();
+        this.composer = undefined;
+        this.closed();
+      },
+    );
+  }
+
   private compose() {
+    if (!this.on) return;
+    this.composer ??= this.openComposer();
     const page = this.composer;
-    if (page === undefined) return;
+    this.keyboard?.remember();
     if (!this.composing) {
       this.composing = true;
-      this.before = this.foreground?.getForegroundWindow();
       this.openedAt = now();
       this.moveComposer(COMPOSER.height);
       page.send({
@@ -306,22 +393,24 @@ export class TandemWindows {
       this.opened = true;
       this.emit({ event: "opened" });
     }
-    page.window.show();
-    page.window.focus();
-    this.pill?.hide();
-    // Windows keeps a program that wasn't clicked, as when The Hub's own page asks, out of front.
-    if (this.platform === "win32" && !page.window.isFocused()) {
-      void activateWindowsForeground(page.window.getNativeWindowHandle()).catch(() => {});
+    if (this.keysAreAgents) {
+      page.show();
+      this.typing = page;
+    } else {
+      page.window.show();
+      page.window.focus();
+      // Windows keeps a program that wasn't clicked, as when The Hub's own page asks, out of front.
+      if (!page.window.isFocused()) this.keyboard?.take(page.window);
     }
+    this.pill?.hide();
   }
 
   private stopComposing() {
     this.composing = false;
-    const hadKeyboard = this.composer?.window.isFocused() === true;
-    this.pill?.show();
-    this.composer?.hide();
-    // Windows leaves nothing in front when the window next in line is one that can't be.
-    if (hadKeyboard && this.before) this.foreground?.setForegroundWindow(this.before);
+    const hadKeyboard = this.composer?.hasKeyboard === true;
+    this.showPill();
+    if (this.composer?.window.isDestroyed() === false) this.composer.hide();
+    if (hadKeyboard) this.keyboard?.giveBack();
   }
 
   private closed() {
@@ -343,6 +432,11 @@ export class TandemWindows {
           text: message.text,
           generation: ++this.generation,
         });
+      case "left":
+        // Not when the agent borrowed it.
+        if (this.keysAreAgents || this.composer?.hasKeyboard) return;
+        this.stopComposing();
+        return this.closed();
       case "close":
         this.stopComposing();
         return this.closed();
@@ -358,7 +452,12 @@ export class TandemWindows {
   private read(title: string, text: string) {
     if (text === "") return this.closeReader();
     this.reader ??= {
-      page: this.open("reader", true, (message) => this.onReader(message)),
+      page: this.open(
+        "reader",
+        true,
+        (message) => this.onReader(message),
+        () => this.closeReader(),
+      ),
       text,
       placed: false,
     };
@@ -373,8 +472,10 @@ export class TandemWindows {
   }
 
   private closeReader() {
-    this.reader?.page.destroy();
+    const page = this.reader?.page;
     this.reader = undefined;
+    if (page?.hasKeyboard) this.keyboard?.giveBack();
+    page?.destroy();
   }
 
   private onReader(message: TandemWindowMessage) {

@@ -20,6 +20,8 @@ export type CreateTandemWindow = (
 export class TandemWindow {
   readonly window: Electron.BrowserWindow;
   private waiting: TandemWindowUpdate[] | undefined = [];
+  private readonly onGone: () => void;
+  private gone = false;
   private readonly listener: (event: Electron.IpcMainEvent, message: TandemWindowMessage) => void;
 
   constructor(
@@ -29,7 +31,10 @@ export class TandemWindow {
     /** Whether a click gives it the keyboard; the others leave the user's app in front. */
     takesKeyboard: boolean,
     onMessage: (message: TandemWindowMessage) => void,
+    /** Something other than `destroy` closed it, as Alt+F4 does, or its page crashed. */
+    onGone: () => void,
   ) {
+    this.onGone = onGone;
     const window = create({
       title: "Tandem",
       show: false,
@@ -63,9 +68,15 @@ export class TandemWindow {
       if (event.senderFrame === window.webContents.mainFrame) onMessage(message);
     };
     Electron.ipcMain.on(TANDEM_WINDOW_CHANNEL, this.listener);
-    window.once("closed", () =>
-      Electron.ipcMain.removeListener(TANDEM_WINDOW_CHANNEL, this.listener),
-    );
+    window.once("close", () => this.leave());
+    window.once("closed", () => {
+      Electron.ipcMain.removeListener(TANDEM_WINDOW_CHANNEL, this.listener);
+      this.leave();
+    });
+    window.webContents.once("render-process-gone", () => {
+      this.leave();
+      this.destroy();
+    });
     window.webContents.once("did-finish-load", () => {
       const waiting = this.waiting ?? [];
       this.waiting = undefined;
@@ -74,6 +85,16 @@ export class TandemWindow {
     const html = renderHtml(template, { locale: escapeHtml(getLocale()), view });
     // Rejects only when the window is destroyed first.
     void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+  }
+
+  private leave() {
+    if (this.gone) return;
+    this.gone = true;
+    this.onGone();
+  }
+
+  get hasKeyboard() {
+    return !this.window.isDestroyed() && this.window.isFocused();
   }
 
   send(update: TandemWindowUpdate) {
@@ -106,6 +127,7 @@ export class TandemWindow {
   }
 
   destroy() {
+    this.gone = true;
     if (!this.window.isDestroyed()) this.window.destroy();
   }
 }

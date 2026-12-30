@@ -59,7 +59,9 @@ const closeButtonOf = (card: Rect): Rect => ({
  * go through it, except on the close button.
  */
 export class TandemCardsWindow {
-  private readonly page: TandemWindow;
+  private page: TandemWindow | undefined;
+  private readonly create: CreateTandemWindow;
+  private readonly preload: string;
   /** The pill and the reader, which cards keep clear of. */
   private readonly avoiding: () => ReadonlyArray<Rect>;
   private readonly onShown: (card: TandemCard) => void;
@@ -70,7 +72,7 @@ export class TandemCardsWindow {
   private following: ReturnType<typeof setInterval> | undefined;
   private rev = 0;
   /** The agent has the pointer, so where it goes says nothing about the user. */
-  pointerIsAgents = false;
+  private pointerIsAgents = false;
 
   constructor(
     create: CreateTandemWindow,
@@ -78,12 +80,33 @@ export class TandemCardsWindow {
     avoiding: () => ReadonlyArray<Rect>,
     onShown: (card: TandemCard) => void,
   ) {
+    this.create = create;
+    this.preload = preload;
     this.avoiding = avoiding;
     this.onShown = onShown;
-    this.page = new TandemWindow(create, preload, "cards", false, (message) =>
-      this.onMessage(message),
+    this.page = this.open();
+  }
+
+  private open() {
+    const page = new TandemWindow(
+      this.create,
+      this.preload,
+      "cards",
+      false,
+      (message) => this.onMessage(message),
+      () => {
+        this.page = undefined;
+        this.closing = null;
+        this.stopFollowing();
+      },
     );
-    this.page.window.setIgnoreMouseEvents(true);
+    page.window.setIgnoreMouseEvents(true);
+    return page;
+  }
+
+  passThrough(on: boolean) {
+    this.pointerIsAgents = on;
+    if (on) this.page?.window.setIgnoreMouseEvents(true);
   }
 
   show(card: TandemCard) {
@@ -100,15 +123,20 @@ export class TandemCardsWindow {
   }
 
   destroy() {
+    this.stopFollowing();
+    this.page?.destroy();
+  }
+
+  private stopFollowing() {
     clearInterval(this.following);
-    this.page.destroy();
+    this.following = undefined;
   }
 
   /** Finds a place for every card without one that still fits the display the user is on. */
   settle() {
+    if (this.page === undefined) return;
     if (this.placed.length === 0) {
-      clearInterval(this.following);
-      this.following = undefined;
+      this.stopFollowing();
       return this.page.hide();
     }
     const cursor = Electron.screen.getCursorScreenPoint();
@@ -119,21 +147,22 @@ export class TandemCardsWindow {
     this.page.move(room);
     this.page.show();
     this.following ??= setInterval(() => this.follow(), FOLLOW_MS);
-    this.sendPlaces();
+    this.sendPlaces(this.page);
   }
 
   private draw() {
-    this.page.send({
+    if (this.cards.size > 0) this.page ??= this.open();
+    this.page?.send({
       view: "cards",
       cards: [...this.cards.values()].map(({ card, rev }) => faceOf(card, rev)),
     });
   }
 
-  private sendPlaces() {
-    const origin = this.page.window.getBounds();
+  private sendPlaces(page: TandemWindow) {
+    const origin = page.window.getBounds();
     const closing = this.placed.find(({ id }) => id === this.closing)?.rect ?? null;
     const button = closing === null ? null : closeButtonOf(closing);
-    this.page.send({
+    page.send({
       view: "places",
       closeLabel: m(msg("Close")),
       places: this.placed.flatMap(({ id, rect }) => {
@@ -147,6 +176,7 @@ export class TandemCardsWindow {
   }
 
   private follow() {
+    if (this.page === undefined) return;
     const cursor = Electron.screen.getCursorScreenPoint();
     if (Electron.screen.getDisplayNearestPoint(cursor).id !== this.displayId) return this.settle();
     const closing = this.placed.find(({ id }) => id === this.closing)?.rect ?? null;
@@ -163,15 +193,16 @@ export class TandemCardsWindow {
       under !== null && this.cards.get(under.id)?.card.approval === undefined ? under.id : null;
     if (offered === this.closing) return;
     this.closing = offered;
-    this.sendPlaces();
+    this.sendPlaces(this.page);
   }
 
   private onMessage(message: TandemWindowMessage) {
     if (message.type === "close") {
       if (this.closing !== null) this.clear(this.closing);
-      this.page.window.setIgnoreMouseEvents(true);
+      this.page?.window.setIgnoreMouseEvents(true);
       return;
     }
+    if (message.type === "left") return this.follow();
     if (message.type !== "measured" && message.type !== "shown") return;
     const known = this.cards.get(message.id);
     if (known?.rev !== message.rev) return;

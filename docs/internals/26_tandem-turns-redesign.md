@@ -83,7 +83,13 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
   of file descriptors (`TandemSurface.ts`). Every card, approvals included, sits near the cursor:
   nothing on Windows says where a control, another app's window or the text caret is. The agent's
   own screenshots do show the pill and cards there: Windows can only leave a window out of every
-  capture, which would hide it from screen shares too.
+  capture, which would hide it from screen shares too. Only the window in front has the keyboard on
+  Windows, and the helper's keys go wherever it is. So for a batch that types, the app gives the
+  keyboard to the user's app and takes it back afterwards; what the user types during that batch
+  lands in their app too, which on the Mac it doesn't. The helper fails a key that would still reach
+  one of Tandem's windows, and reports the app behind them as the front one. It knows them by being
+  on top and titled "Tandem", so keep both. A server without the desktop app (`tandemSurface` in its
+  capabilities) has nothing to draw with, and clients hide the live session there.
 
 **Near the cursor:** a card stays where it appeared and does not chase the cursor. It moves only if
 the cursor or caret comes onto it, or the user moves to another display. After getting out of the

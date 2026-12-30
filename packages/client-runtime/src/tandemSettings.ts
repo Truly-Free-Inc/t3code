@@ -37,16 +37,21 @@ export function isTandemEnabled(config: TandemConfigLike | null | undefined): bo
  */
 export function hasTandemPill(
   config:
-    | { readonly environment: Pick<ServerConfig["environment"], "platform"> }
+    | { readonly environment: Pick<ServerConfig["environment"], "platform" | "capabilities"> }
     | null
     | undefined,
 ): boolean {
   return config?.environment.platform.os === "darwin";
 }
 
-/** Whether Tandem's live session, with its pill and cards, can run on this server. */
+/** Whether something can draw the live session's pill and cards on this server's screen. */
 export function hasTandemLiveSession(config: Parameters<typeof hasTandemPill>[0]): boolean {
-  return hasTandemPill(config) || config?.environment.platform.os === "windows";
+  return hasTandemPill(config) || drawsTandemInApp(config);
+}
+
+/** On Windows the desktop app draws them, so a server that runs without it has none. */
+export function drawsTandemInApp(config: Parameters<typeof hasTandemPill>[0]): boolean {
+  return config?.environment.capabilities.tandemSurface === true;
 }
 
 /** The live session setting's description on a Windows server, which has no microphone yet. */

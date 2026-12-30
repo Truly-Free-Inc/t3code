@@ -43,7 +43,7 @@ const make = Effect.gen(function* () {
   const windows = new TandemWindows(
     environment.platform,
     (options) => {
-      const window = runSync(electronWindow.create(options, { auxiliary: true }));
+      const window = runSync(electronWindow.create(options, { auxiliary: true, seeThrough: true }));
       own.add(window);
       window.once("closed", () => own.delete(window));
       return window;

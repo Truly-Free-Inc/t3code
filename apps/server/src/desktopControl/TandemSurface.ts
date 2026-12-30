@@ -119,6 +119,10 @@ const cardEventOf = (event: TandemSurfaceEvent): TandemSessionHelperEvent | unde
   event.event === "card-shown" || event.event === "card-target" ? event : undefined;
 const defined = <A>(value: A | undefined): value is A => value !== undefined;
 
+const usesKeyboard = (step: HelperStep) =>
+  step.kind === "type" ||
+  step.kind === "press" ||
+  (step.kind === "hold" && step.button === undefined);
 const usesPointer = (step: HelperStep) =>
   step.kind !== "ink" && ("at" in step || "points" in step || "from" in step);
 
@@ -141,8 +145,17 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
     Effect.flatMap(Ref.get(drawing), (on): Effect.Effect<A | B, DesktopControlUnavailableError> =>
       on ? app : otherwise,
     );
-  const passthrough = (on: boolean) =>
-    choose(ask({ op: "pointer-passthrough", on }), Effect.void).pipe(Effect.ignore);
+  const passing = <A, E, R>(
+    op: "pointer-passthrough" | "keyboard-passthrough",
+    act: Effect.Effect<A, E, R>,
+  ) => {
+    const pass = (on: boolean) => choose(ask({ op, on }), Effect.void).pipe(Effect.ignore);
+    return Effect.acquireUseRelease(
+      pass(true),
+      () => act,
+      () => pass(false),
+    );
+  };
 
   // The helper's own pill goes with it when it ends, and comes back when it is told to listen again.
   yield* helper.exits.pipe(
@@ -183,14 +196,11 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
         Effect.map(surface.request({ op: "listening", on }), (reply) => reply.listening),
         helper.listening(on),
       ),
-    act: (steps, generation) =>
-      steps.some(usesPointer)
-        ? Effect.acquireUseRelease(
-            passthrough(true),
-            () => helper.act(steps, generation),
-            () => passthrough(false),
-          )
-        : helper.act(steps, generation),
+    act: (steps, generation) => {
+      const act = helper.act(steps, generation);
+      const typed = steps.some(usesKeyboard) ? passing("keyboard-passthrough", act) : act;
+      return steps.some(usesPointer) ? passing("pointer-passthrough", typed) : typed;
+    },
     sessionPill: (mood) => ask({ op: "session-pill", ...mood }),
     cards: {
       show: (card) => ask({ op: "card", card }),

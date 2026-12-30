@@ -17,7 +17,7 @@ Tandem also works in The Hub desktop app on Windows, on by default in **Settings
 
 Voice, drawing on screen and the agent's own cursor are Mac-only for now, so on Windows you usually ask Tandem from a thread in The Hub.
 
-To ask from anywhere, turn on **Settings → Tandem → Live session (experimental)**. A pill then sits at the top of your screen. Click it, type what you want and press Enter (Shift-Enter adds a line); you can add to it or correct it while Tandem works. Answers and questions appear on cards near your pointer. Clicks go through a card, and one that is in the way moves aside; point at it again to close it. Drag the pill to move it, or double-click it to put it back. It can't listen yet, so its microphone stays off.
+To ask from anywhere, turn on **Settings → Tandem → Live session (experimental)**, which needs the desktop app. A pill then sits at the top of your screen. Click it, type what you want and press Enter (Shift-Enter adds a line); you can add to it or correct it while Tandem works. Answers and questions appear on cards near your pointer. Clicks go through a card, and one that is in the way moves aside; point at it again to close it. Drag the pill to move it, or double-click it to put it back. It can't listen yet, so its microphone stays off.
 
 ## Ask from the pill
 
