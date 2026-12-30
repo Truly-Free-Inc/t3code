@@ -1,4 +1,4 @@
-import { messagingNotifyReason } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { pingNotify, type PingNotifySynced } from "@t3tools/client-runtime/state/ping-notify";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -82,6 +82,7 @@ export async function dismissMessagingNotifications(): Promise<void> {
 export function installMessagingNotifications(registry: AtomRegistry.AtomRegistry): () => void {
   let watching: { readonly environmentId: EnvironmentId; readonly stop: () => void } | null = null;
   let overview: TeamRelayChatOverview | null = null;
+  let synced: PingNotifySynced | null = null;
   let lastSequence = 0;
   // Reconnecting replays recent messages, so what was already handled is remembered by id.
   const handled = new Set<string>();
@@ -90,6 +91,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     watching?.stop();
     watching = null;
     overview = null;
+    synced = null;
     lastSequence = 0;
   };
 
@@ -99,6 +101,13 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
       (result) => {
         overview = valueOf(result);
+      },
+      { immediate: true },
+    );
+    const stopSynced = registry.subscribe(
+      teamRelayEnvironment.pingNotifySynced(environmentId),
+      (value) => {
+        synced = value;
       },
       { immediate: true },
     );
@@ -121,26 +130,21 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
           handled.delete(id);
         }
         const serverConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
-        if (serverConfig?.settings.messagingDoNotDisturb === true) return;
-        const overrides = readMessagingPrefs().notifyOverrides;
+        const settings = {
+          global: "dms-and-mentions",
+          overrides: readMessagingPrefs().notifyOverrides,
+          doNotDisturb: serverConfig?.settings.messagingDoNotDisturb === true,
+          synced,
+        } as const;
         const now = Date.now() / 1000;
-        for (const entry of fresh) {
-          const reason = messagingNotifyReason({
-            overview,
-            key: entry.key,
-            message: entry.message,
-            inThread: entry.inThread,
-            global: "dms-and-mentions",
-            overrides,
-            now,
-          });
-          if (reason === null) continue;
+        for (const event of fresh) {
+          if (pingNotify({ overview, event, settings, now })?.alert !== true) continue;
           void scheduleLocalMessagingNotification({
             stillWatching: () => watching?.environmentId === environmentId,
             environmentId,
             overview,
-            conversationKey: entry.key,
-            message: entry.message,
+            conversationKey: event.key,
+            message: event.message,
           }).catch(() => undefined);
         }
       },
@@ -150,6 +154,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       environmentId,
       stop: () => {
         stopOverview();
+        stopSynced();
         stopIncoming();
       },
     };

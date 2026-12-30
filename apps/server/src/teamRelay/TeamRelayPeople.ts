@@ -25,6 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -390,6 +391,14 @@ const make = Effect.gen(function* () {
     Effect.catch((error) =>
       Effect.logWarning("Couldn't match Do Not Disturb to the status", { error }),
     ),
+  );
+
+  // Another of this person's computers may have turned it on, with an end of its own.
+  yield* settings.streamChanges.pipe(
+    Stream.map(({ messagingDoNotDisturbFromStatus: held }) => held?.until ?? null),
+    Stream.changes,
+    Stream.runForEach((until) => dndLock.withPermits(1)(armDndExpiry(until))),
+    Effect.forkIn(layerScope),
   );
 
   // A status Do Not Disturb set before a restart still ends on time.

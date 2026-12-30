@@ -122,6 +122,7 @@ import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayConnect from "./teamRelay/TeamRelayConnect.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
+import * as PingPresence from "./teamRelay/ping/PingPresence.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
@@ -1304,7 +1305,7 @@ const layerMakeRoutes = Layer.mergeAll(
                 Layer.mergeAll(
                   Layer.mergeAll(
                     TeamRelayPeople.layerLive,
-                    PingState.layer,
+                    PingPresence.layer.pipe(Layer.provideMerge(PingState.layer)),
                     PingWebhooks.layer,
                   ).pipe(Layer.provideMerge(TeamRelayChat.layer)),
                   TeamRelayHost.layer,

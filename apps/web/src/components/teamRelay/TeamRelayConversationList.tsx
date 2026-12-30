@@ -9,10 +9,7 @@ import {
   reorderSection,
   toggleSection,
 } from "@t3tools/client-runtime/state/ping-sidebar";
-import {
-  mutedChange,
-  placeConversation,
-} from "@t3tools/client-runtime/state/ping-sidebar-document";
+import { placeConversation } from "@t3tools/client-runtime/state/ping-sidebar-document";
 import {
   messageAvatars,
   pingSidebarRows,
@@ -163,7 +160,7 @@ export function TeamRelayConversationList({
   }
 
   const scope = pingScope(environmentId, overview.me);
-  const { on, layout, change, synced } = usePingSidebar(environmentId, scope);
+  const { on, layout, change, synced, mutes } = usePingSidebar(environmentId, scope);
   const revealed = usePingSidebarStore((state) => revealedSections(state, scope));
   const toggleRevealed = usePingSidebarStore((state) => state.toggleRevealed);
   const unreadsRequested = usePingSidebarStore((state) => state.unreadsRequested);
@@ -199,14 +196,15 @@ export function TeamRelayConversationList({
     overrides,
     selectedKey,
     live.data?.pings,
-    synced?.settings.muted,
+    mutes?.muted,
+    mutes?.mentions,
   );
-  usePingSidebarImport(
-    environmentId,
-    scope,
-    synced,
-    rows.map((row) => row.key),
-  );
+  usePingSidebarImport(environmentId, scope, on, mutes, [
+    ...rows.map((row) => row.key),
+    ...overview.channels.flatMap(({ kind, groupId }) =>
+      kind === "t3_thread" ? [`g:${groupId}`] : [],
+    ),
+  ]);
   const drafts = new Set(recent.drafts.map((item) => item.key));
   const unread = rows.filter(isPingRowUnread);
   const mentions = unread.filter((row) => row.mentionCount);
@@ -444,8 +442,14 @@ export function TeamRelayConversationList({
                       };
                       const active = key === selectedKey;
                       const pane = !active ? splitPaneIndexByConvKey.get(key) : undefined;
+                      // A muted conversation says at most that it mentions this person.
+                      const quiet = muted && !isPingRowUnread(row);
                       const { bold, pill } = conversationBadge(
-                        { count: row.unreadCount, mentions: row.mentionCount, dot: row.fresh },
+                        {
+                          count: muted ? 0 : row.unreadCount,
+                          mentions: row.mentionCount,
+                          dot: !muted && row.fresh,
+                        },
                         direct,
                       );
                       const splitDrag = splitDragSourceProps({
@@ -466,7 +470,7 @@ export function TeamRelayConversationList({
                             data-sidebar-row={`conv:${key}`}
                             data-in-split-pane={pane ? "true" : undefined}
                             data-pane-target-key={paneTargetKey(splitTarget)}
-                            data-unread={(bold && !muted) || undefined}
+                            data-unread={(bold && !quiet) || undefined}
                             aria-description={
                               pane
                                 ? gt`Open in split pane ${{ number: pane }}`
@@ -543,7 +547,7 @@ export function TeamRelayConversationList({
                             <span
                               className={cn(
                                 "flex-1 truncate",
-                                bold && !muted && "font-semibold text-sidebar-foreground",
+                                bold && !quiet && "font-semibold text-sidebar-foreground",
                               )}
                             >
                               {label}
@@ -559,7 +563,7 @@ export function TeamRelayConversationList({
                                 {pane}
                               </span>
                             ) : null}
-                            {!muted && pill ? (
+                            {!quiet && pill ? (
                               <CountPill
                                 value={pill.value}
                                 label={
@@ -568,7 +572,7 @@ export function TeamRelayConversationList({
                                     : gt`${{ count: pill.value }} unread`
                                 }
                               />
-                            ) : bold && !muted ? (
+                            ) : bold && !quiet ? (
                               <span className="sr-only">{gt`Unread`}</span>
                             ) : null}
                           </SidebarMenuButton>
@@ -634,9 +638,7 @@ export function TeamRelayConversationList({
           change={change}
           edit={edit}
           close={() => setMenu(null)}
-          onMutedChange={
-            synced ? (muted) => synced.update(mutedChange(menu.row.key, muted)) : undefined
-          }
+          onMutedChange={mutes ? (muted) => mutes.set(menu.row.key, muted) : undefined}
           onMoveUp={
             canPlace && menuIndex > 0
               ? () => place(menu.row.key, canPlace.id, canPlace.rows[menuIndex - 1]!.key)

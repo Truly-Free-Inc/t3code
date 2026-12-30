@@ -8,6 +8,8 @@ import {
 import {
   importChanges,
   layoutChanges,
+  mutedChange,
+  readPingMutes,
   readPingSidebar,
   type PingSidebarChanges,
 } from "@t3tools/client-runtime/state/ping-sidebar-document";
@@ -66,22 +68,23 @@ export interface SyncedPingSidebar {
   readonly update: (changes: PingSidebarChanges) => void;
 }
 
-/**
- * The person's sections and what is in them: synced while the `sidebar` flag is on, else this
- * device's own. `synced` is null with the flag off, and until the document is here.
- */
-export function usePingSidebar(environmentId: EnvironmentId, scope: string) {
+/** The conversations the person muted, on every computer of theirs. */
+export interface SyncedPingMutes {
+  readonly entries: PingStateEntries<"sidebar">;
+  /** Conversation key → muted or not, where they said so. */
+  readonly muted: ReadonlyMap<string, boolean>;
+  /** A mention in a muted conversation still counts: what the `notifications` flag adds. */
+  readonly mentions: boolean;
+  readonly set: (key: string, muted: boolean) => void;
+}
+
+function useUpdatePingSidebar(environmentId: EnvironmentId) {
   const gt = useGT();
-  const on = isPingFeatureOn(useServerConfigs().get(environmentId), "sidebar");
-  const [device, setDevice] = usePingLayout(scope);
-  const entries = useAtomValue(
-    on ? teamRelayEnvironment.pingDocument(environmentId, "sidebar") : NOT_SYNCED,
-  );
   const save = useAtomCommand(teamRelayEnvironment.updatePingState, {
     label: "Ping sidebar",
     reportFailure: false,
   });
-  const update = (changes: PingSidebarChanges) => {
+  return (changes: PingSidebarChanges) => {
     if (changes.length === 0) return;
     void save({ environmentId, input: { doc: "sidebar", changes } }).then((result) => {
       if (result._tag !== "Success")
@@ -92,7 +95,47 @@ export function usePingSidebar(environmentId: EnvironmentId, scope: string) {
         });
     });
   };
-  const sidebar = entries ? readPingSidebar(entries) : null;
+}
+
+const NO_MUTE = Atom.make((): { readonly value: { readonly muted: boolean } } | null => null);
+
+/**
+ * One conversation's mute for its bell, while the `notifications` flag is on. Without
+ * `onMutedChange` the bell is this device's own, as it was.
+ */
+export function usePingMute(environmentId: EnvironmentId, key: string) {
+  const on = isPingFeatureOn(useServerConfigs().get(environmentId), "notifications");
+  const muted = useAtomValue(
+    on ? teamRelayEnvironment.pingEntry(environmentId, "sidebar", `mute:${key}`) : NO_MUTE,
+  )?.value.muted;
+  const update = useUpdatePingSidebar(environmentId);
+  return on
+    ? { muted, onMutedChange: (next: boolean) => update(mutedChange(key, next)) }
+    : undefined;
+}
+
+/**
+ * The person's sections and what is in them: synced while the `sidebar` flag is on, else this
+ * device's own. `synced` is null with the flag off, and until the document is here. `mutes` come
+ * from the same document, for the `notifications` flag too.
+ */
+export function usePingSidebar(environmentId: EnvironmentId, scope: string) {
+  const gt = useGT();
+  const config = useServerConfigs().get(environmentId);
+  const on = isPingFeatureOn(config, "sidebar");
+  const mentions = isPingFeatureOn(config, "notifications");
+  const [device, setDevice] = usePingLayout(scope);
+  const entries = useAtomValue(
+    on || mentions ? teamRelayEnvironment.pingDocument(environmentId, "sidebar") : NOT_SYNCED,
+  );
+  const update = useUpdatePingSidebar(environmentId);
+  const sidebar = on && entries ? readPingSidebar(entries) : null;
+  const mutes: SyncedPingMutes | null = entries && {
+    entries,
+    muted: readPingMutes(entries),
+    mentions,
+    set: (key, muted) => update(mutedChange(key, muted)),
+  };
   const layout = sidebar?.layout ?? device;
   const synced: SyncedPingSidebar | null =
     entries && sidebar ? { entries, settings: sidebar.settings, update } : null;
@@ -105,46 +148,47 @@ export function usePingSidebar(environmentId: EnvironmentId, scope: string) {
       });
     else setDevice(next);
   };
-  return { on, layout, change, synced };
+  return { on, layout, change, synced, mutes };
 }
 
 /** Scopes whose import is on its way. */
 const importing = new Set<string>();
 
 /**
- * Brings the sections, stars and mutes this device had before syncing, once. The device's copy
- * stays, so turning the flag off shows it as it was. `conversations` are the ones listed here:
- * mutes are kept for every org this app was ever in.
+ * Brings the sections, stars and mutes this device had before syncing, once; only the mutes while
+ * just the `notifications` flag is on. The device's copy stays, so turning the flag off shows it
+ * as it was. `conversations` are the ones of this org: mutes are kept for every org this app was
+ * ever in.
  */
 export function usePingSidebarImport(
   environmentId: EnvironmentId,
   scope: string,
-  synced: SyncedPingSidebar | null,
+  on: boolean,
+  mutes: SyncedPingMutes | null,
   conversations: ReadonlyArray<string>,
 ) {
   const gt = useGT();
   const [device] = usePingLayout(scope);
   const [imported, setImported] = useLocalStorage(
-    "ping-sidebar-imported:" + scope,
+    (on ? "ping-sidebar-imported:" : "ping-mutes-imported:") + scope,
     false,
     Schema.Boolean,
   );
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
-  const sync = useAtomValue(synced ? teamRelayEnvironment.pingSyncStatus(environmentId) : NO_SYNC);
+  const sync = useAtomValue(mutes ? teamRelayEnvironment.pingSyncStatus(environmentId) : NO_SYNC);
   const save = useAtomCommand(teamRelayEnvironment.updatePingState, {
     label: "Ping sidebar",
     reportFailure: false,
   });
-  const entries = synced?.entries;
+  const entries = mutes?.entries;
   // Offline there is nothing to save it with; it goes ahead once syncing is back.
   const ready = !imported && (sync === "syncing" || sync === "unsupported");
   const run = useEffectEvent(async (current: PingStateEntries<"sidebar">) => {
     if (importing.has(scope)) return;
-    const changes = importChanges(
-      current,
-      device,
-      conversations.filter((key) => overrides[key] === "nothing"),
-    );
+    const mutedHere = conversations.filter((key) => overrides[key] === "nothing");
+    const changes = on
+      ? importChanges(current, device, mutedHere)
+      : mutedHere.flatMap((key) => mutedChange(key, true));
     if (changes.length === 0) {
       setImported(true);
       return;
@@ -161,7 +205,9 @@ export function usePingSidebarImport(
     if (isTeamRelayError(error) && error.reason === "unreachable") return;
     toastManager.add({
       type: "error",
-      title: gt`Couldn't bring over this device's sections`,
+      title: on
+        ? gt`Couldn't bring over this device's sections`
+        : gt`Couldn't bring over this device's muted conversations`,
       description: teamRelayFailure(error) ?? undefined,
     });
   });

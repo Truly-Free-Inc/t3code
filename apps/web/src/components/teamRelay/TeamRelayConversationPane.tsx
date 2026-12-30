@@ -492,6 +492,7 @@ export function TeamRelayConversationPane({
 
   const header = (
     <TeamRelayConversationHeader
+      environmentId={environmentId}
       presence={live.data?.presence}
       overview={overview}
       conversation={conversation}

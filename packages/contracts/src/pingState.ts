@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import type { PingFeature, PingFeatures } from "./pingFeatures.ts";
+import { MessagingDoNotDisturbFromStatus } from "./settings.ts";
 import { TeamRelayAttachment } from "./teamRelayChat.ts";
 
 /**
@@ -147,6 +148,13 @@ export const PingNotificationPrefs = Schema.Struct({
 });
 export type PingNotificationPrefs = typeof PingNotificationPrefs.Type;
 
+/** Do Not Disturb as this person's computers share it; each keeps its own server setting to it. */
+export const PingDoNotDisturb = Schema.Struct({
+  on: Schema.Boolean,
+  fromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus),
+});
+export type PingDoNotDisturb = typeof PingDoNotDisturb.Type;
+
 /** Everything up to `readAt` counts as read; one item's own entry overrides it. */
 export const PingActivityPrefs = Schema.Struct({ readAt: Millis });
 export type PingActivityPrefs = typeof PingActivityPrefs.Type;
@@ -200,6 +208,7 @@ const Changes = {
     PingThreadState,
   ),
   notificationPrefs: change(PREFS, PingNotificationPrefs),
+  doNotDisturb: change(Schema.Literal("dnd"), PingDoNotDisturb),
   readPrefs: change(PREFS, PingActivityPrefs),
   activityItem: change(ItemId, PingActivityItem),
 };
@@ -255,7 +264,7 @@ export const PingStateUpdate = Schema.Union([
   updateOf("drafts", Changes.draft),
   updateOf("scheduled", Changes.scheduled),
   updateOf("threads", Schema.Union([Changes.thread, Changes.readPrefs])),
-  updateOf("notifications", Changes.notificationPrefs),
+  updateOf("notifications", Schema.Union([Changes.notificationPrefs, Changes.doNotDisturb])),
   updateOf("activity", Schema.Union([Changes.readPrefs, Changes.activityItem])),
 ]);
 export type PingStateUpdate = typeof PingStateUpdate.Type;
@@ -282,7 +291,10 @@ export const PingStateDocumentEntries = Schema.Union([
   entriesOf("drafts", stamped(Changes.draft)),
   entriesOf("scheduled", stamped(Changes.scheduled)),
   entriesOf("threads", Schema.Union([stamped(Changes.thread), stamped(Changes.readPrefs)])),
-  entriesOf("notifications", stamped(Changes.notificationPrefs)),
+  entriesOf(
+    "notifications",
+    Schema.Union([stamped(Changes.notificationPrefs), stamped(Changes.doNotDisturb)]),
+  ),
   entriesOf("activity", Schema.Union([stamped(Changes.readPrefs), stamped(Changes.activityItem)])),
 ]);
 export type PingStateDocumentEntries = typeof PingStateDocumentEntries.Type;

@@ -23,6 +23,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { readPingNotificationPrefs, type PingNotifySynced } from "./pingNotify.ts";
+import { readPingMutes } from "./pingSidebarDocument.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   subscribe,
@@ -251,6 +253,18 @@ export function createPingStateAtoms<R, E>(
       return held && held.value !== null ? { value: held.value, updatedAt: held.updatedAt } : null;
     }).pipe(Atom.withEquality(Equal.equals));
   });
+  const notifySynced = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): PingNotifySynced | null => {
+      if (!get(serverConfigValueAtom(environmentId))?.settings.pingFeatures?.notifications)
+        return null;
+      const read = <Doc extends PingStateDocument>(doc: Doc) =>
+        get(document(JSON.stringify([doc, environmentId]))) as PingStateEntries<Doc> | null;
+      return {
+        muted: readPingMutes(read("sidebar") ?? {}),
+        prefs: readPingNotificationPrefs(read("notifications")),
+      };
+    }).pipe(Atom.withEquality(Equal.equals)),
+  );
   const command = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:team-relay:ping-state-update",
     tag: WS_METHODS.teamRelayPingStateUpdate,
@@ -283,6 +297,9 @@ export function createPingStateAtoms<R, E>(
         readonly value: PingStateValue<Doc, Id>;
         readonly updatedAt: number;
       } | null>,
+    /** What `pingNotify` needs of the synced documents; null while the `notifications` flag is off. */
+    pingNotifySynced: (environmentId: EnvironmentId): Atom.Atom<PingNotifySynced | null> =>
+      notifySynced(environmentId),
     /** How that computer keeps up with the person's others; null before it said. */
     pingSyncStatus: (environmentId: EnvironmentId): Atom.Atom<PingSyncStatus | null> =>
       syncStatus(environmentId),

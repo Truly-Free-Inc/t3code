@@ -1,8 +1,11 @@
 import {
+  pingConversationLevel,
+  pingNotify,
+  type PingNotifySynced,
+} from "@t3tools/client-runtime/state/ping-notify";
+import {
   displayName,
-  messagingConversationLevel,
   messagingNotificationPreview,
-  messagingNotifyReason,
   parseConversationKey,
   type MessagingAttachmentSummary,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -115,10 +118,6 @@ function messagingNotificationContent(
   };
 }
 
-/**
- * Turns new Messaging messages into the same sounds, toasts and system notifications threads
- * use, and adds Messaging's unread count to the dock badge. Message text is never logged.
- */
 type Result<A> = AsyncResult.AsyncResult<A, unknown>;
 
 /** What the notifier reads and drives; tests pass their own instead of mocking modules. */
@@ -140,6 +139,8 @@ export interface MessagingNotifierDeps {
   readonly toast: Pick<typeof toastManager, "add" | "close">;
   /** Seconds since the epoch. */
   readonly now: () => number;
+  /** Mutes, pause, schedule and keywords; null while that server's `notifications` flag is off. */
+  readonly synced: (environmentId: EnvironmentId) => Atom.Atom<PingNotifySynced | null>;
   /** That server's Do Not Disturb: messages still count, but nothing pops up or sounds. */
   readonly doNotDisturb?: (environmentId: EnvironmentId) => boolean;
 }
@@ -162,7 +163,82 @@ const defaultDeps: MessagingNotifierDeps = {
     ),
   toast: toastManager,
   now: () => Date.now() / 1000,
+  synced: teamRelayEnvironment.pingNotifySynced,
 };
+
+let notificationSequence = 0;
+
+/**
+ * Shows one Ping notice the way the person set up: a sound, then a toast here or a system
+ * notification, which it returns. It asks nothing about Do Not Disturb, a pause or the schedule:
+ * those silence messages (`pingNotify` decides that), never something the person asked to be told.
+ */
+export function showPingNotice(
+  notice: {
+    readonly title: string;
+    readonly body: string;
+    /** A new system notification replaces the one with the same tag. */
+    readonly tag: string;
+    readonly onOpen: () => void;
+  },
+  deps: Pick<MessagingNotifierDeps, "getSettings" | "playSound" | "toast"> = defaultDeps,
+): Notification | null {
+  const { title, body, onOpen } = notice;
+  const settings = deps.getSettings();
+  const mode = settings.notificationMode;
+  if (hasNotificationSound(mode)) deps.playSound();
+  const focused = document.visibilityState === "visible" && document.hasFocus();
+  if (focused && settings.inAppNotificationsEnabled) {
+    const toastId = deps.toast.add({
+      type: "info",
+      title,
+      description: body,
+      data: {
+        hideCopyButton: true,
+        leadingIcon: <MessageSquareIcon aria-hidden className="size-4 text-info-foreground" />,
+      },
+      actionProps: {
+        children: m(msg({ context: "open a Messaging conversation" })`Open`),
+        onClick: () => {
+          deps.toast.close(toastId);
+          onOpen();
+        },
+      },
+    });
+    return null;
+  }
+  if (
+    !hasDesktopNotifications(mode) ||
+    typeof Notification === "undefined" ||
+    Notification.permission !== "granted"
+  )
+    return null;
+  const windows = isWindowsPlatform(navigator.platform);
+  const tag = notificationTag(notice.tag);
+  try {
+    const notification = new Notification(title, {
+      body,
+      // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires.
+      tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
+      silent: true,
+    });
+    notification.addEventListener("click", () => {
+      notification.close();
+      window.focus();
+      void window.desktopBridge?.revealWindow().catch(() => undefined);
+      onOpen();
+    });
+    return notification;
+  } catch {
+    // Some browsers expose Notification but reject desktop presentation.
+    return null;
+  }
+}
+
+/**
+ * Turns new Messaging messages into the same sounds, toasts and system notifications threads
+ * use, and adds Messaging's unread count to the dock badge. Message text is never logged.
+ */
 
 export function startMessagingNotifications(
   registry: AtomRegistry.AtomRegistry,
@@ -178,9 +254,9 @@ export function startMessagingNotifications(
   refreshMessages();
   const stopObservingLocale = onLocaleChange(refreshMessages);
   const pending = new Map<string, PendingConversation>();
-  let notificationSequence = 0;
   let watching: { environmentId: EnvironmentId; stop: () => void } | null = null;
   let overview: TeamRelayChatOverview | null = null;
+  let synced: PingNotifySynced | null = null;
   /**
    * Messages that notified after the overview counted unread: conversation key → message id →
    * sent at. The overview's next count covers those up to its newest activity.
@@ -210,14 +286,16 @@ export function startMessagingNotifications(
     for (const channel of overview.channels) {
       if (!channel.member || channel.archived === true) continue;
       const key = `g:${channel.groupId}`;
-      const level = messagingConversationLevel({
+      const level = pingConversationLevel({
         key,
         kind: channel.kind,
         global: settings.messagingNotifications,
         overrides: settings.messagingConversationNotify,
+        muted: synced?.muted.get(key),
       });
-      if (level === "nothing") continue;
-      total += (channel.unreadCount ?? 0) + (arrivedSinceCount.get(key)?.size ?? 0);
+      const arrived = arrivedSinceCount.get(key)?.size ?? 0;
+      if (level !== "nothing") total += (channel.unreadCount ?? 0) + arrived;
+      else if (synced !== null) total += (channel.mentionCount ?? 0) + arrived;
     }
     for (const [key, ids] of arrivedSinceCount) if (key.startsWith("c:")) total += ids.size;
     deps.setBadge(total);
@@ -244,59 +322,22 @@ export function startMessagingNotifications(
   const present = (key: string, message: TeamRelayChatMessage) => {
     const current = overview;
     if (current === null) return;
-    const settings = getSettings();
-    const mode = settings.notificationMode;
-    if (hasNotificationSound(mode)) deps.playSound();
-    const count = (pending.get(key)?.count ?? 0) + 1;
-    const { title, body } = messagingNotificationContent(current, key, message, count);
-    const focused = document.visibilityState === "visible" && document.hasFocus();
-    if (focused && settings.inAppNotificationsEnabled) {
-      const toastId = deps.toast.add({
-        type: "info",
-        title,
-        description: body,
-        data: {
-          hideCopyButton: true,
-          leadingIcon: <MessageSquareIcon aria-hidden className="size-4 text-info-foreground" />,
+    const previous = pending.get(key);
+    const count = (previous?.count ?? 0) + 1;
+    // One notification per conversation: a burst replaces it with the newest and a count.
+    previous?.notification?.close();
+    const notification = showPingNotice(
+      {
+        ...messagingNotificationContent(current, key, message, count),
+        tag: `messaging:${key}`,
+        onOpen: () => {
+          pending.delete(key);
+          openMessagingConversation(router, current, key, message.id);
         },
-        actionProps: {
-          children: m(msg({ context: "open a Messaging conversation" })`Open`),
-          onClick: () => {
-            deps.toast.close(toastId);
-            openMessagingConversation(router, current, key, message.id);
-          },
-        },
-      });
-      return;
-    }
-    if (
-      !hasDesktopNotifications(mode) ||
-      typeof Notification === "undefined" ||
-      Notification.permission !== "granted"
-    )
-      return;
-    const windows = isWindowsPlatform(navigator.platform);
-    const tag = notificationTag(`messaging:${key}`);
-    try {
-      // One notification per conversation: a burst replaces it with the newest and a count.
-      pending.get(key)?.notification?.close();
-      const notification = new Notification(title, {
-        body,
-        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires.
-        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
-        silent: true,
-      });
-      pending.set(key, { notification, count, at: message.createdAt });
-      notification.addEventListener("click", () => {
-        notification.close();
-        pending.delete(key);
-        window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
-        openMessagingConversation(router, current, key, message.id);
-      });
-    } catch {
-      // Some browsers expose Notification but reject desktop presentation.
-    }
+      },
+      deps,
+    );
+    if (notification) pending.set(key, { notification, count, at: message.createdAt });
   };
 
   const onIncoming = (state: TeamRelayIncomingState) => {
@@ -307,24 +348,25 @@ export function startMessagingNotifications(
       if (event.sequence <= lastSequence) continue;
       lastSequence = event.sequence;
       if (overview === null || !enabled()) continue;
-      const reason = messagingNotifyReason({
+      const decision = pingNotify({
         overview,
-        key: event.key,
-        message: event.message,
-        inThread: event.inThread,
-        global: settings.messagingNotifications,
-        overrides: settings.messagingConversationNotify,
+        event,
+        settings: {
+          global: settings.messagingNotifications,
+          overrides: settings.messagingConversationNotify,
+          doNotDisturb: watching !== null && doNotDisturb(watching.environmentId),
+          synced,
+        },
         now: deps.now(),
       });
-      if (reason === null || isMessagingConversationOnScreen(event.key)) continue;
+      if (decision === null || isMessagingConversationOnScreen(event.key)) continue;
       const counted = overview.channels.find((c) => `g:${c.groupId}` === event.key);
       if (counted === undefined || event.message.createdAt > counted.lastActivityAt) {
         const arrived = arrivedSinceCount.get(event.key) ?? new Map<string, number>();
         arrived.set(event.message.id, event.message.createdAt);
         arrivedSinceCount.set(event.key, arrived);
       }
-      if (watching !== null && doNotDisturb(watching.environmentId)) continue;
-      present(event.key, event.message);
+      if (decision.alert) present(event.key, event.message);
     }
     updateBadge();
   };
@@ -353,6 +395,15 @@ export function startMessagingNotifications(
           if (!connected || subscribed) return;
           subscribed = true;
           stops.push(
+            // Before the messages, so the first one already knows what is muted.
+            registry.subscribe(
+              deps.synced(environmentId),
+              (value) => {
+                synced = value;
+                updateBadge();
+              },
+              { immediate: true },
+            ),
             registry.subscribe(
               deps.overview(environmentId),
               (overviewResult) => {
@@ -383,6 +434,7 @@ export function startMessagingNotifications(
     for (const key of pending.keys()) close(key);
     arrivedSinceCount.clear();
     overview = null;
+    synced = null;
     lastSequence = 0;
     deps.setBadge(0);
   };

@@ -104,9 +104,9 @@ export function TeamRelayChat({
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const scope = pingScope(environmentId, overview.data?.me ?? "");
   const { drafts } = useAtomValue(pingActivity(scope));
-  const { on: sidebarOn, layout, synced } = usePingSidebar(environmentId, scope);
+  const { on: sidebarOn, layout, synced, mutes } = usePingSidebar(environmentId, scope);
   const shortcutsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "shortcuts");
-  const walkSidebar = usePingSidebarWalk({ environmentId, scope, layout, synced });
+  const walkSidebar = usePingSidebarWalk({ environmentId, scope, layout, synced, mutes });
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
   const [jump, setJump] = useState<(TeamRelayJump & { conversationKey: string }) | null>(null);
   const [notice, setNotice] = useState<{ groupId: string; text: string } | null>(null);
@@ -168,7 +168,14 @@ export function TeamRelayChat({
       return;
     }
     const choices = groupPingRows(
-      pingSidebarRows(data, overrides, activeConversationKey ?? null),
+      pingSidebarRows(
+        data,
+        overrides,
+        activeConversationKey ?? null,
+        undefined,
+        mutes?.muted,
+        mutes?.mentions,
+      ),
       layout,
       { searching: true },
     ).flatMap((section) => section.rows.map((row) => row.conversation));
