@@ -99,6 +99,7 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
   const badge = vi.fn();
   const later = Atom.make<PingStateEntries<"later">>({});
   const scheduled = Atom.make<PingStateEntries<"scheduled">>({});
+  const subscribedAt = Atom.make((NOW - 10) * 1000);
   const deps: MessagingNotifierDeps = {
     getSettings: () => ({
       notificationMode: "notifications",
@@ -110,7 +111,7 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
     environmentIdAtom,
     status: () => statusAtom as never,
     overview: () => overviewAtom,
-    subscribedAt: () => Atom.make((NOW - 10) * 1000),
+    subscribedAt: () => subscribedAt,
     later: () => later,
     scheduled: () => scheduled,
     incoming: () => incomingAtom,
@@ -128,6 +129,7 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
     badge,
     later,
     scheduled,
+    subscribedAt,
     registry,
     start: () => stack.defer(startMessagingNotifications(registry, router, deps)),
     show: (conversationKey: string) =>
@@ -212,9 +214,9 @@ it("announces newly delivered reminders and real send failures outside Ping with
     updatedAt: 1,
     value: { state: "in_progress", createdAt: 1, remindAt: 2, notifiedBy: ME, text: "old" },
   } as const;
-  app.registry.set(app.later, { old: reminder });
   app.start();
-  expect(TestNotification.sent).toHaveLength(0);
+  // The connection dropped and came back after these two; both are still news here.
+  app.registry.set(app.subscribedAt, (NOW - 1) * 1000);
   app.registry.set(app.later, {
     old: reminder,
     next: {

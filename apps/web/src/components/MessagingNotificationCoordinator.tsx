@@ -162,7 +162,13 @@ const defaultDeps: MessagingNotifierDeps = {
       environmentId,
       input: { conversation: null, incoming: true },
     }),
-  subscribedAt: teamRelayEnvironment.pingSubscribedAt,
+  subscribedAt: (id) =>
+    Atom.make((get) => {
+      const config = get(environmentPresentations.serverConfigsAtom).get(id);
+      return isPingFeatureOn(config, "later") || isPingFeatureOn(config, "scheduledSend")
+        ? get(teamRelayEnvironment.pingSubscribedAt(id))
+        : undefined;
+    }),
   later: (id) =>
     Atom.make((get) =>
       isPingFeatureOn(get(environmentPresentations.serverConfigsAtom).get(id), "later")
@@ -390,6 +396,9 @@ export function startMessagingNotifications(
           if (!connected || subscribed) return;
           subscribed = true;
           const subscribedAt = deps.subscribedAt?.(environmentId);
+          // The first one, on the server's clock. A reconnect subscribes again, and what happened
+          // while the connection was down is still news here.
+          let started: number | undefined;
           let watchingAlerts = false;
           const watchAlerts = () => {
             const seen = new Map<string, number>();
@@ -402,7 +411,7 @@ export function startMessagingNotifications(
             ) => {
               if (seen.get(key) === stamp) return;
               seen.set(key, stamp);
-              const started = subscribedAt ? registry.get(subscribedAt) : undefined;
+              started ??= subscribedAt && registry.get(subscribedAt);
               if (
                 started === undefined ||
                 at < started ||
@@ -426,6 +435,10 @@ export function startMessagingNotifications(
                 },
               );
             };
+            if (subscribedAt)
+              stops.push(
+                registry.subscribe(subscribedAt, (at) => (started ??= at), { immediate: true }),
+              );
             if (deps.later)
               stops.push(
                 registry.subscribe(
