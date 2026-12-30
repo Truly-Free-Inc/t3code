@@ -36,7 +36,7 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 
 ## Click by description (optional)
 
-With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. If you're signed in to TruSphere, it's already on: when an agent clicks something by name, a screenshot of the display goes through TruSphere to Truly Free's click finder. To stop that, turn off **Use TruSphere click finder** in **Settings → Tandem**. To use your own, enter its **Click finder URL** and **Click finder key** there. Without a click finder, agents still click by looking at screenshots.
+With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. If you're signed in to TruSphere, it's already on: when an agent clicks something by name, a screenshot of the display goes through TruSphere to Truly Free's click finder. To stop that, turn off **Use TruSphere click finder** in **Settings → Tandem**. To use your own, enter its **Click finder URL** and **Click finder key** there. If yours doesn't answer, clicks go through TruSphere until it does, unless you've turned that off; **Settings → Tandem** says when this happens. Without a click finder, agents still click by looking at screenshots.
 
 Everyone on TruSphere shares one click finder, so when several people click at once, clicks take turns and are slower than usual. The pill says so while a click is waiting, and **Settings → Tandem** shows how many people are using it.
 
@@ -104,6 +104,8 @@ While the live session is on, the Control key starts and stops listening anywher
 Pressing any other key, clicking or scrolling while you hold Control ends it, so shortcuts such as Control-C work as usual.
 
 You can also tell Tandem to **stop listening**, which turns the microphone off, or to **go to sleep**. Asleep, the pill shows a moon and Tandem ignores everything you say; work already running carries on. When it's connected through TruSphere, just ask for it to wake it. Otherwise it can't hear you call it back: press the pill's microphone or press Control twice.
+
+When you lock your computer, Tandem turns its microphone off, with the live session on or off. Work already running carries on. After you unlock, the microphone goes back to what it did before: on, asleep or off.
 
 With **Read replies aloud** on, the live session says its replies instead of writing them on screen. Tandem leaves its own voice out of what it hears, and you can talk over a reply to cut it off. While it's listening, macOS may turn other apps' sound down a little.
 

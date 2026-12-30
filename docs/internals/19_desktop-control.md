@@ -59,7 +59,9 @@ later keeps its notice in the file that holds it.
   still unanswered after a second asks how many people are on it, and the pill says so while other
   people's clicks hold it up. The wait has to end before Google's 30 s limit on a request.
   A URL that doesn't parse turns the click finder off rather than sending the screen to TruSphere,
-  and so does being signed out.
+  and so does being signed out. While one that does
+  parse doesn't answer, each click still tries it first and then goes through TruSphere, if that is
+  on; moves and streamed frames never do. Streamed frames wait 30 s between tries.
 - **Late answers.** If something acted on the screen after the frame was taken, or is still acting,
   `locate` looks once more, then fails the line. A stop while it looks means no click, no closer
   look and no notice, even if a new run has started since.
@@ -146,6 +148,8 @@ plus the pill's `prompt`, `utterance`, `opened`, `closed`, `heard`, `frame` and 
 `transcript` (every change of the words being said, tentative ones too, with `quietMs`, how long the
 user had been silent by then) and `listening`
 (`state`: `listening`, `sleeping` or `off`, whoever changed it) only after `voice` with `session`.
+While the screen is locked the microphone is off, whatever the settings, and `listening` with `on`
+answers without `listening`, as when the pill can't be shown. After the lock it goes back to what it did.
 Coordinates are global display points (on Windows, physical pixels under per-monitor DPI awareness
 v2); displays left of or above the main one have negative origins.
 
@@ -163,7 +167,7 @@ v2); displays left of or above the main one have negative origins.
 | `play`                                                                                                                            | `pcm` (base64 16-bit mono), `rate`, `first`                                                                                        | —                                                                                                                                                                                                                                                    | not sent: the server plays Kokoro itself          |
 | `launcher`, `notice`, `reply`, `answer`, `speak`, `reader`, `listening`, `ack`, `live-session`, `live-unavailable`, `live-result` | see `MacHelper`                                                                                                                    | `listening` may add `listening`                                                                                                                                                                                                                      | fail, or the desktop app (live session)           |
 | `card`, `card-clear`                                                                                                              | `TandemSessionHelperOp`; events `card-shown`, `card-target`                                                                        | —                                                                                                                                                                                                                                                    | the desktop app draws them                        |
-| `session-pill`                                                                                                                    | optional `sleeping`, `asking`; one left out stays as it is                                                                         | —                                                                                                                                                                                                                                                    | the desktop app draws it                          |
+| `session-pill`                                                                                                                    | `asking`                                                                                                                           | —                                                                                                                                                                                                                                                    | the desktop app draws it                          |
 | `call`                                                                                                                            | one line of the cluster call: `connect`, `callId` with `hello`, `stay`, `frame` or `close`, or `microphone`; event `call`          | —                                                                                                                                                                                                                                                    | the desktop app; `refused` only there             |
 | `read_screen`, `act_element`, `list_windows`, `manage_window`, `list_tabs`, `manage_tab`                                          | [23_tandem-core-tools.md](23_tandem-core-tools.md)                                                                                 |                                                                                                                                                                                                                                                      | fail                                              |
 

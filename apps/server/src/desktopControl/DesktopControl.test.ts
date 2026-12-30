@@ -59,6 +59,7 @@ const setup = (options: {
   readonly enabled?: boolean;
   /** False while the pill can't be seen, as in Mission Control. */
   readonly pillShows?: boolean;
+  readonly keyHeld?: boolean;
   /** The pill's saved thread; share it between two layers to stand for a server restart. */
   readonly saved?: { threadId: ThreadId | undefined };
   readonly carefulVoice?: boolean;
@@ -66,6 +67,8 @@ const setup = (options: {
   readonly canSteer?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly info?: DesktopControl.HelperInfo;
+  /** What the helper answers a tandem tool. */
+  readonly read?: object;
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
@@ -86,6 +89,8 @@ const setup = (options: {
   readonly answers?: Queue.Queue<{ readonly threadId: ThreadId; readonly text: string }>;
   readonly ledger?: boolean;
   readonly pings?: Queue.Queue<DesktopControl.TaskPingEvent>;
+  /** When the message came that began the thread's turn. */
+  readonly requested?: { at: number };
   /** Pull requests already linked to threads when desktop control starts. */
   readonly linked?: ReadonlyArray<DesktopControl.PullRequestSighting>;
   /** Hears the name of each status, reader, ping and interrupt call. */
@@ -174,7 +179,7 @@ const setup = (options: {
     text: string;
     revises?: boolean;
     utterance?: UtteranceRevision;
-    already?: string;
+    sessionNote?: string;
   }> = [];
   const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
@@ -216,7 +221,7 @@ const setup = (options: {
         };
       }),
     stop: Effect.void,
-    extended: () => Effect.succeed({ result: {} }),
+    extended: () => Effect.succeed({ result: options.read ?? {} }),
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
@@ -253,9 +258,10 @@ const setup = (options: {
       Effect.sync(() => void liveResults.push({ callId, summary })).pipe(
         Effect.andThen(call("live-result")),
       ),
-    listening: (on) =>
+    listening: (on, sleeping) =>
       Effect.sync(() => {
         if (on && options.pillShows === false) return undefined;
+        if (on && sleeping === true && options.keyHeld === true) return (mic.on = false);
         return (mic.on = on);
       }),
     ...(options.sessionCards === undefined
@@ -284,6 +290,7 @@ const setup = (options: {
   }));
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ ...shell })),
+    requestedAt: () => Effect.sync(() => options.requested?.at),
     interrupt: (threadId, reason) =>
       Effect.sync(() => void interrupted.push({ threadId, reason })).pipe(
         Effect.andThen(call("interrupt")),
@@ -294,14 +301,14 @@ const setup = (options: {
       Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
     pings: options.pings === undefined ? Stream.never : Stream.fromQueue(options.pings),
     linkedPullRequests: () => Effect.succeed(options.linked ?? []),
-    send: (threadId, text, revises, utterance, already) =>
+    send: (threadId, text, revises, utterance, sessionNote) =>
       Effect.gen(function* () {
         sentTo.push({
           threadId,
           text,
           ...(revises ? { revises } : {}),
           ...(utterance === undefined ? {} : { utterance }),
-          ...(already === undefined ? {} : { already }),
+          ...(sessionNote === undefined ? {} : { sessionNote }),
         });
         return yield* delivery;
       }),
@@ -1568,6 +1575,29 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("a screen reading names each display as desktop_observe takes it", () => {
+    const [main, second] = [{ id: 1 }, { id: 5 }];
+    const { layer } = setup({
+      info: { ...info, displays: [info.displays[0]!, { ...info.displays[1]!, id: 5 }] },
+      read: { activeDisplay: second, displays: [main, second], url: null },
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const reply = yield* desktop.extended("read_screen", {}, thread);
+      expect(reply).toEqual({
+        result: {
+          activeDisplay: { id: 5, index: 1 },
+          displays: [
+            { id: 1, index: 0 },
+            { id: 5, index: 1 },
+          ],
+          url: null,
+        },
+      });
+      expect((yield* desktop.observe({ display: 1 }, thread)).display).toBe(1);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("a description click without a click finder fails its line and skips the rest", () => {
     const { sent, layer } = setup({});
     return Effect.gen(function* () {
@@ -1687,7 +1717,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     [{ utterance: { id: "u-1", rev: 2, final: false } }, "[Tandem u-1 · draft 2]"],
     [{ utterance: { id: "u-1", rev: 3, final: true } }, "[Tandem u-1 · finished:"],
     [{ rules: "[Tandem rules]" }, "[Tandem rules]"],
-    [{ already: "- Send the notes to Kim: Done" }, "\n- Send the notes to Kim: Done\n"],
+    [{ sessionNote: "[Bubbles sent the notes]" }, "[Bubbles sent the notes]"],
   ])("shows only the pill's words in the message, and gives the agent %j too", (sent, marker) => {
     const text = "tell Sam the build is green";
     const message = pillMessage({ text, tasks: "t-1 · open · Ship the release", ...sent });
@@ -2032,7 +2062,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         readonly status: OrchestrationV2RunStatus;
       }>();
       const calls = yield* Queue.unbounded<string>();
-      const already = "- Send the notes to Kim: Done";
+      const sessionNote = "- Send the notes to Kim: Done";
       const { sentTo, layer } = setup({
         prompts,
         runs,
@@ -2042,7 +2072,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         session: {
           on: Effect.succeed(true),
           hear: () => Effect.succeed(false),
-          already: (id) => Effect.succeed(id === "u1" ? already : undefined),
+          note: ([id]) => Effect.succeed(id === "u1" ? sessionNote : undefined),
           turnEnded: Queue.offer(calls, "turn ended").pipe(Effect.asVoid),
         },
       });
@@ -2054,9 +2084,33 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         const text = "send the notes to Kim and check Stripe";
         yield* Queue.offer(prompts, { ...request, id: "u1", text, generation: 1 });
         yield* called(calls, "status");
-        expect(sentTo).toMatchObject([{ text, already }]);
+        expect(sentTo).toMatchObject([{ text, sessionNote }]);
         yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
         yield* called(calls, "turn ended");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tells the session which turn an answer is from, though another began meanwhile", () =>
+    Effect.gen(function* () {
+      const told: Array<number | undefined> = [];
+      const requested = { at: 100 };
+      const { layer } = setup({
+        liveSession: true,
+        requested,
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          on: Effect.succeed(true),
+          // The user is still being told as they press Stop and ask for something else.
+          told: () => Effect.sync(() => void (requested.at = 200)),
+          reported: (_threadId, _text, requestedAt) =>
+            Effect.sync(() => void told.push(requestedAt)),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* desktop.speakReply({ text: "Send them to Kim?" }, thread);
+        expect(told).toEqual([100]);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -2140,6 +2194,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           sleeping: true,
         });
       }).pipe(Effect.provide(session.layer));
+      // A held key's microphone goes off instead.
+      yield* Effect.gen(function* () {
+        const held = yield* DesktopControl.DesktopControl;
+        expect(yield* held.setListening(true, thread, true)).toEqual({
+          listening: false,
+          sleeping: false,
+        });
+      }).pipe(Effect.provide(setup({ sessionCards, keyHeld: true }).layer));
     }).pipe(Effect.provide(layer));
   });
 
@@ -2168,6 +2230,30 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         told: [{ text: "Three are open.", aloud: false }],
         written: "Three are open.",
       });
+    }),
+  );
+
+  it.effect("the session hears of a thread's reply before it is said aloud", () =>
+    Effect.gen(function* () {
+      const order = Effect.fnUntraced(function* (replies: boolean) {
+        const seen: Array<string> = [];
+        const { spoken, layer } = setup({
+          sessionCards: yield* Queue.unbounded<string>(),
+          voice: { replies },
+          session: {
+            telling: (threadId) =>
+              Effect.sync(() => void seen.push(`${threadId} ${spoken.length}`)),
+          },
+        });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* desktop.speakReply({ text: "Three are open." }, thread);
+        }).pipe(Effect.provide(layer));
+        return seen;
+      });
+      expect(yield* order(true)).toEqual([`${thread.threadId} 0`]);
+      // Written, it cuts nothing off.
+      expect(yield* order(false)).toEqual([]);
     }),
   );
 

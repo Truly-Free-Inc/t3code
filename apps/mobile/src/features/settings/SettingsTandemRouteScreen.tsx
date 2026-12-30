@@ -51,6 +51,8 @@ import { TandemBoardSection } from "./components/TandemBoardSection";
 import { TandemHearingModelRow } from "./components/TandemHearingModelRow";
 import { TandemOpenTasksSection } from "./components/TandemOpenTasksSection";
 import { TandemVoiceRows } from "./components/TandemVoiceRows";
+import { TandemUsageDataSection } from "./components/TandemUsageDataSection";
+import { TandemReportSection } from "./ProblemReportsSections";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
@@ -459,6 +461,8 @@ function TandemMacSettings({
           }}
         />
       </SettingsSection>
+      <TandemReportSection environment={mac} title={title(gt`Help`)} />
+      <TandemUsageDataSection environment={mac} title={title(gt`Usage data`)} />
     </View>
   );
 }
