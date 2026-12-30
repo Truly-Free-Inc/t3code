@@ -401,6 +401,8 @@ export class MacHelper extends Context.Service<
     readonly prompts: Stream.Stream<PillEvent>;
     /** The helper ended without being asked to, as on a crash. */
     readonly exits: Stream.Stream<void>;
+    /** The helper is gone, by itself or ended by the server. */
+    readonly gone?: Stream.Stream<void>;
     /** What the helper sends the click finder while the mic is on. */
     readonly frames: Stream.Stream<StreamEvent>;
     /** Frames a second to stream while listening; 0 streams none. */
@@ -2125,7 +2127,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     toThread: Effect.fnUntraced(function* (text) {
       yield* onPill({ kind: "prompt", text, generation: yield* Ref.get(routed) });
     }),
-    call: helper.call && { send: helper.call, gone: helper.exits },
+    call: helper.call && { send: helper.call, gone: helper.gone ?? helper.exits },
   });
   yield* helper.prompts.pipe(
     Stream.runForEach((event) =>
@@ -2883,6 +2885,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
+  const gone = yield* PubSub.unbounded<void>();
   const live = yield* PubSub.unbounded<LiveVoiceBridge.LiveVoiceEvent>();
   const frames = yield* PubSub.unbounded<StreamEvent>();
   const cardEvents = yield* PubSub.unbounded<TandemSessionHelperEvent>();
@@ -2912,7 +2915,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   });
 
   const end = (running: Running) =>
-    Ref.set(current, Option.none()).pipe(Effect.andThen(Scope.close(running.scope, Exit.void)));
+    Ref.set(current, Option.none()).pipe(
+      Effect.andThen(PubSub.publish(gone, undefined)),
+      Effect.andThen(Scope.close(running.scope, Exit.void)),
+    );
 
   const start = Effect.gen(function* () {
     const executable = yield* resolve;
@@ -3049,6 +3055,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             Option.isSome(now) && now.value.scope === scope
               ? Ref.set(current, Option.none()).pipe(
                   Effect.andThen(PubSub.publish(exits, undefined)),
+                  Effect.andThen(PubSub.publish(gone, undefined)),
                 )
               : Effect.void,
           ),
@@ -3280,6 +3287,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     stops: Stream.fromPubSub(stops),
     prompts: Stream.fromPubSub(prompts),
     exits: Stream.fromPubSub(exits),
+    gone: Stream.fromPubSub(gone),
     frames: Stream.fromPubSub(frames),
     stream,
     openLauncher,
