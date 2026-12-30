@@ -209,10 +209,22 @@ func checkTandemCall() {
       return $0.flush(at: 11)
     }, "or when the microphone closes before all of it was heard again")
 
+  var missed = RealtimeVoiceEndpointer(nextId: { "new" })
+  missed.hearsAgain(from: 1)
+  missed.resume("c:1", shown: "archive that", at: 10)
+  missed.level(0.4, at: 11)
+  missed.heard("What time", final: false, at: 11.5)
+  var kept: RealtimeVoiceEndpointer.Utterance?
+  if case .send(let one)? = missed.heardAgain(at: 12, areNew: true) { kept = one }
+  check(
+    kept?.id == "c:1" && kept?.final == true && kept?.text == "archive that" && kept?.voiceEnd == 1
+      && missed.currentId() == "new" && missed.shown == "What time" && missed.quiet(at: 12) == 1,
+    "words from after what the call left are the next request, and the call's stand")
+
   func isDone(
     given: TimeInterval, heard: TimeInterval, final: TimeInterval, quiet: TimeInterval, isOpen: Bool
   ) -> Bool {
-    TandemCatchUp(replayEnd: 4, given: given, heard: heard, final: final)
+    TandemCatchUp(replayEnd: 4, given: given, heard: heard, final: final, began: nil)
       .isDone(quiet: quiet, isOpen: isOpen)
   }
   check(
@@ -329,7 +341,11 @@ func checkTandemDrops() {
       // In a pause they are final by themselves, a second in.
       var isCatchingUp = false, isFinal = false
       var fed = Data(), counted = 0, replayEnd = 0, heardTo = 0, finalTo = 0
+      var began: Int?, left = 0..<0
       var heardMs = Array(repeating: 0, count: said.count + 1)
+      func seconds(_ bytes: Int) -> TimeInterval {
+        Double(bytes) / Double(1_000 * TandemCallAudio.bytesPerMs)
+      }
       func result(through end: Int, final isFinal: Bool) {
         for at in stride(from: counted, to: end, by: 10 * TandemCallAudio.bytesPerMs) {
           heardMs[Int(fed[at])] += 10
@@ -348,6 +364,7 @@ func checkTandemDrops() {
           }
         }
         endpointer.heard(heard.joined(separator: " "), final: isFinal, at: clock)
+        if isCatchingUp, !heard.isEmpty { began = began ?? end }
         if isFinal { heardMs = heardMs.map { _ in 0 } }
       }
       func perform(_ action: RealtimeVoiceEndpointer.Action?) {
@@ -379,15 +396,12 @@ func checkTandemDrops() {
             result(through: fed.count, final: true)
           }
           if isCatchingUp {
-            func seconds(_ bytes: Int) -> TimeInterval {
-              Double(bytes) / Double(1_000 * TandemCallAudio.bytesPerMs)
-            }
             let catchUp = TandemCatchUp(
               replayEnd: seconds(replayEnd), given: seconds(fed.count), heard: seconds(heardTo),
-              final: seconds(finalTo))
+              final: seconds(finalTo), began: began.map(seconds))
             if catchUp.isDone(quiet: clock - lastLoud, isOpen: endpointer.isOpen) {
               isCatchingUp = false
-              perform(endpointer.heardAgain(at: clock))
+              perform(endpointer.heardAgain(at: clock, areNew: catchUp.areNew))
             }
           }
           if !isCatchingUp, let action = endpointer.tick(at: clock) {
@@ -406,12 +420,16 @@ func checkTandemDrops() {
           }
           if rest.isHeardAgain, let one = rest.unfinished {
             endpointer.resume(one.id, shown: one.text, at: clock)
+            left = told - one.text.split(separator: " ").count..<told
           }
         }
       }
       // The key is let go.
       result(through: fed.count, final: true)
-      if isCatchingUp { perform(endpointer.heardAgain(at: clock)) }
+      if isCatchingUp {
+        let areNew = began.map { seconds($0) >= seconds(replayEnd) + 1 } ?? false
+        perform(endpointer.heardAgain(at: clock, areNew: areNew))
+      }
       perform(endpointer.flush(at: clock))
 
       let all = texts.flatMap { $0.text.split(separator: " ").map(String.init) }
@@ -423,10 +441,16 @@ func checkTandemDrops() {
       func isCut(_ word: Int) -> Bool {
         (times == .none || times == .measured) && word >= told && said[word].from < readUntil
       }
+      // A word the Mac missed counts as lost if the call had told it and the Mac heard nothing else in
+      // what the call left. For words within a second after that, it can't be known.
+      let isReplaced = said.indices.contains {
+        $0 >= left.lowerBound && said[$0].to < dropAt + 10 && (!isMissed($0) || said[$0].to > dropAt)
+      }
+      func isForgiven(_ word: Int) -> Bool { isMissed(word) && (!left.contains(word) || isReplaced) }
       let isInexact = times == .measured
       // Without a level the pill ends an utterance by its late words alone, inside the next word as well.
       let checked = said.indices.prefix(isQuiet ? told : said.count)
-      let isLost = !isInexact && checked.contains { !isMissed($0) && !isCut($0) && !whole.contains($0) }
+      let isLost = !isInexact && checked.contains { !isForgiven($0) && !isCut($0) && !whole.contains($0) }
       // The rest of a word that was told while it was being said can't be known for that.
       let isClipped = !isInexact && checked.contains {
         !isCut($0) && all.contains("part\($0)") && !all.contains("w\($0)")

@@ -2001,7 +2001,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
       stopListening()
       if !working { composing ? say("Mic off") : agentFinished("Mic off") }
     }
-    return listening
+    // A key that was just let go still closes it.
+    return listening && !closing
   }
 
   func stopListening() {
@@ -2357,13 +2358,14 @@ final class Listener {
   /// How far in that the words go. For the main thread, set after those words.
   private var heard: TimeInterval = 0
   private var final: TimeInterval = 0
+  private var began: TimeInterval?
   /// Nil until the recognizer was given what a call left.
   var catchUp: TandemCatchUp? {
     stateLock.withLock {
       guard let replayEnd, sampleRate > 0 else { return nil }
       return TandemCatchUp(
         replayEnd: Double(replayEnd) / sampleRate, given: Double(fedSamples) / sampleRate,
-        heard: heard, final: final)
+        heard: heard, final: final, began: began)
     }
   }
 
@@ -2376,6 +2378,7 @@ final class Listener {
     stop()
     heard = 0
     final = 0
+    began = nil
     let currentSession: Int = stateLock.withLock {
       sessionID += 1
       fedSamples = 0
@@ -2411,13 +2414,15 @@ final class Listener {
           makeTranscriber,
           onWords: { [weak self] result, part in
             guard let self, self.isActive(currentSession) else { return }
+            let text = String(result.text.characters)
             onText(
               .init(
-                text: String(result.text.characters), final: result.isFinal,
+                text: text, final: result.isFinal,
                 otherAccount: self.isOthers(result.range.start)), part)
             DispatchQueue.main.async {
               guard self.isActive(currentSession) else { return }
               self.heard = result.range.end.seconds
+              if self.began == nil, self.catchUp != nil, isMeaningfulUtterance(text) { self.began = self.heard }
               if result.isFinal { self.final = self.heard }
             }
           },
@@ -2580,6 +2585,7 @@ final class Listener {
 
   func forgetReplay() {
     stateLock.withLock { replayEnd = nil }
+    began = nil
   }
 
   func accountChanged() {

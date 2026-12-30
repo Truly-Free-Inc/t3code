@@ -148,6 +148,11 @@ struct TandemCatchUp {
   /// How far its words go, and how far they can no longer change.
   let heard: TimeInterval
   let final: TimeInterval
+  /// How far the first of its words went.
+  let began: TimeInterval?
+
+  /// It heard nothing in what the call left. Its words come within a second of audio.
+  var areNew: Bool { began.map { $0 >= replayEnd + 1 } ?? false }
 
   /// `quiet`: how long ago a voice was last heard, which quiet speech is not. `isOpen`: what is shown
   /// can still change.

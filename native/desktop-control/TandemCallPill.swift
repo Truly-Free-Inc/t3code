@@ -78,7 +78,8 @@ extension Launcher {
   func heardReplay(at now: TimeInterval) {
     guard isCatchingUp else { return }
     isCatchingUp = false
-    if let action = realtimeEndpointer.heardAgain(at: now) { performRealtime(action) }
+    let areNew = listener.catchUp?.areNew == true
+    if let action = realtimeEndpointer.heardAgain(at: now, areNew: areNew) { performRealtime(action) }
   }
 
   private func askToJoin() {

@@ -347,8 +347,22 @@ struct RealtimeVoiceEndpointer {
     again = (max(start, firstVoice ?? start), nil)
   }
 
-  /// All of that audio was heard. What was in it replaces all the call had shown.
-  mutating func heardAgain(at now: TimeInterval) -> Action? {
+  /// All of that audio was heard. What was in it replaces all the call had shown. `areNew`: nothing
+  /// was in it, and the words so far were said after it.
+  mutating func heardAgain(at now: TimeInterval, areNew: Bool = false) -> Action? {
+    if areNew {
+      let next = self
+      let action = callStands(at: now)
+      again = nil
+      if action != nil {
+        finals = next.finals
+        volatileRaw = next.volatileRaw
+        volatileWords = next.volatileWords
+        firstVoice = now
+        lastLoud = next.lastLoud
+      }
+      return action
+    }
     let words = Self.normalize(shown)
     if words.isEmpty, let action = callStands(at: now) { return action }
     stands = nil
