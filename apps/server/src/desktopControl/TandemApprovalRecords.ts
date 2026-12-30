@@ -509,6 +509,8 @@ export interface Hearing {
   readonly readTo?: number | undefined;
   /** How far the last decision on all words had read. */
   readonly decidedTo?: number | undefined;
+  /** The same model is asked again once the words from here on can't change any more. */
+  readonly rereads?: number | undefined;
   /** No more words are coming, so whatever has not settled is dropped. */
   readonly over?: boolean;
   /** Where the sentence with a word ends. */
@@ -528,15 +530,15 @@ export interface Question {
  */
 const sentenceOf = (
   { ends, read }: Held,
-  { readTo, decidedTo = 0, over = false, endOf }: Hearing,
+  { readTo, decidedTo = 0, rereads = Infinity, over = false, endOf }: Hearing,
 ): "finished" | "open" | "went on" | "lost" => {
   if (ends === undefined) return "finished";
   const end = endOf(ends - 1);
   if (end === "lost") return "lost";
   if (typeof end === "number" && end <= read) return "finished";
-  if (end === "open" && !over) return "open";
+  if (end === "open") return over ? "went on" : "open";
   if (decidedTo <= read) return readTo === undefined ? "finished" : over ? "went on" : "open";
-  return end === "open" || readTo === undefined || readTo >= end ? "went on" : "open";
+  return !over && Math.min(readTo ?? Infinity, rereads) < end ? "open" : "went on";
 };
 
 /** The words moved on. */

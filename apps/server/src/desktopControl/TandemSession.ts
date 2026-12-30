@@ -462,6 +462,7 @@ export const make = Effect.gen(function* () {
       sentence: (word) => TandemTranscript.utteranceWith(words, word),
       readTo: first === undefined ? undefined : Math.min(read?.words ?? 0, first),
       decidedTo: read?.words,
+      rereads: read?.rereads,
       over: now.board.listening === "sleeping" || now.board.path === "thread",
     });
     yield* SubscriptionRef.set(state, applied.state);
@@ -649,16 +650,8 @@ export const make = Effect.gen(function* () {
         // The call says where in its audio the yes ended. Its words reach the session a little later.
         const latest = from === undefined ? at : Math.min(at, startedAt + read.heard.audioMs);
         return {
-          seen: (approvalId) => {
-            const version = seen(approvalId, latest);
-            return version === "later" ? undefined : version;
-          },
-          isEarly: (approvalId) => {
-            const version = seen(approvalId, latest);
-            // Not on screen yet, or on none at all.
-            const since = version === undefined ? questionsSince.get(approvalId) : undefined;
-            return version === "later" || (since !== undefined && latest < since);
-          },
+          seen: (approvalId) => seen(approvalId, latest),
+          isEarly: (approvalId) => latest < (questionsSince.get(approvalId) ?? -Infinity),
           stale: TandemReading.reached(end, read.changedFrom),
           unsettled: end,
           read: Math.min(read.words, read.changedFrom ?? read.words),
@@ -678,9 +671,9 @@ export const make = Effect.gen(function* () {
       goesOn: ({ words: ends }) => {
         // Words that are gone by now are of a sentence that is long over.
         const end = ends <= words.dropped ? ends : TandemTranscript.endOf(words, ends - 1);
-        return typeof end === "number" && end <= read.words
-          ? undefined
-          : { ends, read: read.words };
+        // A quote that stops before words that could still change was given without those.
+        const relied = Math.min(read.words, Math.max(ends, read.heard.settled));
+        return typeof end === "number" && end <= relied ? undefined : { ends, read: relied };
       },
       refused: yield* refusals.open,
     };
@@ -696,6 +689,7 @@ export const make = Effect.gen(function* () {
       {
         id,
         words: basis?.words ?? 0,
+        rereads: from === undefined && read.heard.tentative ? read.heard.settled : undefined,
         rewritten: from !== undefined && stale,
         onAll: from !== undefined || fromFallback?.about === "all",
       },

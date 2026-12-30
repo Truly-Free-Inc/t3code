@@ -2278,10 +2278,11 @@ it.effect.each(["crashes", "gives an unreadable answer"] as const)(
 );
 
 it.effect.each([
-  { when: "before the card", card: true, quietMs: 400 },
-  { when: "before the board had it", card: false, quietMs: 800 },
-  { when: "after the card", card: true, quietMs: 0 },
-])("a yes answers a question only if it was said after it: $when", ({ card, quietMs }) =>
+  { when: "before it was open", card: true, quietMs: 800, counts: false },
+  { when: "before it was open, with no card", card: false, quietMs: 800, counts: false },
+  { when: "just before its card", card: true, quietMs: 400, counts: true },
+  { when: "after its card", card: true, quietMs: 0, counts: true },
+])("a yes answers only a question that was open: $when", ({ card, quietMs, counts }) =>
   Effect.gen(function* () {
     const { hears, decides, told, meantAsked, approvals, session } = yield* texting;
     yield* TestClock.adjust("10 seconds");
@@ -2293,7 +2294,6 @@ it.effect.each([
     yield* hears("c1", 200, "yes", { utterance: 2, final: true, quietMs });
     yield* decides("c1", "d3", 200, yes());
     yield* decides("c1", "d4", 200, yes());
-    const counts = quietMs === 0;
     assert.strictEqual(yield* Queue.size(meantAsked), counts ? 1 : 0);
     assert.deepStrictEqual(yield* told, counts ? [GIVEN] : []);
     if (counts) return;

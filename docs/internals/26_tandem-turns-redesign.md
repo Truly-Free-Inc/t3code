@@ -328,8 +328,9 @@ before the handler):
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
   before it went out. After any other failure it may have happened, and one yes must not do it
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
-- **A yes answers only a question that was there when it was said:** on screen by then or, for one that
-  no screen showed, open on the board. An earlier one leaves the question open. An approval that the
+- **A yes answers only a question that was open on the board when it was said.** An earlier one leaves
+  the question open. When its card came on screen doesn't matter, as that is reported a moment late.
+  An approval that the
   model calls an instruction is taken for a request of its own, so an early "yes" labelled that way
   still counts on the fallback, and on the call goes to the question described below.
 - **A yes reaches the bubble in the user's words** when the question changed after it was shown. With
@@ -344,8 +345,10 @@ before the handler):
   the model often describes a message instead of quoting it. Other words are a question of their own:
   asking twice is the safer mistake, and the bubble is told only of the one they said yes to. The
   check itself still lets any step of that kind in the bubble through after a yes. A call that
-  goes out closes its question. The session asks nothing when the answer dropped or corrected that
-  work, while an instruction or a yes for that kind of step is still being heard, or when the user
+  goes out closes its question. An answer that closes the bubble and also asks about or
+  approves a step of its keeps the bubble. The session asks nothing when the answer only dropped or
+  corrected that work, while an instruction or a yes for that kind of step is still being heard, or
+  when the user
   closed that call's question and the bubble got no work since. Closing the window a question stands
   beside counts as closing it. Most tools name a recipient by an id, so the question says the
   bubble's goal instead. Showing it approves nothing. After the model failed, the question comes
@@ -364,13 +367,18 @@ before the handler):
   Tandem falls asleep. An approval that the model calls an instruction follows this rule too when
   its step already waited for an answer: a "yes" is sometimes called one. A waiting step of the same
   kind in that bubble is enough, as one decision can replace the step and approve it. A yes that was
-  used approves no second step either way, whatever either is called. A typed yes is finished
+  used approves no second step either way, whatever either is called and also when the second is new:
+  the same quote is the same yes, while "text Kim the notes" after a "yes" is a request of its own.
+  A typed yes is finished
   already. "Yes", a pause long enough to end the
   utterance, and then "honey" are two sentences.
 - **An instruction waits for the end of its sentence too,** and is dropped if its words change. This
   one brings its own step, so nobody was asked about it, and nothing shows while it waits. It counts
   as the sentence ends if the model gave it with all of that read; words that aren't worth an answer,
-  such as "um", don't matter. If the user went on, as in "text Sam that I'm late, but check with me
+  such as "um", don't matter. A quote that stops before words that could still change was given
+  without those, so it waits for the answer that reads them settled. On the call, which may give no
+  other answer, it becomes a question. If the user went on, as in "text Sam that I'm late, but check
+  with me
   first", the answer that read the rest has to give it again, or it becomes a question. So does one
   that a later answer only asks about. While a next sentence is being said it also waits for the model
   to read that. When an answer can't be read, an instruction the user had
@@ -392,9 +400,10 @@ before the handler):
   start, add or steer after it. The call hears of every Stop as `stopped` on a board frame, with the
   board as Stop left it, and closes every question from before, also one in `recent`. A service that
   doesn't know the field yet gets a report on a bubble as well.
-- **No more words.** When Tandem falls asleep or loses its model, no more words come, so what has
-  settled and was read counts then and the rest never does. An instruction the user had gone on about by then
-  goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
+- **No more words.** When Tandem falls asleep or loses its model, no more words come, so a finished
+  sentence that has settled and was read counts then and the rest never does. An instruction whose
+  sentence had not ended, or that the user had gone on about by then, goes back to being a question,
+  as nobody knows how it would have ended. The same goes for words whose end was lost, as in a
   helper crash, once something else is said.
 - **Both paths follow the same rules.** The session judges an approval from the call exactly as one
   from the fallback, by when the words were spoken, not when they arrived. One thing is added for

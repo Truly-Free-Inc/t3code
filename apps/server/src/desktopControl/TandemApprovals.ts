@@ -149,11 +149,8 @@ export class TandemApprovals extends Context.Service<
     readonly declined: (approvalId: string) => Effect.Effect<void>;
     /** A version of an approval is on screen. */
     readonly shown: (approvalId: string, version: number) => Effect.Effect<void>;
-    /**
-     * The version of each approval that was on screen at a time, in ms since the epoch: "later" for
-     * one that only appeared after it, and undefined for one that never did.
-     */
-    readonly seen: Effect.Effect<(approvalId: string, at: number) => number | "later" | undefined>;
+    /** The version of each approval that was on screen at a time, in ms since the epoch. */
+    readonly seen: Effect.Effect<(approvalId: string, at: number) => number | undefined>;
   }
 >()("t3/desktopControl/TandemApprovals") {}
 
@@ -184,7 +181,8 @@ const make = Effect.gen(function* () {
     }),
     seen: Effect.map(Ref.get(sightings), (all) => (approvalId: string, at: number) => {
       const own = all.filter((one) => one.approvalId === approvalId);
-      return own.findLast((one) => one.at <= at)?.version ?? (own.length > 0 ? "later" : undefined);
+      // A yes from just before the first one appeared can only mean that one.
+      return (own.findLast((one) => one.at <= at) ?? own[0])?.version;
     }),
   });
 });

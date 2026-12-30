@@ -98,7 +98,7 @@ export interface ApplyContext {
   readonly rewritten: ReadonlySet<string>;
   /** An instruction rests on words up to here, which can still change; left out, they can't. */
   readonly unsettled?: number;
-  /** An instruction's sentence, where it goes on after what the decision read. */
+  /** An instruction's sentence, where it goes on after what the decision could rely on. */
   readonly goesOn?: (
     ground: TandemTranscript.Ground,
   ) => { readonly ends: number; readonly read: number } | undefined;
@@ -136,6 +136,7 @@ const instructed = (
   return {
     ...ground,
     unsettled: unsettled ?? open?.read,
+    read: open?.read,
     ends: open?.ends,
     stale,
     confirms,
@@ -626,6 +627,21 @@ const isUsed = (
         one.by.slice(0, -1).some((source) => ground.by?.slice(0, -1).includes(source))),
   );
 
+/** Whether an earlier decision used this very quote as an answer, to whichever step. */
+const isQuoteUsed = (
+  { answers }: SessionState,
+  { words, by }: TandemTranscript.Ground,
+  decisionId: string,
+) =>
+  by !== undefined &&
+  answers.some(
+    (one) =>
+      one.decisionId !== decisionId &&
+      words <= one.words &&
+      one.by.length === by.length &&
+      one.by.every((part, index) => part === by[index]),
+  );
+
 const withAnswer = (
   before: SessionState,
   now: SessionState,
@@ -651,9 +667,11 @@ const instruct = (
     Records.answersOne(approvals, bubbleId, step, context.waiting ?? NONE_WAITING, anyBubble) ||
     (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
   const id = Records.pendingFor(approvals, step)?.approval.id;
-  if (answers && isUsed(state, "instruction", ground, decisionId, id)) {
-    return { state, told: undefined };
-  }
+  // "Yes, and text Kim the notes" still asks for Kim's, but its "yes" alone doesn't.
+  const used = answers
+    ? isUsed(state, "instruction", ground, decisionId, id)
+    : isQuoteUsed(state, ground, decisionId);
+  if (used) return { state, told: undefined };
   const grounds = instructed(context, ground, answers);
   const given = approve(state, bubbleId, "instruction", grounds, step);
   return answers
@@ -899,8 +917,16 @@ export const applyDecision = (
   let started: string | undefined;
   // A yes comes last, so a change in the same breath is one more version and not another question.
   const isYes = ({ kind }: TandemAction) => kind === "approved";
+  // A bubble whose step this answer asks about or approves isn't done with, whatever else it says.
+  const kept = new Set(
+    decision.actions.flatMap((action) =>
+      action.kind === "approve" || action.kind === "approved" ? [action.bubbleId] : [],
+    ),
+  );
   const actions = [
-    ...decision.actions.filter((action) => !isYes(action)),
+    ...decision.actions.filter(
+      (action) => !isYes(action) && !(action.kind === "pop" && kept.has(action.bubbleId)),
+    ),
     ...decision.actions.filter(isYes),
   ];
   const shown = new Set(
