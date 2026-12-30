@@ -16,8 +16,8 @@ Braden's decisions (2026-12-29):
   small self-hosted orchestrator model run on the cluster (the tf-ai mini boxes). Words stream into
   the model's memory one by one (incremental prefill with prefix caching), and it decides
   continuously while the user is still speaking: corrections cut in at once and newer words replace
-  older actions. Nothing waits for the user to stop talking. When a bubble may start is open
-  (question 17). Everyone reaches it through TruSphere
+  older actions. Nothing waits for the user to stop talking. A bubble starts as soon as there is an
+  action and a target. Everyone reaches it through TruSphere
   over one live connection, as the click finder is reached today.
 - **The fallback.** When the cluster is busy or down, the session asks a warm fast model on the
   user's subscription about once a second while words are changing (and at once on a correction
@@ -40,6 +40,10 @@ How the design reads it (an interpretation, not Braden's words):
 - A gate must protect something real. For send, delete and buy, a clear instruction is the
   approval; an approval bubble appears only when Tandem is not sure.
 - A popped read-only bubble is cheaper than a blocked user.
+
+**Guidance (Braden):** leave in-the-moment behaviour to the models instead of specifying it. The
+design defines states, tools and boundaries; what to do in a given moment is the orchestrator's
+judgement.
 
 **Design principle: next to the thing it's about (Braden).** Every bubble, status, answer and
 callout appears on screen next to the thing it is about, not in a fixed place. Approval bubbles are
@@ -158,7 +162,7 @@ the wrong thing; the target is on a display the user is not looking at.
 
 | Gate                                                     | What it protects                                                     | Rule after this check                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | No steadiness wait. Start as soon as an action and a target are both present; update or pop if the words change (open question 17).                                                                                                                                                                             |
+| Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | Decided: start as soon as an action and a target are both present, with no wait for the words to settle; update or pop if the words change.                                                                                                                                                                     |
 | Clarifying questions                                     | A wrong step that cannot be undone                                   | Act on the best guess and say what it was. Ask only when there is no reasonable guess, or a wrong guess cannot be undone.                                                                                                                                                                                       |
 | Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
 | Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. No end-of-speech wait.                                                                                                             |
@@ -186,8 +190,7 @@ speech is the last-resort path, today's Tandem thread, which is kept unchanged.
   1.0% still changed after 0 / 1 / 2 / 3 unchanged re-reads, the latest change up to 0.9 s later
   after two. Names settle worse (27 names: 67% / 12% / 5% / 1 of 13), and some stay wrong even in
   the final transcript (Bryant → Brian, Shawn → Sean, Jon → John, Collin → Colin, March → Marge,
-  Marcus → "markers"). Braden closed the misheard-instruction question unless numbers like these say
-  otherwise.
+  Marcus → "markers"). Misheard names are for later; nothing is added for them now.
 - **Decisions** run continuously on the live transcript, on the call and on the fallback.
 - **Irreversible steps** need an approval, and a clear, completed instruction is itself the
   approval (next section).
@@ -245,8 +248,7 @@ actions (question 9).
   with the action to the surviving bubble, and on pop it goes with the bubble.
 
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
-orchestrator; no criteria are written), and the case of a clear instruction that was misheard
-(closed unless the spike's numbers say otherwise). **Leaning:** any "yes" counts, more clearly soon
+orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes" counts, more clearly soon
 after the bubble appears, with the orchestrator judging context. **Leaning:** if the bubble's text changes
 just as he says yes, the version he said yes to is sent, then edited to add the change if it can be,
 or followed by a message with the added text if not, with no second yes. Details like this are left
@@ -266,7 +268,8 @@ Decided by Braden:
   double press of Control. Tandem tells them apart by whether it is already listening. (The
   Sentinel shortcut clash is ignored; Sentinel is being shut down.)
 - **Stop listening:** the double press of Control, the pill's microphone button, or a voice command.
-  Which of the two states below each one leads to is open (question 25). (Braden drops
+  "Stop" means stop what you are doing for a minute; the models work out the rest from context, with
+  no rule mapping each stop to sleeping or off. (Braden drops
   Option+Escape; today's Control+Option+Escape stops the work, a different thing.)
 - **Sleeping and off are two states (decided):** "Sleeping is not the same as off. Sleeping is
   sleeping, off is off."
@@ -342,7 +345,7 @@ Six pieces, from Braden's description, now hosted by the live session:
 
 1. **Orchestrator (surface):** always listening and fast, never doing the heavy thinking; a small
    model on our cluster fed word by word, a warm subscription model on the fallback.
-2. **Bubbles (workers):** start once there is enough to start from (question 17); reads, prep and
+2. **Bubbles (workers):** start as soon as there is an action and a target; reads, prep and
    reversible actions run freely, irreversible ones need an approval; same-goal bubbles merge,
    contradicted ones pop, finished ones land as an action or a reply.
 3. **Interrupt only on conflict:** a correction stops the wrong bubble and restarts it with the
@@ -451,36 +454,16 @@ next safe step), `steer` (a conflict: cancel the bubble's slice and restart it w
 change). The output grammar makes `keep` a single token, because most decisions while someone talks
 change nothing, and decode time is the cost that grows with the decision rate.
 
-**When a bubble may start (open, pending Braden).** Braden reopened it: something has to gather the
-thoughts and make sure there is enough to start a bubble from. Continuous decisions, `add`,
-`steer`, `pop` and approval are unchanged; only the `start` rule is open (question 17).
-
-The intent-slip mechanism behind (a), (b) and (b'): each orchestrator answer carries a slip,
-`action` and `target`, each filled or empty, and **session code, not the model, starts the bubble**
-by the chosen rule, updating or popping it as newer words change either field. While the slip is
-incomplete, Tandem may act on its best guess for a reversible step and say what it was; an
-irreversible one gets an approval bubble in advance. An action alone allows only a cheap prefetch
-(warm a bubble session, a fresh frame, a read-only lookup).
-
-The spike measured every option live (2026-12-29, mini-1, 8 real requests and 3 not meant for
-Tandem, 11 recordings, so directional; 8B / 4B; "held up" means the right start came more than one
-300 ms update after the target word was first transcribed, or never):
-
-| Option                                       | Held up   | Wasted starts | Start after target word (p50)             |
-| -------------------------------------------- | --------- | ------------- | ----------------------------------------- |
-| (a) Action and target both present (no wait) | 0/8 / 3/8 | 10 / 8        | 491 / 445 ms                              |
-| (b) As (a), unchanged for 2 updates          | 4/8 / 5/8 | 3 / 4         | 0.3–1.9 s late when held                  |
-| (b') As (a), unchanged for 0.5 s             | 4/8 / 5/8 | 2 / 4         | 0.6–1.9 s late when held                  |
-| (c) Verb-plus-noun rule, no model            | 2/8 / 3/8 | 1 / 1         | missed "actually stop the checkout work…" |
-| (d) Start on the first guess, pop wrong ones | 0/8 / 3/8 | 8 / 7         | 312 / 445 ms                              |
-
-No real request was ignored under any option. Cost: (a), (b) and (d) need a target on every
-update, about 1,427 / 836 GPU ms per second of speech for one user, roughly 10 times asking for the
-action name alone (143 / 85); (c) needs only the name. By Braden's tie rule (prefer fewer held-up
-requests) it is (a) or (d), which are close; waiting for steadiness made half the requests 0.3 to
-1.9 s later to save about 7 wasted starts. (c) is the rule that lets side talk through ("hand me
-the remote") in general use. Open in every option: "make it shorter" has no new target (an `add`),
-and "find the invoice and send it to finance" is two actions in one goal.
+**When a bubble starts (decided by Braden):** as soon as there is an action and a target, with no
+wait for the words to settle; this replaces the other start rules that were considered. Each
+orchestrator answer carries an intent slip, `action` and `target`, each filled or empty; session
+code starts the bubble when both are filled and updates or pops it as newer words change either
+field. An action alone allows only a cheap prefetch (warm a bubble session, a fresh frame, a
+read-only lookup). The spike's live run supports it (11 recordings, directional): starting at once
+held up 0 of 8 real requests on 8B (start 491 ms p50 after the target word, 10 wasted starts),
+while waiting for the words to settle held up half of them by 0.3 to 1.9 s to save about 7 wasted
+starts. Asking for a target on every update costs about 1,427 / 836 GPU ms per second of speech for
+one user on 8B / 4B, roughly 10 times the action name alone.
 
 **Action flips.** Deciding on every update, 8B changed its action on 16 of 131 updates (12%), 12 of
 them right after Parakeet rewrote earlier words; 4B on 11.5%. The final action was right 10/11
@@ -789,7 +772,7 @@ type Bubble = {
   taskId?: string; // ledger task, once it is a long job
 };
 
-type Answer = { actions: Array<Action>; slip?: Slip }; // slip: proposal (question 17)
+type Answer = { actions: Array<Action>; slip?: Slip }; // session code starts bubbles from the slip
 type Slip = { action: string | null; target: string | null };
 
 type Action =
@@ -920,13 +903,15 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - **Architecture idea:** a human brain built into a computer, with different models doing
   different parts.
 - **Bubbles** are a `kind: "bubble"` thread. **Rollout:** Braden and a few others first.
-- **Still open:** when a bubble may start (17) and the orchestrator model (1).
+- **Bubble start:** as soon as there is an action and a target, no wait for words to settle.
+- **Guidance:** leave in-the-moment behaviour to the models instead of specifying it.
+- **Still open:** the orchestrator model (1).
 
 ## Open questions for Braden
 
 Closed: how Tandem decides an instruction is clear and completed (it comes from the orchestrator;
-no criteria are written), and what happens when a clear instruction was misheard (closed unless the
-spike's numbers say otherwise). Answered: things with no target go near the cursor; releasing
+no criteria are written), misheard names are for later; when a bubble starts (action and target, no
+wait); what "stop" means (left to the models). Answered: things with no target go near the cursor; releasing
 push-to-talk means done; how to stop listening; Tandem never speaks by default; sleeping and off
 are two states; voice is switched in settings or by telling Tandem; approval bubbles show with voice on.
 
@@ -964,8 +949,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
 16. **`steer` on tentative words:** the product requirement leans toward allowing `steer` from any
     decision and measuring the misread, rather than limiting it to correction words. Agree?
-17. **When a bubble may start:** (a) action and target present, (b)/(b') plus steadiness, (c) a
-    verb-plus-noun rule, or (d) first guess and pop? The spike's live numbers favour (a) or (d).
+17. _Closed:_ a bubble starts as soon as there is an action and a target.
 18. _Closed:_ a late change to an approved message (leaning: edit it if possible, else send a
     follow-up) is left to the orchestrator in the moment.
 19. **Any "yes" counts** (leaning): more clearly soon after the bubble appears, with the
@@ -984,8 +968,6 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
 24. **Turning it back on from off:** leaning toward a key, such as the same double press of
     Control as "stop" (the listening state tells them apart); being checked with Braden.
-25. **Which state each stop leads to:** saying "stop listening", the double press of Control, and
-    the mic button: sleeping or off?
-26. **The pill with several things running:** leaning toward showing the newest one in one or two
-    words ("Checking Stripe") while the others keep running. How does he see the other tasks, and
-    what does the pill show when the newest finishes while others still run?
+25. _Closed:_ "stop" means stop for a minute; the models work out the rest from context.
+26. _Later:_ how he sees the other running tasks, and what the pill shows when the newest one
+    finishes (leaning: the newest in one or two words, such as "Checking Stripe").
