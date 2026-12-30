@@ -52,6 +52,7 @@ const openSource = Effect.gen(function* () {
         }),
       ),
     Effect.succeed(true),
+    Effect.succeed("The rules."),
   ).open(
     () => situation,
     (answer) => Queue.offer(decisions, answer).pipe(Effect.asVoid),
@@ -118,6 +119,7 @@ it.effect("has recovered once there is a model, if a missing one made it fail", 
           return yield* new TextGenerationError({ operation: "unsavedChat", detail: "Limit." });
         }),
       Ref.get(model),
+      Effect.succeed("The rules."),
     ).open(
       () => situation,
       () => Effect.void,

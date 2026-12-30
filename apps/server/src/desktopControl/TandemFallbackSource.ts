@@ -29,8 +29,9 @@ import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
-import { askText, FALLBACK_INSTRUCTIONS } from "./TandemRules.ts";
+import { askText, fallbackInstructions } from "./TandemRules.ts";
 
 /** While words change, the model is asked about this often. */
 const PACE = Duration.seconds(1);
@@ -120,6 +121,8 @@ export class TandemFallback extends Context.Service<
 export const make = (
   openChat: (instructions: string) => OpenedChat,
   hasModel: Effect.Effect<boolean>,
+  /** What its own chat goes by, read as one opens. */
+  rules: Effect.Effect<string>,
 ) => {
   const open: TandemFallback["Service"]["open"] = Effect.fn("TandemFallback.open")(
     function* (situation, decide) {
@@ -164,7 +167,8 @@ export const make = (
 
       /** Talks to one provider process until it is stale, idle or gone. */
       const conversation = Effect.gen(function* () {
-        const chat = yield* openChat(FALLBACK_INSTRUCTIONS).pipe(
+        const chat = yield* rules.pipe(
+          Effect.flatMap(openChat),
           Effect.timeoutOrElse({
             duration: TOO_SLOW_TO_START,
             orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),
@@ -249,6 +253,7 @@ const makeLive = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -300,6 +305,7 @@ const makeLive = Effect.gen(function* () {
   return make(
     openChat,
     Effect.map(best, (found) => found !== undefined),
+    Effect.map(ServerSettings.problemReportsOn(settings), fallbackInstructions),
   );
 });
 
