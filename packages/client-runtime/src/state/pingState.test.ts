@@ -33,6 +33,7 @@ import {
   createPingStateAtoms,
   EMPTY_PING_STATE,
   followPingState,
+  followPingInbox,
   saveLocalChanges,
   withLocalChanges,
   type PingStateLocalChange,
@@ -152,6 +153,37 @@ describe("Ping state on a client", () => {
     synced = applyPingStateEvent(synced, { _tag: "changed", docs: docsOf(starred(null, 30)) });
     expect(shown(saved)).toBe(null);
   });
+
+  it.effect("keeps the last inbox during a relay outage and resumes after backoff", () =>
+    Effect.gen(function* () {
+      const away = new TeamRelayError({ reason: "unreachable", detail: "away" });
+      const answers = ["first", "second"];
+      const windows = yield* Queue.unbounded<string>();
+      yield* followPingInbox(
+        Stream.suspend(() =>
+          Stream.concat(
+            Stream.succeed({
+              me: answers.shift()!,
+              threads: [],
+              activity: [],
+              subscriptionId: "1",
+              removed: [],
+              hasMore: false,
+            }),
+            Stream.fail(away),
+          ),
+        ),
+      ).pipe(
+        Stream.runForEach((w) => Queue.offer(windows, "error" in w ? w.error : w.me)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(windows)).toBe("first");
+      yield* TestClock.adjust("900 millis");
+      expect(yield* Queue.clear(windows)).toEqual([]);
+      yield* TestClock.adjust("100 millis");
+      expect(yield* Queue.clear(windows)).toEqual(["second"]);
+    }),
+  );
 
   it.effect("asks again after the relay went away, and keeps showing what it had", () =>
     Effect.gen(function* () {
@@ -387,3 +419,32 @@ describe("Ping state on a client", () => {
     }),
   );
 });
+
+it.effect("reports a failed first inbox load and keeps retrying", () =>
+  Effect.gen(function* () {
+    const away = new TeamRelayError({ reason: "unreachable", detail: "Relay connection lost." });
+    let first = true;
+    const seen = yield* Queue.unbounded<unknown>();
+    yield* followPingInbox(
+      Stream.suspend(() => {
+        if (first) {
+          first = false;
+          return Stream.fail(away);
+        }
+        return Stream.succeed({
+          me: "back",
+          activity: [],
+          threads: [],
+          subscriptionId: "new",
+          hasMore: false,
+          removed: [],
+        });
+      }),
+    ).pipe(
+      Stream.runForEach((value) => Queue.offer(seen, value)),
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("1 second");
+    expect(yield* Queue.clear(seen)).toMatchObject([{ error: away.detail }, { me: "back" }]);
+  }),
+);
