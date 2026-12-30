@@ -53,7 +53,7 @@ export const openPingSession = Effect.fn("PingState.openSession")(function* (opt
   readonly publishSync: (sync: PingSyncStatus) => Effect.Effect<unknown>;
   /** There is something to read. */
   readonly wake: Effect.Effect<unknown>;
-  /** The relay closed a subscription: read again, but not at once. */
+  /** The relay closed a subscription, or a change couldn't be saved: read again, but not at once. */
   readonly interrupted: Effect.Effect<unknown>;
 }) {
   const { person, store, isOn, publishSync, wake, interrupted } = options;
@@ -104,8 +104,6 @@ export const openPingSession = Effect.fn("PingState.openSession")(function* (opt
       live.delete(id);
       yield* Scope.close(own, Exit.void);
       if (isUnsupported(reason)) return yield* Effect.asVoid(giveUp);
-      for (const doc of known) unread.add(doc);
-      checkKeys = true;
       yield* interrupted;
     });
     yield* connection
@@ -132,10 +130,12 @@ export const openPingSession = Effect.fn("PingState.openSession")(function* (opt
       unread.add(doc);
       return;
     }
-    yield* store.merge(doc, bucket, {
-      sent: event.pubkey === me ? [recipient, event.created_at] : null,
-      entries: recipient === me ? contentOf(event, event.pubkey) : [],
-    });
+    yield* store
+      .merge(doc, bucket, {
+        sent: event.pubkey === me ? [recipient, event.created_at] : null,
+        entries: recipient === me ? contentOf(event, event.pubkey) : [],
+      })
+      .pipe(Effect.tapError(() => Effect.sync(() => unread.add(doc))));
   });
 
   const readAgain = Effect.suspend(() => {
@@ -144,9 +144,15 @@ export const openPingSession = Effect.fn("PingState.openSession")(function* (opt
   }).pipe(Effect.asVoid);
 
   const receive = (event: NostrEvent) => {
-    // It may have made room for something that waits.
     if (isFrom(store.keys(), event))
-      return merge(event).pipe(Effect.ignore, Effect.andThen(wake), Effect.asVoid);
+      return merge(event).pipe(
+        Effect.matchEffect({
+          onFailure: () => interrupted,
+          // It may have made room for something that waits.
+          onSuccess: () => wake,
+        }),
+        Effect.asVoid,
+      );
     // Perhaps a computer that just signed in.
     return event.kind === KIND.appData && !store.keys().includes(event.pubkey)
       ? readAgain
@@ -171,9 +177,13 @@ export const openPingSession = Effect.fn("PingState.openSession")(function* (opt
     for (const set of [known, unread])
       for (const doc of set) if (!docs.includes(doc)) set.delete(doc);
     // Apart, so a relay that refuses the app data filter still says when a computer signs in.
-    if (!live.has("ping-state-keys"))
+    if (!live.has("ping-state-keys")) {
+      checkKeys = true;
       yield* listen("ping-state-keys", { kinds: [KIND.groupMembers] }, receiveMembers);
-    if (live.has("ping-state") && listenedTo === docs.join()) return;
+    }
+    // Nobody listened until now, so whatever came since the last read was missed.
+    if (!live.has("ping-state")) for (const doc of docs) unread.add(doc);
+    else if (listenedTo === docs.join()) return;
     listenedTo = docs.join();
     yield* listen(
       "ping-state",

@@ -952,8 +952,22 @@ export const bobConnection = (fake: FakeRelay, secretKey: Uint8Array = BOB_KEY) 
   }).pipe(Effect.provide(fake.socket));
 
 /** One computer's saved secrets, in memory; pass the same map again to restart that computer. */
-export const memorySecrets = (files: Map<string, Uint8Array>) => {
-  const set = (name: string, value: Uint8Array) => Effect.sync(() => void files.set(name, value));
+export const memorySecrets = (
+  files: Map<string, Uint8Array>,
+  /** Asked before each write, which fails when this says so. */
+  isDiskFull: () => boolean = () => false,
+) => {
+  const set = (name: string, value: Uint8Array) =>
+    Effect.suspend(() =>
+      isDiskFull()
+        ? Effect.fail(
+            new ServerSecretStore.SecretStorePersistError({
+              resource: name,
+              cause: new Error("No space left on device"),
+            }),
+          )
+        : Effect.sync(() => void files.set(name, value)),
+    );
   return Layer.succeed(ServerSecretStore.ServerSecretStore, {
     get: (name) => Effect.sync(() => Option.fromNullishOr(files.get(name))),
     set,

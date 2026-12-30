@@ -49,8 +49,10 @@ interface PingState {
   readonly docs: Documents;
   /** Null until the server said, or while every Ping document's flag is off. */
   readonly sync: PingSyncStatus | null;
+  /** Another object for every snapshot. */
+  readonly snapshot: object | null;
 }
-export const EMPTY_PING_STATE: PingState = { docs: {}, sync: null };
+export const EMPTY_PING_STATE: PingState = { docs: {}, sync: null, snapshot: null };
 
 /** The server's stream ended; it is asked again in a moment, unless every flag is off. */
 interface PingStateStopped {
@@ -74,7 +76,7 @@ export function applyPingStateEvent(
       const snapshot = event._tag === "snapshot";
       const docs: { [Doc in PingStateDocument]?: Entries } = snapshot ? {} : { ...state.docs };
       for (const { doc, entries } of event.docs) docs[doc] = { ...docs[doc], ...byId(entries) };
-      return { docs, sync: snapshot ? event.sync : state.sync };
+      return snapshot ? { docs, sync: event.sync, snapshot: {} } : { ...state, docs };
     }
   }
 }
@@ -121,18 +123,30 @@ export interface PingStateLocalChange {
   readonly value: unknown;
   /** The server's stamp once saved; null while the request runs. */
   readonly savedAt: number | null;
+  /** The snapshot that was shown when it was saved. */
+  readonly snapshot: object | null;
 }
+
+/**
+ * Not saved yet, or perhaps not told yet. A later snapshot has every saved change in it, or is of
+ * another relay or person, where this one never happened.
+ */
+const mayShow = (change: PingStateLocalChange, { snapshot }: PingState) =>
+  change.savedAt === null || change.snapshot === snapshot;
 
 /** A document as this person should see it: their own changes at once, until the server is as new. */
 export function withLocalChanges(
   doc: PingStateDocument,
-  entries: Entries,
+  state: PingState,
   changes: ReadonlyArray<PingStateLocalChange>,
-): Entries {
+): Entries | null {
+  const entries = state.docs[doc];
+  if (!entries) return null;
   const shown: Record<string, Entry> = {};
   // In the order they were made, so each shows over the one it replaced.
-  for (const { doc: changed, id, value, savedAt } of changes) {
-    if (changed !== doc) continue;
+  for (const change of changes) {
+    if (change.doc !== doc || !mayShow(change, state)) continue;
+    const { id, value, savedAt } = change;
     const held = shown[id]?.updatedAt ?? entries[id]?.updatedAt;
     if (savedAt === null) shown[id] = { id, value, updatedAt: held ?? 0 };
     else if (savedAt > (held ?? -1)) shown[id] = { id, value, updatedAt: savedAt };
@@ -148,22 +162,26 @@ export function saveLocalChanges(
   changes: ReadonlyArray<PingStateLocalChange>,
   update: number,
   saved: PingStateDocumentEntries,
+  { snapshot }: PingState,
 ): ReadonlyArray<PingStateLocalChange> {
   const stamps = byId(saved.entries);
   return changes.flatMap((change) => {
     const stamp = change.doc === saved.doc ? stamps[change.id]?.updatedAt : undefined;
     if (stamp === undefined || change.update > update) return [change];
-    return change.update === update ? [{ ...change, savedAt: stamp }] : [];
+    return change.update === update ? [{ ...change, savedAt: stamp, snapshot }] : [];
   });
 }
 
 /** The changes the subscription doesn't show yet. They stay however long that takes. */
 const undeliveredChanges = (
   changes: ReadonlyArray<PingStateLocalChange>,
-  docs: Documents,
+  state: PingState,
 ): ReadonlyArray<PingStateLocalChange> =>
   changes.filter(
-    ({ doc, id, savedAt }) => savedAt === null || savedAt > (docs[doc]?.[id]?.updatedAt ?? -1),
+    (change) =>
+      mayShow(change, state) &&
+      (change.savedAt === null ||
+        change.savedAt > (state.docs[change.doc]?.[change.id]?.updatedAt ?? -1)),
   );
 
 const DOCUMENTS = Object.keys(PING_STATE_DOCUMENT_FEATURES) as ReadonlyArray<PingStateDocument>;
@@ -203,11 +221,11 @@ export function createPingStateAtoms<R, E>(
   );
   const document = Atom.family((key: string) => {
     const [doc, environmentId] = JSON.parse(key) as [PingStateDocument, EnvironmentId];
-    return Atom.make((get) => {
-      const synced = get(pingState(environmentId)).docs[doc];
-      return synced ? withLocalChanges(doc, synced, get(localChanges(environmentId))) : null;
+    return Atom.make(
+      (get) =>
+        withLocalChanges(doc, get(pingState(environmentId)), get(localChanges(environmentId))),
       // A snapshot after a reconnect usually says what was already there.
-    }).pipe(Atom.withEquality(Equal.equals));
+    ).pipe(Atom.withEquality(Equal.equals));
   });
   const entry = Atom.family((key: string) => {
     const [doc, environmentId, id] = JSON.parse(key) as [PingStateDocument, EnvironmentId, string];
@@ -269,15 +287,23 @@ export function createPingStateAtoms<R, E>(
           const { doc, changes } = target.input;
           // Only when something shows Ping: asking for its state would subscribe.
           const state = pingState(target.environmentId);
-          const docs = registry.getNodes().has(state) ? registry.get(state).docs : {};
+          const shown = () =>
+            registry.getNodes().has(state) ? registry.get(state) : EMPTY_PING_STATE;
           registry.update(local, (all) => [
-            ...undeliveredChanges(all, docs),
-            ...changes.map(({ id, value }) => ({ update, doc, id, value, savedAt: null })),
+            ...undeliveredChanges(all, shown()),
+            ...changes.map(({ id, value }) => ({
+              update,
+              doc,
+              id,
+              value,
+              savedAt: null,
+              snapshot: null,
+            })),
           ]);
           return command.run(registry, target).pipe(
             Effect.tap((saved) =>
               Effect.sync(() =>
-                registry.update(local, (all) => saveLocalChanges(all, update, saved)),
+                registry.update(local, (all) => saveLocalChanges(all, update, saved, shown())),
               ),
             ),
             Effect.onError(() =>

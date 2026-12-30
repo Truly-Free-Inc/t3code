@@ -59,6 +59,7 @@ const openComputer = (
   options: {
     readonly features?: Partial<PingFeatures>;
     readonly files?: Map<string, Uint8Array>;
+    readonly isDiskFull?: () => boolean;
   } = {},
 ) => {
   const files = options.files ?? new Map<string, Uint8Array>();
@@ -70,7 +71,7 @@ const openComputer = (
       teamRelayUrl: RELAY_URL,
       pingFeatures: options.features ?? ALL_ON,
     }),
-    memorySecrets(files),
+    memorySecrets(files, options.isDiskFull),
   );
   return PingState.layer.pipe(
     Layer.provideMerge(TeamRelayChat.layer),
@@ -376,8 +377,9 @@ describe("PingState", () => {
     withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
       Effect.gen(function* () {
         const files = new Map<string, Uint8Array>();
+        // One event for each edit: what goes to the laptop, not to this computer itself.
         const sent = fake.next(
-          (event) => tagValue(event, "d")?.startsWith("thehub/ping/sidebar/0/") === true,
+          (event) => tagValue(event, "d") === `thehub/ping/sidebar/0/${ALICE_LAPTOP}`,
         );
         yield* Effect.gen(function* () {
           const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
@@ -437,6 +439,56 @@ describe("PingState", () => {
         yield* until("sidebar", "section:home");
         // All of it on the connection that chat uses too; the laptop opened two.
         expect(fake.connectionAttempts()).toBe(connections + 2);
+      }),
+    ),
+  );
+
+  it.effect("reads what a feature missed when the relay closed its first subscription", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping, settings } = yield* openComputer(fake, ALICE_KEY, {
+          features: { drafts: true },
+        });
+        yield* watch(ping);
+        yield* pass("1 second");
+        let refused = false;
+        fake.setRefuseQuery((filters) => {
+          const listening = filters.some(
+            ({ kinds, limit }) => limit === 0 && `${kinds}` === `${KIND.appData}`,
+          );
+          if (!listening || refused) return null;
+          refused = true;
+          return "error: too many subscriptions";
+        });
+        yield* settings.updateSettings({ pingFeatures: { sidebar: true } });
+        // Long enough to read what is there, not to listen again.
+        yield* Effect.repeat(Effect.yieldNow, { times: 500 });
+        expect(refused).toBe(true);
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW, [
+          ["section:work", NOW * 1000, section("work", 1)],
+        ]);
+        yield* pass("2 minutes");
+        expect(Object.keys(yield* ping.read("sidebar"))).toEqual(["section:work"]);
+      }),
+    ),
+  );
+
+  it.effect("takes in a change again after this computer couldn't save it", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        let full = false;
+        const { ping } = yield* openComputer(fake, ALICE_KEY, { isDiskFull: () => full });
+        yield* watch(ping);
+        yield* pass("1 second");
+        full = true;
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW, [
+          ["section:work", NOW * 1000, section("work", 1)],
+        ]);
+        yield* pass("5 seconds");
+        expect(yield* ping.read("sidebar")).toEqual({});
+        full = false;
+        yield* pass("2 minutes");
+        expect(Object.keys(yield* ping.read("sidebar"))).toEqual(["section:work"]);
       }),
     ),
   );

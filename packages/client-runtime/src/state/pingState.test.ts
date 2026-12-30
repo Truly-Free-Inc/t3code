@@ -129,7 +129,7 @@ describe("Ping state on a client", () => {
   it("shows a change made here until the server has something as new", () => {
     let synced = applyPingStateEvent(EMPTY_PING_STATE, snapshot(starred(false, 10)));
     const shown = (changes: ReadonlyArray<PingStateLocalChange>) =>
-      withLocalChanges("sidebar", synced.docs.sidebar!, changes)["conversation:g:launch"]?.value;
+      withLocalChanges("sidebar", synced, changes)?.["conversation:g:launch"]?.value;
     const pending: ReadonlyArray<PingStateLocalChange> = [
       {
         update: 1,
@@ -137,12 +137,18 @@ describe("Ping state on a client", () => {
         id: "conversation:g:launch",
         value: { starred: true },
         savedAt: null,
+        snapshot: null,
       },
     ];
     expect(shown(pending)).toEqual({ starred: true });
 
     // Saved, but the subscription hasn't caught up: no flicker back to the old value.
-    const saved = saveLocalChanges(pending, 1, { doc: "sidebar", entries: [starred(true, 20)] });
+    const saved = saveLocalChanges(
+      pending,
+      1,
+      { doc: "sidebar", entries: [starred(true, 20)] },
+      synced,
+    );
     expect(shown(saved)).toEqual({ starred: true });
 
     // Another computer removed it afterwards, and that is newer than the saved change.
@@ -306,6 +312,39 @@ describe("Ping state on a client", () => {
       // The refused removal showed in between.
       expect(seen).toContain(null);
       expect(registry.get(row)).toEqual({ value: { starred: true }, updatedAt: 20 });
+    }),
+  );
+
+  it.effect("lets go of a saved edit once the server tells everything anew", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const { ping, registry } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        update: () => Effect.succeed({ doc: "sidebar", entries: [starred(true, 20)] }),
+      });
+      const row = ping.pingEntry(DESK, "sidebar", "conversation:g:launch");
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(row, (entry) => Queue.offerUnsafe(seen, entry));
+      yield* Queue.offer(events, snapshot(starred(false, 10)));
+      expect(yield* Queue.take(seen)).toEqual({ value: { starred: false }, updatedAt: 10 });
+      yield* ping.updatePingState.run(registry, {
+        environmentId: DESK,
+        input: {
+          doc: "sidebar",
+          changes: [{ id: "conversation:g:launch", value: { starred: true } }],
+        },
+      });
+      // At once, then as saved.
+      expect(yield* Queue.take(seen)).toEqual({ value: { starred: true }, updatedAt: 10 });
+      expect(yield* Queue.take(seen)).toEqual({ value: { starred: true }, updatedAt: 20 });
+
+      // That computer is on another relay now, where this person has nothing.
+      yield* Queue.offer(events, {
+        _tag: "snapshot",
+        sync: "syncing",
+        docs: [{ doc: "sidebar", entries: [] }],
+      });
+      expect(yield* Queue.take(seen)).toBe(null);
     }),
   );
 });
