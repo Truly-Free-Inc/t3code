@@ -380,6 +380,7 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
+import * as PingInbox from "./teamRelay/ping/PingInbox.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
@@ -4001,7 +4002,17 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayChatOverview]: () => teamRelayChat.overview,
           [WS_METHODS.teamRelayChatHistory]: (input) => teamRelayChat.history(input),
           [WS_METHODS.teamRelayChatSubscribe]: (input) =>
-            teamRelayChat.subscribe(input, { present: true }),
+            teamRelayChat
+              .subscribe(input, { present: true })
+              .pipe(
+                Stream.mapEffect((event) =>
+                  event._tag === "incoming" && event.message.rootId
+                    ? PingInbox.notification(teamRelayChat, pingState, event).pipe(
+                        Effect.orElseSucceed(() => event),
+                      )
+                    : Effect.succeed(event),
+                ),
+              ),
           [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
           [WS_METHODS.teamRelayThreadSharing]: (input) =>
             Effect.all(
@@ -4027,6 +4038,8 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayUpdateMyProfile]: (patch) => teamRelayPeople.updateMyProfile(patch),
           [WS_METHODS.teamRelayPingState]: () => pingState.changes,
           [WS_METHODS.teamRelayPingStateUpdate]: (input) => pingState.update(input),
+          [WS_METHODS.teamRelayPingInbox]: (input) =>
+            PingInbox.changes(teamRelayChat, pingState, input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
