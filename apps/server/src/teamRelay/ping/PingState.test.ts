@@ -132,18 +132,44 @@ const draft = (id: string, text = "hi") =>
   }) as const satisfies PingStateUpdate;
 
 const appDataBy = (fake: FakeRelay, pubkey: string) =>
-  fake.events.filter((event) => event.kind === KIND.appData && event.pubkey === pubkey);
+  fake.events.filter(
+    (event) =>
+      event.kind === KIND.appData &&
+      event.pubkey === pubkey &&
+      !tagValue(event, "d")?.includes("/hello/"),
+  );
+const hellosBy = (fake: FakeRelay, pubkey: string) =>
+  fake.events.filter(
+    (event) => event.pubkey === pubkey && tagValue(event, "d")?.includes("/hello/"),
+  );
+/** One of Alice's computers saying what it holds in its sidebar, without running it. */
+const publishSidebar = Effect.fnUntraced(function* (
+  fake: FakeRelay,
+  key: Uint8Array,
+  created_at: number,
+  entries: ReadonlyArray<readonly [id: string, updatedAt: number, value: unknown]>,
+) {
+  const connection = yield* bobConnection(fake, key);
+  yield* connection.publish(
+    signEvent(key, {
+      kind: KIND.appData,
+      tags: [["d", `thehub/ping/sidebar/0/${ALICE}`]],
+      created_at,
+      content: nip44Encrypt(JSON.stringify({ v: 1, entries }), nip44ConversationKey(key, ALICE)),
+    }),
+  );
+});
 /** A third computer of Alice's. */
 const TOWER_KEY = CAROL_KEY;
 const TOWER = CAROL;
 
 describe("merging Ping state", () => {
   const entry = (value: unknown, updatedAt: number): RawEntry => ({ value, updatedAt });
-  const mergeAt = (now: number, ...sides: ReadonlyArray<Record<string, RawEntry>>) => {
+  const mergeAll = (...sides: ReadonlyArray<Record<string, RawEntry>>) => {
     let held: PingDocument = new Map();
     for (const side of sides) {
-      const newer = newerEntries("later", held, Object.entries(side), now);
-      held = withEntries("later", held, newer, now).document;
+      const newer = newerEntries("later", held, Object.entries(side));
+      held = withEntries("later", held, newer).document;
     }
     return Object.fromEntries(entriesOf(held));
   };
@@ -180,21 +206,157 @@ describe("merging Ping state", () => {
       [c, b, a],
       [a, b, a, c, b],
     ])
-      expect(mergeAt(10, ...order)).toEqual(expected);
-  });
-
-  it("remembers a removal for 180 days, so an old copy can't bring the item back", () => {
-    const day = 24 * 60 * 60 * 1000;
-    const old = { item: entry({ text: "old" }, 1) };
-    const removed = { item: entry(null, 2) };
-    expect(mergeAt(179 * day, old, removed, old)).toEqual(removed);
-    // Forgotten after that, and not taken back from a computer that still has it.
-    expect(mergeAt(181 * day, old, removed)).toEqual({});
-    expect(mergeAt(181 * day, removed)).toEqual({});
+      expect(mergeAll(...order)).toEqual(expected);
   });
 });
 
 describe("PingState", () => {
+  it.effect("replaces nothing on the relay before it could read what was there", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const { ping } = yield* openComputer(fake, ALICE_KEY);
+          yield* ping.update(setSection("work"));
+          yield* TestClock.adjust("1 second");
+        }).pipe(Effect.scoped);
+        const sent = appDataBy(fake, ALICE).length;
+        expect(sent).toBeGreaterThan(0);
+
+        // Installed again, so only the relay has the section, and the relay doesn't answer.
+        fake.setRefuseQuery((filters) =>
+          filters.some(({ kinds, limit }) => limit !== 0 && `${kinds}` === `${KIND.appData}`)
+            ? "error: too busy"
+            : null,
+        );
+        const desktop = yield* openComputer(fake, ALICE_KEY);
+        yield* desktop.ping.update(setSection("home"));
+        yield* TestClock.adjust("10 seconds");
+        expect(appDataBy(fake, ALICE)).toHaveLength(sent);
+
+        const onDesktop = yield* watch(desktop.ping);
+        fake.setRefuseQuery(undefined);
+        yield* TestClock.adjust("1 minute");
+        yield* onDesktop.until("sidebar", "section:work");
+        yield* TestClock.adjust("1 second");
+        const both = ["section:home", "section:work"];
+        expect(Object.keys(yield* desktop.ping.read("sidebar")).sort()).toEqual(both);
+        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+        expect((yield* watch(laptop.ping)).ids.sort()).toEqual(both);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { first: "the removal", removedAt: 20, heldAt: 10 },
+    { first: "the item", removedAt: 10, heldAt: 20 },
+  ])("keeps an old removal while a computer still has the item, reading $first first", (order) =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        fake.people.set(TOWER, fake.people.get(ALICE)!);
+        const files = new Map<string, Uint8Array>();
+        // Each time the desktop starts, and until it sent what it had to.
+        const sidebar = Effect.gen(function* () {
+          const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
+          const entries = yield* ping.read("sidebar");
+          yield* TestClock.adjust("1 second");
+          return entries;
+        }).pipe(Effect.scoped);
+        yield* Effect.gen(function* () {
+          const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
+          yield* ping.update(setSection("work"));
+          yield* TestClock.adjust("1 second");
+        }).pipe(Effect.scoped);
+        const made = NOW * 1000;
+        const item = ["section:work", made, section("work", 1)] as const;
+        const removal = ["section:work", made + 1, null] as const;
+        const day = 24 * 60 * 60;
+        // The relay tells the newest event first.
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW + order.removedAt, [removal]);
+        yield* publishSidebar(fake, TOWER_KEY, NOW + order.heldAt, [item]);
+        yield* TestClock.setTime((NOW + 181 * day) * 1000);
+        for (let start = 0; start < 3; start++)
+          expect((yield* sidebar)["section:work"]).toMatchObject({ value: null });
+
+        // Once no computer has the item any more, the removal has done its work.
+        yield* publishSidebar(fake, TOWER_KEY, NOW + 181 * day, [removal]);
+        expect(yield* sidebar).toEqual({});
+        yield* publishSidebar(fake, TOWER_KEY, NOW + 182 * day, []);
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW + 182 * day, []);
+        expect(yield* sidebar).toEqual({});
+        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+        expect((yield* watch(laptop.ping)).ids).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("finds a new computer that only listens, without a channel to see it in", () =>
+    withRelay({ checkLevels: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const desktop = yield* openComputer(fake, ALICE_KEY);
+        yield* watch(desktop.ping);
+        yield* desktop.ping.update(setSection("work"));
+        yield* TestClock.adjust("1 second");
+
+        fake.people.set(ALICE_LAPTOP, fake.people.get(ALICE)!);
+        const files = new Map<string, Uint8Array>();
+        yield* Effect.gen(function* () {
+          // The desktop hears of it even when they have different features on.
+          const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY, {
+            files,
+            features: { notifications: true, drafts: true },
+          });
+          const onLaptop = yield* watch(laptop.ping);
+          expect(onLaptop.ids).toEqual([]);
+          expect(yield* onLaptop.until("sidebar", "section:work")).toEqual(section("work", 1));
+        }).pipe(Effect.scoped);
+        expect(hellosBy(fake, ALICE_LAPTOP)).toHaveLength(1);
+        // Once is enough: the relay keeps every event.
+        yield* watch((yield* openComputer(fake, ALICE_LAPTOP_KEY, { files })).ping);
+        yield* TestClock.adjust("1 second");
+        expect(hellosBy(fake, ALICE_LAPTOP)).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("stops connecting once the last flag is off, even with something unsent", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping, settings } = yield* openComputer(fake, ALICE_KEY, {
+          features: { drafts: true },
+        });
+        const turn = (drafts: boolean) => settings.updateSettings({ pingFeatures: { drafts } });
+        yield* ping.update(draft("g:launch"));
+        yield* turn(false);
+        yield* TestClock.adjust("1 second");
+        let attempts = fake.connectionAttempts();
+        yield* fake.drop(ALICE);
+        yield* TestClock.adjust("10 minutes");
+        expect(fake.connectionAttempts()).toBe(attempts);
+
+        // And when it was already trying to connect again.
+        yield* turn(true);
+        yield* ping.update(draft("g:launch", "more"));
+        fake.setUnreachable(true);
+        attempts = fake.connectionAttempts();
+        yield* fake.drop(ALICE);
+        yield* TestClock.adjust("10 seconds");
+        expect(fake.connectionAttempts()).toBeGreaterThan(attempts);
+        yield* turn(false);
+        yield* TestClock.adjust("1 second");
+        attempts = fake.connectionAttempts();
+        yield* TestClock.adjust("10 minutes");
+        expect(fake.connectionAttempts()).toBe(attempts);
+
+        // Turned on again, what was left is sent.
+        fake.setUnreachable(false);
+        yield* turn(true);
+        yield* watch(ping);
+        yield* TestClock.adjust("1 second");
+        expect(appDataBy(fake, ALICE).length).toBeGreaterThan(0);
+      }),
+    ),
+  );
+
   it.effect("keeps what two of a person's computers each changed", () =>
     withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
       Effect.gen(function* () {

@@ -1,17 +1,31 @@
-import type { PingStateEvent } from "@t3tools/contracts/pingState";
+import type { PingStateEvent, PingStateUpdate } from "@t3tools/contracts/pingState";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
-
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as RpcHttp from "../rpc/http.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import {
   applyPingStateEvent,
   createPingStateAtoms,
@@ -22,6 +36,81 @@ import {
   type PingStateLocalChange,
 } from "./pingState.ts";
 import { createAtomCommandScheduler } from "./runtime.ts";
+
+const DESK = EnvironmentId.make("desk");
+const configWith = (sidebar: boolean) =>
+  ({
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      pingFeatures: { ...DEFAULT_SERVER_SETTINGS.pingFeatures, sidebar },
+    },
+  }) as ServerConfig;
+
+/** The Ping atoms on a connected client whose server answers these two calls. */
+const openClient = Effect.fnUntraced(function* (server: {
+  readonly events: () => Stream.Stream<PingStateEvent, TeamRelayError>;
+  readonly update: (input: PingStateUpdate) => Effect.Effect<unknown, TeamRelayError>;
+}) {
+  const session = {
+    client: {
+      [WS_METHODS.teamRelayPingState]: server.events,
+      [WS_METHODS.teamRelayPingStateUpdate]: server.update,
+    },
+  } as unknown as RpcSession;
+  const target = new BearerConnectionTarget({
+    environmentId: DESK,
+    label: "Desk",
+    connectionId: "desk",
+  });
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target,
+    state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      desired: true,
+      phase: "connected",
+    }),
+    session: yield* SubscriptionRef.make(Option.some(session)),
+    prepared: yield* SubscriptionRef.make(
+      Option.some<PreparedConnection>({
+        environmentId: DESK,
+        label: "Desk",
+        httpBaseUrl: "https://desk.example.test",
+        socketUrl: "wss://desk.example.test/ws",
+        httpAuthorization: { _tag: "Bearer", token: "token" },
+        target,
+      }),
+    ),
+  } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+  const runtime = Atom.runtime(
+    Layer.mergeAll(
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+        run: (_environmentId, effect) =>
+          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        followStream: (_environmentId, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+      // Who this client is signed in as.
+      RpcHttp.layerRemoteHttpClient(async () =>
+        Response.json({
+          authenticated: true,
+          auth: {
+            policy: "remote-reachable",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "t3_session",
+          },
+          scopes: ["settings:write"],
+        }),
+      ),
+      Layer.succeed(Clock.Clock, yield* Clock.Clock),
+    ),
+  );
+  const registry = AtomRegistry.make();
+  yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  const config = Atom.make<ServerConfig | null>(null);
+  const ping = createPingStateAtoms(runtime, createAtomCommandScheduler(), () => config);
+  return { ping, registry, config };
+});
 
 const starred = (value: boolean | null, updatedAt: number) => ({
   id: "conversation:g:launch" as const,
@@ -98,6 +187,7 @@ describe("Ping state on a client", () => {
       const { pingEntry, pingSyncStatus } = createPingStateAtoms(
         Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments)),
         createAtomCommandScheduler(),
+        () => Atom.make(null),
       );
       const environmentId = EnvironmentId.make("desk");
       const registry = AtomRegistry.make();
@@ -137,6 +227,82 @@ describe("Ping state on a client", () => {
         { value: { starred: true }, updatedAt: 20 },
       ]);
       registry.dispose();
+    }),
+  );
+
+  it.effect("asks nothing more while every flag is off, until one turns on", () =>
+    Effect.gen(function* () {
+      const asked = yield* Queue.unbounded<string>();
+      let on = false;
+      const { ping, registry, config } = yield* openClient({
+        events: () =>
+          Stream.unwrap(
+            Queue.offer(asked, on ? "on" : "off").pipe(
+              Effect.as(
+                on
+                  ? Stream.concat(Stream.succeed(snapshot(starred(true, 10))), Stream.never)
+                  : Stream.fail(new TeamRelayError({ reason: "disabled", detail: "Off." })),
+              ),
+            ),
+          ),
+        update: () => Effect.die("unused"),
+      });
+      registry.set(config, configWith(false));
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(ping.pingEntry(DESK, "sidebar", "conversation:g:launch"), (entry) =>
+        Queue.offerUnsafe(seen, entry?.value),
+      );
+      registry.mount(ping.pingDocument(DESK, "sidebar"));
+      expect(yield* Queue.take(asked)).toBe("off");
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.size(asked)).toBe(0);
+
+      on = true;
+      registry.set(config, configWith(true));
+      expect(yield* Queue.take(seen)).toEqual({ starred: true });
+      expect(yield* Queue.take(asked)).toBe("on");
+      // Another setting changing doesn't start over.
+      registry.set(config, configWith(true));
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(asked)).toBe(0);
+    }),
+  );
+
+  it.effect("goes back to the last saved value when an edit is refused", () =>
+    Effect.gen(function* () {
+      const ready = yield* Queue.unbounded<void>();
+      const answers = [
+        Effect.succeed({ doc: "sidebar", entries: [starred(true, 20)] }),
+        Effect.fail(new TeamRelayError({ reason: "conflict", detail: "It changed." })),
+      ];
+      // The subscription never gets to tell what was saved.
+      const { ping, registry } = yield* openClient({
+        events: () => Stream.concat(Stream.succeed(snapshot(starred(false, 10))), Stream.never),
+        update: () => answers.shift() ?? Effect.die("unexpected"),
+      });
+      const row = ping.pingEntry(DESK, "sidebar", "conversation:g:launch");
+      const seen: unknown[] = [];
+      registry.subscribe(row, (entry) => {
+        seen.push(entry);
+        if (seen.length === 1) Queue.offerUnsafe(ready, undefined);
+      });
+      yield* Queue.take(ready);
+      const edit = (value: boolean | null) =>
+        ping.updatePingState.run(registry, {
+          environmentId: DESK,
+          input: {
+            doc: "sidebar",
+            changes: [
+              { id: "conversation:g:launch", value: value === null ? null : { starred: value } },
+            ],
+          },
+        });
+      yield* edit(true);
+      expect(registry.get(row)).toEqual({ value: { starred: true }, updatedAt: 20 });
+      expect((yield* Effect.flip(edit(null))) as unknown).toMatchObject({ reason: "conflict" });
+      // The refused removal showed in between.
+      expect(seen).toContain(null);
+      expect(registry.get(row)).toEqual({ value: { starred: true }, updatedAt: 20 });
     }),
   );
 });

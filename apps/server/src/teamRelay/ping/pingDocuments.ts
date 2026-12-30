@@ -68,6 +68,12 @@ const D_PREFIX = "thehub/ping/";
 export const pingDTag = (doc: PingStateDocument, bucket: number, recipient: string) =>
   `${D_PREFIX}${doc}/${bucket}/${recipient}`;
 
+/**
+ * Where a computer says to another of the person's keys that it exists, once. Apart from the
+ * documents, because those two may have different features on.
+ */
+export const pingHelloDTag = (recipient: string) => `${D_PREFIX}hello/${recipient}`;
+
 /** Every `d` tag these documents use for one key. */
 export const pingDTagsFor = (docs: ReadonlyArray<PingStateDocument>, recipient: string) =>
   docs.flatMap((doc) =>
@@ -106,31 +112,39 @@ const beats = (a: RawEntry, b: RawEntry) =>
     : a.updatedAt > b.updatedAt;
 
 /**
- * A computer that was off this long may bring something back that was removed meanwhile. Until
- * then every removal is kept, however full its bucket is.
+ * Removals older than this are forgotten once no computer's events hold the item any more. One
+ * that was off for longer may still bring an item back: with an edit it never sent, or when it
+ * received the item on its last connection, because then its events don't hold it yet.
  */
 const REMOVAL_TTL_MS = 180 * 24 * 60 * 60 * 1000;
-const isExpired = (entry: RawEntry, now: number) =>
-  entry.value === null && entry.updatedAt < now - REMOVAL_TTL_MS;
 
-const withoutExpired = (entries: RawEntries, now: number): RawEntries =>
-  [...entries.values()].some((entry) => isExpired(entry, now))
-    ? new Map([...entries].filter(([, entry]) => !isExpired(entry, now)))
-    : entries;
+export const expiredRemovals = (document: PingDocument, now: number) =>
+  new Set(
+    [...entriesOf(document)].flatMap(([id, entry]) =>
+      entry.value === null && entry.updatedAt < now - REMOVAL_TTL_MS ? [id] : [],
+    ),
+  );
+
+export const withoutEntries = (document: PingDocument, ids: ReadonlySet<string>): PingDocument =>
+  new Map(
+    [...document].map(([bucket, { entries, sent }]) => [
+      bucket,
+      { entries: new Map([...entries].filter(([id]) => !ids.has(id))), sent },
+    ]),
+  );
 
 /** The entries of `incoming` that beat what the document holds. */
 export const newerEntries = (
   doc: PingStateDocument,
   document: PingDocument,
   incoming: Iterable<readonly [string, RawEntry]>,
-  now: number,
 ): RawEntries => {
   const newer = new Map<string, RawEntry>();
   for (const [id, entry] of incoming) {
     if (!isSyncable(doc, id)) continue;
     const held = newer.get(id) ?? entryOf(doc, document, id);
-    // An expired removal still removes, but isn't worth keeping where there is nothing to remove.
-    if (held ? beats(entry, held) : !isExpired(entry, now)) newer.set(id, entry);
+    // A removal counts however old it is, or the result would depend on what arrives first.
+    if (!held || beats(entry, held)) newer.set(id, entry);
   }
   return newer;
 };
@@ -140,7 +154,6 @@ export const withEntries = (
   doc: PingStateDocument,
   document: PingDocument,
   entries: RawEntries,
-  now: number,
 ) => {
   const byBucket = new Map<number, Map<string, RawEntry>>();
   for (const [id, entry] of entries) {
@@ -151,7 +164,7 @@ export const withEntries = (
   const next = new Map(document);
   for (const [bucket, changed] of byBucket)
     next.set(bucket, {
-      entries: withoutExpired(changed, now),
+      entries: changed,
       sent: document.get(bucket)?.sent ?? EMPTY_BUCKET.sent,
     });
   return { document: next as PingDocument, buckets: [...byBucket.keys()] };
@@ -236,7 +249,6 @@ export const decodeDocument = (
   doc: PingStateDocument,
   json: string,
   by: string,
-  now: number,
 ): PingDocument | null => {
   const stored = decodeStored(json);
   if (stored._tag === "None") return null;
@@ -244,10 +256,7 @@ export const decodeDocument = (
     stored.value.buckets.map(({ bucket, entries, sent }) => [
       bucket,
       {
-        entries: withoutExpired(
-          new Map(entries.filter(([id]) => isSyncable(doc, id)).map(fromRow)),
-          now,
-        ),
+        entries: new Map(entries.filter(([id]) => isSyncable(doc, id)).map(fromRow)),
         sent: new Map(
           stored.value.by === by
             ? sent.map(([recipient, at, digest]) => [recipient, { at, digest }])

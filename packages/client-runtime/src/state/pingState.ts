@@ -1,14 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PingStateDocument,
-  PingStateDocumentEntries,
-  PingStateEntries,
-  PingStateEvent,
-  PingStateUpdate,
-  PingStateValue,
-  PingSyncStatus,
+import {
+  isPingStateDocumentOn,
+  PING_STATE_DOCUMENT_FEATURES,
+  type PingStateDocument,
+  type PingStateDocumentEntries,
+  type PingStateEntries,
+  type PingStateEvent,
+  type PingStateUpdate,
+  type PingStateValue,
+  type PingSyncStatus,
 } from "@t3tools/contracts/pingState";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -49,7 +52,7 @@ interface PingState {
 }
 export const EMPTY_PING_STATE: PingState = { docs: {}, sync: null };
 
-/** The server's stream ended; it is asked again in a moment. */
+/** The server's stream ended; it is asked again in a moment, unless every flag is off. */
 interface PingStateStopped {
   readonly _tag: "stopped";
   readonly reason: TeamRelayError["reason"];
@@ -80,7 +83,8 @@ type PingStateFailure = EnvironmentRpcStreamFailure<typeof WS_METHODS.teamRelayP
 
 /**
  * The person's documents as `events` tells them. When the server stops because its relay is away,
- * this asks again, later each time, and keeps what it had.
+ * this asks again, later each time, and keeps what it had. While every flag is off there is
+ * nothing to ask for, so it ends.
  */
 export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
   Stream.suspend(() => {
@@ -92,14 +96,16 @@ export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingSta
     > =>
       events.pipe(
         Stream.tap(() => Effect.sync(() => (failures = 0))),
-        Stream.catchTag("TeamRelayError", (error) =>
+        Stream.catchTag("TeamRelayError", ({ reason }) =>
           Stream.concat(
-            Stream.succeed<PingStateStopped>({ _tag: "stopped", reason: error.reason }),
-            Stream.unwrap(
-              Effect.sleep(subscriptionRetryDelay("1 second", failures++)).pipe(
-                Effect.map(attempt),
-              ),
-            ),
+            Stream.succeed<PingStateStopped>({ _tag: "stopped", reason }),
+            reason === "disabled"
+              ? Stream.empty
+              : Stream.unwrap(
+                  Effect.sleep(subscriptionRetryDelay("1 second", failures++)).pipe(
+                    Effect.map(attempt),
+                  ),
+                ),
           ),
         ),
       );
@@ -123,50 +129,58 @@ export function withLocalChanges(
   entries: Entries,
   changes: ReadonlyArray<PingStateLocalChange>,
 ): Entries {
-  const shown = changes.filter(
-    (change) =>
-      change.doc === doc &&
-      (change.savedAt === null || change.savedAt > (entries[change.id]?.updatedAt ?? -1)),
-  );
-  if (shown.length === 0) return entries;
-  return {
-    ...entries,
-    ...byId(
-      shown.map(({ id, value, savedAt }) => ({
-        id,
-        value,
-        updatedAt: savedAt ?? entries[id]?.updatedAt ?? 0,
-      })),
-    ),
-  };
+  const shown: Record<string, Entry> = {};
+  // In the order they were made, so each shows over the one it replaced.
+  for (const { doc: changed, id, value, savedAt } of changes) {
+    if (changed !== doc) continue;
+    const held = shown[id]?.updatedAt ?? entries[id]?.updatedAt;
+    if (savedAt === null) shown[id] = { id, value, updatedAt: held ?? 0 };
+    else if (savedAt > (held ?? -1)) shown[id] = { id, value, updatedAt: savedAt };
+  }
+  return Object.keys(shown).length === 0 ? entries : { ...entries, ...shown };
 }
 
-/** The changes after `update` was saved; a newer change to the same entry stays as it is. */
+/**
+ * The changes after `update` was saved. Earlier ones to the same entries are done; before that they
+ * stay, because a refused change goes back to them.
+ */
 export function saveLocalChanges(
   changes: ReadonlyArray<PingStateLocalChange>,
   update: number,
   saved: PingStateDocumentEntries,
 ): ReadonlyArray<PingStateLocalChange> {
   const stamps = byId(saved.entries);
-  return changes.map((change) =>
-    change.update === update
-      ? { ...change, savedAt: stamps[change.id]?.updatedAt ?? change.savedAt }
-      : change,
-  );
+  return changes.flatMap((change) => {
+    const stamp = change.doc === saved.doc ? stamps[change.id]?.updatedAt : undefined;
+    if (stamp === undefined || change.update > update) return [change];
+    return change.update === update ? [{ ...change, savedAt: stamp }] : [];
+  });
 }
 
-/** Long enough for the subscription to have shown what an update saved. */
-const LOCAL_CHANGE_TTL = "10 seconds";
+/** Long enough for the subscription, which may be waiting to retry, to show what was saved. */
+const LOCAL_CHANGE_TTL = "1 minute";
+
+const DOCUMENTS = Object.keys(PING_STATE_DOCUMENT_FEATURES) as ReadonlyArray<PingStateDocument>;
 
 /** Ping state per environment: each document live, and one command that changes them. */
 export function createPingStateAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   scheduler: AtomCommandScheduler,
+  serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>,
 ) {
+  /** Whether that computer syncs anything. A config that isn't here yet doesn't say it doesn't. */
+  const isAnyOn = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const features = get(serverConfigValueAtom(environmentId))?.settings.pingFeatures;
+      return !features || DOCUMENTS.some((doc) => isPingStateDocumentOn(features, doc));
+    }),
+  );
   const subscription = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:team-relay:ping-state",
     subscribe: (_input: Record<string, never>) =>
       followPingState(subscribe(WS_METHODS.teamRelayPingState, {})),
+    // It ended when every flag was off.
+    restartTrigger: ({ environmentId }) => isAnyOn(environmentId),
   });
   const pingState = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
@@ -250,9 +264,8 @@ export function createPingStateAtoms<R, E>(
           const drop = Effect.sync(() =>
             registry.update(local, (all) => all.filter((change) => change.update !== update)),
           );
-          const ids = new Set<string>(changes.map(({ id }) => id));
           registry.update(local, (all) => [
-            ...all.filter((change) => change.doc !== doc || !ids.has(change.id)),
+            ...all,
             ...changes.map(({ id, value }) => ({ update, doc, id, value, savedAt: null })),
           ]);
           return command.run(registry, target).pipe(

@@ -54,15 +54,19 @@ import {
   encodeDocument,
   entriesOf,
   entryOf,
+  expiredRemovals,
   isSyncable,
   newerEntries,
   parsePingDTag,
   PING_STATE_DOCUMENTS,
   pingDTag,
   pingDTagsFor,
+  pingHelloDTag,
   sameValue,
   withEntries,
+  withoutEntries,
   withSent,
+  type PingBucket,
   type PingDocument,
   type RawEntries,
   type RawEntry,
@@ -171,8 +175,14 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
   const prefix = `ping-state-${bytesToHex(sha256(new TextEncoder().encode(options.storageKey)))}`;
   const documents = new Map<PingStateDocument, PingDocument>();
   const documentOf = (doc: PingStateDocument) => documents.get(doc) ?? EMPTY;
-  let on: ReadonlyArray<PingStateDocument> = [];
+  /**
+   * The documents that sync. Until one was read on this connection, nothing of it is sent: the
+   * relay may hold what this computer lost, and a newer event would replace it.
+   */
+  const on = new Map<PingStateDocument, { wasRead: boolean }>();
   let keys: ReadonlyArray<string> = [me];
+  /** The keys at the last read of every document that worked. */
+  let readFrom: ReadonlyArray<string> = [];
   let sync: PingSyncStatus = "syncing";
 
   const conversationKeys = new Map<string, Uint8Array>();
@@ -196,8 +206,7 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
       Effect.mapError(() => failed("Could not load your Ping settings on this computer.")),
     );
     if (saved._tag === "None") continue;
-    const now = yield* Clock.currentTimeMillis;
-    const document = decodeDocument(doc, Buffer.from(saved.value).toString(), me, now);
+    const document = decodeDocument(doc, Buffer.from(saved.value).toString(), me);
     if (document) documents.set(doc, document);
   }
 
@@ -212,31 +221,52 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
     unsent.set(doc, marked);
   };
 
-  const publishBucket = Effect.fnUntraced(function* (
-    doc: PingStateDocument,
-    bucket: number,
+  /** Publishes to one key and answers with the event's time, which is later than `after`. */
+  const publishTo = Effect.fnUntraced(function* (
     recipient: string,
+    dTag: string,
     json: string,
+    after = -1,
   ) {
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-    const at = Math.max(now, (documentOf(doc).get(bucket)?.sent.get(recipient)?.at ?? -1) + 1);
-    const event = signEvent(secretKey, {
-      kind: KIND.appData,
-      tags: [["d", pingDTag(doc, bucket, recipient)]],
-      created_at: at,
-      content: nip44Encrypt(json, conversationKey(recipient)),
-    });
-    yield* connection.publish(event);
+    const at = Math.max(now, after + 1);
+    yield* connection.publish(
+      signEvent(secretKey, {
+        kind: KIND.appData,
+        tags: [["d", dTag]],
+        created_at: at,
+        content: nip44Encrypt(json, conversationKey(recipient)),
+      }),
+    );
     return at;
   });
+
+  /** After a refused publish: false when it should go again. */
+  const isSettled = Effect.fnUntraced(function* (failure: TeamRelayError) {
+    if (!isUnsupported(failure)) return false;
+    // The documents still work on this computer.
+    sync = "unsupported";
+    yield* publishChange({ _tag: "sync", sync });
+    return true;
+  });
+
+  /** The keys that lack this bucket as it is. An empty one is news only to who got it filled. */
+  const keysBehind = ({ entries, sent }: PingBucket, digest: string) =>
+    keys.filter((key) => {
+      const last = sent.get(key);
+      return last ? last.digest !== digest : entries.size > 0;
+    });
 
   /**
    * Sends a document's unsent buckets to the keys that don't have them. False when the relay
    * didn't take one for now. Waits for OK, so it never runs under the lock.
    */
   const flush = Effect.fn("PingState.flush")(function* (doc: PingStateDocument) {
+    // Reading it queues this again.
+    if (!on.get(doc)?.wasRead) return true;
     for (const [bucket, edit] of unsent.get(doc) ?? []) {
-      const encoded = encodeBucket(documentOf(doc).get(bucket)?.entries ?? new Map());
+      const held = documentOf(doc).get(bucket)!;
+      const encoded = encodeBucket(held.entries);
       const digest = digestOf(encoded);
       if (encoded.tooLarge) {
         // It waits here until this or another computer makes room.
@@ -249,10 +279,18 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
       }
       const sent = new Map<string, SentBucket>();
       let failure: TeamRelayError | null = null;
-      for (const recipient of keys) {
-        if (documentOf(doc).get(bucket)?.sent.get(recipient)?.digest === digest) continue;
+      for (const recipient of keysBehind(held, digest)) {
         if (sync === "unsupported" || !(yield* isOn(doc))) return true;
-        const published = yield* Effect.result(publishBucket(doc, bucket, recipient, encoded.json));
+        const published = yield* Effect.result(
+          Effect.suspend(() =>
+            publishTo(
+              recipient,
+              pingDTag(doc, bucket, recipient),
+              encoded.json,
+              documentOf(doc).get(bucket)?.sent.get(recipient)?.at,
+            ),
+          ),
+        );
         if (published._tag === "Failure") {
           failure = published.failure;
           break;
@@ -264,14 +302,26 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
           lock.withPermits(1),
           Effect.ignore,
         );
-      if (failure && isUnsupported(failure)) {
-        // The documents still work on this computer.
-        sync = "unsupported";
-        yield* publishChange({ _tag: "sync", sync });
-        return true;
-      }
-      if (failure) return false;
+      if (failure) return yield* isSettled(failure);
       if (unsent.get(doc)?.get(bucket) === edit) unsent.get(doc)?.delete(bucket);
+    }
+    return true;
+  });
+
+  /**
+   * Tells keys this computer never wrote to that it exists. A computer that only listens would
+   * otherwise get nothing: the others send to the keys they know, and ask who is there when they
+   * hear from one they don't.
+   */
+  const greet = Effect.fn("PingState.greet")(function* (strangers: Set<string>) {
+    for (const key of strangers) {
+      const listening = yield* Effect.forEach([...on.keys()], isOn);
+      if (sync === "unsupported" || !listening.includes(true)) return true;
+      const published = yield* Effect.result(
+        publishTo(key, pingHelloDTag(key), encodeBucket(new Map()).json),
+      );
+      if (published._tag === "Failure") return yield* isSettled(published.failure);
+      strangers.delete(key);
     }
     return true;
   });
@@ -318,91 +368,126 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
   /** Queues every bucket that differs from what this computer last sent some key. */
   const flushDifferences = Effect.fnUntraced(function* (docs: ReadonlyArray<PingStateDocument>) {
     for (const doc of docs) {
-      const behind = [...documentOf(doc)].flatMap(([bucket, { entries, sent }]) => {
-        if (entries.size === 0) return [];
-        const digest = digestOf(encodeBucket(entries));
-        return keys.every((key) => sent.get(key)?.digest === digest) ? [] : [bucket];
-      });
+      const behind = [...documentOf(doc)].flatMap(([bucket, held]) =>
+        keysBehind(held, digestOf(encodeBucket(held.entries))).length > 0 ? [bucket] : [],
+      );
       if (behind.length === 0) continue;
       markUnsent(doc, behind);
       yield* Queue.offer(work, flush(doc));
     }
   });
 
-  const isMine = (event: NostrEvent) =>
-    event.kind === KIND.appData && keys.includes(event.pubkey) && hasValidSignature(event);
+  const isFrom = (authors: ReadonlyArray<string>, event: NostrEvent) =>
+    event.kind === KIND.appData && authors.includes(event.pubkey) && hasValidSignature(event);
+
+  /** What an event between this computer and `other` holds. */
+  const contentOf = (event: NostrEvent, other: string) => {
+    const json = nip44Decrypt(event.content, conversationKey(other));
+    return (json === null ? null : decodeBucket(json)) ?? [];
+  };
 
   /** Takes in one event a key of this person wrote. */
-  const merge = Effect.fn("PingState.merge")(
-    function* (event: NostrEvent) {
-      const address = parsePingDTag(tagValue(event, "d"));
-      if (!address || !(yield* isOn(address.doc))) return;
-      const { doc, bucket, recipient } = address;
-      let document = documentOf(doc);
-      let taken: RawEntries = new Map();
-      if (event.pubkey === me) {
-        const known = document.get(bucket)?.sent.get(recipient)?.at ?? -1;
-        // Sent by this computer but forgotten: the next one has to be newer still.
-        if (event.created_at > known)
-          document = withSent(document, bucket, [
-            [recipient, { at: event.created_at, digest: null }],
-          ]);
+  const merge = Effect.fn("PingState.merge")(function* (event: NostrEvent) {
+    const address = parsePingDTag(tagValue(event, "d"));
+    if (!address) return;
+    if (!(yield* isOn(address.doc))) return yield* failed("This Ping feature is off.");
+    const { doc, bucket, recipient } = address;
+    let document = documentOf(doc);
+    let taken: RawEntries = new Map();
+    if (event.pubkey === me) {
+      const known = document.get(bucket)?.sent.get(recipient)?.at ?? -1;
+      // Sent by this computer but forgotten: the next one has to be newer still.
+      if (event.created_at > known)
+        document = withSent(document, bucket, [
+          [recipient, { at: event.created_at, digest: null }],
+        ]);
+    }
+    if (recipient === me) {
+      taken = newerEntries(doc, document, contentOf(event, event.pubkey));
+      if (taken.size > 0) document = withEntries(doc, document, taken).document;
+    }
+    if (taken.size === 0) {
+      // What this computer sent, which the relay can tell again: no need to write it down.
+      documents.set(doc, document);
+      return;
+    }
+    yield* save(doc, document);
+    yield* publishChange({ _tag: "changed", docs: [typedEntries(doc, taken)] });
+    // Only for a change of this computer's own that waits, perhaps for the room this made.
+    if (unsent.get(doc)?.has(bucket) && !editedAt.has(doc)) yield* flushSoon(doc);
+  }, lock.withPermits(1));
+
+  /** Forgets old removals, but not one of an item that `events`, all there are, still hold. */
+  const forgetRemovals = Effect.fnUntraced(function* (
+    docs: ReadonlyArray<PingStateDocument>,
+    events: ReadonlyArray<NostrEvent>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    for (const doc of docs) {
+      const forgotten = expiredRemovals(documentOf(doc), now);
+      if (forgotten.size === 0) continue;
+      for (const event of events) {
+        const address = parsePingDTag(tagValue(event, "d"));
+        if (address?.doc !== doc) continue;
+        const other = event.pubkey === me ? address.recipient : event.pubkey;
+        for (const [id, { value }] of contentOf(event, other))
+          if (value !== null) forgotten.delete(id);
       }
-      if (recipient === me) {
-        const json = nip44Decrypt(event.content, conversationKey(event.pubkey));
-        const incoming = json === null ? null : decodeBucket(json);
-        const now = yield* Clock.currentTimeMillis;
-        taken = incoming ? newerEntries(doc, document, incoming, now) : taken;
-        if (taken.size > 0) document = withEntries(doc, document, taken, now).document;
-      }
-      if (taken.size === 0) {
-        // What this computer sent, which the relay can tell again: no need to write it down.
-        documents.set(doc, document);
-        return;
-      }
-      yield* save(doc, document);
-      yield* publishChange({ _tag: "changed", docs: [typedEntries(doc, taken)] });
-      // Only for a change of this computer's own that waits, perhaps for the room this made.
-      if (unsent.get(doc)?.has(bucket) && !editedAt.has(doc)) yield* flushSoon(doc);
-    },
-    // Not point-free: `Effect.fn` would pass the event as ignore's options.
-    (effect) => effect.pipe(lock.withPermits(1), Effect.ignore),
-  );
+      if (forgotten.size > 0) yield* save(doc, withoutEntries(documentOf(doc), forgotten));
+    }
+  }, lock.withPermits(1));
 
   /**
    * Reads what this person's computers wrote and sends what they lack. With `newKeysOnly` it stops
-   * when no computer signed in or out. False when the relay couldn't be asked.
+   * when no computer signed in or out. False when that didn't work out, and then it goes again.
    */
   const pull = Effect.fn("PingState.pull")(
     function* (docs: ReadonlyArray<PingStateDocument>, newKeysOnly: boolean) {
-      const wanted = docs.filter((doc) => on.includes(doc));
+      const states = new Map([...on].filter(([doc]) => docs.includes(doc)));
+      const wanted = [...states.keys()];
       if (wanted.length === 0) return true;
       const current = yield* person.keys;
-      const same = current.length === keys.length && current.every((key) => keys.includes(key));
+      const same =
+        current.length === readFrom.length && current.every((key) => readFrom.includes(key));
       if (newKeysOnly && same) return true;
+      // Before asking, so nothing they send meanwhile is missed.
+      keys = current;
+      const others = current.filter((key) => key !== me);
       const toMe = pingDTagsFor(wanted, me);
       const filters = [
         { authors: current, "#d": toMe, limit: current.length * toMe.length },
-        ...current
-          .filter((key) => key !== me)
-          .map((key) => ({ authors: [me], "#d": pingDTagsFor(wanted, key), limit: toMe.length })),
+        ...others.map((key) => ({
+          authors: [me],
+          "#d": [pingHelloDTag(key), ...pingDTagsFor(wanted, key)],
+          limit: toMe.length + 1,
+        })),
       ].map((filter) => ({ kinds: [KIND.appData], ...filter }));
       const events: NostrEvent[] = [];
-      for (let start = 0; start < filters.length; start += FILTERS_PER_REQUEST)
-        events.push(
-          ...(yield* connection.query(filters.slice(start, start + FILTERS_PER_REQUEST))),
-        );
-      keys = current;
-      for (const event of events) if (isMine(event)) yield* merge(event);
+      for (let start = 0; start < filters.length; start += FILTERS_PER_REQUEST) {
+        const found = yield* connection.query(filters.slice(start, start + FILTERS_PER_REQUEST));
+        events.push(...found.filter((event) => isFrom(current, event)));
+      }
+      yield* Effect.forEach(events, merge, { discard: true });
+      // Every version is in, so the order they came in no longer matters.
+      yield* forgetRemovals(wanted, events);
+      if (wanted.length === on.size) readFrom = current;
+      // A computer that came or went meanwhile concerns the other documents too.
+      else if (!same) yield* checkKeys;
+      for (const state of states.values()) state.wasRead = true;
       yield* flushDifferences(wanted);
+      const greeted = events.map((event) => tagValue(event, "d"));
+      const strangers = others.filter((key) => !greeted.includes(pingHelloDTag(key)));
+      if (strangers.length > 0) yield* Queue.offer(work, greet(new Set(strangers)));
       return true;
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
-  const checkKeys = Effect.suspend(() => Queue.offer(work, pull(on, true))).pipe(Effect.asVoid);
+  const checkKeys: Effect.Effect<void> = Effect.suspend(() =>
+    Queue.offer(work, pull([...on.keys()], true)),
+  ).pipe(Effect.asVoid);
 
   const receive = (event: NostrEvent) => {
-    if (isMine(event)) return merge(event);
+    if (isFrom(keys, event)) return merge(event).pipe(Effect.ignore);
     // Perhaps a computer that just signed in. Asking the relay can't happen on its reader.
     return event.kind === KIND.appData && !keys.includes(event.pubkey) ? checkKeys : Effect.void;
   };
@@ -425,10 +510,11 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
 
   /** Listens for exactly these documents; the caller pulls the ones it returns, which are new. */
   const listenTo = Effect.fnUntraced(function* (docs: ReadonlyArray<PingStateDocument>) {
-    const added = docs.filter((doc) => !on.includes(doc));
-    const removed = on.filter((doc) => !docs.includes(doc));
-    on = docs;
+    const added = docs.filter((doc) => !on.has(doc));
+    const removed = [...on.keys()].filter((doc) => !docs.includes(doc));
+    for (const doc of added) on.set(doc, { wasRead: false });
     for (const doc of removed) {
+      on.delete(doc);
       yield* FiberMap.remove(timers, doc);
       editedAt.delete(doc);
       unsent.delete(doc);
@@ -437,7 +523,13 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
       yield* connection
         .subscribe(
           "ping-state",
-          [{ kinds: [KIND.appData], "#d": pingDTagsFor(docs, me), limit: 0 }],
+          [
+            {
+              kinds: [KIND.appData],
+              "#d": [pingHelloDTag(me), ...pingDTagsFor(docs, me)],
+              limit: 0,
+            },
+          ],
           receive,
         )
         .pipe(Scope.provide(scope));
@@ -465,7 +557,7 @@ const openStore = Effect.fn("PingState.open")(function* (options: {
         staged.set(id, { value, updatedAt: Math.max(now, (held?.updatedAt ?? 0) + 1) });
       }
       if (staged.size > 0) {
-        const { document: next, buckets } = withEntries(doc, document, staged, now);
+        const { document: next, buckets } = withEntries(doc, document, staged);
         for (const bucket of buckets) {
           const after = encodeBucket(next.get(bucket)!.entries);
           if (!after.tooLarge) continue;
@@ -520,7 +612,12 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const live = yield* PubSub.unbounded<StoreChange>();
   type Store = Effect.Success<ReturnType<typeof openStore>>;
-  let current: { readonly store: Store; readonly scope: Scope.Closeable } | null = null;
+  let current: {
+    readonly store: Store;
+    readonly scope: Scope.Closeable;
+    /** Every flag went off, so it is about to close. */
+    ended: boolean;
+  } | null = null;
 
   const documentsOn = ({ pingFeatures }: ServerSettingsValue) =>
     PING_STATE_DOCUMENTS.filter((doc) => isPingStateDocumentOn(pingFeatures, doc));
@@ -545,12 +642,15 @@ const make = Effect.gen(function* () {
     const closing = current;
     current = null;
     return closing ? Scope.close(closing.scope, Exit.void) : Effect.void;
-  });
+  }).pipe(Effect.uninterruptible);
 
   /** The documents on the person's open relay connection, reopened when that was replaced. */
   const openStoreNow: Effect.Effect<Store, TeamRelayError> = Effect.gen(function* () {
+    // First, so that nothing connects for features that are off.
+    if ((yield* enabled).length === 0) return yield* turnedOff;
     const person = yield* chat.personSession;
-    if (current?.store.connection === person.connection) return current.store;
+    if (current && !current.ended && current.store.connection === person.connection)
+      return current.store;
     yield* close;
     const { url } = yield* relay.credentials;
     const { personId } = yield* relay.call("teamrelay.whoami", []).pipe(
@@ -561,7 +661,6 @@ const make = Effect.gen(function* () {
     );
     const scope = yield* Scope.fork(layerScope);
     return yield* Effect.gen(function* () {
-      const settingsChanges = yield* settings.subscribeChanges;
       const docs = yield* enabled;
       if (docs.length === 0) return yield* turnedOff;
       const store = yield* openStore({
@@ -572,37 +671,47 @@ const make = Effect.gen(function* () {
         publishChange: (event) => PubSub.publish(live, { connection: person.connection, event }),
       });
       yield* store.start(docs);
-      current = { store, scope };
-      yield* settingsChanges.pipe(
-        // In the layer's scope: with every flag off this closes the scope it would run in.
-        Stream.runForEach(() => followFlags(store).pipe(Effect.forkIn(layerScope))),
-        Effect.forkIn(scope),
-      );
-      yield* person.connection.closed.pipe(
-        Effect.andThen(whenClosed(store)),
-        Effect.forkIn(layerScope),
-      );
+      current = { store, scope, ended: false };
+      // In the layer's scope, because it outlives the store it closes.
+      yield* tend(store).pipe(Effect.forkIn(layerScope));
       return store;
     }).pipe(
       Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
       Scope.provide(scope),
-      Effect.onError(() => Scope.close(scope, Exit.void)),
+      Effect.onError(() => {
+        if (current?.scope === scope) current = null;
+        return Scope.close(scope, Exit.void);
+      }),
     );
   }).pipe(lock.withPermits(1));
 
+  /** Brings the store in line with the flags. False when they are all off. */
   const followFlags = Effect.fnUntraced(
     function* (store: Store) {
-      if (current?.store !== store) return;
       const docs = yield* enabled;
-      yield* docs.length === 0 ? close : store.setDocuments(docs);
+      const isCurrent = () => current?.store === store;
+      if (docs.length === 0) {
+        // At once: whoever holds the lock may be waiting for the relay.
+        if (current?.store === store) current.ended = true;
+        return false;
+      }
+      if (isCurrent())
+        yield* Effect.suspend(() => (isCurrent() ? store.setDocuments(docs) : Effect.void)).pipe(
+          lock.withPermits(1),
+        );
+      return true;
     },
-    (effect) => effect.pipe(lock.withPermits(1), Effect.ignore),
+    (effect) => effect.pipe(Effect.orElseSucceed(() => true)),
   );
 
-  const whenClosed = Effect.fnUntraced(function* (store: Store) {
-    yield* Effect.suspend(() => (current?.store === store ? close : Effect.void)).pipe(
+  const closeStore = (store: Store) =>
+    Effect.suspend(() => (current?.store === store ? close : Effect.void)).pipe(
       lock.withPermits(1),
     );
+
+  const whenClosed = Effect.fnUntraced(function* (store: Store) {
+    yield* store.connection.closed;
+    yield* closeStore(store);
     // Nobody may be looking any more, and what they changed still has to reach their computers.
     if (store.hasUnsent())
       yield* openStoreNow.pipe(
@@ -613,6 +722,19 @@ const make = Effect.gen(function* () {
         Effect.ignore,
       );
   });
+
+  /** Everything that runs for a store, until its connection was replaced or every flag is off. */
+  const tend = Effect.fn("PingState.tend")(function* (store: Store) {
+    const settingsChanges = yield* settings.subscribeChanges;
+    yield* Effect.raceFirst(
+      whenClosed(store),
+      // Once now, for a flag that changed while the store opened.
+      Stream.concat(Stream.succeed(null), settingsChanges).pipe(
+        Stream.runForEachWhile(() => followFlags(store)),
+      ),
+    );
+    yield* closeStore(store);
+  }, Effect.scoped);
 
   const read = Effect.fn("PingState.read")(function* <Doc extends PingStateDocument>(doc: Doc) {
     yield* requireOn(doc);

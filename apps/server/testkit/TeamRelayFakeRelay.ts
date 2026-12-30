@@ -159,6 +159,16 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   const setRefuseAppData = (refuse: typeof refuseAppData) => {
     refuseAppData = refuse;
   };
+  let refuseQuery: ((filters: ReadonlyArray<Record<string, unknown>>) => string | null) | undefined;
+  /** Closes a request the hook names a reason for, as an overloaded relay would. */
+  const setRefuseQuery = (refuse: typeof refuseQuery) => {
+    refuseQuery = refuse;
+  };
+  let unreachable = false;
+  /** No new connection opens until this is false again. */
+  const setUnreachable = (away: boolean) => {
+    unreachable = away;
+  };
   const conns = new Set<Conn>();
   const stored = yield* Queue.unbounded<NostrEvent>();
   const personOf = (pubkey: string) => people.get(pubkey);
@@ -499,6 +509,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       if (!conn.pubkey) return;
       if (type === "REQ") {
         const filters = rest as ReadonlyArray<Record<string, unknown>>;
+        const refusal = refuseQuery?.(filters);
+        if (refusal) return yield* send(conn, ["CLOSED", a, refusal]);
         conn.subs.set(a as string, filters);
         const seen = new Set<string>();
         for (const filter of filters) {
@@ -538,8 +550,11 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
     open: (url) =>
       Effect.gen(function* () {
         expect(url).toBe(RELAY_URL);
+        counter++;
+        if (unreachable)
+          return yield* new TeamRelayError({ reason: "unreachable", detail: "No answer." });
         const conn: Conn = {
-          challenge: `challenge-${++counter}`,
+          challenge: `challenge-${counter}`,
           pubkey: null,
           subs: new Map(),
           out: yield* Queue.unbounded<ReadonlyArray<unknown>, TeamRelayError>(),
@@ -900,6 +915,10 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
     setOnShareThread,
     setFailUnshareThread,
     setRefuseAppData,
+    setRefuseQuery,
+    setUnreachable,
+    /** How often a connection was tried, by anyone. */
+    connectionAttempts: () => counter,
     /** The ids of a key's live subscriptions. */
     subscriptionsOf: (pubkey: string) =>
       [...conns].flatMap((conn) => (conn.pubkey === pubkey ? [...conn.subs.keys()] : [])),
