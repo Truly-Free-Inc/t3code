@@ -10,9 +10,10 @@ import { resolveUserMessagePresentation } from "../userMessage.ts";
 import { isLinkedThreadWorking } from "../linkedThread.ts";
 import { mergeConversation } from "./teamRelayMessaging.ts";
 import {
+  createSharedThreadProjector,
   sharedThreadAccess,
+  sharedThreadActionState,
   sharedThreadOlderCursor,
-  sharedThreadProjection,
   sharedThreadRows,
 } from "./teamRelaySharedThreads.ts";
 
@@ -58,31 +59,40 @@ const comment = (createdAt: number, id: string, content: string) => ({
   attachments: [],
 });
 const project = (page: TeamRelayChatHistory, hostOffline = false) =>
-  sharedThreadProjection({
+  createSharedThreadProjector()({
     channel,
     people,
     items: mergeConversation([page], null),
     hostOffline,
     truncatedNote: "The rest is on the owner's computer.",
-    cache: new WeakMap(),
   });
 
 describe("sharedThreadRows", () => {
-  it("lists what others shared, not this person's own, bots' or deleted threads", () => {
+  it("lists what others shared and own threads with comments, not bots' or deleted ones", () => {
     const rows = sharedThreadRows(
       overview([
         channel,
         { ...channel, groupId: "t3-new", lastActivityAt: 5 },
         { ...channel, groupId: "t3-mine", owner: true },
+        {
+          ...channel,
+          groupId: "t3-mine-discussed",
+          owner: true,
+          members: [ME],
+          unreadCount: 2,
+          lastActivityAt: 1,
+          lastMessage: { author: OWNER, text: "Nice" },
+        },
         { ...channel, groupId: "t3-bot", botThread: true },
         { ...channel, groupId: "t3-gone", threadDeleted: true },
         { ...channel, groupId: "eng", kind: "private" },
       ]),
       { "g:t3-new": 20 },
     );
-    expect(rows.map((row) => [row.groupId, row.sharedBy])).toEqual([
-      ["t3-new", "Bob"],
-      ["t3-1", "Bob"],
+    expect(rows.map((row) => [row.groupId, row.sharedBy, row.unread])).toEqual([
+      ["t3-new", "Bob", true],
+      ["t3-1", "Bob", false],
+      ["t3-mine-discussed", null, true],
     ]);
   });
 });
@@ -102,11 +112,12 @@ describe("sharedThreadAccess", () => {
       promptWhenOnline: true,
       interrupt: false,
     });
+    expect(access({ owner: true })).toMatchObject({ level: "full", comment: true, prompt: false });
     expect(access({ threadDeleted: true })).toMatchObject({ deleted: true, comment: false });
   });
 });
 
-describe("sharedThreadProjection", () => {
+describe("createSharedThreadProjector", () => {
   it("reads as one conversation, with a resent message once and comments under their author", () => {
     const projection = project({
       messages: [comment(3, "c", "Nice")],
@@ -151,4 +162,35 @@ it("pages back from the oldest message or activity shown", () => {
   };
   expect(sharedThreadOlderCursor([page])).toBe(5);
   expect(sharedThreadOlderCursor([page, { ...page, hasMore: false }])).toBeNull();
+});
+
+it("follows an action until the owner's copy of The Hub answers it", () => {
+  const items = (outcome?: "done" | "refused") =>
+    mergeConversation(
+      [
+        {
+          messages: [],
+          activity:
+            outcome === undefined
+              ? []
+              : [
+                  activity(1, {
+                    _tag: "actionResult",
+                    actionId: "a-1",
+                    outcome,
+                    reason: "too old",
+                  }),
+                ],
+          hasMore: false,
+        },
+      ],
+      null,
+    );
+  expect(sharedThreadActionState(items(), null)).toBeNull();
+  expect(sharedThreadActionState(items(), "a-1")).toEqual({ state: "sending" });
+  expect(sharedThreadActionState(items("refused"), "a-1")).toEqual({
+    state: "refused",
+    reason: "too old",
+  });
+  expect(sharedThreadActionState(items("done"), "a-1")).toBeNull();
 });

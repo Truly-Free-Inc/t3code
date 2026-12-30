@@ -39,19 +39,25 @@ export interface SharedThreadRow {
   readonly key: string;
   readonly groupId: string;
   readonly title: string;
+  /** Who shared it; null for this person's own. */
   readonly sharedBy: string | null;
   /** The owner's copy of The Hub is running, so the agent can be messaged. */
   readonly hostOnline: boolean;
   readonly lastActivityAt: number;
+  /** Something happened since they last looked. */
+  readonly unread: boolean;
+  /** Comments they haven't read. */
   readonly unreadCount: number;
-  readonly mentionCount: number;
 }
 
-/** A thread this person owns is in their list already, and a bot's opens from its conversation. */
+/**
+ * A bot's thread opens from its conversation. This person's own is in their list already, so it
+ * shows here only once people have commented on it, which its own view doesn't show.
+ */
 const isListed = (channel: TeamRelayChatChannel) =>
   channel.kind === "t3_thread" &&
   channel.member &&
-  channel.owner !== true &&
+  (channel.owner !== true || channel.lastMessage !== undefined) &&
   channel.botThread !== true &&
   channel.threadDeleted !== true;
 
@@ -64,10 +70,12 @@ export const sharedThreadOwnerName = (
   return owner === undefined ? null : displayName(owner, overview.people);
 };
 
-/** Threads shared with this person, newest activity first. */
+/** Threads other people shared, and this person's own with comments, newest activity first. */
 export function sharedThreadRows(
   overview: TeamRelayChatOverview,
   pings: Readonly<Record<string, number>> = {},
+  /** The one on screen is being read. */
+  openGroupId: string | null = null,
 ): ReadonlyArray<SharedThreadRow> {
   return overview.channels
     .filter(isListed)
@@ -77,16 +85,22 @@ export function sharedThreadRows(
         key,
         groupId: channel.groupId,
         title: channel.name,
-        sharedBy: sharedThreadOwnerName(channel, overview),
+        sharedBy: channel.owner === true ? null : sharedThreadOwnerName(channel, overview),
         hostOnline: channel.hostOnline === true,
         lastActivityAt: Math.max(channel.lastActivityAt, pings[key] ?? 0),
-        unreadCount: channel.unreadCount ?? 0,
-        mentionCount: channel.mentionCount ?? 0,
+        unread:
+          channel.groupId !== openGroupId &&
+          ((channel.unreadCount ?? 0) > 0 || (pings[key] ?? 0) > channel.lastActivityAt),
+        unreadCount: channel.groupId === openGroupId ? 0 : (channel.unreadCount ?? 0),
       };
     })
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.title.localeCompare(b.title));
 }
 
+/**
+ * What this person can do from the shared view. An owner can only comment here: they message
+ * their agent, stop it and answer it in their own thread.
+ */
 export interface SharedThreadAccess {
   readonly level: TeamRelayThreadShareLevel;
   readonly deleted: boolean;
@@ -119,7 +133,9 @@ export function sharedThreadAccess(input: {
     }) === false;
   const allowed = (action: Parameters<typeof teamRelayThreadActionAllowed>[1]) =>
     !deleted && teamRelayThreadActionAllowed(level, action);
-  const promptWhenOnline = allowed("send_prompt");
+  const agentAllowed = (action: Parameters<typeof teamRelayThreadActionAllowed>[1]) =>
+    channel.owner !== true && allowed(action);
+  const promptWhenOnline = agentAllowed("send_prompt");
   return {
     level,
     deleted,
@@ -127,8 +143,8 @@ export function sharedThreadAccess(input: {
     comment: allowed("comment"),
     prompt: promptWhenOnline && !hostOffline,
     promptWhenOnline,
-    interrupt: allowed("interrupt") && !hostOffline,
-    answer: allowed("answer_approval") && !hostOffline,
+    interrupt: agentAllowed("interrupt") && !hostOffline,
+    answer: agentAllowed("answer_approval") && !hostOffline,
   };
 }
 
@@ -155,18 +171,23 @@ export function sharedThreadRequests(items: ReadonlyArray<MessagingTimelineItem>
   return [...latest.values()].filter((request) => request.status === "pending");
 }
 
-/** The host's refusal of the newest of these actions, or null while it hasn't refused it. */
-export function sharedThreadRefusal(
+/**
+ * What became of an action sent to the owner's copy of The Hub: null once it's done, or when
+ * there is none.
+ */
+export function sharedThreadActionState(
   items: ReadonlyArray<MessagingTimelineItem>,
   actionId: string | null,
-): { readonly reason: string | null } | null {
+): { readonly state: "sending" } | { readonly state: "refused"; readonly reason: string } | null {
   if (actionId === null) return null;
   for (const item of items) {
     const activity = item.kind === "activity" ? item.entry.activity : null;
     if (activity?._tag === "actionResult" && activity.actionId === actionId)
-      return activity.outcome === "done" ? null : { reason: activity.reason ?? null };
+      return activity.outcome === "done"
+        ? null
+        : { state: "refused", reason: activity.reason ?? "" };
   }
-  return null;
+  return { state: "sending" };
 }
 
 const WORKING: ReadonlySet<string> = new Set(["preparing", "starting", "running", "waiting"]);
@@ -208,14 +229,9 @@ function activeRun(
 }
 
 /** Rows by the relay entry they came from, so an unchanged one keeps its identity. */
-export type SharedThreadRowCache = WeakMap<object, OrchestrationV2ProjectedTurnItem>;
+type SharedThreadRowCache = WeakMap<object, OrchestrationV2ProjectedTurnItem>;
 
-/**
- * The shared thread as its timeline draws it: the mirrored messages, with people's comments where
- * they were made. A message sent twice (once as it happened, once when the thread was shared
- * again) shows once, at its earliest time.
- */
-export function sharedThreadProjection(input: {
+interface SharedThreadProjectionInput {
   readonly channel: Pick<TeamRelayChatChannel, "groupId" | "name">;
   readonly people: TeamRelayChatOverview["people"];
   /** From `mergeConversation`. */
@@ -223,8 +239,23 @@ export function sharedThreadProjection(input: {
   readonly hostOffline: boolean;
   /** Ends a message that was too long to send whole. */
   readonly truncatedNote: string;
-  readonly cache: SharedThreadRowCache;
-}): OrchestrationV2ThreadProjection {
+}
+
+/** Projects one open shared thread, again and again as it grows. Make one per open view. */
+export function createSharedThreadProjector() {
+  const cache: SharedThreadRowCache = new WeakMap();
+  return (input: SharedThreadProjectionInput) => sharedThreadProjection(input, cache);
+}
+
+/**
+ * The shared thread as its timeline draws it: the mirrored messages, with people's comments where
+ * they were made. A message sent twice (once as it happened, once when the thread was shared
+ * again) shows once, at its earliest time.
+ */
+function sharedThreadProjection(
+  input: SharedThreadProjectionInput,
+  cache: SharedThreadRowCache,
+): OrchestrationV2ThreadProjection {
   const threadId = ThreadId.make(input.channel.groupId);
   const rows: OrchestrationV2ProjectedTurnItem[] = [];
   const shown = new Set<string>();
@@ -237,10 +268,10 @@ export function sharedThreadProjection(input: {
       | { readonly role: "user"; readonly text: string; readonly commenter?: string },
   ) => {
     const position = rows.length;
-    const cached = input.cache.get(source);
+    const cached = cache.get(source);
     if (cached !== undefined) {
       const next = cached.position === position ? cached : { ...cached, position };
-      input.cache.set(source, next);
+      cache.set(source, next);
       rows.push(next);
       return;
     }
@@ -295,7 +326,7 @@ export function sharedThreadProjection(input: {
                   }),
             },
     };
-    input.cache.set(source, made);
+    cache.set(source, made);
     rows.push(made);
   };
   for (const item of input.items) {
