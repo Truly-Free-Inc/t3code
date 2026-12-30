@@ -52,7 +52,7 @@ interface Candidate {
 }
 
 /** One line each in every description, in this order, so a track starts without a new offer. */
-export const HUDDLE_LINES = ["audio", "camera", "screen"] as const;
+const HUDDLE_LINES = ["audio", "camera", "screen"] as const;
 export type HuddleLine = (typeof HUDDLE_LINES)[number];
 export type HuddleTracks = Readonly<Record<HuddleLine, HuddleTrack | null>>;
 export const NO_TRACKS: HuddleTracks = { audio: null, camera: null, screen: null };

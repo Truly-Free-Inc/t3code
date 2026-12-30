@@ -222,7 +222,7 @@ export const comesFirst = (a: PingHuddleRef, b: PingHuddleRef) =>
   a.startedAt === b.startedAt ? a.huddleId < b.huddleId : a.startedAt < b.startedAt;
 
 /** The order in which people keep their place when too many joined at once. */
-export const byArrival = (a: PingHuddleParticipant, b: PingHuddleParticipant) =>
+const byArrival = (a: PingHuddleParticipant, b: PingHuddleParticipant) =>
   a.joinedAt - b.joinedAt || (a.sessionId < b.sessionId ? -1 : 1);
 
 /** Who is in which huddle, by the signals heard so far. */
