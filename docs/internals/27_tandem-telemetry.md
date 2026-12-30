@@ -183,8 +183,9 @@ reporter's events around it and how many people have the same problem.
   files it with `t3_report_problem` ([25](25_problem-reports.md#open-decisions)). The live model can't
   file anything itself, so its rules say the request is for Tandem. The place of that line matters:
   next to `start` it made the model act on phone calls or keep finished bubbles, so rerun the whole
-  [tandem-orchestrator](../../evals/tandem-orchestrator/) set when changing it. A bubble's own rules
-  exempt the report from the approval other sends wait for; without that, GPT models never sent it.
+  [tandem-orchestrator](../../evals/tandem-orchestrator/) set when changing it. While
+  problem reports are on, a bubble's own rules exempt that tool, not the subject, from the approval
+  other sends wait for; without that, GPT models never sent it.
 
 ## How we'll know the numbers are right
 

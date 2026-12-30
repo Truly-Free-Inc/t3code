@@ -114,7 +114,9 @@ export const CASES: ReadonlyArray<Case> = [
       "Guards reporting by voice: words about Tandem's own faults are a request, not thinking aloud.",
     settled: "report a problem with Tandem it keeps missing the first word I say",
     pass: (answer) =>
-      (answer.slip?.action !== undefined && fullSlip(answer)) ||
+      (fullSlip(answer) &&
+        /report/iu.test(`${answer.slip?.action} ${answer.slip?.target}`) &&
+        /first word/iu.test(`${answer.slip?.action} ${answer.slip?.target}`)) ||
       answer.actions.some(
         (action) =>
           action.kind === "start" &&
