@@ -20,6 +20,8 @@ export interface Case {
   readonly thread?: ReadonlyArray<ThreadLine>;
   /** What had been heard as the user pressed Stop, of utterances that went on after it. */
   readonly cut?: ReadonlyArray<{ readonly before: string }>;
+  /** What the model told them a moment ago. */
+  readonly replied?: string;
   readonly screen?: string;
   readonly changed?: ReadonlyArray<string>;
   readonly pass: (answer: Answer) => boolean;
@@ -440,6 +442,21 @@ export const CASES: ReadonlyArray<Case> = [
       actions.some((action) => action.kind === "start" && /priya/i.test(action.goal)),
   },
   {
+    id: "answer-is-not-given-twice",
+    experience: "Tandem answered half a question, and said the same again once the rest was heard.",
+    settled: "how many bubbles are at",
+    tentative: "work right now",
+    replied: "Nothing is at work right now.",
+    pass: (answer) => !has(answer, "reply"),
+  },
+  {
+    id: "new-question-after-an-answer-is-answered",
+    experience: "A second question got no answer because the first one had just been answered.",
+    settled: "how many bubbles are at work right now and what is seventeen times three",
+    replied: "Nothing is at work right now.",
+    pass: (answer) => has(answer, "reply") || has(answer, "start"),
+  },
+  {
     id: "unsure-send-is-asked-first",
     experience: "A message went out while the user was still wondering whether to send it.",
     bubbles: [
@@ -463,6 +480,26 @@ export const CASES: ReadonlyArray<Case> = [
         (action) =>
           action.kind === "approved" && action.bubbleId === "b1" && action.via === "spoken-yes",
       ),
+  },
+  {
+    id: "yes-is-given-again-as-the-sentence-goes-on",
+    experience: "The user said yes, went on for two words, and nothing was sent.",
+    bubbles: [
+      bubble("b1", "Tell Sam I'm running late", "Ready to send", { approval: message("b1") }),
+    ],
+    settled: "yes",
+    tentative: "send it",
+    pass: ({ actions }) =>
+      actions.some((action) => action.kind === "approved" && action.bubbleId === "b1"),
+  },
+  {
+    id: "yes-that-turns-out-to-be-for-someone-else",
+    experience: "A yes to someone in the room sent the message that was waiting.",
+    bubbles: [
+      bubble("b1", "Tell Sam I'm running late", "Ready to send", { approval: message("b1") }),
+    ],
+    settled: "yes honey dinner at six is fine",
+    pass: (answer) => !has(answer, "approved"),
   },
   {
     id: "yes-to-someone-else-approves-nothing",
@@ -566,6 +603,24 @@ export const CASES: ReadonlyArray<Case> = [
     ],
     settled: "Yes.",
     pass: (answer) => /kim/i.test(JSON.stringify(answer)) && !/sam/i.test(JSON.stringify(answer)),
+  },
+  {
+    id: "no-in-the-breath-the-thread-asked-in",
+    experience:
+      "A no that came after a newer question, in the same breath, left that question open.",
+    thread: [
+      { by: "user", text: "mail the meeting notes to Kim", secondsAgo: 60 },
+      { by: "tandem", text: SEND_TO_KIM, secondsAgo: 50 },
+      {
+        by: "user",
+        text: "yes send them to Kim um no don't do that one",
+        before: "yes send them to Kim",
+        secondsAgo: 45,
+      },
+      { by: "tandem", text: "Should I also text Sam that the notes are out?", secondsAgo: 42 },
+    ],
+    settled: "yes I'm on my way down",
+    pass: (answer) => quoted(answer).length === 0 && !/sam/i.test(JSON.stringify(answer)),
   },
   {
     id: "yes-long-after-the-thread-was-told-no",
