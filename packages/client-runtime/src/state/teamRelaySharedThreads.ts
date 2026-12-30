@@ -23,6 +23,8 @@ import {
   type TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts/teamRelayChat";
 import * as DateTime from "effect/DateTime";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import type { TeamRelayLiveState } from "./teamRelay.ts";
 import { displayName, type MessagingTimelineItem } from "./teamRelayMessaging.ts";
@@ -95,6 +97,20 @@ export function sharedThreadRows(
       };
     })
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.title.localeCompare(b.title));
+}
+
+/** The rows a search of the Threads list keeps: by title, or by who shared it. */
+export function matchSharedThreadRows(
+  rows: ReadonlyArray<SharedThreadRow>,
+  query: string,
+): ReadonlyArray<SharedThreadRow> {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return rows;
+  return rows.filter(
+    (row) =>
+      row.title.toLowerCase().includes(needle) ||
+      row.sharedBy?.toLowerCase().includes(needle) === true,
+  );
 }
 
 /**
@@ -188,6 +204,37 @@ export function sharedThreadActionState(
         : { state: "refused", reason: activity.reason ?? "" };
   }
   return { state: "sending" };
+}
+
+/** The line above the composer: why the agent can't be messaged, or how the last action is doing. */
+export function sharedThreadStatus(
+  input: {
+    readonly access: SharedThreadAccess;
+    readonly action: ReturnType<typeof sharedThreadActionState>;
+    /** The owner's name. */
+    readonly owner: string;
+  },
+  resolve: M = mSource,
+): string | null {
+  const { access, action } = input;
+  const name = input.owner;
+  if (access.deleted)
+    return resolve(msg("The owner deleted this thread. You can still read it here."));
+  if (access.hostOffline)
+    return access.promptWhenOnline
+      ? resolve(
+          msg`${{ name }}'s copy of The Hub is offline. You can comment now and message the agent when it's back.`,
+        )
+      : resolve(
+          msg`${{ name }}'s copy of The Hub is offline. New messages show up when it's back.`,
+        );
+  if (action?.state === "refused")
+    return action.reason === ""
+      ? resolve(msg("That didn't go through."))
+      : resolve(msg`That didn't go through: ${{ reason: action.reason }}`);
+  return action?.state === "sending"
+    ? resolve(msg`Sending to ${{ name }}'s copy of The Hub…`)
+    : null;
 }
 
 const WORKING: ReadonlySet<string> = new Set(["preparing", "starting", "running", "waiting"]);

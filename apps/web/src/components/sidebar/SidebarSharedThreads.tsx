@@ -1,4 +1,7 @@
-import type { SharedThreadRow } from "@t3tools/client-runtime/state/team-relay-shared-threads";
+import {
+  matchSharedThreadRows,
+  type SharedThreadRow,
+} from "@t3tools/client-runtime/state/team-relay-shared-threads";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
@@ -39,22 +42,17 @@ export function SidebarSharedThreads({
   const gt = useGT();
   const { environmentId, openGroupId, rows } = useSharedThreadRows();
   const [expanded, setExpanded] = useLocalStorage(EXPANDED_KEY, true, Schema.Boolean);
-  const needle = searchQuery.trim().toLowerCase();
-  const matching = rows.filter(
-    (row) =>
-      needle === "" ||
-      row.title.toLowerCase().includes(needle) ||
-      row.sharedBy?.toLowerCase().includes(needle) === true,
-  );
+  const searching = searchQuery.trim() !== "";
+  const matching = matchSharedThreadRows(rows, searchQuery);
   if (environmentId === null || matching.length === 0) return fallback;
-  const open = needle !== "" || expanded;
+  const open = searching || expanded;
   const shown = open
     ? matching
     : matching.filter((row) => row.unread || row.groupId === openGroupId);
   return (
     <section aria-label={gt`Shared threads`} className="mb-2 grid gap-px">
       <CollapsibleSectionHeader
-        {...(needle === "" ? { expanded, onClick: () => setExpanded(!expanded) } : {})}
+        {...(!searching ? { expanded, onClick: () => setExpanded(!expanded) } : {})}
         accessory={
           <span className="shrink-0 text-2xs tabular-nums opacity-75">{matching.length}</span>
         }

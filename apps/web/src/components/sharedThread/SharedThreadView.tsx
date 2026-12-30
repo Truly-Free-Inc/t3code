@@ -5,6 +5,7 @@ import {
   sharedThreadOlderCursor,
   sharedThreadOwnerName,
   sharedThreadRequests,
+  sharedThreadStatus,
   type SharedThreadAccess,
 } from "@t3tools/client-runtime/state/team-relay-shared-threads";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
@@ -552,21 +553,10 @@ function SharedThreadComposer({
   readonly onAnswer: (requestId: string, decision: "accept" | "decline") => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [commenting, setCommenting] = useState(false);
   const prompting = access.prompt && !commenting;
-  const status = access.deleted
-    ? gt`The owner deleted this thread. You can still read it here.`
-    : access.hostOffline
-      ? access.promptWhenOnline
-        ? gt`${{ name: owner }}'s copy of The Hub is offline. You can comment now and message the agent when it's back.`
-        : gt`${{ name: owner }}'s copy of The Hub is offline. New messages show up when it's back.`
-      : action?.state === "refused"
-        ? action.reason
-          ? gt`That didn't go through: ${{ reason: action.reason }}`
-          : gt`That didn't go through.`
-        : action?.state === "sending"
-          ? gt`Sending to ${{ name: owner }}'s copy of The Hub…`
-          : null;
+  const status = sharedThreadStatus({ access, action, owner }, m);
   return (
     <div className="chat-composer-lane flex shrink-0 flex-col gap-2 pt-1.5 pb-4 sm:pt-2 sm:pb-5">
       <div className="chat-content-lane grid gap-2">
