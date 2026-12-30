@@ -731,6 +731,7 @@ export const make = Effect.gen(function* () {
       },
       refused: yield* refusals.open,
       saidBefore: TandemTranscript.saidBeforeLast(words, read.words),
+      heardFrom: approving.words[0]?.at,
     };
     const before = yield* SubscriptionRef.get(state);
     const { board } = before;

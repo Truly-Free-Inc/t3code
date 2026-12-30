@@ -309,27 +309,37 @@ export const usesOf = (
 export interface No {
   readonly at: number;
   readonly step: Step;
-  /** Nobody knows whom that step was for. */
-  readonly unnamed: boolean;
+  /** What else it is a no to: other texts for the same person, or steps for anyone at all. */
+  readonly covers: "step" | "person" | "anyone";
+  /** It may have been none, so older words make a question instead of nothing. */
+  readonly asks: boolean;
 }
 
 /** The questions among these, now that the user said no to them. */
-export const noTo = (records: Records, at: number): ReadonlyArray<No> =>
-  records.filter(isAsked).map(({ approval, tried }) => ({
-    at,
-    step: stepOf(approval),
-    unnamed: tried?.unnamed === true,
-  }));
+export const noTo = (
+  records: Records,
+  at: number,
+  /** Other work came with it, and these are its steps. */
+  instead?: Records,
+): ReadonlyArray<No> =>
+  records.filter(isAsked).flatMap(({ approval, tried }): ReadonlyArray<No> => {
+    const no = { at, step: stepOf(approval) };
+    // Nobody knows whom that step was for.
+    if (tried?.unnamed === true) return [{ ...no, covers: "anyone", asks: true }];
+    const next = (instead ?? []).filter((one) => sameEnd(one.approval, approval));
+    // The step only moved.
+    if (next.some((one) => same(one.approval.what, approval.what))) return [];
+    return [{ ...no, covers: next.length > 0 ? "step" : "person", asks: instead !== undefined }];
+  });
 
-/** Every no to this step, and every one that may have been: each uses up the words from before it. */
-export const noesTo = (noes: ReadonlyArray<No>, step: Step) => ({
-  sure: noes.filter((no) => !no.unnamed && sameEnd(no.step, step)),
-  unsure: noes.filter((no) => no.unnamed && no.step.action === step.action),
-});
-
-/** Whether one of these is for the step that got the no. */
-export const isInstead = (records: Records, { unnamed, step }: No) =>
-  !unnamed && records.some(({ approval }) => sameEnd(approval, step));
+/** Every no to this step. Each uses up the words from before it, as doing the step does. */
+export const noesTo = (noes: ReadonlyArray<No>, step: Step) =>
+  noes.filter(
+    (no) =>
+      no.step.action === step.action &&
+      (no.covers === "anyone" ||
+        (sameEnd(no.step, step) && (no.covers === "person" || same(no.step.what, step.what)))),
+  );
 
 /** Words from before this are used up. Uses known to rest on other words than `by` don't matter. */
 export const spentAt = (uses: ReadonlyArray<Use>, by?: By) =>

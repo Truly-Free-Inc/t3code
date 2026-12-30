@@ -129,6 +129,8 @@ export interface ApplyContext {
   readonly readTo?: number | undefined;
   /** A bubble dropped with its question is a no to what they said up to here. */
   readonly saidBefore?: number | undefined;
+  /** When the oldest word was said that a quote can be of. */
+  readonly heardFrom?: number | undefined;
   /** The calls that were refused and that nobody was asked about yet. */
   readonly refused?: ReadonlyArray<Records.Tried & { readonly bubbleId: string }>;
 }
@@ -580,16 +582,17 @@ const groundFor = (
   context: ApplyContext,
 ) => {
   const uses = Records.usesOf(state, step);
-  const { sure, unsure } = Records.noesTo(state.noes, step);
+  // Once everything from before a no is forgotten, no quote can be of that.
+  const noes = Records.noesTo(state.noes, step).filter(({ at }) => at >= (context.heardFrom ?? 0));
+  const sure = noes.filter(({ asks }) => !asks);
   const before = context.ground(words, uses);
   const since = sure.length === 0 ? before : context.ground(words, [...uses, ...sure]);
   // Without a quote they may have asked for it anew, which is theirs to confirm.
   const saidNo = since === undefined && before?.from !== undefined;
-  // A no that may have been to another step leaves this one theirs to confirm, too.
   const ground =
-    since === undefined || unsure.length === 0
+    since === undefined || noes.length === sure.length
       ? since
-      : context.ground(words, [...uses, ...sure, ...unsure]);
+      : context.ground(words, [...uses, ...noes]);
   return { ground, saidNo };
 };
 
@@ -941,25 +944,30 @@ const applySlip = (
   );
 };
 
-/** The questions that went with a bubble got a no, unless the same step took their place. */
+/** The questions that went with a bubble got a no. Beside other work it can be a correction or a move. */
 const withDropped = (
   before: SessionState,
   now: SessionState,
+  { actions }: TandemDecision,
   popped: ReadonlySet<string>,
   { saidBefore }: ApplyContext,
 ): SessionState => {
   if (saidBefore === undefined) return now;
+  const isWork = ({ kind }: TandemAction) =>
+    kind === "start" || kind === "add" || kind === "steer" || kind === "merge";
+  const instead =
+    actions.some(isWork) || now.nextBubble !== before.nextBubble
+      ? [...now.work].flatMap(([id, { approvals }]) => {
+          const old = new Set(before.work.get(id)?.approvals.map(({ approval }) => approval.id));
+          return approvals.filter(({ approval }) => !old.has(approval.id));
+        })
+      : undefined;
   const gone = [...popped].filter((id) => bubbleOf(now, id) === undefined);
-  const noes = gone.flatMap((id) =>
-    Records.noTo(before.work.get(id)?.approvals ?? NO_APPROVALS, saidBefore),
-  );
-  const instead = [...now.work].flatMap(([id, { approvals }]) => {
-    const old = new Set(before.work.get(id)?.approvals.map(({ approval }) => approval.id));
-    return approvals.filter(({ approval }) => !old.has(approval.id));
-  });
   return withNoes(
     now,
-    noes.filter((no) => !Records.isInstead(instead, no)),
+    gone.flatMap((id) =>
+      Records.noTo(before.work.get(id)?.approvals ?? NO_APPROVALS, saidBefore, instead),
+    ),
   );
 };
 
@@ -1009,7 +1017,7 @@ export const applyDecision = (
     next = applied.state;
     effects.push(...applied.effects);
   }
-  const dropped = withDropped(state, next, popped, context);
+  const dropped = withDropped(state, next, decision, popped, context);
   if (decision.slip === undefined) return { state: dropped, effects };
   // Any other action already says what the new words ask for, so the slip starts nothing.
   if (decision.actions.some(({ kind }) => kind !== "keep" && kind !== "pop")) {
@@ -1023,7 +1031,7 @@ export const applyDecision = (
   }
   const slipped = applySlip(next, decision.slip, decision.id, context);
   return {
-    state: withDropped(state, slipped.state, popped, context),
+    state: withDropped(state, slipped.state, decision, popped, context),
     effects: [...effects, ...slipped.effects],
   };
 };

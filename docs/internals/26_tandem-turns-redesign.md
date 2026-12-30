@@ -326,9 +326,10 @@ before the handler):
 - **A no to a step uses up what was said about it before,** as doing the step does, so a later decision
   on those words neither takes the step nor asks again, in whichever bubble. A no on the card and
   closing the bubble count from the click. A decision that drops the bubble uses up everything before
-  the utterance it was dropped in, unless it puts the same step in its place, which is a correction.
-  A question in a refused call's words names nobody, so after a no to it every step of that kind is
-  asked about if it rests on older words. Asked for in new words, a step is approved as usual.
+  the utterance it was dropped in. Where it isn't sure what the no was to, older words make a
+  question instead: when other work came with it, as that can be a correction or a move, and when the
+  question was in a refused call's words, which name nobody. After a correction only the replaced text
+  is asked about. Asked for in new words, a step is approved as usual.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused

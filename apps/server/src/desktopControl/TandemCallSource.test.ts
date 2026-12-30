@@ -1432,8 +1432,41 @@ it.effect.each([
     yield* Queue.take(launched);
     yield* TestClock.adjust("5 seconds");
     assert.deepStrictEqual(yield* told, []);
-    assert.isUndefined((yield* session.board).bubbles.at(-1)!.approval?.approved);
+    const { approval } = (yield* session.board).bubbles.at(-1)!;
+    assert.isUndefined(approval?.approved);
+    // Beside other work it may have been a move, so it is not dropped silently.
+    assert.strictEqual(approval !== undefined, no !== "closed");
   }).pipe(Effect.scoped),
+);
+
+it.effect.each(["start", "slip"] as const)(
+  "the text that a correction replaced is a question if it comes up again: %s",
+  (how) =>
+    Effect.gen(function* () {
+      const { hears, decides, frame, session, launched } = yield* texting;
+      yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
+      yield* decides("c1", "d2", 2, ask());
+      yield* hears("c1", 3, "no say I'm ill", { utterance: 3, final: true });
+      const clear = { ...SEND_SAM, what: "I'm ill", words: "no say I'm ill" };
+      if (how === "start")
+        yield* decides("c1", "d3", 3, POP, { kind: "start", goal: "Say I'm ill", clear });
+      else {
+        const slip = { action: "tell", target: "Sam I'm ill", clear };
+        const heard = { rev: 3, settled: 0, tentative: true, audioMs: 300 };
+        yield* frame("c1", {
+          type: "decision",
+          decision: { id: "d3", heard, actions: [POP], slip },
+        });
+      }
+      yield* Queue.take(launched);
+      yield* decides("c1", "d4", 3, tellSam("send it to Sam"));
+      yield* Queue.take(launched);
+      yield* TestClock.adjust("5 seconds");
+      const [ill, late] = (yield* session.board).bubbles.map(({ approval }) => approval);
+      assert.isDefined(ill?.approved);
+      assert.deepInclude(late, SEND_SAM);
+      assert.isUndefined(late?.approved);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("a new version of a step in one breath with its No is no No to that step", () =>
