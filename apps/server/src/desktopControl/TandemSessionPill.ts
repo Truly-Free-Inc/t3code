@@ -9,15 +9,13 @@ import * as Stream from "effect/Stream";
 import type { PillEvent } from "./DesktopControl.ts";
 import { SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
-import type { CallLine } from "./TandemCallSource.ts";
+import type { CallLine, MicrophoneLine } from "./TandemCallSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 
 /** What only the server knows about the pill; what is left out stays as it is. */
 export interface PillMood {
   readonly sleeping?: boolean;
   readonly asking?: boolean;
-  /** Only for a microphone that is on when this arrives: the user may have closed it meanwhile. */
-  readonly whileOn?: true;
 }
 
 interface Pill {
@@ -32,16 +30,18 @@ interface Pill {
   readonly mood: (mood: PillMood) => Effect.Effect<void, DesktopControlUnavailableError>;
   /** One line about the screen. */
   readonly screen: Effect.Effect<string | undefined>;
+  /** The pill opened, so a request about the screen is coming. */
+  readonly watch: Effect.Effect<void>;
   /** The words reached whoever acts on them, so batches chosen from now on are up to date. */
   readonly reached: (
     event: Extract<PillEvent, { readonly generation: number }>,
   ) => Effect.Effect<void>;
   /** Today's path: the words go to the pill's thread. */
   readonly toThread: (text: string) => Effect.Effect<void>;
-  /** For the cluster call the helper holds; absent where it can't hold one. */
+  /** The helper reads these lines at once, even during a batch; absent where there is no pill. */
   readonly call?:
     | {
-        readonly send: (line: CallLine) => Effect.Effect<void>;
+        readonly send: (line: CallLine | MicrophoneLine) => Effect.Effect<void>;
         /** The helper ended, and its connection with it. */
         readonly gone: Stream.Stream<void>;
       }
@@ -83,6 +83,10 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   });
 
   const listen = Effect.fn("TandemSessionPill.listen")(function* (state: TandemListeningState) {
+    if (state === "off" && pill.call !== undefined) {
+      yield* pill.call.send({ microphone: state });
+      return false;
+    }
     // First, so no word is taken between the microphone going on and the pill falling asleep.
     if (state !== "off") yield* pill.mood({ sleeping: state === "sleeping" });
     const listening = yield* pill.listen(state !== "off");
@@ -107,15 +111,23 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "reply":
           return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH), output.subjectChanged);
         case "listen":
-          return pill
-            .mood({ sleeping: output.state === "sleeping", whileOn: true })
-            .pipe(Effect.ignore);
+          return Effect.void;
         case "decided":
           return Effect.flatMap(session.board, status);
         case "last-resort":
           return pill.toThread(output.text);
       }
     }),
+    Effect.forkScoped,
+  );
+
+  // On its own, as a reply waits for a batch and the microphone must not.
+  yield* session.outputs.pipe(
+    Stream.runForEach((output) =>
+      output.kind === "listen" && pill.call !== undefined
+        ? pill.call.send({ microphone: output.state })
+        : Effect.void,
+    ),
     Effect.forkScoped,
   );
 
@@ -141,7 +153,8 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "opened":
           yield* session.opened;
           yield* look;
-          return false;
+          yield* aside(pill.watch);
+          return true;
         case "transcript":
           if ((yield* Ref.getAndSet(speaking, event.id)) !== event.id) yield* look;
           yield* session.hear({ ...wordsOf(event), final: false });

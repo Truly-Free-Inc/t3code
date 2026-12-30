@@ -471,7 +471,9 @@ export class MacHelper extends Context.Service<
       mood: TandemSessionPill.PillMood,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** For the cluster call, whose connection the helper holds; absent where it can't. */
-    readonly call?: (line: TandemCallSource.CallLine) => Effect.Effect<void>;
+    readonly call?: (
+      line: TandemCallSource.CallLine | TandemCallSource.MicrophoneLine,
+    ) => Effect.Effect<void>;
     /** How the agent cursor looks: a TandemCursorStyle and a `#rrggbb` colour. */
     readonly cursor: (
       style: TandemCursorStyle,
@@ -2040,7 +2042,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const watchScreen = Effect.fn("DesktopControl.watchScreen")(function* () {
     yield* Ref.set(pillOpen, true);
     const info = yield* ready;
-    if (!info.screenRecording) return;
+    // It can have closed while the helper was busy.
+    if (!info.screenRecording || !(yield* Ref.get(pillOpen))) return;
     const index = displayOf(info.displays, info.pointer);
     const display = info.displays[index === -1 ? 0 : index];
     if (display === undefined) return;
@@ -2110,6 +2113,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.map(({ front }) => (front === null ? undefined : `Front app: ${front.name}`)),
       Effect.orElseSucceed(() => undefined),
     ),
+    watch: watchScreen().pipe(Effect.ignore),
     listen: helper.listening,
     mood: helper.sessionPill ?? (() => Effect.void),
     reply: Effect.fnUntraced(function* (text, subjectChanged) {
@@ -2752,8 +2756,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     sleeping = false,
   ) {
     yield* admit(caller);
-    yield* ready;
     const live = sessionPill !== undefined && (yield* sessionPill.session.on) ? sessionPill : null;
+    // The session turns the microphone off without waiting for a batch.
+    if (live === null || on) yield* ready;
     if (sleeping && live === null) {
       return yield* unavailable(
         "Tandem can only sleep while its live session is on (Settings > Tandem). Turn listening off instead.",
@@ -3260,7 +3265,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "session-pill", ...mood }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   // No id and no reply, and read at once: a request can be running for a while.
   const call = Effect.fn("MacHelper.call")(
-    function* (line: TandemCallSource.CallLine) {
+    function* (line: TandemCallSource.CallLine | TandemCallSource.MicrophoneLine) {
       const running = yield* Ref.get(current);
       if (Option.isNone(running)) return;
       const text = yield* encodeRequest(line);

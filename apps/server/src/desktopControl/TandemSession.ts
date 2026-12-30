@@ -444,7 +444,7 @@ export const make = Effect.gen(function* () {
   });
 
   /** The helper sends a version again until it is told of its arrival, by then perhaps an old one. */
-  const isOld = (words: Words) => {
+  const isOld = (words: Words, path: TandemBoard["path"]) => {
     const rev = words.call?.rev ?? words.rev;
     if (rev === undefined) return Effect.succeed(false);
     const key = `${words.call?.callId ?? "mac"} ${words.id}`;
@@ -453,6 +453,8 @@ export const make = Effect.gen(function* () {
       if (last !== undefined && (rev < last.rev || (rev === last.rev && last.final))) {
         return [true, all];
       }
+      // The pill's thread sorts out the versions it is given itself.
+      if (path === "thread") return [false, all];
       const others = all.filter((one) => one !== last);
       return [false, [...others.slice(-50), { key, rev, final: words.final }]];
     });
@@ -460,8 +462,7 @@ export const make = Effect.gen(function* () {
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
     const { board } = yield* SubscriptionRef.get(state);
-    // The pill's thread sorts out versions itself.
-    if (board.path !== "thread" && (yield* isOld(words))) return true;
+    if (yield* isOld(words, board.path)) return true;
     // Asleep, nothing said goes any further, not even into memory.
     if (!words.typed && board.listening === "sleeping") return true;
     const at = yield* Clock.currentTimeMillis;

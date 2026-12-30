@@ -12,7 +12,11 @@ import {
   type TandemCallGrant,
   TANDEM_CALL_PROTOCOL,
 } from "@t3tools/contracts/tandemCall";
-import type { TandemBoard, TandemBubble } from "@t3tools/contracts/tandemSession";
+import type {
+  TandemBoard,
+  TandemBubble,
+  TandemListeningState,
+} from "@t3tools/contracts/tandemSession";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -43,6 +47,7 @@ const ASK_AGAIN_LATER = Duration.minutes(5);
 
 /** Nobody needed it any more, so the next one waits until somebody does. */
 const RELEASED = "released";
+const DROPPED = "dropped";
 /** Whose call it was is no longer known. */
 const ACCOUNT_CHANGED = "account-changed";
 
@@ -84,6 +89,11 @@ export type CallLine =
   | { readonly callId: string; readonly stay: true }
   | { readonly callId: string; readonly frame: TandemCallClientFrame }
   | { readonly callId: string; readonly close: true };
+
+/** What the session decided about a microphone that is on. It never turns one on. */
+export interface MicrophoneLine {
+  readonly microphone: TandemListeningState;
+}
 
 /** What a new call has to know, as a connection remembers nothing. */
 export interface CallStart {
@@ -167,7 +177,7 @@ const boardChanges = (
   removed: before.flatMap(({ id }) => (now.some((bubble) => bubble.id === id) ? [] : [id])),
 });
 
-/** `drops`: how many calls in a row ended soon after they were asked for, and this one. */
+/** `drops`: how many calls dropped soon after they were asked for since one lasted, and this one. */
 const againAfter = (reason: string, drops: number): Duration.Duration => {
   switch (reason) {
     case "busy":
@@ -203,6 +213,7 @@ export const make = Effect.gen(function* () {
     /** Whether the microphone is on. `at` starts the wait for an idle connection over. */
     const wanted = yield* SubscriptionRef.make({ on: false, at: 0 });
     const account = { bound: false, changes: 0 };
+    let helpersGone = 0;
     // A hello and the board after it leave in order.
     const telling = yield* Semaphore.make(1);
 
@@ -217,6 +228,8 @@ export const make = Effect.gen(function* () {
         now?.id === id ? [now, undefined] : [undefined, now],
       );
       if (call === undefined) return;
+      // Whoever asks from here on asks for the next call.
+      yield* Queue.clear(nudge);
       yield* Effect.logInfo("tandem.call.ended", { callId: id, reason, live: call.live });
       if (call.live) yield* hooks.event({ kind: "failed", reason });
       yield* Deferred.succeed(call.ended, reason);
@@ -289,12 +302,17 @@ export const make = Effect.gen(function* () {
     /** Asks for one call, and waits for it to end. */
     const attempt: Effect.Effect<string> = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
+      const goneBefore = helpersGone;
       const grant = yield* grantNow;
       yield* Effect.logInfo("tandem.call.grant", {
         ...(grant.granted ? { callId: grant.callId } : { reason: grant.reason }),
         ms: (yield* Clock.currentTimeMillis) - askedAt,
       });
-      if (!grant.granted) return grant.reason;
+      if (helpersGone !== goneBefore && !(yield* SubscriptionRef.get(wanted)).on) return RELEASED;
+      if (!grant.granted) {
+        yield* Queue.clear(nudge);
+        return grant.reason;
+      }
       const { callId, endpoint, token } = grant;
       const ended = yield* Deferred.make<string>();
       yield* Ref.set(current, {
@@ -334,9 +352,9 @@ export const make = Effect.gen(function* () {
         while (Option.getOrElse(yield* Stream.runHead(hooks.on), () => false)) {
           const askedAt = yield* Clock.currentTimeMillis;
           const reason = yield* attempt;
-          yield* Queue.clear(nudge);
           const lasted = (yield* Clock.currentTimeMillis) - askedAt;
-          drops = lasted >= Duration.toMillis(ASK_AGAIN) ? 1 : drops + 1;
+          if (lasted >= Duration.toMillis(ASK_AGAIN)) drops = 0;
+          if (reason === DROPPED) drops += 1;
           if (reason === RELEASED) break;
           const waited = yield* nudged.pipe(Effect.timeoutOption(againAfter(reason, drops)));
           if (Option.isNone(waited) && !(yield* SubscriptionRef.get(wanted)).on) break;
@@ -430,7 +448,9 @@ export const make = Effect.gen(function* () {
         call === undefined ? call : { ...call, stoppedAt: call.rev, waiting: undefined },
       ),
       gone: Effect.gen(function* () {
+        helpersGone += 1;
         yield* want(false);
+        yield* Queue.clear(nudge);
         const call = yield* Ref.get(current);
         if (call !== undefined) yield* leave(call.id, RELEASED);
       }),
@@ -451,8 +471,8 @@ export const make = Effect.gen(function* () {
           yield* hooks.event({ kind: "live" });
           yield* Effect.forkIn(watch(call.id), scope);
         } else if (said.state === "ended") {
-          const reason = said.reason ?? "dropped";
-          yield* leave(call.id, isRefusal(reason) || reason === "slow" ? reason : "dropped");
+          const reason = said.reason ?? DROPPED;
+          yield* leave(call.id, isRefusal(reason) || reason === "slow" ? reason : DROPPED);
         }
       }),
     } satisfies CallSource;

@@ -137,6 +137,25 @@ it.effect("hands a finished request to the pill's thread when the model fails", 
   }).pipe(Effect.scoped),
 );
 
+it.effect("gives the pill's thread no request a second time when the helper sends it again", () =>
+  Effect.gen(function* () {
+    const { session, events } = yield* makeSession();
+    const output = yield* session.outputs.pipe(
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    const request = { ...said("summarize my unread email", true), rev: 3 };
+    yield* session.hear(request);
+    yield* Queue.offer(events, { kind: "failed", reason: "slow" });
+    assert.isTrue(Option.isSome(yield* Fiber.join(output)));
+    assert.isTrue(yield* session.hear(request));
+    // The thread sorts out the versions of what it is given itself.
+    const next = { ...said("and the calendar", true), id: "u2", rev: 1 };
+    assert.isFalse(yield* session.hear(next));
+    assert.isFalse(yield* session.hear(next));
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks once more when an utterance ends on words the model saw as tentative", () =>
   Effect.gen(function* () {
     const { session, reads } = yield* makeSession();
@@ -215,39 +234,48 @@ it.effect("takes no words while asleep, until the source hears the user call it 
   }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "puts the pill to sleep without touching its microphone, and follows the user's presses",
-  () =>
-    Effect.gen(function* () {
-      const { session, decide } = yield* makeSession();
-      const told = yield* Queue.unbounded<string>();
-      const tell = (line: string) => Queue.offer(told, line).pipe(Effect.asVoid);
-      const pill = yield* TandemSessionPill.make({
-        show: () => Effect.void,
-        reply: () => Effect.void,
-        listen: (on) => tell(`microphone ${on}`).pipe(Effect.as(on)),
-        mood: (mood) => tell(JSON.stringify(mood)),
-        screen: Effect.undefined,
-        reached: () => Effect.void,
-        toThread: () => Effect.void,
-      }).pipe(Effect.provideService(TandemSession.TandemSession, session));
-      assert.strictEqual(yield* Queue.take(told), '{"asking":false}');
+it.effect("has the pill sleep, wake or go off at once, and turns no microphone on", () =>
+  Effect.gen(function* () {
+    const { session, decide } = yield* makeSession();
+    const told = yield* Queue.unbounded<string>();
+    const tell = (line: string) => Queue.offer(told, line).pipe(Effect.asVoid);
+    const pill = yield* TandemSessionPill.make({
+      show: () => Effect.void,
+      // A batch is running, so everything that waits for the helper's answer waits for its end.
+      reply: () => Effect.never,
+      listen: () => Effect.never,
+      mood: () => Effect.never,
+      screen: Effect.never,
+      watch: Effect.never,
+      reached: () => Effect.never,
+      toThread: () => Effect.void,
+      call: { send: (line) => tell(JSON.stringify(line)), gone: Stream.never },
+    }).pipe(Effect.provideService(TandemSession.TandemSession, session));
 
-      assert.isTrue(yield* pill!.take({ kind: "listening", state: "off" }));
-      assert.strictEqual((yield* session.board).listening, "off");
-      // Decided on words from before the user closed the microphone.
-      yield* decide({ actions: [{ kind: "listen", state: "listening" }] });
-      assert.strictEqual((yield* session.board).listening, "off");
-      yield* pill!.take({ kind: "listening", state: "listening" });
-      yield* decide({ actions: [{ kind: "listen", state: "sleeping" }] });
-      // The helper knows best whether its microphone is still on, so this never turns it on.
-      assert.strictEqual(yield* Queue.take(told), '{"sleeping":true,"whileOn":true}');
-      assert.isTrue(Option.isNone(yield* Queue.poll(told)));
-      yield* pill!.take({ kind: "listening", state: "listening" });
-      assert.strictEqual((yield* session.board).listening, "listening");
-      yield* pill!.listen("off");
-      assert.strictEqual(yield* Queue.take(told), "microphone false");
-    }).pipe(Effect.scoped),
+    yield* Effect.yieldNow;
+
+    yield* pill!.take({ kind: "listening", state: "off" });
+    // Decided on words from before the user closed the microphone.
+    yield* decide({ actions: [{ kind: "listen", state: "listening" }] });
+    assert.strictEqual((yield* session.board).listening, "off");
+    yield* pill!.take({ kind: "listening", state: "listening" });
+    yield* decide({ actions: [{ kind: "listen", state: "sleeping" }] });
+    assert.strictEqual(yield* Queue.take(told), '{"microphone":"sleeping"}');
+    assert.isTrue(Option.isNone(yield* Queue.poll(told)));
+    yield* pill!.take({ kind: "listening", state: "listening" });
+    assert.strictEqual((yield* session.board).listening, "listening");
+
+    yield* decide({
+      actions: [
+        { kind: "reply", text: "Turning off." },
+        { kind: "listen", state: "off" },
+      ],
+    });
+    assert.strictEqual(yield* Queue.take(told), '{"microphone":"off"}');
+    yield* pill!.take({ kind: "listening", state: "listening" });
+    assert.isFalse(yield* pill!.listen("off"));
+    assert.strictEqual(yield* Queue.take(told), '{"microphone":"off"}');
+  }).pipe(Effect.scoped),
 );
 
 it.effect("goes on hearing while the helper answers nothing, as during a batch", () =>
@@ -259,6 +287,7 @@ it.effect("goes on hearing while the helper answers nothing, as during a batch",
       listen: Effect.succeed,
       mood: () => Effect.never,
       screen: Effect.never,
+      watch: Effect.never,
       reached: () => Effect.never,
       toThread: () => Effect.void,
     }).pipe(Effect.provideService(TandemSession.TandemSession, session));
@@ -272,7 +301,9 @@ it.effect("goes on hearing while the helper answers nothing, as during a batch",
         text,
         generation: 1,
       });
-    yield* utterance("u1", "open the dashboard").pipe(
+    yield* pill!.take({ kind: "opened" }).pipe(
+      Effect.tap((taken) => Effect.sync(() => assert.isTrue(taken))),
+      Effect.andThen(utterance("u1", "open the dashboard")),
       Effect.andThen(pill!.take({ kind: "prompt", text: "and the calendar", generation: 2 })),
       Effect.andThen(utterance("u2", "and the report")),
       Effect.forkChild({ startImmediately: true }),

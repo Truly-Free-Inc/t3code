@@ -15,6 +15,11 @@ extension Launcher {
 
   /// One line from the server, which never waits behind the helper's other requests.
   func callLine(_ request: [String: Any]) {
+    if let state = request["microphone"] as? String {
+      guard sessionVoice, listening else { return }
+      if state == "off" { _ = setListening(false) } else { sessionMood.sleeping = state == "sleeping" }
+      return
+    }
     if let connect = request["connect"] as? [String: Any],
       let callId = connect["callId"] as? String, let endpoint = connect["endpoint"] as? String,
       let token = connect["token"] as? String

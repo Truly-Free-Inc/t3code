@@ -330,6 +330,65 @@ it.effect("waits longer each time a call goes live and drops again", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect("asks again at once after the first drop, however often it was refused before", () =>
+  Effect.gen(function* () {
+    const { call, grants, grantsAsked, line } = yield* makeSession;
+    yield* call.take({ state: "wanted" });
+    for (let n = 1; n <= 6; n += 1) {
+      yield* Queue.take(grantsAsked);
+      yield* Queue.offer(grants, refused("busy"));
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("30 seconds");
+    }
+    yield* Queue.offer(grants, granted("c1"));
+    yield* Queue.offer(grants, granted("c2"));
+    yield* line("connect");
+    yield* call.take({ callId: "c1", state: "live" });
+    yield* call.take({ callId: "c1", state: "ended", reason: "dropped" });
+    yield* line("connect");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("holds no call for a helper that ended while it was asked for", () =>
+  Effect.gen(function* () {
+    const { call, grants, grantsAsked, line } = yield* makeSession;
+    yield* call.take({ state: "wanted" });
+    yield* Queue.take(grantsAsked);
+    yield* call.gone;
+    yield* Queue.offer(grants, granted("nobody's"));
+    yield* none(grants);
+    yield* Effect.yieldNow;
+    // The next helper's microphone.
+    yield* Queue.offer(grants, granted("c1"));
+    yield* call.take({ state: "wanted" });
+    const connect = yield* line("connect");
+    assert.strictEqual("connect" in connect ? connect.connect.callId : undefined, "c1");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks at once when the account is back before the last call is wound up", () =>
+  Effect.gen(function* () {
+    const { grants, grantsAsked, launched, judged, verdict, joins, hears, decides, accountIs } =
+      yield* makeSession;
+    yield* accountIs(true);
+    yield* joins("c1");
+    yield* Queue.take(grantsAsked);
+    yield* hears("c1", 1, "message Sam");
+    yield* decides("c1", "d1", 1, start("Message Sam"));
+    yield* Queue.take(launched);
+    const decided = yield* Deferred.make<void>();
+    yield* Ref.set(verdict, Deferred.await(decided));
+    yield* hears("c1", 2, "message Sam no Alex");
+    yield* decides("c1", "d2", 2, { kind: "steer", bubbleId: "b1", text: "Alex, not Sam" });
+    yield* Queue.take(judged);
+    yield* accountIs(false);
+    yield* accountIs(true);
+    yield* Deferred.succeed(decided, undefined);
+    yield* Queue.offer(grants, granted("c2"));
+    yield* Queue.take(grantsAsked);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("ends the call as the account changes, and uses no grant from before", () =>
   Effect.gen(function* () {
     const { session, call, grants, grantsAsked, reads, line, joins, hears, accountIs } =
@@ -408,6 +467,7 @@ it.effect("asks for a call when the microphone opens, not when the pill does", (
       listen: Effect.succeed,
       mood: () => Effect.void,
       screen: Effect.undefined,
+      watch: Effect.void,
       reached: () => Effect.void,
       toThread: () => Effect.void,
       call: { send: () => Effect.void, gone: Stream.never },

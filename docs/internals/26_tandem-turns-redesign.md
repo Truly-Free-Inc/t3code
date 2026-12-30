@@ -284,8 +284,9 @@ Decided by Braden:
 and off, and reports every change as a `listening` event, whoever made it; the session's board
 follows. The server sends `sleeping` before it opens the microphone, so no word is taken in between.
 A decision never opens a microphone that is off, because a late one can still rest on words from
-before the user closed it. It can also wait behind a batch on its way to the helper, so the helper
-drops it (`whileOn`) if its microphone is off by then.
+before the user closed it. What it decides about one that is on goes to the helper as a line read at
+once, like the call's: behind a batch, "off" would leave the microphone open, and "sleeping" could
+reach one the user had since turned off and on.
 Asleep, the helper sends no words and the session drops any still on their way. On waking the helper
 starts a new recognizer, because the old one's text still holds what was said while it slept.
 
