@@ -78,7 +78,10 @@ export function PingThreadsFollow({
     .map((i) => i.message);
   const follow = entry?.value.follow ?? participates(inboxPeople(overview).mine, messages);
   const last = messages.at(-1)?.createdAt;
-  const readAt = entry?.value.readAt ?? 0;
+  const importedRead = useAtomValue(
+    teamRelayEnvironment.pingEntry(environmentId, "threads", "read:" + id),
+  );
+  const readAt = Math.max(entry?.value.readAt ?? 0, importedRead?.value.readAt ?? 0);
   const attempted = useRef<number | null>(null);
   const markRead = useEffectEvent((at: number) => {
     if (attempted.current === at) return;

@@ -113,7 +113,11 @@ export function unreadReplies<T extends { at: number; author: string; alsoToChan
   id: string,
   channelReadAt: number,
 ) {
-  let readAt = Math.max(entries.prefs?.value?.readAt ?? 0, entries[id]?.value?.readAt ?? 0);
+  let readAt = Math.max(
+    entries.prefs?.value?.readAt ?? 0,
+    entries[id]?.value?.readAt ?? 0,
+    entries["read:" + id]?.value?.readAt ?? 0,
+  );
   for (const reply of replies) if (mine.has(reply.author)) readAt = Math.max(readAt, reply.at);
   return replies.filter(
     (reply) => reply.at > readAt && (!reply.alsoToChannel || reply.at > channelReadAt),

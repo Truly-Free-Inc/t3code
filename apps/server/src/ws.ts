@@ -3741,7 +3741,7 @@ const layerWsRpc = (
         const deviceService = yield* DeviceService.DeviceService;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
-        const inboxPages = PingInbox.make(
+        const inboxPages = yield* PingInbox.make(
           teamRelayChat,
           pingState,
           random.uuidV4().pipe(Effect.orDie),

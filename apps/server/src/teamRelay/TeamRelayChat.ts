@@ -134,7 +134,7 @@ import { isBookmarkEvent, isBookmarkReaction } from "./ping/PingFilesBookmarks.t
 import { newestPinEvent, pinIdsFromEvent, publishChannelPin } from "./ping/PingPinsLogic.ts";
 
 type ChatSubscription = TeamRelayChatSubscribeInput & {
-  readonly inbox?: (event: NostrEvent | undefined) => boolean;
+  readonly inbox?: (event: NostrEvent | undefined) => Effect.Effect<boolean>;
 };
 
 export class TeamRelayChat extends Context.Service<
@@ -470,6 +470,7 @@ interface LiveUpdate {
   readonly event?: NostrEvent;
   readonly peopleChanged?: boolean;
   readonly cursorsChanged?: true;
+  readonly membershipLost?: true;
   readonly messages?: ReadonlyArray<TeamRelayChatMessage>;
   readonly ping?: boolean;
   /** A confidential DM opened once on arrival, so every subscription agrees it is new. */
@@ -1080,8 +1081,13 @@ const make = Effect.gen(function* () {
       const best = h ? grantsByGroup.get(h) : undefined;
       if (h && (!best || grant.created_at > best.created_at)) grantsByGroup.set(h, grant);
     }
-    if (revision === s.revision)
+    if (revision === s.revision) {
+      // A private channel can disappear without delivering a final members event to its former member.
+      const lost =
+        s.membership && [...s.membership.members.keys()].some((id) => !membersByGroup.has(id));
       s.membership = { members: membersByGroup, shared: new Set(grantsByGroup.keys()) };
+      if (lost) yield* PubSub.publish(live, { connection: s.connection, membershipLost: true });
+    }
     const rawPinsByGroup = new Map<string, Array<string>>();
     const allPinIds: Array<string> = [];
     if (filesOn && pinEvents.length > 0) {
@@ -1692,12 +1698,13 @@ const make = Effect.gen(function* () {
             Stream.fromPubSub(live).pipe(
               Stream.filter((item) => item.connection === s.connection),
               Stream.mapEffect((item) => {
+                const overviewChanged: TeamRelayChatEvent[] = [{ _tag: "overviewChanged" }];
+                if (item.membershipLost) return Effect.succeed(input.inbox ? overviewChanged : []);
                 if (input.inbox) {
-                  return Effect.succeed<TeamRelayChatEvent[]>(
-                    (item.event || item.cursorsChanged) && input.inbox(item.event)
-                      ? [{ _tag: "overviewChanged" }]
-                      : [],
-                  );
+                  if (!item.event && !item.cursorsChanged) return Effect.succeed([]);
+                  return input
+                    .inbox(item.event)
+                    .pipe(Effect.map((refresh) => (refresh ? overviewChanged : [])));
                 }
                 return Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
                   Effect.map(([incoming, now, current]) => [
