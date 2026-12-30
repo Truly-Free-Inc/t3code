@@ -197,7 +197,7 @@ export type PingDestination = {
 export const draftId = (key: string, rootId?: string | null) => (rootId ? key + "/" + rootId : key);
 
 /** Session-only. Index changes notify the sidebar, ordinary keystrokes do not. */
-function createActivity() {
+function createActivity(scope: string) {
   const drafts = new Map<string, PingDraft>();
   const listeners = new Set<() => void>();
   let snapshot: { drafts: PingDestination[]; threads: PingDestination[]; sent: PingDestination[] } =
@@ -215,6 +215,7 @@ function createActivity() {
     });
   return {
     drafts: {
+      scope,
       queue: createDraftQueue(),
       entries: () => drafts.entries(),
       get: (id: string) => drafts.get(id),
@@ -256,8 +257,8 @@ function createActivity() {
   };
 }
 
-export const pingActivity = Atom.family((_scope: string) =>
-  Atom.make(() => createActivity()).pipe(Atom.keepAlive),
+export const pingActivity = Atom.family((scope: string) =>
+  Atom.make(() => createActivity(scope)).pipe(Atom.keepAlive),
 );
 
 export type PingActivity = ReturnType<typeof createActivity>;

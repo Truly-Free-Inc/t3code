@@ -187,6 +187,7 @@ export function TeamRelayComposer({
     current,
     latest,
     changeDraft: editDraft,
+    resolveConflict,
     actions,
   } = useComposerDraft(environmentId, overview, drafts, draftKey, initialDraft, groups);
   const { text: draft, picked, attachments } = current;
@@ -899,6 +900,23 @@ export function TeamRelayComposer({
                   ) : null}
                 </div>
               </div>
+              {resolveConflict ? (
+                <div className="flex flex-wrap items-center gap-1 px-3 pb-2 text-xs">
+                  <span>{gt`This copy is saved only on this device.`}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => resolveConflict(true)}
+                  >{gt`Replace synced draft`}</Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => resolveConflict(false)}
+                  >{gt`Discard local copy`}</Button>
+                </div>
+              ) : null}
               {failure ? (
                 <p className="px-3 pb-2 text-destructive text-xs" role="alert">
                   {failure}

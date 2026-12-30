@@ -16,7 +16,8 @@ const conflict = () =>
       "The scheduled message changed or is already sending. Check its status on the sending computer.",
   });
 
-const HISTORY_MS = 24 * 60 * 60 * 1000;
+const RETRY_WINDOW = 60 * 60 * 1000;
+const HISTORY_MS = 24 * RETRY_WINDOW;
 
 const scheduled = (store: PingStore) => {
   const doc = typedEntries("scheduled", store.entries("scheduled"));
@@ -24,9 +25,7 @@ const scheduled = (store: PingStore) => {
 };
 
 export const hasScheduled = (store: PingStore) =>
-  scheduled(store).some(
-    ({ value }) => value?.state === "pending" && !value.paused && value.hostKey === store.me,
-  );
+  scheduled(store).some(({ value }) => value?.state === "pending" && value.hostKey === store.me);
 
 // A compare-and-set only protects edits on the sending computer. Other computers can read them.
 export function checkSchedule(
@@ -45,13 +44,17 @@ export function checkSchedule(
             held.state === "sent" ||
             (held.state === "pending" && held.eventId)
           : held.state === "pending" &&
-            (held.hostKey === store.me ? held.eventId : store.keys().includes(held.hostKey))))
+            (held.hostKey === store.me
+              ? held.eventId && !held.retryAt
+              : store.keys().includes(held.hostKey))))
     )
       return conflict();
     if (
       value &&
       (value.hostKey !== store.me ||
         value.eventId ||
+        value.signedAt !== undefined ||
+        value.retryAt !== undefined ||
         value.state !== "pending" ||
         (!value.content.trim() && !value.attachments.length) ||
         (!value.rootId && (value.replyTo || value.alsoToChannel)))
@@ -121,23 +124,25 @@ export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
           );
       continue;
     }
-    if (value.hostKey !== person.me || value.state !== "pending" || value.paused) continue;
-    if (value.sendAt > now) {
-      next = Math.min(next, value.sendAt);
+    if (value.hostKey !== person.me || value.state !== "pending") continue;
+    const due = Math.max(value.sendAt, value.holdUntil ?? 0, value.retryAt ?? 0);
+    if (due > now) {
+      next = Math.min(next, due);
       continue;
     }
     const deliver = Effect.gen(function* () {
-      // The claim stamp is also the exact signing time. After a lost acknowledgement or a restart
-      // we can recreate the very same event. The relay acknowledges duplicate ids as success.
-      const at = value.eventId ? updatedAt : Math.max(now, updatedAt + 1);
-      const event = eventFor(person, id, value, at);
+      // A retry has a new claim stamp but must reproduce the original signed event.
+      const at = Math.max(now, updatedAt + 1);
+      const signedAt = value.signedAt ?? (value.eventId ? updatedAt : now);
+      const event = eventFor(person, id, value, signedAt);
+      const { holdUntil: _hold, retryAt: _retry, error: _reason, signedAt: _time, ...body } = value;
       const save = (message: PingScheduledMessage, expectedUpdatedAt: number, claimTime?: number) =>
         store.update(
           { doc: "scheduled", changes: [{ id, value: message, expectedUpdatedAt }] },
           claimTime,
         );
       const fail = (reason: string, stamp: number) => {
-        const failed = { ...value, state: "failed" as const };
+        const failed = { ...body, state: "failed" as const };
         return save({ ...failed, error: reason }, stamp).pipe(
           Effect.catchIf(
             (e) => e.reason === "too-large",
@@ -150,8 +155,21 @@ export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
           ),
         );
       };
-      if (!value.eventId) {
-        const claimed = yield* save({ ...value, eventId: event.id }, updatedAt, at).pipe(
+      if (value.retryAt && now >= signedAt + RETRY_WINDOW) {
+        yield* fail(
+          value.error ?? "The relay could not store this message after an hour.",
+          updatedAt,
+        );
+        return;
+      }
+      let stamp = updatedAt;
+      if (!value.eventId || value.retryAt) {
+        // Re-claim before publishing. A cancel that won while we waited stops this attempt.
+        const claimed = yield* save(
+          { ...body, eventId: value.eventId ?? event.id, signedAt },
+          updatedAt,
+          at,
+        ).pipe(
           Effect.as(true),
           Effect.catchIf(
             (e) => e.reason === "too-large",
@@ -159,6 +177,7 @@ export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
           ),
         );
         if (!claimed) return;
+        stamp = at;
       }
       const outsideChannel =
         value.groupMention &&
@@ -178,16 +197,32 @@ export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
               ? "You can mention everyone or a group only in a channel."
               : yield* person.connection.publish(event).pipe(
                   Effect.as(undefined),
+                  Effect.catchIf(
+                    (e) => e.reason === "unreachable" && (e.status === 429 || e.status === 503),
+                    (e) => Effect.succeed(e),
+                  ),
                   // A connection loss does not say whether the relay received the event.
                   Effect.catchIf(
                     (e) => e.reason === "refused",
                     (e) => Effect.succeed(e.detail),
                   ),
                 );
-      if (rejected !== undefined) yield* fail(rejected, at);
+      if (typeof rejected === "object") {
+        const deadline = signedAt + RETRY_WINDOW;
+        if (now >= deadline) return yield* fail(rejected.detail, stamp);
+        const retryAt = Math.min(deadline, now + Math.min(60000, Math.max(1000, now - signedAt)));
+        const waiting = { ...body, eventId: event.id, signedAt, retryAt };
+        yield* save({ ...waiting, error: rejected.detail }, stamp).pipe(
+          Effect.catchIf(
+            (e) => e.reason === "too-large",
+            () => save(waiting, stamp),
+          ),
+        );
+        next = Math.min(next, retryAt);
+      } else if (rejected !== undefined) yield* fail(rejected, stamp);
       else {
-        yield* save({ ...value, eventId: event.id, state: "sent" }, at);
-        next = Math.min(next, at + HISTORY_MS);
+        yield* save({ ...body, eventId: event.id, state: "sent" }, stamp);
+        next = Math.min(next, now + HISTORY_MS);
       }
     });
     yield* deliver.pipe(

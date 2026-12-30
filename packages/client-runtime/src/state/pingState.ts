@@ -56,6 +56,7 @@ interface PingState {
   readonly sync: PingSyncStatus | null;
   /** Another object for every snapshot. */
   readonly snapshot: object | null;
+  readonly subscribedAt?: number | undefined;
 }
 export const EMPTY_PING_STATE: PingState = { docs: {}, sync: null, snapshot: null };
 
@@ -81,7 +82,9 @@ export function applyPingStateEvent(
       const snapshot = event._tag === "snapshot";
       const docs: { [Doc in PingStateDocument]?: Entries } = snapshot ? {} : { ...state.docs };
       for (const { doc, entries } of event.docs) docs[doc] = { ...docs[doc], ...byId(entries) };
-      return snapshot ? { docs, sync: event.sync, snapshot: {} } : { ...state, docs };
+      return snapshot
+        ? { docs, sync: event.sync, snapshot: {}, subscribedAt: event.subscribedAt }
+        : { ...state, docs };
     }
   }
 }
@@ -221,7 +224,8 @@ export function createPingStateAtoms<R, E>(
   const subscription = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:team-relay:ping-state",
     subscribe: (_input: Record<string, never>) =>
-      followPingState(subscribe(WS_METHODS.teamRelayPingState, {})),
+      // A refresh must retain the last document until the server supplies its replacement.
+      followPingState(subscribe(WS_METHODS.teamRelayPingState, {})).pipe(Stream.drop(1)),
     // It ended when every flag was off.
     restartTrigger: ({ environmentId }) => isAnyOn(environmentId),
   });
@@ -287,6 +291,8 @@ export function createPingStateAtoms<R, E>(
         readonly updatedAt: number;
       } | null>,
     /** How that computer keeps up with the person's others; null before it said. */
+    pingSubscribedAt: (environmentId: EnvironmentId) =>
+      Atom.make((get) => get(pingState(environmentId)).subscribedAt),
     pingSyncStatus: (environmentId: EnvironmentId): Atom.Atom<PingSyncStatus | null> =>
       syncStatus(environmentId),
     /**

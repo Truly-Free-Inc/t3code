@@ -333,6 +333,8 @@ describe("Ping state on a client", () => {
       });
       const row = ping.pingEntry(DESK, "drafts", id);
       const seen = yield* Queue.unbounded<string>();
+      const documents: unknown[] = [];
+      registry.subscribe(ping.pingDocument(DESK, "drafts"), (doc) => documents.push(doc));
       registry.subscribe(row, (entry) => {
         if (entry) Queue.offerUnsafe(seen, entry.value.text);
       });
@@ -347,7 +349,10 @@ describe("Ping state on a client", () => {
           },
         }),
       );
+      // Rolling back the optimistic discard restores the previous text until the fresh snapshot.
+      expect(yield* Queue.take(seen)).toBe("draft 7");
       expect(yield* Queue.take(seen)).toBe("draft 9");
+      expect(documents.slice(1)).not.toContain(null);
     }),
   );
 

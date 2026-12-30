@@ -207,15 +207,25 @@ it.effect(
       yield* store.update({
         doc: "scheduled",
         changes: [
-          { id: "editing", value: { ...post, paused: true }, expectedUpdatedAt: null },
+          {
+            id: "editing",
+            value: { ...post, holdUntil: post.sendAt + 120000 },
+            expectedUpdatedAt: null,
+          },
           { id: "away", value: { ...post, hostKey: BOB }, expectedUpdatedAt: null },
         ],
       });
-      yield* TestClock.adjust("1 hour");
+      yield* TestClock.adjust("1 minute");
       yield* sendDue(store, sender, true);
       expect(store.entries("scheduled").get("editing")!.value).toMatchObject({
         state: "pending",
-        paused: true,
+        holdUntil: post.sendAt + 120000,
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* sendDue(store, sender, true);
+      expect(store.entries("scheduled").get("editing")!.value).toMatchObject({
+        state: "sent",
+        content: "ok",
       });
       const removal = {
         doc: "scheduled",
@@ -224,16 +234,70 @@ it.effect(
       expect(checkSchedule(store, removal)?.reason).toBe("conflict");
       yield* store.saveKeys([ALICE]);
       expect(checkSchedule(store, removal)).toBeUndefined();
+    }).pipe(Effect.provide(memorySecrets(new Map()))),
+);
+
+it.effect(
+  "a rejected post backs off independently, allows cancellation, then fails after an hour",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(post.sendAt);
+      const fake = yield* makeFakeRelay({ checkLevels: true });
+      const ids: string[] = [];
+      fake.setRefuseChat((event) => {
+        ids.push(event.id);
+        return "error: disk is full";
+      });
+      const store = yield* openStore;
+      const person = {
+        me: ALICE,
+        secretKey: ALICE_KEY,
+        connection: yield* bobConnection(fake, ALICE_KEY),
+      };
       yield* store.update({
         doc: "scheduled",
-        changes: [
-          { id: "editing", value: { ...post, content: "edited" }, expectedUpdatedAt: post.sendAt },
-        ],
+        changes: [{ id: "reject", value: post, expectedUpdatedAt: null }],
       });
-      yield* sendDue(store, sender, true);
-      expect(store.entries("scheduled").get("editing")!.value).toMatchObject({
-        state: "sent",
-        content: "edited",
+      const next = yield* sendDue(store, person, true);
+      expect(next).toBeGreaterThan(post.sendAt);
+      const row = store.entries("scheduled").get("reject")!;
+      expect(
+        checkSchedule(store, {
+          doc: "scheduled",
+          changes: [{ id: "reject", value: null, expectedUpdatedAt: row.updatedAt }],
+        }),
+      ).toBeUndefined();
+      yield* sendDue(store, person, true);
+      expect(ids).toHaveLength(1);
+      yield* TestClock.adjust("1 hour");
+      yield* sendDue(store, person, true);
+      expect(store.entries("scheduled").get("reject")!.value).toMatchObject({
+        state: "failed",
+        error: expect.stringContaining("disk is full"),
       });
     }).pipe(Effect.provide(memorySecrets(new Map()))),
+);
+
+it.effect("matches only an exact lost acknowledgement before accepting a newer draft", () =>
+  Effect.gen(function* () {
+    const store = yield* openStore;
+    const id = "g:general";
+    const first = { text: "hello", attachments: [], updatedAt: 1 };
+    const second = { ...first, text: "hello world", updatedAt: 2 };
+    yield* store.update({
+      doc: "drafts",
+      changes: [{ id, value: first, expectedUpdatedAt: null }],
+    });
+    const retry = {
+      doc: "drafts",
+      changes: [{ id, value: second, expectedUpdatedAt: null, previousDraft: first }],
+    } as const;
+    yield* store.update(retry);
+    expect(store.entries("drafts").get(id)?.value).toEqual(second);
+    expect(
+      (yield* Effect.flip(
+        store.update({ ...retry, changes: [{ ...retry.changes[0], value: first }] }),
+      )).reason,
+    ).toBe("conflict");
+  }).pipe(Effect.provide(memorySecrets(new Map()))),
 );

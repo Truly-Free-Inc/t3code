@@ -179,6 +179,8 @@ const handlersWith = (
     readonly inbox?: boolean;
     readonly schedule?: boolean;
     readonly promptId?: string;
+    readonly authors?: readonly string[];
+    readonly link?: boolean;
     readonly chat?: Partial<TeamRelayChat.TeamRelayChat["Service"]>;
     readonly scope?: Partial<McpInvocationContext.McpInvocationScope>;
   } = {},
@@ -201,6 +203,7 @@ const handlersWith = (
         options.schedule
           ? McpToolAccessTestkit.ownerTurnThreadsLayer(
               MessageId.make(options.promptId ?? "owner-message"),
+              options,
             )
           : McpToolAccessTestkit.liveThreadsLayer,
         BotThreads.layerWithProjections.pipe(
@@ -745,3 +748,23 @@ it.effect("a guest turn in a regular thread cannot create a scheduled post", () 
     expect(result).toMatchObject({ code: "capability_denied" });
   }).pipe(Effect.provide(layer));
 });
+
+it.effect.each([
+  [["owner"], false, true],
+  [["owner", "owner"], false, true],
+  [["guest"], true, false],
+  [["guest"], false, false],
+  [["owner", "guest"], false, false],
+  [["owner"], true, true],
+  [["owner", "collaborator"], false, false],
+  [["owner", "agent"], false, false],
+] as const)("checks schedule authors %j with guest link %s", ([authors, link, allowed]) =>
+  Effect.gen(function* () {
+    const { layer } = handlersWith({ schedule: true, authors, link });
+    const result = yield* callTool(MESSAGING_SCHEDULE_TOOL, {
+      kind: "message",
+      action: "list",
+    }).pipe(Effect.provide(layer));
+    expect(result).toMatchObject(allowed ? { items: [] } : { code: "capability_denied" });
+  }),
+);

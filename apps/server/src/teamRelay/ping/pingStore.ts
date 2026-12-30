@@ -67,7 +67,13 @@ function withDeliverySpace(doc: PingStateDocument, entries: RawEntries) {
     if (doc === "scheduled" && value.state === "pending") {
       reserved.set(id, {
         updatedAt: Number.MAX_SAFE_INTEGER,
-        value: { ...value, eventId: "0".repeat(64), error: "No room to send." },
+        value: {
+          ...value,
+          eventId: "0".repeat(64),
+          error: "No room to send.",
+          signedAt: Number.MAX_SAFE_INTEGER,
+          retryAt: Number.MAX_SAFE_INTEGER,
+        },
       });
     } else if (doc === "later" && "remindAt" in value && !("notifiedBy" in value)) {
       reserved.set(id, {
@@ -186,9 +192,17 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
       const document = documentOf(doc);
       const isStale =
         !importing &&
-        changes.some(({ id, expectedUpdatedAt: expected }) => {
+        changes.some((change) => {
+          const { id, expectedUpdatedAt: expected } = change;
           if (expected === undefined) return false;
           const held = entryOf(doc, document, id);
+          if (
+            doc === "drafts" &&
+            held &&
+            "previousDraft" in change &&
+            (sameValue(held.value, change.previousDraft) || sameValue(held.value, change.value))
+          )
+            return false;
           return expected === null ? !!held && held.value !== null : held?.updatedAt !== expected;
         });
       if (isStale)

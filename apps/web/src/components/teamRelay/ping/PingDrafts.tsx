@@ -8,7 +8,7 @@ import { pingActivity, pingScope, draftId } from "@t3tools/client-runtime/state/
 import type { PingScheduledMessage, PingStateEntry } from "@t3tools/contracts/pingState";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -166,7 +166,7 @@ function Drafts({ environmentId, overview }: PageProps) {
               .slice(0, limit)
               .map((entry) => (
                 <ScheduledRow
-                  key={entry.id + ":" + entry.updatedAt}
+                  key={entry.id + ":" + entry.value!.state + ":" + (entry.value!.eventId ?? "")}
                   entry={entry}
                   overview={overview}
                   environmentId={environmentId}
@@ -190,9 +190,7 @@ function ScheduledRow({
   const { save } = usePingActions(environmentId);
   const { id, updatedAt } = entry;
   const message = entry.value!;
-  const [editing, setEditing] = useState(
-    message.paused === true && message.hostKey === overview.me,
-  );
+  const [editing, setEditing] = useState(false);
   const [text, setText] = useState(message.content);
   const [when, setWhen] = useState(() => localTimeInput(message.sendAt));
   const [invalid, setInvalid] = useState(false);
@@ -200,6 +198,17 @@ function ScheduledRow({
   const sending = message.state === "pending" && !!message.eventId;
   const change = (value: PingScheduledMessage | null) =>
     save({ doc: "scheduled", changes: [{ id, value, expectedUpdatedAt: updatedAt }] });
+  const hold = () => change({ ...message, holdUntil: Date.now() + 120000 });
+  const renew = useEffectEvent(() => {
+    void hold();
+  });
+  const holding = editing && message.state === "pending";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the host's two-minute hold alive only while this editor is mounted.
+  useEffect(() => {
+    if (!holding) return;
+    const timer = setInterval(renew, 60000);
+    return () => clearInterval(timer);
+  }, [holding]);
   const reschedule = (sendAt: number, content: string) => {
     const { mentions, groupMention, ...body } = editableMessage(message);
     const picked = overview.people.filter((person) => mentions?.includes(person.pubkey));
@@ -247,8 +256,8 @@ function ScheduledRow({
             else reschedule(at, text.trim());
           }}
         >
-          {message.paused ? (
-            <p className="text-muted-foreground text-sm">{gt`Sending is paused until you save or discard your edits.`}</p>
+          {holding ? (
+            <p className="text-muted-foreground text-sm">{gt`Sending is paused while you edit. If you leave, the saved message resumes within two minutes.`}</p>
           ) : null}
           <Textarea
             aria-label={gt`Message`}
@@ -279,7 +288,7 @@ function ScheduledRow({
               variant="ghost"
               size="sm"
               onClick={() => {
-                if (message.paused) {
+                if (holding) {
                   reschedule(message.sendAt, message.content);
                   return;
                 }
@@ -289,7 +298,7 @@ function ScheduledRow({
                 setInvalid(false);
               }}
             >
-              {message.paused ? gt`Discard edits and resume` : gt`Discard edits`}
+              {holding ? gt`Discard edits and resume` : gt`Discard edits`}
             </Button>
             <Button
               type="button"
@@ -314,7 +323,21 @@ function ScheduledRow({
           {message.error ?? gt`No room to send.`}
         </p>
       ) : null}
-      {sending ? (
+      {message.retryAt ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p
+            role="status"
+            className="text-muted-foreground text-sm"
+          >{gt`Retrying at ${{ time: new Date(message.retryAt).toLocaleTimeString() }}`}</p>
+          {message.hostKey === overview.me ? (
+            <Button
+              variant="ghost-muted"
+              size="sm"
+              onClick={() => void change(null)}
+            >{gt`Cancel message`}</Button>
+          ) : null}
+        </div>
+      ) : sending ? (
         <p role="status" className="text-muted-foreground text-sm">{gt`Sending…`}</p>
       ) : null}
       {!editing && (sent || message.hostKey !== overview.me) ? (
@@ -334,8 +357,17 @@ function ScheduledRow({
             variant="outline"
             size="sm"
             onClick={() => {
-              if (message.state === "failed") setEditing(true);
-              else void change({ ...message, paused: true });
+              const open = () => {
+                setText(message.content);
+                setWhen(localTimeInput(message.sendAt));
+                setInvalid(false);
+                setEditing(true);
+              };
+              if (message.state === "failed") open();
+              else
+                void hold().then((ok) => {
+                  if (ok) open();
+                });
             }}
           >{gt`Edit`}</Button>
           <Button

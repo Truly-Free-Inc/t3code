@@ -106,8 +106,12 @@ export const PingScheduledMessage = Schema.Struct({
   attachments: Schema.Array(TeamRelayAttachment),
   ...PostOptions,
   sendAt: Millis,
-  /** Paused by an editor until it saves, resumes or cancels. */
-  paused: Schema.optionalKey(Schema.Literal(true)),
+  /** The host stamps a short lease on each edit heartbeat. */
+  holdUntil: Schema.optionalKey(Millis),
+  /** A negative relay receipt allows cancellation until the next claim. */
+  retryAt: Schema.optionalKey(Millis),
+  /** Signing time stays fixed across the retry's changes to updatedAt. */
+  signedAt: Schema.optionalKey(Millis),
   /** The computer that sends it: only the server with this key does, so two never both send. */
   hostKey: Pubkey,
   state: Schema.Literals(["pending", "sent", "failed"]),
@@ -229,7 +233,14 @@ const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
 export const PingStateUpdate = Schema.Union([
   updateOf("sidebar", Schema.Union([Changes.section, Changes.conversation, Changes.sidebarPrefs])),
   updateOf("later", Changes.later),
-  updateOf("drafts", Changes.draft),
+  updateOf(
+    "drafts",
+    Schema.Struct({
+      ...Changes.draft.fields,
+      /** Exact prior write whose acknowledgement was lost. */
+      previousDraft: Schema.optionalKey(Schema.NullOr(PingDraft)),
+    }),
+  ),
   updateOf("scheduled", Changes.scheduled),
   updateOf("threads", Schema.Union([Changes.thread, Changes.readPrefs])),
   updateOf("notifications", Changes.notificationPrefs),
@@ -272,6 +283,7 @@ export type PingSyncStatus = typeof PingSyncStatus.Type;
 export const PingStateEvent = Schema.Union([
   /** Every document whose flag is on; replaces what the client had. */
   Schema.TaggedStruct("snapshot", {
+    subscribedAt: Schema.optionalKey(Millis),
     sync: PingSyncStatus,
     docs: Schema.Array(PingStateDocumentEntries),
   }),

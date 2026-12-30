@@ -50,7 +50,9 @@ export const editableMessage = ({
   state: _,
   eventId: _event,
   error: _error,
-  paused: _paused,
+  holdUntil: _hold,
+  retryAt: _retry,
+  signedAt: _signedAt,
   ...message
 }: PingScheduledMessage) => message;
 

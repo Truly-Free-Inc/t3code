@@ -105,11 +105,7 @@ const requireScheduleOwner = Effect.fn("Messaging.requireScheduleOwner")(functio
   if (!shell?.activeRunId || shell.providerInstanceId !== thread.providerInstanceId)
     return yield* failure;
   const runId = shell.activeRunId;
-  const {
-    thread: projection,
-    runs,
-    messages,
-  } = yield* threads
+  const { runs, messages } = yield* threads
     .getThreadRecords(threadId, ["runs", "messages"], {
       runIds: [runId],
       messageRunIds: [runId],
@@ -118,17 +114,18 @@ const requireScheduleOwner = Effect.fn("Messaging.requireScheduleOwner")(functio
     .pipe(Effect.mapError(() => failure));
   const run = runs.find((row) => row.id === runId);
   if (
-    projection?.guestShare ||
     !run ||
+    !messages.some((message) => message.id === run.userMessageId) ||
     (run.providerInstanceId && run.providerInstanceId !== thread.providerInstanceId)
   )
     return yield* failure;
   const bots = yield* BotThreads.BotThreads;
   const ids = new Set([run.userMessageId]);
-  for (const message of messages ?? []) {
+  for (const message of messages) {
     if (message.role !== "user" || (message.runId !== runId && message.id !== run.userMessageId))
       continue;
     if (
+      message.context?.guest ||
       BotThreads.isExternalOrigin(message) ||
       (message.createdBy !== "user" && !message.scheduledTaskId)
     )

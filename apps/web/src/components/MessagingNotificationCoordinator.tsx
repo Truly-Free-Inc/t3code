@@ -137,6 +137,7 @@ export interface MessagingNotifierDeps {
   readonly status: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayStatus>>;
   readonly overview: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayChatOverview>>;
   readonly incoming: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayIncomingState>>;
+  readonly subscribedAt?: (id: EnvironmentId) => Atom.Atom<number | undefined>;
   readonly later?: (environmentId: EnvironmentId) => Atom.Atom<PingStateEntries<"later"> | null>;
   readonly scheduled?: (
     environmentId: EnvironmentId,
@@ -161,6 +162,7 @@ const defaultDeps: MessagingNotifierDeps = {
       environmentId,
       input: { conversation: null, incoming: true },
     }),
+  subscribedAt: teamRelayEnvironment.pingSubscribedAt,
   later: (id) =>
     Atom.make((get) =>
       isPingFeatureOn(get(environmentPresentations.serverConfigsAtom).get(id), "later")
@@ -387,7 +389,7 @@ export function startMessagingNotifications(
           const connected = valueOf(result)?.state === "connected";
           if (!connected || subscribed) return;
           subscribed = true;
-          const started = deps.now() * 1000;
+          const subscribedAt = deps.subscribedAt?.(environmentId);
           let watchingAlerts = false;
           const watchAlerts = () => {
             const seen = new Map<string, number>();
@@ -400,7 +402,14 @@ export function startMessagingNotifications(
             ) => {
               if (seen.get(key) === stamp) return;
               seen.set(key, stamp);
-              if (at < started || doNotDisturb(environmentId) || !enabled()) return;
+              const started = subscribedAt ? registry.get(subscribedAt) : undefined;
+              if (
+                started === undefined ||
+                at < started ||
+                doNotDisturb(environmentId) ||
+                !enabled()
+              )
+                return;
               if (hasNotificationSound(getSettings().notificationMode)) deps.playSound();
               announce(
                 key,

@@ -110,6 +110,7 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
     environmentIdAtom,
     status: () => statusAtom as never,
     overview: () => overviewAtom,
+    subscribedAt: () => Atom.make((NOW - 10) * 1000),
     later: () => later,
     scheduled: () => scheduled,
     incoming: () => incomingAtom,
@@ -219,14 +220,14 @@ it("announces newly delivered reminders and real send failures outside Ping with
     next: {
       ...reminder,
       id: "next",
-      updatedAt: NOW * 1000,
+      updatedAt: (NOW - 5) * 1000,
       value: { ...reminder.value, text: "Review" },
     },
   });
   app.registry.set(app.scheduled, {
     failed: {
       id: "failed",
-      updatedAt: NOW * 1000,
+      updatedAt: (NOW - 5) * 1000,
       value: {
         hostKey: ME,
         sendAt: 1,

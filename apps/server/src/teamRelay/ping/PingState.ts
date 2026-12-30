@@ -296,6 +296,16 @@ const make = Effect.gen(function* () {
     if (input.doc === "scheduled") {
       const error = checkSchedule(saved, input);
       if (error) return yield* error;
+      // The host clock owns the lease even when the browser is on a different computer.
+      const now = yield* Clock.currentTimeMillis;
+      input = {
+        ...input,
+        changes: input.changes.map((change) =>
+          change.value?.holdUntil !== undefined
+            ? { ...change, value: { ...change.value, holdUntil: now + 120000 } }
+            : change,
+        ),
+      };
     }
     return typedEntries(
       input.doc,
@@ -307,13 +317,14 @@ const make = Effect.gen(function* () {
   });
 
   /** These documents' snapshot, their changes, and a snapshot for every new connection. */
-  const follow = (docs: ReadonlyArray<PingStateDocument>) =>
+  const follow = (docs: ReadonlyArray<PingStateDocument>, subscribedAt: number) =>
     Stream.unwrap(
       Effect.gen(function* () {
         // Before the snapshot, so nothing falls between the two.
         const events = yield* PubSub.subscribe(live);
         const snapshot = (): PingStateEvent => ({
           _tag: "snapshot",
+          subscribedAt,
           sync: current && !current.lost ? current.session.sync() : "offline",
           docs: store ? docs.map((doc) => typedEntries(doc, store!.entries(doc))) : [],
         });
@@ -335,6 +346,7 @@ const make = Effect.gen(function* () {
   const changes: PingState["Service"]["changes"] = Stream.unwrap(
     Effect.gen(function* () {
       const updates = yield* settings.subscribeChanges;
+      const subscribedAt = yield* Clock.currentTimeMillis;
       yield* connected;
       yield* Effect.acquireRelease(Effect.sync(() => watchers++).pipe(Effect.andThen(wake)), () =>
         Effect.sync(() => watchers--),
@@ -344,7 +356,7 @@ const make = Effect.gen(function* () {
         Stream.switchMap((docs) =>
           docs.length === 0
             ? Stream.succeed<PingStateEvent>({ _tag: "snapshot", sync: "syncing", docs: [] })
-            : follow(docs),
+            : follow(docs, subscribedAt),
         ),
       );
     }),

@@ -111,7 +111,11 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
       else if (typeof c === "string" && /^(error|rate-limited):/.test(c))
         yield* Deferred.fail(
           waiting,
-          new TeamRelayError({ reason: "unreachable", detail: refused(c).detail }),
+          new TeamRelayError({
+            reason: "unreachable",
+            status: c.startsWith("rate-limited:") ? 429 : 503,
+            detail: refused(c).detail,
+          }),
         );
       else yield* Deferred.fail(waiting, refused(typeof c === "string" ? c : ""));
     }

@@ -45,6 +45,7 @@ const loaded = (text: string, updatedAt: number) => ({
 });
 async function setup() {
   save.mockClear();
+  warnDraft.mockClear();
   const registry = AtomRegistry.make();
   onTestFinished(() => registry.dispose());
   const view = await render(
@@ -79,4 +80,20 @@ it("keeps the last seen version and text while the permission lookup is unavaila
   await expect.element(box).toHaveValue("editing");
   await expect.poll(() => save.mock.calls.length).toBe(1);
   expect(save).toHaveBeenCalledWith([expect.objectContaining({ expectedUpdatedAt: 7 })]);
+});
+
+it("recovers an unsynced conflict after reopening a conversation in a fresh registry", async () => {
+  {
+    const { registry, view, box } = await setup();
+    await using _ = view;
+    await userEvent.fill(box, "keep this edit");
+    registry.set(documentAtom, loaded("newer elsewhere", 9));
+    await expect.poll(() => warnDraft.mock.calls.length).toBeGreaterThan(0);
+  }
+  const { registry, view, box } = await setup();
+  await using _ = view;
+  registry.set(documentAtom, loaded("newer elsewhere", 9));
+  await expect.element(box).toHaveValue("keep this edit");
+  await page.getByRole("button").click();
+  await expect.element(box).toHaveValue("newer elsewhere");
 });

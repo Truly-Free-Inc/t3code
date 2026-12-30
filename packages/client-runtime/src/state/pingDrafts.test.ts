@@ -71,7 +71,7 @@ it("retries a lost deletion without another keystroke and keeps its original ver
     queue.put(change, save);
     await vi.advanceTimersByTimeAsync(5000);
     expect(save).toHaveBeenCalledTimes(2);
-    expect(save).toHaveBeenLastCalledWith([change]);
+    expect(save).toHaveBeenLastCalledWith([{ ...change, previousDraft: null }]);
     expect(queue.get(change.id)).toBeUndefined();
   } finally {
     vi.useRealTimers();
@@ -131,6 +131,31 @@ it("never rebases an in-flight edit onto another computer's draft after a confli
     ]);
     expect(warn).toHaveBeenCalledExactlyOnceWith("conflict");
     expect(queue.get(id)).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("continues from an unacknowledged save without overwriting a different edit", async () => {
+  vi.useFakeTimers({ now: 0 });
+  try {
+    const queue = createDraftQueue();
+    const id = "g:general";
+    const first = { text: "hello", attachments: [], updatedAt: 1 };
+    const next = { ...first, text: "hello world", updatedAt: 2 };
+    const version = { stamp: 7 };
+    const save = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue([{ id, updatedAt: 10 }]);
+    queue.put({ id, value: first }, save, version);
+    await vi.advanceTimersByTimeAsync(0);
+    queue.put({ id, value: next }, save, version);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).toHaveBeenLastCalledWith([
+      { id, value: next, expectedUpdatedAt: 7, previousDraft: first },
+    ]);
+    expect(version.stamp).toBe(10);
   } finally {
     vi.useRealTimers();
   }

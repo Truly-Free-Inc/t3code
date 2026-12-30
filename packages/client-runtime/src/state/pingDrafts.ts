@@ -25,6 +25,8 @@ type Change = PingStateChange<"drafts">;
 export interface DraftVersion {
   stamp: number | null;
   conflict?: boolean;
+  previousDraft?: WireDraft | null;
+  onSynced?: () => void;
 }
 
 export type SaveDrafts = (
@@ -65,7 +67,11 @@ export function createDraftQueue() {
     const first = batch[0]!;
     for (const { change } of batch) pending.delete(change.id);
     const result = await first.save(
-      batch.map(({ change, version }) => ({ ...change, expectedUpdatedAt: version.stamp })),
+      batch.map(({ change, version }) => ({
+        ...change,
+        expectedUpdatedAt: version.stamp,
+        ...(version.previousDraft !== undefined ? { previousDraft: version.previousDraft } : {}),
+      })),
     );
     retry = result === false ? Math.min(60000, Math.max(1000, retry * 2)) : 0;
     for (const row of batch) {
@@ -74,6 +80,7 @@ export function createDraftQueue() {
         version,
       } = row;
       if (result === false || result === "conflict" || result === "too-large") {
+        if (result === false) version.previousDraft = value;
         if (batch.length > 1 || result === false) {
           if (!pending.has(id)) pending.set(id, { ...row, single: true });
           continue;
@@ -86,14 +93,20 @@ export function createDraftQueue() {
           continue;
         }
         version.conflict = true;
-        if (value) row.warn?.("conflict");
+        const latest = local.get(id);
+        if (latest?.version === version && latest.change.value) latest.warn?.("conflict");
         if (pending.get(id)?.version === version) pending.delete(id);
         if (local.get(id)?.version === version) local.delete(id);
       } else {
+        delete version.previousDraft;
         oversized.delete(id);
         const stamp = result.find((entry) => entry.id === id);
         if (stamp) version.stamp = value ? stamp.updatedAt : null;
-        if (local.get(id)?.change === row.change) local.delete(id);
+        if (local.get(id)?.change === row.change) {
+          local.delete(id);
+          version.onSynced?.();
+          delete version.onSynced;
+        }
       }
     }
     busy = false;
