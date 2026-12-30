@@ -287,7 +287,6 @@ it.effect(
               Layer.provide(
                 Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: path }),
               ),
-              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-tandem-turns-" })),
               // Only hearing on Windows asks for these.
               Layer.provide(
                 SpeechService.layer.pipe(
@@ -298,6 +297,7 @@ it.effect(
                 ),
               ),
               Layer.provide(ServerSettingsService.layerTest()),
+              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-tandem-turns-" })),
             ),
           ),
         ),
