@@ -46,6 +46,8 @@ export interface SessionState {
   readonly nextApproval: number;
   /** The steps that were taken, whichever bubble took them. */
   readonly done: ReadonlyArray<Records.Taken>;
+  /** The steps the user said no to. */
+  readonly noes: ReadonlyArray<Records.No>;
   /** The request being said now, and the bubble it started. */
   readonly slip: { readonly slip: TandemIntentSlip; readonly bubbleId: string | null } | null;
   /** The answers that approved a step which waited: they approve nothing else. */
@@ -123,6 +125,8 @@ export interface ApplyContext {
   readonly waitedAt?: ReadonlyMap<TandemIrreversibleAction, number>;
   /** It decided on all words up to here, so a yes still waiting counts only if it is given again. */
   readonly readTo?: number | undefined;
+  /** When the user last spoke before the utterance this decision was made in. */
+  readonly saidBefore?: number | undefined;
   /** The calls that were refused and that nobody was asked about yet. */
   readonly refused?: ReadonlyArray<Records.Tried & { readonly bubbleId: string }>;
 }
@@ -159,6 +163,7 @@ export const emptyState = (path: TandemSessionPath): SessionState => ({
   nextBubble: 1,
   nextApproval: 1,
   done: [],
+  noes: [],
   slip: null,
   answers: [],
 });
@@ -400,8 +405,18 @@ const withoutUsed = (state: SessionState, bubbleId: string) => {
   return open.length === approvals.length ? state : withApprovals(state, bubbleId, open);
 };
 
+const withNoes = (
+  state: SessionState,
+  bubbleId: string,
+  records: BubbleWork["approvals"],
+  at: number,
+) => ({
+  ...state,
+  noes: [...state.noes, ...Records.noTo(records, bubbleId, at)].slice(-50),
+});
+
 /** The user said no to a step they were asked about. One that is approved already stays. */
-export const declined = (state: SessionState, approvalId: string): SessionState => {
+export const declined = (state: SessionState, approvalId: string, at: number): SessionState => {
   for (const [bubbleId, { approvals }] of state.work) {
     const left = approvals.filter(
       ({ approval, held }) =>
@@ -409,7 +424,10 @@ export const declined = (state: SessionState, approvalId: string): SessionState 
         approval.approved !== undefined ||
         (held !== undefined && !Records.isAnswer(held)),
     );
-    if (left.length !== approvals.length) return withApprovals(state, bubbleId, left);
+    if (left.length !== approvals.length) {
+      const gone = approvals.filter((one) => !left.includes(one));
+      return withNoes(withApprovals(state, bubbleId, left), bubbleId, gone, at);
+    }
   }
   return state;
 };
@@ -558,6 +576,23 @@ const has = (
   return last.done == null || ground === undefined || ground.said <= last.done;
 };
 
+/** What an approval rests on, and whether that is only what they said before their no to the step. */
+const groundFor = (
+  state: SessionState,
+  bubbleId: string,
+  step: Records.Step,
+  words: string | undefined,
+  context: ApplyContext,
+) => {
+  const uses = Records.usesOf(state, step);
+  const ground = context.ground(words, uses);
+  const noes = Records.noesTo(state.noes, bubbleId, step);
+  if (ground === undefined || noes.length === 0) return { ground, saidNo: false };
+  const since = context.ground(words, [...uses, ...noes]);
+  // Without a quote they may have asked for it anew, which is theirs to confirm.
+  return { ground: since, saidNo: since === undefined && ground.from !== undefined };
+};
+
 const refusedOf = ({ refused = [] }: ApplyContext, bubbleId: string) =>
   refused.filter((one) => one.bubbleId === bubbleId);
 
@@ -570,7 +605,8 @@ const askedClearly = (
   context: ApplyContext,
 ): Applied => {
   if (step === undefined) return applied;
-  const ground = context.ground(step.words, Records.usesOf(applied.state, step));
+  const { ground, saidNo } = groundFor(applied.state, bubbleId, step, step.words, context);
+  if (saidNo) return applied;
   if (has(applied.state, bubbleId, step, ground, false)) return applied;
   const heard = withApprovals(
     applied.state,
@@ -768,8 +804,11 @@ const applyAction = (
       const bubble = bubbleOf(state, action.bubbleId);
       if (bubble === undefined) return unchanged;
       const { instruction } = turn;
-      const ground =
-        instruction && context.ground(instruction.words, Records.usesOf(state, action));
+      const { ground, saidNo } =
+        instruction === undefined
+          ? { ground: undefined, saidNo: false }
+          : groundFor(state, bubble.id, action, instruction.words, context);
+      if (saidNo) return unchanged;
       return bubble.state !== "landed" && has(state, bubble.id, action, ground, true)
         ? unchanged
         : {
@@ -790,7 +829,7 @@ const applyAction = (
       const approvals = state.work.get(bubble.id)?.approvals ?? NO_APPROVALS;
       if (action.via === "instruction") {
         const step = turn.step ?? approvals.findLast(Records.isPending)?.approval;
-        const ground = step && context.ground(action.words, Records.usesOf(state, step));
+        const ground = step && groundFor(state, bubble.id, step, action.words, context).ground;
         // No words for it that are new enough, so the question stays.
         if (step === undefined || ground === undefined) return unchanged;
         const given = instruct(state, bubble.id, step, ground, decisionId, context);
@@ -902,6 +941,26 @@ const applySlip = (
   );
 };
 
+/** The questions that went with a bubble got a no, unless other work took its place. */
+const withDropped = (
+  before: SessionState,
+  now: SessionState,
+  { actions }: TandemDecision,
+  popped: ReadonlySet<string>,
+  { saidBefore }: ApplyContext,
+): SessionState => {
+  const isWork = ({ kind }: TandemAction) =>
+    kind === "start" || kind === "add" || kind === "steer" || kind === "merge";
+  if (saidBefore === undefined || actions.some(isWork)) return now;
+  return [...popped].reduce(
+    (next, id) =>
+      bubbleOf(next, id) === undefined
+        ? withNoes(next, id, before.work.get(id)?.approvals ?? NO_APPROVALS, saidBefore)
+        : next,
+    now,
+  );
+};
+
 /** Applies one decision to the board. Pure: the caller carries out the effects, in order. */
 export const applyDecision = (
   state: SessionState,
@@ -948,6 +1007,7 @@ export const applyDecision = (
     next = applied.state;
     effects.push(...applied.effects);
   }
+  next = withDropped(state, next, decision, popped, context);
   if (decision.slip === undefined) return { state: next, effects };
   // Any other action already says what the new words ask for, so the slip starts nothing.
   if (decision.actions.some(({ kind }) => kind !== "keep" && kind !== "pop")) {

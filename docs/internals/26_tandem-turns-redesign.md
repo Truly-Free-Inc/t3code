@@ -323,6 +323,11 @@ before the handler):
   everything said until that step. Words that answered one of two questions don't answer the other in
   a later decision, so after "send both" the second may wait on with its card, unless one decision
   approves both. The question is never dropped, and no list of words decides it, so it works in any language.
+- **A no to a step uses up what was said about it before,** as doing the step does, so a later decision
+  on those words neither takes the step nor asks again. A no on the card counts from the click. When
+  a decision only drops the bubble, everything before the utterance it was dropped in is used up. A
+  question in a refused call's words names nobody, so a no to it counts for every step of that kind
+  in its bubble. Asked for in new words, the step is approved as usual.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused

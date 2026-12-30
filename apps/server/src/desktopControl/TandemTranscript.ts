@@ -162,6 +162,12 @@ export const saidTo = ({ dropped, words }: Transcript, within: number) =>
     .findLastIndex(({ source }) => !source.startsWith("typed:")) +
   1;
 
+/** When the last word was said before the utterance that these first `within` words end in. */
+export const saidBeforeLast = ({ dropped, words }: Transcript, within: number) => {
+  const read = words.slice(0, Math.max(0, within - dropped));
+  return read.findLast(({ source }) => source !== read.at(-1)?.source)?.at;
+};
+
 /** Without the words that are only left for a question. */
 export const withoutPast = ({ past = 0, ...transcript }: Transcript): Transcript => ({
   ...transcript,
