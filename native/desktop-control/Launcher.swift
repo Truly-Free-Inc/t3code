@@ -763,6 +763,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       }
       call.close()
       letGoOfControl()
+      begunInSession = listening
       // Asleep, nobody was meant to hear what is said next.
       if listening && sessionMood.sleeping { stopListening() }
       if panel.isVisible {
@@ -798,6 +799,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
   var callAsked = false
   var catchingUp: (words: Int, until: TimeInterval)?
   private(set) var lastLoud: TimeInterval = 0
+  /// The session went off with the microphone on, so the next request can hold words said to it.
+  private var begunInSession = false
   let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
   private var sessionState: SessionPillState {
@@ -1728,9 +1731,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func openMicrophone() {
     microphoneTurn += 1
     let turn = microphoneTurn
-    listener.divert = sessionVoice ? call.audio.hears : nil
     listener.start(
       fast: realtimeActive || endpointer.careful,
+      divert: sessionVoice ? call.audio.hears : nil,
       onLevel: { [weak self] level in
         DispatchQueue.main.async {
           guard let self else { return }
@@ -1926,7 +1929,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func sendHandoff(callId: String, request: String, verbatim: String) {
     guard liveListening else { return }
     let interrupt = VoiceIntent.interrupts(verbatim, revises: false)
-    history.record(verbatim)
+    recordSpeech(verbatim)
     failed = false
     clearAnswer()
     reply([
@@ -1984,6 +1987,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     blossom.setState(voice: false, thinking: working, speech: 0)
     listener.stop()
     flushHeard()
+    begunInSession = false
     heardText = ""
     restoreComposer()
     if !working && !composing { agentFinished(status) } else { layout() }
@@ -2036,13 +2040,20 @@ final class Launcher: NSObject, NSTextViewDelegate {
     reply(["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text])
   }
 
+  /// What is said to the live session is kept in memory only.
+  private func recordSpeech(_ text: String) {
+    if sessionVoice { return }
+    if !begunInSession { history.record(text) }
+    begunInSession = false
+  }
+
   private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
     switch action {
     case .finalize:
       listener.finalize()
     case .send(let utterance):
       guard isMeaningfulUtterance(utterance.text) else { return }
-      if utterance.final, !sessionVoice { history.record(utterance.text) }
+      if utterance.final { recordSpeech(utterance.text) }
       sendUtterance(utterance)
     }
   }
@@ -2054,7 +2065,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .send(let text, let revises):
       guard isMeaningfulUtterance(text) else { return }
       if endpointer.careful { heardText = "" }
-      if !sessionVoice { history.record(text) }
+      recordSpeech(text)
       sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
     }
   }
@@ -2296,16 +2307,16 @@ final class Listener {
   private var analyzer: SpeechAnalyzer?
   private var task: Task<Void, Never>?
   private let envelope = SpeechEnvelope()
-  /// Offers every buffer to the cluster call before it is heard here. Set before `start`.
-  var divert: ((Data) -> TandemCallAudio.Taken)?
+  private var divert: ((Data) -> TandemCallAudio.Taken)?
   private let stateLock = NSLock()
   private var sessionID: Int = 0
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
 
-  /// `onTalkOver` asks for echo cancellation, and hears the user speak up in what is left.
+  /// `divert` offers every buffer to the cluster call before it is heard here. `onTalkOver` asks for
+  /// echo cancellation, and hears the user speak up in what is left.
   func start(
-    fast: Bool, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
+    fast: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
     onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
@@ -2341,6 +2352,7 @@ final class Listener {
         let started: Result<Void, Error> = self.audioQueue.sync {
           guard self.isActive(currentSession) else { return .failure(CancellationError()) }
           self.targetFormat = format
+          self.divert = divert
           self.onLevelCallback = onLevel
           self.onFailureCallback = onFailure
           self.onTalkOver = onTalkOver
@@ -2549,6 +2561,7 @@ final class Listener {
     removeDefaultInputListener()
     teardownEngineOnAudioQueue()
     targetFormat = nil
+    divert = nil
     onLevelCallback = nil
     onFailureCallback = nil
     onTalkOver = nil
