@@ -4,10 +4,13 @@ import {
   type HuddleCapture,
 } from "@t3tools/client-runtime/state/ping-huddle-call";
 import type { HuddleConnection, HuddleTrack } from "@t3tools/client-runtime/state/ping-huddle-mesh";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { HUDDLE_ICE_SERVERS } from "@t3tools/client-runtime/state/ping-huddle";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isTeamRelayError, teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopHuddleScreens } from "@t3tools/contracts/ipc";
+import type { TeamRelayChatChannel } from "@t3tools/contracts/teamRelayChat";
 import { getMessages, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
@@ -158,6 +161,25 @@ huddleCall.subscribe(() => {
   const { request } = useHuddleScreenPicker.getState();
   if (request && !isInCall(request.sessionId)) request.pick(null);
 });
+
+/** Where the header's button and `/huddle` are offered, to whoever may use huddles at all. */
+export const canHuddleIn = (
+  config: Parameters<typeof isPingFeatureOn>[0],
+  channel: TeamRelayChatChannel | undefined,
+): channel is TeamRelayChatChannel =>
+  channel?.member === true &&
+  channel.archived !== true &&
+  channel.kind !== "t3_thread" &&
+  isPingFeatureOn(config, "huddles");
+
+/** Joins the conversation's huddle, or starts one. */
+export const joinHuddleIn = (environmentId: EnvironmentId, groupId: string) =>
+  huddleCall.join({
+    environmentId,
+    groupId,
+    huddle:
+      appAtomRegistry.get(teamRelayEnvironment.huddleIn(environmentId, groupId))?.huddle ?? null,
+  });
 
 export const useHuddle = () => useSyncExternalStore(huddleCall.subscribe, huddleCall.getState);
 

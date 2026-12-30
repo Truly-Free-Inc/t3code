@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-timers -- Plain callbacks: apps call this outside an Effect runtime.
 /**
  * The huddle this client is in: one at a time, whatever screen is open. It joins through the
  * server, keeps a connection to everyone, and turns the microphone, camera and screen on and off.
@@ -5,6 +6,7 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  PING_HUDDLE_HEARTBEAT_MS,
   PING_HUDDLE_MAX_SCREENS,
   type PingHuddleAction,
   type PingHuddleEvent,
@@ -34,8 +36,8 @@ export interface HuddleRefusal {
 export interface HuddleTransport {
   /**
    * Keeps the client in the huddle until the returned function is called. It comes back by itself
-   * after a lost connection and then asks `input` again. `onEnd` says why the server ended it, or
-   * null when it just did.
+   * after a lost connection. `input` is asked each time it connects, and only then. `onEnd` says
+   * why the server ended it, or null when it just did.
    */
   readonly join: (options: {
     readonly environmentId: EnvironmentId;
@@ -95,6 +97,27 @@ export const huddleScreens = (participants: ReadonlyArray<PingHuddleParticipant>
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : null);
 
+/**
+ * How long a client that is back keeps people its server hasn't heard yet: one heartbeat of
+ * theirs, and some more. A server that just restarted knows of nobody.
+ */
+export const HUDDLE_BACK_WITHIN_MS = 1.5 * PING_HUDDLE_HEARTBEAT_MS;
+
+interface Live {
+  readonly mesh: HuddleMesh;
+  readonly close: () => void;
+  /** Set while the client keeps people it hears and its server doesn't know of. */
+  back: {
+    /** Sessions the server heard since. When one of them goes, it left. */
+    readonly heard: Set<string>;
+    /** Null until the server has the relay again, and the time starts. */
+    present: ReadonlyArray<PingHuddleParticipant> | null;
+    /** Who is in the conversation, once the server says so. */
+    members: ReadonlyArray<string> | null;
+    timer: ReturnType<typeof setTimeout> | undefined;
+  } | null;
+}
+
 export type HuddleCall = ReturnType<typeof createHuddleCall>;
 
 export function createHuddleCall(options: {
@@ -108,7 +131,7 @@ export function createHuddleCall(options: {
   const listeners = new Set<() => void>();
   let state: HuddleState = { call: null, ended: null };
   /** What belongs to the current call and isn't drawn. */
-  let live: { readonly mesh: HuddleMesh; readonly close: () => void } | null = null;
+  let live: Live | null = null;
 
   const set = (next: HuddleState) => {
     state = next;
@@ -127,6 +150,7 @@ export function createHuddleCall(options: {
     if (!call) return;
     live?.close();
     live?.mesh.close();
+    clearTimeout(live?.back?.timer);
     live = null;
     for (const track of Object.values(call.local)) track?.stop();
     set({ call: null, ended: reason });
@@ -214,21 +238,50 @@ export function createHuddleCall(options: {
     setMedia(call.sessionId, mediaOf(line, true));
   };
 
+  /** Connects to everyone the server names, and to nobody else unless this client is just back. */
+  const showPeople = (sessionId: string, present: ReadonlyArray<PingHuddleParticipant>) => {
+    const { call } = state;
+    if (call?.sessionId !== sessionId) return;
+    const back = live?.back;
+    const isKept = (one: PingHuddleParticipant) =>
+      back?.heard.has(one.sessionId) === false &&
+      back.members?.includes(one.pubkey) !== false &&
+      call.peers.some((peer) => peer.sessionId === one.sessionId && peer.status === "connected");
+    const participants = back ? [...present, ...call.participants.filter(isKept)] : present;
+    update(sessionId, { participants });
+    live?.mesh.setPeers(participants);
+    const screens = huddleScreens(participants);
+    const isSharing = participants.some(
+      (one) => one.sessionId === sessionId && one.media.screenSince !== null,
+    );
+    if (!isSharing || screens.includes(sessionId) || state.call?.media.screenSince === null) return;
+    turnOff("screen");
+    update(sessionId, { notice: { kind: "screens-full", detail: null } });
+  };
+
   const receive = (sessionId: string, event: PingHuddleEvent) => {
     if (!isCurrent(sessionId)) return;
     switch (event._tag) {
       case "joined":
         return update(sessionId, { huddle: event.huddle, joinedAt: event.joinedAt });
       case "participants": {
-        update(sessionId, { participants: event.participants });
-        live?.mesh.setPeers(event.participants);
-        const isExtra =
-          event.participants.some(
-            (one) => one.sessionId === sessionId && one.media.screenSince !== null,
-          ) && !huddleScreens(event.participants).includes(sessionId);
-        if (!isExtra || state.call?.media.screenSince === null) return;
-        turnOff("screen");
-        return update(sessionId, { notice: { kind: "screens-full", detail: null } });
+        const back = live?.back;
+        if (back) {
+          back.present = event.participants;
+          for (const one of event.participants) back.heard.add(one.sessionId);
+          back.timer ??= setTimeout(() => {
+            if (live?.back !== back) return;
+            live.back = null;
+            showPeople(sessionId, back.present ?? []);
+          }, HUDDLE_BACK_WITHIN_MS);
+        }
+        return showPeople(sessionId, event.participants);
+      }
+      case "members": {
+        const back = live?.back;
+        if (!back) return;
+        back.members = event.members;
+        return back.present ? showPeople(sessionId, back.present) : undefined;
       }
       case "signal":
         return live?.mesh.receive(event.from, event.signal);
@@ -294,18 +347,24 @@ export function createHuddleCall(options: {
     }
     let hasEnded = false;
     let close: () => void = () => undefined;
-    live = { mesh, close: () => close() };
+    live = { mesh, close: () => close(), back: null };
     close = transport.join({
       environmentId,
       sessionId,
-      input: () => ({
-        groupId,
-        sessionId,
-        media: state.call?.media ?? { audio: false, video: false, screenSince: null },
-        huddle: state.call?.huddle ?? target.huddle,
-        joinedAt: state.call?.joinedAt ?? null,
-        participants: state.call?.participants ?? [],
-      }),
+      input: () => {
+        const joinedAt = state.call?.joinedAt ?? null;
+        if (live?.mesh === mesh && joinedAt !== null) {
+          clearTimeout(live.back?.timer);
+          live.back = { heard: new Set(), present: null, members: null, timer: undefined };
+        }
+        return {
+          groupId,
+          sessionId,
+          media: state.call?.media ?? { audio: false, video: false, screenSince: null },
+          huddle: state.call?.huddle ?? target.huddle,
+          joinedAt,
+        };
+      },
       onEvent: (event) => receive(sessionId, event),
       onEnd: (reason) => {
         hasEnded = true;

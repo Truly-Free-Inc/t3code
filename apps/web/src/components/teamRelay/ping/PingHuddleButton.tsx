@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatChannel, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { useGT } from "gt-react";
@@ -12,7 +11,7 @@ import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { TeamRelayAvatarStack } from "../TeamRelayAvatar";
 import { useTeamRelayChatEnvironmentId } from "../teamRelayAvailability";
 import { displayName } from "../teamRelayChat.logic";
-import { huddleCall, useHuddle } from "./pingHuddleClient";
+import { canHuddleIn, huddleCall, joinHuddleIn, useHuddle } from "./pingHuddleClient";
 
 interface HuddleButtonProps {
   readonly channel: TeamRelayChatChannel | undefined;
@@ -23,9 +22,7 @@ interface HuddleButtonProps {
 export function PingHuddleButton({ channel, people }: HuddleButtonProps) {
   const environmentId = useTeamRelayChatEnvironmentId();
   const configs = useServerConfigs();
-  if (!channel?.member || channel.archived === true || channel.kind === "t3_thread") return null;
-  if (environmentId === null || !isPingFeatureOn(configs.get(environmentId), "huddles"))
-    return null;
+  if (environmentId === null || !canHuddleIn(configs.get(environmentId), channel)) return null;
   return <HuddleButton environmentId={environmentId} channel={channel} people={people} />;
 }
 
@@ -53,7 +50,7 @@ function HuddleButton({
             size="icon-sm"
             variant="ghost"
             aria-label={gt`Start a huddle`}
-            onClick={() => void huddleCall.join({ environmentId, groupId, huddle: null })}
+            onClick={() => void joinHuddleIn(environmentId, groupId)}
           />
         }
       >
@@ -72,11 +69,7 @@ function HuddleButton({
           size="sm"
           variant={isIn ? "secondary" : "outline"}
           aria-label={isIn ? leave : gt`Join the huddle with ${{ names }}`}
-          onClick={() =>
-            isIn
-              ? huddleCall.leave()
-              : void huddleCall.join({ environmentId, groupId, huddle: running?.huddle ?? null })
-          }
+          onClick={() => (isIn ? huddleCall.leave() : void joinHuddleIn(environmentId, groupId))}
         />
       }
     >

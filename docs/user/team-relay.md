@@ -25,7 +25,8 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 - **Channels**: create one, join a public channel, or leave. You can edit and delete your own messages.
 - **Direct messages**: pick someone under **Message someone**. Standard DMs are readable by your organization, so retention and legal holds cover them. The conversation says so.
 - **Confidential messages** are end-to-end encrypted, so only you and the other person can read them. The option appears only when an Admin has given you confidential mode. Files can't be attached to them.
-- **Files** up to 8 MB can be attached in channels and standard DMs. They're stored on the relay.
+- **Files** up to 8 MB can be attached in channels and standard DMs (or up to 100 MB on direct connections and 50 MB over tunneled/relayed connections with **Settings → Labs → Ping → Files** enabled). They're stored on the relay.
+- **Files, links, pins and bookmarks** (**Settings → Labs → Ping → Files**): channels and standard DMs gain **Messages**, **Files**, **Pins** and **Links** tabs (with **Load older** to search further back in history), a header bookmark bar with optional folders, in-app previews for images, PDFs, video, audio, code and text, single-file sharing to other conversations, and a **Files** browser across every conversation you can read (`/ping/files`). Confidential DMs have no files, pins or bookmarks.
 - **Commands** (a Labs feature, **Slash commands**, on web and desktop): type `/` at the start of a message to pick one, such as `/away`, `/dnd 1 hour`, `/status 🥪 Lunch`, `/topic`, `/invite @person` or `/msg #channel`. `/help` lists the ones you can use. Their answers are marked **Only visible to you**, are never sent, and go away when you reload. To send a message that starts with `/`, put a space first.
 - **Mention everyone** (a Labs feature, **Group mentions**; send them from web and desktop): `@channel` and `@everyone` notify everyone in a channel, and `@here` only the people online; for the others it's an ordinary unread message. The menu shows how many people that is. Bots don't react to them, and some channels let only their admins use them. Relay Admins can also mention a user group, such as `@eng`.
 
@@ -63,7 +64,7 @@ Both views cover the last 30 days and exclude confidential messages. Choose **Lo
 
 A huddle is a call in a channel or standard DM. They need a relay that supports them. On an older one, starting a huddle says they aren't available yet. Turn them on for a computer under **Settings → Labs → Ping → Huddles**, then:
 
-- Choose the headphones in a conversation's header to start a huddle or join the one that is running. The header and the sidebar show who is in it. Every member can join, also in a channel where only admins post.
+- Choose the headphones in a conversation's header to start a huddle or join the one that is running, or type `/huddle` there. The header and the sidebar show who is in it. Every member can join, also in a channel where only admins post.
 - Mute, turn your camera on, or share your screen from the huddle's panel. Muting stops the sound from being sent. Two people can share a screen at once, without its sound.
 - **Invite people** rings them, and they choose **Join** or **Decline**. Someone who isn't in the channel is added to it first, and can then read its messages.
 - Choose your microphone, your speaker and noise reduction under **Huddle sound settings**. Not every browser can choose a speaker.

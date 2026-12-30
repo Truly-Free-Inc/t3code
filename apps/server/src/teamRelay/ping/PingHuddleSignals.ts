@@ -279,6 +279,9 @@ export const makeHuddleRegistry = () => {
       for (const person of [from, ...notice.people]) known.people.add(person);
       return null;
     },
+    /** Takes a session out that didn't leave by itself, so it may be heard again. */
+    drop: (groupId: string, huddleId: string, sessionId: string) =>
+      remove(keyOf(groupId, huddleId), sessionId, false),
     /** Drops sessions whose heartbeats stopped, except this server's own. */
     expire: (nowMs: number, isOwn: (sessionId: string) => boolean) => {
       const ended: EndedHuddle[] = [];

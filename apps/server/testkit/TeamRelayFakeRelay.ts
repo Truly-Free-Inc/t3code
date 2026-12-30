@@ -914,6 +914,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
     events,
     blobs,
     relayed,
+    /** Sends everyone who may read it an event again, late or out of order. */
+    relay,
     refusedKinds,
     socket,
     http,

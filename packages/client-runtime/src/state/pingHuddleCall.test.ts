@@ -2,12 +2,18 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PingHuddleEvent,
   PingHuddleJoinInput,
+  PingHuddleMedia,
   PingHuddlePeer,
   PingHuddleRef,
 } from "@t3tools/contracts/pingHuddle";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createHuddleCall, type HuddleRefusal, type HuddleTransport } from "./pingHuddleCall.ts";
+import {
+  createHuddleCall,
+  HUDDLE_BACK_WITHIN_MS,
+  type HuddleRefusal,
+  type HuddleTransport,
+} from "./pingHuddleCall.ts";
 import {
   createHuddleMesh,
   HUDDLE_ATTEMPTS,
@@ -222,7 +228,12 @@ describe("a huddle call", () => {
   const makeRoom = (scene: ReturnType<typeof setup>) => {
     const inside = new Map<
       string,
-      { pubkey: string; input: () => PingHuddleJoinInput; onEvent: (e: PingHuddleEvent) => void }
+      {
+        readonly pubkey: string;
+        media: PingHuddleMedia;
+        readonly input: () => PingHuddleJoinInput;
+        readonly onEvent: (event: PingHuddleEvent) => void;
+      }
     >();
     const room = {
       refuse: null as string | null,
@@ -230,11 +241,11 @@ describe("a huddle call", () => {
     };
     let clock = 0;
     const tell = () => {
-      const participants = [...inside].map(([sessionId, { pubkey, input }], index) => ({
+      const participants = [...inside].map(([sessionId, { pubkey, media }], index) => ({
         pubkey,
         sessionId,
         joinedAt: index,
-        media: input().media,
+        media,
       }));
       for (const { onEvent } of inside.values()) onEvent({ _tag: "participants", participants });
     };
@@ -246,7 +257,7 @@ describe("a huddle call", () => {
             onEnd(room.refuse);
             return () => undefined;
           }
-          inside.set(sessionId, { pubkey, input, onEvent });
+          inside.set(sessionId, { pubkey, media: input().media, input, onEvent });
           onEvent({ _tag: "joined", huddle: HUDDLE, joinedAt: 1 });
           tell();
           return () => {
@@ -255,7 +266,11 @@ describe("a huddle call", () => {
           };
         },
         act: async (_environmentId, action) => {
-          if (action._tag === "media") tell();
+          if (action._tag === "media") {
+            const own = inside.get(action.sessionId);
+            if (own) own.media = action.media;
+            tell();
+          }
           if (action._tag === "signal" && room.refuseSignal) return room.refuseSignal;
           if (action._tag === "signal") {
             const from: PingHuddlePeer = { pubkey, sessionId: action.sessionId };
@@ -279,7 +294,7 @@ describe("a huddle call", () => {
       });
       return { call, devices };
     };
-    return { room, open };
+    return { room, inside, open };
   };
   const target = { environmentId: EnvironmentId.make("desk"), groupId: "general", huddle: null };
 
@@ -315,6 +330,49 @@ describe("a huddle call", () => {
     expect(alice.devices[0]!.stop).toHaveBeenCalled();
     expect(bob.call.getState().call!.peers).toHaveLength(1);
     expect(scene.network.open()).toHaveLength(2);
+  });
+
+  it("keeps who it hears after its server restarted, unless they were removed meanwhile", async () => {
+    using scene = setup();
+    const { inside, open } = makeRoom(scene);
+    const { call } = open(KEY.a);
+    await call.join(target);
+    for (const pubkey of [KEY.b, KEY.c, KEY.d]) await open(pubkey).call.join(target);
+    await settle();
+    const [, client] = [...inside][0]!;
+    const people = () => {
+      const { participants, peers } = call.getState().call!;
+      expect(participants.map(({ pubkey }) => pubkey).slice(1)).toEqual(
+        peers.map(({ pubkey }) => pubkey),
+      );
+      return peers.map(({ pubkey, status }) => [pubkey, status]);
+    };
+    const [own, bob] = call.getState().call!.participants;
+    const before = scene.network.open();
+
+    expect(client.input()).not.toHaveProperty("participants");
+    client.onEvent({ _tag: "joined", huddle: HUDDLE, joinedAt: 1 });
+    client.onEvent({ _tag: "participants", participants: [own!] });
+    expect(people()).toEqual([KEY.b, KEY.c, KEY.d].map((key) => [key, "connected"]));
+    client.onEvent({ _tag: "members", members: [KEY.a, KEY.b, KEY.d] });
+    expect(people()).toEqual([KEY.b, KEY.d].map((key) => [key, "connected"]));
+
+    await vi.advanceTimersByTimeAsync(HUDDLE_BACK_WITHIN_MS - 1);
+    client.onEvent({ _tag: "participants", participants: [own!, bob!] });
+    expect(people()).toHaveLength(2);
+    // Nobody heard from the fourth one in all that time.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(people()).toEqual([[KEY.b, "connected"]]);
+    // It never hung up on Bob.
+    const between = scene.network.open().filter((one) => before.includes(one));
+    expect(between.some((one) => one.remote && between.includes(one.remote))).toBe(true);
+
+    // Back once more. Bob is heard and leaves, which is not the same as not being heard.
+    client.input();
+    client.onEvent({ _tag: "joined", huddle: HUDDLE, joinedAt: 1 });
+    client.onEvent({ _tag: "participants", participants: [own!, bob!] });
+    client.onEvent({ _tag: "participants", participants: [own!] });
+    expect(people()).toEqual([]);
   });
 
   it("lets two people share their screen", async () => {

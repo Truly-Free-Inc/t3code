@@ -87,6 +87,10 @@ const RETURN_WITHIN_MS = 15_000;
 /** Whoever is in the conversation's huddle already answers a `join` well within this. */
 const ANNOUNCE_AFTER = "1 second";
 
+/** The order in which NIP-01 picks one of a replaceable event's versions. */
+const byNewest = (a: NostrEvent, b: NostrEvent) =>
+  b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
 interface Session {
   readonly id: string;
   readonly groupId: string;
@@ -127,6 +131,8 @@ const make = Effect.gen(function* () {
   const registry = makeHuddleRegistry();
   const sessions = new Map<string, Session>();
   const rings = new Map<string, PingHuddleRing>();
+  /** The newest member list heard on this connection, by conversation. */
+  const memberLists = new Map<string, NostrEvent>();
   let link: Link | null = null;
   /** The last connection's key. */
   let me: string | null = null;
@@ -432,23 +438,29 @@ const make = Effect.gen(function* () {
     groupId: string,
     members: ReadonlyArray<string>,
   ) {
-    const now = yield* Clock.currentTimeMillis;
     for (const { huddle, participants } of registry.list().filter((it) => it.groupId === groupId))
-      for (const { pubkey, sessionId, joinedAt, media } of participants) {
+      for (const { pubkey, sessionId } of participants) {
         if (members.includes(pubkey)) continue;
         const own = sessions.get(sessionId);
         if (own) {
           yield* inBackground(leave(own, Exit.fail(notMember)));
           continue;
         }
-        const notice = { v: 1 as const, huddle, session: sessionId, joinedAt, media, people: [] };
-        const ended = registry.hear(
-          { _tag: "notice", type: "leave", groupId, from: pubkey, notice },
-          now,
-        );
+        const ended = registry.drop(groupId, huddle.huddleId, sessionId);
         if (ended) yield* onEnded(ended);
       }
+    for (const session of sessions.values())
+      if (session.groupId === groupId)
+        yield* Queue.offer(session.events, { _tag: "members", members });
     yield* settle(groupId);
+  });
+
+  /** They can come late or out of order: of two, the one NIP-01 keeps counts. */
+  const hearMembers = Effect.fnUntraced(function* (groupId: string, list: NostrEvent) {
+    const held = memberLists.get(groupId);
+    if (held && byNewest(held, list) < 0) return;
+    memberLists.set(groupId, list);
+    yield* keepMembers(groupId, tagValues(list, "p"));
   });
 
   /** For what wasn't heard: the relay doesn't tell someone that they were removed. */
@@ -456,9 +468,12 @@ const make = Effect.gen(function* () {
     { person }: Link,
     groupId: string,
   ) {
+    const held = memberLists.get(groupId);
     const lists = yield* person.connection.query([{ kinds: [KIND.groupMembers], "#d": [groupId] }]);
-    const [newest] = lists.toSorted((a, b) => b.created_at - a.created_at);
-    yield* keepMembers(groupId, newest ? tagValues(newest, "p") : []);
+    const [newest] = lists.toSorted(byNewest);
+    if (newest) return yield* hearMembers(groupId, newest);
+    // The relay shows it to members only. One that came meanwhile says they are one again.
+    if (memberLists.get(groupId) === held) yield* keepMembers(groupId, []);
   });
 
   const receive = (current: Link) => (event: NostrEvent) =>
@@ -466,8 +481,7 @@ const make = Effect.gen(function* () {
       const { me: own, secretKey } = current.person;
       if (event.kind === KIND.groupMembers) {
         const groupId = tagValue(event, "d");
-        if (groupId && registry.current(groupId) && hasValidSignature(event))
-          yield* keepMembers(groupId, tagValues(event, "p"));
+        if (groupId && hasValidSignature(event)) yield* hearMembers(groupId, event);
         return;
       }
       if (event.kind !== KIND.huddleSignal || !hasValidSignature(event)) return;
@@ -480,9 +494,13 @@ const make = Effect.gen(function* () {
         Number(tagValue(event, "expiration")) * 1_000 <= (yield* Clock.currentTimeMillis)
       )
         return;
-      if (signal._tag === "notice")
-        // What this server sent itself comes back too.
-        return signal.from === own ? undefined : yield* hearNotice(signal, current.keys);
+      if (signal._tag === "notice") {
+        // What this server sent itself comes back too, and what someone sent before they were
+        // removed may come after it.
+        const list = memberLists.get(signal.groupId);
+        if (signal.from === own || (list && !tagValues(list, "p").includes(signal.from))) return;
+        return yield* hearNotice(signal, current.keys);
+      }
       const { from, sealed, groupId } = signal;
       const session = sessions.get(sealed.to);
       if (session?.groupId !== groupId || registry.ownerOf(groupId, sealed.from) !== from) return;
@@ -501,6 +519,7 @@ const make = Effect.gen(function* () {
   const forgetAll = Effect.suspend(() => {
     registry.clear();
     rings.clear();
+    memberLists.clear();
     return publishState;
   });
 
@@ -551,6 +570,8 @@ const make = Effect.gen(function* () {
     if (account !== null && account !== person.account) yield* endCalls(otherAccount);
     if (link && !link.lost && link.person.connection === person.connection) return link;
     yield* closeLink;
+    // What changes until this one listens isn't heard.
+    memberLists.clear();
     const keys = yield* person.keys.pipe(Effect.orElseSucceed(() => [person.me]));
     if (listenedOn !== person.connection) relayRefuses = false;
     listenedOn = person.connection;
@@ -741,6 +762,10 @@ const make = Effect.gen(function* () {
       Object.assign(held, { events, detachedAt: null, media: input.media, dueAt: now, told: [] });
       yield* tellJoined(held);
       yield* settle(held.groupId);
+      if (isBack)
+        yield* inBackground(
+          connected.pipe(Effect.flatMap((link) => checkMembers(link, held.groupId))),
+        );
       yield* wake;
       return held;
     }
@@ -772,14 +797,6 @@ const make = Effect.gen(function* () {
     };
     sessions.set(session.id, session);
     yield* tellJoined(session);
-    // After a restart nothing is known yet. Whoever the client was with gets the usual time to be
-    // heard, or it would hang up on people who are still there.
-    for (const { pubkey, sessionId, joinedAt, media } of isBack ? input.participants : []) {
-      if (sessionId === session.id || registry.ownerOf(groupId, sessionId) !== null) continue;
-      const { huddle } = session;
-      const notice = { v: 1 as const, huddle, session: sessionId, joinedAt, media, people: [] };
-      registry.hear({ _tag: "notice", type: "heartbeat", groupId, from: pubkey, notice }, now);
-    }
     if (!current) {
       yield* wake;
       return session;
@@ -789,6 +806,8 @@ const make = Effect.gen(function* () {
       Effect.catchIf(isAway, () => Effect.void),
       Effect.onError(() => remove(session, Exit.void)),
     );
+    // Someone may have been removed while this server was away.
+    if (isBack) yield* inBackground(checkMembers(current, groupId));
     // Meanwhile it may have joined one that started just before.
     if (isNew && session.huddle.huddleId === session.id) yield* inBackground(postRoot(session));
     yield* wake;

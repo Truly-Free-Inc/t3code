@@ -112,8 +112,6 @@ export const PingHuddleJoinInput = Schema.Struct({
   huddle: Schema.NullOr(PingHuddleRef),
   /** Set when a client that was in the huddle comes back to it. */
   joinedAt: Schema.NullOr(Millis),
-  /** Who was in it when the client last heard, for a server that restarted and doesn't know. */
-  participants: Schema.Array(PingHuddleParticipant),
 });
 export type PingHuddleJoinInput = typeof PingHuddleJoinInput.Type;
 
@@ -122,6 +120,8 @@ export const PingHuddleEvent = Schema.Union([
   Schema.TaggedStruct("joined", { huddle: PingHuddleRef, joinedAt: Millis }),
   /** Everyone in it, this session included. */
   Schema.TaggedStruct("participants", { participants: Schema.Array(PingHuddleParticipant) }),
+  /** Who is in the conversation. A client that is back hangs up on people who no longer are. */
+  Schema.TaggedStruct("members", { members: Schema.Array(Pubkey) }),
   Schema.TaggedStruct("signal", { from: PingHuddlePeer, signal: PingHuddleSignal }),
   Schema.TaggedStruct("declined", { pubkey: Pubkey }),
 ]);

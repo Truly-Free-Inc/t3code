@@ -2,6 +2,7 @@ import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PingHuddle } from "@t3tools/contracts/pingHuddle";
 import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
@@ -25,7 +26,10 @@ import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
+import { huddleCall } from "./ping/pingHuddleClient";
+import { isMessagingConversationOnScreen } from "./messagingOnScreen";
 import { resetTeamRelayImagePreviews } from "./teamRelayImagePreview.logic";
+import { useSidebarModeStore } from "../../sidebarModeStore";
 
 const environmentId = EnvironmentId.make("laptop");
 const ME = "a".repeat(64);
@@ -38,6 +42,11 @@ const state = vi.hoisted(() => ({
   sharing: null as TeamRelayThreadSharing | null,
   status: null as unknown,
   cards: null as unknown,
+  pingFiles: null as unknown,
+  pingPins: null as unknown,
+  pingLinks: null as unknown,
+  pingBookmarks: null as unknown,
+  huddle: null as PingHuddle | null,
   configs: new Map<string, unknown>(),
   historyError: null as string | null,
   run: vi.fn(
@@ -59,27 +68,27 @@ vi.mock("~/state/teamRelay", () => ({
     personProfile: () => "profile",
     myProfile: () => "mine",
     bots: () => "bots",
+    pingFilesList: () => "pingFiles",
+    pingFilesPage: {},
+    pingPinsList: () => "pingPins",
+    pingLinksList: () => "pingLinks",
+    pingLinksPage: {},
+    pingBookmarksList: () => "pingBookmarks",
+    pingBookmarkAction: {},
+    pingPinsSet: {},
+    pingFileShare: {},
     updateMyProfile: {},
     updatePingState: {},
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
+    huddleAction: { permissionAtom: () => Atom.make(true) },
+    huddleIn: () => Atom.make(state.huddle),
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (
-    atom:
-      | "overview"
-      | "history"
-      | "live"
-      | "sharing"
-      | "status"
-      | "cards"
-      | "profile"
-      | "mine"
-      | "bots",
-  ) => ({
-    data: atom in state ? state[atom as keyof typeof state] : null,
+  useEnvironmentQuery: (atom: string | null) => ({
+    data: atom !== null && atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
     error: atom === "history" ? state.historyError : null,
     failure: null,
@@ -157,8 +166,13 @@ const setup = (extra: Partial<typeof state> = {}) => {
     },
     live: null,
     sharing: null,
+    pingFiles: { files: [], hasMore: false },
+    pingPins: { groupId: "general", pins: [], messages: [] },
+    pingLinks: { links: [], hasMore: false },
+    pingBookmarks: { groupId: "general", bookmarks: [], folders: [] },
     configs: new Map(),
     historyError: null,
+    huddle: null,
     ...extra,
   });
   state.run.mockReset();
@@ -1206,6 +1220,38 @@ describe("Messaging collaboration", () => {
     });
   });
 
+  it("joins the huddle with /huddle as the header's button does, only with huddles on", async () => {
+    const join = vi.spyOn(huddleCall, "join").mockResolvedValue();
+    onTestFinished(() => join.mockRestore());
+    const media = { audio: true, video: false, screenSince: null };
+    const huddle = { huddleId: "huddle-1", startedAt: 1, startedBy: BOB };
+    setup({
+      configs: pingFeaturesOn("slashCommands", "huddles"),
+      huddle: {
+        groupId: "general",
+        huddle,
+        participants: [{ pubkey: BOB, sessionId: "session-bob", joinedAt: 1, media }],
+      },
+    });
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    const button = page.getByRole("button", { name: /huddle/ });
+    {
+      await using _ = await renderAt("g:general");
+      await userEvent.click(button);
+      await userEvent.fill(box, "/huddle");
+      await userEvent.keyboard("{Enter}");
+      await expect.element(box).toHaveValue("");
+      const target = { environmentId, groupId: "general", huddle };
+      expect(join.mock.calls).toEqual([[target], [target]]);
+    }
+    setup({ configs: pingFeaturesOn("slashCommands") });
+    await using _ = await renderAt("g:general");
+    await userEvent.fill(box, "/h");
+    await expect.element(page.getByRole("option", { name: /help/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /huddle/ })).not.toBeInTheDocument();
+    await expect.element(button).not.toBeInTheDocument();
+  });
+
   it("answers a command while the history can't load", async () => {
     setup({ configs: pingFeaturesOn("slashCommands"), history: null, historyError: "Offline." });
     await using _ = await renderAt("g:general");
@@ -1966,5 +2012,44 @@ describe("Messaging composer", () => {
     await expect.element(thread.getByRole("button", { name: "Formatting" })).toBeVisible();
     await expect.element(thread.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();
     await expect.element(thread.getByRole("checkbox")).toBeVisible();
+  });
+
+  it("holds reading and clears on-screen state while viewing Files, Pins or Links tabs", async () => {
+    const configs = new Map<string, unknown>([
+      [
+        environmentId,
+        {
+          settings: { pingFeatures: { files: true } },
+          environment: { capabilities: {} },
+        },
+      ],
+    ]);
+    setup({ configs });
+    useSidebarModeStore.getState().setMode("messaging");
+    const hasFocusSpy = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => hasFocusSpy.mockRestore());
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByRole("tab", { name: "Files" })).toBeVisible();
+    // Initial render on Messages tab marks read and is on screen.
+    expect(isMessagingConversationOnScreen("g:general")).toBe(true);
+    const initialReads = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(initialReads.length).toBeGreaterThan(0);
+
+    // Switch to Files tab: must no longer count as on screen and must not mark new messages read.
+    await userEvent.click(page.getByRole("tab", { name: "Files" }));
+    await expect.element(page.getByRole("tabpanel", { name: "Files" })).toBeVisible();
+    expect(isMessagingConversationOnScreen("g:general")).toBe(false);
+
+    state.run.mockClear();
+    // Pressing Escape on Files tab must not mark unread messages as read either.
+    await userEvent.keyboard("{Escape}");
+    const readCalls = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(readCalls).toHaveLength(0);
   });
 });

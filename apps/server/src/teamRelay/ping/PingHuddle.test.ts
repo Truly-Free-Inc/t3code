@@ -34,7 +34,7 @@ import {
   type FakeRelay,
 } from "../../../testkit/TeamRelayFakeRelay.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { KIND, tagValue } from "../nostr.ts";
+import { KIND, tagValue, tagValues } from "../nostr.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import * as PingHuddle from "./PingHuddle.ts";
@@ -58,7 +58,6 @@ const joinInput = (
   media: MEDIA,
   huddle,
   joinedAt: null,
-  participants: [],
 });
 
 /** One computer: its own key and settings. */
@@ -132,13 +131,13 @@ const openComputer = Effect.fnUntraced(function* (
             (last("participants")?.participants ?? []).map(
               ({ sessionId }: PingHuddleParticipant) => sessionId,
             ),
+          members: () => last("members")?.members.toSorted(),
           signals: () => events.filter((event) => event._tag === "signal"),
           /** What the client says when it comes back. */
           back: (): PingHuddleJoinInput => ({
             ...input,
             huddle: last("joined")!.huddle,
             joinedAt: last("joined")!.joinedAt,
-            participants: last("participants")!.participants,
           }),
           close: Scope.close(own, Exit.void),
         };
@@ -163,6 +162,17 @@ const setup = Effect.fnUntraced(function* (
   const alice = yield* openComputer(fake, ALICE_KEY);
   const { groupId } = yield* alice.chat.act({ _tag: "startDm", people: [BOB] });
   return { fake, alice, groupId: groupId! };
+});
+
+/** A private channel with Bob in it. */
+const openPlans = Effect.fnUntraced(function* ({
+  chat,
+}: {
+  readonly chat: TeamRelayChat.TeamRelayChat["Service"];
+}) {
+  const { groupId } = yield* chat.act({ _tag: "createChannel", name: "Plans", private: true });
+  yield* chat.act({ _tag: "putUser", groupId: groupId!, people: [BOB] });
+  return groupId!;
 });
 
 /** A notice from a computer that runs in the test itself. */
@@ -379,26 +389,25 @@ describe("PingHuddle", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps everyone after a restart until they had the time to answer", () =>
+  it.effect.each<{ readonly name: string; readonly isRestart: boolean }>([
+    { name: "the server restarted", isRestart: true },
+    { name: "the client lost its connection", isRestart: false },
+  ])("tells a client that is back who was removed while $name", ({ isRestart }) =>
     Effect.gen(function* () {
-      const { fake, alice, groupId } = yield* setup();
-      const bob = yield* bobConnection(fake);
+      const { fake, alice } = yield* setup();
+      const groupId = yield* openPlans(alice);
+      const bob = yield* openComputer(fake, BOB_KEY);
       const atAlice = yield* alice.join(joinInput(groupId, "alice"));
-      yield* bob.publish(noticeFrom(BOB_KEY, groupId, "bob", "join", { huddle: atAlice.huddle() }));
+      yield* bob.join(joinInput(groupId, "bob"));
       yield* pass("2 seconds");
-      const both = [session("alice"), session("bob")];
-      expect(atAlice.people().toSorted()).toEqual(both);
-      yield* alice.crash;
-      const restarted = yield* openComputer(fake, ALICE_KEY);
-      const again = yield* restarted.join(atAlice.back());
-      // Bob's computer says nothing before its next heartbeat.
-      yield* pass("9 seconds");
-      const lists = again.events.flatMap((event) =>
-        event._tag === "participants" ? [event.participants.length] : [],
-      );
-      expect(new Set(lists)).toEqual(new Set([2]));
-      yield* pass("25 seconds");
+      expect(atAlice.people()).toHaveLength(2);
+      yield* isRestart ? alice.crash : atAlice.close;
+      const server = isRestart ? yield* openComputer(fake, ALICE_KEY) : alice;
+      yield* server.chat.act({ _tag: "removeUser", groupId, pubkey: BOB });
+      const again = yield* server.join(atAlice.back());
       expect(again.people()).toEqual([session("alice")]);
+      // Her client may still be connected to Bob, whom a restarted server knows nothing about.
+      expect(again.members()).toEqual([ALICE]);
     }).pipe(Effect.scoped),
   );
 
@@ -559,18 +568,13 @@ describe("PingHuddle", () => {
   it.effect("ends the call at once for someone removed from the channel", () =>
     Effect.gen(function* () {
       const { fake, alice } = yield* setup();
-      const { groupId } = yield* alice.chat.act({
-        _tag: "createChannel",
-        name: "Plans",
-        private: true,
-      });
-      yield* alice.chat.act({ _tag: "putUser", groupId: groupId!, people: [BOB] });
+      const groupId = yield* openPlans(alice);
       const bob = yield* openComputer(fake, BOB_KEY);
-      const atAlice = yield* alice.join(joinInput(groupId!, "alice"));
-      const atBob = yield* bob.join(joinInput(groupId!, "bob"));
+      const atAlice = yield* alice.join(joinInput(groupId, "alice"));
+      const atBob = yield* bob.join(joinInput(groupId, "bob"));
       yield* pass("2 seconds");
       expect(atAlice.people()).toHaveLength(2);
-      yield* alice.chat.act({ _tag: "removeUser", groupId: groupId!, pubkey: BOB });
+      yield* alice.chat.act({ _tag: "removeUser", groupId, pubkey: BOB });
       yield* pass("500 millis");
       expect(atAlice.people()).toEqual([session("alice")]);
       // The relay tells Bob nothing. His client notices that Alice hung up, and calls her.
@@ -585,6 +589,59 @@ describe("PingHuddle", () => {
         .pipe(Effect.ignore);
       yield* pass("500 millis");
       expect(atBob.error()).toContain("aren't in this conversation");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("hears someone again who was added back, but nothing late from before", () =>
+    Effect.gen(function* () {
+      const { fake, alice } = yield* setup();
+      const groupId = yield* openPlans(alice);
+      const bob = yield* openComputer(fake, BOB_KEY);
+      const atAlice = yield* alice.join(joinInput(groupId, "alice"));
+      const atBob = yield* bob.join(joinInput(groupId, "bob"));
+      yield* pass("2 seconds");
+      yield* alice.chat.act({ _tag: "removeUser", groupId, pubkey: BOB });
+      yield* pass("500 millis");
+      // Sent before he was removed.
+      yield* fake.relay(
+        noticeFrom(BOB_KEY, groupId, "bob", "heartbeat", { huddle: atAlice.huddle() }),
+      );
+      yield* pass("500 millis");
+      expect(atAlice.people()).toEqual([session("alice")]);
+      yield* alice.chat.act({ _tag: "putUser", groupId, people: [BOB] });
+      yield* pass("11 seconds");
+      expect(atBob.error()).toBeNull();
+      expect(atAlice.people().toSorted()).toEqual([session("alice"), session("bob")]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ignores a member list that is older than the one it has", () =>
+    Effect.gen(function* () {
+      const { fake, alice } = yield* setup();
+      const groupId = yield* openPlans(alice);
+      const bob = yield* openComputer(fake, BOB_KEY);
+      const atAlice = yield* alice.join(joinInput(groupId, "alice"));
+      yield* bob.join(joinInput(groupId, "bob"));
+      yield* pass("2 seconds");
+      const lists = () =>
+        fake.events.filter(
+          (event) => event.kind === KIND.groupMembers && tagValue(event, "d") === groupId,
+        );
+      const withoutBob = lists().find((event) => !tagValues(event, "p").includes(BOB))!;
+      const both = [session("alice"), session("bob")];
+      // Heard once while the huddle runs, so there is something to compare with.
+      yield* fake.relay(lists().at(-1)!);
+      yield* fake.relay(withoutBob);
+      yield* pass("500 millis");
+      expect(atAlice.people().toSorted()).toEqual(both);
+
+      // The relay answers a question with what it had before Bob was added.
+      const newer = lists().filter((event) => event.created_at > withoutBob.created_at);
+      for (const event of newer) fake.events.splice(fake.events.indexOf(event), 1);
+      yield* atAlice.close;
+      const again = yield* alice.join(atAlice.back());
+      expect(again.people().toSorted()).toEqual(both);
+      expect(again.members()).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
