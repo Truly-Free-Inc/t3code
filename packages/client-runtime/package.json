@@ -376,6 +376,18 @@
       "types": "./src/state/teamRelay.ts",
       "default": "./src/state/teamRelay.ts"
     },
+    "./state/ping-commands": {
+      "types": "./src/state/pingCommands.ts",
+      "default": "./src/state/pingCommands.ts"
+    },
+    "./state/ping-command-times": {
+      "types": "./src/state/pingCommandTimes.ts",
+      "default": "./src/state/pingCommandTimes.ts"
+    },
+    "./state/ping-mentions": {
+      "types": "./src/state/pingMentions.ts",
+      "default": "./src/state/pingMentions.ts"
+    },
     "./state/ping-emoji": "./src/state/pingEmoji.ts",
     "./state/ping-inbox": "./src/state/pingInbox.ts",
     "./state/ping-sidebar": {

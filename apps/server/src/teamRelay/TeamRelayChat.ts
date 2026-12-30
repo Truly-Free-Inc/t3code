@@ -6,6 +6,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -107,6 +108,12 @@ import {
 import { COMMAND_TOPIC, readCommands, sendToBot } from "./ping/PingBotCommands.ts";
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
+import {
+  groupMentionOf,
+  groupMentionTags,
+  loadUserGroups,
+  type UserGroup,
+} from "./ping/pingMentions.ts";
 import { openReadCursors } from "./readCursors.ts";
 import {
   ACTIVITY_TOPIC,
@@ -336,6 +343,8 @@ interface ConfidentialEntry {
 
 interface Counts {
   readonly after: number;
+  /** Whether group mentions were counted, so turning them on or off counts again. */
+  readonly groupMentions: boolean;
   unreadCount: number;
   mentionCount: number;
 }
@@ -471,6 +480,11 @@ const make = Effect.gen(function* () {
   let lastActiveAt: number | null = null;
   let lastStatus: TeamRelayPresenceStatus | null = null;
   const allowTyping = makeThrottle(TYPING_THROTTLE_SECONDS);
+  /**
+   * The `@here` messages that came while this person was online, by their key and the event's id.
+   * Only then is one a mention of them, and nothing records it, so a restart forgets them.
+   */
+  const hereReached = new Set<string>();
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
   const chatSettings = settings.getSettings.pipe(
@@ -478,8 +492,20 @@ const make = Effect.gen(function* () {
       receipts: current.messagingReadReceipts,
       dnd: current.messagingDoNotDisturb,
       files: current.pingFeatures?.files === true,
+      away: current.messagingAway && current.pingFeatures.slashCommands,
+      mentions: current.pingFeatures.mentions,
+      commands: current.pingFeatures.slashCommands,
+      archive: current.pingFeatures.slashCommands || current.pingFeatures.channelAdmin,
     })),
-    Effect.orElseSucceed(() => ({ receipts: true, dnd: false, files: false })),
+    Effect.orElseSucceed(() => ({
+      receipts: true,
+      dnd: false,
+      files: false,
+      away: false,
+      mentions: false,
+      commands: false,
+      archive: false,
+    })),
   );
   const streamDeps = {
     fs: yield* Effect.serviceOption(FileSystem.FileSystem),
@@ -487,6 +513,41 @@ const make = Effect.gen(function* () {
     http: yield* Effect.serviceOption(HttpClient.HttpClient),
     serverConfig: yield* Effect.serviceOption(ServerConfig.ServerConfig),
   };
+
+  /** Whether others see this person as online now: Do Not Disturb on any of their computers wins. */
+  const isOnline = Effect.fn("TeamRelayChat.isOnline")(function* (s: Session) {
+    const { dnd, away } = yield* chatSettings;
+    const now = yield* nowSeconds;
+    const statuses = keysOf(s, s.me).flatMap((key) => {
+      const entry = key === s.me ? undefined : s.presence.get(key);
+      return entry && entry.expiresAt > now ? [entry.status] : [];
+    });
+    if (dnd || statuses.includes("dnd")) return false;
+    return (
+      (present > 0 && presenceStatus({ dnd, away, lastActiveAt, now }) === "online") ||
+      statuses.includes("online")
+    );
+  });
+
+  const isHere = (event: NostrEvent) =>
+    event.kind === KIND.chat && groupMentionOf(event) === "here";
+
+  const recordHere = (s: Session, event: NostrEvent) =>
+    isOnline(s).pipe(
+      Effect.map((online) => {
+        if (!online) return;
+        hereReached.add(`${s.me}:${event.id}`);
+        s.counts.delete(tagValue(event, "h") ?? "");
+        s.revision++;
+      }),
+    );
+
+  /** Whether a mention of everyone is one of this person: `@here` only if they were online for it. */
+  const groupMentionReached = (
+    s: Session,
+    id: string,
+    groupMention: TeamRelayChatMessage["groupMention"],
+  ) => groupMention !== undefined && (groupMention !== "here" || hereReached.has(`${s.me}:${id}`));
 
   /**
    * Opens a wrap addressed to this person and keeps its message. `isNew` is false for one already
@@ -700,11 +761,14 @@ const make = Effect.gen(function* () {
                 ...(event.kind === KIND.giftWrap ? { confidential: remember(created, event) } : {}),
               },
             ]).pipe(Effect.asVoid);
-            if (event.kind !== KIND.chat || tagValue(event, "t") !== COMMAND_TOPIC) return publish;
+            const news = isHere(event)
+              ? recordHere(created, event).pipe(Effect.andThen(publish))
+              : publish;
+            if (event.kind !== KIND.chat || tagValue(event, "t") !== COMMAND_TOPIC) return news;
             return features.pipe(
               Effect.flatMap((flags) => {
                 if (flags?.slashCommands) Queue.offerUnsafe(peopleChanges, undefined);
-                return publish;
+                return news;
               }),
             );
           },
@@ -785,6 +849,7 @@ const make = Effect.gen(function* () {
     s: Session,
     groups: Iterable<string>,
     recent: ReadonlyArray<NostrEvent>,
+    groupMentions: boolean,
   ) {
     const counts = new Map<string, Counts>();
     const oldest =
@@ -793,11 +858,11 @@ const make = Effect.gen(function* () {
     for (const groupId of groups) {
       const after = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }))?.at ?? -1;
       const cached = s.counts.get(groupId);
-      if (after < oldest && cached?.after === after) {
+      if (after < oldest && cached?.after === after && cached.groupMentions === groupMentions) {
         counts.set(groupId, cached);
         continue;
       }
-      counts.set(groupId, { after, unreadCount: 0, mentionCount: 0 });
+      counts.set(groupId, { after, groupMentions, unreadCount: 0, mentionCount: 0 });
       if (after < oldest) missing.push(groupId);
     }
     const tally = (events: ReadonlyArray<NostrEvent>, fromOverview: boolean) => {
@@ -814,7 +879,11 @@ const make = Effect.gen(function* () {
         )
           continue;
         count.unreadCount++;
-        if (tagValues(event, "p").some((p) => mainKey(s, p) === s.me)) count.mentionCount++;
+        if (
+          tagValues(event, "p").some((p) => mainKey(s, p) === s.me) ||
+          (groupMentions && groupMentionReached(s, event.id, groupMentionOf(event)))
+        )
+          count.mentionCount++;
       }
     };
     tally(recent, true);
@@ -859,6 +928,7 @@ const make = Effect.gen(function* () {
       hostBeats,
       identity,
       pinEvents,
+      prefs,
       admins,
       emoji,
     ] = yield* Effect.all(
@@ -894,14 +964,15 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
         relay.call("teamrelay.whoami", []).pipe(
           Effect.flatMap(decodeIdentity),
-          Effect.orElseSucceed(() => undefined),
+          Effect.orElseSucceed((): TeamRelayIdentity | undefined => undefined),
         ),
         filesOn
           ? s.connection
               .query([{ kinds: [KIND.groupPins] }])
               .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => []))
           : Effect.succeed([] as ReadonlyArray<NostrEvent>),
-        flags?.channelAdmin || flags?.webhooks
+        chatSettings,
+        flags?.channelAdmin || flags?.webhooks || flags?.mentions
           ? s.connection.query([{ kinds: [GROUP_ADMINS] }]).pipe(Effect.orElseSucceed(() => []))
           : Effect.succeed([]),
         flags?.emoji
@@ -1027,9 +1098,13 @@ const make = Effect.gen(function* () {
         grant.tags.some((t) => t[0] === "owner") ? [groupId] : [],
       ),
     );
-    const totals = yield* countUnread(s, byGroup.keys(), recentChats);
+    const totals = yield* countUnread(s, byGroup.keys(), recentChats, prefs.mentions);
     // A live message or deletion during the queries invalidates the snapshot for later reads.
     if (revision === s.revision) s.counts = totals;
+    const userGroups =
+      prefs.mentions && orgAdmin
+        ? yield* loadUserGroups(relay, directory, (key) => mainKey(s, key))
+        : undefined;
     for (const [groupId, meta] of byGroup) {
       const about = tagValue(meta, "about");
       const readCursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
@@ -1058,11 +1133,16 @@ const make = Effect.gen(function* () {
           : [];
       const botCommands = commands?.get(groupId)?.filter((entry) => memberKeys.includes(entry.bot));
       const rules =
-        (flags?.channelAdmin || flags?.webhooks) && (kind === "public" || kind === "private")
+        (flags?.channelAdmin || flags?.webhooks || flags?.mentions) &&
+        (kind === "public" || kind === "private")
           ? channelRules(meta, byAdmin.get(groupId), s.me, orgAdmin, sameAs)
           : undefined;
       channels.push({
-        ...(flags?.channelAdmin ? rules : {}),
+        ...(flags?.channelAdmin
+          ? rules
+          : flags?.mentions && rules?.mentionAll
+            ? { mentionAll: rules.mentionAll, admin: rules.admin }
+            : {}),
         ...(flags?.webhooks && rules?.archived
           ? { webhookRestriction: "archived" as const }
           : flags?.webhooks && rules?.posting && !rules.admin
@@ -1081,6 +1161,7 @@ const make = Effect.gen(function* () {
         // The relay lists only a shared thread's owner as its member; a grant is everyone else's way in.
         member: level !== undefined || memberKeys.includes(s.me),
         members: [...new Set(memberKeys.map((key) => sameAs.get(key) ?? key))],
+        ...(prefs.archive && meta.tags.some((t) => t[0] === "archived") ? { archived: true } : {}),
         ...(level ? { level, owner: grant!.tags.some((t) => t[0] === "owner") } : {}),
         ...(kind === "t3_thread"
           ? {
@@ -1167,6 +1248,7 @@ const make = Effect.gen(function* () {
             : {}),
         };
       }),
+      ...(userGroups?.length ? { userGroups } : {}),
     } satisfies TeamRelayChatOverview;
   }).pipe(Effect.withSpan("TeamRelayChat.overview"));
 
@@ -1453,11 +1535,20 @@ const make = Effect.gen(function* () {
     const key = teamRelayConversationKey({ _tag: "group", groupId });
     if (input.conversation !== null && key === teamRelayConversationKey(input.conversation))
       return Effect.succeed([]);
-    return (
-      message.rootId === undefined ? Effect.succeed(false) : inThread(s, groupId, message.rootId)
-    ).pipe(
-      Effect.map((participating) => [
-        { _tag: "incoming" as const, key, message, inThread: participating },
+    return Effect.all([
+      message.rootId === undefined ? Effect.succeed(false) : inThread(s, groupId, message.rootId),
+      chatSettings,
+    ]).pipe(
+      Effect.map(([participating, { mentions }]) => [
+        {
+          _tag: "incoming" as const,
+          key,
+          message,
+          inThread: participating,
+          ...(mentions && groupMentionReached(s, message.id, message.groupMention)
+            ? { groupMentioned: true as const }
+            : {}),
+        },
       ]),
     );
   };
@@ -1624,7 +1715,7 @@ const make = Effect.gen(function* () {
   ) {
     if (present === 0) return;
     const now = yield* nowSeconds;
-    const status = presenceStatus({ dnd: (yield* chatSettings).dnd, lastActiveAt, now });
+    const status = presenceStatus({ ...(yield* chatSettings), lastActiveAt, now });
     if (!renew && status === lastStatus) return;
     lastStatus = status;
     yield* sendQuietly(s, presenceDraft(status, now));
@@ -1635,6 +1726,115 @@ const make = Effect.gen(function* () {
     Effect.forever,
     Effect.forkIn(layerScope),
   );
+
+  // Do Not Disturb and away also change in Settings, and `/dnd` runs out: others see it at once.
+  yield* settings.streamChanges.pipe(
+    Stream.runForEach(({ pingFeatures }) =>
+      Effect.suspend(() => {
+        const s = current;
+        if (!s?.open) return Effect.void;
+        const recount = [...s.counts.values()].some(
+          (count) => count.groupMentions !== pingFeatures.mentions,
+        );
+        return sendPresence(s, false).pipe(
+          Effect.andThen(
+            recount ? PubSub.publish(live, { connection: s.connection }) : Effect.void,
+          ),
+        );
+      }),
+    ),
+    Effect.forkIn(layerScope),
+  );
+
+  /** The tags of a message's group mentions, with a `p` tag for each group member in the channel. */
+  const postGroupMentions = Effect.fn("TeamRelayChat.postGroupMentions")(function* (
+    s: Session,
+    action: Extract<TeamRelayChatAction, { _tag: "post" }>,
+  ) {
+    const wanted = [...new Set(action.userGroups)];
+    if (action.groupMention === undefined && wanted.length === 0)
+      return mentionTags(action.mentions ?? []);
+    if (!(yield* chatSettings).mentions)
+      return yield* refused("Group mentions are turned off on this computer.");
+    // Who may use them in a channel is the relay's rule; that they are only for channels is ours.
+    const about = yield* s.connection.query([
+      { kinds: [KIND.groupMetadata], "#d": [action.groupId] },
+      { kinds: [KIND.threadGrant], "#h": [action.groupId], "#p": [s.me] },
+    ]);
+    if (
+      about.some(
+        ({ kind, tags }) => kind === KIND.threadGrant || tags.some(([name]) => name === "dm"),
+      )
+    )
+      return yield* refused("You can mention everyone or a group only in a channel.");
+    const groups: Array<UserGroup> = [];
+    let members: ReadonlyArray<string> = [];
+    if (wanted.length > 0) {
+      const directory = yield* loadDirectory(relay);
+      if (directory.length > 0) s.directory = directory;
+      yield* loadSameAs(s);
+      const known = yield* loadUserGroups(relay, s.directory, (key) => mainKey(s, key));
+      for (const id of wanted) {
+        const group = known.find((candidate) => candidate.id === id);
+        if (!group) return yield* refused("You can't mention that user group.");
+        groups.push(group);
+      }
+      const reached = new Set(groups.flatMap((group) => group.members));
+      const lists = yield* s.connection.query([
+        { kinds: [KIND.groupMembers], "#d": [action.groupId] },
+      ]);
+      const list = newestByD(lists).get(action.groupId);
+      // The relay refuses a `p` tag for anyone outside the channel.
+      members = list
+        ? tagValues(list, "p").filter((key) => {
+            const main = mainKey(s, key);
+            return main !== s.me && reached.has(main);
+          })
+        : [];
+    }
+    return [
+      ...mentionTags([...(action.mentions ?? []), ...members]),
+      ...groupMentionTags(action.groupMention, groups),
+    ];
+  });
+
+  const setPresence = Effect.fn("TeamRelayChat.setPresence")(function* (
+    s: Session,
+    action: Extract<TeamRelayChatAction, { _tag: "setPresence" }>,
+  ) {
+    if (!(yield* chatSettings).commands)
+      return yield* refused("Slash commands are turned off on this computer.");
+    const until = action.doNotDisturbUntil;
+    const end = typeof until === "number" ? DateTime.make(until) : Option.none();
+    if (
+      typeof until === "number" &&
+      (Option.isNone(end) || until <= (yield* Clock.currentTimeMillis))
+    )
+      return yield* refused("Choose a time that hasn't passed.");
+    // Before saving: the change itself sends presence too.
+    lastActiveAt = yield* nowSeconds;
+    yield* settings
+      .updateSettings({
+        ...(action.away === undefined ? {} : { messagingAway: action.away }),
+        ...(until === undefined
+          ? {}
+          : {
+              messagingDoNotDisturb: until !== null,
+              messagingDoNotDisturbFromStatus: Option.match(end, {
+                onNone: () => null,
+                onSome: (at) => ({ until: DateTime.formatIso(at), timed: true as const }),
+              }),
+            }),
+      })
+      .pipe(
+        Effect.tapError((cause) => Effect.logWarning("Could not save Ping presence", cause)),
+        Effect.mapError(
+          () =>
+            new TeamRelayError({ reason: "failed", detail: "The Hub couldn't save your status." }),
+        ),
+      );
+    yield* sendPresence(s, false);
+  });
 
   const act = Effect.fn("TeamRelayChat.act")(function* (action: TeamRelayChatAction) {
     const s = yield* session;
@@ -1657,7 +1857,7 @@ const make = Effect.gen(function* () {
           tags: [
             ["h", action.groupId],
             ...(action.rootId ? threadReplyTags({ ...action, rootId: action.rootId }) : []),
-            ...mentionTags(action.mentions ?? []),
+            ...(yield* postGroupMentions(s, action)),
             ...(yield* customTags(s, action.content)),
             ...(action.attachments ?? []).map(attachmentTag),
           ],
@@ -1979,6 +2179,9 @@ const make = Effect.gen(function* () {
         lastActiveAt = yield* nowSeconds;
         yield* sendPresence(s, false);
         return {};
+      case "setPresence":
+        yield* setPresence(s, action);
+        return {};
       case "typing":
         if (allowTyping(action.groupId, yield* nowSeconds))
           yield* sendQuietly(s, typingDraft(action.groupId, yield* nowSeconds));
@@ -2068,6 +2271,9 @@ const make = Effect.gen(function* () {
       }
       case "archiveChannel":
       case "restoreChannel":
+        // `/archive` and undoing it come with the commands too.
+        if (!(yield* chatSettings).archive) return yield* pingDisabled();
+        return yield* changeChannel(relay, s, action);
       case "channelRules":
         if (!(yield* features)?.channelAdmin) return yield* pingDisabled();
         return yield* changeChannel(relay, s, action);

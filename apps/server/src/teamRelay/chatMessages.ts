@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { botButtons } from "./ping/PingBotCommands.ts";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nostr.ts";
+import { groupMentionOf, userGroupsOf } from "./ping/pingMentions.ts";
 import type { RelayConnection } from "./relayConnection.ts";
 import {
   inviteMetaFor,
@@ -118,6 +119,8 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
     .filter(isWindowChoice);
   const writeWindow = writeWindowOf(event, mentions);
   const forwarded = forwardOf(event);
+  const groupMention = groupMentionOf(event);
+  const userGroups = userGroupsOf(event);
   return {
     ...(refs.rootId && HEX.test(refs.rootId)
       ? {
@@ -127,6 +130,8 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
         }
       : {}),
     ...(mentions.length ? { mentions } : {}),
+    ...(groupMention === undefined ? {} : { groupMention }),
+    ...(userGroups.length ? { userGroups } : {}),
     id: event.id,
     author: event.pubkey,
     createdAt: event.created_at,
