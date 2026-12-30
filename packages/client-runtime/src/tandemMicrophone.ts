@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Plain callbacks: its owner is a window, not an Effect.
+// oxlint-disable effecttsgo/global-timers -- Plain callbacks: its owner is a window, not an Effect.
 /**
  * The live session's microphone for an app that holds it and the cluster call: who hears it and what the
  * server is told. The Mac's copy is native/desktop-control/{Launcher,TandemCallPill}.swift. This PC hears
@@ -22,6 +22,7 @@ import {
   HearingGate,
   isMeaningfulUtterance,
   loudness,
+  monotonicMs,
   pcmMs,
   TalkOver,
 } from "./tandemCallHearing.ts";
@@ -205,14 +206,14 @@ export class TandemMicrophone {
 
   hears(turn: number, pcm: Uint8Array) {
     if (turn !== this.turn || !this.capturing) return;
-    this.heardAt = Date.now();
+    this.heardAt = monotonicMs();
     if (this.talk === "armed") return this.held.add(pcm);
     const level = loudness(pcm);
     const ms = pcmMs(pcm.length);
     // Asleep, the talk in the room is not for Tandem.
     if (this.talkOver.hears(level, ms) && !this.sleeping) this.ports.hush();
     this.hearing = this.gate.hears(level, ms) && !this.sleeping;
-    if (this.call?.joined) this.call.hears(pcm);
+    if (this.call?.joined) this.call.hears(pcm, this.heardAt);
     else if (this.sleeping) {
       // Only the call may hear the room while Tandem sleeps.
     } else if (this.isHeld) this.held.add(pcm);
@@ -352,7 +353,7 @@ export class TandemMicrophone {
     const { state, call } = this;
     this.show();
     this.ports.emit({ event: "listening", state });
-    if (call?.joined) call.listens(state, this.pushToTalk, this.held.take());
+    if (call?.joined) call.listens(state, this.pushToTalk, this.held.take(), this.heardAt);
     else if (state === "off") return;
     else if (call?.isOpen) {
       this.isHeld = true;
@@ -378,7 +379,7 @@ export class TandemMicrophone {
       }
       for (const pcm of this.local.takeLead()) this.held.add(pcm);
     }
-    call.join(hello, this.state, this.pushToTalk, this.held.take());
+    call.join(hello, this.state, this.pushToTalk, this.held.take(), this.heardAt);
     if (this.closing !== undefined) call.letGo(this.pushToTalk);
     this.show();
   }
@@ -432,25 +433,21 @@ export class TandemMicrophone {
   }
 
   private say(
-    { callId, behindMs }: TandemCallConnection,
-    { id, text, settled, final }: CallUtterance,
+    call: TandemCallConnection,
+    utterance: CallUtterance,
     { rev, audioMs }: { readonly rev: number; readonly audioMs: number },
   ) {
     if (this.sleeping) return;
+    const { id, text, settled, final } = utterance;
     const finished = final && isMeaningfulUtterance(text);
     if (finished) this.ports.hush();
     this.ports.emit({
       event: finished ? "utterance" : "transcript",
       id,
       text,
-      quietMs: this.quietMs(behindMs),
-      call: { callId, rev, settled, audioMs },
+      quietMs: call.quietMs(utterance),
+      call: { callId: call.callId, rev, settled, audioMs },
     });
-  }
-
-  /** `behindMs`: how much audio followed the words. A closed microphone brings none, but time passes. */
-  private quietMs(behindMs: number) {
-    return Math.round(behindMs + Date.now() - this.heardAt);
   }
 
   private unheard() {
