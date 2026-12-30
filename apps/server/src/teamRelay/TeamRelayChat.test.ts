@@ -3084,6 +3084,10 @@ describe("TeamRelayBots", () => {
         expect(answer.tags).toContainEqual(["ai", "bot", woke.asker.displayName]);
         expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        expect((yield* chat.overview).channels.find((c) => c.groupId === botThread)).toMatchObject({
+          botThread: true,
+        });
         expect(answer.tags).toContainEqual(["also", "channel"]);
 
         // A relay that includes email and role needs no directory lookup.

@@ -724,22 +724,18 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     const hosts = hostStatus(hostBeats, now);
-    // Owned shared threads name their local thread in the host's create event (9007).
-    const owned = [
-      ...new Set(
-        grants
-          .filter((g) => g.tags.some((t) => t[0] === "owner"))
-          .flatMap((g) => tagValue(g, "h") ?? []),
-      ),
-    ];
+    // A shared thread's create event (9007) names its local thread on the host, and its bot if any.
+    const shared = [...new Set(grants.flatMap((g) => tagValue(g, "h") ?? []))];
     const refs = new Map<string, string>();
-    if (owned.length > 0)
+    const botThreads = new Set<string>();
+    if (shared.length > 0)
       for (const created of yield* s.connection
-        .query([{ kinds: [KIND.groupCreate], "#h": owned, limit: owned.length }])
+        .query([{ kinds: [KIND.groupCreate], "#h": shared, limit: shared.length }])
         .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => []))) {
         const ref = tagValue(created, "t3_thread_ref");
         const h = tagValue(created, "h");
         if (ref && h) refs.set(h, ref);
+        if (h && tagValue(created, "bot") !== undefined) botThreads.add(h);
       }
     const latest = new Map<string, NostrEvent>();
     const lastActivity = new Map<string, number>();
@@ -819,6 +815,7 @@ const make = Effect.gen(function* () {
                 ? { threadId: ThreadId.make(refs.get(groupId)!) }
                 : {}),
               ...(hosts.deleted.has(groupId) ? { threadDeleted: true } : {}),
+              ...(botThreads.has(groupId) ? { botThread: true } : {}),
             }
           : {}),
         lastActivityAt: lastActivity.get(groupId) ?? meta.created_at,
