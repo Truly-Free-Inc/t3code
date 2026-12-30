@@ -193,7 +193,7 @@ jobs:
               if (!EnumDisplaySettingsW(name, -1, ref mode)) continue;
               said += name + " at " + mode.X + "," + mode.Y + " " + mode.Width + "x" + mode.Height;
               if (mode.X == 0 && mode.Y == 0) { said += "; "; continue; }
-              mode.Width = 1024; mode.Height = 768; mode.Fields = 0x180000;
+              mode.Width = 800; mode.Height = 600; mode.Fields = 0x180000;
               said += " -> " + ChangeDisplaySettingsExW(name, ref mode, IntPtr.Zero, 0, IntPtr.Zero) + "; ";
             }
             return said;
