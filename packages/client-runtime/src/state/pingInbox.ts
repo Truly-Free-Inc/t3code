@@ -8,6 +8,7 @@ import {
   type PingInboxEvent,
 } from "@t3tools/contracts/pingInbox";
 import {
+  PING_STATE_IMPORTED_AT,
   pingStateValue,
   type PingStateChange,
   type PingThreadState,
@@ -113,6 +114,8 @@ export function importVisits(
 
 type ThreadEntry = { value: PingThreadState; updatedAt: number } | null;
 export function threadReadChange(id: string, entry: ThreadEntry, readAt: number) {
+  if (entry?.updatedAt === PING_STATE_IMPORTED_AT)
+    return { id: `read:${id}` as const, value: { readAt } };
   return { id, value: { ...entry?.value, readAt }, expectedUpdatedAt: entry?.updatedAt ?? null };
 }
 
