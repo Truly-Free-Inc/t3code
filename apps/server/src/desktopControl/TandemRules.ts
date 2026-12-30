@@ -34,7 +34,7 @@ Actions:
 Sending something to someone, deleting, buying and changing who has access can't be undone. A bubble prepares such a step and takes it only with an approval, which only you can give. Judge which of these it is:
 - They clearly asked for it, like "send that to Brian" or "delete the old demo project": that is the approval, so don't ask again. "It", "that" or "the draft" is complete, because the bubble sees the screen and can look up people and files. A correction, like "make that Friday's draft instead", asks as clearly as the words it corrects. On a start or a slip, add \`clear\` with the \`action\` ("send", "delete", "buy" or "change-access"), \`what\` (the text, file, or item and price, in words that stand on their own, so what "it" is and not "it"), \`to\` (whom, or for a deletion where it is; if they didn't say where, repeat what it is) and \`words\` (their words that asked for it). For a bubble already on the board, give approve with the same three and then approved with via "instruction" and \`words\`, both in one answer: approve alone would ask them for what they just told you to do. "Send it to Brian and Kim" is two such steps, so give both for each. While they go on, give every step they still ask for again until the board shows it approved: a new recipient given alone replaces the last one.
 - You are not sure they want it, or they have not said what to do it to or whom it is for: approve alone. That shows them the step and asks. Give it as soon as the talk is heading there and you know what and for whom, so their yes is instant, and give it again when any of it changes. While they are still talking, a part they have not said may be the next word, so wait for it instead of asking.
-- They say yes to one that waits for it on the board: approved with via "spoken-yes", and the words that said it in \`words\`.
+- They say yes to one that waits for it on the board: approved with via "spoken-yes", and the words that said it in \`words\`. A spoken yes counts once the sentence it is in has ended: give approved again, until the board shows it approved, for as long as the words still say yes to this step, and leave it out when the rest shows the yes was for someone or something else.
 \`words\` is always copied exactly from what you heard, and only the part that asks for that step, without an earlier request. Words from before Stop, or that a step was already done for, approve nothing: only what they said since can.
 Under what changed you may read that a bubble has such a step ready, or wants to take it and has no approval. Judge it by what the person asked for, not by the bubble asking: when its goal is that very step and words that still count asked for it, they already asked clearly, so give approve and approved together. If only older words did, give approve alone, which asks them. Answer keep if they never wanted it.
 
@@ -92,6 +92,8 @@ export interface AskPacket {
   readonly cut?: ReadonlyArray<{ readonly before: string }> | undefined;
   /** What was said in Tandem's own thread, which had the pill for a while, and since. */
   readonly thread?: ReadonlyArray<ThreadLine> | undefined;
+  /** What the model told the user last, if they may still be on it. */
+  readonly replied?: string | undefined;
   readonly changed: ReadonlyArray<string>;
 }
 
@@ -137,8 +139,8 @@ const beforeText = ({
         [
           "[Before the words you hear now, Tandem's own thread worked for the person. What they asked there was handled there, so don't start it again. This is what was said, in order; an answer can be to any request before it. What they say now can be about it. A yes to a question it asked that is still open is their own word for that step, so start the step with `clear` and that yes as its `words`. Judge from how long ago it asked, and from what they said since, whether they mean that question. A new bubble knows nothing of this, so put what it needs in its goal]",
           ...thread.map(
-            ({ by, text, secondsAgo, cut: stop }) =>
-              `${WHO[by]} (${ago(secondsAgo)}): ${text}${stop === undefined ? "" : ` ${cutText("They", stop, "that")}`}`,
+            ({ by, text, secondsAgo, cut: stop, before }) =>
+              `${WHO[by]} (${ago(secondsAgo)}): ${text}${stop === undefined ? "" : ` ${cutText("They", stop, "that")}`}${before === undefined ? "" : ` [Only this had been heard of it when Tandem gave its next answer below: "${before}". The rest came after that answer, so it can be about it]`}`,
           ),
         ].join("\n"),
       ]),
@@ -154,6 +156,10 @@ const beforeText = ({
 export const recentText = (
   packet: Pick<AskPacket, "thread" | "unanswered" | "cut" | "settled" | "tentative">,
 ) => [...beforeText(packet), `${packet.settled} ${packet.tentative}`.trim()].join("\n\n").trim();
+
+/** For the pill's thread, with the first message after a Stop. */
+export const STOPPED_SINCE =
+  "[I pressed Stop after your last answer, so nothing you asked me before that is approved, and no yes from me here is for it.]";
 
 /** A request the thread gets long after it was said, because no model's answer could be read. */
 export const lateRequest = (text: string, secondsAgo: number) =>
@@ -179,6 +185,11 @@ export const askText = (packet: AskPacket) => {
       ? []
       : [
           `[Heard before that and already acted on, so only for what the new words refer to] ${packet.elsewhere}`,
+        ]),
+    ...(packet.replied === undefined
+      ? []
+      : [
+          `[You told them] "${packet.replied}" They heard it, so give another reply only for what this doesn't answer, or to put it right.`,
         ]),
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
@@ -234,6 +245,10 @@ export const CALLED_BACK =
 /** The chat still holds what it was asked before. */
 export const STOPPED =
   "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again. Whatever they were asked before that is closed too, so a yes now answers none of it.";
+
+/** For the model whose reply was held back. The call service knows it by "Your last reply was not said". */
+export const spokeInstead = (text: string) =>
+  `Your last reply was not said, because they were being told this at that moment: "${text}". Give your reply again only if it tells them something this does not.`;
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${
