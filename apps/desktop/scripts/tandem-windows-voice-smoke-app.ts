@@ -32,6 +32,15 @@ interface Relayed {
   loudest: number;
 }
 
+const loudest = (pcm: Uint8Array) => {
+  const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  let most = 0;
+  for (let at = 0; at + 1 < pcm.byteLength; at += 2) {
+    most = Math.max(most, Math.abs(samples.getInt16(at, true)));
+  }
+  return most;
+};
+
 const HELLO: TandemCallClientFrame = {
   type: "hello",
   protocol: 1,
@@ -65,15 +74,14 @@ async function main() {
         return;
       }
       call.bytes += data.length;
-      for (let at = 0; at + 1 < data.length; at += 2) {
-        call.loudest = Math.max(call.loudest, Math.abs(data.readInt16LE(at)));
-      }
+      call.loudest = Math.max(call.loudest, loudest(data));
     });
   });
   const endpoint = `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`;
 
   const made: Electron.BrowserWindow[] = [];
   const events: TandemSurfaceEvent[] = [];
+  const heardHere = { bytes: 0, loudest: 0, drops: 0 };
   const tandem = new TandemWindows(
     process.platform,
     (options) => {
@@ -90,6 +98,27 @@ async function main() {
       // The Hub's server has nothing left to decide, so the call may take over.
       if (event.event === "call" && event.state === "idle") {
         tandem.handle({ op: "call", line: { callId: event.callId!, hello: HELLO } });
+      }
+      // Stands in for the speech model.
+      if (event.event === "local-audio") {
+        heardHere.bytes += event.pcm.length;
+        heardHere.loudest = Math.max(heardHere.loudest, loudest(event.pcm));
+      } else if (event.event === "local-end") {
+        if (!event.finish) heardHere.drops += 1;
+        else {
+          const { stream } = event;
+          setTimeout(
+            () =>
+              tandem.handle({
+                op: "local-words",
+                stream,
+                text: "Open Mail.",
+                audioMs: 10_000,
+                done: true,
+              }),
+            50,
+          );
+        }
       }
     },
   );
@@ -160,7 +189,17 @@ async function main() {
   // A reply plays while the microphone is open.
   const pcm = new Int16Array(24_000).map((_, at) => Math.sin(at / 9) * 8000);
   const piece = new Uint8Array(pcm.buffer);
-  check("a reply plays", tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true }).ok);
+  const isOver = (turn: number) =>
+    events.some((event) => event.event === "reply-over" && event.turn === turn);
+  check(
+    "a reply plays",
+    tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 1 }).ok,
+  );
+  tandem.handle({ op: "reply-end", turn: 1, cut: false });
+  await until("and says when it is over", () => isOver(1));
+  tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 2 });
+  tandem.handle({ op: "reply-end", turn: 2, cut: true });
+  await until("also when the server cuts it off", () => isOver(2));
 
   tandem.handle({ op: "call", line: { microphone: "sleeping" } });
   const asleep = first.bytes;
@@ -212,7 +251,9 @@ async function main() {
   const second = await connect("b");
   await until("which hears it", () => second.bytes > 0);
 
+  tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 3 });
   voicePage()!.webContents.forcefullyCrashRenderer();
+  await until("a reply that was playing is over", () => isOver(3));
   await until("a crashed page turns it off", () => state()?.state === "off");
   await quiet("and sends nothing", second);
   tandem.handle({ op: "listening", on: true, sleeping: false });
@@ -242,6 +283,36 @@ async function main() {
   check("the helper's end turns it off", state()?.state === "off");
   await quiet("and nothing more is sent", stuck);
   await shoot("helper-gone");
+
+  // The server has the speech model, so this PC hears when the call can't.
+  tandem.handle({ op: "local-hearing", ready: true });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
+  tandem.handle({ op: "call", line: { refused: "busy" } });
+  await until("refused, this PC hears", () => heardHere.loudest > 1000);
+  await until("and what it heard reaches the server", () =>
+    events.some((event) => event.event === "utterance" && event.id.startsWith("pc:")),
+  );
+  check("the microphone stays on", state()?.state === "listening");
+  await shoot("heard-here");
+  const taking = await connect("d");
+  await until("the call takes over in a pause", () => taking.bytes > 0);
+  const quietHere = async (name: string) => {
+    const before = heardHere.bytes;
+    await sleep(2500);
+    check(name, heardHere.bytes === before, heardHere.bytes - before);
+  };
+  await quietHere("and then this PC hears nothing");
+  const before = heardHere.bytes;
+  taking.socket.terminate();
+  await until("a dropped call hands back", () => heardHere.bytes > before);
+  tandem.handle({ op: "call", line: { microphone: "sleeping" } });
+  await quietHere("asleep, this PC hears nothing");
+  tandem.handle({ op: "listening", on: true, sleeping: false });
+  const woken = heardHere.bytes;
+  await until("awake, it hears again", () => heardHere.bytes > woken);
+  tandem.handle({ op: "call", line: { microphone: "off" } });
+  await quietHere("off, this PC hears nothing");
+  tandem.handle({ op: "local-hearing", ready: false });
 
   tandem.handle({ op: "listening", on: true, sleeping: false });
   const third = await connect("c");

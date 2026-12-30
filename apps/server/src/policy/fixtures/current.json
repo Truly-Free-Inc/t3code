@@ -83,6 +83,7 @@
     "kevUrl": { "value": "", "locked": true },
     "mcpServers": { "value": {}, "locked": true },
     "memoryMonitorMode": { "value": "off", "locked": true },
+    "messagingAway": { "value": false, "locked": true },
     "messagingDoNotDisturb": { "value": false, "locked": true },
     "messagingDoNotDisturbFromStatus": { "value": null, "locked": true },
     "messagingLinkPreviews": { "value": true, "locked": true },

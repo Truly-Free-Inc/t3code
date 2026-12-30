@@ -1,10 +1,11 @@
+import type { PingGroupTarget } from "@t3tools/client-runtime/state/ping-mentions";
 import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import { draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, ScrollTextIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -13,6 +14,7 @@ import { Checkbox } from "../ui/checkbox";
 import {
   TeamRelayComposer,
   type RelayDrafts,
+  type TeamRelayComposerCommands,
   type TeamRelayComposerSubmit,
 } from "./TeamRelayComposer";
 import {
@@ -42,6 +44,9 @@ export function TeamRelayThreadDrawer({
   onClose,
   onInvite,
   onSummarize,
+  commands,
+  groups,
+  localReplies,
 }: {
   readonly drafts: RelayDrafts;
   readonly environmentId: EnvironmentId;
@@ -64,6 +69,10 @@ export function TeamRelayThreadDrawer({
   readonly onInvite?: (() => void) | undefined;
   /** Opens a summary of this thread; undefined where summaries are off. */
   readonly onSummarize?: (() => void) | undefined;
+  readonly commands?: TeamRelayComposerCommands | undefined;
+  readonly groups?: ReadonlyArray<PingGroupTarget> | undefined;
+  /** Command answers only this person sees, after the newest reply. */
+  readonly localReplies?: ReactNode;
 }) {
   const gt = useGT();
   const repliesOnly = pingRepliesOnly(overview.channels.find((c) => c.groupId === groupId));
@@ -172,6 +181,7 @@ export function TeamRelayThreadDrawer({
               busy={busy}
             />
           ))}
+          {localReplies}
         </div>
       </div>
       {canWrite ? (
@@ -192,6 +202,8 @@ export function TeamRelayThreadDrawer({
               allowMentions
               busy={busy}
               autoFocus
+              commands={commands}
+              groups={groups}
               onSubmit={async (submit) => {
                 const ok = await onPost(submit, !repliesOnly && alsoToChannel);
                 if (ok) setAlsoToChannel(false);

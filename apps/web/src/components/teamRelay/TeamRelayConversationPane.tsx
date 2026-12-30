@@ -1,7 +1,7 @@
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
-import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import { PingEmojiProvider, usePingImagePreviews } from "./ping/PingEmojiAdminImages";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
@@ -59,6 +59,7 @@ import { TeamRelayTimeline } from "./TeamRelayTimeline";
 import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
 import { usePingLinkPreviews } from "./ping/PingLinkPreviews";
 import { PingSummaryDialog, usePingSummaries } from "./ping/PingSummaryDialog";
+import { usePingSlashCommands } from "./ping/PingSlashCommands";
 import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { presenceOf } from "./teamRelayAvatar.logic";
 import {
@@ -77,6 +78,7 @@ import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { syncSidebarModeForSection } from "~/sidebarModeStore";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -214,6 +216,7 @@ export function TeamRelayConversationPane({
     return item ? [item] : [];
   });
   const plain = groupId !== null && !archived;
+  const mentionsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "mentions");
   const can: TeamRelayMessageCapabilities = {
     reply: plain && member,
     react: plain && member,
@@ -221,9 +224,25 @@ export function TeamRelayConversationPane({
     pin: plain && member,
     markUnread: true,
     forward: groupId !== null,
+    groupMentions: mentionsOn,
   };
   const readCursor = holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
   const presenceNow = usePresenceClock();
+  const groups = mentionsOn
+    ? pingGroupTargets({ overview, channel, presence: live.data?.presence, now: presenceNow })
+    : undefined;
+  const [previewsShown, setPreviewsShown] = useState(true);
+  const slash = usePingSlashCommands({
+    environmentId,
+    overview,
+    channel,
+    isOrgAdmin,
+    onOverviewChanged,
+    onLeft: onBack,
+    onShowPreviews: setPreviewsShown,
+  });
+  /** Where command answers show: this conversation, or one of its threads. */
+  const placeOf = (rootId: string | null) => JSON.stringify([scope, conversationKey, rootId]);
   // Typing and receipts are separate runs: a relay that doesn't take them yet shows no error.
   const quiet = useAtomCommand(teamRelayEnvironment.chatAction, {
     label: "Messaging presence",
@@ -335,6 +354,8 @@ export function TeamRelayConversationPane({
         clientOperationId: submit.clientOperationId,
         ...(submit.attachments.length > 0 ? { attachments: submit.attachments } : {}),
         ...(submit.mentions.length > 0 ? { mentions: submit.mentions } : {}),
+        ...(submit.groupMention ? { groupMention: submit.groupMention } : {}),
+        ...(submit.userGroups ? { userGroups: submit.userGroups } : {}),
         ...(rootId !== undefined ? { rootId } : {}),
         ...(rootId !== undefined && alsoToChannel ? { alsoToChannel: true } : {}),
       };
@@ -432,7 +453,7 @@ export function TeamRelayConversationPane({
       });
     },
     onDownload: (attachment) => void download(attachment),
-    imagePreviews,
+    ...(previewsShown ? { imagePreviews } : {}),
     linkPreviews,
     onAnswer: (approval, decision, writeWindow) =>
       void act({
@@ -639,6 +660,7 @@ export function TeamRelayConversationPane({
                     }
                   : null
               }
+              localReplies={slash.repliesIn(placeOf(null))}
             />
             {writeWindows.map((window) => (
               <TeamRelayWriteWindowBar
@@ -736,6 +758,8 @@ export function TeamRelayConversationPane({
                       onEditLast={plain ? editLast : undefined}
                       onEscape={editing !== null ? () => setEditing(null) : undefined}
                       invite={editing === null ? invite : undefined}
+                      commands={editing === null ? slash.commandsIn(placeOf(null)) : undefined}
+                      groups={editing === null ? groups : undefined}
                     />
                     {confidential ? (
                       <p className="mt-1 text-messaging-muted text-xs">
@@ -776,6 +800,9 @@ export function TeamRelayConversationPane({
                 : undefined
             }
             onClose={closeThread}
+            commands={slash.commandsIn(placeOf(threadRoot))}
+            groups={groups}
+            localReplies={slash.repliesIn(placeOf(threadRoot))}
             onInvite={
               invite && !confidential ? () => setInviting({ rootId: threadRoot }) : undefined
             }
@@ -817,6 +844,7 @@ export function TeamRelayConversationPane({
             }}
           />
         ) : null}
+        {slash.dialog}
         {forwarding !== null && groupId !== null ? (
           <TeamRelayForwardDialog
             environmentId={environmentId}

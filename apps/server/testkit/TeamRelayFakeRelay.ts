@@ -110,6 +110,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   readonly contacts?: boolean;
   /** `teamrelay.listbots` as an Admin gets it: every bot, whoever owns it. */
   readonly adminSeesAllBots?: boolean;
+  /** User groups by name, with their members' person ids, for an Admin's `teamrelay.listgroups`. */
+  readonly groups?: Readonly<Record<string, ReadonlyArray<string>>>;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -651,7 +653,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
                 personId: caller.id,
                 email: "x@x.test",
                 displayName: caller.name,
-                orgRole: "member",
+                orgRole: caller.orgRole ?? "member",
                 pubkeys: keysOf(caller.id),
               },
             });
@@ -834,6 +836,16 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
                 })),
             });
           }
+          case "teamrelay.listgroups":
+            if (caller.orgRole !== "admin") return reply({ error: "admins only" }, 403);
+            return reply({
+              result: Object.entries(options.groups ?? {}).map(([name, memberIds]) => ({
+                id: `group-${name.length}`,
+                name,
+                memberIds,
+                createdAt: "2026-01-01T00:00:00Z",
+              })),
+            });
           case "teamrelay.listpeople": {
             if (caller.orgRole !== "admin") return reply({ error: "admins only" }, 403);
             const byId = new Map([...people.values()].map((p) => [p.id, p] as const));
