@@ -17,7 +17,7 @@ Braden's decisions (2026-12-29):
   the model's memory one by one (incremental prefill with prefix caching), and it decides
   continuously while the user is still speaking: corrections cut in at once and newer words replace
   older actions. Nothing waits for the user to stop talking. When a bubble may start is open
-  (question 18). Everyone reaches it through TruSphere
+  (question 17). Everyone reaches it through TruSphere
   over one live connection, as the click finder is reached today.
 - **The fallback.** When the cluster is busy or down, the session asks a warm fast model on the
   user's subscription about once a second while words are changing (and at once on a correction
@@ -42,59 +42,121 @@ How the design reads it (an interpretation, not Braden's words):
 
 **Design principle: next to the thing it's about (Braden).** Every bubble, status, answer and
 callout appears on screen next to the thing it is about, not in a fixed place. Approval bubbles are
-one case: approving a Slack message shows next to that message or window, not in a corner or only in
-the pill.
+one case: approving a Slack message shows next to that message or window. **When nothing on screen
+matches** (background work, the overview of all bubbles, general answers, Tandem's own notices, an
+approval with no on-screen target), it appears near where the user is working, around the cursor,
+out of the way and not covering what they are doing. Nothing needs the pill for this.
 
 ### What today's code gives placement
 
-- **Cards beside a box.** `calloutFrame` in `InkEngine.swift` already places a card beside an anchor
-  rectangle (right, then left, then below, then above), keeps its side as words grow, and avoids
-  covering the anchor. Any bubble can use it once it has a box.
-- **Window bounds and ids.** `tandem_list_windows` (`AccessibilityEngine.swift`) returns each
-  window's id, app, title, display and bounds; `tandem_read_screen` returns elements with their
-  frames. Both are macOS only.
-- **Holo locate** answers with a point, not a box (`ClickFinder.ts`), so a Holo-found target gives
-  a spot to sit beside, padded to a small box, while an element from `tandem_read_screen` gives a
-  real frame.
-- **Ink does not follow windows.** A mark stores only its display and screen points (`Mark` in
-  `InkEngine.swift`); nothing tracks the window under it, so a card stays where it was drawn when the
-  window moves, scrolls or closes. Following a window would be new: re-reading its bounds (for
-  example an Accessibility move observer) and moving the card.
-- **Windows.** The Windows helper draws no ink, no pill, no reader card and has no window or element
-  tools (doc 19's helper table), so nothing can be placed next to anything there yet.
+- **Cards beside a box.** `calloutFrame` (`InkEngine.swift`) places a card beside an anchor
+  rectangle (right, left, below, above), keeps its side as words grow, and avoids covering the
+  anchor.
+- **A bubble beside the cursor.** `bubbleFrame` (`InkEngine.swift`) already places a bubble beside a
+  cursor point and keeps its side and nearest corner as it grows; the agent cursor's status words
+  (`say`) use it.
+- **A confirm beside its target.** `ConfirmPill.swift` shows a countdown pill just right of and
+  below a target, skipped early with Tab, not a click.
+- **Window bounds and ids.** `tandem_list_windows` returns each window's id, app, title, display and
+  bounds; `tandem_read_screen` returns elements with frames. macOS only.
+- **Holo locate** answers with a point, not a box (`ClickFinder.ts`): a spot to sit beside, padded
+  to a small box. An element from `tandem_read_screen` gives a real frame.
+- **Ink does not follow windows.** A mark stores only a display and screen points (`Mark`), and no
+  file in `native/desktop-control` observes window moves (no `AXObserver`), so a card stays where it
+  was drawn when its window moves.
+- **Full-screen apps.** The pill, the status panel and the reader card join every space including
+  full-screen ones (`.canJoinAllSpaces, .fullScreenAuxiliary`). The ink panels set no collection
+  behaviour, so whether callouts show over a full-screen app is unconfirmed.
+- **Screen sharing.** No Tandem window opts out of capture (no `sharingType = .none`); the drawn
+  cursor's panel is only hidden from the window picker. So sharing a whole display shows Tandem's
+  bubbles and ink, and sharing a single window does not, because they are separate windows. The
+  agent's own screenshots leave the pill out on purpose (`excludedWindowIDs`); that is unrelated to
+  sharing.
+- **Windows.** The Windows helper draws no ink, pill or cards and has no window or element tools, so
+  nothing, approval bubbles included, has a surface there yet.
+
+**Near the cursor, not covering anything (how it could work; proposal):**
+
+- **Free space:** start from `bubbleFrame`'s four sides of the cursor and drop any side that covers
+  the focused element or text caret (Accessibility gives their frames) or the window's content
+  under the cursor; take the side that covers least, as `calloutFrame` already does for anchors.
+- **The cursor moves:** a bubble stays where it appeared and does not chase the cursor; it moves
+  only if the cursor or caret comes onto it, or the user moves to another display.
+- **Full-screen apps:** the same rule inside the full-screen window, which needs the ink panels to
+  join full-screen spaces like the pill does.
+
+**Approval placement (proposal):** beside the exact field or button if visible (Holo or the element
+tree), else beside the app window, on the same display; if the action will open something, start by
+the window in use and move once the target opens; with no on-screen target, near the cursor as
+above.
+
+**Decided:** approval bubbles stay visible while the screen is shared, especially for demos; a
+single-window share does not show them today (question 23). Nothing is decided for Tandem's other
+elements during sharing.
+
+**Decided: an approval bubble follows its target when the target moves.** How is open. Braden's
+idea, not a decision: anchor the bubble to a point in the target's window, and treat the anchor
+disappearing as covered or closed. The orchestrating thread's suggestion, to evaluate: follow the
+Accessibility element if there is one, else the window id plus an offset, else visual matching; and
+tell covered and closed from the window list rather than from a lost anchor, because scrolling also
+loses the anchor.
+
+What today's code offers and what it does not:
+
+- **Element and window handles.** `AccessibilityEngine.swift` keeps element handles and reports a
+  stale one as an expected failure (doc 23); `CGWindowListCopyWindowInfo` gives on-screen windows,
+  bounds and stacking order, which "covered" needs. Calling `calloutFrame` again with a changed
+  rectangle would move a card.
+- **Cost and smoothness while dragging** are unmeasured: reading a window's bounds on a timer while
+  it is dragged, or an Accessibility observer per app for move and resize notices, are the two
+  sources, and how smoothly either tracks a live drag has to be tried.
+- **Which apps expose usable elements:** Slack is Electron and browsers are Chromium, which build
+  their Accessibility tree only when asked (`AXManualAccessibility`), so a first read can be thin
+  (doc 23). They are the first to test.
+- **Other Spaces and full screen:** Accessibility lists only windows on the current Space (plus
+  minimized ones), so a target on another Space looks gone; and the ink panels do not join
+  full-screen Spaces today.
+- **Windows** needs its own source (UI Automation for elements, window move events for bounds) and
+  a surface to draw on; the Windows helper has neither today.
+
+**When the target goes out of view: Braden's leanings, being confirmed together (question 23):**
+
+- **Covered by another window:** the bubble hides until the target is back, and Tandem suggests
+  returning to the task he asked for, if he still wants it.
+- **Scrolled away, or another conversation opened:** the bubble moves to the edge of the target's
+  window.
+- **Window closed:** the bubble goes away, as if he had said no.
+- **App crashed:** the bubble moves near the cursor and becomes a recovery offer ("Slack crashed.
+  Do you want me to reopen it and continue doing what you asked?"); on yes, Tandem reopens the app
+  and carries on with the original task.
 
 ### Everything that assumes a fixed place today
 
-| Thing                                         | Fixed place today                                                                            | Under the principle                                                                                                       |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| The pill's reply bubble (`helper.answer`)     | Into the agent's open `answer` callout if there is one, else a white bubble below the pill   | Beside what the answer is about; the bubble under the pill only for answers with no on-screen subject (open question 23). |
-| The reader card (`tandem_show_answer`)        | Floating, draggable, on the display the user is active on (`ReaderPanel`, `activeDisplay()`) | Beside its subject when it has one; otherwise open question 23.                                                           |
-| Status ("Working", "Thinking", the title)     | On the pill (`Launcher`), top rail or where the user pinned it                               | Each bubble's status beside the window it works in; Tandem's own status is open question 23.                              |
-| The bubble board                              | Planned as a client view and on the pill                                                     | Each bubble shown beside its target; the overview of all bubbles has no single target (open question 23).                 |
-| Approval bubbles                              | New                                                                                          | Beside the field, button, message or window of the action (proposal below).                                               |
-| Notices about Tandem itself (`helper.notice`) | On the pill                                                                                  | No on-screen subject; open question 23.                                                                                   |
-| Callouts and labels the agent draws           | Already beside a box the agent gives, at fixed screen points                                 | Unchanged, plus following the window if that is built.                                                                    |
+| Thing                                      | Fixed place today                                                             | Under the principle                                             |
+| ------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The pill's reply bubble (`helper.answer`)  | Into the agent's `answer` callout if open, else a white bubble below the pill | Beside what it is about; with no subject, near the cursor.      |
+| The reader card (`tandem_show_answer`)     | Floating, draggable, on the active display (`ReaderPanel`)                    | Beside its subject, else near the cursor.                       |
+| Work status ("Working", the title)         | On the pill                                                                   | Each bubble's status beside the window it works in.             |
+| The bubble board                           | Planned as a client view and on the pill                                      | Each bubble beside its target; the overview near the cursor.    |
+| Notices about Tandem (`helper.notice`)     | On the pill                                                                   | Near the cursor.                                                |
+| First acknowledgement, live transcript     | Planned on the pill                                                           | Near the cursor (or on the pill if it keeps them; question 22). |
+| Path indicator (cluster or fallback)       | Planned on the pill                                                           | With the pill's lights if the pill keeps them (question 22).    |
+| Approval bubbles                           | New                                                                           | Beside the action; with no target, near the cursor.             |
+| Agent cursor status, ConfirmPill, callouts | Already beside the cursor or target                                           | Unchanged.                                                      |
 
-**Approval placement (proposal, not decided):** beside the exact field or button if it is visible
-(located by Holo or the element tree), else beside the app window, on the same display. If the
-action will open something, start by the window in use and move once the target opens. Where to put
-an approval with no on-screen target (a background send or an API call) is folded into open
-question 23.
+**The pill (open, question 22).** Braden's leaning, not a decision: it becomes just the microphone
+and an on/off control, a small controller that no longer shows answers. The orchestrating thread's
+proposal (Braden's notes page): keep the mic, on/off, Stop, the listening and screen-sharing lights,
+and a type box hidden until clicked; drop answers and work status.
 
-**Open, without a picked answer** (questions 23 to 25):
-
-- Where things with no on-screen target go: background work, the overview of all bubbles, Tandem's
-  own status, general answers.
-- What the pill is still for once answers and status move next to their subjects.
-- What happens when the target moves, is covered or closes; when a bubble lands beside the wrong
-  thing; when the target is on a display the user is not looking at; and when bubbles show during
-  screen sharing.
+**Known what-ifs** (low priority for Braden; nothing added to handle them): a bubble lands beside
+the wrong thing; the target is on a display the user is not looking at.
 
 ### Every gate, and what it protects
 
 | Gate                                                     | What it protects                                                     | Rule after this check                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | No steadiness wait. Start as soon as an action and a target are both present; update or pop if the words change (open question 18).                                                                                                                                                                             |
+| Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | No steadiness wait. Start as soon as an action and a target are both present; update or pop if the words change (open question 17).                                                                                                                                                                             |
 | Clarifying questions                                     | A wrong step that cannot be undone                                   | Act on the best guess and say what it was. Ask only when there is no reasonable guess, or a wrong guess cannot be undone.                                                                                                                                                                                       |
 | Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
 | Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. No end-of-speech wait.                                                                                                             |
@@ -103,32 +165,34 @@ question 23.
 | The control queue                                        | Real: two bubbles fighting over one screen                           | It holds bubbles, never the user. The user's own mouse and keyboard always win at once (as today: moving the mouse hands the cursor back and ends the batch with `stopped: "user-input"`); the queue resumes when the user is idle. Typing in the pill never queues. Work that needs no screen skips the queue. |
 | The board re-check before running pre-planned steps      | Real: clicking where a target used to be                             | Kept. It costs no user wait: it reuses a frame under 1.2 s old when nothing changed, and only steps whose targets moved are re-planned.                                                                                                                                                                         |
 | Cluster full, down, or user not on the rollout list      | Latency for the callers already on the box                           | Never refuses the user: the session drops to the subscription fallback without a prompt, the pill shows which path is live, and the last resort is today's thread path.                                                                                                                                         |
-| `steer` only from correction words (open question 17)    | Unwanted interrupts from the add-versus-steer misread                | Leans no: limiting `steer` would block real corrections. Allow it from any decision and measure the misread.                                                                                                                                                                                                    |
+| `steer` only from correction words (open question 16)    | Unwanted interrupts from the add-versus-steer misread                | Leans no: limiting `steer` would block real corrections. Allow it from any decision and measure the misread.                                                                                                                                                                                                    |
 | Bubble feature rules ("promote first", refused sends)    | Keeping short-lived bubbles out of lasting features                  | Never a refusal. Sharing, linking a PR, delegating, forking, handoff or a scheduled task on a bubble promotes it automatically and then proceeds. An agent's send to a bubble is delivered through the session as an `add`.                                                                                     |
 | A user stop refusing the rest of the turn (today's rule) | Real: "stop" meaning stop for a model that keeps calling tools       | Kept, unchanged; the user's next message clears it.                                                                                                                                                                                                                                                             |
-| The `t3_thread_send` forwarding gate                     | Real: forwarding as the user without their say-so                    | Becomes the approval check for forwards: a clear instruction or a spoken yes.                                                                                                                                                                                                                                   |
+| The `t3_thread_send` forwarding gate                     | Real: forwarding as the user without their say-so                    | Today it tests the pill message's `final` flag; in the session it becomes the approval check: a clear instruction or a spoken yes.                                                                                                                                                                              |
 | Decision engine limits (20 a minute per caller label)    | TruSphere's capacity, not ours                                       | Not a Tandem gate: Tandem gets its own label, and a limit hit fails open to the subscription model.                                                                                                                                                                                                             |
 
 ## Nothing waits for you to stop talking (decided)
 
 Braden, 2026-12-29: **"The orchestrator doesn't even have to know that he has stopped talking."**
-Tandem does not depend on detecting the end of speech anywhere: not for decisions, not for
-irreversible steps, not on the fallback. The old question of how long a pause should be is closed as
-not needed, and how often the orchestrator decides is a tuning detail for the spike, not a product
-question.
+Tandem does not depend on detecting the end of speech: not for decisions, not for irreversible
+steps, not on the fallback. The pause question is closed as not needed, and how often the
+orchestrator decides is a tuning detail for the spike. The one place that still detects the end of
+speech is the last-resort path, today's Tandem thread, which is kept unchanged.
 
-- **Settled words.** A word counts as settled when re-decoding stops changing it (unchanged across
-  two of Parakeet's 300 ms re-reads). No pause is involved.
+- **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
+  unchanged across two of Parakeet's 300 ms re-reads. _Against:_ early words in long sentences
+  change up to ~1 s later (the spike's p95), so two re-reads will sometimes be wrong.
 - **Decisions** run continuously on the live transcript, on the call and on the fallback.
 - **Irreversible steps** need an approval, and a clear, completed instruction is itself the
-  approval (next section). Nothing waits for silence.
-- **Speaking back** is open (question 10). Whatever the rule, it cannot be "wait for the end of
-  speech". Cases it has to cover:
-  - **Tandem hearing itself.** Echo cancellation is needed before Tandem speaks at all, or its own
-    voice becomes transcript; the text echo filter (Nova's word overlap) is a second line, not a
-    replacement.
-  - **Someone else's voice** starting while Tandem speaks.
-  - **Talking over the user.**
+  approval (next section).
+- **Speaking back** is open (question 10). _Proposal (from the orchestrating thread, not decided):_
+  speak only when useful and nobody is talking at that instant, and stop at once when the user
+  speaks, using instantaneous voice activity rather than an end-of-turn guess. The Gemini Live pill
+  already does local barge-in this way (`LiveVoiceAudio.swift` cuts playback after ~120 ms of loud
+  input). _Against:_ instantaneous silence includes breaths and half-second gaps, so Tandem may start
+  and be cut off repeatedly; in a noisy room someone is always talking; and echo cancellation is
+  needed before it speaks at all, or it hears itself (the text echo filter is a second line, not a
+  replacement).
 
 ## Irreversible steps and approval (decided)
 
@@ -136,43 +200,97 @@ Decided by Braden:
 
 - Reads, prep and reversible actions run with no prompt.
 - **A clear, completed instruction ("send that to Brian") is itself the approval.** Tandem runs it
-  with no bubble and no confirmation.
+  with no bubble and no confirmation. That judgement is the orchestrator model's: it is a model
+  decision, which is why question 18 is where the risk sits.
 - **An approval bubble is only for when Tandem is not sure** the user wants the action, or the
   instruction is incomplete. It appears in advance, as soon as the conversation seems to be heading
-  toward that action, so approving is instant. If the words change, it updates or pops like any
-  other bubble. It shows the action, exactly what (the text, a file preview, the item and price) and
-  to whom or what, so one word approves it.
+  toward that action, so approving is instant, and it updates or pops with the words like any
+  bubble. It shows the action, exactly what (the text, a file preview, the item and price) and to
+  whom or what. It sits next to the action on screen (see the design principle) and stays visible
+  while the screen is shared.
 - **Approval is by voice** ("yes" or similar). Nothing may require a click.
 
-**Enforced in the tool layer, not by the model.** A bubble has no way to run an irreversible tool
-without an approval on record. The session issues approvals, never the bubble's own model, in
-exactly two ways: the orchestrator marks an instruction clear and completed, or the user says yes to
-an approval bubble. The tool-call check accepts either one. A bubble's model asking to skip it has
-no path.
+**Enforced in the tool layer, where the tool layer can see the call.** The session records an
+approval (an instruction the orchestrator marked clear, or a spoken yes) and the irreversible tool
+call is checked against it; a bubble's own model cannot issue one. Where that check can sit depends
+on where the tool runs:
 
-**How each tool is classed.** Every tool carries an effect class: read, reversible or irreversible.
+| Tool source                                             | Where the check can sit                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The Hub's own MCP tools                                 | Exactly, in the Hub's MCP server before the handler. They already carry `readOnly` and `destructive` annotations, exposed as MCP hints (`McpHttpServer.ts`).                                                                                                                  |
+| MCP servers configured in the provider CLI              | Only in the provider's permission flow (a runtime request to The Hub). Their annotations are visible (the Claude adapter maps them for MCP apps today).                                                                                                                       |
+| The provider's built-in tools (shell, file writes, web) | Only in the provider's permission flow, and only when the bubble runs in a mode that asks (Claude's permission prompts, Codex's `on-request` / `untrusted` approval policy). In a full-access mode nothing reaches The Hub. A shell command cannot be classed exactly either. |
+| Screen clicks and keys (`desktop_act`, `desktop_step`)  | Not exactly: a click on a Send button cannot be classed from the click (doc 21).                                                                                                                                                                                              |
 
-- The Hub's own tools declare it in their definitions (`packages/contracts`).
-- Third-party MCP tools are classed from their MCP annotations (`readOnlyHint`, `destructiveHint`,
-  `openWorldHint`), which the Claude adapter already maps today. A tool with no annotations is
-  classed irreversible, which costs little because a clear instruction is its approval.
-- Moving to the trash counts as reversible.
-- Screen actions are the hard case: a click on a Send button cannot be classed exactly from the
-  click (doc 21 found that a blocker on keys and labels breaks navigation and still misses
-  buttons). Open question 9.
+So the guarantee holds for classed tools The Hub can see, and is open for shell and screen
+actions (question 9).
 
-**Merge and pop.** An approval belongs to the action it approves. When bubbles merge, a pending
-action and its approval move to the surviving bubble with the action. When a bubble pops, its
-pending actions, approvals and approval bubble go with it.
+**Proposals, not decided:**
 
-**Open, with what is at stake** (questions 19 to 22, no fix built in):
+- **Tool classes.** Each tool is read, reversible or irreversible: The Hub's tools from their
+  annotations; others from MCP hints. _Proposal:_ a tool with no annotations counts as
+  irreversible. _Against:_ that is a default that asks more often than needed for harmless tools,
+  and it costs little only if clear instructions are common.
+- **The trash.** _Proposal:_ moving to the trash counts as reversible. _Against:_ not every app has
+  one, and a trash that empties itself is only reversible for a while.
+- **Merge and pop.** _Proposal:_ an approval belongs to the action it approves; on merge it moves
+  with the action to the surviving bubble, and on pop it goes with the bubble.
 
-1. How does Tandem judge "clear and completed" from words alone, when it does not detect the end of
-   speech? "Delete the old invoices... except March" sounds complete before the qualifier.
+**Open, with what is at stake** (questions 18 to 21, no fix built in):
+
+1. How does Tandem judge "clear and completed" from words alone, without detecting the end of
+   speech? At stake: "delete the old invoices... except March" running before the qualifier.
 2. What happens when speech-to-text mishears, or later rewrites, a clear-sounding instruction that
-   has already run? "Brian" heard as "Bryant".
-3. If the bubble changes as the user says yes, which version was approved?
-4. Does any "yes" count while a bubble is up?
+   has already run? At stake: a message sent to "Bryant" when the user said "Brian".
+3. If the bubble changes as the user says yes, which version was approved? At stake: approving
+   one recipient, text or price and getting another.
+4. Does any "yes" count while a bubble is up? At stake: a yes said to someone in the room approving
+   a send.
+
+## Listening: push-to-talk and stop (decided)
+
+Decided by Braden:
+
+- **Push-to-talk, next to the always-on session.** Hold a key to record, release to stop listening.
+  On release Tandem keeps going on whatever it was told to do. The key is open; his leaning is tap
+  Control, then tap and hold it, especially when Tandem is not already listening (for comparison,
+  double-tap Control opened the type box in Sentinel).
+- **Stop listening.** When told to stop, Tandem sends nothing to the orchestrator until the user
+  says something like "okay, I'm ready" or tells it to start again. Turning listening off
+  altogether must also be possible.
+
+_Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
+differs, so there is no mode to choose.
+
+**Today's code.** The pill opens with Option-Space (a Carbon hotkey) or by holding Control and
+pressing Shift twice within 0.45 s (`SummonGesture`, read from `flagsChanged` on the event tap that
+already watches the keyboard). "Stop listening" turns the microphone off with a chime; the user doc
+describes no spoken way back on, since the microphone is off (the pill's button or an agent's
+`tandem_listening` turns it on).
+
+**A tap-then-hold on Control alongside that:** the same event tap sees Control go down and up. A
+tap is Control down and up with no other key or click in between; the hold is a second Control press
+with no other key. The existing opener holds Control while Shift is pressed, and every normal Control
+shortcut (Control-C, Control-A, Control-click, Control-scroll zoom) presses another key or button
+while Control is down, so the gesture would end the moment another key or click arrives. Terminal
+users press Control constantly, so how often a bare tap-then-hold happens by accident is unmeasured.
+On Windows the helper already has a low-level keyboard hook (`hooks.rs`), but no microphone or pill,
+so push-to-talk has nothing to open there yet.
+
+**Open, with options and trade-offs** (questions 24 to 28, no fix built in):
+
+1. **Does releasing the key count as "I'm done"?** It is an explicit signal, which the live session
+   otherwise never needs. Counting it would give "clear and completed" a firm moment for
+   irreversible steps when push-to-talk is used; not counting it keeps one rule for both ways of
+   listening.
+2. **How to stop and start besides voice:** a key, the pill's button, or both. Voice alone cannot
+   turn listening back on if the microphone is off.
+3. **Who owns the switch:** the session cuts the audio (nothing leaves the Mac while stopped), or
+   the orchestrator ignores it (audio still flows, so "okay, I'm ready" can be heard).
+4. **What still listens while stopped:** nothing; a few set phrases on the device; or full
+   transcription on the cluster. Each step up hears "I'm ready" more reliably and sends more audio
+   off the device.
+5. **Whether "altogether" is a separate, stronger off** than "stop listening".
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -214,7 +332,7 @@ Six pieces, from Braden's description, now hosted by the live session:
 1. **Orchestrator (surface).** Always listening, fast, never does the heavy thinking, so it answers
    at once. A small model on our cluster, fed word by word; a warm subscription model on the fallback.
 2. **Bubbles (workers).** A bubble starts once there is enough in the speech to start it from
-   (the rule is open question 18), drafts included.
+   (the rule is open question 17), drafts included.
    Reads, prep and reversible actions run freely; sends, deletes, purchases and role changes need
    an approval, which a clear instruction gives. Bubbles with the same goal merge and share
    what they found. A bubble that later words contradict pops; the others keep going. A bubble with
@@ -270,7 +388,7 @@ orchestrator, which sees every bubble, decides whether anything stops.
 
 **What it does not fix by itself.** Acting while the user talks means acting on words that may
 change. Newer words replace older actions; for irreversible steps, judging "clear and completed"
-without an end of speech is open (question 19).
+without an end of speech is open (question 18).
 
 **The strongest case against.** Two parts.
 
@@ -334,8 +452,8 @@ cache only grows at the end:
 3. then, as they happen: each word once it is stable (see below), board changes, bubble reports
    and screen-summary changes.
 
-At quiet moments the call rebuilds its context from the rules, the current board and the last
-~30 s of transcript, so it stays small.
+When the context passes a size limit, the call rebuilds it from the rules, the current board and the
+last ~30 s of transcript, so it stays small.
 
 **Continuous decisions (decided).** The orchestrator reads and acts on the live transcript while
 the user is still speaking; nothing waits for them to stop. A correction word ("no", "not",
@@ -349,11 +467,10 @@ next safe step), `steer` (a conflict: cancel the bubble's slice and restart it w
 change). The output grammar makes `keep` a single token, because most decisions while someone talks
 change nothing, and decode time is the cost that grows with the decision rate.
 
-**When a bubble may start (open, pending Braden).** _Superseded: "a prepare-only bubble starts
-mid-sentence as soon as a clear idea appears."_ Braden reopened it: something has to gather the
+**When a bubble may start (open, pending Braden).** Braden reopened it: something has to gather the
 thoughts and make sure there is enough to start a bubble from, and a bubble cannot start until
 there is. Continuous decisions, `add`, `steer`, `pop` and approval are unchanged; only the
-`start` rule is open (question 18). The options:
+`start` rule is open (question 17). The options:
 
 - **(a) The orchestrator decides.** On each transcript update it answers `hold`, `start`, `update`
   or `pop`, and says `start` only when an action (find, open, draft, check) and a target (a person
@@ -376,8 +493,9 @@ also carries an **intent slip**: `action` and `target`, each filled or empty. **
 model, starts the bubble as soon as both are present**, with no steadiness wait, and updates or pops
 it if newer words change either field. That costs no extra model calls, keeps the language judgement
 (including "that wasn't for me") in the model, and keeps the start rule in plain code that tests can
-pin. If the slip stays incomplete, Tandem **acts on its best guess and says what it was** when
-the step is reversible; for an irreversible step it shows an approval bubble. With only an action, the session may prefetch cheaply (warm a bubble
+pin. While the slip is incomplete, Tandem may **act on its best guess and say what it was** at any
+decision when the step is reversible; for an irreversible step it shows an approval bubble in
+advance. No moment of "the user finished" is needed. With only an action, the session may prefetch cheaply (warm a bubble
 session, take a fresh frame, run a read-only lookup) but starts no bubble and changes nothing on
 screen. Irreversible steps follow the approval rules.
 
@@ -388,18 +506,10 @@ has no new target (it is an `add` to an existing bubble, which the slip must all
 invoice and send it to finance" is two actions in one goal (one slip with the first action and the
 goal text, or one bubble per action?).
 
-**How often to decide.** Prefill costs the same in every option, since every settled word already
-goes into the model's memory; what changes is how many decodes run per second of speech.
-
-| Rate                                                            | Decodes per speaker               | Feel                                                                         | Cost on the cluster                                                                                                                               |
-| --------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Per phrase or clause, plus at once on a correction word         | about one every 1.5–3 s of speech | Acts at each clause; a bubble can start a second or two into a long sentence | Close to the spike's load, which decided at pauses of callers talking nonstop: about 16 callers under 500 ms on 8B                                |
-| Every ~0.5–1 s of speech, plus correction words                 | 1–2 per second                    | Smooth; ideas caught within a second even with no clause boundary            | About 2 to 4 times the spike's decode load; with `keep` costing one token, likely 8 to 12 callers per mini on 8B, more on 4B (unmeasured)         |
-| Per settled word, each new decision cancelling the previous one | ~2.5 per second at speaking pace  | Fastest possible reaction; many decisions cancelled mid-decode               | About 5 to 8 times the spike's decode load; likely only a handful of callers per mini on 8B; 4B is the realistic model for this rate (unmeasured) |
-
-Recommendation: start per clause plus correction words, with a 1 s cap so a long clause still gets
-a decision every second (the second row's behaviour only when there is no boundary). Move toward
-per word only if measured capacity allows it. The rate is a tuning detail for the spike.
+**How often to decide** is a tuning detail for the spike. Feeding words in costs the same at any
+rate; what grows is decodes per second of speech. Per clause plus correction words is close to the
+spike's load (about 16 callers under 500 ms on 8B); every 0.5–1 s is roughly 2 to 4 times the decode
+load and per word 5 to 8 times (estimates), which is why `keep` costs one token.
 
 **Unstable early words.** Parakeet re-reads the audio every 300 ms and rewrites early words in a
 long sentence (the spike's p95 of ~1,050 ms for a word to settle comes from those rewrites). The
@@ -425,7 +535,7 @@ bubble supersedes the older one:
   that corrects it;
 - `steer` cancels work, so a wrong one costs the most. The spike's busy-board misses were all `add`
   read as `steer`, and deciding more often gives that misread more chances; evals must cover it at
-  the chosen rate (open question 17);
+  the chosen rate (open question 16);
 - a `reply` shown on screen is replaced by a newer one; when and whether it is spoken is open;
 - an approval bubble updates with the words or pops, like any bubble.
 
@@ -444,35 +554,22 @@ chosen decision rate and caller count. Candidates:
 The choice is open question 1, settled by the same tests for each: first token and action name with
 words streamed in, the busy-board add-versus-steer test, and callers per mini at the chosen rate.
 
-The spike's setup: Qwen3-8B (Q4) on a llama.cpp server, one slot per caller (16 slots on a mini),
-fed each word as it arrives. The reply is forced to start with the tool-call opening, so the model can only
-pick an action. **The session acts on the action name as soon as it is decoded** and the arguments
-follow; for `steer` that means the bubble's slice is cancelled before the fix text is complete.
-Arguments stay short, because the full tool call is what slows down first under load. Speech-to-text
-runs on the same box's CPU, so a call is one hop.
+The spike's setup and results (Qwen3-8B Q4 on llama.cpp, one slot per caller, 16 per mini, words
+fed as they arrive; full tables on Braden's notes page under "Spike results"):
 
-Measured (50 runs per condition; small board 730 tokens, busy board 1,800 tokens):
-
-| Qwen3-8B, time to first token            | Small board | Busy board    |
-| ---------------------------------------- | ----------- | ------------- |
-| Cold                                     | 652 / 688   | 1,456 / 1,534 |
-| Board kept in memory, words not yet seen | 101 / 113   | 106 / 109     |
-| Words streamed in as spoken              | 60 / 60     | 64 / 65       |
-
-With words streamed in, the model reads only about 15 tokens at decision time (by the server's own
-counters). The action name is ready at 79 / 98 ms and the full tool call at 441 / 756 ms. The right
-action was chosen 100% of the time on the small board and 90% on the busy one; every miss was "add
-to payments" read as `steer`, which would interrupt a bubble that should only have been told more,
-so the evals must cover add-versus-steer on busy boards. Qwen3-4B, streamed: first token 42 ms,
-action name 56 / 67, full call 301 / 413, 100% right on the small board; it is the option for more
-callers once it passes the busy-board test.
-
-**Capacity on one mini** (every caller talking nonstop with 1 to 4 s pauses, p95): Qwen3-8B first
-token is 86 / 116 / 192 / 289 / 533 / 698 ms at 4 / 8 / 12 / 16 / 24 / 32 callers, and its action
-name 432 ms at 16. Qwen3-4B's first token is 369 ms at 32 callers and its action name 408 ms at 24.
-So the 500 ms bar is reached at about 16 callers on 8B and about 24 on 4B. The full tool call slows
-much sooner (8B: 1.3 s at 8 callers). Speech-to-text caps a mini at about 8 people talking at once,
-so in practice one mini serves one rollout group.
+- **Act on the action name.** The reply is forced to start with the tool-call opening, and the
+  session acts as soon as the action name is decoded; for `steer` the slice is cancelled before the
+  fix text is complete. Arguments stay short, since the full tool call slows first under load.
+- **Latency, p50 / p95 ms.** First token: cold 652 / 688 (small board) and 1,456 / 1,534 (busy);
+  with words streamed in, 60 / 60 and 64 / 65, reading only about 15 tokens per decision. Action
+  name 79 / 98; full tool call 441 / 756. Qwen3-4B streamed: first token 42, action name 56 / 67.
+- **Accuracy.** Right action 100% on the small board and 90% on the busy one; every miss was "add to
+  payments" read as `steer`, so evals must cover add-versus-steer on busy boards. Qwen3-4B: 100% on
+  the small board, busy board untested.
+- **Capacity on one mini** (callers talking nonstop, p95). Qwen3-8B first token stays under 500 ms
+  to about 16 callers (289 ms at 16, 533 at 24); Qwen3-4B to about 24. The full tool call slows much
+  sooner (8B: 1.3 s at 8 callers). Speech-to-text caps a mini at about 8 people talking at once, so
+  one mini serves one rollout group.
 
 **Boxes.** mini-1 runs the orchestrator and speech-to-text. mini-4 can be a second orchestrator once
 memory is freed (it runs two large llama-servers and is already swapping). mini-2 (Holo, GPU 88 to
@@ -547,8 +644,8 @@ connection drops, the session runs the earlier design for as long as needed:
   a raised per-label limit. At about once a second it stays within those limits and its 0.3 to
   0.5 s round trip. It fails open: no answer means the subscription model
   decides (open question 11).
-- **Last resort.** If the subscription model is slow or near its limit too, the transcript goes to
-  today's Tandem thread as in doc 21.
+- **Last resort.** If the subscription model is slow or near its limit too, speech goes to today's
+  Tandem thread as in doc 21. This is the one path that still detects the end of speech, unchanged.
 
 Bubbles, the board and the queue do not change between paths. Which path is live is shown on the
 pill and logged.
@@ -604,30 +701,30 @@ bubble that popped, merged or was promoted: ids, time, goal, outcome. It holds n
 This is where the bugs will hide. Each feature filters on `kind`; the default for an unlisted
 feature is "bubbles excluded until promoted".
 
-| Thread feature                                                                    | Rule for a bubble                                                                                                                                 |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sidebar, thread lists on all four clients, command palette, home and recent lists | Hidden. Shown only on the Tandem board, with a link that opens its transcript read-only.                                                          |
-| Search (`ThreadSearch`, `t3_thread_search`)                                       | Excluded by default; included only when the search asks for bubbles (the board's own search).                                                     |
-| `t3_thread_list` / `t3_thread_read` / `t3_thread_send`                            | Not listed. Readable by id. An agent's send to a bubble is delivered through the session as an `add`.                                             |
-| Sharing (Ping shares, guest share links)                                          | Sharing promotes the bubble automatically, then shares.                                                                                           |
-| Archive                                                                           | Popped and merged-away bubbles are archived automatically. Archived bubbles never appear in the archive list; the session log is their record.    |
-| Settle, snooze, pin, active ordering, auto-settle                                 | Not applied: the board owns a bubble's state. Promotion starts it as an active thread.                                                            |
-| Unread and last-visited markers                                                   | Not tracked.                                                                                                                                      |
-| Notifications (desktop, mobile push, run-finished and input-needed alerts)        | None. A bubble that needs input sends a bubble report to the orchestrator instead.                                                                |
-| Tandem task-ping watcher (`pingsOf` / `onPing`)                                   | Not watched: the session already gets every bubble report. Ledger tasks link promoted threads, which are watched as today.                        |
-| `delegate_task` and subagents                                                     | A bubble delegating is lasting work: it is promoted first, then the delegate links to the promoted thread. A bubble is never a delegation target. |
-| Pull request and issue linking                                                    | Linking promotes the bubble first.                                                                                                                |
-| Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Opening a worktree or changing code promotes. Checkpoints work as on any thread.                              |
-| Thread groups (`t3_thread_group`, the Tandem group)                               | Not a group member; the board is the grouping. Promoted threads join the Tandem group.                                                            |
-| Title generation                                                                  | Skipped; the orchestrator's one-line goal is the title. Promotion generates a real title.                                                         |
-| Forks, handoff, transfer, move to another environment                             | Promotes automatically, then proceeds.                                                                                                            |
-| Scheduled tasks                                                                   | A scheduled task aimed at a bubble promotes it automatically.                                                                                     |
-| Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.              |
-| Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                       |
-| Problem reports                                                                   | Included, marked `kind: "bubble"`.                                                                                                                |
-| `t3_thread_send` forwarding gate (pill message id counts as the user's)           | Unchanged: messages the session sends carry pill message ids, so a bubble's allowed forward still counts as the user's.                           |
-| Product analytics                                                                 | Counted as bubbles, separately from threads.                                                                                                      |
-| Bot chats                                                                         | Unrelated kind. Bot chats keep their own rules.                                                                                                   |
+| Thread feature                                                                    | Rule for a bubble                                                                                                                                                          |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sidebar, thread lists on all four clients, command palette, home and recent lists | Hidden. Shown only on the Tandem board, with a link that opens its transcript read-only.                                                                                   |
+| Search (`ThreadSearch`, `t3_thread_search`)                                       | Excluded by default; included only when the search asks for bubbles (the board's own search).                                                                              |
+| `t3_thread_list` / `t3_thread_read` / `t3_thread_send`                            | Not listed. Readable by id. An agent's send to a bubble is delivered through the session as an `add`.                                                                      |
+| Sharing (Ping shares, guest share links)                                          | Sharing promotes the bubble automatically, then shares.                                                                                                                    |
+| Archive                                                                           | Popped and merged-away bubbles are archived automatically. Archived bubbles never appear in the archive list; the session log is their record.                             |
+| Settle, snooze, pin, active ordering, auto-settle                                 | Not applied: the board owns a bubble's state. Promotion starts it as an active thread.                                                                                     |
+| Unread and last-visited markers                                                   | Not tracked.                                                                                                                                                               |
+| Notifications (desktop, mobile push, run-finished and input-needed alerts)        | None. A bubble that needs input sends a bubble report to the orchestrator instead.                                                                                         |
+| Tandem task-ping watcher (`pingsOf` / `onPing`)                                   | Not watched: the session already gets every bubble report. Ledger tasks link promoted threads, which are watched as today.                                                 |
+| `delegate_task` and subagents                                                     | A bubble delegating is lasting work: it is promoted first, then the delegate links to the promoted thread. A bubble is never a delegation target.                          |
+| Pull request and issue linking                                                    | Linking promotes the bubble first.                                                                                                                                         |
+| Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Opening a worktree or changing code promotes. Checkpoints work as on any thread.                                                       |
+| Thread groups (`t3_thread_group`, the Tandem group)                               | Not a group member; the board is the grouping. Promoted threads join the Tandem group.                                                                                     |
+| Title generation                                                                  | Skipped; the orchestrator's one-line goal is the title. Promotion generates a real title.                                                                                  |
+| Forks, handoff, transfer, move to another environment                             | Promotes automatically, then proceeds.                                                                                                                                     |
+| Scheduled tasks                                                                   | A scheduled task aimed at a bubble promotes it automatically.                                                                                                              |
+| Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.                                       |
+| Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                                                |
+| Problem reports                                                                   | Included, marked `kind: "bubble"`.                                                                                                                                         |
+| `t3_thread_send` forwarding gate                                                  | Today it tests the pill message's `final` flag; in the session it is the approval check (a clear instruction or a spoken yes), and the forward still counts as the user's. |
+| Product analytics                                                                 | Counted as bubbles, separately from threads.                                                                                                                               |
+| Bot chats                                                                         | Unrelated kind. Bot chats keep their own rules.                                                                                                                            |
 
 ## Control queue
 
@@ -660,11 +757,9 @@ slices, and a second reader for a `cancel` op that sets `StopSignal` from the se
 
 ## Tidy screen and the board
 
-The pill and the screen replace the chat: live status, the current answer, and the board (each
-bubble's goal and state). Each reply and callout carries its bubble id. When a `reply` action says
-the subject changed, the session clears the answer card and that bubble's callouts (an empty
-`answer`, and `clear` for its ink ids). The board is also a client view on every surface, reading
-the session's state over the existing connection, so a phone can watch and stop bubbles remotely.
+Each reply and callout carries its bubble id; a `reply` that says the subject changed clears that
+bubble's answer and callouts. Every client also gets a board view over the existing connection, so a
+phone can watch and stop bubbles remotely.
 
 ## Today's Tandem-thread plumbing: replaced and reused
 
@@ -682,7 +777,7 @@ the session's state over the existing connection, so a phone can watch and stop 
 | `StopSignal`, the user's stops (`onStop`, `stopThread`)                                                                                             | **Reused.** A stop stops every bubble. Speech stops only by explicit stop.                                                                                             |
 | The `tandem.voice` timing log                                                                                                                       | **Reused**, extended with event, action and bubble timings (ids and timings only).                                                                                     |
 | Task ledger                                                                                                                                         | **Reused** as the board's durable part: long bubbles become tasks.                                                                                                     |
-| `t3_thread_send` forwarding gate (pill message id)                                                                                                  | **Reused**: messages the session sends to bubbles carry pill message ids, so a bubble's forward still counts as the user's.                                            |
+| `t3_thread_send` forwarding gate (pill message id)                                                                                                  | **Reused** as the approval check for forwards; messages the session sends carry pill message ids, so an approved forward still counts as the user's.                   |
 
 ## Data model
 
@@ -692,13 +787,10 @@ restart loses the live board but not threads or tasks.
 ```ts
 type TandemSessionState = {
   path: "call" | "fallback" | "thread";
-  call?: { grantId: string; connectedAt: number }; // the live connection, when on the call
-  transcript: Array<{ text: string; at: number }>; // as shown; the fallback cuts events from it
-  pending?: { eventId: string; sentAt: number }; // a fallback packet that may still be replaced
+  transcript: Array<{ text: string; at: number }>; // as shown
   bubbles: Map<string, Bubble>;
-  queue: Array<QueueEntry>;
+  queue: Array<QueueEntry>; // kind: "correction" | "approved" | "other"
   lease?: { bubbleId: string; since: number };
-  shown?: { bubbleId: string; text: string; inkIds: Array<string> };
   lastSpoken?: string; // for the echo filter
 };
 
@@ -706,50 +798,37 @@ type Bubble = {
   id: string; // "b-<uuid>"
   goal: string; // one line, orchestrator-written
   threadId: ThreadId; // a thread with kind: "bubble", the record
-  events: Array<string>; // the events it came from
   state: "preparing" | "waiting" | "driving" | "landed" | "popped";
   pending?: {
     tool: string;
     what: string;
     to: string;
-    approval?: "instruction" | "spoken-yes";
+    via?: "instruction" | "spoken-yes";
   };
   findings: Array<string>; // short notes, shared on merge
   plan: Array<DesktopStepInput>; // next steps, described targets
-  planFrameAt?: number;
-  mergedInto?: string;
   taskId?: string; // ledger task, once it is a long job
 };
 
-type QueueEntry = {
-  bubbleId: string;
-  kind: "correction" | "approved" | "other";
-  enqueuedAt: number;
-};
-
-type TandemEvent =
-  | {
-      kind: "clause" | "tick" | "correction"; // what triggered a decision
-      id: string;
-      text: string;
-    }
-  | { kind: "bubble-report"; id: string; bubbleId: string; text: string };
-
-// Proposal only (open question 18): every answer carries the intent slip; session code starts a
-// bubble once both fields are filled and steady.
-type Answer = {
-  actions: Array<Action>;
-  slip?: { action: string | null; target: string | null };
-};
+type Answer = { actions: Array<Action>; slip?: Slip }; // slip: proposal (question 17)
+type Slip = { action: string | null; target: string | null };
 
 type Action =
   | { kind: "start"; goal: string }
-  | { kind: "add"; bubbleId: string; text: string } // next safe step
-  | { kind: "steer"; bubbleId: string; text: string } // conflict: cancel and restart
+  | { kind: "add" | "steer"; bubbleId: string; text: string } // steer: cancel and restart
   | { kind: "merge"; into: string; from: string }
   | { kind: "pop"; bubbleId: string }
-  | { kind: "reply"; text: string; subjectChanged?: boolean } // brief, shown and spoken
-  | { kind: "ignore"; reason: "filler" | "echo" | "side-talk" | "tv" };
+  | {
+      kind: "approve";
+      bubbleId: string;
+      tool: string;
+      what: string;
+      to: string;
+    }
+  | { kind: "approved"; bubbleId: string; via: "instruction" | "spoken-yes" }
+  | { kind: "reply"; text: string; subjectChanged?: boolean }
+  | { kind: "ignore"; reason: "filler" | "echo" | "side-talk" | "tv" }
+  | { kind: "keep" };
 ```
 
 The board, event and action contracts go in `packages/contracts` so every client can show the board.
@@ -775,24 +854,18 @@ times from the helper's monotonic clock and the `tandem.voice` log.
 | Measure                                                   | Target                                                                   |
 | --------------------------------------------------------- | ------------------------------------------------------------------------ |
 | First acknowledgement (pill state) after actionable words | under 500 ms                                                             |
-| Word spoken to word in the call's transcript              | spike: ~100 ms p50 (p95 ~1,050 with rewrites)                            |
-| Stable word to decision applied, on the call (mid-speech) | not measured; target p95 ≤ 500 ms at the chosen rate                     |
-| Action name decoded (8B, spike's test)                    | spike: 79 / 98 ms; ≤ 500 ms p95 up to 16 callers                         |
 | Irreversible steps run without the user wanting them      | 0; counted from the scripted set                                         |
 | Approval bubbles shown, approved, ignored                 | reported                                                                 |
 | Callers per mini at the chosen decision rate              | not measured; per-clause close to the spike's ~16 on 8B                  |
 | Actions replaced or bubbles popped by newer words         | reported; watched for churn                                              |
 | Correction word to `steer` applied, on the call           | not measured                                                             |
 | Right action on a busy board                              | spike: 90% (misses were add read as steer); target set from a larger set |
-| Concurrent calls per mini                                 | spike: ~8 talking at once (speech-to-text), ~16 (8B model)               |
 | Outside user through TruSphere                            | not measured; estimated 80–150 ms per decision                           |
 | Board judgement on the fallback (decision engine)         | measured: 351 ms median warm, 5 of 5 correct                             |
 | Text actions on the fallback (subscription model)         | p50 ≤ 0.8 s, p90 ≤ 1.5 s (unmeasured target)                             |
-| Share of speech on the fallback, and why                  | reported, not targeted                                                   |
 | Correction to wrong bubble stopped                        | p90 ≤ 0.5 s if driving, ≤ 1.5 s otherwise                                |
 | Addition delivered to its bubble                          | p90 ≤ one slice                                                          |
-| Clicks and navigation, sends, on-screen answers           | doc 21's targets hold                                                    |
-| Agent turns started by drafts                             | 0                                                                        |
+| Settled word to first visible action (clicks, navigation) | not measured; target p95 ≤ 500 ms on the call                            |
 | Filler replies ("Listening.", "…")                        | 0                                                                        |
 | Interrupts that were not conflicts                        | 0                                                                        |
 | Side talk acted on (outward)                              | 0; any action ≤ 1 in 20                                                  |
@@ -802,14 +875,16 @@ times from the helper's monotonic clock and the `tandem.voice` log.
 | Turns started by task pings                               | only when the orchestrator chose one                                     |
 | Utterances that fell back to the thread path, and why     | reported, not targeted                                                   |
 
-Unit tests where the logic is pure: event cutting, action handling, merge and pop, lease order, the ping dedupe.
+Unit tests where the logic is pure: decision triggers, action handling, merge and pop, lease order, the ping dedupe.
 Evals for the orchestrator's prompt and `tandem_orchestrate` description, per `evals/README.md`,
 with the hard cases above.
 
 ## What this reverses
 
 Doc 21 says "Not built: a side model that decides on its own" and keeps the pill silent; the
-orchestrator is that side model, and it may speak. Doc 21's interrupt rules are replaced. Doc 19's
+orchestrator is that side model, and it may speak. Doc 21's draft and finished revisions, the
+"finished" gate on outward actions and its endpointing are gone from the session (they remain on the
+last-resort thread path). Doc 21's interrupt rules are replaced. Doc 19's
 "the pill's thread" becomes the session. Those pages are rewritten when the matching phase ships,
 not in this design PR.
 
@@ -848,39 +923,28 @@ phases in this doc; each ships behind the setting and a person turns it on.
 
 ## Decided
 
-- Tandem leaves the thread: "Tandem becomes an always-on live session whenever it's active, hosted
-  by the Hub's server." Migrated behind a setting.
-- Still open: when there is enough to start a bubble (question 18) and the orchestrator model
-  (question 1); the design is independent of which model wins.
-- The main path is a phone-call-style session on our AI cluster: self-hosted streaming
-  speech-to-text and a small self-hosted orchestrator model with incremental prefill, reached
-  through TruSphere over one live connection.
-- North star: build it so well that it feels like talking to a human.
-- Design principle: every bubble, status, answer and callout appears next to the thing it is
-  about; approval bubbles are one case.
-- Nothing waits for the user to stop talking: no end-of-speech detection anywhere. The pause
-  question is closed; the decision rate is a spike tuning detail.
-- Live decisions: the orchestrator acts on the live transcript while the user speaks; newer words
-  replace older actions.
-- Irreversible steps: a clear, completed instruction is the approval; an approval bubble, answered
-  by voice and shown in advance, only when Tandem is not sure; enforced in the tool layer.
-- Bubbles' heavy work stays on the user's own subscription models, in threads.
-- The fallback, when the cluster is busy or down, asks a warm fast model on the user's
-  subscription about once a second while words are changing.
-- The orchestrator decides conflicts; on the call, corrections cut in mid-sentence.
-- Product requirement: helpful first; a gate must protect something real (see "Every gate, and what
-  it protects").
-- Superseded, pending open question 18: "bubbles start mid-sentence as soon as a clear idea
-  appears."
-- Rollout: Braden and a few others first, then wider.
+- **Tandem leaves the thread:** "Tandem becomes an always-on live session whenever it's active,
+  hosted by the Hub's server." Migrated behind a setting.
+- **North star, requirement, principle:** feels like talking to a human; helpful first, every gate
+  protects something real; everything appears next to what it is about, else near the cursor.
+- **Main path:** a phone-call-style session on our cluster (self-hosted speech-to-text and
+  orchestrator with incremental prefill) through TruSphere; fallback asks a warm subscription model
+  about once a second while words change; bubbles run on the user's subscription.
+- **Nothing waits for the user to stop talking;** decisions are live, newer words replace older
+  actions, and the orchestrator decides conflicts.
+- **Irreversible steps:** a clear, completed instruction is the approval; an approval bubble,
+  answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target and show
+  during screen sharing.
+- **Listening:** push-to-talk next to the always-on session; "stop listening" holds until the user
+  says they are ready; listening can be turned off altogether.
+- **Bubbles** are a `kind: "bubble"` thread. **Rollout:** Braden and a few others first.
+- **Still open:** when a bubble may start (17) and the orchestrator model (1).
 
 ## Open questions for Braden
 
-1. **Cluster sizing:** one mini holds about 8 people talking at once (speech-to-text) and about 16
-   callers under 500 ms (8B model). Is that enough for the first group, when do we free mini-4, and
-   is p95 settled-word-to-action ≤ 500 ms the bar for widening the rollout? And which orchestrator model:
-   Qwen3-8B (measured), Qwen3-4B (more callers, once it passes the busy-board test) or
-   Qwen4-35B-A3B (new candidate; memory per mini on the notes page), judged by the same tests?
+1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 16 callers
+   under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the rollout,
+   and which model (Qwen3-8B, Qwen3-4B or Qwen4-35B-A3B, judged by the same tests)?
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the cluster inside the call's audio, or on the Mac?
@@ -893,46 +957,42 @@ phases in this doc; each ships behind the setting and a person turns it on.
 7. **Limits on speculative bubbles:** a cap on live bubbles, or none?
 8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
    someone has several subscriptions?
-9. **Irreversible screen actions:** the tool-layer check covers tools that are classed; a click on a
-   Send button cannot be classed exactly from the click. How should approval cover sends, deletes
-   and purchases done on the screen? At stake: an irreversible step run with no approval, against
-   blocking clicks that only navigate.
-10. **When Tandem speaks back:** whether and when replies are spoken, given it never waits for the
-    end of speech. At stake: talking over the user, being cut off by someone else's voice, and
-    hearing itself (echo cancellation is needed before it speaks). And a timed fade for replies on
-    screen, in addition to clearing on subject change?
-11. **The decision engine on the fallback:** make it the board judge (measured 351 ms median warm,
-    5 of 5 correct on a small set), with a Tandem `X-Kev-Bot` label or a raised limit, after a larger
-    labelled set? Or send every event to the subscription model?
+9. **Irreversible shell and screen actions:** the tool-layer check covers classed tools The Hub
+   can see. A provider's shell runs outside it unless the bubble runs in a permission mode that asks,
+   and a shell command or a click on Send cannot be classed exactly. How should approval cover them?
+   At stake: an irreversible step with no approval, against blocking harmless commands and clicks.
+10. **When Tandem speaks back,** given it never waits for the end of speech? At stake: talking
+    over the user, being cut off by another voice, hearing itself. And a timed fade for replies?
+11. **The decision engine on the fallback:** make it the board judge (351 ms median warm, 5 of 5 on a
+    small set) with its own caller label, after a larger test set, or send every ask to the model?
 12. **The fallback model's transport:** accept a hidden internal thread for its provider session,
     or build a thread-less provider session first?
 13. **The live board after a restart:** acceptable to lose it (threads and ledger tasks survive), or
     persist a board snapshot?
 14. **Audio to our cluster:** any notice on the pill while a call streams (Gemini Live shows "To
     Google")? This would be new, so it is not in the design unless you ask.
-15. _Closed:_ how long a pause ends a message is not needed, and the decision rate is a spike tuning
-    detail.
-16. **The promotion triggers:** code changes or a worktree, a long task, a linked pull request, a
+15. **The promotion triggers:** code changes or a worktree, a long task, a linked pull request, a
     delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
-17. **`steer` on tentative words:** decisions mid-speech give the add-versus-steer misread more
+16. **`steer` on tentative words:** decisions mid-speech give the add-versus-steer misread more
     chances. The product requirement leans toward allowing `steer` from any decision and measuring
     the misread, rather than limiting it to correction words. Agree?
-18. **When a bubble may start:** (a) the orchestrator decides; (b) a plain verb-plus-noun rule;
-    (c) speculative bubbles popped when wrong; or the proposed hybrid, revised for the product
-    requirement: the orchestrator fills an intent slip (action, target) on every answer, session code
-    starts the bubble as soon as both are present and updates or pops it as words change, an
-    incomplete slip is acted on as a stated best guess when reversible (an approval bubble when
-    not), and an action alone allows only a cheap prefetch?
-19. **Judging "clear and completed":** how does Tandem tell from words alone, without detecting the
+17. **When a bubble may start:** (a) the orchestrator decides, (b) a verb-plus-noun rule, (c)
+    speculative bubbles, or the proposed intent-slip hybrid (see "When a bubble may start")?
+18. **Judging "clear and completed":** how does Tandem tell from words alone, without detecting the
     end of speech? "Delete the old invoices... except March" sounds complete before the qualifier.
-20. **Misheard or rewritten after it ran:** what happens when speech-to-text mishears, or later
+19. **Misheard or rewritten after it ran:** what happens when speech-to-text mishears, or later
     rewrites, a clear-sounding instruction that has already run? "Brian" heard as "Bryant".
-21. **Which version was approved:** if the bubble changes as the user says yes, which one counts?
-22. **Which yes counts:** does any "yes" count while an approval bubble is up?
-23. **Things with no on-screen target:** where do background work, the overview of all bubbles,
-    Tandem's own status and general answers go?
-24. **The pill's job:** what is the pill still for once answers and status move next to their
-    subjects?
-25. **When placement goes wrong:** the target moves, is covered or closes; a bubble lands beside the
-    wrong thing; the target is on a display the user is not looking at; bubbles show during screen
-    sharing.
+20. **Which version was approved:** if the bubble changes as the user says yes, which one counts?
+    At stake: approving one recipient, text or price and getting another.
+21. **Which yes counts:** does any "yes" count while an approval bubble is up? At stake: a yes
+    said to someone in the room approving a send.
+22. **The pill's job:** Braden leans toward just the microphone and an on/off control (the proposal
+    keeps mic, on/off, Stop, lights and a hidden type box). Agree?
+23. **When an approval bubble's target goes out of view:** confirm the four leanings (covered,
+    scrolled away, closed, crashed). How it follows a moving target is open (element, window plus
+    offset, visual matching), and a single-window screen share does not show its bubbles today.
+24. **Does releasing push-to-talk count as "I'm done"?** (see Listening)
+25. **Stopping and starting besides voice:** a key, the pill's button, or both?
+26. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
+27. **What listens while stopped:** nothing, set phrases on the device, or full transcription?
+28. **A separate, stronger "off altogether"?**
