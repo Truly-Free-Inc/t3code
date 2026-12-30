@@ -245,7 +245,10 @@ user talks on, can't be told apart from new ones and count as new.
   - a bubble's newer reply replaces its older one, and what a popped bubble had to say is dropped;
     Tandem's own thread keeps all of its replies;
   - the user cutting off the one being said puts the others on cards, and Stop drops them
-    (`WAITING_ONCE_CUT`); they stay readable in their threads;
+    (`WAITING_ONCE_CUT`); they stay readable in their threads. Talking in the pause before the next
+    one, while it is still being made, does the same to that one: the player then has no reply to
+    name, so it sends a `reply-over` without a number;
+  - a bubble's question isn't said any more once its step was answered, as from its card;
   - what the thread asks counts as asked once it is heard or shown, so no earlier yes answers it. The
     session reads what a bubble says at once, as an approval card doesn't wait for the voice.
 

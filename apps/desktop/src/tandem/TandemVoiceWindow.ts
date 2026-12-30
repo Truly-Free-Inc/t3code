@@ -43,7 +43,7 @@ export class TandemVoiceWindow {
   private readonly preload: string;
   private readonly onAudio: (turn: number, pcm: Uint8Array) => void;
   private readonly onFailure: (turn: number, why: TandemVoiceFailure) => void;
-  private readonly onReplyOver: (turn: number, cut?: TandemReplyOver["cut"]) => void;
+  private readonly onReplyOver: (turn: number | undefined, cut?: TandemReplyOver["cut"]) => void;
   /** The numbered reply the page has. */
   private reply: number | undefined;
 
@@ -52,7 +52,7 @@ export class TandemVoiceWindow {
     preload: string,
     onAudio: (turn: number, pcm: Uint8Array) => void,
     onFailure: (turn: number, why: TandemVoiceFailure) => void,
-    onReplyOver: (turn: number, cut?: TandemReplyOver["cut"]) => void,
+    onReplyOver: (turn: number | undefined, cut?: TandemReplyOver["cut"]) => void,
   ) {
     this.create = create;
     this.preload = preload;
@@ -127,7 +127,9 @@ export class TandemVoiceWindow {
   }
 
   hush(by: NonNullable<TandemReplyOver["cut"]>) {
-    this.send({ type: "hush", by });
+    if (this.window !== undefined) this.send({ type: "hush", by });
+    // The first reply can be on its way here before there is a page.
+    else if (by === "user") this.replyOver(undefined, by);
   }
 
   chime(which: "start" | "end") {
@@ -143,7 +145,7 @@ export class TandemVoiceWindow {
     if (this.reply !== undefined) this.replyOver(this.reply);
   }
 
-  private replyOver(reply: number, cut?: TandemReplyOver["cut"]) {
+  private replyOver(reply: number | undefined, cut?: TandemReplyOver["cut"]) {
     if (reply === this.reply) this.reply = undefined;
     this.onReplyOver(reply, cut);
   }

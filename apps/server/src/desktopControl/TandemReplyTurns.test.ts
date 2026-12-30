@@ -9,10 +9,14 @@ import * as Stream from "effect/Stream";
 
 import * as TandemReplyTurns from "./TandemReplyTurns.ts";
 
+/** Lets everything that can run do so. */
+const settled = Effect.yieldNow.pipe(Effect.repeat({ times: 50 }));
+
 /** A voice that takes until `synthesized` to make its first sound, and a player with these ends. */
 const setup = Effect.fnUntraced(function* (options: {
   readonly synthesized?: Effect.Effect<boolean>;
   readonly end?: Effect.Effect<void, DesktopControlUnavailableError>;
+  readonly wanted?: Effect.Effect<boolean>;
 }) {
   const said = yield* Queue.unbounded<string>();
   const ends = yield* Queue.unbounded<string>();
@@ -35,9 +39,9 @@ const setup = Effect.fnUntraced(function* (options: {
           Effect.andThen(options.end ?? Effect.void),
         ),
       over: Stream.fromQueue(over),
+      gone: Stream.fromQueue(gone),
     },
-    gone: Stream.fromQueue(gone),
-    wanted: () => Effect.succeed(true),
+    wanted: () => options.wanted ?? Effect.succeed(true),
     card: (text) => Effect.sync(() => void cards.push(text)),
   });
   const say = (text: string) =>
@@ -91,5 +95,63 @@ it.effect("a reply that can't be said goes on a card, and the next is still said
     expect(yield* one.outcome).toEqual({ spoken: false });
     expect(yield* Queue.takeN(said, 2)).toEqual(["One.", "Two."]);
     expect(cards[0]).toBe("One.");
+  }),
+);
+
+it.effect("talking while the next reply is on its way puts it and those that wait on a card", () =>
+  Effect.gen(function* () {
+    for (const plays of [false, true]) {
+      const made = yield* Queue.unbounded<boolean>();
+      const { say, said, ends, over, cards } = yield* setup({ synthesized: Queue.take(made) });
+      yield* say("One.");
+      yield* say("Two.");
+      yield* say("Three.");
+      yield* Queue.offer(made, true);
+      expect(yield* Queue.take(ends)).toBe("1");
+      yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+      expect(yield* Queue.takeN(said, 2)).toEqual(["One.", "Two."]);
+      yield* Queue.offer(over, { event: "reply-over", cut: "user" });
+      yield* settled;
+      yield* Queue.offer(made, plays);
+      if (plays) {
+        expect(yield* Queue.take(ends)).toBe("2 cut");
+        yield* Queue.offer(over, { event: "reply-over", turn: 2, cut: "stop" });
+      }
+      yield* settled;
+      yield* say("Four.");
+      expect(yield* Queue.take(said)).toBe("Four.");
+      expect(cards).toEqual(["Two.\n\nThree."]);
+    }
+  }),
+);
+
+it.effect("a reply that is still being made outlives the player", () =>
+  Effect.gen(function* () {
+    const made = yield* Queue.unbounded<boolean>();
+    const { say, said, ends, over, gone } = yield* setup({ synthesized: Queue.take(made) });
+    yield* say("One.");
+    yield* say("Two.");
+    expect(yield* Queue.take(said)).toBe("One.");
+    yield* Queue.offer(gone, undefined);
+    yield* settled;
+    yield* Queue.offer(made, true);
+    expect(yield* Queue.take(ends)).toBe("1");
+    yield* settled;
+    expect(yield* Queue.size(said)).toBe(0);
+    yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+    expect(yield* Queue.take(said)).toBe("Two.");
+  }),
+);
+
+it.effect("Stop before a reply reaches the voice: it never starts", () =>
+  Effect.gen(function* () {
+    const wanted = yield* Deferred.make<boolean>();
+    const { turns, say, said } = yield* setup({ wanted: Deferred.await(wanted) });
+    const reply = yield* say("One.");
+    yield* settled;
+    yield* turns.stop;
+    yield* Deferred.succeed(wanted, true);
+    expect(yield* reply.outcome).toEqual({ spoken: false });
+    expect(yield* Queue.size(said)).toBe(0);
   }),
 );

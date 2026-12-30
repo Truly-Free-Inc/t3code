@@ -1,6 +1,10 @@
 import type { TandemReplyOver } from "@t3tools/contracts/tandemSession";
 
-type Cut = TandemReplyOver["cut"];
+/** `next`: another reply came, which the server hears of as the user's doing. */
+type Cut = TandemReplyOver["cut"] | "next";
+
+/** Without a turn: the user talked while there was no reply. */
+type Over = (turn: number | undefined, cut?: TandemReplyOver["cut"]) => void;
 
 /**
  * Tells the server when a reply it numbered is over, so that it can say the next one
@@ -9,28 +13,27 @@ type Cut = TandemReplyOver["cut"];
 export class SpokenTurn {
   private turn: number | undefined;
   private ended = false;
-  private pieces = 0;
-  private readonly over: (turn: number, cut?: Cut) => void;
+  /** Those still to play. */
+  private pieces = new Set<object>();
+  private readonly over: Over;
 
-  constructor(over: (turn: number, cut?: Cut) => void) {
+  constructor(over: Over) {
     this.over = over;
   }
 
   begin(turn: number | undefined) {
-    this.cut("user");
+    this.cut("next");
     this.turn = turn;
     this.ended = false;
-    this.pieces = 0;
+    this.pieces = new Set();
   }
 
   /** One more piece of audio was queued. What it returns is for when that piece has played. */
   queued() {
-    const { turn } = this;
-    this.pieces += 1;
+    const piece = {};
+    this.pieces.add(piece);
     return () => {
-      if (turn === undefined || turn !== this.turn) return;
-      this.pieces -= 1;
-      this.check();
+      if (this.pieces.delete(piece)) this.check();
     };
   }
 
@@ -47,20 +50,22 @@ export class SpokenTurn {
   }
 
   cut(by: Cut) {
-    if (this.turn !== undefined) this.finish(by);
+    if (this.turn !== undefined) this.finish(by === "next" ? "user" : by);
+    // The next reply can be on its way here.
+    else if (by === "user") this.over(undefined, by);
   }
 
   /** The speaker is gone, so nothing says when the rest has played. */
   lost() {
-    this.pieces = 0;
+    this.pieces.clear();
     this.check();
   }
 
   private check() {
-    if (this.ended && this.pieces === 0) this.finish();
+    if (this.ended && this.pieces.size === 0) this.finish();
   }
 
-  private finish(cut?: Cut) {
+  private finish(cut?: TandemReplyOver["cut"]) {
     const { turn } = this;
     this.turn = undefined;
     if (turn !== undefined) this.over(turn, cut);

@@ -77,6 +77,7 @@ import * as LiveVoiceBridge from "./LiveVoiceBridge.ts";
 import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
+import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemCards from "./TandemCards.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
 import * as TandemReading from "./TandemReading.ts";
@@ -484,6 +485,8 @@ export class MacHelper extends Context.Service<
         cut: boolean,
       ) => Effect.Effect<void, DesktopControlUnavailableError>;
       readonly over: Stream.Stream<TandemReplyOver>;
+      /** What plays them is gone; absent where that isn't the helper. */
+      readonly gone?: Stream.Stream<void>;
     };
     /** The scrollable reader card on the active display; empty text takes it away. */
     readonly reader: (
@@ -1381,7 +1384,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const replyTurns = yield* TandemReplyTurns.make({
     voice: replyVoice,
     player: helper.replies,
-    gone: helper.gone ?? Stream.never,
     wanted: Effect.fn("DesktopControl.wantsReply")(function* (reply) {
       if ((yield* cardsNow) === undefined) return false;
       return !reply.isBubble || (yield* isBubble(reply.threadId));
@@ -1389,6 +1391,30 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     card: (text, threadId) =>
       Effect.flatMap(cardsNow, (cards) => cards?.answer(text, threadId) ?? Effect.void),
   });
+  if (Option.isSome(liveSession)) {
+    /** The threads of bubbles that wait for a yes. */
+    const asking = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+    yield* liveSession.value.boards.pipe(
+      Stream.runForEach(({ bubbles }) =>
+        Effect.gen(function* () {
+          const now = new Set(
+            bubbles.flatMap((bubble) =>
+              bubble.threadId !== null && TandemBoardLogic.asksUser(bubble)
+                ? [bubble.threadId]
+                : [],
+            ),
+          );
+          const before = yield* Ref.getAndSet(asking, now);
+          yield* Effect.forEach(
+            [...before].filter((threadId) => !now.has(threadId)),
+            replyTurns.answered,
+            { discard: true },
+          );
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
   const isLive = Option.isSome(liveSession) ? liveSession.value.on : Effect.succeed(false);
   const screenTurns = yield* TandemTurns.make(helper, isLive);
   const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason, live: boolean) {
@@ -3585,6 +3611,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     end: (turn, cut) =>
       request({ op: "reply-end", turn, cut }, Duration.seconds(5)).pipe(Effect.flatMap(done)),
     over: Stream.fromPubSub(repliesOver),
+    gone: Stream.fromPubSub(gone),
   };
   const windowsPlayer = windows ? yield* makeWindowsVoicePlayer() : undefined;
   const play = (pcm: Int16Array, rate: number, first: boolean, turn?: number) =>

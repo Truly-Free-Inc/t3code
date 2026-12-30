@@ -108,7 +108,7 @@ function rest(node: AudioScheduledSourceNode) {
   if (playing.length === 0) void speaker?.suspend();
 }
 
-function hush(by: "stop" | "user" | null) {
+function hush(by: "stop" | "user" | "next" | null) {
   accepting = false;
   if (by !== null) spoken.cut(by);
   for (const node of playing) node.stop();
@@ -117,7 +117,7 @@ function hush(by: "stop" | "user" | null) {
 
 function play(pcm: Uint8Array, rate: number, first: boolean, reply?: number) {
   if (first) {
-    hush("user");
+    hush("next");
     accepting = true;
     spoken.begin(reply);
   }

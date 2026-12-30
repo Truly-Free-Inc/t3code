@@ -5,7 +5,7 @@ import {
   type OrchestrationV2RunStatus,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
-import type { TandemBubble, TandemReplyOver } from "@t3tools/contracts/tandemSession";
+import type { TandemBoard, TandemBubble, TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -2298,6 +2298,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         readonly over: Queue.Queue<TandemReplyOver>;
         readonly stops: Queue.Queue<DesktopControl.StopReason>;
         readonly bubbles: { now: ReadonlyArray<string> };
+        readonly boards: Queue.Queue<TandemBoard>;
         readonly spoken: ReadonlyArray<string>;
         readonly told: ReadonlyArray<{ text: string; aloud: boolean }>;
       }) => Effect.Effect<A, E>,
@@ -2307,6 +2308,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const over = yield* Queue.unbounded<TandemReplyOver>();
       const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
       const bubbles: { now: ReadonlyArray<string> } = { now: ["thread-b"] };
+      const boards = yield* Queue.unbounded<TandemBoard>();
       const { spoken, told, layer } = setup({
         calls,
         stops,
@@ -2314,6 +2316,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         repliesOver: over,
         voice: { replies: true },
         session: {
+          boards: Stream.fromQueue(boards),
           board: Effect.sync(() => ({
             ...emptyState("fallback").board,
             bubbles: bubbles.now.map((id) => ({ threadId: id }) as TandemBubble),
@@ -2324,7 +2327,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         const desktop = yield* DesktopControl.DesktopControl;
         yield* desktop.speakReply({ text: "One." }, thread);
         yield* called(calls, "speak");
-        return yield* use({ desktop, calls, cards, over, stops, bubbles, spoken, told });
+        return yield* use({ desktop, calls, cards, over, stops, bubbles, boards, spoken, told });
       }).pipe(Effect.provide(layer));
     });
     it.effect("the second is said once the first has played, and only then counts as heard", () =>
@@ -2366,6 +2369,34 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           yield* desktop.speakReply({ text: "Two." }, other);
           yield* desktop.speakReply({ text: "Three." }, thread);
           bubbles.now = [];
+          yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["One.", "Three."]);
+          expect(yield* Queue.size(cards)).toBe(0);
+        }),
+      ),
+    );
+
+    it.effect("a question that waits is not said once its step was answered", () =>
+      speaking(({ desktop, calls, cards, over, boards, spoken }) =>
+        Effect.gen(function* () {
+          const step = { action: "send", what: "Running late", to: "Sam" } as const;
+          const approval = { id: "a1", bubbleId: "b1", version: 1, ...step };
+          const approved = { version: 1, via: "spoken-yes" } as const;
+          const board = (answered = false) => ({
+            ...emptyState("fallback").board,
+            bubbles: [
+              {
+                threadId: other.threadId,
+                approval: { ...approval, ...(answered && { approved }) },
+              } as TandemBubble,
+            ],
+          });
+          yield* Queue.offer(boards, board());
+          yield* desktop.speakReply({ text: "Shall I send it?" }, other);
+          yield* desktop.speakReply({ text: "Three." }, thread);
+          yield* Queue.offer(boards, board(true));
+          yield* Effect.yieldNow.pipe(Effect.repeat({ times: 50 }));
           yield* Queue.offer(over, { event: "reply-over", turn: 1 });
           yield* called(calls, "speak");
           expect(spoken).toEqual(["One.", "Three."]);

@@ -33,10 +33,15 @@ interface Waiting extends Reply {
   readonly outcome: Deferred.Deferred<SaidAloud>;
 }
 
+type Cut = NonNullable<TandemReplyOver["cut"]>;
+
 interface Saying {
   readonly turn: number;
   readonly over: Deferred.Deferred<void>;
-  readonly stopped: boolean;
+  /** The player has it. */
+  readonly began: boolean;
+  /** Cut off before its end was known; Stop outweighs the user talking. */
+  readonly cut: Cut | undefined;
 }
 
 interface State {
@@ -45,7 +50,7 @@ interface State {
 }
 
 /** What becomes of the replies that wait when the one being said is cut off. */
-const WAITING_ONCE_CUT: Record<NonNullable<TandemReplyOver["cut"]>, "cards" | "gone"> = {
+const WAITING_ONCE_CUT: Record<Cut, "cards" | "gone"> = {
   user: "cards",
   stop: "gone",
 };
@@ -72,10 +77,10 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
           cut: boolean,
         ) => Effect.Effect<void, DesktopControlUnavailableError>;
         readonly over: Stream.Stream<TandemReplyOver>;
+        /** The player went away, and with it whatever it was saying. */
+        readonly gone?: Stream.Stream<void>;
       }
     | undefined;
-  /** The player went away, and with it whatever it was saying. */
-  readonly gone: Stream.Stream<void>;
   /** Whether the user still wants it: the session is on, and its bubble didn't pop. */
   readonly wanted: (reply: Reply) => Effect.Effect<boolean>;
   readonly card: (text: string, threadId: ThreadId | undefined) => Effect.Effect<void>;
@@ -108,18 +113,21 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
   /** Takes out all that wait, and marks the one being said if that was Stop. */
   const empty = (stopped: boolean) =>
     Ref.getAndUpdate(state, ({ saying }) => ({
-      saying: saying && { ...saying, stopped: saying.stopped || stopped },
+      saying: saying && { ...saying, cut: stopped ? "stop" : saying.cut },
       waiting: [],
     }));
 
   const isOver = Effect.fn("TandemReplyTurns.isOver")(function* ({
     turn,
     cut,
-  }: Pick<TandemReplyOver, "turn" | "cut">) {
+  }: {
+    readonly turn: number;
+    readonly cut?: Cut | undefined;
+  }) {
     const { saying } = yield* Ref.get(state);
     if (saying?.turn !== turn) return;
-    // Stop emptied it as it came, and what waits by now is from after it.
-    if (cut !== undefined && !saying.stopped) {
+    // What cut it off before emptied it too, and what waits by now is from after that.
+    if (cut !== undefined && saying.cut === undefined) {
       const left = yield* empty(cut === "stop");
       yield* voice.stop;
       yield* WAITING_ONCE_CUT[cut] === "cards" ? putOnCards(left.waiting) : drop(left.waiting);
@@ -134,21 +142,48 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
 
   const run = Effect.fn("TandemReplyTurns.run")(function* (reply: Waiting, { turn, over }: Saying) {
     if (!(yield* sink.wanted(reply))) return yield* drop([reply]);
-    const said = yield* voice.say(reply.text, reply.aloud, reply.choice, turn);
-    const stopped = (yield* Ref.get(state)).saying?.stopped === true;
-    if (!said.spoken) return yield* stopped ? drop([reply]) : putOnCards([reply]);
-    // Its first piece can reach the player just after Stop did.
-    if (stopped) yield* voice.stop;
-    else yield* reply.told(true);
+    const isCut = (yield* Ref.get(state)).saying?.cut !== undefined;
+    const said = isCut ? SILENT : yield* voice.say(reply.text, reply.aloud, reply.choice, turn);
+    const cut = yield* Ref.modify(state, (now): [Cut | undefined, State] => [
+      now.saying?.cut,
+      { ...now, saying: now.saying && { ...now.saying, began: said.spoken } },
+    ]);
+    // Its first piece can reach the player just after what cut it off.
+    if (cut !== undefined) yield* voice.stop;
+    if (cut === "user") yield* putOnCards([reply, ...(yield* empty(false)).waiting]);
+    else if (cut === undefined && !said.spoken) yield* putOnCards([reply]);
+    if (!said.spoken) return yield* drop([reply]);
+    if (cut === undefined) yield* reply.told(true);
     yield* Deferred.succeed(reply.outcome, said);
     yield* voice.idle;
-    yield* end(turn, stopped);
+    yield* end(turn, cut !== undefined);
     yield* Deferred.await(over);
+  });
+
+  /** The user talked while the player had no reply: the one on its way there isn't said either. */
+  const talkedBetween = Effect.gen(function* () {
+    const { saying } = yield* Ref.get(state);
+    if (saying === undefined) return yield* putOnCards((yield* empty(false)).waiting);
+    if (saying.began) {
+      yield* isOver({ turn: saying.turn, cut: "user" });
+      return yield* Effect.forkIn(end(saying.turn, true), scope);
+    }
+    // `run` puts it on a card together with those that wait, as a thread has one card.
+    yield* Ref.update(state, (now) => ({
+      ...now,
+      saying: now.saying && { ...now.saying, cut: now.saying.cut ?? "user" },
+    }));
+    yield* voice.stop;
   });
 
   const sayNext = Effect.gen(function* () {
     yield* Queue.take(ready);
-    const saying: Saying = { turn: ++turns, over: yield* Deferred.make<void>(), stopped: false };
+    const saying: Saying = {
+      turn: ++turns,
+      over: yield* Deferred.make<void>(),
+      began: false,
+      cut: undefined,
+    };
     const reply = yield* Ref.modify(state, (now): [Waiting | undefined, State] => {
       const [first, ...rest] = now.waiting;
       return first === undefined ? [undefined, now] : [first, { saying, waiting: rest }];
@@ -160,18 +195,21 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
   yield* sayNext.pipe(Effect.forever, Effect.forkScoped);
   if (player !== undefined) {
     yield* player.over.pipe(
-      Stream.runForEach(isOver),
+      Stream.runForEach(({ turn, cut }) =>
+        turn === undefined ? talkedBetween : isOver({ turn, cut }),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* (player.gone ?? Stream.never).pipe(
+      Stream.runForEach(() =>
+        Effect.flatMap(Ref.get(state), ({ saying }) =>
+          // One that is still being made plays on the next player.
+          saying?.began === true ? isOver({ turn: saying.turn }) : Effect.void,
+        ),
+      ),
       Effect.forkScoped({ startImmediately: true }),
     );
   }
-  yield* sink.gone.pipe(
-    Stream.runForEach(() =>
-      Effect.flatMap(Ref.get(state), ({ saying }) =>
-        saying === undefined ? Effect.void : isOver({ turn: saying.turn }),
-      ),
-    ),
-    Effect.forkScoped({ startImmediately: true }),
-  );
 
   return {
     /** `outcome` comes once it is said, on a card or dropped, so a reply that `waits` is long in coming. */
@@ -187,6 +225,15 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
       yield* drop(replaced);
       yield* Queue.offer(ready, undefined);
       return { waits, outcome: Deferred.await(outcome) };
+    }),
+    /** What this bubble was still to ask was answered, so it isn't said any more. */
+    answered: Effect.fn("TandemReplyTurns.answered")(function* (threadId: ThreadId) {
+      const isIts = (one: Waiting) => one.isBubble && one.threadId === threadId;
+      const { waiting } = yield* Ref.getAndUpdate(state, (now) => ({
+        ...now,
+        waiting: now.waiting.filter((one) => !isIts(one)),
+      }));
+      yield* drop(waiting.filter(isIts));
     }),
     /** Silences the reply being said and all that wait. */
     stop: Effect.gen(function* () {

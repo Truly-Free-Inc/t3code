@@ -1692,7 +1692,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   /// Reads a reply aloud, cutting off the one before. Empty only cuts it off, for Stop.
   func speak(_ text: String, turn id: Int? = nil) {
-    hush(by: text.isEmpty ? .stop : .user)
+    hush(by: text.isEmpty ? .stop : .next)
     if liveListening, live.isActive { return live.speak(text) }
     if text.isEmpty { return }
     let utterance = AVSpeechUtterance(string: text)

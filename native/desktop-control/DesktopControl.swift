@@ -603,7 +603,7 @@ func handle(_ line: RequestLines.Line) async {
     let turn = request["turn"] as? Int
     onMain {
       if first {
-        launcher.hush()
+        launcher.hush(by: .next)
         if let turn { replyPlayer.begin(turn) }
       }
       replyPlayer.play(pcm, rate: rate, first: first)
@@ -729,7 +729,8 @@ struct DesktopControlHelper {
     }
     menuBar.refresh()
     replyPlayer.turn.over = { id, cut in
-      var event: [String: Any] = ["event": "reply-over", "turn": id]
+      var event: [String: Any] = ["event": "reply-over"]
+      event["turn"] = id
       event["cut"] = cut?.rawValue
       reply(event)
     }

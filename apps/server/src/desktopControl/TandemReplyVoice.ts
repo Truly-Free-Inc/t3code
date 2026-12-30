@@ -89,7 +89,8 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
       ),
       Effect.ignore,
       Effect.ensuring(Deferred.succeed(firstSound, undefined)),
-      Effect.forkIn(scope),
+      // Stopped before its first step, it would never tell of a first sound.
+      Effect.forkIn(scope, { startImmediately: true }),
     );
     yield* Ref.set(playing, fiber);
     const firstSoundMs = yield* Deferred.await(firstSound);

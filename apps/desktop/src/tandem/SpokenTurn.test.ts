@@ -4,7 +4,7 @@ import { SpokenTurn } from "./SpokenTurn.ts";
 
 const setup = () => {
   const overs: Array<string> = [];
-  const turn = new SpokenTurn((id, cut) => void overs.push(`${id} ${cut ?? "played"}`));
+  const turn = new SpokenTurn((id, cut) => void overs.push(`${id ?? "none"} ${cut ?? "played"}`));
   return { overs, turn };
 };
 
@@ -41,4 +41,24 @@ it("the server always gets an answer: for a reply that never began, or whose spe
   turn.lost();
   turn.end(2);
   expect(overs).toEqual(["1 played", "2 played"]);
+});
+
+it("a piece that ends after its speaker was lost doesn't keep the reply from being over", () => {
+  const { overs, turn } = setup();
+  turn.begin(1);
+  const late = turn.queued();
+  turn.lost();
+  late();
+  turn.end(1);
+  expect(overs).toEqual(["1 played"]);
+});
+
+it("the user talking between two replies is told of, and a next reply or Stop there isn't", () => {
+  const { overs, turn } = setup();
+  turn.cut("user");
+  turn.cut("stop");
+  turn.cut("next");
+  turn.begin(1);
+  turn.begin(2);
+  expect(overs).toEqual(["none user", "1 user"]);
 });

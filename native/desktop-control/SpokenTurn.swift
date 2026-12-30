@@ -3,7 +3,8 @@ import AVFoundation
 /// Tells the server when a reply it numbered is over, so that it can say the next one: played out,
 /// cut off, or unable to play. On `voiceAudioQueue`, except where Apple's voice calls it.
 final class SpokenTurn: NSObject, AVSpeechSynthesizerDelegate {
-  enum Cut: String { case user, stop }
+  /// `next`: another reply came, which the server hears of as the user's doing.
+  enum Cut: String { case user, stop, next }
 
   private(set) var id: Int?
   /// The server has sent all of it.
@@ -12,10 +13,11 @@ final class SpokenTurn: NSObject, AVSpeechSynthesizerDelegate {
   private var speech: AVSpeechUtterance?
   /// Whether no audio waits in the player.
   var isQuiet: () -> Bool = { true }
-  var over: (Int, Cut?) -> Void = { _, _ in }
+  /// Without a number: the user talked while there was no reply.
+  var over: (Int?, Cut?) -> Void = { _, _ in }
 
   func begin(_ id: Int, speech: AVSpeechUtterance?) {
-    cut(by: .user)
+    cut(by: .next)
     self.id = id
     self.speech = speech
     ended = false
@@ -33,7 +35,12 @@ final class SpokenTurn: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   func cut(by cause: Cut) {
-    if id != nil { finish(cause) }
+    if id != nil {
+      finish(cause == .next ? .user : cause)
+    } else if cause == .user {
+      // The next reply can be on its way here.
+      over(nil, cause)
+    }
   }
 
   private func finish(_ cut: Cut?) {

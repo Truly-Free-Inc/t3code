@@ -108,7 +108,12 @@ export class TandemWindows {
       preloads.voice,
       (turn, pcm) => this.microphone.hears(turn, pcm),
       (turn, why) => this.microphone.captureFailed(turn, m(VOICE_FAILURES[why])),
-      (turn, cut) => emit({ event: "reply-over", turn, ...(cut === undefined ? {} : { cut }) }),
+      (turn, cut) =>
+        emit({
+          event: "reply-over",
+          ...(turn === undefined ? {} : { turn }),
+          ...(cut === undefined ? {} : { cut }),
+        }),
     );
     this.microphone = new TandemMicrophone({
       capture: (turn) => this.voice.capture(turn),

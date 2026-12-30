@@ -67,7 +67,7 @@ final class ReplyPlayer {
         commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
       let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
       let out = buffer.floatChannelData?[0]
-    else { return first ? stop() : () }
+    else { return first ? stop(by: .next) : () }
     buffer.frameLength = AVAudioFrameCount(count)
     data.withUnsafeBytes { raw in
       for i in 0..<count {
@@ -97,10 +97,10 @@ final class ReplyPlayer {
     }
   }
 
-  /// Cuts off a reply the user talks over.
+  /// Cuts off a reply the user talks over, and tells of it when there is none.
   func talkedOver() {
     voiceAudioQueue.async {
-      guard !self.queued.isEmpty else { return }
+      guard !self.queued.isEmpty || self.turn.id == nil else { return }
       self.accepting = false
       self.halt()
       self.turn.cut(by: .user)

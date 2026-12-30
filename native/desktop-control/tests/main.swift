@@ -836,7 +836,7 @@ do {
   }
   func numbered(_ engine: AVAudioEngine) -> ReplyPlayer {
     let player = ReplyPlayer(engine: engine, played: .dataRendered)
-    player.turn.over = { id, cut in overs.append("\(id) \(cut?.rawValue ?? "played")") }
+    player.turn.over = { id, cut in overs.append("\(id.map(String.init) ?? "none") \(cut?.rawValue ?? "played")") }
     return player
   }
   let speakers = silentEngine()
@@ -864,7 +864,7 @@ do {
   let stopped = over()
   numberedPlayer.end(3, cut: false) {}
   check(
-    talked == ["2 user"] && stopped == ["3 stop"] && over() == ["3 played"],
+    talked == ["2 user"] && stopped == ["3 stop", "none user"] && over() == ["3 played"],
     "a reply that is cut off is over at once, by whoever did it first, and its late end is answered")
 
   numberedPlayer.begin(4)
@@ -876,8 +876,17 @@ do {
     over() == ["4 played"],
     "a reply whose sound device went away is over")
 
+  numberedPlayer.talkedOver()
+  numberedPlayer.stop()
+  let betweenReplies = over()
+  numberedPlayer.stop(by: .stop)
+  numberedPlayer.stop(by: .next)
+  check(
+    betweenReplies == ["none user", "none user"] && over().isEmpty,
+    "the user talking or pressing the key between two replies is told of, and Stop or the next one isn't")
+
   let turn = SpokenTurn()
-  turn.over = { id, cut in overs.append("\(id) \(cut?.rawValue ?? "played")") }
+  turn.over = { id, cut in overs.append("\(id.map(String.init) ?? "none") \(cut?.rawValue ?? "played")") }
   let said = AVSpeechUtterance(string: "One.")
   voiceAudioQueue.sync {
     turn.begin(5, speech: said)

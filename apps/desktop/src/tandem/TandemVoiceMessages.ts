@@ -29,7 +29,8 @@ export type TandemVoiceMessage =
   | { readonly type: "audio"; readonly turn: number; readonly pcm: Uint8Array }
   | {
       readonly type: "reply-over";
-      readonly reply: number;
+      /** Absent: the user talked while there was no reply. */
+      readonly reply?: number | undefined;
       readonly cut?: TandemReplyOver["cut"];
     }
   | { readonly type: "failed"; readonly turn: number; readonly why: TandemVoiceFailure };
