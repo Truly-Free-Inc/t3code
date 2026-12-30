@@ -459,6 +459,12 @@ export const settle = (
   return { records: next, told: told.length === 0 ? undefined : told.join("\n\n"), questions };
 };
 
+/** Whoever asked about them doesn't find them any more, so they are asked about again. */
+export const unasked = (records: Records): Records =>
+  records.map((one) =>
+    one.held?.asked === undefined ? one : { ...one, held: { ...one.held, asked: undefined } },
+  );
+
 /** They said more while it was asked about, so it is asked about again once its sentence has ended. */
 export const reopened = (records: Records, held: Held, read: number): Records =>
   records.map((one) =>

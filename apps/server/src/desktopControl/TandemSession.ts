@@ -226,9 +226,6 @@ export const make = Effect.gen(function* () {
     yield* Ref.update(news, (all) => [...all, line]);
     yield* source.changed(refused !== undefined);
   });
-  const edit = (change: (state: TandemBoardLogic.SessionState) => TandemBoardLogic.SessionState) =>
-    SubscriptionRef.update(state, change);
-
   /** What is said now can answer the steps that wait now, also once they are gone. */
   const noteWaiting = Effect.fnUntraced(function* (at: number) {
     const kinds = TandemBoardLogic.waitingKinds(yield* SubscriptionRef.get(state));
@@ -237,6 +234,13 @@ export const make = Effect.gen(function* () {
       (all) => new Map([...all, ...kinds.map((kind) => [kind, at] as const)]),
     );
   });
+
+  /** Any change can end a step that waits, as a No on its card does. */
+  const edit = (change: (state: TandemBoardLogic.SessionState) => TandemBoardLogic.SessionState) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap(noteWaiting),
+      Effect.andThen(SubscriptionRef.update(state, change)),
+    );
 
   const situation = Effect.fnUntraced(function* (fresh: boolean): Effect.fn.Return<Situation> {
     const now = yield* Clock.currentTimeMillis;
@@ -458,7 +462,12 @@ export const make = Effect.gen(function* () {
     said: string,
   ): Effect.fn.Return<void> {
     const stoppedAt = yield* stop.at;
-    const meant = yield* yesQuestion.ask(question.step, said);
+    const meant = yield* yesQuestion.ask(question.step, said).pipe(
+      // Its words are given back however it ended, or that step could never be approved by them.
+      Effect.catchCause(() =>
+        Effect.logWarning("Tandem's question about a yes crashed").pipe(Effect.as(undefined)),
+      ),
+    );
     yield* Effect.gen(function* () {
       yield* dropRewritten;
       if ((yield* stop.at) !== stoppedAt) return;
@@ -585,7 +594,7 @@ export const make = Effect.gen(function* () {
     // The call never read what was lost beside it, so no older word of theirs is enough.
     const lostAt = from === undefined ? undefined : lost?.at;
     const nowMs = yield* Clock.currentTimeMillis;
-    const approving = TandemTranscript.cutAt(words, stopNow);
+    const approving = TandemTranscript.cutAt(TandemTranscript.withoutPast(words), stopNow);
     const seen = yield* approvals.seen;
     const context: TandemBoardLogic.ApplyContext = {
       now: yield* nowIso,
@@ -780,16 +789,13 @@ export const make = Effect.gen(function* () {
     const byCall =
       words.call !== undefined && words.call.callId === (yield* call.live) ? words.call : undefined;
     yield* noteWaiting(at);
-    const askedYes = TandemBoardLogic.askedYesFrom(yield* SubscriptionRef.get(state));
     const heard = TandemTranscript.hear(yield* Ref.get(transcript), {
       ...words,
       at: at - (words.quietMs ?? 0),
       settled: byCall?.settled,
+      keep: TandemUnread.firstOf(yield* Ref.get(unread)),
       // A yes that is being asked about isn't lost because they talk on.
-      keep: Math.min(
-        TandemUnread.firstOf(yield* Ref.get(unread)) ?? Infinity,
-        askedYes ?? Infinity,
-      ),
+      asked: TandemBoardLogic.askedYesFrom(yield* SubscriptionRef.get(state)),
     });
     yield* Ref.set(transcript, heard.transcript);
     yield* handover.heard(words.id, heard.transcript);
@@ -1127,6 +1133,7 @@ export const make = Effect.gen(function* () {
         yield* tell("The person closed the microphone: they are done talking.");
     }),
     pop: Effect.fn("TandemSession.pop")(function* (bubbleId) {
+      yield* noteWaiting(yield* Clock.currentTimeMillis);
       yield* handover.closed((yield* SubscriptionRef.get(state)).board, bubbleId);
       const applied = TandemBoardLogic.applyDecision(
         yield* SubscriptionRef.get(state),

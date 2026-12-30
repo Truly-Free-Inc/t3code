@@ -384,7 +384,8 @@ before the handler):
   unchanged, there was no Stop and the words weren't rewritten. If the user said more meanwhile, in that
   sentence or a new one, it is asked about again with all of it, one question at a time. So while
   people keep talking the step waits for a lull as long as a question, since a "no" may be in what
-  nobody has judged yet; the words of the yes are kept until then, however old they get. A chat that ended since it was started is replaced once. After "other", an answer nobody can read or no
+  nobody has judged yet; the words of the yes are kept until then, however old they get, but past the
+  half minute they approve nothing else. A bubble merged meanwhile takes its question along. A chat that ended since it was started is replaced once. After "other", an answer nobody can read or no
   answer at all, the step waits on with its card, and there is no timeout. After "other" the same
   sentence can't approve it again. The user can then say yes again.
 

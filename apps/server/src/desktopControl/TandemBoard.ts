@@ -358,7 +358,7 @@ const merge = (
       ? own
       : [
           ...own,
-          ...approvals.map((record) => ({
+          ...Records.unasked(approvals).map((record) => ({
             ...record,
             approval: { ...record.approval, bubbleId: into.id },
           })),
