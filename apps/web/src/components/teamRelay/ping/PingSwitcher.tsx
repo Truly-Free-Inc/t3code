@@ -9,6 +9,10 @@ import { UserIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { resolveShortcutCommand } from "~/keybindings";
+import { isTerminalFocused } from "~/lib/terminalFocus";
+import { isPreviewFocused } from "~/lib/previewFocus";
+import { selectFocusedTarget, useSplitViewStore } from "~/splitViewStore";
+import { useTeamRelayChatEnvironmentId } from "../teamRelayAvailability";
 import { useConversationItems } from "./PingSwitcherItems";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -24,10 +28,13 @@ import { usePingMessage } from "./PingDirectory";
 import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogDescription } from "../../ui/dialog";
 import { pingViewsOn } from "./pingViews";
 
-export function PingSwitcherHost({ environmentId }: { environmentId: EnvironmentId }) {
-  const config = useServerConfigs().get(environmentId);
-  return isPingFeatureOn(config, "search") ? (
-    <PingSwitcherKeys environmentId={environmentId} />
+const recents = new Map<EnvironmentId, readonly string[]>();
+
+export function PingSwitcherHost() {
+  const environmentId = useTeamRelayChatEnvironmentId();
+  const configs = useServerConfigs();
+  return environmentId && isPingFeatureOn(configs.get(environmentId), "search") ? (
+    <PingSwitcherKeys key={environmentId} environmentId={environmentId} />
   ) : null;
 }
 
@@ -40,12 +47,20 @@ function PingSwitcherKeys({ environmentId }: { environmentId: EnvironmentId }) {
   const chat = pathname === "/ping/chat";
   const search = useSearch({ strict: false }) as { c?: string };
   const current = chat ? search.c : pathname;
-  const [recent, setRecent] = useState<readonly string[]>([]);
-  const [previous, setPrevious] = useState<string>();
-  if (previous !== current) {
-    setPrevious(current);
-    if (previous) setRecent([previous, ...recent.filter((key) => key !== previous)].slice(0, 20));
-  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Remember the destination we left even when leaving Ping unmounts this host.
+  useEffect(
+    () => () => {
+      if (current)
+        recents.set(
+          environmentId,
+          [current, ...(recents.get(environmentId) ?? []).filter((key) => key !== current)].slice(
+            0,
+            20,
+          ),
+        );
+    },
+    [environmentId, current],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Register only on Ping pages. Chat already owns its find shortcut.
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
@@ -57,10 +72,24 @@ function PingSwitcherKeys({ environmentId }: { environmentId: EnvironmentId }) {
         dialog
       )
         return;
+      if (
+        chat ||
+        pathname === "/ping/people" ||
+        pathname === "/ping/org" ||
+        pathname === "/ping/compliance"
+      ) {
+        const focused = selectFocusedTarget(useSplitViewStore.getState());
+        if (focused && focused.kind !== "messaging-chat" && focused.kind !== "messaging-manage")
+          return;
+      }
       const command = resolveShortcutCommand(event, keybindings, {
         matchCommand: (c) =>
           c === "messaging.switcher" || (!chat && (c === "chat.find" || c === "messaging.search")),
-        readContext: () => ({ terminalFocus: false, previewFocus: false, messagingFocus: true }),
+        readContext: () => ({
+          terminalFocus: isTerminalFocused(),
+          previewFocus: isPreviewFocused(),
+          messagingFocus: true,
+        }),
       });
       if (
         command !== "messaging.switcher" &&
@@ -74,7 +103,7 @@ function PingSwitcherKeys({ environmentId }: { environmentId: EnvironmentId }) {
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [allowed, chat, keybindings, dialog]);
+  }, [allowed, chat, keybindings, dialog, pathname]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The global dialog must not reopen after leaving Ping or disabling search.
   useEffect(() => () => openMessagingDialog(null), []);
   const switcher = dialog === "switcher";
@@ -89,11 +118,7 @@ function PingSwitcherKeys({ environmentId }: { environmentId: EnvironmentId }) {
     return <SearchLoading close={close} error={overview.error} />;
   if (switcher)
     return (
-      <Switcher
-        {...{ environmentId, recent, close }}
-        overview={overview.data}
-        error={overview.error}
-      />
+      <Switcher {...{ environmentId, close }} overview={overview.data} error={overview.error} />
     );
   if (!chat && dialog === "search" && overview.data)
     return (
@@ -114,13 +139,11 @@ function Switcher({
   environmentId,
   overview,
   error,
-  recent,
   close,
 }: {
   environmentId: EnvironmentId;
   overview: TeamRelayChatOverview | null;
   error: string | null;
-  recent: readonly string[];
   close: () => void;
 }) {
   const gt = useGT();
@@ -128,6 +151,7 @@ function Switcher({
   const config = useServerConfigs().get(environmentId);
   const navigate = useNavigate();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const [recent] = useState(() => recents.get(environmentId) ?? []);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | null>(null);
   const dm = usePingMessage(environmentId, close);

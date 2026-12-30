@@ -56,19 +56,48 @@ function resolve(choices: readonly PingChoice[], value: string) {
   const exact = choices.filter((c) => lower(c.name) === lower(value));
   if (exact.length === 1) return exact[0];
   const byId = choices.find((c) => c.id === value);
+  const suffix = /^(.*) · ([a-z0-9]+)$/iu.exec(value);
+  if (suffix) {
+    const named = choices.filter(
+      (c) => lower(c.name) === lower(suffix[1]!) && c.id.startsWith(suffix[2]!),
+    );
+    if (named.length === 1) return named[0];
+  }
   if (byId) return byId;
   const first = choices.filter((c) => lower(c.name.split(/\s+/u)[0]!) === lower(value));
   return first.length === 1 ? first[0] : undefined;
 }
+export function pingChoiceLabels(choices: readonly PingChoice[]) {
+  const byName = new Map<string, PingChoice[]>();
+  for (const c of choices) {
+    const key = lower(c.name);
+    const list = byName.get(key) ?? [];
+    list.push(c);
+    byName.set(key, list);
+  }
+  const labels = new Map<string, string>();
+  for (const group of byName.values()) {
+    for (const c of group) {
+      let size = 8;
+      while (
+        size < c.id.length &&
+        group.some((other) => other.id !== c.id && other.id.startsWith(c.id.slice(0, size)))
+      )
+        size++;
+      labels.set(c.id, group.length === 1 ? c.name : c.name + " · " + c.id.slice(0, size));
+    }
+  }
+  return labels;
+}
+
 export function pingChoiceToken(
   key: "from" | "in",
   choices: readonly PingChoice[],
   choice: PingChoice,
 ) {
-  const value =
-    resolve(choices, choice.name)?.id === choice.id && !choice.name.includes('"')
-      ? choice.name
-      : choice.id;
+  const value = choice.name.includes('"')
+    ? choice.id
+    : (pingChoiceLabels(choices).get(choice.id) ?? choice.id);
   return key + ":" + (key === "from" ? "@" : "#") + (/\s/u.test(value) ? '"' + value + '"' : value);
 }
 
@@ -78,7 +107,10 @@ function day(value: string) {
   const start = date.getTime() / 1000;
   if (!Number.isFinite(start) || start < 0 || date.getDate() !== Number(value.slice(-2)))
     return null;
-  return { start, end: date.setDate(date.getDate() + 1) / 1000 - 1 };
+  return {
+    start,
+    end: new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime() / 1000 - 1,
+  };
 }
 
 interface Chip {
@@ -98,13 +130,15 @@ export function parsePingSearch(text: string, choices: PingChoices) {
     thread = false;
   const query = text
     .replace(
-      /(?<!\S)(from|in|before|after|on|has|is):([@#]?(?:"[^"]*"?|[^\s]*))/giu,
-      (raw: string, keyword: string, token: string, start: number) => {
+      /"[^"]*"?|(?<!\S)(from|in|before|after|on|has|is):([@#]?(?:"[^"]*"?|[^\s]*))/giu,
+      (raw: string, keyword: string | undefined, token: string, start: number) => {
+        if (!keyword || !token) return raw;
         const key = lower(keyword) as PingFilter;
         let value = token.replace(/^[@#]/u, "").replace(/^"|"$/gu, "");
         let valid = true;
         if (key === "from" || key === "in") {
           const match = resolve(choices[key], value);
+          if (!match && key === "in" && !token.startsWith("#") && !token.includes('"')) return raw;
           if (!match || (token.includes('"') && !token.endsWith('"'))) valid = false;
           else {
             value = match.id;
@@ -141,7 +175,7 @@ export function parsePingSearch(text: string, choices: PingChoices) {
       : {
           query,
           advanced: true,
-          limit: 50,
+          limit: has.size || thread ? 200 : 50,
           ...(authors.size ? { authors: [...authors] } : {}),
           ...(groupIds.size ? { groupIds: [...groupIds] } : {}),
           ...(since ? { since } : {}),
@@ -223,9 +257,11 @@ export function rankPingTargets<T extends { key: string; title: string }>(
   recent: readonly string[],
 ) {
   const query = lower(text.trim().replace(/^[@#]/u, ""));
+  const terms = query.split(/[\s._-]+/u).filter(Boolean);
   return items
     .flatMap((item) => {
       const title = lower(item.title);
+      const words = title.split(/[\s._-]+/u);
       const rank =
         title === query
           ? 0
@@ -233,7 +269,12 @@ export function rankPingTargets<T extends { key: string; title: string }>(
             ? 1
             : title.includes(query)
               ? 2
-              : query.length >= 3 && title.split(/[\s._-]+/u).some((word) => near(word, query))
+              : terms.length > 0 &&
+                  terms.every((term) =>
+                    words.some((word) =>
+                      term.length >= 3 ? near(word, term) : word.startsWith(term),
+                    ),
+                  )
                 ? 3
                 : 4;
       const index = recent.indexOf(item.key);

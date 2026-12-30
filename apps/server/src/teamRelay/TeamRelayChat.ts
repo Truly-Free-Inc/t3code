@@ -2214,8 +2214,22 @@ const make = Effect.gen(function* () {
             limit: scan,
           },
         ]);
-        const partial =
-          advanced && (events.length >= scan || input.has?.includes("reaction") === true);
+        const page = (reactionsLimited = false, truncatedAt?: number) => {
+          if (!advanced) return {};
+          const full = events.length >= scan;
+          const oldest =
+            truncatedAt ?? (full ? Math.min(...events.map((e) => e.created_at)) : undefined);
+          // A whole page in the same second would otherwise repeat forever.
+          const next = oldest !== undefined && oldest === input.until ? oldest - 1 : oldest;
+          return {
+            searchScanned: events.length,
+            searchPartial:
+              full ||
+              truncatedAt !== undefined ||
+              (reactionsLimited && input.has?.includes("reaction") === true),
+            ...(next !== undefined && next >= (input.since ?? 0) ? { searchNextUntil: next } : {}),
+          };
+        };
         const hits = events.filter(
           (event) =>
             event.kind === KIND.chat &&
@@ -2223,7 +2237,7 @@ const make = Effect.gen(function* () {
             tagValues(event, "h").length === 1 &&
             (!input.groupIds || input.groupIds.includes(tagValue(event, "h")!)),
         );
-        if (!hits.length) return { found: [], ...(partial ? { searchPartial: true } : {}) };
+        if (!hits.length) return { found: [], ...page() };
         // Recheck visibility through the authenticated metadata path, even for an unscoped search.
         const groups = [...new Set(hits.map((event) => tagValue(event, "h")!))];
         const metadata = yield* s.connection.query([
@@ -2234,7 +2248,7 @@ const make = Effect.gen(function* () {
           .filter((event) => readable.has(tagValue(event, "h")!))
           .sort((a, b) => b.created_at - a.created_at)
           .slice(0, scan);
-        const messages = yield* s.messages.project(visible, false);
+        const { messages, reactionsLimited } = yield* s.messages.projectPage(visible, false);
         const found = messages.flatMap((message, index) => {
           if (input.thread && !message.rootId) return [];
           if (input.has?.includes("file") && !message.attachments.length) return [];
@@ -2244,7 +2258,10 @@ const make = Effect.gen(function* () {
         });
         return {
           found: found.slice(0, limit),
-          ...(advanced ? { searchPartial: partial || found.length > limit } : {}),
+          ...page(
+            reactionsLimited,
+            found.length > limit ? found[limit - 1]?.message.createdAt : undefined,
+          ),
         };
       }
       case "redeemThreadInvite": {

@@ -774,7 +774,7 @@ it.effect(
   "keeps Ping search off by default and returns only readable conversations to owner threads",
   () =>
     Effect.gen(function* () {
-      const params = { query: "launch" };
+      const params = { query: "", has: ["file"] };
       const disabled = yield* callTool(MESSAGING_SEARCH_TOOL, params).pipe(
         Effect.provide(handlersWith().layer),
       );
@@ -786,7 +786,16 @@ it.effect(
             Effect.succeed({
               found: ["general", "leadership"].map((groupId) => ({
                 groupId,
-                message: message("a", BRYANT_PHONE, 123, "launch"),
+                message: message("a", BRYANT_PHONE, 123, "", {
+                  attachments: [
+                    {
+                      name: "launch.pdf",
+                      mime: "application/pdf",
+                      size: 10,
+                      sha256: "a".repeat(64),
+                    },
+                  ],
+                }),
               })),
               searchPartial: true,
             }),
@@ -795,7 +804,7 @@ it.effect(
       const result = yield* callTool(MESSAGING_SEARCH_TOOL, params).pipe(Effect.provide(layer));
       expect(result).toMatchObject({
         partial: true,
-        hits: [{ conversationId: "general", authorId: BRYANT, text: "launch" }],
+        hits: [{ conversationId: "general", authorId: BRYANT, text: "launch.pdf" }],
       });
     }),
 );

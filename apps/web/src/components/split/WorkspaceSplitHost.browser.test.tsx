@@ -64,7 +64,7 @@ function makeOverview(): TeamRelayChatOverview {
   };
 }
 
-function setup() {
+function setup(pingSearch = false) {
   localStorage.clear();
   sessionStorage.clear();
   useClosedViewStore.setState({ entries: [] });
@@ -73,6 +73,7 @@ function setup() {
   return createSidebarTestRegistry({
     status: makeTestStatus("admin", { complianceOfficer: true }),
     overview: makeOverview(),
+    pingSearch,
     threads: [
       makeTestThreadShell(1, "Fix auth bug"),
       makeTestThreadShell(2, "Refactor router"),
@@ -122,6 +123,36 @@ function renderTestPaneBody(target: PaneTarget) {
 }
 
 describe("WorkspaceSplitHost (Stream S2)", () => {
+  it("opens a single quick switcher on the Ping chat pane and jumps to a channel", async () => {
+    using env = setup(true);
+    await using screen = await render(
+      <RegistryContext value={env.registry}>
+        <AppSidebarLayout>
+          <WorkspaceSplitHost renderPaneBody={renderTestPaneBody} />
+        </AppSidebarLayout>
+      </RegistryContext>,
+      { router: "/ping/chat?c=g%3Ageneral" },
+    );
+    await expect
+      .element(screen.getByTestId(`pane-body-messaging-chat:${TEST_ENV_ID}:g:general`))
+      .toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "Ping quick switcher" });
+    const terminal = document.createElement("input");
+    terminal.dataset.terminalOwner = "drawer";
+    screen.container.append(terminal);
+    terminal.focus();
+    await userEvent.keyboard("{ControlOrMeta>}{Alt>}k{/Alt}{/ControlOrMeta}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    terminal.remove();
+    await userEvent.keyboard("{ControlOrMeta>}{Alt>}k{/Alt}{/ControlOrMeta}");
+    await expect.element(dialog).toBeVisible();
+    await userEvent.keyboard("enginering{Enter}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByTestId(`pane-body-messaging-chat:${TEST_ENV_ID}:g:engineering`))
+      .toBeVisible();
+  });
+
   it("opens Messaging, Bot Hub, Bot Computer, Manage, and Settings beside a Code thread via Alt+Click, middle-click, and context menu, and deduplicates", async () => {
     using env = setup();
     const viewport = { width: window.innerWidth, height: window.innerHeight };

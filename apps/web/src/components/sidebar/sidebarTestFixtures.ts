@@ -213,7 +213,7 @@ function makeTestProject(): OrchestrationProjectShell {
   };
 }
 
-function makeTestServerConfig(botsEnabled: boolean): ServerConfig {
+function makeTestServerConfig(botsEnabled: boolean, search = false): ServerConfig {
   return {
     environment: {
       environmentId: TEST_ENV_ID,
@@ -243,6 +243,7 @@ function makeTestServerConfig(botsEnabled: boolean): ServerConfig {
     },
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
+      pingFeatures: { ...DEFAULT_SERVER_SETTINGS.pingFeatures, search },
       botsEnabled,
       teamRelayUrl: "wss://relay.example/",
       teamRelayTruSphereUrl: "https://trusphere.example",
@@ -259,6 +260,7 @@ export interface SidebarTestRegistryOptions {
   readonly localBots?: ReadonlyArray<Bot>;
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly botsEnabled?: boolean;
+  readonly pingSearch?: boolean;
   readonly history?: TeamRelayChatHistory;
   /** Takes the place of the relay for every chat action. */
   readonly onChatAction?: (action: TeamRelayChatAction) => TeamRelayChatActionResult;
@@ -321,7 +323,7 @@ export function createSidebarTestRegistry(
     pings: {},
   });
   const history = options.history ?? { messages: [], activity: [], hasMore: false };
-  const serverConfig = makeTestServerConfig(botsEnabled);
+  const serverConfig = makeTestServerConfig(botsEnabled, options.pingSearch);
   const presentation: EnvironmentPresentation = {
     entry,
     connection: { phase: "connected", error: null, traceId: null },

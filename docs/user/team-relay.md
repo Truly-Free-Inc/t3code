@@ -56,7 +56,7 @@ ping:{"buttons":[{"id":"weekly","label":"Weekly report"}],"commands":[{"name":"r
 Turn on **Settings → Labs → Ping → Search filters**. Press **Cmd/Ctrl+F** in Ping to search. Pick a filter or type it, for example `deploy from:@"Alice Lee" in:#release has:link`. Select a suggestion to complete a name. Remove a chip to clear that filter.
 
 - Use `on:2026-12-10` for a day in your time zone. `after:` and `before:` exclude the dates you enter.
-- Combine `has:file`, `has:link`, `has:reaction` and `is:thread` (replies). These filters check up to 200 candidate messages. Search shows up to 50 matches. For partial results, narrow the dates. Confidential messages stay out of search.
+- Combine `has:file`, `has:link`, `has:reaction` and `is:thread` (replies). These filters check up to 200 candidate messages per page. Choose **Search older** to continue, even if a page has no matches. **Newer results** takes you back. When a full page falls in one second, search may skip other messages from that second. Confidential messages stay out of search.
 - Choose **People** to find a coworker, open a profile or start a DM. **Files** searches file names when **Files and links** is also on.
 - Press **Cmd/Ctrl+Alt+K** in Ping for the quick switcher. Type a conversation, person or view, use the arrow keys and press Enter. Escape closes it. The app-wide **Cmd/Ctrl+K** palette also finds Ping conversations.
 

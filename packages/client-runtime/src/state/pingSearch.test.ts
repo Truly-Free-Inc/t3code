@@ -42,6 +42,9 @@ it("keeps ambiguous names and invalid dates from silently expanding a search", (
 });
 
 it("maps a local calendar day to inclusive relay seconds even when the clocks change", () => {
+  expect(parsePingSearch("on:2026-04-24", choices).input?.until).toBe(
+    new Date(2026, 3, 25).getTime() / 1000 - 1,
+  );
   const day = parsePingSearch("on:2026-03-08", choices).input;
   expect(day?.since).toBe(new Date(2026, 2, 8).getTime() / 1000);
   expect(day?.until).toBe(new Date(2026, 2, 9).getTime() / 1000 - 1);
@@ -57,4 +60,36 @@ it("ranks recent destinations first but exact matches ahead of typos", () => {
   expect(rankPingTargets(items, "", ["b"])[0]?.key).toBe("b");
   expect(rankPingTargets(items, "#design", ["b"])[0]?.key).toBe("a");
   expect(rankPingTargets(items, "desgin", ["b"])).toEqual([items[1], items[0]]);
+});
+
+it("keeps quoted words, unfinished modifiers and ordinary colon phrases searchable", () => {
+  const text = '"hi from:bob" is: on: in:progress';
+  expect(parsePingSearch(text, choices).input?.query).toBe(text);
+  const same = [
+    { name: "Alex", id: "11111111" + "a".repeat(56) },
+    { name: "Alex", id: "22222222" + "b".repeat(56) },
+  ];
+  const options = { ...choices, from: same };
+  const typed = "from:@Al";
+  const suggestion = pingSuggestions(
+    typed,
+    options,
+    parsePingSearch(typed, options).chips,
+    "2026-01-01",
+  )[1]!;
+  expect(suggestion.text).toContain("Alex");
+  expect(suggestion.text).not.toContain(same[1]!.id);
+  expect(parsePingSearch(suggestion.text, options).input?.authors).toEqual([same[1]!.id]);
+});
+
+it("matches typos across words and separators without ignoring unrelated words", () => {
+  for (const [title, query] of [
+    ["eng-platform", "eng-platfrom"],
+    ["Alice Lee", "alcie lee"],
+    ["release team", "relase team"],
+  ] as const) {
+    const items = [{ key: title, title }];
+    expect(rankPingTargets(items, query, [])).toEqual(items);
+    expect(rankPingTargets(items, query + " extra", [])).toEqual([]);
+  }
 });

@@ -423,6 +423,7 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
           .filter((hit) => readable.has(hit.groupId))
           .map(({ message, groupId }) => ({
             ...toReadMessage(overview, people, message),
+            text: message.content || message.attachments.map((file) => file.name).join(", "),
             conversationId: groupId,
           })),
         partial: result.searchPartial === true,

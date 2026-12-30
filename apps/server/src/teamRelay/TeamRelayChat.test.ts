@@ -441,7 +441,16 @@ describe("TeamRelayChat", () => {
           yield* chat.act({ _tag: "react", groupId, eventId: reply, author: ALICE, emoji: "👍" });
           expect(yield* chat.act(filtered)).toMatchObject({
             found: [{ groupId, message: { id: reply } }],
+            searchPartial: false,
+          });
+          expect(
+            yield* chat.act({
+              _tag: "search",
+              search: { query: "deploy", advanced: true, limit: 1, until: NOW },
+            }),
+          ).toMatchObject({
             searchPartial: true,
+            searchNextUntil: NOW - 1,
           });
           expect(
             (yield* chat.act({ _tag: "search", search: { query: "", has: ["file"] } })).found,

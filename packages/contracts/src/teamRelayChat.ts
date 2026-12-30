@@ -778,6 +778,9 @@ export const TeamRelayChatActionResult = Schema.Struct({
   /** A `search` action's hits, newest first. */
   found: Schema.optionalKey(Schema.Array(TeamRelayChatSearchHit)),
   searchPartial: Schema.optionalKey(Schema.Boolean),
+  searchScanned: Schema.optionalKey(Schema.Int),
+  /** Inclusive until for the next page, including a second split across pages. */
+  searchNextUntil: Schema.optionalKey(Schema.Int),
   /** A `fetchAround` action's page. */
   around: Schema.optionalKey(TeamRelayChatHistory),
 });

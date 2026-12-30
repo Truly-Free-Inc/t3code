@@ -2,10 +2,13 @@ import {
   parsePingSearch,
   pingSearchChoices,
   pingChoiceToken,
+  pingChoiceLabels,
   pingSuggestions,
   replacePingChips,
   type PingChoices,
 } from "@t3tools/client-runtime/state/ping-search";
+import { filterPingFiles } from "@t3tools/client-runtime/state/ping-files";
+import type { PingFilesListResult } from "@t3tools/contracts/pingFiles";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
@@ -33,8 +36,16 @@ import { SearchHits } from "./PingSearchHits";
 
 type Parsed = ReturnType<typeof parsePingSearch>;
 type Tab = "messages" | "files" | "people";
-type Answer = {
+type SearchPage = {
   key: string;
+  previous?: SearchPage;
+  until?: number;
+  seen?: ReadonlySet<string>;
+};
+type Answer = {
+  page: SearchPage;
+  next?: number;
+  scanned?: number;
   hits: readonly TeamRelayChatSearchHit[];
   partial?: boolean;
   error?: string;
@@ -58,32 +69,50 @@ export function PingSearch({ files, ...props }: SearchProps & { files: boolean }
   const [answer, setAnswer] = useState<Answer | null>(null);
   const search = allowed && tab === "messages" ? parsed.input : null;
   const key = JSON.stringify(search);
-  const result = answer?.key === key ? answer : null;
+  const [page, setPage] = useState<SearchPage>({ key });
+  if (page.key !== key) setPage({ key });
+  const result = answer?.page === page ? answer : null;
   const run = useAtomCommand(teamRelayEnvironment.chatAction, { reportFailure: false });
   const request = useEffectEvent(async (signal: AbortSignal) => {
     if (!search) return;
-    const response = await run({ environmentId, input: { _tag: "search", search } }, { signal });
-    if (signal.aborted) return;
-    setAnswer(
-      response._tag === "Success"
-        ? { key, hits: response.value.found ?? [], partial: response.value.searchPartial === true }
-        : {
-            key,
-            hits: [],
-            error: teamRelayFailure(squashAtomCommandFailure(response)) ?? gt`Search failed.`,
-          },
+    const until = page.until;
+    const response = await run(
+      {
+        environmentId,
+        input: { _tag: "search", search: until === undefined ? search : { ...search, until } },
+      },
+      { signal },
     );
+    if (signal.aborted) return;
+    if (response._tag !== "Success") {
+      setAnswer({
+        page,
+        hits: [],
+        error: teamRelayFailure(squashAtomCommandFailure(response)) ?? gt`Search failed.`,
+      });
+      return;
+    }
+    const data = response.value;
+    // Only the boundary second overlaps. A saturated second advances on the server.
+
+    setAnswer({
+      page,
+      hits: (data.found ?? []).filter((hit) => !page.seen?.has(hit.message.id)),
+      partial: data.searchPartial === true,
+      ...(data.searchNextUntil !== undefined ? { next: data.searchNextUntil } : {}),
+      ...(data.searchScanned !== undefined ? { scanned: data.searchScanned } : {}),
+    });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce relay queries and abort stale results on changes or close.
   useEffect(() => {
-    if (key === "null") return;
+    if (page.key === "null") return;
     const controller = new AbortController();
     const timer = setTimeout(() => void request(controller.signal), 200);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [key]);
+  }, [page]);
   const set = (value: string) => {
     setText(value);
     setActive(0);
@@ -216,19 +245,24 @@ export function PingSearch({ files, ...props }: SearchProps & { files: boolean }
                   <T>Searching…</T>
                 </p>
               ) : null}
-              {result?.partial ? (
-                <p role="status" className="text-messaging-muted text-sm">
-                  <T>
-                    Partial results. Older messages or reactions may be missing. Narrow the date
-                    range to check further back.
-                  </T>
-                </p>
-              ) : null}
               {result?.error ? (
-                <p role="alert">{result.error}</p>
+                <div role="alert">
+                  {result.error}
+                  <Button size="sm" variant="outline" onClick={() => setPage({ ...page })}>
+                    <T>Try again</T>
+                  </Button>
+                </div>
+              ) : result?.partial ? (
+                <p role="status" className="text-messaging-muted text-sm">
+                  {result.hits.length
+                    ? gt`Partial results. Older messages or reactions may be missing.`
+                    : result.scanned && !page.previous
+                      ? gt`Nothing in the newest ${{ count: result.scanned }} messages checked. Results may be incomplete.`
+                      : gt`No matches in the messages checked on this page. Results may be incomplete.`}
+                </p>
               ) : result?.hits.length === 0 ? (
                 <p role="status">
-                  <T>No matching messages.</T>
+                  {page.previous ? gt`No more matching messages.` : gt`No matching messages.`}
                 </p>
               ) : null}
               {result?.hits.length ? (
@@ -238,6 +272,41 @@ export function PingSearch({ files, ...props }: SearchProps & { files: boolean }
                   hits={result.hits}
                   searched={parsed.query}
                 />
+              ) : null}
+              {page.previous || result?.next !== undefined ? (
+                <div className="flex gap-2">
+                  {page.previous ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        if (!page.previous) return;
+                        setActive(0);
+                        setPage(page.previous);
+                      }}
+                    >
+                      <T>Newer results</T>
+                    </Button>
+                  ) : null}
+                  {result?.next !== undefined ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setActive(0);
+                        if (result.next === undefined) return;
+                        const seen = new Set(
+                          result.hits
+                            .filter((hit) => hit.message.createdAt === result.next)
+                            .map((hit) => hit.message.id),
+                        );
+                        setPage({ key, previous: page, until: result.next, seen });
+                      }}
+                    >
+                      <T>Search older</T>
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           ) : tab === "people" ? (
@@ -264,6 +333,7 @@ function Filters({
 }) {
   const gt = useGT();
   const { chips } = parsed;
+  const labels = { from: pingChoiceLabels(choices.from), in: pingChoiceLabels(choices.in) };
   return (
     <div className="grid gap-2">
       <div className="grid grid-cols-2 gap-2">
@@ -287,7 +357,7 @@ function Filters({
               <option value="">{key === "from" ? gt`Anyone` : gt`Everywhere`}</option>
               {choices[key].map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {labels[key].get(c.id)}
                 </option>
               ))}
             </select>
@@ -300,7 +370,7 @@ function Filters({
             {key === "after" ? gt`After` : key === "before" ? gt`Before` : gt`On`}
             <Input
               type="date"
-              value={chips.find((c) => c.key === key && c.valid)?.value ?? ""}
+              value={chips.find((c) => c.key === key)?.value ?? ""}
               onChange={(e) => {
                 const value = e.currentTarget.value;
                 set(
@@ -372,44 +442,61 @@ function Files({
   onClose,
 }: SearchProps & { query: string }) {
   const messages = useMessages();
-  const [ready, setReady] = useState("");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce remote file scans while the user types.
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(query.trim()), 200);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const gt = useGT();
   const files = useEnvironmentQuery(
-    ready === query.trim() && ready.length <= 200
-      ? teamRelayEnvironment.pingFilesList({ environmentId, input: { query: ready, limit: 50 } })
-      : null,
+    teamRelayEnvironment.pingFilesList({ environmentId, input: {} }),
     messages,
   );
-  if (query.trim().length > 200)
-    return (
-      <p role="status">
-        <T>Use up to 200 characters for a file name.</T>
-      </p>
-    );
+  const fetchOlder = useAtomCommand(teamRelayEnvironment.pingFilesPage, { reportFailure: false });
+  const [older, setOlder] = useState<readonly PingFilesListResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [limit, setLimit] = useState(50);
   if (files.error) return <p role="alert">{files.error}</p>;
-  if (!files.data || ready !== query.trim())
+  if (!files.data)
     return (
       <p role="status">
         <T>Searching…</T>
       </p>
     );
+  const last = older.at(-1) ?? files.data;
+  const matches = filterPingFiles(
+    [files.data, ...older].flatMap((page) => page.files),
+    { query },
+  );
+  const unique = [...new Map(matches.map((f) => [f.groupId + f.messageId + f.sha256, f])).values()];
+  const loadOlder = async () => {
+    if (last.nextBefore === undefined || loading) return;
+    setLoading(true);
+    setError(null);
+    const response = await fetchOlder({
+      environmentId,
+      input: {
+        before: last.nextBefore,
+        ...(last.scannedCursor ? { scannedCursor: last.scannedCursor } : {}),
+      },
+    });
+    setLoading(false);
+    if (response._tag === "Success") setOlder([...older, response.value]);
+    else
+      setError(
+        teamRelayFailure(squashAtomCommandFailure(response)) ?? gt`Could not load older files.`,
+      );
+  };
   return (
     <div className="grid gap-1">
-      {files.data.hasMore ? (
+      {last.hasMore ? (
         <p role="status" className="text-sm text-messaging-muted">
-          <T>Partial results. Open Files to load older messages.</T>
+          {unique.length
+            ? gt`Partial results. Older files may be missing.`
+            : gt`No matching files in the messages checked. Older files may be missing.`}
         </p>
-      ) : null}
-      {!files.data.files.length ? (
+      ) : !unique.length ? (
         <p role="status">
           <T>No matching files.</T>
         </p>
       ) : null}
-      {files.data.files.map((file) => {
+      {unique.slice(0, limit).map((file) => {
         const channel = overview.channels.find((c) => c.groupId === file.groupId);
         return (
           <button
@@ -434,6 +521,16 @@ function Files({
           </button>
         );
       })}
+      {error ? <p role="alert">{error}</p> : null}
+      {unique.length > limit ? (
+        <Button size="sm" variant="outline" onClick={() => setLimit(limit + 50)}>
+          <T>Show more files</T>
+        </Button>
+      ) : last.hasMore && last.nextBefore !== undefined ? (
+        <Button size="sm" variant="outline" disabled={loading} onClick={() => void loadOlder()}>
+          {loading ? gt`Searching…` : gt`Search older`}
+        </Button>
+      ) : null}
     </div>
   );
 }
