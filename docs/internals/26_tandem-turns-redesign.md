@@ -181,8 +181,11 @@ orchestrator decides is a tuning detail for the spike. The one place that still 
 speech is the last-resort path, today's Tandem thread, which is kept unchanged.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
-  unchanged across two of Parakeet's 300 ms re-reads. _Against:_ early words in long sentences
-  change up to ~1 s later (the spike's p95), so two re-reads will sometimes be wrong.
+  unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
+  1.0% still changed after 0 / 1 / 2 / 3 unchanged re-reads, the latest change up to 0.9 s later
+  after two. Names settle worse (27 names: 67% / 12% / 5% / 1 of 13), and some stay wrong even in
+  the final transcript (Bryant → Brian, Shawn → Sean, Jon → John, Collin → Colin, March → Marge,
+  Marcus → "markers"), which bears on question 19.
 - **Decisions** run continuously on the live transcript, on the call and on the fallback.
 - **Irreversible steps** need an approval, and a clear, completed instruction is itself the
   approval (next section).
@@ -469,48 +472,43 @@ change). The output grammar makes `keep` a single token, because most decisions 
 change nothing, and decode time is the cost that grows with the decision rate.
 
 **When a bubble may start (open, pending Braden).** Braden reopened it: something has to gather the
-thoughts and make sure there is enough to start a bubble from, and a bubble cannot start until
-there is. Continuous decisions, `add`, `steer`, `pop` and approval are unchanged; only the
-`start` rule is open (question 17). The options:
+thoughts and make sure there is enough to start a bubble from. Continuous decisions, `add`,
+`steer`, `pop` and approval are unchanged; only the `start` rule is open (question 17).
 
-- **(a) The orchestrator decides.** On each transcript update it answers `hold`, `start`, `update`
-  or `pop`, and says `start` only when an action (find, open, draft, check) and a target (a person
-  or thing) are both present and unchanged across 2 to 3 updates. New bubbles are "forming": reads
-  and prep only. _Against:_ the steadiness check lives inside the model, so it is hard to test and
-  tune, and the model has to remember its own last answers; at the per-clause rate, 2 to 3 updates
-  can be several seconds.
-- **(b) A plain rule.** A verb plus a noun, steady for about 0.5 s, with no model. _Against:_ it is
-  exactly the rule that lets side talk through ("hand me the remote" is a verb and a noun), so it
-  brings back the 2026-12-29 bug of speech to someone else becoming a request, and it cannot read
-  "pull up what she sent" as find plus a person.
-- **(c) Start early and pop.** Speculative read-only bubbles from the first hint, popping the wrong
-  ones. _Against:_ with no action or target there is nothing to start from, which is what Braden
-  objected to; wrong bubbles cost real usage, and a popped bubble may already have changed the
-  screen.
+The intent-slip mechanism behind (a), (b) and (b'): each orchestrator answer carries a slip,
+`action` and `target`, each filled or empty, and **session code, not the model, starts the bubble**
+by the chosen rule, updating or popping it as newer words change either field. While the slip is
+incomplete, Tandem may act on its best guess for a reversible step and say what it was; an
+irreversible one gets an approval bubble in advance. An action alone allows only a cheap prefetch
+(warm a bubble session, a fresh frame, a read-only lookup).
 
-**Proposal only (a hybrid), revised for the product requirement:** since the orchestrator is
-already asked continuously, `hold` is just one of its answers (the one-token `keep`). Each answer
-also carries an **intent slip**: `action` and `target`, each filled or empty. **Session code, not the
-model, starts the bubble as soon as both are present**, with no steadiness wait, and updates or pops
-it if newer words change either field. That costs no extra model calls, keeps the language judgement
-(including "that wasn't for me") in the model, and keeps the start rule in plain code that tests can
-pin. While the slip is incomplete, Tandem may **act on its best guess and say what it was** at any
-decision when the step is reversible; for an irreversible step it shows an approval bubble in
-advance. No moment of "the user finished" is needed. With only an action, the session may prefetch cheaply (warm a bubble
-session, take a fresh frame, run a read-only lookup) but starts no bubble and changes nothing on
-screen. Irreversible steps follow the approval rules.
+The spike measured every option live (2026-12-29, mini-1, 8 real requests and 3 not meant for
+Tandem, 11 recordings, so directional; 8B / 4B; "held up" means the right start came more than one
+300 ms update after the target word was first transcribed, or never):
 
-_Against the proposal:_ starting at once means more bubbles popped when early words were misheard
-(Parakeet rewrites early words in long sentences), each costing some subscription usage; the popped
-count is measured. And a slip of action plus target does not cover every request. "Make it shorter"
-has no new target (it is an `add` to an existing bubble, which the slip must allow), and "find the
-invoice and send it to finance" is two actions in one goal (one slip with the first action and the
-goal text, or one bubble per action?).
+| Option                                       | Held up   | Wasted starts | Start after target word (p50)             |
+| -------------------------------------------- | --------- | ------------- | ----------------------------------------- |
+| (a) Action and target both present (no wait) | 0/8 / 3/8 | 10 / 8        | 491 / 445 ms                              |
+| (b) As (a), unchanged for 2 updates          | 4/8 / 5/8 | 3 / 4         | 0.3–1.9 s late when held                  |
+| (b') As (a), unchanged for 0.5 s             | 4/8 / 5/8 | 2 / 4         | 0.6–1.9 s late when held                  |
+| (c) Verb-plus-noun rule, no model            | 2/8 / 3/8 | 1 / 1         | missed "actually stop the checkout work…" |
+| (d) Start on the first guess, pop wrong ones | 0/8 / 3/8 | 8 / 7         | 312 / 445 ms                              |
 
-**How often to decide** is a tuning detail for the spike. Feeding words in costs the same at any
-rate; what grows is decodes per second of speech. Per clause plus correction words is close to the
-spike's load (about 16 callers under 500 ms on 8B); every 0.5–1 s is roughly 2 to 4 times the decode
-load and per word 5 to 8 times (estimates), which is why `keep` costs one token.
+No real request was ignored under any option. Cost: (a), (b) and (d) need a target on every
+update, about 1,427 / 836 GPU ms per second of speech for one user, roughly 10 times asking for the
+action name alone (143 / 85); (c) needs only the name. By Braden's tie rule (prefer fewer held-up
+requests) it is (a) or (d), which are close; waiting for steadiness made half the requests 0.3 to
+1.9 s later to save about 7 wasted starts. (c) is the rule that lets side talk through ("hand me
+the remote") in general use. Open in every option: "make it shorter" has no new target (an `add`),
+and "find the invoice and send it to finance" is two actions in one goal.
+
+**Action flips.** Deciding on every update, 8B changed its action on 16 of 131 updates (12%), 12 of
+them right after Parakeet rewrote earlier words; 4B on 11.5%. The final action was right 10/11
+(8B) and 8/11 (4B). Adding a "wait" action made 8B flip more (18%).
+
+**How often to decide** is a tuning detail for the spike. Callers per mini with the action name
+under 500 ms at p95 (8B / 4B): per phrase 12 / 24, every 1 s 12 / 16, every 0.5 s 8 / 16, every word
+with the previous answer cancelled 4 / 8.
 
 **Unstable early words.** Parakeet re-reads the audio every 300 ms and rewrites early words in a
 long sentence (the spike's p95 of ~1,050 ms for a word to settle comes from those rewrites). The
@@ -548,9 +546,8 @@ chosen decision rate and caller count. Candidates:
 
 - **Qwen3-8B (Q4)**, measured in the spike below; the current default.
 - **Qwen3-4B**, measured on the small board only; more callers per mini.
-- **Qwen4-35B-A3B**, a new candidate: a mixture-of-experts model that, as its name says, holds about
-  35B weights and uses about 3B per token. Its facts and the memory situation on each mini are on
-  Braden's notes page under "Could we use Qwen4 for the orchestrator?". Not measured here.
+- **Next in the spike's screen:** Granite 4.2 8B and Ministral 3 8B, then Gemma 4 12B and Qwen3.5
+  4B and 9B. Qwen4-35B-A3B and Gemma 4 26B are out until Braden agrees a test window.
 
 The choice is open question 1, settled by the same tests for each: first token and action name with
 words streamed in, the busy-board add-versus-steer test, and callers per mini at the chosen rate.
@@ -946,7 +943,7 @@ phases in this doc; each ships behind the setting and a person turns it on.
 
 1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 16 callers
    under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the rollout,
-   and which model (Qwen3-8B, Qwen3-4B or Qwen4-35B-A3B, judged by the same tests)?
+   and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
 2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
    stays off the server's request lane; Windows has no pill yet) or the server?
 3. **Where Kokoro speaks from:** on the cluster inside the call's audio, or on the Mac?
@@ -978,8 +975,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
 16. **`steer` on tentative words:** decisions mid-speech give the add-versus-steer misread more
     chances. The product requirement leans toward allowing `steer` from any decision and measuring
     the misread, rather than limiting it to correction words. Agree?
-17. **When a bubble may start:** (a) the orchestrator decides, (b) a verb-plus-noun rule, (c)
-    speculative bubbles, or the proposed intent-slip hybrid (see "When a bubble may start")?
+17. **When a bubble may start:** (a) action and target present, (b)/(b') plus steadiness, (c) a
+    verb-plus-noun rule, or (d) first guess and pop? The spike's live numbers favour (a) or (d).
 18. **Judging "clear and completed":** how does Tandem tell from words alone, without detecting the
     end of speech? "Delete the old invoices... except March" sounds complete before the qualifier.
 19. **Misheard or rewritten after it ran:** what happens when speech-to-text mishears, or later
