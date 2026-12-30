@@ -192,6 +192,15 @@ export class TandemLocalHearing {
     this.settle();
   }
 
+  /** The speech model is gone. What the call showed and was to be heard again stands. */
+  fail() {
+    for (const { id, call, told, otherAccount } of this.utterances) {
+      if (call === undefined) continue;
+      this.ports.say({ id, text: told, final: true, heardAt: call.heardAt, otherAccount });
+    }
+    this.drop();
+  }
+
   /** What was said is for nobody. */
   drop() {
     for (const { streams } of this.utterances) {
@@ -275,6 +284,8 @@ export class TandemLocalHearing {
         call !== undefined &&
         !streams.some(({ againMs, text }) => againMs > 0 && isMeaningfulUtterance(text))
       ) {
+        // A word still being said has none yet.
+        if (streams.some(({ done, againMs }) => !done && againMs > 0)) return;
         this.ports.say({ id, text: call.shown, final: true, heardAt: call.heardAt, otherAccount });
         this.utterances.shift();
         // What was said since is another one.

@@ -342,13 +342,19 @@ dictation offers first, turns it into words. English only.
   every local word is out.
 - **When the call drops, no words of the two recognizers are joined.** They write the same words
   differently, so comparing them can double a command or turn it around. A finished utterance is never
-  heard again. An unfinished one is heard again from its start and replaced as a whole; until then,
-  and if nothing is heard in it, the call's version stands. If its start is no longer kept, the call's
-  version is final and hearing goes on after it.
-- **A finished utterance ends at the pause after its last word,** not when the call told that word.
-  Recognition can guess a word before all of it was said, and the rest of it would come back as a new
-  command ("Thursday afternoon." then "Afternoon, but only if"). If the call finishes while an untold
-  word is being said, a drop before it tells that word can still lose it.
+  heard again. An unfinished one is heard again as a whole, under the same id, but only when the call's
+  own times show a gap before its first word. Otherwise, and if nothing is heard in it, the call's
+  version is final and hearing goes on after the last word it told.
+- **The times come from the call** (`starts` and `ends` on its transcript), never from the sound: the
+  end of a word can't be told from the start of the next by listening for quiet, and guessing it once
+  turned "don't delete it" into "Delete it." A recognizer says a word begins later than its sound does,
+  210 to 490 ms with the PC's Parakeet, so a gap counts from 500 ms before that (`STARTS_LATE_MS`). Set
+  it from the cluster's times once they are measured.
+- **What can still go wrong:** the rest of a word that was told while it was being said can come back as
+  a new utterance, and a word the call hadn't told can lose its start when the one before it is said to
+  end too late.
+- **"Go to sleep" on a held key turns the microphone off.** It was off before the press, so it must not
+  open by itself later.
 - **Asleep without a call, the microphone is closed,** as nothing there could hear the user come back.
   It opens again when the next call is ready, and never from off.
 - **Nobody downloads the model but the person,** in Settings. Until it is there, a microphone that

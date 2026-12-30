@@ -132,8 +132,8 @@ export class TandemMicrophone {
     if (!this.on) return;
     this.held.clear();
     this.local.drop();
-    // The key was let go, and asleep nothing is left to hear.
-    if (sleeping && this.closing !== undefined && this.call?.joined !== true) return this.stop();
+    // A held key opened it, so it goes back to off and not to waiting for its name.
+    if (sleeping && (this.talk === "holding" || this.closing !== undefined)) return this.stop();
     this.tune();
     this.report();
   }
@@ -143,7 +143,7 @@ export class TandemMicrophone {
     if (ready === this.hearsLocally) return;
     this.hearsLocally = ready;
     if (!ready) {
-      this.local.drop();
+      this.local.fail();
       if (this.state === "listening" && this.call === undefined) return this.unheard(false);
       this.isHeld = true;
       if (this.state === "listening" && this.call?.isOpen && !this.call.joined) {
@@ -369,8 +369,7 @@ export class TandemMicrophone {
       this.close();
       this.pressed.clear();
     }
-    // Told to sleep during the hold, it stays asleep.
-    if (talk !== "holding" || this.sleeping) return;
+    if (talk !== "holding") return;
     this.close();
     this.awaitLastWords();
     this.call?.letGo(this.pushToTalk);

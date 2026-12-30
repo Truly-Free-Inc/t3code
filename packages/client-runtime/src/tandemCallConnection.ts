@@ -114,11 +114,7 @@ export class TandemCallConnection {
     tell: (event: TandemCallEvent) => void,
   ) {
     this.callId = grant.callId;
-    this.words = new TandemCallWords(grant.callId, (fromMs, toMs) => {
-      const from = Math.max(0, pcmBytes(fromMs) - this.before);
-      const { at, bytes } = this.unheard.pauseIn(from, pcmBytes(toMs) - this.before);
-      return { atMs: pcmMs(this.before + at), forMs: pcmMs(bytes) };
-    });
+    this.words = new TandemCallWords(grant.callId);
     this.tell = tell;
     const on: Parameters<OpenTandemCallSocket>[1] = {
       opened: () => {
@@ -155,21 +151,21 @@ export class TandemCallConnection {
 
   /** Audio that is in none of the call's words, for the next call. */
   takeUnheard() {
-    this.keepFrom(this.newest.audioMs);
+    this.keepFrom(this.words.untoldFromMs);
     return this.unheard.take();
   }
 
   /**
    * What this PC goes on from: the utterance that `audio` holds from its start, or what follows the
-   * call's words when some of it isn't there any more.
+   * call's words when it can't be shown to hold all of it.
    */
   takeRest(): CallRest {
-    const { unfinished, isUnfinishedWhole, unfinishedFromMs, untoldFromMs } = this.words;
-    const whole = isUnfinishedWhole && this.before <= pcmBytes(unfinishedFromMs);
-    this.keepFrom(unfinished === undefined || whole ? unfinishedFromMs : untoldFromMs);
+    const { unfinished, untoldFromMs } = this.words;
+    const fromMs = this.words.unfinishedFromMs(pcmMs(this.before));
+    this.keepFrom(fromMs ?? untoldFromMs);
     const saidMs = untoldFromMs - pcmMs(this.before);
     const audio = this.unheard.take();
-    if (unfinished === undefined || !whole) return { audio };
+    if (unfinished === undefined || fromMs === undefined) return { audio };
     const heardAt = this.times.of(unfinished, this.newest.audioMs);
     return { audio, again: { id: unfinished.id, shown: unfinished.text, saidMs, heardAt } };
   }
@@ -272,7 +268,7 @@ export class TandemCallConnection {
         const { rev, audioMs } = frame;
         this.newest = { rev, audioMs };
         const utterances = this.words.take(frame);
-        this.keepFrom(this.words.unfinishedFromMs);
+        this.keepFrom(this.words.finishedMs);
         this.tell({ kind: "words", utterances, rev, audioMs });
         if (frame.final === true) this.tell({ kind: "heard-out" });
         return;

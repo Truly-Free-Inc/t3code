@@ -285,7 +285,8 @@ const main = Effect.gen(function* () {
             words.filter(
               ({ t0Ms, t1Ms }) => t0Ms > heardFrom && t1Ms <= heardFrom + audioMs - before,
             );
-          const all = ended(300).map(({ text }) => text.trim());
+          const told = ended(300);
+          const all = told.map(({ text }) => text.trim());
           const settled = ended(1_000).length;
           on.text(
             JSON.stringify({
@@ -295,6 +296,8 @@ const main = Effect.gen(function* () {
               settled: all.slice(0, settled),
               tail: all.slice(settled),
               audioMs: Math.max(0, audioMs - 300),
+              starts: told.map(({ t0Ms }) => Math.round(t0Ms - heardFrom)),
+              ends: told.map(({ t1Ms }) => Math.round(t1Ms - heardFrom)),
             }),
           );
         },
