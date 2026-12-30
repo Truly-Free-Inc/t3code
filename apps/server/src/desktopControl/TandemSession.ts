@@ -452,6 +452,7 @@ export const make = Effect.gen(function* () {
       settled: TandemTranscript.heardOf(words, startedAt).settled,
       endOf: (word) => TandemTranscript.endOf(words, word),
       readTo: first === undefined ? undefined : Math.min(read?.words ?? 0, first),
+      decidedTo: read?.words,
       over: now.board.listening === "sleeping" || now.board.path === "thread",
     });
     yield* SubscriptionRef.set(state, applied.state);
@@ -648,6 +649,13 @@ export const make = Effect.gen(function* () {
       confirms: from !== undefined,
       waitedAt: yield* noteWaiting(nowMs),
       ...(settled ? {} : { unsettled: read.words }),
+      goesOn: ({ words: ends }) => {
+        // Words that are gone by now are of a sentence that is long over.
+        const end = ends <= words.dropped ? ends : TandemTranscript.endOf(words, ends - 1);
+        return typeof end === "number" && end <= read.words
+          ? undefined
+          : { ends, read: read.words };
+      },
       refused: yield* refusals.open,
     };
     const before = yield* SubscriptionRef.get(state);
@@ -1060,9 +1068,12 @@ export const make = Effect.gen(function* () {
         return [answer, TandemBoardLogic.wentOut(taken, bubble.id, tried.call)];
       });
       if (answer === "approved") yield* refusals.wentOut(bubble.id, tried.call);
-      // Stopped work needs no question until it goes on, nor does a yes that is still being heard.
+      // Stopped work needs no question until it goes on, nor does a step whose yes is being heard.
+      const isHeard =
+        answer === "hearing" &&
+        TandemBoardLogic.isHeard(yield* SubscriptionRef.get(state), bubble.id, tried);
       const calledOff = bubble.status === "Stopped" || stoppedAt > (yield* Ref.get(shownStop));
-      if (answer === "refused" && !calledOff) {
+      if (answer !== "approved" && !isHeard && !calledOff) {
         yield* consult(wantsApproval(bubble, step), bubble.id, tried);
       }
       return answer === "approved" ? answer : "refused";

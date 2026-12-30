@@ -163,7 +163,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | Decided: start as soon as an action and a target are both present, with no wait for the words to settle; update or pop if the words change.                                                                                                                                                                     |
 | Clarifying questions                                     | A wrong step that cannot be undone                                   | Act on the best guess and say what it was. Ask only when there is no reasonable guess, or a wrong guess cannot be undone.                                                                                                                                                                                       |
 | Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
-| Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. Only the yes waits for the end of its sentence.                                                                                    |
+| Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. Both wait for the end of their sentence.                                                                                           |
 | The tool-layer approval check                            | The same, enforced so a model cannot skip it                         | Irreversible tools run only with an approval on record; a clear instruction counts. Screen clicks cannot be classed exactly (open question 9).                                                                                                                                                                  |
 | When Tandem speaks                                       | Not talking over the user, not hearing itself                        | Never by default, only when needed (decided); with voice off, text and pointing.                                                                                                                                                                                                                                |
 | The control queue                                        | Real: two bubbles fighting over one screen                           | It holds bubbles, never the user. The user's own mouse and keyboard always win at once (as today: moving the mouse hands the cursor back and ends the batch with `stopped: "user-input"`); the queue resumes when the user is idle. Typing in the pill never queues. Work that needs no screen skips the queue. |
@@ -183,7 +183,10 @@ steps, not on the fallback. There is one exception, decided by Braden on 2026-12
 to a waiting approval counts only once the sentence it is in is finished,** as "Yes honey, dinner at
 six is fine" answers someone else. That goes for every approval of a step that already waited,
 whatever the orchestrator calls it. A clear instruction for a step that nobody was asked about is
-its own approval and still starts as the user speaks, and "no", corrections and Stop act at once. The pause question is closed as not needed,
+its own approval. Its work still starts as the user speaks, but the approval counts only once its
+sentence is finished: a test sent a message in the middle of "message Sam and Kim, but check with me
+before you send anything". Braden's decision named the yes alone, so that second exception is his to
+confirm. "No", corrections and Stop act at once. The pause question is closed as not needed,
 and how often the orchestrator decides is a tuning detail for the spike. The only other place that
 detects the end of speech is the last-resort path, today's Tandem thread, which is kept unchanged.
 The pill leaves that path once a signed-in provider offers such a model or the pill is opened again,
@@ -348,7 +351,7 @@ before the handler):
   sentence and still gave the approval, so a sentence that ends with words the model has read costs
   no other question. Until then every answer has to give it again, and one that leaves it out takes
   it back; the fallback is then asked once more as the sentence ends. An answer that can't be read
-  takes it back too, and leaves its words free to approve the step later. So does a rewrite of its
+  takes it back too, and leaves its words free to approve that step later, and no other. So does a rewrite of its
   words. The words of the yes before it stay used up. The question stays open
   meanwhile, and is all that is left when the end is never heard, the answer can't be read, or
   Tandem falls asleep. An approval that the model calls an instruction follows this rule too when
@@ -357,13 +360,17 @@ before the handler):
   used approves no second step either way, whatever either is called. A typed yes is finished
   already. "Yes", a pause long enough to end the
   utterance, and then "honey" are two sentences.
-- **An instruction on tentative words waits** until those settle, and is dropped if they change.
-  This one brings its own step, so nobody was asked about it. It
-  rests on everything the model had read, and while the user goes on it also waits for the model to
-  read on, so it is approved as it ended. When an answer can't be read, an instruction the user had
+- **An instruction waits for the end of its sentence too,** and is dropped if its words change. This
+  one brings its own step, so nobody was asked about it, and nothing shows while it waits. It counts
+  as the sentence ends if the model gave it with all of that read; words that aren't worth an answer,
+  such as "um", don't matter. If the user went on, as in "text Sam that I'm late, but check with me
+  first", the answer that read the rest has to give it again, or it becomes a question. So does one
+  that a later answer only asks about. While a next sentence is being said it also waits for the model
+  to read that. When an answer can't be read, an instruction the user had
   gone on about goes back to being a question at once, and the next question to a model holds those
   words, however long ago they were said. Then they are over: they hold back nothing that is asked
-  for later.
+  for later. On either path "text Sam that I'm late", a pause long enough to end the utterance, and
+  then "but check with me" are two sentences, and the first can have been sent by then.
 - **Stop is one moment, and it counts at once.** It is noted before anything else, and the check on a
   step compares with it, so no approval from before it is valid, whatever the board shows or a
   decision still holds up. Then the messages queued behind a bubble's turn are cancelled, and only
@@ -379,7 +386,7 @@ before the handler):
   board as Stop left it, and closes every question from before, also one in `recent`. A service that
   doesn't know the field yet gets a report on a bubble as well.
 - **No more words.** When Tandem falls asleep or loses its model, no more words come, so what has
-  settled counts then and the rest never does. An instruction the user had gone on about by then
+  settled and was read counts then and the rest never does. An instruction the user had gone on about by then
   goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
   helper crash, once something else is said.
 - **Both paths follow the same rules.** The session judges an approval from the call exactly as one
@@ -1178,8 +1185,9 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - **Main path:** a phone-call-style session on our cluster (self-hosted speech-to-text and
   orchestrator with incremental prefill) through TruSphere; fallback asks a warm subscription model
   about once a second while words change; bubbles run on the user's subscription.
-- **Nothing waits for the user to stop talking,** except the approval of a step that already waited,
-  which counts once its sentence is finished (Braden, 2026-12-30); decisions are live, newer words replace older
+- **Nothing waits for the user to stop talking,** except the approval of a step that can't be undone,
+  which counts once its sentence is finished (Braden, 2026-12-30, for a yes; an instruction's is his
+  to confirm); decisions are live, newer words replace older
   actions; the Decision Engine decides conflicts and the orchestrator acts.
 - **Irreversible steps:** a clear, completed instruction is the approval; an approval bubble,
   answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show

@@ -55,6 +55,8 @@ export interface SessionState {
     /** Where its words end, and what tells them from others. */
     readonly words: number;
     readonly by: ReadonlyArray<string>;
+    /** Nobody could say what it meant for this step, so for that one it can be given again. */
+    readonly freeFor?: string;
   }>;
 }
 
@@ -96,6 +98,10 @@ export interface ApplyContext {
   readonly rewritten: ReadonlySet<string>;
   /** An instruction rests on words up to here, which can still change; left out, they can't. */
   readonly unsettled?: number;
+  /** An instruction's sentence, where it goes on after what the decision read. */
+  readonly goesOn?: (
+    ground: TandemTranscript.Ground,
+  ) => { readonly ends: number; readonly read: number } | undefined;
   /** Some of that was rewritten since, so an instruction in it was none. */
   readonly stale?: boolean;
   /**
@@ -122,16 +128,20 @@ export interface ApplyContext {
 
 /** What an instruction rests on. One that `answers` a step which waited is a yes to it. */
 const instructed = (
-  { unsettled, stale, confirms, yes }: ApplyContext,
+  { unsettled, goesOn, stale, confirms, yes }: ApplyContext,
   ground: TandemTranscript.Ground,
   answers: boolean,
-): Records.Grounds => ({
-  ...ground,
-  unsettled,
-  stale,
-  confirms,
-  asYes: answers ? yes?.(ground) : undefined,
-});
+): Records.Grounds => {
+  const open = goesOn?.(ground);
+  return {
+    ...ground,
+    unsettled: unsettled ?? open?.read,
+    ends: open?.ends,
+    stale,
+    confirms,
+    asYes: answers ? yes?.(ground) : undefined,
+  };
+};
 
 const NO_APPROVALS: ReadonlyArray<Records.ApprovalRecord> = [];
 const NO_WORK: BubbleWork = {
@@ -565,11 +575,15 @@ const askedClearly = (
     bubbleId,
     Records.withoutReplaced(applied.state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, step),
   );
-  if (mayDo(heard, bubbleId, step.action) === "hearing") return applied;
+  const isAnswered = (heard.work.get(bubbleId)?.approvals ?? NO_APPROVALS).some(
+    ({ approval, held }) => approval.action === step.action && Records.isAnswer(held),
+  );
+  if (isAnswered) return applied;
   const asked = askFor(heard, bubbleId, step, {
     others: [],
     adds: false,
     refused: refusedOf(context, bubbleId),
+    given: true,
   });
   if (ground === undefined) return { state: asked, effects: applied.effects };
   const { state, told } = instruct(asked, bubbleId, step, ground, decisionId, context);
@@ -600,10 +614,12 @@ const isUsed = (
   via: TandemApprovalVia,
   ground: TandemTranscript.Ground,
   decisionId: string,
+  approvalId: string | undefined,
 ) =>
   answers.some(
     (one) =>
       one.decisionId !== decisionId &&
+      (approvalId === undefined || one.freeFor !== approvalId) &&
       ground.words <= one.words &&
       ((via === "spoken-yes" && one.via === "spoken-yes") ||
         // The last of them is the quote's text.
@@ -634,7 +650,8 @@ const instruct = (
   const answers =
     Records.answersOne(approvals, bubbleId, step, context.waiting ?? NONE_WAITING, anyBubble) ||
     (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
-  if (answers && isUsed(state, "instruction", ground, decisionId)) {
+  const id = Records.pendingFor(approvals, step)?.approval.id;
+  if (answers && isUsed(state, "instruction", ground, decisionId, id)) {
     return { state, told: undefined };
   }
   const grounds = instructed(context, ground, answers);
@@ -741,6 +758,7 @@ const applyAction = (
               askFor(state, bubble.id, action, {
                 ...(turn.beside ?? { others: [], adds: false }),
                 refused: refusedOf(context, bubble.id),
+                given: ground !== undefined,
               }),
             ),
             effects: [],
@@ -763,7 +781,7 @@ const applyAction = (
       if (open === undefined || !shown.has(open.approval.id)) return unchanged;
       const ground = context.ground(action.words, Records.usesOf(state, open.approval));
       if (ground === undefined) return unchanged;
-      if (isUsed(state, action.via, ground, decisionId)) return unchanged;
+      if (isUsed(state, action.via, ground, decisionId, open.approval.id)) return unchanged;
       const given = approve(state, bubble.id, action.via, {
         ...ground,
         ...context.yes?.(ground),
@@ -1053,6 +1071,20 @@ const withoutUnused = (before: SessionState, now: SessionState): SessionState =>
   return answers.length === now.answers.length ? now : { ...now, answers };
 };
 
+/** Nobody could say what an answer meant, so its words are free again for the step it was for. */
+const withFree = (before: SessionState, now: SessionState): SessionState => {
+  const heldFor = (state: SessionState, { via, words }: SessionState["answers"][number]) =>
+    heldBy(state)
+      .flatMap(([, { approvals }]) => approvals)
+      .find(({ held }) => held?.via === via && held.words === words)?.approval.id;
+  if (now === before) return now;
+  const answers = now.answers.map((one) => {
+    const freeFor = heldFor(before, one);
+    return freeFor === undefined || heldFor(now, one) !== undefined ? one : { ...one, freeFor };
+  });
+  return { ...now, answers };
+};
+
 /** A yes that waits for the end of its sentence is none until the model, which read on, repeats it. */
 function yesTakenBack(state: SessionState, readTo: number): SessionState {
   let left = state;
@@ -1109,14 +1141,14 @@ export const answered = (
   const given = Records.answered(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, held, meant);
   if (given === undefined) return { state, effects: [] };
   const next = withApprovals(state, bubbleId, given.records);
-  // Nobody said what it was, so their words can still approve it.
-  const freed = meant === undefined ? withoutUnused(state, next) : next;
+  // Nobody said what it was, so their words can still approve this step, and no other.
+  const freed = meant === undefined ? withFree(state, next) : next;
   return tellApproved(freed, bubbleId, given.told, "answered");
 };
 
 /** Nobody could read how the user went on, so what they were still asking for is theirs to confirm. */
 export const unreadable = (state: SessionState): SessionState =>
-  withoutUnused(
+  withFree(
     state,
     heldBy(state).reduce(
       (next, [bubbleId, { approvals }]) =>
@@ -1148,6 +1180,15 @@ export const mayDo = (
 ) =>
   Records.standing(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, action, stoppedAt, (step) =>
     Records.usesOf(state, step, bubbleId),
+  );
+
+/** Words for this call are still being heard, or an instruction for any of its kind. */
+export const isHeard = (state: SessionState, bubbleId: string, tried: Records.Tried) =>
+  (state.work.get(bubbleId)?.approvals ?? NO_APPROVALS).some(
+    (one) =>
+      one.held !== undefined &&
+      one.approval.action === tried.step.action &&
+      (!Records.isAnswer(one.held) || Records.isAbout(one, tried)),
   );
 
 /** The bubble waits for an answer from the user. */

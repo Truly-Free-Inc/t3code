@@ -39,6 +39,8 @@ export interface ApprovalRecord {
     readonly read: number;
     readonly said: number;
     readonly by?: By;
+    /** For an instruction: where its words end, if their sentence was still going on. */
+    readonly ends?: number | undefined;
     /** The step waited for an answer already, so this one is a yes, whatever the model calls it. */
     readonly answers?: true;
     /** From the call: a model is asked whether they meant it. */
@@ -91,6 +93,8 @@ export interface Beside {
   readonly adds: boolean;
   /** The bubble's refused calls that nobody was asked about yet. */
   readonly refused?: ReadonlyArray<Tried>;
+  /** The answer approves it too, and doesn't leave that to the user. */
+  readonly given?: boolean;
 }
 
 const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
@@ -141,7 +145,7 @@ export const ask = (
   bubbleId: string,
   step: Step,
   newId: string,
-  { others, adds, refused = [] }: Beside = { others: [], adds: false },
+  { others, adds, refused = [], given = false }: Beside = { others: [], adds: false },
 ): Records => {
   const pending = records.filter(
     (record) =>
@@ -175,7 +179,12 @@ export const ask = (
     const approval = { id: newId, bubbleId, version: 1, ...stepOf(step) };
     return [...records, { approval, versions: [stepOf(step)] }];
   }
-  if (sameStep(known.approval, step)) return records;
+  if (sameStep(known.approval, step)) {
+    if (given || !isBeingSaid(known)) return records;
+    // They went on, and the model now wants them asked about what it had taken for clear.
+    const { held: _, ...asked } = known;
+    return records.map((one) => (one === known ? asked : one));
+  }
   // While their yes is being asked about, the model has read on, and it changed the step instead.
   const { held, tried, ...asked } =
     known.held?.asked === undefined ? known : { ...known, held: undefined };
@@ -389,8 +398,10 @@ export interface Grounds {
   readonly seen?: (approvalId: string) => number | undefined;
   /** Words up to here can still change, and it counts once they no longer can. */
   readonly unsettled?: number | undefined;
-  /** For a yes: how far the model has read. */
+  /** How far the model has read, where that is not up to `unsettled`. */
   readonly read?: number | undefined;
+  /** For an instruction: where its words end, if their sentence is still going on. */
+  readonly ends?: number | undefined;
   /** They were rewritten since, so it was none. */
   readonly stale?: boolean | undefined;
   /** For an instruction that answers a step which waited: what it rests on as a yes. */
@@ -398,6 +409,10 @@ export interface Grounds {
   /** From the call, whose answer to a step that waited is asked about. */
   readonly confirms?: boolean | undefined;
 }
+
+/** What an instruction is for: the step it names, or else the last that has no approval. */
+export const pendingFor = (records: Records, step?: Step) =>
+  records.findLast((one) => isPending(one) && (step === undefined || isFor(step)(one)));
 
 /** An approval was given; an instruction may name the step it is for. */
 export const approve = (
@@ -408,12 +423,13 @@ export const approve = (
 ): Approved => {
   // A yes answers what was asked for before it, so all of that is used up along with it.
   const by = via === "spoken-yes" ? undefined : quoted;
-  const record =
-    via === "spoken-yes"
-      ? asking(records)
-      : records.findLast((one) => isPending(one) && (step === undefined || isFor(step)(one)));
-  if (record === undefined || isBeingSaid(record)) return { records, told: undefined };
+  const record = via === "spoken-yes" ? asking(records) : pendingFor(records, step);
+  if (record === undefined) return { records, told: undefined };
   const { unsettled: words, read = words, stale = false } = asYes ?? rest;
+  // Given again, it rests on all that was read by now, unless this answer is the older one.
+  if (isBeingSaid(record) && (stale || (read ?? Infinity) < record.held!.read)) {
+    return { records, told: undefined };
+  }
   const asks = confirms && (via === "spoken-yes" || asYes !== undefined);
   // That sentence was asked about already, or is now.
   const answered = Math.max(record.noAnswer ?? 0, record.held?.asked ?? 0);
@@ -436,6 +452,7 @@ export const approve = (
     read,
     said,
     by,
+    ends: asYes ? undefined : rest.ends,
     ...(asYes && { answers: true as const }),
     ...(asks && { confirm: true as const }),
   };
@@ -484,6 +501,8 @@ export interface Hearing {
   readonly settled: number;
   /** How far the model has read, where the user has said more since. */
   readonly readTo?: number | undefined;
+  /** How far the last decision on all words had read. */
+  readonly decidedTo?: number | undefined;
   /** No more words are coming, so whatever has not settled is dropped. */
   readonly over?: boolean;
   /** Where the sentence with a word ends. */
@@ -496,11 +515,29 @@ export interface Question {
   readonly step: Step;
 }
 
+/**
+ * What became of the sentence that an instruction is in. It is finished only if the model gave the
+ * instruction with all of it read, or with nothing worth a decision after that.
+ */
+const sentenceOf = (
+  { ends, read }: Held,
+  { readTo, decidedTo = 0, over = false, endOf }: Hearing,
+): "finished" | "open" | "went on" | "lost" => {
+  if (ends === undefined) return "finished";
+  const end = endOf(ends - 1);
+  if (end === "lost") return "lost";
+  if (typeof end === "number" && end <= read) return "finished";
+  if (end === "open" && !over) return "open";
+  if (decidedTo <= read) return readTo === undefined ? "finished" : over ? "went on" : "open";
+  return end === "open" || readTo === undefined || readTo >= end ? "went on" : "open";
+};
+
 /** The words moved on. */
 export const settle = (
   records: Records,
-  { settled, readTo, over = false, endOf }: Hearing,
+  hearing: Hearing,
 ): Approved & { readonly questions: ReadonlyArray<Question> } => {
+  const { settled, readTo, over = false, endOf } = hearing;
   let next = records;
   const told: Array<string> = [];
   const questions: Array<Question> = [];
@@ -514,9 +551,17 @@ export const settle = (
       questions.push({ held, step: record.versions[version - 1] ?? record.approval });
       continue;
     }
-    // More may belong to an instruction, until the model read on and left it as it was.
+    const sentence = end === undefined ? sentenceOf(record.held, hearing) : undefined;
+    if (sentence === "went on" || sentence === "lost") {
+      // The model read the rest and did not give it again, or nobody will: the user has to say.
+      const { held: _, ...asked } = record;
+      next = next.map((one) => (one === record ? asked : one));
+      continue;
+    }
+    // A next sentence can take it back, until the model read that and left it as it was.
     const whole = end !== undefined || readTo === undefined || readTo > words;
-    if (typeof end === "number" ? end <= read : end === undefined && settled >= words && whole) {
+    const counts = sentence === "finished" && settled >= words && whole;
+    if (typeof end === "number" ? end <= read : counts) {
       const counted = count(next, record, via, version, record.held);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
