@@ -1,6 +1,7 @@
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
@@ -29,6 +30,8 @@ const RELEASES_URL = `https://github.com/${INSTALL_IDENTITY.releaseRepository}/r
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
 const RECOVERY_CHECK_INTERVAL = "5 minutes";
+// A download or install that fails every time must not run at every check.
+const RECOVERY_RETRY_MS = 60 * 60_000;
 
 const { logInfo, logWarning } = DesktopObservability.makeComponentLogger(
   "desktop-startup-recovery",
@@ -74,10 +77,13 @@ export function resolveStartupRecoveryOffer(
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (kind === "managed-policy") return { _tag: "ManagedPolicy" };
-  // An update that did not apply may never apply here, so the person needs the page.
-  return update.enabled && update.notAppliedVersion === undefined
-    ? { _tag: "Waiting" }
-    : { _tag: "Releases" };
+  // A Work build asks the crashed server for its feed, and a foreign track offers nothing.
+  const canInstallFix =
+    update.enabled &&
+    update.notAppliedVersion === undefined &&
+    update.trackMismatch === undefined &&
+    (update.workFeedProblem === undefined || update.workFeedProblem === "not-published");
+  return canInstallFix ? { _tag: "Waiting" } : { _tag: "Releases" };
 }
 
 const actionLink = (action: StartupRecoveryAction, label: string, primary = false) =>
@@ -117,7 +123,7 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return {
         text: m(
           msg(
-            "T3 Code crashed while starting. It can't install a fix by itself here. Check the releases page for updates.",
+            "T3 Code crashed while starting and could not install a fix by itself. Check the releases page for updates.",
           ),
         ),
         action: actionLink("releases", m(msg("Open releases")), true),
@@ -187,8 +193,6 @@ export const listen: Effect.Effect<
   const failureRef = yield* Ref.make(Option.none<BackendStartupFailure>());
   const renderedHtmlRef = yield* Ref.make("");
   const recovery = yield* FiberHandle.make();
-  // Whether the crash kept the person out of the app, rather than interrupting a running one.
-  const startupCrashedRef = yield* Ref.make(false);
   let backendHasStarted = false;
   const { latest, changes: updateChanges } = yield* updates.subscribe;
   const updateStateRef = yield* Ref.make(latest);
@@ -214,34 +218,53 @@ export const listen: Effect.Effect<
     void window.value.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   });
 
-  const installUpdate = Effect.gen(function* () {
+  // An app that has run keeps working without its server, for example on another machine's threads.
+  const inUse = electronWindow.main.pipe(
+    Effect.map(
+      (main) =>
+        backendHasStarted &&
+        Option.isSome(main) &&
+        !main.value.isDestroyed() &&
+        (main.value.isVisible() || main.value.isMinimized()),
+    ),
+  );
+
+  /** Whether the updater took it on, so a refusal while another action runs is not an attempt. */
+  const installUpdate = Effect.fn("desktop.startupRecovery.installUpdate")(function* (
+    source: "automatic" | "asked",
+  ) {
     let state = yield* updates.getState;
-    if ((yield* offerOf(state))._tag !== "Update") return;
+    if ((yield* offerOf(state))._tag !== "Update") return false;
     if (state.downloadedVersion === null) {
       // The download re-checks first, so it can fetch a newer build than the one offered.
       const download = yield* updates.download;
-      if (!download.completed) return;
+      if (!download.completed) return download.accepted;
       state = download.state;
     }
-    // The server may have started during the download.
-    if (Option.isNone(yield* Ref.get(failureRef))) return;
-    if (state.downloadedVersion !== null && isRecoveryUpdate(state, state.downloadedVersion)) {
-      yield* updates.installPrepared(state.downloadedVersion);
+    // The server may have started, or the window been opened, during the download.
+    if (Option.isNone(yield* Ref.get(failureRef))) return false;
+    if (source === "automatic" && (yield* inUse)) return false;
+    if (state.downloadedVersion === null || !isRecoveryUpdate(state, state.downloadedVersion)) {
+      return false;
     }
+    return (yield* updates.installPrepared(state.downloadedVersion)).accepted;
   });
 
   const recover = Effect.gen(function* () {
+    let attempt: { readonly version: string; readonly at: number } | undefined;
     while (Option.isSome(yield* Ref.get(failureRef))) {
       yield* updates.check("startup-recovery");
       const current = yield* offerOf(yield* updates.getState);
+      const now = yield* Clock.currentTimeMillis;
       if (
         current._tag === "Update" &&
-        (yield* Ref.get(startupCrashedRef)) &&
+        !(yield* inUse) &&
         // Installing it again by itself could restart the app forever.
-        current.version !== (yield* updates.previousInstallTarget)
+        current.version !== (yield* updates.previousInstallTarget) &&
+        !(attempt?.version === current.version && now - attempt.at < RECOVERY_RETRY_MS)
       ) {
         yield* logInfo("installing an update after a startup crash", { version: current.version });
-        yield* installUpdate;
+        if (yield* installUpdate("automatic")) attempt = { version: current.version, at: now };
       }
       yield* Effect.sleep(RECOVERY_CHECK_INTERVAL);
     }
@@ -253,7 +276,7 @@ export const listen: Effect.Effect<
     yield* logInfo("startup recovery action", { action });
     switch (action) {
       case "update":
-        yield* installUpdate;
+        yield* installUpdate("asked");
         return;
       case "releases":
         yield* electronShell.openExternal(RELEASES_URL);
@@ -288,7 +311,6 @@ export const listen: Effect.Effect<
         main.value.isVisible()
       )
         return;
-      yield* Ref.set(startupCrashedRef, true);
       const existing = yield* Ref.get(windowRef);
       if (Option.isSome(existing) && !existing.value.isDestroyed()) {
         yield* render;
@@ -357,6 +379,8 @@ export const listen: Effect.Effect<
   );
 
   yield* updateChanges.pipe(
+    // A check clears what the last one found, so its answer stays on screen until the next.
+    Stream.filter((state) => state.status !== "checking"),
     Stream.runForEach((state) => Ref.set(updateStateRef, state).pipe(Effect.andThen(render))),
     Effect.forkScoped,
   );
@@ -367,7 +391,6 @@ export const listen: Effect.Effect<
         if (startup._tag === "Ready") {
           backendHasStarted = true;
           yield* Ref.set(failureRef, Option.none());
-          yield* Ref.set(startupCrashedRef, false);
           yield* closeWhenMainReady;
           return;
         }

@@ -43,6 +43,8 @@ it("points to the releases page when the app cannot install the fix itself", () 
   const cannot = [
     updateState({ enabled: false, status: "manual", availableVersion: "0.1.4" }),
     updateState({ status: "available", availableVersion: "0.1.4", notAppliedVersion: "0.1.4" }),
+    updateState({ status: "error", workFeedProblem: "error" }),
+    updateState({ status: "up-to-date", trackMismatch: { buildChannel: "nightly" } }),
   ];
   for (const update of cannot) {
     expect(resolveStartupRecoveryOffer(update, "generic")).toEqual({ _tag: "Releases" });
@@ -180,7 +182,8 @@ it.effect("installs the build the update action downloaded, not the one it offer
                 completed: true,
                 state: updateState({ status: "downloaded", downloadedVersion: "0.1.5" }),
               }),
-              installPrepared: (version: string) => Deferred.succeed(installed, version),
+              installPrepared: (version: string) =>
+                Deferred.succeed(installed, version).pipe(Effect.as({ accepted: true })),
             } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
           ),
         ),
@@ -223,7 +226,14 @@ const recoveryHarness = Effect.fn(function* (options?: { readonly notApplied?: s
     once: () => {},
     webContents: { setWindowOpenHandler: () => {}, on: () => {} },
   } as unknown as Electron.BrowserWindow;
+  const downloads = yield* Ref.make(0);
   let downloading: Effect.Effect<void> = Effect.void;
+  let downloadWorks = true;
+  let mainOpen = false;
+  const main = {
+    isDestroyed: () => false,
+    isVisible: () => true,
+  } as unknown as Electron.BrowserWindow;
   yield* listen.pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -239,7 +249,7 @@ const recoveryHarness = Effect.fn(function* (options?: { readonly notApplied?: s
           shouldUseDarkColors: Effect.succeed(false),
         } as ElectronTheme.ElectronTheme["Service"]),
         Layer.succeed(ElectronWindow.ElectronWindow, {
-          main: Effect.succeedNone,
+          main: Effect.sync(() => (mainOpen ? Option.some(main) : Option.none())),
           create: () => Effect.succeed(recovery),
           reveal: () => Effect.void,
         } as unknown as ElectronWindow.ElectronWindow["Service"]),
@@ -260,13 +270,22 @@ const recoveryHarness = Effect.fn(function* (options?: { readonly notApplied?: s
               );
             }),
           download: Effect.gen(function* () {
+            yield* Ref.update(downloads, (count) => count + 1);
             yield* downloading;
+            if (!downloadWorks) {
+              return {
+                accepted: true,
+                completed: false,
+                state: yield* SubscriptionRef.get(updates),
+              };
+            }
             const { availableVersion } = yield* SubscriptionRef.get(updates);
             const next = updateState({ status: "downloaded", downloadedVersion: availableVersion });
             yield* SubscriptionRef.set(updates, next);
             return { accepted: true, completed: true, state: next };
           }),
-          installPrepared: (version: string) => Queue.offer(installs, version),
+          installPrepared: (version: string) =>
+            Queue.offer(installs, version).pipe(Effect.as({ accepted: true })),
         } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
       ),
     ),
@@ -276,6 +295,13 @@ const recoveryHarness = Effect.fn(function* (options?: { readonly notApplied?: s
     installs,
     checks,
     publish: (version: string) => Ref.set(published, version),
+    downloads,
+    mainIsOpen: (open: boolean) => {
+      mainOpen = open;
+    },
+    downloadsWork: (works: boolean) => {
+      downloadWorks = works;
+    },
     whileDownloading: (effect: Effect.Effect<void>) => {
       downloading = effect;
     },
@@ -336,6 +362,42 @@ it.effect("installs a version that did not apply only when asked, and the next o
       yield* app.publish("0.1.5");
       yield* TestClock.adjust("5 minutes");
       expect(yield* Queue.take(app.installs)).toBe("0.1.5");
+    }),
+  ).pipe(Effect.provide(DesktopState.layer)),
+);
+
+it.effect("tries a fix that would not download again after an hour, not at every check", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const app = yield* recoveryHarness();
+      app.downloadsWork(false);
+      yield* app.publish("0.1.4");
+      yield* app.startup(crashed);
+      yield* TestClock.adjust("50 minutes");
+      expect(yield* Ref.get(app.downloads)).toBe(1);
+      app.downloadsWork(true);
+      yield* TestClock.adjust("15 minutes");
+      expect(yield* Queue.take(app.installs)).toBe("0.1.4");
+    }),
+  ).pipe(Effect.provide(DesktopState.layer)),
+);
+
+it.effect("does not restart an app that is in use when its server stops", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const app = yield* recoveryHarness();
+      yield* app.startup({ _tag: "Ready" });
+      yield* TestClock.adjust("1 second");
+      yield* app.startup(crashed);
+      yield* Queue.take(app.pages);
+      // The person opens the window again and works on another machine's threads.
+      app.mainIsOpen(true);
+      yield* app.publish("0.1.4");
+      yield* TestClock.adjust("30 minutes");
+      expect(yield* Queue.size(app.installs)).toBe(0);
+      app.mainIsOpen(false);
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* Queue.take(app.installs)).toBe("0.1.4");
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );
