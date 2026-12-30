@@ -10,15 +10,18 @@ import {
   type TeamRelayChatOverview,
 } from "@t3tools/contracts/teamRelayChat";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as PingFiles from "../../../teamRelay/ping/PingFiles.ts";
 import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import { KIND, type NostrEvent } from "../../../teamRelay/nostr.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
@@ -27,8 +30,11 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import {
   MESSAGING_ADMIN_TOOL,
+  MESSAGING_BOOKMARKS_TOOL,
   MESSAGING_CONTACTS_TOOL,
+  MESSAGING_FILES_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
+  MESSAGING_PINS_TOOL,
   MESSAGING_READ_TOOL,
   MESSAGING_INBOX_TOOL,
   MESSAGING_SEND_TOOL,
@@ -603,10 +609,110 @@ it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
     MESSAGING_SEND_TOOL,
     MESSAGING_READ_TOOL,
     MESSAGING_INBOX_TOOL,
+    MESSAGING_FILES_TOOL,
+    MESSAGING_PINS_TOOL,
+    MESSAGING_BOOKMARKS_TOOL,
   ]) {
     expect(botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, tool))).toBe(false);
   }
 });
+
+it.effect(
+  "hides Ping files MCP tools while pingFiles is off and preserves omitted bookmark fields on edit",
+  () =>
+    Effect.gen(function* () {
+      const gatedTools = [
+        MessagingToolkit.tools[MESSAGING_FILES_TOOL],
+        MessagingToolkit.tools[MESSAGING_PINS_TOOL],
+        MessagingToolkit.tools[MESSAGING_BOOKMARKS_TOOL],
+      ];
+      const baseScope: McpInvocationContext.McpInvocationScope = {
+        environmentId: ENVIRONMENT_ID,
+        requestNamespace: "test",
+        issuedAt: 0,
+        client: undefined,
+        capabilities: new Set(["orchestration"] as const),
+        thread: {
+          threadId: THREAD_ID,
+          providerSessionId: "session:1",
+          providerInstanceId: INSTANCE,
+        },
+      };
+      const initPayload = {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1.0.0" },
+      };
+      yield* Effect.sync(() => {
+        for (const tool of gatedTools) {
+          const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+          expect(enabledWhen?.(initPayload)).toBe(false);
+        }
+      }).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, baseScope));
+      yield* Effect.sync(() => {
+        for (const tool of gatedTools) {
+          const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+          expect(enabledWhen?.(initPayload)).toBe(true);
+        }
+      }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...baseScope,
+          pingFiles: true,
+        }),
+      );
+
+      const seenActions: Array<unknown> = [];
+      const mockPingFiles = Layer.succeed(
+        PingFiles.PingFiles,
+        PingFiles.PingFiles.of({
+          listFiles: () => Effect.succeed({ files: [], hasMore: false }),
+          listLinks: () => Effect.succeed({ links: [], hasMore: false }),
+          listBookmarks: () => Effect.succeed({ groupId: "general", bookmarks: [], folders: [] }),
+          actBookmark: (action) => {
+            seenActions.push(action);
+            return Effect.succeed({
+              groupId: "general",
+              eventId: "1".repeat(64),
+              bookmarks: [
+                {
+                  id: "bm_12345678",
+                  url: "https://example.com/v2",
+                  title: "Updated",
+                  emoji: "📌",
+                  folderId: "bf_12345678",
+                  createdAt: 100,
+                  updatedAt: 101,
+                  author: ME,
+                  eventId: "1".repeat(64),
+                },
+              ],
+              folders: [],
+            });
+          },
+          createUploadUrl: () => Effect.succeed({ relativeUrl: "/u", expiresAt: 0, maxBytes: 1 }),
+          createDownloadUrl: () => Effect.succeed({ relativeUrl: "/d", expiresAt: 0 }),
+          shareFile: () => Effect.succeed({ groupId: "general", eventId: "1".repeat(64) }),
+        }),
+      );
+      const harness = handlersWith({ scope: { pingFiles: true } });
+      const result = yield* callTool(MESSAGING_BOOKMARKS_TOOL, {
+        conversationId: "general",
+        action: "add_bookmark",
+        id: "bm_12345678",
+        url: "https://example.com/v2",
+        title: "Updated",
+      }).pipe(Effect.provide(Layer.mergeAll(harness.layer, mockPingFiles)));
+      expect(result.bookmarks[0]).toMatchObject({ emoji: "📌", folderId: "bf_12345678" });
+      // Omitted emoji and folderId stay undefined (not "" or null) so PingFiles.actBookmark keeps existing values.
+      expect(seenActions[0]).toEqual({
+        _tag: "upsertBookmark",
+        groupId: "general",
+        id: "bm_12345678",
+        url: "https://example.com/v2",
+        title: "Updated",
+      });
+    }),
+);
 
 it.effect("names the disabled view and returns bounded, actionable inbox results", () =>
   Effect.gen(function* () {
