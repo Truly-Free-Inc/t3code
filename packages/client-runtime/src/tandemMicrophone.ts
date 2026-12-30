@@ -187,7 +187,9 @@ export class TandemMicrophone {
     }
     if ("accountChanged" in line) {
       this.held.clear();
-      this.call?.close("closed");
+      if (this.call === undefined) return;
+      this.call.otherAccount = true;
+      this.call.close("closed");
       return;
     }
     if ("refused" in line) {
@@ -446,6 +448,7 @@ export class TandemMicrophone {
       id,
       text,
       quietMs: call.quietMs(utterance),
+      ...(call.otherAccount ? { otherAccount: true } : {}),
       call: { callId: call.callId, rev, settled, audioMs },
     });
   }

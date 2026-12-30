@@ -120,6 +120,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
         id: event.id,
         text: event.text,
         quietMs: event.quietMs,
+        otherAccount: event.otherAccount,
         call: event.call,
       };
     case "utterance":
@@ -133,6 +134,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
         text: event.text,
         generation: 0,
         quietMs: event.quietMs,
+        otherAccount: event.otherAccount,
         call: event.call,
       };
     case "call": {
