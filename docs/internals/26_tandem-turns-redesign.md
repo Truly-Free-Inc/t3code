@@ -248,9 +248,9 @@ actions (question 9).
 orchestrator; no criteria are written), and the case of a clear instruction that was misheard
 (closed unless the spike's numbers say otherwise). **Leaning:** any "yes" counts, more clearly soon
 after the bubble appears, with the orchestrator judging context. **Leaning:** if the bubble's text changes
-just as he says yes, the version he said yes to is sent, and if the sent message can be edited it is
-edited to add the change, with no second yes. **Open:** what happens when it cannot be edited, such
-as an email (question 18).
+just as he says yes, the version he said yes to is sent, then edited to add the change if it can be,
+or followed by a message with the added text if not, with no second yes. Details like this are left
+to the orchestrator in the moment.
 
 ## Listening: push-to-talk and stop (decided)
 
@@ -266,22 +266,22 @@ Decided by Braden:
   double press of Control. Tandem tells them apart by whether it is already listening. (The
   Sentinel shortcut clash is ignored; Sentinel is being shut down.)
 - **Stop listening:** the double press of Control, the pill's microphone button, or a voice command.
-  While stopped, Tandem sends nothing to the orchestrator until the user says something like "okay,
-  I'm ready" or starts it again. (Braden drops Option+Escape; today's code has Control+Option+Escape
-  as a stop-the-work shortcut, which is a different thing.)
-- **Paused (decided):** Tandem stops processing everything else and only waits for the user to get
-  its attention again; the pill shows that state in a word such as "waiting" or "sleeping" (word not
-  chosen). Leaning: waking is by intent ("Hey Tandem, wake up" is an example, not a set phrase), and
-  something small on the cluster, not the user's computer, listens for it, since Tandem has to work
-  on Windows too and must not use up the user's machine. **The privacy trade-off:** while paused,
-  audio still goes to the cluster, including anything else said near the microphone, though it does
-  not reach the orchestrator.
-- **Complete off (decided):** a full off, which hears nothing until a key or the mic button, and
-  Tandem can turn it on when told to. Whether sleeping and off are one state or two is open
-  (question 24).
+  Which of the two states below each one leads to is open (question 25). (Braden drops
+  Option+Escape; today's Control+Option+Escape stops the work, a different thing.)
+- **Sleeping and off are two states (decided):** "Sleeping is not the same as off. Sleeping is
+  sleeping, off is off."
+  - **Sleeping:** Tandem stops processing everything else and listens only for the user getting its
+    attention; the pill shows a word such as "sleeping" or "waiting" (not chosen). Leaning: waking
+    is by intent ("Hey Tandem, wake up" is an example, not a set phrase), heard by something small on
+    the cluster rather than the user's computer, since Tandem has to work on Windows too. **The
+    privacy trade-off:** while sleeping, audio still goes to the cluster, including anything else
+    said near the microphone, though it does not reach the orchestrator.
+  - **Off:** the microphone is off and nothing is heard until the user turns it back on; how is
+    open (question 24). Tandem can be told to turn off.
 - **Internal tools, extended rather than added.** `tandem_listening` today takes only
-  `{ on: boolean }` (mute or unmute the pill's microphone). It grows to cover listening, paused and
-  off, so "stop listening altogether" and "go to sleep" are both things the user can tell Tandem.
+  `{ on: boolean }` (mute or unmute the pill's microphone). It grows to cover listening, sleeping
+  and off, so "go to sleep" and "stop listening altogether" are both things the user can tell
+  Tandem.
 
 _Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
 differs, so there is no mode to choose.
@@ -301,8 +301,9 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   mark. A stray tap followed by a slow Control-C held past a second would open the microphone
   briefly until the C arrives; what happens to anything heard in that moment is part of question 22.
 - **Double press versus tap-then-hold** both start with two Control presses; the listening state
-  decides, so a double press while not listening does nothing, and a tap-then-hold while already
-  listening changes nothing.
+  decides. Leaning (being checked with Braden): from off, the same double press turns Tandem back
+  on; to reconcile with his earlier "a double tap never starts recording", which may have meant
+  push-to-talk only. A tap-then-hold while already listening changes nothing.
 - **Windows:** the helper's low-level keyboard hook (`hooks.rs`) could read the same gesture, but
   there is no microphone or pill there yet.
 
@@ -368,43 +369,24 @@ is never busy, and only bubbles wait for their next step.
 
 ## Why a live session and not a thread
 
-**Drafts stop being turns by construction.** Speech goes into the call, not into a thread. Nothing
-becomes a turn until the orchestrator emits `start`, `add` or `steer`. "Listening." replies to
-half-sentences have no path to happen: there is no agent turn to reply.
+- **Drafts stop being turns by construction.** Speech goes into the call, not a thread; nothing
+  becomes a turn until the orchestrator emits `start`, `add` or `steer`, so there is no agent turn
+  to answer "Listening." to a half-sentence.
+- **Steers stop queueing behind work.** The user talks to the orchestrator, which is listening, not
+  working: an addition becomes `add` at a bubble's next slice, a correction becomes `steer`, side
+  talk is ignored. The wait for a busy model is the bubble's, not the user's.
+- **Corrections cut in mid-sentence.** The orchestrator has every word in memory as it is said, so
+  "no, not that one" can produce `steer` before the sentence ends. This does not break the honest
+  limit: it is reading (prefill) while it listens, and a short generation that a new word overtakes
+  is cut and redone cheaply on the cached prefix.
+- **Interrupts become a decision, not a pattern match** made by the helper from words.
 
-**Steers stop queueing behind work.** The user never steers a busy agent. Everything they say goes
-to the orchestrator, which is listening, not working. It routes: an addition becomes `add` into one
-bubble at its next slice, a correction becomes cancel and restart (`steer`), side talk is
-`ignore`d. The wait for a busy model still exists, but it is the bubble's, and the user hears the
-orchestrator meanwhile.
-
-**Corrections cut in mid-sentence.** On the cluster path the orchestrator has every word in memory
-as it is said and decides continuously, so "no, not that one" can produce `steer` before the
-sentence ends. This does not
-break the honest limit: the orchestrator is not generating while it listens, it is reading
-(prefill). It generates only a short list of actions, and if a word arrives while it does, that
-generation is cut and redone on the longer prefix, which is cheap because the prefix is cached.
-
-**Interrupts become a decision, not a pattern match.** The helper no longer decides from words. The
-orchestrator, which sees every bubble, decides whether anything stops.
-
-**What it does not fix by itself.** Acting while the user talks means acting on words that may
-change. Newer words replace older actions; for irreversible steps, whether an instruction is clear
-and completed is the orchestrator's judgement.
-
-**The strongest case against.** Two parts.
-
-- **The surface rewrite.** Today the pill's thread gives Tandem durability (event sourcing),
-  history, remote and mobile visibility, and every provider's plumbing for free. The session's state
-  is in memory, so a server restart loses the live board (bubbles' threads and ledger tasks
-  survive). Every client needs a board view: new UI on web, desktop, `apps/mobile` and
-  `apps/mobile-nitro`.
-- **The cluster dependency.** Tandem's main path depends on our cluster and on TruSphere being up
-  and having room, and every user's microphone audio goes to our boxes. How many calls a box holds
-  at once is unknown until the spike reports.
-
-The answer to both is the same: migrate behind a setting, roll out to a few people, and keep a
-fallback that needs neither the cluster nor a thread.
+**The strongest case against.** The surface rewrite: today the pill's thread gives Tandem
+durability, history, remote and mobile visibility and every provider's plumbing for free, while the
+session's state is in memory (a restart loses the live board, not bubbles' threads or ledger tasks)
+and every client needs a board view. And the cluster dependency: the main path needs our cluster and
+TruSphere up and with room, and every user's microphone audio goes to our boxes. The answer to both:
+migrate behind a setting, roll out to a few people, and keep a fallback that needs neither.
 
 ## Boundaries
 
@@ -832,16 +814,10 @@ The board, event and action contracts go in `packages/contracts` so every client
 
 ## External dependencies
 
-- **Our AI cluster:** mini-1 (M5 Pro, 64 GB) with Parakeet TDT v2 on CPU and the orchestrator
-  model on llama.cpp (Qwen3-8B Q4 with 16 slots in the spike; the model is open); mini-4 as a second
-  box once its memory is freed.
-- **TruSphere:** call grants (the rollout list), a concurrent live relay lane, refusals when full.
-- **The user's subscription:** every bubble, and the fallback orchestrator.
-- **Kokoro** for speaking back; **local Parakeet** (`SpeechService`) or **Apple
-  `SpeechTranscriber`** for fallback hearing.
-- **Decision engine (candidate board judge on the fallback):** TruSphere's, through the existing
-  Kev binding and #229's tool; needs a signed-in server, its own `X-Kev-Bot` label, and fails open.
-- **Holo click finder:** direct URL or through TruSphere, as today.
+Our AI cluster (mini-1 for speech-to-text and the orchestrator, mini-4 later); TruSphere (call
+grants, a concurrent relay lane, refusals when full); the user's subscription (bubbles and the
+fallback); Kokoro on the Mac today; local Parakeet or Apple speech for fallback hearing; the
+decision engine through the Kev binding (candidate, fails open); and the Holo click finder.
 
 ## How we will know it works
 
@@ -938,8 +914,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
   the user is ready; the listening state tells the two Control gestures apart.
 - **Speaking:** no unprompted speaking by default; when and how is a per-user preference; voice on
   says instead of writes, still points, still shows approval bubbles.
-- **Paused and off:** paused waits only for the user's attention; a complete off exists; both are
-  reachable by telling Tandem through the extended `tandem_listening`.
+- **Sleeping and off are two states:** sleeping waits only for the user's attention (audio still to
+  the cluster); off hears nothing; both reachable by telling Tandem (extended `tandem_listening`).
 - **The pill:** the controller, with one or two words of status, the hearing indicator and the mic.
 - **Architecture idea:** a human brain built into a computer, with different models doing
   different parts.
@@ -951,8 +927,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
 Closed: how Tandem decides an instruction is clear and completed (it comes from the orchestrator;
 no criteria are written), and what happens when a clear instruction was misheard (closed unless the
 spike's numbers say otherwise). Answered: things with no target go near the cursor; releasing
-push-to-talk means done; how to stop listening; Tandem never speaks by default; there is a complete
-off; voice is switched in settings or by telling Tandem; approval bubbles show with voice on.
+push-to-talk means done; how to stop listening; Tandem never speaks by default; sleeping and off
+are two states; voice is switched in settings or by telling Tandem; approval bubbles show with voice on.
 
 1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 12 to 16
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
@@ -990,8 +966,8 @@ off; voice is switched in settings or by telling Tandem; approval bubbles show w
     decision and measuring the misread, rather than limiting it to correction words. Agree?
 17. **When a bubble may start:** (a) action and target present, (b)/(b') plus steadiness, (c) a
     verb-plus-noun rule, or (d) first guess and pop? The spike's live numbers favour (a) or (d).
-18. **A late change that cannot be edited:** the leaning sends the version he said yes to and edits
-    the sent message to add the change; what happens when it cannot be edited, such as an email?
+18. _Closed:_ a late change to an approved message (leaning: edit it if possible, else send a
+    follow-up) is left to the orchestrator in the moment.
 19. **Any "yes" counts** (leaning): more clearly soon after the bubble appears, with the
     orchestrator judging context. Confirm?
 20. **The pill, to solve together** (no fixes designed yet): the icon is hard to make out; it
@@ -1003,10 +979,13 @@ off; voice is switched in settings or by telling Tandem; approval bubbles show w
 21. **Following a moving target:** how (Accessibility element, window id plus offset, visual
     matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
     bubbles must show during sharing.
-22. **The first second of push-to-talk:** do words said before the hold passes a second count?
-    Either the user waits for a listening sign, or Tandem includes what was said since the press once
-    the hold passes a second (which means buffering audio from every second Control press).
+22. **The first second of push-to-talk:** leaning that words said during the first second count,
+    so audio is kept from the start of every second Control press. Confirm?
 23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
-24. **Sleeping and off, one state or two:** sleeping still sends audio to the cluster to hear "wake
-    up"; off hears nothing until a key or the mic button.
-25. **What the pill says when several things run at once,** given it shows one or two words.
+24. **Turning it back on from off:** leaning toward a key, such as the same double press of
+    Control as "stop" (the listening state tells them apart); being checked with Braden.
+25. **Which state each stop leads to:** saying "stop listening", the double press of Control, and
+    the mic button: sleeping or off?
+26. **The pill with several things running:** leaning toward showing the newest one in one or two
+    words ("Checking Stripe") while the others keep running. How does he see the other tasks, and
+    what does the pill show when the newest finishes while others still run?
