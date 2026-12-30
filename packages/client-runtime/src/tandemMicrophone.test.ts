@@ -221,3 +221,16 @@ it("the pill says who hears the user", () => {
   microphone.end();
   expect(face()).toMatchObject({ listening: false, hearing: false, onCall: false });
 });
+
+it("what the session decides reaches an open microphone, and never opens one", () => {
+  const { microphone, join, capturing } = setup();
+  microphone.line({ microphone: "listening" });
+  expect(capturing()).toBe(false);
+  microphone.toggle();
+  const relay = join("a");
+  microphone.line({ microphone: "sleeping" });
+  expect(relay.got.at(-1)).toBe("listening sleeping");
+  microphone.line({ microphone: "off" });
+  expect(capturing()).toBe(false);
+  expect(relay.got.slice(-2)).toEqual(["mic closed", "listening off"]);
+});

@@ -146,7 +146,7 @@ async function main() {
   const piece = new Uint8Array(pcm.buffer);
   check("a reply plays", tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true }).ok);
 
-  tandem.handle({ op: "session-pill", sleeping: true });
+  tandem.handle({ op: "call", line: { microphone: "sleeping" } });
   const asleep = first.bytes;
   await sleep(500);
   check("asleep, the call still hears", first.bytes > asleep && state()?.state === "sleeping");
@@ -156,7 +156,7 @@ async function main() {
   );
   tandem.handle({ op: "session-pill", sleeping: false });
 
-  tandem.handle({ op: "listening", on: false });
+  tandem.handle({ op: "call", line: { microphone: "off" } });
   await quiet("off, nothing is sent", first);
   check("the call knows the microphone closed", micFrames(first).at(-1) === "closed");
 

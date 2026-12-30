@@ -16,14 +16,17 @@ const setup = Effect.gen(function* () {
   const helperCalls: Array<string> = [];
   const exits = yield* Queue.unbounded<void>();
   const said = (name: string) => () => Effect.sync(() => void helperCalls.push(name));
+  /** It answers nothing while it runs a batch. */
+  const busy = { now: false };
   // Only what the surface touches.
   const helper = {
     exits: Stream.fromQueue(exits),
     stops: Stream.never,
     prompts: Stream.never,
     stop: said("stop")(),
-    voice: said("voice"),
-    status: said("status"),
+    voice: () => Effect.suspend(() => (busy.now ? Effect.never : said("voice")())),
+    status: () => Effect.suspend(() => (busy.now ? Effect.never : said("status")())),
+    play: said("play"),
     openLauncher: said("launcher")(),
     act: () => Effect.sync(() => (helperCalls.push("act"), { results: [] })),
   } as unknown as MacHelper["Service"];
@@ -43,7 +46,14 @@ const setup = Effect.gen(function* () {
     }),
     asked: Queue.size(toApp),
   };
-  return { helperCalls, exits, app, toApp, tandem: yield* TandemSurface.drawnBy(helper, surface) };
+  return {
+    busy,
+    helperCalls,
+    exits,
+    app,
+    toApp,
+    tandem: yield* TandemSurface.drawnBy(helper, surface),
+  };
 });
 
 it.effect("the desktop app gets the pill only while the live session is on", () =>
@@ -100,5 +110,52 @@ it.effect("each reply goes to the request it answers, around what the user does"
     expect(yield* Fiber.join(prompt)).toMatchObject({
       value: { kind: "prompt", text: "Open my calendar", generation: 1 },
     });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a batch holds up nothing about the microphone", () =>
+  Effect.gen(function* () {
+    const { app, tandem, busy } = yield* setup;
+    const on = yield* Effect.forkChild(tandem.voice(false, true, "apple", true));
+    yield* app.next;
+    yield* Fiber.join(on);
+
+    busy.now = true;
+    const status = yield* Effect.forkChild(tandem.status(true, "Reading"));
+    expect(yield* app.next).toEqual({ op: "status", working: true, text: "Reading" });
+    yield* Fiber.join(status);
+    const line = yield* Effect.forkChild(tandem.call({ microphone: "off" }));
+    expect(yield* app.next).toEqual({ op: "call", line: { microphone: "off" } });
+    yield* Fiber.join(line);
+    yield* Effect.forkChild(tandem.voice(false, false, "apple", false));
+    expect(yield* app.next).toEqual({ op: "voice", session: false });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("what the call hears is the pill's words, and replies play where the microphone is", () =>
+  Effect.gen(function* () {
+    const { app, tandem } = yield* setup;
+    const on = yield* Effect.forkChild(tandem.voice(false, true, "apple", true));
+    yield* app.next;
+    yield* Fiber.join(on);
+
+    const heard = yield* tandem.prompts.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
+    yield* Effect.yieldNow;
+    const call = { callId: "c", rev: 3, settled: 1, audioMs: 900 };
+    yield* app.say({ event: "transcript", id: "c:1", text: "Open", call });
+    yield* app.say({ event: "utterance", id: "c:1", text: "Open Mail", call: { ...call, rev: 4 } });
+    expect(yield* Fiber.join(heard)).toMatchObject([
+      { kind: "transcript", id: "c:1", text: "Open", call },
+      { kind: "utterance", id: "c:1", rev: 4, final: true, text: "Open Mail" },
+    ]);
+
+    const playing = yield* Effect.forkChild(tandem.play(new Int16Array([1, -2]), 24_000, true));
+    expect(yield* app.next).toEqual({
+      op: "play",
+      pcm: new Uint8Array([1, 0, 254, 255]),
+      rate: 24_000,
+      first: true,
+    });
+    yield* Fiber.join(playing);
   }).pipe(Effect.scoped),
 );

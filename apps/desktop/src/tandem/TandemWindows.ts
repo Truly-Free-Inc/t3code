@@ -160,9 +160,7 @@ export class TandemWindows {
     }
     switch (op.op) {
       case "session-pill":
-        if (op.sleeping !== undefined && (op.whileOn !== true || this.microphone.isOn)) {
-          this.microphone.sleep(op.sleeping);
-        }
+        if (op.sleeping !== undefined) this.microphone.sleep(op.sleeping);
         if (op.asking !== undefined) this.update({ asking: op.asking });
         return DONE;
       case "status":

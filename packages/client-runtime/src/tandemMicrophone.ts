@@ -128,6 +128,12 @@ export class TandemMicrophone {
   }
 
   line(line: TandemCallLine) {
+    if ("microphone" in line) {
+      if (!this.on) return;
+      if (line.microphone === "off") this.stop();
+      else this.sleep(line.microphone === "sleeping");
+      return;
+    }
     if ("connect" in line) {
       const { connect } = line;
       const before = this.call;
@@ -297,6 +303,8 @@ export class TandemMicrophone {
           if (event.reason !== "dropped") return this.unheard();
           // The server asks for another at once, which hears what this one didn't.
           for (const pcm of call.unheard.take()) this.held.add(pcm);
+        } else if (this.closing !== undefined) {
+          return this.stop();
         }
         this.show();
       }

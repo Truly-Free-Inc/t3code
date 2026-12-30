@@ -17,8 +17,10 @@ export const TandemControlKey = Schema.Literals([
 ]);
 export type TandemControlKey = typeof TandemControlKey.Type;
 
-/** One line about the cluster call, whose connection the app holds. */
+/** One line about the cluster call, whose connection the app holds, or its microphone. */
 export const TandemCallLine = Schema.Union([
+  /** What the session decided about a microphone that is on. It never turns one on. */
+  Schema.Struct({ microphone: TandemListeningState }),
   Schema.Struct({
     /** The token opens the connection, and goes no further than the app's main process. */
     connect: Schema.Struct({
@@ -45,8 +47,6 @@ export const TandemSurfaceOp = Schema.Union([
     op: Schema.Literal("session-pill"),
     sleeping: Schema.optionalKey(Schema.Boolean),
     asking: Schema.optionalKey(Schema.Boolean),
-    /** Only for a microphone that is on when this arrives: the user may have closed it meanwhile. */
-    whileOn: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({ op: Schema.Literal("status"), working: Schema.Boolean, text: Schema.String }),
   Schema.Struct({ op: Schema.Literal("card"), card: TandemCard }),
