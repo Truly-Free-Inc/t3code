@@ -376,13 +376,13 @@ const make = Effect.gen(function* () {
       const current = yield* settings.getSettings;
       const fromStatus = current.messagingDoNotDisturbFromStatus;
       if (live?.dnd) {
-        if (current.messagingDoNotDisturb && fromStatus === null) return;
+        if (current.messagingDoNotDisturb && (fromStatus === null || fromStatus.timed)) return;
         yield* settings.updateSettings({
           messagingDoNotDisturb: true,
           messagingDoNotDisturbFromStatus: { until: live.expiresAt },
         });
         yield* armDndExpiry(live.expiresAt);
-      } else if (fromStatus !== null) {
+      } else if (fromStatus !== null && !fromStatus.timed) {
         yield* releaseStatusDnd;
         yield* armDndExpiry(null);
       }

@@ -124,6 +124,9 @@ import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
 import * as PingPresence from "./teamRelay/ping/PingPresence.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
+import * as PingFiles from "./teamRelay/ping/PingFiles.ts";
+import * as PingFilesHttp from "./teamRelay/ping/PingFilesHttp.ts";
+import * as PingPins from "./teamRelay/ping/PingPins.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
 import * as TeamRelayTunnel from "./teamRelay/TeamRelayTunnel.ts";
@@ -1200,6 +1203,8 @@ const layerMakeRoutes = Layer.mergeAll(
     layerAddonRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    PingFilesHttp.layerPingFileUploadRoute,
+    PingFilesHttp.layerPingFileDownloadRoute,
     StudioHttp.layerStudioRoutes,
     GuestHttp.layer,
     LinkThreadHttp.layer,
@@ -1306,6 +1311,8 @@ const layerMakeRoutes = Layer.mergeAll(
                   Layer.mergeAll(
                     TeamRelayPeople.layerLive,
                     PingPresence.layer.pipe(Layer.provideMerge(PingState.layer)),
+                    PingFiles.layer,
+                    PingPins.layer,
                     PingWebhooks.layer,
                   ).pipe(Layer.provideMerge(TeamRelayChat.layer)),
                   TeamRelayHost.layer,

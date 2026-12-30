@@ -62,6 +62,7 @@ const openComputer = Effect.fnUntraced(function* (
     chat: Context.get(context, TeamRelayChat.TeamRelayChat),
     set: (patch: Parameters<typeof service.updateSettings>[0]) =>
       service.updateSettings(patch).pipe(Effect.andThen(settle)),
+    away: service.getSettings.pipe(Effect.map((current) => current.messagingAway)),
     dnd: service.getSettings.pipe(
       Effect.map((current) => [
         current.messagingDoNotDisturb,
@@ -88,7 +89,7 @@ const withRelay = <A, E, R>(body: (fake: FakeRelay) => Effect.Effect<A, E, R>) =
   });
 
 describe("PingPresence", () => {
-  it.effect("turns Do Not Disturb on and off on every computer of the person", () =>
+  it.effect("keeps Do Not Disturb and Away the same on every computer of the person", () =>
     withRelay((fake) =>
       Effect.gen(function* () {
         const desktop = yield* openComputer(fake, ALICE_KEY);
@@ -104,6 +105,9 @@ describe("PingPresence", () => {
           messagingDoNotDisturbFromStatus: { until },
         });
         expect(yield* laptop.dnd).toEqual([true, { until }]);
+        yield* laptop.set({ messagingAway: true });
+        expect(yield* desktop.away).toBe(true);
+        expect(yield* desktop.dnd).toEqual([true, { until }]);
       }),
     ),
   );

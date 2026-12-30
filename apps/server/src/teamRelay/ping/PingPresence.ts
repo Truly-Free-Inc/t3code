@@ -1,9 +1,9 @@
 /**
- * Do Not Disturb follows the person: each of their computers keeps its own setting, and this keeps
- * that setting and the `dnd` entry of the `notifications` document the same. Everything else goes
- * on reading the setting. It works only while the `notifications` flag is on.
+ * Do Not Disturb and Away follow the person: each of their computers keeps its own settings, and
+ * this keeps those and the `availability` entry of the `notifications` document the same.
+ * Everything else goes on reading the settings. It works only while the `notifications` flag is on.
  */
-import { pingStateValue, type PingDoNotDisturb } from "@t3tools/contracts/pingState";
+import { pingStateValue, type PingAvailability } from "@t3tools/contracts/pingState";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -14,17 +14,16 @@ import * as Stream from "effect/Stream";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as PingState from "./PingState.ts";
 
-const OFF: PingDoNotDisturb = { on: false, fromStatus: null };
+/** Do Not Disturb is off once its end has passed, whichever computer notices first. */
+const current = (value: PingAvailability, now: number): PingAvailability =>
+  !value.dnd || (value.dndFromStatus?.until != null && Date.parse(value.dndFromStatus.until) <= now)
+    ? { dnd: false, dndFromStatus: null, away: value.away }
+    : value;
 
-/** Off once its end has passed, whichever computer notices first. */
-const current = ({ on, fromStatus }: PingDoNotDisturb, now: number): PingDoNotDisturb =>
-  !on || (fromStatus?.until != null && Date.parse(fromStatus.until) <= now)
-    ? OFF
-    : { on, fromStatus };
-
-const settingOf = (settings: ServerSettingsValue): PingDoNotDisturb => ({
-  on: settings.messagingDoNotDisturb,
-  fromStatus: settings.messagingDoNotDisturbFromStatus,
+const settingOf = (settings: ServerSettingsValue): PingAvailability => ({
+  dnd: settings.messagingDoNotDisturb,
+  dndFromStatus: settings.messagingDoNotDisturbFromStatus,
+  away: settings.messagingAway,
 });
 
 const make = Effect.gen(function* () {
@@ -34,12 +33,12 @@ const make = Effect.gen(function* () {
    * What the setting was when it last matched the document, so a difference tells which of the two
    * the person changed. Null while the flag is off.
    */
-  let agreed: PingDoNotDisturb | null = null;
+  let agreed: PingAvailability | null = null;
 
-  const save = (value: PingDoNotDisturb, first: boolean) =>
+  const save = (value: PingAvailability, first: boolean) =>
     state.update({
       doc: "notifications",
-      changes: [{ id: "dnd", value }],
+      changes: [{ id: "availability", value }],
       ...(first ? { import: true as const } : {}),
     });
 
@@ -59,16 +58,17 @@ const make = Effect.gen(function* () {
     }
     const entries = yield* state.held("notifications");
     if (!entries) return;
-    const shared = pingStateValue(entries, "dnd");
+    const shared = pingStateValue(entries, "availability");
     if (!shared) {
-      if (here.on) yield* save(here, true);
+      if (here.dnd || here.away) yield* save(here, true);
       return;
     }
     const there = current(shared, now);
     if (Equal.equals(there, here)) return;
     yield* settings.updateSettings({
-      messagingDoNotDisturb: there.on,
-      messagingDoNotDisturbFromStatus: there.fromStatus,
+      messagingDoNotDisturb: there.dnd,
+      messagingDoNotDisturbFromStatus: there.dndFromStatus,
+      messagingAway: there.away,
     });
     agreed = there;
   });
@@ -85,7 +85,9 @@ const make = Effect.gen(function* () {
             // The next connection tries again: until then the two still differ.
             Effect.catchTags({ TeamRelayError: () => Effect.void }),
             Effect.catch((error) =>
-              Effect.logWarning("Couldn't match Do Not Disturb between computers", { error }),
+              Effect.logWarning("Couldn't match Do Not Disturb and Away between computers", {
+                error,
+              }),
             ),
           ),
         ),
