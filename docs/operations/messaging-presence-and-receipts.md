@@ -46,10 +46,16 @@ new systems; keep it in step when a decision below changes.
 - only while at least one client subscribes to Messaging. When the last one leaves it sends
   `offline` once and stops.
 
-It sends on every change and every 60 s, with `expiration` 150 s ahead. A receiver drops a
+Both settings belong to one server, so to one of the person's computers. It sends on every
+change, including one made in Settings or by `/dnd` running out, and every 60 s, with `expiration` 150 s ahead. A receiver drops a
 status at the earlier of its `expiration` and 150 s after it arrived, so a sender's skewed clock
 can't keep someone online. A person with several devices (several keys, `sameAs`) shows the
 strongest status across them: `dnd` > `online` > `away` > `offline`.
+
+`@here` is a mention only for someone who is `online` by that rule when it arrives. Each server
+remembers in memory which ones reached its person, so one that came while they were away, on Do
+Not Disturb or disconnected, or before a restart, counts as an ordinary unread message.
+`@channel` and `@everyone` always count as mentions.
 
 Clients report activity (pointer, keys, focus) at most once a minute while the window is
 visible. A machine that sleeps stops reporting, so its person turns `away` after 10 minutes; if

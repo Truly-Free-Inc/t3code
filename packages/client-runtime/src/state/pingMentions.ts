@@ -77,6 +77,9 @@ export const matchPingGroupTargets = (query: string, targets: ReadonlyArray<Ping
     .slice(0, 8);
 };
 
+/** What can't follow a handle: more of a longer word, or the rest of a domain (`@here.test`). */
+export const PING_HANDLE_END = "(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])";
+
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The targets a draft names. Text belonging to a picked person ("@Channel Ops") doesn't count. */
@@ -90,7 +93,7 @@ export function pingGroupMentionsIn(
   for (const { displayName } of picked)
     text = text.replace(new RegExp(`@${escape(displayName)}`, "giu"), "");
   return targets.filter(({ handle }) =>
-    new RegExp(`(?:^|\\s)@${escape(handle)}(?![\\p{L}\\p{N}_-])`, "iu").test(text),
+    new RegExp(`(?:^|\\s)@${escape(handle)}${PING_HANDLE_END}`, "iu").test(text),
   );
 }
 
@@ -108,14 +111,32 @@ export function pingGroupMentionFields(named: ReadonlyArray<PingGroupTarget>): {
   };
 }
 
-/** The group handles to highlight in a message, and whether each one reaches the reader. */
+/**
+ * The group handles to highlight in a message, and whether each one reaches the reader. Nothing in
+ * their own message does, whichever of their computers sent it. Only relay admins can read who is
+ * in a user group. Anyone else is marked only when it alone explains their own `p` tag: it's the
+ * one group there, and the text doesn't name them.
+ */
 export function pingGroupHighlights(
-  message: Pick<TeamRelayChatMessage, "groupMention" | "userGroups" | "mentions">,
-  me: string,
+  message: Pick<
+    TeamRelayChatMessage,
+    "author" | "content" | "groupMention" | "userGroups" | "mentions"
+  >,
+  overview: Pick<TeamRelayChatOverview, "me" | "people" | "userGroups">,
 ): ReadonlyArray<{ readonly handle: string; readonly self: boolean }> {
-  const mine = message.mentions?.includes(me) === true;
+  const { me, people } = overview;
+  const groups = message.userGroups ?? [];
+  const own =
+    (people.find((person) => person.pubkey === message.author)?.sameAs ?? message.author) === me;
+  const myName = people.find((person) => person.pubkey === me)?.displayName;
+  const onlyByGroup =
+    groups.length === 1 &&
+    message.mentions?.includes(me) === true &&
+    !(myName && message.content.includes(`@${myName}`));
+  const inGroup = (id: string) =>
+    overview.userGroups?.find((group) => group.id === id)?.members.includes(me) ?? onlyByGroup;
   return [
-    ...(message.groupMention === undefined ? [] : [{ handle: message.groupMention, self: true }]),
-    ...(message.userGroups ?? []).map(({ handle }) => ({ handle, self: mine })),
+    ...(message.groupMention === undefined ? [] : [{ handle: message.groupMention, self: !own }]),
+    ...groups.map(({ id, handle }) => ({ handle, self: !own && inGroup(id) })),
   ];
 }

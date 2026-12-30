@@ -56,13 +56,13 @@ const PING_COMMANDS = [
     help: msg("Set your status, or clear it with “clear”"),
     needsArgs: true,
   },
-  { id: "away", name: "away", help: msg("Show as away until you use /active") },
-  { id: "active", name: "active", help: msg("Stop showing as away") },
+  { id: "away", name: "away", help: msg("Show as away on this computer until you use /active") },
+  { id: "active", name: "active", help: msg("Stop showing as away on this computer") },
   {
     id: "dnd",
     name: "dnd",
     args: msg("[how long]"),
-    help: msg("Pause notifications for a while, such as “1 hour”, or “off” to end it"),
+    help: msg("Pause notifications on this computer, such as for “1 hour”, or “off” to end it"),
     needsArgs: true,
   },
   {
@@ -161,8 +161,9 @@ export function matchPingCommands(query: string, commands: ReadonlyArray<PingCom
 }
 
 /**
- * The command a draft runs, or null for a message. A draft is a command only when `/word` starts
- * it, so a path such as `/usr/bin` or a line starting with a space still sends.
+ * The command a draft runs, or null for a message. A draft that starts with `/word` never sends,
+ * even mistyped (`/dnd30m`, `/status:tree:`), as what follows may be private. A path (`/usr/bin`,
+ * `/index.html`), `//` or a line starting with a space is a message.
  */
 export function parsePingCommand(
   draft: string,
@@ -171,11 +172,11 @@ export function parsePingCommand(
   | { readonly command: PingCommand; readonly args: string }
   | { readonly command: null; readonly name: string }
   | null {
-  const match = /^\/([a-z][a-z-]{0,31})(?:\s+([\s\S]*))?$/i.exec(draft);
+  const match = /^\/(?![a-z][\w-]*(?:\/|\.\w))([a-z]\S*)([\s\S]*)$/i.exec(draft);
   if (!match) return null;
   const name = match[1]!.toLowerCase();
   const command = commands.find((candidate) => candidate.name === name);
-  return command ? { command, args: (match[2] ?? "").trim() } : { command: null, name };
+  return command ? { command, args: match[2]!.trim() } : { command: null, name };
 }
 
 /**

@@ -200,7 +200,7 @@ describe("mentions", () => {
     ];
     const marked = (text: string) =>
       splitMentions(text, undefined, overview.people, BOB, groups).filter((part) => part.mention);
-    expect(marked("@Here and @eng, not @hereafter or @eng-ops")).toEqual([
+    expect(marked("@Here and @eng, not @hereafter, @eng-ops, me@here.test or @here.test")).toEqual([
       { text: "@Here", mention: true, start: 0, self: true },
       { text: "@eng", mention: true, start: 10 },
     ]);

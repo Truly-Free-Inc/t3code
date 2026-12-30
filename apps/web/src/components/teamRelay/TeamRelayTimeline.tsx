@@ -86,7 +86,7 @@ export function TeamRelayTimeline({
 
   if (status === "loading")
     return (
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div
           className="grid gap-5 px-3 py-4 @md/pane:px-5"
           aria-busy="true"
@@ -102,17 +102,19 @@ export function TeamRelayTimeline({
             </div>
           ))}
         </div>
+        {localReplies}
       </div>
     );
   if (status === "error")
     return (
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="grid justify-items-start gap-2 px-3 py-4 @md/pane:px-5" role="alert">
           <p className="text-destructive text-sm">{error}</p>
           <Button size="xs" variant="outline" onClick={onRetry}>
             <T>Try again</T>
           </Button>
         </div>
+        {localReplies}
       </div>
     );
   if (stream.length === 0)

@@ -1,3 +1,4 @@
+import { PING_HANDLE_END } from "@t3tools/client-runtime/state/ping-mentions";
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { draftMentions, otherPeople } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
@@ -207,7 +208,7 @@ export function splitMentions(
     return [{ text: content, mention: false, start: 0 }];
   const targets = [
     ...names.map(escapeRegExp),
-    ...groups.map(({ handle }) => `${anyCase(handle)}(?![\\p{L}\\p{N}_-])`),
+    ...groups.map(({ handle }) => `${NOT_IN_ADDRESS}${anyCase(handle)}${PING_HANDLE_END}`),
   ];
   const pattern = new RegExp(`(@(?:${targets.join("|")}))`, "u");
   const reaches = new Set(
@@ -236,6 +237,9 @@ export function splitMentions(
       return piece;
     });
 }
+
+/** Right after an `@`: it doesn't sit inside an email address such as `me@here.test`. */
+const NOT_IN_ADDRESS = "(?<![\\p{L}\\p{N}_.+-]@)";
 
 /** Matches a handle in any case without the `i` flag, which would loosen people's names too. */
 const anyCase = (handle: string) =>
