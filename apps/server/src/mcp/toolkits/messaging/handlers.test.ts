@@ -16,15 +16,8 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import {
-  ALICE,
-  ALICE_KEY,
-  makeFakeRelay,
-  memorySecrets,
-  RELAY_URL,
-} from "../../../../testkit/TeamRelayFakeRelay.ts";
-import * as TeamRelay from "../../../teamRelay/TeamRelay.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
+import { ALICE, ALICE_KEY, makeFakeRelay } from "../../../../testkit/TeamRelayFakeRelay.ts";
+import { openComputer } from "../../../teamRelay/ping/PingScheduled.testkit.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
@@ -169,23 +162,14 @@ const seedBotHelperThread = Effect.fn("seedBotHelperThread")(function* () {
   `;
 });
 
-const pingLayer = Layer.unwrap(
+const pingLayer = Layer.effect(
+  PingState.PingState,
   Effect.gen(function* () {
     const fake = yield* makeFakeRelay({ checkLevels: true, appData: true });
-    return PingState.layer.pipe(
-      Layer.provide(TeamRelayChat.layer.pipe(Layer.provideMerge(TeamRelay.layer))),
-      Layer.provide(
-        Layer.mergeAll(
-          fake.http,
-          fake.socket,
-          memorySecrets(new Map([["team-relay-nostr-key", ALICE_KEY]])),
-          ServerSettings.ServerSettingsService.layerTest({
-            teamRelayUrl: RELAY_URL,
-            pingFeatures: { scheduledSend: true, later: true },
-          }),
-        ),
-      ),
-    );
+    const { ping } = yield* openComputer(fake, ALICE_KEY, {
+      features: { scheduledSend: true, later: true },
+    });
+    return ping;
   }),
 );
 

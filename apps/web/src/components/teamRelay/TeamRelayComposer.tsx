@@ -205,7 +205,8 @@ export function TeamRelayComposer({
     dismissedAt !== caret && /(?:^|\s):([a-z0-9_+-]{1,40}:?)$/i.exec(draft.slice(0, caret));
   const commandQuery =
     commands && dismissedAt !== caret && !sending ? pingCommandQuery(draft, caret) : null;
-  const command = commands ? parsePingCommand(draft, commands.list)?.command : null;
+  const parsedCommand = commands ? parsePingCommand(draft, commands.list) : null;
+  const command = parsedCommand?.command;
   // A command that sends nothing only acts on the people it names.
   const notifies = !command || command.sends === true;
   const matchedGroups =
@@ -330,7 +331,7 @@ export function TeamRelayComposer({
     ...(current.alsoToChannel ? { alsoToChannel: true } : {}),
   };
   const schedule = async (sendAt: number) => {
-    if (!canSend || !groupId || !draftKey) return;
+    if (!canSend || !groupId || !draftKey || parsedCommand) return;
     const rootId = draftKey.split("/")[1];
     const { groupMention, userGroups } = pingGroupMentionFields(groupsNamed);
     if (userGroups || botsNotified.some((bot) => !members.includes(bot.pubkey))) {
@@ -838,7 +839,7 @@ export function TeamRelayComposer({
                     </>
                   ) : null}
                   <TeamRelaySendButton label={submitLabel} ready={canSend} />
-                  {actions.scheduled && groupId && draftKey?.startsWith("g:") && !command ? (
+                  {actions.scheduled && groupId && draftKey?.startsWith("g:") && !parsedCommand ? (
                     <PingSchedule disabled={!canSend} choose={(at) => void schedule(at)} />
                   ) : null}
                 </div>

@@ -6,11 +6,8 @@ import {
   type PingStateEvent,
   type PingStateUpdate,
 } from "@t3tools/contracts/pingState";
-import type { PingFeatures } from "@t3tools/contracts/pingFeatures";
-import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -24,15 +21,11 @@ import {
   CAROL,
   CAROL_KEY,
   makeFakeRelay,
-  memorySecrets,
   NOW,
   RELAY_URL,
   type FakeRelay,
 } from "../../../testkit/TeamRelayFakeRelay.ts";
-import * as ServerSettings from "../../serverSettings.ts";
 import { KIND, nip44ConversationKey, nip44Encrypt, signEvent, tagValue } from "../nostr.ts";
-import * as TeamRelay from "../TeamRelay.ts";
-import * as TeamRelayChat from "../TeamRelayChat.ts";
 import {
   entriesOf,
   newerEntries,
@@ -42,50 +35,7 @@ import {
 } from "./pingDocuments.ts";
 import * as PingState from "./PingState.ts";
 
-const ALL_ON = {
-  sidebar: true,
-  later: true,
-  drafts: true,
-  scheduledSend: true,
-  threads: true,
-  notifications: true,
-  activity: true,
-} satisfies Partial<PingFeatures>;
-
-/** One of the person's computers: its own key, settings and saved files. */
-const openComputer = (
-  fake: FakeRelay,
-  key: Uint8Array,
-  options: {
-    readonly features?: Partial<PingFeatures>;
-    readonly files?: Map<string, Uint8Array>;
-    readonly isDiskFull?: () => boolean;
-  } = {},
-) => {
-  const files = options.files ?? new Map<string, Uint8Array>();
-  files.set("team-relay-nostr-key", key);
-  const base = Layer.mergeAll(
-    fake.http,
-    fake.socket,
-    ServerSettings.ServerSettingsService.layerTest({
-      teamRelayUrl: RELAY_URL,
-      pingFeatures: options.features ?? ALL_ON,
-    }),
-    memorySecrets(files, options.isDiskFull),
-  );
-  return PingState.layer.pipe(
-    Layer.provideMerge(TeamRelayChat.layer),
-    Layer.provide(TeamRelay.layer),
-    Layer.provideMerge(base),
-    Layer.fresh,
-    Layer.build,
-    Effect.map((context) => ({
-      ping: Context.get(context, PingState.PingState),
-      chat: Context.get(context, TeamRelayChat.TeamRelayChat),
-      settings: Context.get(context, ServerSettings.ServerSettingsService),
-    })),
-  );
-};
+import { openComputer } from "./PingScheduled.testkit.ts";
 
 const idsIn = (docs: ReadonlyArray<PingStateDocumentEntries>) =>
   docs.flatMap((doc) => doc.entries.map((entry) => entry.id));
@@ -554,6 +504,32 @@ describe("PingState", () => {
         fake.setRefuseAppData(undefined);
         yield* pass("5 minutes");
         expect(hellosBy(fake, ALICE)).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("a first Threads visit loses to an older explicit read on another computer", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const desktop = yield* openComputer(fake, ALICE_KEY);
+        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+        yield* watch(desktop.ping);
+        yield* watch(laptop.ping);
+        const mark = { id: "prefs", value: { readAt: 1000 } } as const;
+        const baseline = {
+          doc: "threads",
+          import: true,
+          changes: [{ id: "prefs", value: { readAt: 2000 }, expectedUpdatedAt: null }],
+        } as const;
+        yield* desktop.ping.update({ doc: "threads", changes: [mark] });
+        const first = yield* laptop.ping.update(baseline);
+        expect.soft(first.entries[0]?.updatedAt).toBe(1);
+        yield* pass("5 seconds");
+        for (const { ping } of [desktop, laptop]) {
+          expect((yield* ping.read("threads")).prefs).toMatchObject(mark);
+          yield* ping.update(baseline);
+          expect((yield* ping.read("threads")).prefs).toMatchObject(mark);
+        }
       }),
     ),
   );

@@ -215,7 +215,13 @@ export const isPingStateDocumentOn = (features: PingFeatures, doc: PingStateDocu
 const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
   doc: Doc,
   changes: Change,
-) => Schema.Struct({ doc: Schema.Literal(doc), changes: Schema.Array(changes) });
+) =>
+  Schema.Struct({
+    doc: Schema.Literal(doc),
+    changes: Schema.Array(changes),
+    /** A first visit or device import always loses to an explicit change, even one yet to arrive. */
+    import: Schema.optionalKey(Schema.Literal(true)),
+  });
 
 /** Changes to one document. The server stamps the time. */
 export const PingStateUpdate = Schema.Union([

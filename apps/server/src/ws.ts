@@ -3735,6 +3735,11 @@ const layerWsRpc = (
         const deviceService = yield* DeviceService.DeviceService;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
+        const inboxPages = PingInbox.make(
+          teamRelayChat,
+          pingState,
+          random.uuidV4().pipe(Effect.orDie),
+        );
         const serverCommandId = (tag: string) =>
           random.uuidV4().pipe(
             Effect.orDie,
@@ -4038,8 +4043,9 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayUpdateMyProfile]: (patch) => teamRelayPeople.updateMyProfile(patch),
           [WS_METHODS.teamRelayPingState]: () => pingState.changes,
           [WS_METHODS.teamRelayPingStateUpdate]: (input) => pingState.update(input),
-          [WS_METHODS.teamRelayPingInbox]: (input) =>
-            PingInbox.changes(teamRelayChat, pingState, input),
+          [WS_METHODS.teamRelayPingInbox]: (input) => inboxPages.changes(input),
+          [WS_METHODS.teamRelayPingInboxOlder]: ({ subscriptionId }) =>
+            inboxPages.older(subscriptionId),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>

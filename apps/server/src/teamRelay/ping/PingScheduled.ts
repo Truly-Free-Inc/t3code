@@ -108,19 +108,30 @@ export const sendDue = Effect.fn("PingScheduled.sendDue")(function* (
         claimTime,
       );
     if (!value.eventId) yield* save({ ...value, eventId: event.id }, updatedAt, at);
+    const outsideChannel =
+      value.groupMention &&
+      mentions &&
+      (yield* person.connection.query([
+        { kinds: [KIND.groupMetadata], "#d": [value.groupId] },
+        { kinds: [KIND.threadGrant], "#h": [value.groupId], "#p": [person.me] },
+      ])).some(
+        ({ kind, tags }) => kind === KIND.threadGrant || tags.some(([name]) => name === "dm"),
+      );
     const rejected =
       value.eventId && event.id !== value.eventId
         ? "The original scheduled event could not be recovered."
         : value.groupMention && !mentions
           ? "Group mentions are turned off on this computer."
-          : yield* person.connection.publish(event).pipe(
-              Effect.as(undefined),
-              // A connection loss does not say whether the relay received the event.
-              Effect.catchIf(
-                (e) => e.reason === "refused",
-                (e) => Effect.succeed(e.detail),
-              ),
-            );
+          : outsideChannel
+            ? "You can mention everyone or a group only in a channel."
+            : yield* person.connection.publish(event).pipe(
+                Effect.as(undefined),
+                // A connection loss does not say whether the relay received the event.
+                Effect.catchIf(
+                  (e) => e.reason === "refused",
+                  (e) => Effect.succeed(e.detail),
+                ),
+              );
     yield* save(
       {
         ...value,

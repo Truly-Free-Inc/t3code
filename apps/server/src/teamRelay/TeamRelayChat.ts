@@ -111,7 +111,7 @@ import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 
 type ChatSubscription = TeamRelayChatSubscribeInput & {
-  readonly inbox?: (event: NostrEvent) => boolean;
+  readonly inbox?: (event: NostrEvent | undefined) => boolean;
 };
 
 export class TeamRelayChat extends Context.Service<
@@ -419,6 +419,7 @@ interface LiveUpdate {
   readonly connection: RelayConnection;
   readonly event?: NostrEvent;
   readonly peopleChanged?: boolean;
+  readonly cursorsChanged?: true;
   readonly messages?: ReadonlyArray<TeamRelayChatMessage>;
   readonly ping?: boolean;
   /** A confidential DM opened once on arrival, so every subscription agrees it is new. */
@@ -541,7 +542,7 @@ const make = Effect.gen(function* () {
         const cursorChanges = yield* Queue.sliding<void>(1);
         yield* Stream.fromQueue(cursorChanges).pipe(
           Stream.debounce("500 millis"),
-          Stream.runForEach(() => PubSub.publish(live, { connection })),
+          Stream.runForEach(() => PubSub.publish(live, { connection, cursorsChanged: true })),
           Effect.forkScoped,
         );
         const cursors = yield* openReadCursors(
@@ -1363,7 +1364,9 @@ const make = Effect.gen(function* () {
               Stream.mapEffect((item) => {
                 if (input.inbox) {
                   return Effect.succeed<TeamRelayChatEvent[]>(
-                    item.event && input.inbox(item.event) ? [{ _tag: "overviewChanged" }] : [],
+                    (item.event || item.cursorsChanged) && input.inbox(item.event)
+                      ? [{ _tag: "overviewChanged" }]
+                      : [],
                   );
                 }
                 return Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(

@@ -394,6 +394,11 @@ function createTeamRelayChatAtoms<R, E>(
   });
   return {
     chatOverview,
+    pingInboxOlder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-inbox-older",
+      tag: WS_METHODS.teamRelayPingInboxOlder,
+      scheduler: commandScheduler,
+    }),
     pingInbox: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:team-relay:ping-inbox",
       tag: WS_METHODS.teamRelayPingInbox,
