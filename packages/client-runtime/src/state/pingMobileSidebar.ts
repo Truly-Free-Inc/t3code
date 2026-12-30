@@ -1,3 +1,4 @@
+import { pingSidebarRows, type PingRow } from "./teamRelayMessaging.ts";
 import type { PingStateEntries, PingStateUpdate } from "@t3tools/contracts/pingState";
 import { groupPingRows, type PingSidebarView, type mobilePingList } from "./pingSidebar.ts";
 import { importChanges, readPingSidebar } from "./pingSidebarDocument.ts";
@@ -20,14 +21,7 @@ export function phoneSidebarImport(
   return {
     doc: "sidebar",
     import: true,
-    changes: [
-      ...changes,
-      ...pins.flatMap((key, order) =>
-        Object.hasOwn(entries, "star:" + key) || Object.hasOwn(entries, "place:" + key)
-          ? []
-          : [{ id: `order:${key}` as const, value: { order } }],
-      ),
-    ].filter(({ id }) => !Object.hasOwn(entries, id)),
+    changes: changes.filter(({ id }) => !Object.hasOwn(entries, id)),
   };
 }
 
@@ -64,5 +58,30 @@ export function phoneSections(
   return list.sections.flatMap((section) => {
     const group = groups.get(section.id);
     return group ? [{ ...section, ...group, name: section.name }] : [];
+  });
+}
+
+export function phoneInboxRows(
+  overview: Parameters<typeof pingSidebarRows>[0],
+  rows: readonly PingRow[],
+  pings: Readonly<Record<string, number>> | undefined,
+  selected: string | null,
+) {
+  // pingInbox has already folded live pings into lastActivityAt. Compare against the unmodified overview.
+  const visible = new Map(
+    pingSidebarRows(overview, {}, selected, pings).map((row) => [row.key, row]),
+  );
+  return rows.flatMap((row) => {
+    const shared = visible.get(row.key);
+    if (!shared) return [];
+    return [
+      {
+        ...row,
+        fresh: shared.fresh,
+        unreadCount: shared.unreadCount,
+        mentionCount: shared.mentionCount,
+        badge: row.key === selected ? "" : row.badge || (shared.fresh ? "•" : ""),
+      },
+    ];
   });
 }

@@ -2,6 +2,7 @@ import { PingDrafts } from "./PingDrafts";
 import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
 import { PingLater } from "./PingLater";
 import { usePingMessages } from "./usePingMessages";
+import * as Dialog from "../../components/ui/Dialog";
 import { usePingKeys } from "./PingKeys";
 import { PingFiles, useFileMessage } from "./PingFiles";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,7 +14,10 @@ import {
   type SectionEdit,
   type PingMenuChoice,
 } from "@t3tools/client-runtime/state/ping-sidebar";
-import { phoneSections } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
+import {
+  phoneSections,
+  phoneInboxRows,
+} from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
 import { PingInbox } from "./PingInbox";
 import { usePingSidebar } from "./usePingSidebar";
 import { PingSidebarOptions, useRowOrder } from "./PingSidebarOptions";
@@ -70,7 +74,7 @@ export function MessagingScreen() {
       </>
     );
   }
-  return <ConversationList environmentId={environmentId} />;
+  return <ConversationList key={environmentId} environmentId={environmentId} />;
 }
 
 function MessagingEmpty() {
@@ -125,7 +129,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const activity = useAtomValue(pingActivity(scope));
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
   const on = usePingFeatures(environmentId);
-  const act = useAtomCommand(teamRelayEnvironment.chatAction);
+  const act = useAtomCommand(teamRelayEnvironment.chatAction, { reportFailure: false });
   const [filter, setFilter] = useState("all");
   const [editor, edit] = useState<SectionEdit | null>(null);
   const open = (conversationKey: string, thread?: string) =>
@@ -148,7 +152,9 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   }
   const data = overview.data;
   const inbox = pingInbox(data, live.data, now, prefs, query, gt`You`, gt`Attachment`, cards);
-  const rows = inbox.flatMap((group) => group.rows);
+  const visible = inbox.flatMap((group) => group.rows);
+  const rows =
+    synced && !query.trim() ? phoneInboxRows(data, visible, live.data?.pings, null) : visible;
   const input: Parameters<typeof mobilePingList>[0] = {
     rows,
     overview: data,
@@ -216,7 +222,14 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
     actions.push({
       id: "read",
       title: gt`Mark all as read`,
-      select: () => void act({ environmentId, input: { _tag: "markAllRead" } }),
+      select: async () => {
+        const result = await act({ environmentId, input: { _tag: "markAllRead" } });
+        if (result._tag === "Failure")
+          Dialog.alert(
+            gt`Couldn't mark everything read`,
+            chatFailure(result, gt`Try again.`) ?? undefined,
+          );
+      },
     });
   const view =
     filter === "drafts" && outbox

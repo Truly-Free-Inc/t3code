@@ -162,7 +162,7 @@ export function MessagingComposer(props: {
 
   const handleChangeText = (next: string) => {
     setDraft(next);
-    if (next.trim().length > 0) props.onTyping?.();
+    if (next.trim().length > 0 && !(active && next.startsWith("/"))) props.onTyping?.();
   };
 
   const replaceDraft = (next: FormattedDraft) => {
@@ -174,7 +174,7 @@ export function MessagingComposer(props: {
   const applyFormat = (action: MessagingFormatAction) => {
     replaceDraft(applyMessagingFormat(draft, selection.current, action));
     inputRef.current?.focus();
-    props.onTyping?.();
+    if (!(active && draft.startsWith("/"))) props.onTyping?.();
   };
 
   const triggerMention = () => {

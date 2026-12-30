@@ -1,4 +1,5 @@
 import { HuddleStatus, PreviewSetting, PingSummaryPanel } from "./PingContent";
+import { phoneInboxRows } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
 import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { usePingKeys, PingViewSheet, type ViewName } from "./PingKeys";
 import { PingControls } from "./PingControls";
@@ -10,6 +11,7 @@ import {
   PingTabs,
   useFileMessage,
   usePingTransfer,
+  usePinMessage,
   type PingTab,
 } from "./PingFiles";
 import { useAtomValue } from "@effect/atom-react";
@@ -258,18 +260,22 @@ function Conversation(props: {
         gt`Attachment`,
         cards,
       ).flatMap((s) => s.rows);
-      return groupPingRows(rows, layout, {
-        searching: false,
-        selected: props.conversationKey,
-        view: synced
-          ? {
-              settings: synced.settings,
-              activityKnown: !!overview.activityKnown,
-              now: presenceNow,
-              drafts: new Set(activity.read().drafts.map((d) => d.key)),
-            }
-          : undefined,
-      });
+      return groupPingRows(
+        synced ? phoneInboxRows(overview, rows, live.data?.pings, props.conversationKey) : rows,
+        layout,
+        {
+          searching: false,
+          selected: props.conversationKey,
+          view: synced
+            ? {
+                settings: synced.settings,
+                activityKnown: !!overview.activityKnown,
+                now: presenceNow,
+                drafts: new Set(activity.read().drafts.map((d) => d.key)),
+              }
+            : undefined,
+        },
+      );
     },
     setView,
   );
@@ -280,7 +286,7 @@ function Conversation(props: {
     !!channel?.member &&
     !channel.archived &&
     !repliesOnly;
-  const setPin = useAtomCommand(teamRelayEnvironment.pingPinsSet);
+  const setPin = usePinMessage(environmentId);
   const transfer = usePingTransfer(environmentId);
   const fileMessage = useFileMessage(environmentId, (conversationKey, thread) =>
     navigation.dispatch(
@@ -370,11 +376,12 @@ function Conversation(props: {
 
   const openThread = (messageId: string) => {
     const item = items.find((item) => item.id === messageId);
-    activity.visitThread(
-      props.conversationKey,
-      messageId,
-      item?.kind === "message" ? item.message.content : "",
-    );
+    if (!on("threads"))
+      activity.visitThread(
+        props.conversationKey,
+        messageId,
+        item?.kind === "message" ? item.message.content : "",
+      );
     navigation.dispatch(
       StackActions.push("MessagingConversation", {
         environmentId,
@@ -878,14 +885,7 @@ function Conversation(props: {
                   size="compact"
                   onPress={() => {
                     setMenuMessage(null);
-                    void setPin({
-                      environmentId,
-                      input: {
-                        groupId,
-                        eventId: menuMessage.id,
-                        pinned: !channel?.pins?.includes(menuMessage.id),
-                      },
-                    });
+                    void setPin(groupId, menuMessage.id, !channel?.pins?.includes(menuMessage.id));
                   }}
                 />
               ) : null}

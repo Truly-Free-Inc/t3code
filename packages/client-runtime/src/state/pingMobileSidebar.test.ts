@@ -1,5 +1,6 @@
+import { pingInbox } from "./teamRelayMessaging.ts";
 import { describe, expect, it } from "vite-plus/test";
-import { phoneSidebar, phoneSidebarImport } from "./pingMobileSidebar.ts";
+import { phoneInboxRows, phoneSidebar, phoneSidebarImport } from "./pingMobileSidebar.ts";
 import { EMPTY_MESSAGING_PREFS } from "./teamRelayMessagingActions.ts";
 import { messagingLayout } from "./teamRelayMessagingPrefs.ts";
 
@@ -38,7 +39,32 @@ describe("phone sidebar migration", () => {
       "mute:g:general",
     ]);
     const fresh = phoneSidebarImport({}, device, scope, new Set(["g:general", "g:plans"]));
-    expect(fresh.changes).toContainEqual({ id: "order:g:general", value: { order: 0 } });
+    expect(fresh.changes.some((c) => c.id.startsWith("order:"))).toBe(false);
     expect(fresh.changes).toContainEqual({ id: "star:g:general", value: { starred: true } });
+  });
+});
+
+it("uses the overview before live pings when marking confidential rows fresh and omits unjoined channels", () => {
+  const overview = {
+    me: "me",
+    people: [],
+    confidentialMode: true,
+    confidentialPeers: [{ peer: "person", lastActivityAt: 10 }],
+    channels: [
+      {
+        groupId: "other",
+        name: "Other",
+        member: false,
+        kind: "public" as const,
+        members: [],
+        lastActivityAt: 1,
+      },
+    ],
+  };
+  const rows = pingInbox(overview, null, 0, device, "", "You", "File").flatMap((s) => s.rows);
+  const synced = phoneInboxRows(overview, rows, { "c:person": 11 }, null);
+  expect(synced).toMatchObject([{ key: "c:person", fresh: true, badge: "•" }]);
+  expect(phoneInboxRows(overview, rows, { "c:person": 11 }, "c:person")[0]).toMatchObject({
+    fresh: false,
   });
 });

@@ -1,3 +1,4 @@
+import { githubEmojiMap } from "@t3tools/client-runtime/pull-request-markdown";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   parsePingCommand,
@@ -85,7 +86,7 @@ export function usePingCommands({
         supported.has(id),
       )
     : [];
-  const bots = on("messageActions") && allowed ? pingBotCommands(channel?.botCommands) : [];
+  const bots = slash && allowed ? pingBotCommands(channel?.botCommands) : [];
   const list = [...commands, ...bots];
   const say = (text: string, tone: PingLocalReply["tone"] = "info") => {
     const reply = { id: newClientOperationId(), text, tone };
@@ -144,7 +145,7 @@ export function usePingCommands({
       case "help":
         return say(list.map((c) => "/" + c.name + " · " + m(c.help)).join("\n"));
       case "status": {
-        const status = parsePingStatus(args, () => undefined);
+        const status = parsePingStatus(args, (code) => githubEmojiMap().get(code));
         if (status === "too-long") return error(gt`That status is too long.`);
         const result = await profile({ environmentId, input: { status } });
         return result._tag === "Success"
@@ -215,6 +216,8 @@ export function usePingCommands({
         if (!people.length || rest) return error(gt`No match for ${{ name: rest || args }}.`);
         const keys = people.map((p) => p.pubkey);
         if (command.id === "invite" && channel) {
+          const barred = people.find((person) => person.botCanJoinChannels === false);
+          if (barred) return error(gt`${{ name: barred.displayName }} can't be added to channels.`);
           const adding = keys.filter((k) => !channel.members.includes(k));
           if (!adding.length) return error(gt`They're already in this channel.`);
           return (
