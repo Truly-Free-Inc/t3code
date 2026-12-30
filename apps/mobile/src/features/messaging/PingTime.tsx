@@ -34,7 +34,7 @@ export function PingTime({
       return;
     }
     setBusy(true);
-    if (reminder) void runtime.runPromiseExit(requestAgentNotificationPermission);
+    if (reminder) await runtime.runPromiseExit(requestAgentNotificationPermission);
     if (await choose(at)) close();
     setBusy(false);
   };

@@ -23,7 +23,7 @@ import { noDocument } from "./usePingMessages";
 
 export function PingDrafts(props: MessageViewProps & { environmentId: EnvironmentId }) {
   const {
-    messages: { scheduled, drafts, writing, activity },
+    messages: { scheduled, drafts, writing, activity, conflicts, setConflicts },
     overview,
     open,
     environmentId,
@@ -42,7 +42,14 @@ export function PingDrafts(props: MessageViewProps & { environmentId: Environmen
   );
   const tabs = { drafts: gt`Drafts`, scheduled: gt`Scheduled`, sent: gt`Sent` };
   const unsent = [
-    ...Object.values(writing ?? {})
+    ...[
+      ...Object.values(writing ?? {}).filter((e) => !conflicts.has(e.id)),
+      ...Array.from(drafts ? conflicts : [], ([id, value]) => ({
+        id,
+        value,
+        updatedAt: value.updatedAt,
+      })),
+    ]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .flatMap(({ id, value, updatedAt }) =>
         value
@@ -124,7 +131,13 @@ export function PingDrafts(props: MessageViewProps & { environmentId: Environmen
                 tone="text"
                 label={gt`Discard`}
                 onPress={() => {
-                  if (d.stamp === null) activity.drafts.delete(d.id);
+                  if (conflicts.has(d.id))
+                    setConflicts((before) => {
+                      const next = new Map(before);
+                      next.delete(d.id);
+                      return next;
+                    });
+                  else if (d.stamp === null) activity.drafts.delete(d.id);
                   else
                     activity.drafts.queue.put(
                       { id: d.id, value: null, expectedUpdatedAt: d.stamp },
@@ -257,9 +270,9 @@ function ScheduledRow({
             />
           </>
         ) : null}
-        {sent || (own && (!sending || message.retryAt)) ? (
+        {sent || !own || !sending || message.retryAt ? (
           <Button
-            label={sent ? gt`Remove` : gt`Cancel message`}
+            label={sent || !own ? gt`Remove` : gt`Cancel message`}
             size="compact"
             tone="text"
             onPress={() => void change(null)}

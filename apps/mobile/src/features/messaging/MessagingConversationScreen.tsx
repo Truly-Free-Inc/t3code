@@ -732,7 +732,6 @@ function Conversation(props: {
               }
               onSend={async ({
                 bot,
-                replyTo,
                 groups: mentionFields,
                 content,
                 attachments,
@@ -799,9 +798,7 @@ function Conversation(props: {
                                 alsoToChannel,
                                 ...(replyingTo !== null && replyingTo.id !== rootId
                                   ? { replyTo: replyingTo.id }
-                                  : replyTo
-                                    ? { replyTo }
-                                    : {}),
+                                  : {}),
                               }),
                         },
                     gt`Couldn't send the message.`,

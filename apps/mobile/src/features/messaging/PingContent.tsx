@@ -20,6 +20,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Image, Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
 import { NativeSwitch } from "../../components/ui/NativeSwitch";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
@@ -34,7 +35,7 @@ export function PreviewSetting({ environmentId }: { environmentId: EnvironmentId
   const gt = useGT();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const allowed = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
-  const update = useAtomCommand(serverEnvironment.updateSettings);
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const on = usePingFeatures(environmentId);
   if (!on("linkPreviews") || !config) return null;
   return (
@@ -47,9 +48,13 @@ export function PreviewSetting({ environmentId }: { environmentId: EnvironmentId
         accessibilityLabel={gt`Link previews`}
         disabled={!allowed || isManagedSettingPath(config.managedPolicy, "messagingLinkPreviews")}
         value={config.settings.messagingLinkPreviews}
-        onValueChange={(value) =>
-          void update({ environmentId, input: { patch: { messagingLinkPreviews: value } } })
-        }
+        onValueChange={async (value) => {
+          const failure = chatFailure(
+            await update({ environmentId, input: { patch: { messagingLinkPreviews: value } } }),
+            gt`Couldn’t change the link preview setting.`,
+          );
+          if (failure) Dialog.alert(failure);
+        }}
       />
     </View>
   );
@@ -67,7 +72,7 @@ export function LinkCards({
     (config) => config?.settings.messagingLinkPreviews === true,
   );
   const allowed = useAtomValue(relay.hidePingLinkPreviews.permissionAtom(environmentId));
-  const hide = useAtomCommand(relay.hidePingLinkPreviews);
+  const hide = useAtomCommand(relay.hidePingLinkPreviews, { reportFailure: false });
   if (!enabled) return null;
   const links = messagePreviewLinks(message);
   if (!links.length) return null;
@@ -88,9 +93,16 @@ export function LinkCards({
           tone="text"
           size="compact"
           label={hidden ? gt`Show link previews` : gt`Hide link previews`}
-          onPress={() =>
-            void hide({ environmentId, input: { groupId, eventId: message.id, hidden: !hidden } })
-          }
+          onPress={async () => {
+            const failure = chatFailure(
+              await hide({
+                environmentId,
+                input: { groupId, eventId: message.id, hidden: !hidden },
+              }),
+              gt`Couldn’t change the link previews.`,
+            );
+            if (failure) Dialog.alert(failure);
+          }}
         />
       ) : null}
     </View>
@@ -255,7 +267,11 @@ export function PingSummaryPanel({
             </Text>
           ) : null}
           {summary.truncated ? <Text>{gt`Older messages were left out.`}</Text> : null}
-          {!summary.messageCount ? <Text>{gt`No messages in this range.`}</Text> : null}
+          {!summary.messageCount ? (
+            <Text>{gt`No messages in this range.`}</Text>
+          ) : !summary.points.length ? (
+            <Text>{gt`Nothing to report in this range.`}</Text>
+          ) : null}
           {summary.points.map((point) => (
             <View key={point.text + point.messages.map((m) => m.eventId).join()} className="gap-1">
               <Text selectable>{point.text}</Text>

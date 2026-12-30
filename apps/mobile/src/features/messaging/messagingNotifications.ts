@@ -1,4 +1,4 @@
-import { phoneReminderAlerts } from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
+import { reconcilePhoneAlarms } from "./pingPhoneAlarms";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { phoneSidebar } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
@@ -9,7 +9,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Notifications from "expo-notifications";
 import { getMessages, msg } from "gt-react-native";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { environmentServerConfigsAtom } from "../../state/server";
 import { buildMessagingNotificationContent } from "./messagingNotificationContent";
@@ -71,13 +71,15 @@ async function scheduleLocalMessagingNotification(input: {
 
 /** Signing out: message alerts and due reminders already in the tray show the account's messages. */
 export async function dismissMessagingNotifications(): Promise<void> {
+  await reconcilePhoneAlarms(null);
   const presented = await Notifications.getPresentedNotificationsAsync();
   await Promise.all(
     presented
       .filter(
         ({ request }) =>
           typeof request.content.data?.conversationKey === "string" ||
-          request.identifier.startsWith("ping-later:"),
+          request.identifier.startsWith("ping-later:") ||
+          request.identifier.startsWith("ping-scheduled:"),
       )
       .map(({ request }) => Notifications.dismissNotificationAsync(request.identifier)),
   );
@@ -94,7 +96,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
   // Reconnecting replays recent messages, so what was already handled is remembered by id.
   const handled = new Set<string>();
 
-  const delivered = new Map<string, Map<string, number>>();
+  const delivered = new Map<string, number>();
   const stopWatching = () => {
     watching?.stop();
     watching = null;
@@ -108,44 +110,32 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     const subscribedAt = teamRelayEnvironment.pingSubscribedAt(environmentId);
     let started: number | undefined;
     let stopLater: (() => void) | undefined;
-    let enabled = false;
-    const cancelled = new Set<string>();
+    let enabled: boolean | undefined;
+    let scheduledEnabled = false;
+    const scheduled = teamRelayEnvironment.pingDocument(environmentId, "scheduled");
+    let stopScheduled: (() => void) | undefined;
     const reconcile = () => {
-      if (!enabled || !overview) return;
+      if (!overview || enabled === undefined) return;
+      void reconcilePhoneAlarms({
+        environmentId,
+        scope: pingScope(environmentId, overview.me),
+        entries: enabled ? registry.get(later) : "off",
+      });
+    };
+    const active = AppState.addEventListener("change", (state) => {
+      if (state === "active") reconcile();
+    });
+    const failures = () => {
+      if (!scheduledEnabled || !overview) return;
       started ??= registry.get(subscribedAt) ?? undefined;
-      const items = registry.get(later);
-      if (!items || started === undefined) return;
-      const device = readMessagingPrefs();
+      if (started === undefined) return;
       const scope = pingScope(environmentId, overview.me);
-      const seen = delivered.get(scope) ?? new Map<string, number>();
-      delivered.set(scope, seen);
-      for (const alarm of device.reminders) {
-        const entry = items[alarm.messageId];
-        if (
-          entry &&
-          !cancelled.has(alarm.messageId) &&
-          alarm.remindAt > Date.now() &&
-          (entry.value?.state !== "in_progress" || entry.value.remindAt !== alarm.remindAt)
-        ) {
-          cancelled.add(alarm.messageId);
-          void Notifications.cancelScheduledNotificationAsync(
-            "messaging-reminder:" + alarm.messageId,
-          ).catch(() => cancelled.delete(alarm.messageId));
-        }
-      }
-      // A later edit of a reminder already settled before this subscription isn't a new delivery.
-      for (const { id, updatedAt, value } of Object.values(items)) {
-        if (updatedAt < started && value?.notifiedBy && value.remindAt !== undefined)
-          seen.set(id, value.remindAt);
-      }
-      for (const { id, at, value } of phoneReminderAlerts(
-        items,
-        overview.me,
-        started,
-        device,
-        seen,
-      )) {
-        seen.set(id, at);
+      for (const { id, value, updatedAt } of Object.values(registry.get(scheduled) ?? {})) {
+        if (value?.state !== "failed" || value.hostKey !== overview.me || updatedAt < started)
+          continue;
+        const identifier = "ping-scheduled:" + scope + ":" + id;
+        if (delivered.get(identifier) === updatedAt) continue;
+        delivered.set(identifier, updatedAt);
         if (
           registry.get(environmentServerConfigsAtom).get(environmentId)?.settings
             .messagingDoNotDisturb
@@ -155,14 +145,15 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
           if (!(await Notifications.getPermissionsAsync()).granted) return;
           await ensureAndroidMessagingChannel();
           const m = await getMessages();
-          if (!enabled || !overview || scope !== pingScope(environmentId, overview.me)) return;
+          if (!scheduledEnabled || !overview || scope !== pingScope(environmentId, overview.me))
+            return;
           await Notifications.scheduleNotificationAsync({
-            identifier: "ping-later:" + scope + ":" + id + ":" + at,
+            identifier,
             content: {
-              title: m(msg("Ping reminder")),
-              body: value.text || m(msg("Open Later to see your saved message.")),
+              title: m(msg("Scheduled message failed")),
+              body: value.error || m(msg("No room to send.")),
               sound: true,
-              data: { environmentId, conversationKey: value.conversationKey },
+              data: { environmentId, conversationKey: "g:" + value.groupId },
             },
             trigger: Platform.OS === "android" ? { channelId: MESSAGING_ANDROID_CHANNEL_ID } : null,
           });
@@ -173,8 +164,11 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     const stopOverview = registry.subscribe(
       teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
       (result) => {
+        const previous = overview?.me;
         overview = valueOf(result);
+        if (overview?.me === previous) return;
         reconcile();
+        failures();
       },
       { immediate: true },
     );
@@ -183,17 +177,26 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     const stopSettings = registry.subscribe(
       environmentServerConfigsAtom,
       (configs) => {
-        enabled = isPingFeatureOn(configs.get(environmentId), "later");
-        if (enabled && !stopLater) {
-          const stopStart = registry.subscribe(subscribedAt, reconcile, { immediate: true });
-          const stopItems = registry.subscribe(later, reconcile, { immediate: true });
-          stopLater = () => {
-            stopStart();
-            stopItems();
-          };
-        } else if (!enabled) {
+        const config = configs.get(environmentId);
+        if (!config) return;
+        const next = isPingFeatureOn(config, "later");
+        if (enabled !== next) {
+          enabled = next;
           stopLater?.();
-          stopLater = undefined;
+          stopLater = enabled ? registry.subscribe(later, reconcile) : undefined;
+          reconcile();
+        }
+        scheduledEnabled = isPingFeatureOn(config, "scheduledSend");
+        if (scheduledEnabled && !stopScheduled) {
+          const stopStart = registry.subscribe(subscribedAt, failures, { immediate: true });
+          const stopEntries = registry.subscribe(scheduled, failures, { immediate: true });
+          stopScheduled = () => {
+            stopStart();
+            stopEntries();
+          };
+        } else if (!scheduledEnabled) {
+          stopScheduled?.();
+          stopScheduled = undefined;
           started = undefined;
         }
         if (isPingFeatureOn(configs.get(environmentId), "sidebar"))
@@ -257,7 +260,10 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     watching = {
       environmentId,
       stop: () => {
-        enabled = false;
+        enabled = undefined;
+        scheduledEnabled = false;
+        active.remove();
+        stopScheduled?.();
         stopLater?.();
         stopSettings();
         stopSidebar?.();

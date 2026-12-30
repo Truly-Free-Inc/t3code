@@ -121,16 +121,14 @@ export function PingLater({ messages: { items, save }, overview, open, source }:
                 <Button
                   label={gt`Done`}
                   size="compact"
-                  onPress={() => void change(id, { ...setReminder(value, null), state: "done" })}
+                  onPress={() => void change(id, { ...value, state: "done" })}
                 />
               )}
               {tab !== "archived" ? (
                 <Button
                   label={gt`Archive`}
                   size="compact"
-                  onPress={() =>
-                    void change(id, { ...setReminder(value, null), state: "archived" })
-                  }
+                  onPress={() => void change(id, { ...value, state: "archived" })}
                 />
               ) : null}
               {!key?.startsWith("c:") ? (

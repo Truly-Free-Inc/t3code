@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { savedItem, savedMessages, setReminder } from "@t3tools/client-runtime/state/ping-later";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { messagingSections } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -8,7 +8,7 @@ import {
   type ReminderPreset,
 } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PingStateUpdate } from "@t3tools/contracts/pingState";
+import type { PingDraft as WireDraft } from "@t3tools/contracts/pingState";
 import type { TeamRelayChatOverview, TeamRelayChatMessage } from "@t3tools/contracts/teamRelayChat";
 import * as Atom from "effect/reactivity/Atom";
 import { File, Paths } from "expo-file-system";
@@ -22,9 +22,17 @@ import * as Dialog from "../../components/ui/Dialog";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import { runtime } from "../../lib/runtime";
 import { flipSavedMessage, remindAboutMessage, useMessagingPrefs } from "./messagingPrefsStore";
-import { teamRelayEnvironment as relay, usePingFeatures, usePingUpdate } from "./messagingState";
+import {
+  teamRelayEnvironment as relay,
+  usePingFeatures,
+  usePingUpdate,
+  usePingWrite,
+} from "./messagingState";
 
 export const noDocument = Atom.make(null);
+export const phoneConflicts = Atom.family((_scope: string) =>
+  Atom.make<ReadonlyMap<string, WireDraft>>(new Map()).pipe(Atom.keepAlive),
+);
 const importing = new Set<string>();
 const imported = new Set<string>();
 
@@ -45,18 +53,21 @@ export function usePingMessages(
   const writing = useAtomValue(drafts ? relay.pingDocument(environmentId, "drafts") : noDocument);
   const status = useAtomValue(later || drafts ? relay.pingSyncStatus(environmentId) : noDocument);
   const save = usePingUpdate(environmentId);
+  const write = usePingWrite(environmentId);
+  const [conflicts, setConflicts] = useAtom(phoneConflicts(scope));
   const migrate = useEffectEvent(() => {
     if (!overview) return;
-    const copy = (doc: "later" | "drafts", make: () => PingStateUpdate) => {
+    const copy = (doc: "later" | "drafts", make: () => Promise<string | false>) => {
       const key = doc + "-" + encodeURIComponent(scope);
       if (importing.has(key) || imported.has(key)) return;
       importing.add(key);
       const run = async () => {
         const marker = new File(Paths.document, "ping-import-" + key);
         if (!marker.exists) {
-          const input = make();
-          if (input.changes.length && (await save(input)) !== "saved") return;
+          const data = await make();
+          if (data === false) return;
           marker.create({ overwrite: true });
+          if (data) marker.write(data);
         }
         imported.add(key);
       };
@@ -67,16 +78,49 @@ export function usePingMessages(
         .finally(() => importing.delete(key));
     };
     if (items)
-      copy("later", () =>
-        phoneLaterImport(
+      copy("later", async () => {
+        const {
+          input,
+          reminders,
+          imported: alarms,
+        } = phoneLaterImport(
           device,
           new Set(messagingSections(overview).flatMap((s) => s.rows.map((r) => r.key))),
           items,
           Date.now(),
-        ),
-      );
+        );
+        const accepted = new Map<string, number>();
+        for (const changes of [input, reminders]) {
+          if (!changes.changes.length) continue;
+          const result = await write(changes, false, true);
+          if (typeof result === "string" || result.doc !== "later") return false;
+          for (const { id, value } of result.entries)
+            if (value?.remindAt) accepted.set(id, value.remindAt);
+        }
+        return JSON.stringify(alarms.filter(([id, at]) => accepted.get(id) === at));
+      });
     if (writing)
-      copy("drafts", () => phoneDraftImport(activity.drafts.entries(), writing, Date.now()));
+      copy("drafts", async () => {
+        const source = Array.from(activity.drafts.entries()).filter(([key]) =>
+          key.startsWith("g:"),
+        );
+        const { input, conflicts: held } = phoneDraftImport(source, writing, Date.now());
+        if (input.changes.length) {
+          const result = await write(input);
+          if (typeof result === "string" || result.doc !== "drafts") return false;
+          const synced = new Map(result.entries.map((e) => [e.id, e.value]));
+          for (const { id, value } of input.changes)
+            if (value && synced.get(id)?.text !== value.text) held.push({ id, value });
+        }
+        if (held.length)
+          setConflicts(
+            (previous) =>
+              new Map([...previous, ...held.map(({ id, value }) => [id, value] as const)]),
+          );
+        for (const [key, draft] of source)
+          if (activity.drafts.get(key) === draft) activity.drafts.delete(key);
+        return "";
+      });
   });
   const gotItems = !!items;
   const gotWriting = !!writing;
@@ -87,7 +131,18 @@ export function usePingMessages(
       if (gotItems || gotWriting) migrate();
     }
   }, [status, gotItems, gotWriting, activity]);
-  return { later, drafts, scheduled, items, writing, activity, save, device };
+  return {
+    later,
+    drafts,
+    scheduled,
+    items,
+    writing,
+    activity,
+    save,
+    device,
+    conflicts,
+    setConflicts,
+  };
 }
 
 export function useMessageSaves(
@@ -126,7 +181,7 @@ export function useMessageSaves(
       return;
     }
     if (!items) return failure(gt`Wait for Later to finish syncing.`);
-    if (at !== null) void runtime.runPromiseExit(requestAgentNotificationPermission);
+    if (at !== null) await runtime.runPromiseExit(requestAgentNotificationPermission);
     const existing = items[message.id];
     const current = existing?.value ?? savedItem(entry);
     const value = at !== null ? setReminder(current, at) : existing?.value ? null : current;

@@ -82,7 +82,6 @@ export function MessagingComposer(props: {
   }) => Promise<TeamRelayAttachment | null>;
   readonly onSend: (send: {
     readonly bot?: string;
-    readonly replyTo?: string;
     readonly groups: ReturnType<typeof pingGroupMentionFields>;
     readonly content: string;
     readonly attachments: ReadonlyArray<TeamRelayAttachment>;
@@ -107,13 +106,17 @@ export function MessagingComposer(props: {
   const { text: draft, picked, attachments, alsoToChannel = false } = current;
   const setDraft = (text: string) => {
     if (!text) commands.select(null);
-    change({
-      text,
-      ...(!text ? { picked: [] } : {}),
-      ...(props.rootId && props.replyingTo && props.replyingTo.id !== props.rootId
-        ? { replyTo: props.replyingTo.id }
-        : {}),
-    });
+    change(
+      {
+        text,
+        ...(!text ? { picked: [] } : {}),
+        ...(props.rootId && props.replyingTo && props.replyingTo.id !== props.rootId
+          ? { replyTo: props.replyingTo.id }
+          : {}),
+      },
+      false,
+      !props.replyingTo,
+    );
   };
   const [choosing, choose] = useState(false);
   const save = usePingUpdate(environmentId);
@@ -188,7 +191,7 @@ export function MessagingComposer(props: {
     if (asset === undefined) return;
     if (props.streamUpload) {
       const uploaded = await props.streamUpload(asset);
-      if (uploaded) change({ attachments: [...attachments, uploaded] });
+      if (uploaded) change((latest) => ({ attachments: [...latest.attachments, uploaded] }));
       return;
     }
     if ((asset.size ?? 0) > MESSAGING_ATTACHMENT_MAX_BYTES) {
@@ -201,7 +204,7 @@ export function MessagingComposer(props: {
       mime: asset.mimeType ?? "application/octet-stream",
       dataBase64,
     });
-    if (uploaded !== null) change({ attachments: [...attachments, uploaded] });
+    if (uploaded !== null) change((latest) => ({ attachments: [...latest.attachments, uploaded] }));
   };
 
   const send = async () => {
@@ -215,7 +218,6 @@ export function MessagingComposer(props: {
       typeof outcome === "boolean" ||
       (await props.onSend({
         content: outcome.content,
-        ...(current.replyTo ? { replyTo: current.replyTo } : {}),
         ...(outcome.bot ? { bot: outcome.bot } : {}),
         groups:
           outcome.bot || props.editing
@@ -254,7 +256,7 @@ export function MessagingComposer(props: {
       return false;
     }
     const quote = props.replyingTo;
-    const replyTo = quote && quote.id !== props.rootId ? quote.id : current.replyTo;
+    const replyTo = quote && quote.id !== props.rootId ? quote.id : undefined;
     const content = quote
       ? formatQuoteReply(
           displayName(quote.author, props.overview.people),

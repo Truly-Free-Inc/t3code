@@ -306,7 +306,7 @@ export function usePingCommands({
             ? say(gt`Scheduled for ${{ time }}. Your computer sends the reminder when it's online.`)
             : error(chatFailure(result, gt`Couldn't schedule this reminder.`) ?? gt`Try again.`);
         }
-        void runtime.runPromiseExit(requestAgentNotificationPermission);
+        await runtime.runPromiseExit(requestAgentNotificationPermission);
         const result = await update({
           environmentId,
           input: {

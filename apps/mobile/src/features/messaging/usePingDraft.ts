@@ -18,14 +18,14 @@ import { isTeamRelayError } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PingDraft as WireDraft } from "@t3tools/contracts/pingState";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
-import * as Atom from "effect/reactivity/Atom";
+
 import { useGT } from "gt-react-native";
 import { useRef, useState, useSyncExternalStore } from "react";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { teamRelayEnvironment as relay, usePingFeatures } from "./messagingState";
-import { noDocument } from "./usePingMessages";
+import { noDocument, phoneConflicts } from "./usePingMessages";
 
 export function useDraftWriter(environmentId: EnvironmentId) {
   const update = useAtomCommand(relay.updatePingState, { reportFailure: false });
@@ -40,9 +40,6 @@ export function useDraftWriter(environmentId: EnvironmentId) {
   return save;
 }
 
-const conflicts = Atom.family((_scope: string) =>
-  Atom.make<WireDraft | null>(null).pipe(Atom.keepAlive),
-);
 const idle = () => () => {};
 
 export function usePingDraft(
@@ -65,8 +62,15 @@ export function usePingDraft(
     (entries) => (entries === null ? undefined : (entries[id] ?? null)),
   );
   const queued = useSyncExternalStore(queue?.subscribe ?? idle, () => queue?.get(id));
-  const [held, keep] = useAtom(conflicts(activity.drafts.scope + ":" + id));
-  const conflict = sync ? held : null;
+  const [held, setHeld] = useAtom(phoneConflicts(activity.drafts.scope));
+  const conflict = sync ? held.get(id) : null;
+  const keep = (value: WireDraft | null) =>
+    setHeld((before) => {
+      const next = new Map(before);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
   const blank: PingDraft = { text: edit ?? "", picked: [], attachments: [] };
   const [local, setLocal] = useState<{ sync: boolean; value: PingDraft } | null>(null);
   const typed = useRef<{ sync: boolean; value: PingDraft; version: DraftVersion } | null>(null);
@@ -101,9 +105,15 @@ export function usePingDraft(
       );
     });
   };
-  const change = (patch: Partial<PingDraft>, clear = false, clearReply = false) => {
+  const change = (
+    update: Partial<PingDraft> | ((draft: PingDraft) => Partial<PingDraft>),
+    clear = false,
+    clearReply = false,
+  ) => {
     const previous = typed.current?.sync === sync ? typed.current : null;
-    const value = clear ? blank : { ...(previous?.value ?? current), ...patch };
+    const latest = previous?.value ?? current;
+    const patch = typeof update === "function" ? update(latest) : update;
+    const value = clear ? blank : { ...latest, ...patch };
     if (clearReply) delete value.replyTo;
     const version = previous?.version ??
       queue?.version(id) ?? {

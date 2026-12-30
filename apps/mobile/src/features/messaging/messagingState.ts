@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/team-relay";
 import {
   squashAtomCommandFailure,
+  isEnvironmentRpcUnavailable,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { cardKeys } from "@t3tools/client-runtime/state/team-relay-people";
@@ -84,13 +85,24 @@ export function usePingFeatures(environmentId: EnvironmentId) {
 }
 
 export function usePingUpdate(environmentId: EnvironmentId) {
+  const write = usePingWrite(environmentId);
+  return async (input: PingStateUpdate, retry = false) => {
+    const result = await write(input, retry);
+    return typeof result === "string" ? result : ("saved" as const);
+  };
+}
+export function usePingWrite(environmentId: EnvironmentId) {
   const gt = useGT();
   const update = useAtomCommand(teamRelayEnvironment.updatePingState, { reportFailure: false });
-  return async (input: PingStateUpdate, retry = false) => {
+  return async (input: PingStateUpdate, retry = false, background = false) => {
     const result = await update({ environmentId, input });
-    if (result._tag === "Success") return "saved" as const;
+    if (result._tag === "Success") return result.value;
     const error = squashAtomCommandFailure(result);
-    if (input.import && isTeamRelayError(error) && error.reason === "unreachable")
+    if (
+      (input.import || background) &&
+      (isEnvironmentRpcUnavailable(error) ||
+        (isTeamRelayError(error) && error.reason === "unreachable"))
+    )
       return "failed" as const;
     if (retry && isTeamRelayError(error) && error.reason === "conflict") return "conflict" as const;
     Dialog.alert(
