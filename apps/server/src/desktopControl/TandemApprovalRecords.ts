@@ -38,6 +38,8 @@ export interface ApprovalRecord {
   readonly by?: By;
   /** When the bubble did it, null if it only tried. The next time needs newer words. */
   readonly done?: number | null;
+  /** The Hub asks, in the words of the call that was refused. */
+  readonly tried?: true;
 }
 
 /** A bubble took the steps it had approvals for. */
@@ -69,6 +71,8 @@ export interface Beside {
   readonly others: ReadonlyArray<Step>;
   /** It adds to the bubble's work, so a new recipient comes on top. */
   readonly adds: boolean;
+  /** The bubble tried it, and the model did not say what to do about it. */
+  readonly tried?: true;
 }
 
 const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
@@ -79,7 +83,7 @@ export const ask = (
   bubbleId: string,
   step: Step,
   newId: string,
-  { others, adds }: Beside = { others: [], adds: false },
+  { others, adds, tried }: Beside = { others: [], adds: false },
 ): Records => {
   const pending = records.filter(
     (record) =>
@@ -93,13 +97,17 @@ export const ask = (
   );
   const known =
     pending.find(({ approval }) => approval.to === step.to) ??
-    (adds ? undefined : pending.find(({ approval }) => approval.what === step.what));
+    (adds
+      ? undefined
+      : (pending.find(({ approval }) => approval.what === step.what) ??
+        // A call often names its recipient by an id, so the model's own words are its next version.
+        pending.find((record) => record.tried)));
   if (known === undefined) {
     const approval = { id: newId, bubbleId, version: 1, ...stepOf(step) };
-    return [...records, { approval, versions: [stepOf(step)] }];
+    return [...records, { approval, versions: [stepOf(step)], ...(tried && { tried }) }];
   }
   if (sameStep(known.approval, step)) return records;
-  const { held, ...asked } = known;
+  const { held, tried: _, ...asked } = known;
   const changed: ApprovalRecord = {
     ...asked,
     // A yes is for the version they saw; an instruction being said is for what it ends up as.

@@ -430,6 +430,18 @@ const askFor = (
   nextApproval: state.nextApproval + 1,
 });
 
+/** Asks about steps that bubbles tried. All at once, so two recipients are two questions. */
+export const askTried = (
+  state: SessionState,
+  tried: ReadonlyArray<{ readonly bubbleId: string; readonly step: Records.Step }>,
+): SessionState =>
+  tried.reduce((next, { bubbleId, step }) => {
+    const others = tried.flatMap((one) =>
+      one.bubbleId === bubbleId && one.step !== step ? [one.step] : [],
+    );
+    return askFor(next, bubbleId, step, { others, adds: false, tried: true });
+  }, state);
+
 const approve = (
   state: SessionState,
   bubbleId: string,

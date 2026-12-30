@@ -307,7 +307,12 @@ before the handler):
   before it went out. After any other failure it may have happened, and one yes must not do it
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
-  was already said or shows the question. Without an orchestrator there is no one to approve, so the
+  was already said or shows the question. When its answer does neither, or can't be read, the session
+  shows the question itself, in the words of the call, and the orchestrator's own words for it are
+  the next version. It doesn't when the answer dropped or replaced that work, or when the user closed
+  that bubble's question for this kind of step and the bubble got no work since. Most tools name a
+  recipient by an id, so such a question says the bubble's goal instead. Showing it approves
+  nothing. Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A spoken yes waits for the end of its sentence:** the utterance's `final` on the Mac, an empty
