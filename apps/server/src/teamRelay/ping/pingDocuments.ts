@@ -3,7 +3,9 @@
  * here, so a computer on an older version never strips fields a newer one wrote.
  */
 import { sha256 } from "@noble/hashes/sha2";
-import { PING_STATE_DOCUMENT_FEATURE, type PingStateDocument } from "@t3tools/contracts/pingState";
+import { bytesToHex } from "@noble/hashes/utils";
+import { PING_STATE_DOCUMENT_FEATURES, type PingStateDocument } from "@t3tools/contracts/pingState";
+import { TEAM_RELAY_CONVERSATION_CAPABILITIES } from "@t3tools/contracts/teamRelayCapabilities";
 import * as Schema from "effect/Schema";
 
 export interface RawEntry {
@@ -13,8 +15,23 @@ export interface RawEntry {
 }
 export type RawEntries = ReadonlyMap<string, RawEntry>;
 
+/** What this computer last published of a bucket to one key. */
+export interface SentBucket {
+  /** `created_at` of the newest event; the next must be greater to replace it. */
+  readonly at: number;
+  /** What it held, or null when that isn't known. */
+  readonly digest: string | null;
+}
+
+export interface PingBucket {
+  readonly entries: RawEntries;
+  readonly sent: ReadonlyMap<string, SentBucket>;
+}
+/** One document by bucket number; a bucket nothing touched is absent. */
+export type PingDocument = ReadonlyMap<number, PingBucket>;
+
 export const PING_STATE_DOCUMENTS = Object.keys(
-  PING_STATE_DOCUMENT_FEATURE,
+  PING_STATE_DOCUMENT_FEATURES,
 ) as ReadonlyArray<PingStateDocument>;
 
 /**
@@ -30,57 +47,133 @@ const BUCKETS: Record<PingStateDocument, number> = {
   notifications: 1,
   activity: 16,
 };
-export const PING_STATE_BUCKET_COUNT = Object.values(BUCKETS).reduce((sum, n) => sum + n, 0);
 
 const encoder = new TextEncoder();
 
-export const bucketOf = (doc: PingStateDocument, id: string) =>
-  sha256(encoder.encode(id))[0]! % BUCKETS[doc];
+const bucketOf = (doc: PingStateDocument, id: string) =>
+  BUCKETS[doc] === 1 ? 0 : sha256(encoder.encode(id))[0]! % BUCKETS[doc];
 
-export const bucketEntries = (doc: PingStateDocument, bucket: number, entries: RawEntries) =>
-  [...entries].filter(([id]) => bucketOf(doc, id) === bucket);
+const EMPTY_BUCKET: PingBucket = { entries: new Map(), sent: new Map() };
+
+export const entryOf = (doc: PingStateDocument, document: PingDocument, id: string) =>
+  document.get(bucketOf(doc, id))?.entries.get(id);
+
+export const entriesOf = (document: PingDocument): RawEntries =>
+  new Map([...document.values()].flatMap(({ entries }) => [...entries]));
+
+// Relay addresses
 
 const D_PREFIX = "thehub/ping/";
 
 export const pingDTag = (doc: PingStateDocument, bucket: number, recipient: string) =>
   `${D_PREFIX}${doc}/${bucket}/${recipient}`;
 
-/** Every `d` tag addressed to this key. */
-export const pingDTagsFor = (recipient: string) =>
-  PING_STATE_DOCUMENTS.flatMap((doc) =>
+/** Every `d` tag these documents use for one key. */
+export const pingDTagsFor = (docs: ReadonlyArray<PingStateDocument>, recipient: string) =>
+  docs.flatMap((doc) =>
     Array.from({ length: BUCKETS[doc] }, (_, bucket) => pingDTag(doc, bucket, recipient)),
   );
 
-/** The document a `d` tag names when it is addressed to `recipient`. */
-export const pingDocumentOf = (dTag: string | undefined, recipient: string) => {
-  const [doc, , to, ...rest] = dTag?.startsWith(D_PREFIX)
-    ? dTag.slice(D_PREFIX.length).split("/")
-    : [];
-  return to === recipient && rest.length === 0
-    ? PING_STATE_DOCUMENTS.find((known) => known === doc)
-    : undefined;
+export const parsePingDTag = (dTag: string | undefined) => {
+  if (!dTag?.startsWith(D_PREFIX)) return null;
+  const [name, number, recipient, ...rest] = dTag.slice(D_PREFIX.length).split("/");
+  const doc = PING_STATE_DOCUMENTS.find((known) => known === name);
+  const bucket = Number(number);
+  return doc && recipient && rest.length === 0 && bucket < BUCKETS[doc]
+    ? { doc, bucket, recipient }
+    : null;
 };
+
+// Merging
+
+/** False for entries that may only live on the device they were made on. */
+export const isSyncable = (doc: PingStateDocument, id: string) =>
+  !(
+    doc === "drafts" &&
+    id.startsWith("c:") &&
+    TEAM_RELAY_CONVERSATION_CAPABILITIES.confidential_dm.drafts === "local_only"
+  );
 
 export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Newest wins; a tie goes to the greater JSON, so every computer picks the same one. */
+/**
+ * Newest wins; a tie goes to the greater JSON text, so every computer picks the same one. Values
+ * are objects and `{` sorts after `null`, so a value beats a removal of the same millisecond.
+ */
 const beats = (a: RawEntry, b: RawEntry) =>
   a.updatedAt === b.updatedAt
     ? JSON.stringify(a.value) > JSON.stringify(b.value)
     : a.updatedAt > b.updatedAt;
 
-/** The entries of `incoming` that beat what `entries` holds. */
+/**
+ * A computer that was off this long may bring something back that was removed meanwhile. Until
+ * then every removal is kept, however full its bucket is.
+ */
+const REMOVAL_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+const isExpired = (entry: RawEntry, now: number) =>
+  entry.value === null && entry.updatedAt < now - REMOVAL_TTL_MS;
+
+const withoutExpired = (entries: RawEntries, now: number): RawEntries =>
+  [...entries.values()].some((entry) => isExpired(entry, now))
+    ? new Map([...entries].filter(([, entry]) => !isExpired(entry, now)))
+    : entries;
+
+/** The entries of `incoming` that beat what the document holds. */
 export const newerEntries = (
-  entries: RawEntries,
+  doc: PingStateDocument,
+  document: PingDocument,
   incoming: Iterable<readonly [string, RawEntry]>,
+  now: number,
 ): RawEntries => {
   const newer = new Map<string, RawEntry>();
   for (const [id, entry] of incoming) {
-    const held = newer.get(id) ?? entries.get(id);
-    if (held === undefined || beats(entry, held)) newer.set(id, entry);
+    if (!isSyncable(doc, id)) continue;
+    const held = newer.get(id) ?? entryOf(doc, document, id);
+    // An expired removal still removes, but isn't worth keeping where there is nothing to remove.
+    if (held ? beats(entry, held) : !isExpired(entry, now)) newer.set(id, entry);
   }
   return newer;
 };
+
+/** The document with these entries set, and the buckets that changed. */
+export const withEntries = (
+  doc: PingStateDocument,
+  document: PingDocument,
+  entries: RawEntries,
+  now: number,
+) => {
+  const byBucket = new Map<number, Map<string, RawEntry>>();
+  for (const [id, entry] of entries) {
+    const bucket = bucketOf(doc, id);
+    const changed = byBucket.get(bucket) ?? new Map((document.get(bucket) ?? EMPTY_BUCKET).entries);
+    byBucket.set(bucket, changed.set(id, entry));
+  }
+  const next = new Map(document);
+  for (const [bucket, changed] of byBucket)
+    next.set(bucket, {
+      entries: withoutExpired(changed, now),
+      sent: document.get(bucket)?.sent ?? EMPTY_BUCKET.sent,
+    });
+  return { document: next as PingDocument, buckets: [...byBucket.keys()] };
+};
+
+/** The document knowing what this computer sent, or saw it had sent, of one bucket. */
+export const withSent = (
+  document: PingDocument,
+  bucket: number,
+  sent: Iterable<readonly [string, SentBucket]>,
+): PingDocument => {
+  const held = document.get(bucket) ?? EMPTY_BUCKET;
+  const merged = new Map(held.sent);
+  for (const [recipient, item] of sent) {
+    const known = merged.get(recipient)?.at ?? -1;
+    // The relay echoing an event back says nothing new about it.
+    if (item.at > known || (item.at === known && item.digest !== null)) merged.set(recipient, item);
+  }
+  return new Map(document).set(bucket, { entries: held.entries, sent: merged });
+};
+
+// Payloads
 
 const Row = Schema.Tuple([Schema.String, Schema.Number, Schema.Unknown]);
 const Rows = Schema.Array(Row);
@@ -94,56 +187,34 @@ const decodePayload = Schema.decodeOption(
   Schema.fromJsonString(Schema.Struct({ v: Schema.Literal(1), entries: Rows })),
 );
 
-/**
- * One bucket as JSON that fits an encrypted payload, leaving out the oldest removals when it must.
- * Null when the entries themselves don't fit.
- */
-export const encodeBucket = (
-  entries: ReadonlyArray<readonly [string, RawEntry]>,
-): string | null => {
-  const removed = ([, entry]: readonly [string, RawEntry]) => entry.value === null;
-  const ordered = [
-    ...entries.filter((item) => !removed(item)),
-    ...entries.filter(removed).sort(([, a], [, b]) => b.updatedAt - a.updatedAt),
-  ];
-  let size = encoder.encode('{"v":1,"entries":[]}').length;
-  const rows: string[] = [];
-  for (const item of ordered) {
-    const json = JSON.stringify(toRow(item));
-    size += encoder.encode(json).length + 1;
-    if (size > MAX_PAYLOAD_BYTES) {
-      if (removed(item)) break;
-      return null;
-    }
-    rows.push(json);
-  }
-  return `{"v":1,"entries":[${rows.join(",")}]}`;
+/** One bucket as the JSON that gets encrypted; the same entries always give the same text. */
+export const encodeBucket = (entries: RawEntries) => {
+  const rows = [...entries].sort(([a], [b]) => (a < b ? -1 : 1)).map(toRow);
+  const json = JSON.stringify({ v: 1, entries: rows });
+  const bytes = encoder.encode(json);
+  return { json, size: bytes.length, tooLarge: bytes.length > MAX_PAYLOAD_BYTES, bytes };
 };
+
+export const digestOf = ({ bytes }: ReturnType<typeof encodeBucket>) => bytesToHex(sha256(bytes));
 
 export const decodeBucket = (json: string): ReadonlyArray<readonly [string, RawEntry]> | null => {
   const payload = decodePayload(json);
   return payload._tag === "Some" ? payload.value.entries.map(fromRow) : null;
 };
 
-/** What this computer last sent of one bucket. */
-export interface SentBucket {
-  /** Keys that have everything this computer changed in the bucket. */
-  readonly sentTo: ReadonlySet<string>;
-  /** `created_at` of the last event sent; the next must be greater to replace it. */
-  readonly at: number;
-}
-
-export interface PingDocument {
-  readonly entries: RawEntries;
-  readonly buckets: ReadonlyMap<number, SentBucket>;
-}
+// This computer's copy
 
 const StoredDocument = Schema.fromJsonString(
   Schema.Struct({
     v: Schema.Literal(1),
     by: Schema.String,
-    entries: Rows,
-    buckets: Schema.Array(Schema.Tuple([Schema.Int, Schema.Array(Schema.String), Schema.Int])),
+    buckets: Schema.Array(
+      Schema.Struct({
+        bucket: Schema.Int,
+        entries: Rows,
+        sent: Schema.Array(Schema.Tuple([Schema.String, Schema.Int, Schema.NullOr(Schema.String)])),
+      }),
+    ),
   }),
 );
 const decodeStored = Schema.decodeOption(StoredDocument);
@@ -153,23 +224,36 @@ export const encodeDocument = (document: PingDocument, by: string) =>
   encodeStored({
     v: 1,
     by,
-    entries: [...document.entries].map(toRow),
-    buckets: [...document.buckets].map(([bucket, sent]) => [bucket, [...sent.sentTo], sent.at]),
+    buckets: [...document].map(([bucket, { entries, sent }]) => ({
+      bucket,
+      entries: [...entries].map(toRow),
+      sent: [...sent].map(([recipient, { at, digest }]) => [recipient, at, digest]),
+    })),
   });
 
 /** A saved document. What another key of this server sent says nothing about this one. */
-export const decodeDocument = (json: string, by: string): PingDocument | null => {
+export const decodeDocument = (
+  doc: PingStateDocument,
+  json: string,
+  by: string,
+  now: number,
+): PingDocument | null => {
   const stored = decodeStored(json);
   if (stored._tag === "None") return null;
-  return {
-    entries: new Map(stored.value.entries.map(fromRow)),
-    buckets: new Map(
-      stored.value.by === by
-        ? stored.value.buckets.map(([bucket, sentTo, at]) => [
-            bucket,
-            { sentTo: new Set(sentTo), at },
-          ])
-        : [],
-    ),
-  };
+  return new Map(
+    stored.value.buckets.map(({ bucket, entries, sent }) => [
+      bucket,
+      {
+        entries: withoutExpired(
+          new Map(entries.filter(([id]) => isSyncable(doc, id)).map(fromRow)),
+          now,
+        ),
+        sent: new Map(
+          stored.value.by === by
+            ? sent.map(([recipient, at, digest]) => [recipient, { at, digest }])
+            : [],
+        ),
+      },
+    ]),
+  );
 };

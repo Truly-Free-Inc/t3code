@@ -5,9 +5,13 @@ import type {
   PingStateEntries,
   PingStateEvent,
   PingStateUpdate,
+  PingStateValue,
+  PingSyncStatus,
 } from "@t3tools/contracts/pingState";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -16,8 +20,13 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
+  subscribe,
+  subscriptionRetryDelay,
+  type EnvironmentRpcStreamFailure,
+} from "../rpc/client.ts";
+import {
   createEnvironmentRpcCommand,
-  createEnvironmentRpcSubscriptionAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
   type AtomCommandScheduler,
 } from "./runtime.ts";
 
@@ -33,13 +42,69 @@ type Documents = Readonly<Partial<Record<PingStateDocument, Entries>>>;
 const byId = (entries: ReadonlyArray<Entry>): Entries =>
   Object.fromEntries(entries.map((entry) => [entry.id, entry]));
 
-/** One event folded in. A document that didn't change keeps its identity. */
-export function applyPingStateEvent(state: Documents, event: PingStateEvent): Documents {
-  const next: { [Doc in PingStateDocument]?: Entries } =
-    event._tag === "snapshot" ? {} : { ...state };
-  for (const { doc, entries } of event.docs) next[doc] = { ...next[doc], ...byId(entries) };
-  return next;
+interface PingState {
+  readonly docs: Documents;
+  /** Null until the server said, or while every Ping document's flag is off. */
+  readonly sync: PingSyncStatus | null;
 }
+export const EMPTY_PING_STATE: PingState = { docs: {}, sync: null };
+
+/** The server's stream ended; it is asked again in a moment. */
+interface PingStateStopped {
+  readonly _tag: "stopped";
+  readonly reason: TeamRelayError["reason"];
+}
+
+/** One event folded in. A document that didn't change keeps its identity. */
+export function applyPingStateEvent(
+  state: PingState,
+  event: PingStateEvent | PingStateStopped,
+): PingState {
+  switch (event._tag) {
+    case "stopped":
+      // What was there still is, except when it was turned off.
+      return event.reason === "disabled" ? EMPTY_PING_STATE : { ...state, sync: "offline" };
+    case "sync":
+      return { ...state, sync: event.sync };
+    case "snapshot":
+    case "changed": {
+      const snapshot = event._tag === "snapshot";
+      const docs: { [Doc in PingStateDocument]?: Entries } = snapshot ? {} : { ...state.docs };
+      for (const { doc, entries } of event.docs) docs[doc] = { ...docs[doc], ...byId(entries) };
+      return { docs, sync: snapshot ? event.sync : state.sync };
+    }
+  }
+}
+
+type PingStateFailure = EnvironmentRpcStreamFailure<typeof WS_METHODS.teamRelayPingState>;
+
+/**
+ * The person's documents as `events` tells them. When the server stops because its relay is away,
+ * this asks again, later each time, and keeps what it had.
+ */
+export const followPingState = <R>(events: Stream.Stream<PingStateEvent, PingStateFailure, R>) =>
+  Stream.suspend(() => {
+    let failures = 0;
+    const attempt = (): Stream.Stream<
+      PingStateEvent | PingStateStopped,
+      Exclude<PingStateFailure, TeamRelayError>,
+      R
+    > =>
+      events.pipe(
+        Stream.tap(() => Effect.sync(() => (failures = 0))),
+        Stream.catchTag("TeamRelayError", (error) =>
+          Stream.concat(
+            Stream.succeed<PingStateStopped>({ _tag: "stopped", reason: error.reason }),
+            Stream.unwrap(
+              Effect.sleep(subscriptionRetryDelay("1 second", failures++)).pipe(
+                Effect.map(attempt),
+              ),
+            ),
+          ),
+        ),
+      );
+    return attempt();
+  }).pipe(Stream.scan(() => EMPTY_PING_STATE, applyPingStateEvent));
 
 /** A change made here that the subscription may not show yet. */
 export interface PingStateLocalChange {
@@ -98,22 +163,39 @@ export function createPingStateAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   scheduler: AtomCommandScheduler,
 ) {
-  const documents = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+  const subscription = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:team-relay:ping-state",
-    tag: WS_METHODS.teamRelayPingState,
-    transform: (stream) => stream.pipe(Stream.scan((): Documents => ({}), applyPingStateEvent)),
+    subscribe: (_input: Record<string, never>) =>
+      followPingState(subscribe(WS_METHODS.teamRelayPingState, {})),
   });
+  const pingState = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        Option.getOrUndefined(AsyncResult.value(get(subscription({ environmentId, input: {} })))) ??
+        EMPTY_PING_STATE,
+    ),
+  );
+  const syncStatus = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(pingState(environmentId)).sync),
+  );
   const localChanges = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<PingStateLocalChange>>([]).pipe(Atom.keepAlive),
   );
   const document = Atom.family((key: string) => {
     const [doc, environmentId] = JSON.parse(key) as [PingStateDocument, EnvironmentId];
     return Atom.make((get) => {
-      const synced = Option.getOrUndefined(
-        AsyncResult.value(get(documents({ environmentId, input: {} }))),
-      )?.[doc];
+      const synced = get(pingState(environmentId)).docs[doc];
       return synced ? withLocalChanges(doc, synced, get(localChanges(environmentId))) : null;
-    });
+      // A snapshot after a reconnect usually says what was already there.
+    }).pipe(Atom.withEquality(Equal.equals));
+  });
+  const entry = Atom.family((key: string) => {
+    const [doc, environmentId, id] = JSON.parse(key) as [PingStateDocument, EnvironmentId, string];
+    return Atom.make((get) => {
+      const entries = get(document(JSON.stringify([doc, environmentId])));
+      const held = entries && Object.hasOwn(entries, id) ? entries[id] : undefined;
+      return held && held.value !== null ? { value: held.value, updatedAt: held.updatedAt } : null;
+    }).pipe(Atom.withEquality(Equal.equals));
   });
   const command = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:team-relay:ping-state-update",
@@ -134,7 +216,27 @@ export function createPingStateAtoms<R, E>(
       doc: Doc,
     ): Atom.Atom<PingStateEntries<Doc> | null> =>
       document(JSON.stringify([doc, environmentId])) as Atom.Atom<PingStateEntries<Doc> | null>,
-    /** Changes one document. It shows at once and goes back if the server refuses it. */
+    /**
+     * One entry's value, or null when there is none (yet, or any more). It changes only when this
+     * entry does, so give each row its own. `updatedAt` is what `expectedUpdatedAt` takes.
+     */
+    pingEntry: <Doc extends PingStateDocument, Id extends string>(
+      environmentId: EnvironmentId,
+      doc: Doc,
+      id: Id,
+    ) =>
+      entry(JSON.stringify([doc, environmentId, id])) as Atom.Atom<{
+        readonly value: PingStateValue<Doc, Id>;
+        readonly updatedAt: number;
+      } | null>,
+    /** How that computer keeps up with the person's others; null before it said. */
+    pingSyncStatus: (environmentId: EnvironmentId): Atom.Atom<PingSyncStatus | null> =>
+      syncStatus(environmentId),
+    /**
+     * Changes one document. It shows at once and goes back if the server refuses it: `conflict`
+     * when an `expectedUpdatedAt` no longer holds, `too-large` when there is no room. Every call
+     * writes to that computer's disk, so batch draft edits: at most one call a second.
+     */
     updatePingState: {
       ...command,
       run: (

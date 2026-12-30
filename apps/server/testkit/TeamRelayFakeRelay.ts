@@ -106,8 +106,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   readonly carol?: boolean;
   /** Accepts presence and typing (relayed, never stored), read receipts and statuses (stored). */
   readonly presence?: boolean;
-  /** A relay from before `teamrelay.listcontacts`: unknown method. */
-  readonly noContacts?: boolean;
+  /** Answers `teamrelay.listcontacts`, which the deployed relay doesn't have (unknown method). */
+  readonly contacts?: boolean;
   /** `teamrelay.listbots` as an Admin gets it: every bot, whoever owns it. */
   readonly adminSeesAllBots?: boolean;
 }) {
@@ -153,6 +153,11 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   };
   const setFailUnshareThread = (fail: boolean) => {
     failUnshareThread = fail;
+  };
+  let refuseAppData: ((event: NostrEvent) => string | null) | undefined;
+  /** Refuses app data the hook names a reason for, as `rate-limited: slow down` would. */
+  const setRefuseAppData = (refuse: typeof refuseAppData) => {
+    refuseAppData = refuse;
   };
   const conns = new Set<Conn>();
   const stored = yield* Queue.unbounded<NostrEvent>();
@@ -212,6 +217,21 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       if (!tagValues(event, name.slice(1)).some((v) => values.includes(v))) return false;
     }
     return true;
+  };
+
+  /** The relay answers with one version of a replaceable event: the newest, a tie to the lowest id. */
+  const isSuperseded = (event: NostrEvent) => {
+    const { kind } = event;
+    const addressable = kind >= 30_000 && kind < 40_000;
+    if (!addressable && kind !== KIND.profile && !(kind >= 10_000 && kind < 20_000)) return false;
+    return events.some(
+      (other) =>
+        other.kind === kind &&
+        other.pubkey === event.pubkey &&
+        (!addressable || tagValue(other, "d") === tagValue(event, "d")) &&
+        (other.created_at > event.created_at ||
+          (other.created_at === event.created_at && other.id < event.id)),
+    );
   };
 
   const send = (conn: Conn, message: ReadonlyArray<unknown>) => Queue.offer(conn.out, message);
@@ -335,6 +355,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       if (event.kind === KIND.appData) {
         if (!options.appData || host || groupId || tagValues(event, "d").length !== 1)
           return "invalid: events need an h tag naming the channel";
+        const refusal = refuseAppData?.(event);
+        if (refusal) return refusal;
         yield* store(event);
         return null;
       }
@@ -485,6 +507,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
               (e) =>
                 !hidden.has(e.id) &&
                 matches(filter, e) &&
+                !isSuperseded(e) &&
                 (canRead(conn.pubkey!, e) ||
                   (options.unscopedSearch && filter.search !== undefined)),
             )
@@ -613,6 +636,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
                 email: "x@x.test",
                 displayName: caller.name,
                 orgRole: "member",
+                pubkeys: keysOf(caller.id),
               },
             });
           case "teamrelay.mypermissions":
@@ -776,7 +800,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
             });
           }
           case "teamrelay.listcontacts": {
-            if (options.noContacts) return reply({ error: `unknown method ${method}` }, 400);
+            if (!options.contacts) return reply({ error: `unknown method ${method}` }, 400);
             const guest = caller.orgRole?.endsWith("_guest") === true;
             const shares = (id: string) =>
               [...channels.values()].some(
@@ -875,6 +899,10 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       }),
     setOnShareThread,
     setFailUnshareThread,
+    setRefuseAppData,
+    /** The ids of a key's live subscriptions. */
+    subscriptionsOf: (pubkey: string) =>
+      [...conns].flatMap((conn) => (conn.pubkey === pubkey ? [...conn.subs.keys()] : [])),
     /** Open shares by thread, then person id. */
     shares,
   };

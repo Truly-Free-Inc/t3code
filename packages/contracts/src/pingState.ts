@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import type { PingFeature } from "./pingFeatures.ts";
+import type { PingFeature, PingFeatures } from "./pingFeatures.ts";
 import { TeamRelayAttachment } from "./teamRelayChat.ts";
 
 /**
@@ -65,7 +65,8 @@ export type PingSidebarPrefs = typeof PingSidebarPrefs.Type;
 // Later, drafts and scheduled messages
 
 export const PingLaterItem = Schema.Struct({
-  conversationKey: ConversationKey,
+  /** Absent on a to-do of the person's own. */
+  conversationKey: Schema.optionalKey(ConversationKey),
   eventId: Schema.optionalKey(EventId),
   text: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["in_progress", "done", "archived"]),
@@ -74,10 +75,24 @@ export const PingLaterItem = Schema.Struct({
 });
 export type PingLaterItem = typeof PingLaterItem.Type;
 
+/** A mention of everyone in a conversation, or everyone there who is online. */
+export const PingGroupMention = Schema.Literals(["channel", "here", "everyone"]);
+export type PingGroupMention = typeof PingGroupMention.Type;
+
+/** What a message carries besides its text and files, named as the `post` action names it. */
+const PostOptions = {
+  mentions: Schema.optionalKey(Schema.Array(Pubkey)),
+  groupMention: Schema.optionalKey(PingGroupMention),
+  /** The reply's direct parent, when it isn't the thread's first message. */
+  replyTo: Schema.optionalKey(EventId),
+  alsoToChannel: Schema.optionalKey(Schema.Boolean),
+};
+
 /** `<conversation key>`, or `<conversation key>:<root id>` for a reply in a thread. */
 export const PingDraft = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(TeamRelayAttachment),
+  ...PostOptions,
   updatedAt: Millis,
 });
 export type PingDraft = typeof PingDraft.Type;
@@ -87,7 +102,7 @@ export const PingScheduledMessage = Schema.Struct({
   rootId: Schema.optionalKey(EventId),
   content: Schema.String,
   attachments: Schema.Array(TeamRelayAttachment),
-  mentions: Schema.Array(Pubkey),
+  ...PostOptions,
   sendAt: Millis,
   /** The computer that sends it: only the server with this key does, so two never both send. */
   hostKey: Pubkey,
@@ -136,7 +151,15 @@ export type PingActivityItem = typeof PingActivityItem.Type;
 // Documents
 
 const change = <Id extends Schema.Top, Value extends Schema.Top>(id: Id, value: Value) =>
-  Schema.Struct({ id, value: Schema.NullOr(value) });
+  Schema.Struct({
+    id,
+    value: Schema.NullOr(value),
+    /**
+     * The entry's `updatedAt` as the caller last saw it, or null for one that isn't there. When
+     * it differs, nothing in the update is applied and it fails with `conflict`.
+     */
+    expectedUpdatedAt: Schema.optionalKey(Schema.NullOr(Millis)),
+  });
 
 const Changes = {
   section: change(
@@ -167,20 +190,25 @@ const Changes = {
   activityItem: change(ItemId, PingActivityItem),
 };
 
-const stamped = <Fields extends Schema.Struct.Fields>(schema: Schema.Struct<Fields>) =>
-  Schema.Struct({ ...schema.fields, updatedAt: Millis });
+const stamped = <Id extends Schema.Top, Value extends Schema.Top>(
+  schema: Schema.Struct<{ readonly id: Id; readonly value: Value }>,
+) => Schema.Struct({ id: schema.fields.id, value: schema.fields.value, updatedAt: Millis });
 
-/** Which flag turns each document on; the server refuses changes to one whose flag is off. */
-export const PING_STATE_DOCUMENT_FEATURE = {
-  sidebar: "sidebar",
-  later: "later",
-  drafts: "drafts",
-  scheduled: "scheduledSend",
-  threads: "threads",
-  notifications: "notifications",
-  activity: "activity",
-} as const satisfies Record<string, PingFeature>;
-export type PingStateDocument = keyof typeof PING_STATE_DOCUMENT_FEATURE;
+/** The flags that turn each document on, any one of them; without one the server refuses it. */
+export const PING_STATE_DOCUMENT_FEATURES = {
+  // Muted conversations are kept here too.
+  sidebar: ["sidebar", "notifications"],
+  later: ["later"],
+  drafts: ["drafts"],
+  scheduled: ["scheduledSend"],
+  threads: ["threads"],
+  notifications: ["notifications"],
+  activity: ["activity"],
+} as const satisfies Record<string, ReadonlyArray<PingFeature>>;
+export type PingStateDocument = keyof typeof PING_STATE_DOCUMENT_FEATURES;
+
+export const isPingStateDocumentOn = (features: PingFeatures, doc: PingStateDocument) =>
+  PING_STATE_DOCUMENT_FEATURES[doc].some((feature) => features[feature]);
 
 const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
   doc: Doc,
@@ -226,10 +254,22 @@ export const PingStateDocumentEntries = Schema.Union([
 ]);
 export type PingStateDocumentEntries = typeof PingStateDocumentEntries.Type;
 
+/**
+ * How this computer keeps up with the person's others. `offline`: the relay can't be reached, and
+ * what shows is the last known. `unsupported`: the relay is too old, so nothing leaves this
+ * computer.
+ */
+export const PingSyncStatus = Schema.Literals(["syncing", "offline", "unsupported"]);
+export type PingSyncStatus = typeof PingSyncStatus.Type;
+
 export const PingStateEvent = Schema.Union([
   /** Every document whose flag is on; replaces what the client had. */
-  Schema.TaggedStruct("snapshot", { docs: Schema.Array(PingStateDocumentEntries) }),
+  Schema.TaggedStruct("snapshot", {
+    sync: PingSyncStatus,
+    docs: Schema.Array(PingStateDocumentEntries),
+  }),
   Schema.TaggedStruct("changed", { docs: Schema.Array(PingStateDocumentEntries) }),
+  Schema.TaggedStruct("sync", { sync: PingSyncStatus }),
 ]);
 export type PingStateEvent = typeof PingStateEvent.Type;
 

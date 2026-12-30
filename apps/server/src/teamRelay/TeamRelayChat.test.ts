@@ -595,7 +595,7 @@ describe("TeamRelayChat", () => {
   });
 
   it.effect("lists someone who never opened Messaging, from the directory, and DMs them", () => {
-    return withRelay({ checkLevels: true }, (fake) =>
+    return withRelay({ checkLevels: true, contacts: true }, (fake) =>
       Effect.gen(function* () {
         fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
         const chat = yield* TeamRelayChat.TeamRelayChat;
@@ -616,7 +616,7 @@ describe("TeamRelayChat", () => {
   });
 
   it.effect("shows a guest only the people they share a channel with", () => {
-    return withRelay({ checkLevels: true }, (fake) =>
+    return withRelay({ checkLevels: true, contacts: true }, (fake) =>
       Effect.gen(function* () {
         fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
         const chat = yield* TeamRelayChat.TeamRelayChat;
@@ -631,7 +631,7 @@ describe("TeamRelayChat", () => {
   });
 
   it.effect("lists a person with several keys once, though neither key published a profile", () => {
-    return withRelay({ checkLevels: true, laptops: true }, () =>
+    return withRelay({ checkLevels: true, contacts: true, laptops: true }, () =>
       Effect.gen(function* () {
         const chat = yield* TeamRelayChat.TeamRelayChat;
         const overview = yield* chat.overview;
@@ -653,7 +653,7 @@ describe("TeamRelayChat", () => {
   });
 
   it.effect("falls back to the Admin people list on a relay without listcontacts", () => {
-    return withRelay({ checkLevels: true, noContacts: true }, (fake) =>
+    return withRelay({ checkLevels: true }, (fake) =>
       Effect.gen(function* () {
         fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
         const chat = yield* TeamRelayChat.TeamRelayChat;
