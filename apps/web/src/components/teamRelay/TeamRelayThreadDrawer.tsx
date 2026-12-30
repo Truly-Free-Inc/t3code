@@ -4,8 +4,8 @@ import { draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, XIcon } from "lucide-react";
-import { type ReactNode } from "react";
+import { ArrowLeftIcon, ScrollTextIcon, XIcon } from "lucide-react";
+import { useState, type ReactNode, type Ref } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -26,6 +26,7 @@ import { PingThreadsFollow, usePingThreadItems } from "./ping/PingThreadsFollow"
 import { threadOf, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 export function TeamRelayThreadDrawer({
+  ref,
   drafts,
   environmentId,
   overview,
@@ -34,6 +35,7 @@ export function TeamRelayThreadDrawer({
   members,
   rootId,
   highlightedId,
+  citedId,
   items: channelItems,
   can,
   handlers,
@@ -43,10 +45,12 @@ export function TeamRelayThreadDrawer({
   onShowSource,
   onClose,
   onInvite,
+  onSummarize,
   commands,
   groups,
   localReplies,
 }: {
+  readonly ref: Ref<HTMLElement>;
   readonly drafts: RelayDrafts;
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -54,6 +58,8 @@ export function TeamRelayThreadDrawer({
   readonly channelName: string;
   readonly members: ReadonlyArray<string>;
   readonly highlightedId: string | undefined;
+  /** The message a summary's link opened, which may also be the first one. */
+  readonly citedId: string | null;
   readonly rootId: string;
   readonly items: ReadonlyArray<TeamRelayMessageItem>;
   readonly can: TeamRelayMessageCapabilities;
@@ -66,6 +72,8 @@ export function TeamRelayThreadDrawer({
   readonly onClose: () => void;
   /** Opens the thread invite form for a reply here. */
   readonly onInvite?: (() => void) | undefined;
+  /** Opens a summary of this thread; undefined where summaries are off. */
+  readonly onSummarize?: (() => void) | undefined;
   readonly commands?: TeamRelayComposerCommands | undefined;
   readonly groups?: ReadonlyArray<PingGroupTarget> | undefined;
   /** Command answers only this person sees, after the newest reply. */
@@ -79,6 +87,7 @@ export function TeamRelayThreadDrawer({
 
   return (
     <aside
+      ref={ref}
       aria-label={gt`Thread`}
       className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col @3xl/messaging:w-[26rem] @3xl/messaging:flex-none @3xl/messaging:border-border @3xl/messaging:border-s @3xl/messaging:bg-messaging-elevated/60"
       onKeyDown={(event) => {
@@ -110,6 +119,16 @@ export function TeamRelayThreadDrawer({
           </span>
           <span className="truncate text-messaging-muted text-sm">{channelName}</span>
         </h2>
+        {onSummarize ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`Summarize thread`}
+            onClick={onSummarize}
+          >
+            <ScrollTextIcon />
+          </Button>
+        ) : null}
         {handlers.pingThread ? (
           <PingThreadsFollow drawer {...{ environmentId, groupId, overview, rootId, items }} />
         ) : null}
@@ -132,7 +151,7 @@ export function TeamRelayThreadDrawer({
               thread={null}
               can={threadCan}
               handlers={handlers}
-              highlighted={false}
+              highlighted={root.id === citedId}
               busy={busy}
             />
           ) : (
@@ -163,7 +182,7 @@ export function TeamRelayThreadDrawer({
               thread={null}
               can={threadCan}
               handlers={handlers}
-              highlighted={reply.id === highlightedId}
+              highlighted={reply.id === (citedId ?? highlightedId)}
               busy={busy}
             />
           ))}

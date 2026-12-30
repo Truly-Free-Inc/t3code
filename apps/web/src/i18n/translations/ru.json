@@ -31565,6 +31565,17 @@
     ],
     "”."
   ],
+  "d8e6fd44fdb2b3e2": "Could not hide the link previews",
+  "828f1405bb88218e": "Could not show the link previews",
+  "6ddf149accdfaae6": [
+    "Preview of ",
+    [
+      "site"
+    ]
+  ],
+  "c5c4cd260c1d67b3": "Hide link previews for everyone",
+  "0e38587e1949950b": "Show link previews",
+  "0d6835ed875ff87f": "Hide link previews",
   "e78f43bd53f0fdc4": "You show as away on this computer until you use /active.",
   "9b21208cebe46504": "You no longer show as away on this computer.",
   "fd6129ccbf97d2f7": "Channel updated.",
@@ -31671,6 +31682,76 @@
     ],
     " people"
   ],
+  "15997d0f94576458": [
+    "Summarize ",
+    [
+      "conversation"
+    ]
+  ],
+  "d384bd53154d83e0": [
+    "Summarize a thread in ",
+    [
+      "conversation"
+    ]
+  ],
+  "433b58496ddc0f89": [
+    "The messages are sent to ",
+    [
+      "provider"
+    ],
+    ", where ",
+    [
+      "model"
+    ],
+    " writes the summary. Only you see it, and it isn't posted."
+  ],
+  "852368671a9fd6a9": "The messages are sent to the provider that writes text on this computer. Only you see the summary, and it isn't posted.",
+  "d106c69c0378ae2f": "Messages to summarize",
+  "671f522bdabba151": "Last day",
+  "bf0545d4a814a9d8": [
+    "Last ",
+    [
+      "count"
+    ],
+    " days"
+  ],
+  "b73b5c977e149972": "Summarizing…",
+  "2eec090845ce4a28": [
+    [
+      "person"
+    ],
+    ", ",
+    [
+      "time"
+    ]
+  ],
+  "88ad40ac8a4fa05f": [
+    "Written by ",
+    [
+      "model"
+    ],
+    " on ",
+    [
+      "provider"
+    ],
+    " from ",
+    [
+      "count"
+    ],
+    " messages. It can be wrong: check the messages it links to."
+  ],
+  "a5ade0433ba55330": [
+    "Written from ",
+    [
+      "count"
+    ],
+    " messages. It can be wrong: check the messages it links to."
+  ],
+  "739beb1dc74a1da9": "Summarize again",
+  "6e8eb333cc919c2a": "Summarize",
+  "90e742e4cd09db82": "There are no messages to summarize in that time.",
+  "87999a839aa832af": "The model found nothing worth summing up.",
+  "bce17d9771ff27ae": "There were too many messages, so the oldest were left out.",
   "7e731bdb47a19e00": "Pins",
   "bd1b7dcaebc94718": "Links",
   "74fcd7249730df03": "Conversation views",
@@ -55086,6 +55167,8 @@
   "f20ce1721ebc55b9": "Others see you as away until you turn this off. /away and /active in Ping change it too.",
   "caf76f0c9cf61e74": "Отправлять отметки о прочтении",
   "07685923904d117d": "Показывает людям, когда вы прочитали их сообщения. Если выключить, вы тоже не увидите, когда они прочитали ваши.",
+  "a8da971a9876d9b0": "Show link previews",
+  "76bc0b22f4252774": "This computer visits each linked page to show its title and picture. The site sees this computer's internet address, not who you are.",
   "1e59dfadf23231a6": "Идентификатор клиента Google",
   "7f620b45de03dbae": "Веб-клиент OAuth, который принимает ваш ретранслятор. Оставьте пустым, чтобы скрыть вход через Google.",
   "7b1ec13aeec11baf": "URL TruSphere",
@@ -55970,6 +56053,7 @@
     ],
     ")"
   ],
+  "b0432e4a571ac392": "Summarize",
   "38220767ec2d1fd6": "Закреплённые сообщения ещё не загружены. Прокрутите назад, чтобы найти их.",
   "322c24f6e2a34b8c": "Это сообщение удалено.",
   "888de5e9e4ca03f0": "Сведения о канале",
@@ -56380,6 +56464,7 @@
   "e35b512289dbe53f": "Send your message in italics, as something you're doing",
   "39e2354e05c5ac57": "Hide image previews in this conversation",
   "1f44df105eec7a94": "Show image previews in this conversation again",
+  "4ad160396c68dc86": "Summarize what's unread or the last few days, just for you",
   "b8329305517a57e6": "Open keyboard shortcuts",
   "4fcdc0d498a24209": "List the commands you can use here",
   "6b730bcc60dbc71f": [
@@ -56424,6 +56509,7 @@
       "channel"
     ]
   ],
+  "adcc1f03200d5ded": "Summarize thread",
   "97ef817cf428fd96": "Закрыть ветку",
   "efcdd6f4b0b84938": "Первое сообщение этой ветки не загружено. Прокрутите канал назад, чтобы найти его.",
   "c40cfafd34538c75": "Ответить…",

@@ -85,6 +85,7 @@ export function usePingSlashCommands({
   onOverviewChanged,
   onLeft,
   onShowPreviews,
+  onSummarize,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -93,6 +94,8 @@ export function usePingSlashCommands({
   readonly onOverviewChanged: () => void;
   readonly onLeft: () => void;
   readonly onShowPreviews: (show: boolean) => void;
+  /** Opens a summary of the conversation; undefined where summaries are off. */
+  readonly onSummarize: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -381,6 +384,14 @@ export function usePingSlashCommands({
       reply(gt`Image previews are showing.`);
       return DONE;
     },
+    ...(onSummarize
+      ? {
+          summarize: () => {
+            onSummarize();
+            return DONE;
+          },
+        }
+      : {}),
     shortcuts: () => {
       void navigate({ to: "/settings/keybindings" });
       return DONE;

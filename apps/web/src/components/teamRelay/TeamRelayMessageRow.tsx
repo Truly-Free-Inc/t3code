@@ -63,6 +63,11 @@ import {
 } from "./TeamRelayMessageParts";
 import { PingThreadsFollow, type PingThreadContext } from "./ping/PingThreadsFollow";
 import { TeamRelayReactionPicker } from "./TeamRelayReactionPicker";
+import {
+  PingLinkPreviews,
+  PingLinkPreviewsMenuItem,
+  type PingLinkPreviewSource,
+} from "./ping/PingLinkPreviews";
 import { personOf } from "./teamRelayAvatar.logic";
 import {
   displayName,
@@ -151,6 +156,8 @@ export interface TeamRelayMessageHandlers {
   readonly renderPerson?: (pubkey: string, children: ReactElement) => ReactElement;
   /** Inline previews of image attachments; without it every file shows as a card. */
   readonly imagePreviews?: TeamRelayImagePreviewSource;
+  /** Previews of the pages messages link to; without it links show as they are. */
+  readonly linkPreviews?: PingLinkPreviewSource | undefined;
   readonly onAnswer: (
     approval: NonNullable<TeamRelayChatMessage["approval"]>,
     decision: "accept" | "decline",
@@ -571,6 +578,13 @@ export function TeamRelayMessageRow({
             onShare={handlers.onShareFile}
           />
         ) : null}
+        {!item.removed && handlers.linkPreviews ? (
+          <PingLinkPreviews
+            message={message}
+            canHide={own && can.edit}
+            source={handlers.linkPreviews}
+          />
+        ) : null}
         {!item.removed && (message.reactions?.length ?? 0) > 0 ? (
           <TeamRelayReactions
             reactions={message.reactions!}
@@ -868,6 +882,7 @@ function MessageMenuItems({
             <PencilIcon />
             <T context="verb, edit a message">Edit</T>
           </MenuItem>
+          <PingLinkPreviewsMenuItem message={message} source={handlers.linkPreviews} />
           <MenuItem variant="destructive" onClick={() => handlers.onRemove(message)}>
             <Trash2Icon />
             <T context="verb, remove a message from view">Remove</T>

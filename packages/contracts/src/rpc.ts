@@ -304,6 +304,14 @@ import {
   TeamRelayThreadSharing,
   TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
+import {
+  PingLinkPreviewImageResult,
+  PingLinkPreviewInput,
+  PingLinkPreviewResult,
+  PingLinkPreviewsHideInput,
+  PingSummary,
+  PingSummaryInput,
+} from "./pingContent.ts";
 import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
 import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
@@ -1067,6 +1075,10 @@ export const WS_METHODS = {
   teamRelayHuddles: "teamRelay.huddles",
   teamRelayHuddleJoin: "teamRelay.huddleJoin",
   teamRelayHuddleAction: "teamRelay.huddleAction",
+  teamRelayPingLinkPreview: "teamRelay.pingLinkPreview",
+  teamRelayPingLinkPreviewImage: "teamRelay.pingLinkPreviewImage",
+  teamRelayPingLinkPreviewsHide: "teamRelay.pingLinkPreviewsHide",
+  teamRelayPingSummary: "teamRelay.pingSummary",
   teamRelayPingFilesList: "teamRelay.pingFilesList",
   teamRelayPingLinksList: "teamRelay.pingLinksList",
   teamRelayPingPinsList: "teamRelay.pingPinsList",
@@ -2326,6 +2338,31 @@ const WsTeamRelayHuddleJoinRpc = Rpc.make(WS_METHODS.teamRelayHuddleJoin, {
 const WsTeamRelayHuddleActionRpc = Rpc.make(WS_METHODS.teamRelayHuddleAction, {
   payload: PingHuddleAction,
   success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreview, {
+  payload: PingLinkPreviewInput,
+  success: PingLinkPreviewResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewImageRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreviewImage, {
+  payload: PingLinkPreviewInput,
+  success: PingLinkPreviewImageResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewsHideRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreviewsHide, {
+  payload: PingLinkPreviewsHideInput,
+  success: Schema.Struct({}),
+  error: TeamRelayRpcError,
+});
+
+/** Runs a model on this server's providers; the answer goes only to the client that asked. */
+const WsTeamRelayPingSummaryRpc = Rpc.make(WS_METHODS.teamRelayPingSummary, {
+  payload: PingSummaryInput,
+  success: PingSummary,
   error: TeamRelayRpcError,
 });
 
@@ -3794,6 +3831,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayHuddlesRpc,
   WsTeamRelayHuddleJoinRpc,
   WsTeamRelayHuddleActionRpc,
+  WsTeamRelayPingLinkPreviewRpc,
+  WsTeamRelayPingLinkPreviewImageRpc,
+  WsTeamRelayPingLinkPreviewsHideRpc,
+  WsTeamRelayPingSummaryRpc,
   WsTeamRelayPingFilesListRpc,
   WsTeamRelayPingLinksListRpc,
   WsTeamRelayPingPinsListRpc,

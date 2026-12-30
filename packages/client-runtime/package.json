@@ -388,6 +388,10 @@
       "types": "./src/state/pingHuddleMesh.ts",
       "default": "./src/state/pingHuddleMesh.ts"
     },
+    "./state/ping-content": {
+      "types": "./src/state/pingContent.ts",
+      "default": "./src/state/pingContent.ts"
+    },
     "./state/ping-commands": {
       "types": "./src/state/pingCommands.ts",
       "default": "./src/state/pingCommands.ts"

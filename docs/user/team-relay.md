@@ -46,6 +46,23 @@ Turn on **Sidebar sections** in **Settings → Labs → Ping** first; it's off b
 
 With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all as read** in **Sidebar options** marks everything read, and `Alt+Shift+Up/Down` moves through the unread conversations in the list. What you've read in channels and direct messages stays on that computer: marking everything read here doesn't mark it read on your others. See [Keybindings](./keybindings.md#commands-with-special-behavior).
 
+### Link previews
+
+Turn on **Link previews** under **Settings → Labs → Ping** to see a page's title, description and picture under a message that links to it. Up to three links in a message get one; links in code don't.
+
+The computer you're connected to visits the page, so the site sees that computer's internet address and roughly when a message with the link was shown, but not who you are. Everyone's own computer does this for the messages they see. Pages on private networks are never visited.
+
+- To hide the previews of a message you sent, for everyone, choose **Hide link previews** from its menu, or the **×** on one of them. **Show link previews** brings them back. It works from the computer you sent the message from.
+- To stop them for yourself, turn off **Show link previews** in **Settings → Ping**.
+
+### Summaries
+
+Turn on **Summaries** under **Settings → Labs → Ping**, then choose **Summarize** at the top of a channel, direct message or thread, or type `/summarize` for the whole conversation. Pick what's unread or the last 1 to 30 days.
+
+The messages are sent to the provider and model that write text such as thread titles, which you choose in **Settings → Threads**. The dialog names them before you start, and the messages go to no other provider: if that one can't run, the summary says why instead. If Codex can't run the chosen model on your account, it uses its own default and the summary names the model that wrote it. The model gets no tools, and providers that can't run without tools say so instead. Each point links to the messages it comes from. Leaving the conversation stops a summary that's still being written. Only you see the summary: it isn't posted or saved.
+
+Confidential messages never get previews or summaries.
+
 ### Optional Ping controls on web and desktop
 
 Turn on the features you need in **Settings → Labs → Ping**. Custom emoji, channel permissions and restoring channels require an updated Team Relay.

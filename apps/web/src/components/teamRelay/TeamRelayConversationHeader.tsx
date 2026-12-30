@@ -6,7 +6,15 @@ import {
   type TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
-import { ArchiveIcon, HashIcon, InfoIcon, LockIcon, PinIcon, SearchIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  HashIcon,
+  InfoIcon,
+  LockIcon,
+  PinIcon,
+  SearchIcon,
+  ScrollTextIcon,
+} from "lucide-react";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -31,6 +39,7 @@ export function TeamRelayConversationHeader({
   onJoin,
   onSearch,
   onDetails,
+  onSummarize,
   threadOpen,
   presence,
   hidePinsButton = false,
@@ -46,6 +55,8 @@ export function TeamRelayConversationHeader({
   readonly onJoin: () => void;
   readonly onSearch: () => void;
   readonly onDetails: () => void;
+  /** Opens a summary of the conversation; undefined where summaries are off. */
+  readonly onSummarize?: (() => void) | undefined;
   /** A thread pane sits to the right, so it owns the window's trailing edge. */
   readonly threadOpen: boolean;
   /** When Ping files tabs are enabled, Pins live in the conversation tab bar instead. */
@@ -139,6 +150,11 @@ export function TeamRelayConversationHeader({
       {!confidential ? (
         <Button size="icon-sm" variant="ghost" aria-label={gt`Search Ping`} onClick={onSearch}>
           <SearchIcon />
+        </Button>
+      ) : null}
+      {onSummarize ? (
+        <Button size="icon-sm" variant="ghost" aria-label={gt`Summarize`} onClick={onSummarize}>
+          <ScrollTextIcon />
         </Button>
       ) : null}
       {!hidePinsButton && channel && (channel.pins?.length ?? 0) > 0 ? (
