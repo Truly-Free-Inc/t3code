@@ -13,6 +13,15 @@ export interface Step {
   readonly to: string;
 }
 
+/** A call that was refused. */
+export interface Tried {
+  /** Tells calls apart by whom or what they are for, and not by what they say. */
+  readonly call: string;
+  readonly step: Step;
+  /** What the call says, where it has any words. */
+  readonly texts: ReadonlyArray<string>;
+}
+
 /** Which words a yes was found in, where a quote says so; compared with those of another. */
 type By = ReadonlyArray<string> | undefined;
 
@@ -44,6 +53,8 @@ export interface ApprovalRecord {
   readonly by?: By;
   /** When the bubble did it, null if it only tried. The next time needs newer words. */
   readonly done?: number | null;
+  /** The refused call it is about, with its texts for as long as the question is in its words. */
+  readonly tried?: Pick<Tried, "call" | "texts">;
 }
 
 /** A bubble took the steps it had approvals for. */
@@ -78,9 +89,51 @@ export interface Beside {
   readonly others: ReadonlyArray<Step>;
   /** It adds to the bubble's work, so a new recipient comes on top. */
   readonly adds: boolean;
+  /** The bubble's refused calls that nobody was asked about yet. */
+  readonly refused?: ReadonlyArray<Tried>;
 }
 
 const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
+
+const wordsOf = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/** The model says "the message “Running late”" for "Running late". */
+const repeats = (what: string, texts: ReadonlyArray<string>) => {
+  const said = wordsOf(what);
+  const quoted = /["“”„«](.+)["“”»]/su.exec(what)?.[1];
+  return texts.map(wordsOf).some(
+    (text) =>
+      text !== "" &&
+      (said === text ||
+        (quoted !== undefined && wordsOf(quoted) === text) ||
+        // A few words can be part of any other message.
+        (` ${said} `.includes(` ${text} `) && text.length * 2 >= said.length)),
+  );
+};
+
+/** Whether it is about this call. One record is about one call, so two calls that read alike have two. */
+export const isAbout = ({ approval, tried }: ApprovalRecord, { call, step, texts }: Tried) =>
+  approval.action === step.action &&
+  (tried === undefined ? texts.length === 0 || repeats(approval.what, texts) : tried.call === call);
+
+/** The Hub asks about a refused call itself, in the call's words. */
+export const askTried = (
+  records: Records,
+  bubbleId: string,
+  { call, step, texts }: Tried,
+  newId: string,
+): Records => [
+  ...records,
+  {
+    approval: { id: newId, bubbleId, version: 1, ...stepOf(step) },
+    versions: [stepOf(step)],
+    tried: { call, texts },
+  },
+];
 
 /** Asks about a step. The same action with another recipient or other content is its next version. */
 export const ask = (
@@ -88,7 +141,7 @@ export const ask = (
   bubbleId: string,
   step: Step,
   newId: string,
-  { others, adds }: Beside = { others: [], adds: false },
+  { others, adds, refused = [] }: Beside = { others: [], adds: false },
 ): Records => {
   const pending = records.filter(
     (record) =>
@@ -100,19 +153,35 @@ export const ask = (
           (other.action === step.action && other.to === record.approval.to && other.to !== step.to),
       ),
   );
+  const alike = pending.filter(
+    ({ approval, tried }) =>
+      approval.what === step.what || repeats(step.what, tried === undefined ? [] : tried.texts),
+  );
+  const [first] = alike;
+  // A call names its recipient by an id, so with two that read alike nobody knows which this is.
+  const isUnclear =
+    (alike.length > 1 && alike.some(({ tried }) => tried !== undefined)) ||
+    refused.some(
+      (one) =>
+        first !== undefined &&
+        one.step.action === step.action &&
+        repeats(step.what, one.texts) &&
+        !isAbout(first, one),
+    );
   const known =
     pending.find(({ approval }) => approval.to === step.to) ??
-    (adds ? undefined : pending.find(({ approval }) => approval.what === step.what));
+    (adds || isUnclear ? undefined : first);
   if (known === undefined) {
     const approval = { id: newId, bubbleId, version: 1, ...stepOf(step) };
     return [...records, { approval, versions: [stepOf(step)] }];
   }
   if (sameStep(known.approval, step)) return records;
   // While their yes is being asked about, the model has read on, and it changed the step instead.
-  const { held, ...asked } =
+  const { held, tried, ...asked } =
     known.held?.asked === undefined ? known : { ...known, held: undefined };
   const changed: ApprovalRecord = {
     ...asked,
+    ...(tried && { tried: { call: tried.call, texts: [] } }),
     // A yes is for the version they saw; an instruction being said is for what it ends up as.
     ...(held !== undefined && isAnswer(held) ? { held } : {}),
     approval: { ...known.approval, ...stepOf(step), version: known.approval.version + 1 },
@@ -121,15 +190,16 @@ export const ask = (
   return records.map((record) => (record === known ? changed : record));
 };
 
+/** Its question is open. One that is still being said is no question yet. */
+export const isAsked = (record: ApprovalRecord) => isPending(record) && !isBeingSaid(record);
+
 /** The one the user is asked about now: the oldest, so a yes never reaches past what was shown. */
-export const asking = (records: Records) =>
-  records.find((record) => isPending(record) && !isBeingSaid(record));
+export const asking = (records: Records) => records.find(isAsked);
 
 const kindOf = (bubbleId: string, { action }: Pick<Step, "action">) => `${bubbleId} ${action}`;
 
 /** The steps that wait for the user's answer, or for the end of the sentence with it. */
-export const waitingOn = (records: Records) =>
-  records.filter((record) => isPending(record) && !isBeingSaid(record));
+export const waitingOn = (records: Records) => records.filter(isAsked);
 
 /** Those steps, and their kinds. */
 export const waiting = (records: Records) =>

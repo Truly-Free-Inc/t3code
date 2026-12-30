@@ -326,7 +326,21 @@ before the handler):
   before it went out. After any other failure it may have happened, and one yes must not do it
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
-  was already said or shows the question. Without an orchestrator there is no one to approve, so the
+  was already said or shows the question. When its answer does neither, or can't be read, the session
+  shows the question itself, in the words of the call. A refused call is known by its tool and by
+  whom or what it names, so two people are two questions. The orchestrator's words are about a call
+  when they repeat its text, or when the call has none. They are too when that is the bubble's only
+  refused call of its kind and theirs the only question or approval that belongs to no call yet, as
+  the model often describes a message instead of quoting it. Other words are a question of their own:
+  asking twice is the safer mistake, and the bubble is told only of the one they said yes to. The
+  check itself still lets any step of that kind in the bubble through after a yes. A call that
+  goes out closes its question. The session asks nothing when the answer dropped or corrected that
+  work, while an instruction or a yes for that kind of step is still being heard, or when the user
+  closed that call's question and the bubble got no work since. Closing the window a question stands
+  beside counts as closing it. Most tools name a recipient by an id, so the question says the
+  bubble's goal instead. Showing it approves nothing. After the model failed, the question comes
+  with its next answer. On a call it can show just before a late approval.
+  Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A spoken yes waits for the end of its sentence:** the utterance's `final` on the Mac, an empty
@@ -474,8 +488,9 @@ command. Apple's recognizer has no sign of its own for that: `volatileRange` onl
 was given. It is done when all that was said is final, which happens by itself a second or two into a
 pause; or, while someone talks on, when words come from a second past what the call left; or when it was
 given 3 seconds past that and had nothing to say. It is not asked to finish while it
-catches up. If the first words end a second or more past what the call left, it heard nothing in that: when
-it had heard it, a result ended 0.84 s past it at most, with the call dropped 0.15 s into the first word.
+catches up. It heard nothing in what the call left if the sound that started its recognizer came after that, or if
+the first words end a second or more past it. The second is a guess: with the call dropped 0.1 to 0.4 s into
+the first word it was wrong in 14 of 96 synthesized runs, and the request then comes twice.
 
 **In a pause, two recognizers.** Apple's recognizer, asked to finish in a pause
 (`SpeechAnalyzer.finalize(through:)`), often loses or garbles what is said within the next second: 29 of
@@ -485,7 +500,9 @@ goes to a new recognizer, and the old one finishes its own (`SpeechRelay`): fina
 of the 64 damaged. A recognizer starts with its first audio, as one that never got any never ends.
 In the live session each waits for a sound above the hiss of a silent room and gets the half second before it: with
 faint hiss alone it heard "Yeah." in 29 of 32 pairs, and waiting for the level that tells a voice lost
-quiet speech. Today's Tandem still asks its one recognizer; `Launcher.finishWords` is the switch.
+quiet speech. It gives words about once a second, counted from its own start, so digital silence before
+that half second makes its start 1.2 s of quiet: the first word then shows after 0.77 s, not 1.5 s, and longer real
+silence was heard as "Yeah.". Today's Tandem still asks its one recognizer; `Launcher.finishWords` is the switch.
 
 **Waking.** Asleep on the cluster call, the microphone's audio still goes to the call, because that is
 the only thing listening for the wake; the call sends back no words, only `wake`. Off, no audio
