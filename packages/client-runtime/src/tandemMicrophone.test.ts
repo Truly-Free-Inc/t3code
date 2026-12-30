@@ -970,27 +970,24 @@ it.each([
   ["let go", "the session"],
   ["held", "an agent"],
   ["let go", "an agent"],
-])(
-  "a key that is %s and told to sleep by %s turns the microphone off",
-  (key, by) => {
-    const { microphone, said, join, speak, face, capturing } = setup();
-    microphone.localHearing(true);
-    microphone.controlKey("pressed");
-    speak(60);
-    microphone.controlKey("hold");
-    if (key === "held") join("a");
-    else microphone.controlKey("hold-ended");
-    said.length = 0;
-    if (by === "an agent") microphone.listen(true, true);
-    else microphone.line({ microphone: "sleeping" });
-    expect(said).toEqual([{ event: "listening", state: "off" }]);
-    expect(face()).toMatchObject({ listening: false });
-    microphone.controlKey("hold-ended");
-    join("b");
-    expect(capturing()).toBe(false);
-    expect(microphone.isOn).toBe(false);
-  },
-);
+])("a key that is %s and told to sleep by %s turns the microphone off", (key, by) => {
+  const { microphone, said, join, speak, face, capturing } = setup();
+  microphone.localHearing(true);
+  microphone.controlKey("pressed");
+  speak(60);
+  microphone.controlKey("hold");
+  if (key === "held") join("a");
+  else microphone.controlKey("hold-ended");
+  said.length = 0;
+  if (by === "an agent") microphone.listen(true, true);
+  else microphone.line({ microphone: "sleeping" });
+  expect(said).toEqual([{ event: "listening", state: "off" }]);
+  expect(face()).toMatchObject({ listening: false });
+  microphone.controlKey("hold-ended");
+  join("b");
+  expect(capturing()).toBe(false);
+  expect(microphone.isOn).toBe(false);
+});
 
 it("what waited for a call when the account changed is heard here, and marked", () => {
   const { microphone, said, speak, hear, connect } = setup();
