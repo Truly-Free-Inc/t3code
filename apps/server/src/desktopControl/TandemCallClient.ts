@@ -25,6 +25,9 @@ const decodeGrant = Schema.decodeUnknownOption(
 );
 const decodeCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 
+/** TEST BUILD ONLY: false lets the Claude subscription decide, even signed in. A second build sets true. */
+const ALLOW_CLUSTER_CALL: boolean = false;
+
 const refused = (reason: TandemCallRefusal): TandemCallGrant => ({ granted: false, reason });
 
 export class TandemCallClient extends Context.Service<
@@ -94,10 +97,8 @@ const make = Effect.gen(function* () {
     });
   });
 
-  // Test build: the subscription model always decides, even once TruSphere is signed in.
-  void grant;
   return TandemCallClient.of({
-    grant: Effect.succeed(refused("not-enabled")),
+    grant: ALLOW_CLUSTER_CALL ? grant : Effect.succeed(refused("not-enabled")),
     onAccountChange: Effect.fn("TandemCallClient.onAccountChange")((listener) =>
       binding.onAccountChange((change) => listener(change !== "unknown" && Option.isSome(change))),
     ),
