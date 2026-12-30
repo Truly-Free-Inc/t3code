@@ -1,7 +1,6 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { draftMentions, otherPeople } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
-  TEAM_RELAY_MAX_UPLOAD_BYTES,
   type TeamRelayChatChannel,
   type TeamRelayChatHistory,
   type TeamRelayChatMessage,
@@ -269,10 +268,6 @@ export function cursorBefore(
   }
   return null;
 }
-
-/** Files the server refuses, so the browser doesn't read them first. */
-export const fileTooLarge = (size: number) => size > TEAM_RELAY_MAX_UPLOAD_BYTES;
-export const MAX_UPLOAD_MB = TEAM_RELAY_MAX_UPLOAD_BYTES / (1024 * 1024);
 
 /**
  * A client operation id for one send. Reused while the same text is retried, so a send whose

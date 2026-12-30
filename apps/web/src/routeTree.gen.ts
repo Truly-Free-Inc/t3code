@@ -71,6 +71,7 @@ import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatPingPeopleRouteImport } from './routes/_chat.ping.people'
 import { Route as ChatPingOrgRouteImport } from './routes/_chat.ping.org'
+import { Route as ChatPingFilesRouteImport } from './routes/_chat.ping.files'
 import { Route as ChatPingComplianceRouteImport } from './routes/_chat.ping.compliance'
 import { Route as ChatPingChatRouteImport } from './routes/_chat.ping.chat'
 import { Route as ChatMessagingSplatRouteImport } from './routes/_chat.messaging.$'
@@ -397,6 +398,11 @@ const ChatPingOrgRoute = ChatPingOrgRouteImport.update({
   path: '/org',
   getParentRoute: () => ChatPingRoute,
 } as any)
+const ChatPingFilesRoute = ChatPingFilesRouteImport.update({
+  id: '/files',
+  path: '/files',
+  getParentRoute: () => ChatPingRoute,
+} as any)
 const ChatPingComplianceRoute = ChatPingComplianceRouteImport.update({
   id: '/compliance',
   path: '/compliance',
@@ -490,6 +496,7 @@ export interface FileRoutesByFullPath {
   '/messaging/$': typeof ChatMessagingSplatRoute
   '/ping/chat': typeof ChatPingChatRoute
   '/ping/compliance': typeof ChatPingComplianceRoute
+  '/ping/files': typeof ChatPingFilesRoute
   '/ping/org': typeof ChatPingOrgRoute
   '/ping/people': typeof ChatPingPeopleRoute
   '/settings/about': typeof ChatSettingsAboutRoute
@@ -562,6 +569,7 @@ export interface FileRoutesByTo {
   '/messaging/$': typeof ChatMessagingSplatRoute
   '/ping/chat': typeof ChatPingChatRoute
   '/ping/compliance': typeof ChatPingComplianceRoute
+  '/ping/files': typeof ChatPingFilesRoute
   '/ping/org': typeof ChatPingOrgRoute
   '/ping/people': typeof ChatPingPeopleRoute
   '/settings/about': typeof ChatSettingsAboutRoute
@@ -638,6 +646,7 @@ export interface FileRoutesById {
   '/_chat/messaging/$': typeof ChatMessagingSplatRoute
   '/_chat/ping/chat': typeof ChatPingChatRoute
   '/_chat/ping/compliance': typeof ChatPingComplianceRoute
+  '/_chat/ping/files': typeof ChatPingFilesRoute
   '/_chat/ping/org': typeof ChatPingOrgRoute
   '/_chat/ping/people': typeof ChatPingPeopleRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
@@ -714,6 +723,7 @@ export interface FileRouteTypes {
     | '/messaging/$'
     | '/ping/chat'
     | '/ping/compliance'
+    | '/ping/files'
     | '/ping/org'
     | '/ping/people'
     | '/settings/about'
@@ -786,6 +796,7 @@ export interface FileRouteTypes {
     | '/messaging/$'
     | '/ping/chat'
     | '/ping/compliance'
+    | '/ping/files'
     | '/ping/org'
     | '/ping/people'
     | '/settings/about'
@@ -861,6 +872,7 @@ export interface FileRouteTypes {
     | '/_chat/messaging/$'
     | '/_chat/ping/chat'
     | '/_chat/ping/compliance'
+    | '/_chat/ping/files'
     | '/_chat/ping/org'
     | '/_chat/ping/people'
     | '/_chat/settings/about'
@@ -1355,6 +1367,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatPingOrgRouteImport
       parentRoute: typeof ChatPingRoute
     }
+    '/_chat/ping/files': {
+      id: '/_chat/ping/files'
+      path: '/files'
+      fullPath: '/ping/files'
+      preLoaderRoute: typeof ChatPingFilesRouteImport
+      parentRoute: typeof ChatPingRoute
+    }
     '/_chat/ping/compliance': {
       id: '/_chat/ping/compliance'
       path: '/compliance'
@@ -1482,6 +1501,7 @@ const ChatMessagingRouteWithChildren = ChatMessagingRoute._addFileChildren(
 interface ChatPingRouteChildren {
   ChatPingChatRoute: typeof ChatPingChatRoute
   ChatPingComplianceRoute: typeof ChatPingComplianceRoute
+  ChatPingFilesRoute: typeof ChatPingFilesRoute
   ChatPingOrgRoute: typeof ChatPingOrgRoute
   ChatPingPeopleRoute: typeof ChatPingPeopleRoute
   ChatPingIndexRoute: typeof ChatPingIndexRoute
@@ -1490,6 +1510,7 @@ interface ChatPingRouteChildren {
 const ChatPingRouteChildren: ChatPingRouteChildren = {
   ChatPingChatRoute: ChatPingChatRoute,
   ChatPingComplianceRoute: ChatPingComplianceRoute,
+  ChatPingFilesRoute: ChatPingFilesRoute,
   ChatPingOrgRoute: ChatPingOrgRoute,
   ChatPingPeopleRoute: ChatPingPeopleRoute,
   ChatPingIndexRoute: ChatPingIndexRoute,

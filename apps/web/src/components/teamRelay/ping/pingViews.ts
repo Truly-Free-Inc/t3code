@@ -2,7 +2,8 @@ import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { LinkProps } from "@tanstack/react-router";
-import type { LucideIcon } from "lucide-react";
+import { msg } from "gt-react";
+import { FolderIcon, type LucideIcon } from "lucide-react";
 
 /** A page of its own in Ping, listed above the conversations while its flag is on. */
 interface PingView {
@@ -19,7 +20,15 @@ interface PingView {
 export type PingShortcut = "unread" | "mentions" | "threads" | "drafts" | "saved";
 
 /** In sidebar order. A view's package adds its entry here with its route file. */
-const PING_VIEWS: ReadonlyArray<PingView> = [];
+const PING_VIEWS: ReadonlyArray<PingView> = [
+  {
+    id: "files",
+    feature: "files",
+    icon: FolderIcon,
+    label: msg("Files"),
+    to: "/ping/files",
+  },
+];
 
 /** The pages to list for this computer, and the shortcuts they replace. */
 export const pingViewsOn = (

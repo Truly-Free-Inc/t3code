@@ -306,6 +306,26 @@ import {
 } from "./teamRelayChat.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
+  PingBookmarkAction,
+  PingBookmarkActionResult,
+  PingBookmarksListInput,
+  PingBookmarksListResult,
+  PingFileDownloadUrlInput,
+  PingFileDownloadUrlResult,
+  PingFileShareInput,
+  PingFileShareResult,
+  PingFilesListInput,
+  PingFilesListResult,
+  PingFileUploadUrlInput,
+  PingFileUploadUrlResult,
+  PingLinksListInput,
+  PingLinksListResult,
+  PingPinsListInput,
+  PingPinsListResult,
+  PingPinsSetInput,
+  PingPinsSetResult,
+} from "./pingFiles.ts";
+import {
   TeamRelayMyProfile,
   TeamRelayMyProfilePatch,
   TeamRelayMyProfileResult,
@@ -1036,6 +1056,15 @@ export const WS_METHODS = {
   teamRelayUpdateMyProfile: "teamRelay.updateMyProfile",
   teamRelayPingState: "teamRelay.pingState",
   teamRelayPingStateUpdate: "teamRelay.pingStateUpdate",
+  teamRelayPingFilesList: "teamRelay.pingFilesList",
+  teamRelayPingLinksList: "teamRelay.pingLinksList",
+  teamRelayPingPinsList: "teamRelay.pingPinsList",
+  teamRelayPingPinsSet: "teamRelay.pingPinsSet",
+  teamRelayPingBookmarksList: "teamRelay.pingBookmarksList",
+  teamRelayPingBookmarkAction: "teamRelay.pingBookmarkAction",
+  teamRelayPingFileUploadUrl: "teamRelay.pingFileUploadUrl",
+  teamRelayPingFileDownloadUrl: "teamRelay.pingFileDownloadUrl",
+  teamRelayPingFileShare: "teamRelay.pingFileShare",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -2261,6 +2290,60 @@ const WsTeamRelayPingStateRpc = Rpc.make(WS_METHODS.teamRelayPingState, {
 const WsTeamRelayPingStateUpdateRpc = Rpc.make(WS_METHODS.teamRelayPingStateUpdate, {
   payload: PingStateUpdate,
   success: PingStateDocumentEntries,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFilesListRpc = Rpc.make(WS_METHODS.teamRelayPingFilesList, {
+  payload: PingFilesListInput,
+  success: PingFilesListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinksListRpc = Rpc.make(WS_METHODS.teamRelayPingLinksList, {
+  payload: PingLinksListInput,
+  success: PingLinksListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingPinsListRpc = Rpc.make(WS_METHODS.teamRelayPingPinsList, {
+  payload: PingPinsListInput,
+  success: PingPinsListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingPinsSetRpc = Rpc.make(WS_METHODS.teamRelayPingPinsSet, {
+  payload: PingPinsSetInput,
+  success: PingPinsSetResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingBookmarksListRpc = Rpc.make(WS_METHODS.teamRelayPingBookmarksList, {
+  payload: PingBookmarksListInput,
+  success: PingBookmarksListResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingBookmarkActionRpc = Rpc.make(WS_METHODS.teamRelayPingBookmarkAction, {
+  payload: PingBookmarkAction,
+  success: PingBookmarkActionResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFileUploadUrlRpc = Rpc.make(WS_METHODS.teamRelayPingFileUploadUrl, {
+  payload: PingFileUploadUrlInput,
+  success: PingFileUploadUrlResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFileDownloadUrlRpc = Rpc.make(WS_METHODS.teamRelayPingFileDownloadUrl, {
+  payload: PingFileDownloadUrlInput,
+  success: PingFileDownloadUrlResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingFileShareRpc = Rpc.make(WS_METHODS.teamRelayPingFileShare, {
+  payload: PingFileShareInput,
+  success: PingFileShareResult,
   error: TeamRelayRpcError,
 });
 
@@ -3653,6 +3736,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayUpdateMyProfileRpc,
   WsTeamRelayPingStateRpc,
   WsTeamRelayPingStateUpdateRpc,
+  WsTeamRelayPingFilesListRpc,
+  WsTeamRelayPingLinksListRpc,
+  WsTeamRelayPingPinsListRpc,
+  WsTeamRelayPingPinsSetRpc,
+  WsTeamRelayPingBookmarksListRpc,
+  WsTeamRelayPingBookmarkActionRpc,
+  WsTeamRelayPingFileUploadUrlRpc,
+  WsTeamRelayPingFileDownloadUrlRpc,
+  WsTeamRelayPingFileShareRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

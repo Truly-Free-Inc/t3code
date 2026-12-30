@@ -23,6 +23,7 @@ import {
   type InviteReaction,
   type InviteRecord,
 } from "./threadInvites.ts";
+import { isBookmarkReaction } from "./ping/PingFilesBookmarks.ts";
 
 const WINDOW = 500;
 const HEX = /^[0-9a-f]{64}$/;
@@ -264,6 +265,7 @@ const render = (entry: Entry, me: string, secretKey: Uint8Array): TeamRelayChatM
 };
 
 const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
+  if (isBookmarkReaction(event)) return;
   const invite = event.kind === KIND.reaction ? parseInviteReaction(event) : null;
   if (invite) {
     const entry = entries.get(reactionTarget(event) ?? "");

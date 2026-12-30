@@ -25,7 +25,8 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 - **Channels**: create one, join a public channel, or leave. You can edit and delete your own messages.
 - **Direct messages**: pick someone under **Message someone**. Standard DMs are readable by your organization, so retention and legal holds cover them. The conversation says so.
 - **Confidential messages** are end-to-end encrypted, so only you and the other person can read them. The option appears only when an Admin has given you confidential mode. Files can't be attached to them.
-- **Files** up to 8 MB can be attached in channels and standard DMs. They're stored on the relay.
+- **Files** up to 8 MB can be attached in channels and standard DMs (or up to 100 MB with **Settings → Labs → Ping → Files** enabled). They're stored on the relay.
+- **Files, links, pins and bookmarks** (**Settings → Labs → Ping → Files**): channels and standard DMs gain **Messages**, **Files**, **Pins** and **Links** tabs, a header bookmark bar with optional folders, in-app previews for images, PDFs, video, audio, code and text, single-file sharing to other conversations, and a **Files** browser across every conversation you can read (`/ping/files`). Confidential DMs have no files, pins or bookmarks.
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
