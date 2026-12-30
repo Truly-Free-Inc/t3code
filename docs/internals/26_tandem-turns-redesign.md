@@ -24,6 +24,38 @@ Braden's decisions (2026-12-29):
   user's subscription.
 - **Rollout:** Braden and a few others first, then wider.
 
+## The product requirement (decided)
+
+Braden, 2026-12-29: **"Tandem needs to work like a really good product that our users use
+internally. It needs to be helpful. It should not prevent users from doing anything
+unnecessarily."**
+
+How the design reads it (an interpretation, not Braden's words):
+
+- When in doubt, help. Holding, confirming and refusing are costs, not safe defaults.
+- A gate must protect something real. For send, delete and buy, that means waiting for the sentence
+  to finish, not a confirmation prompt.
+- A popped read-only bubble is cheaper than a blocked user.
+
+### Every gate, and what it protects
+
+| Gate                                                     | What it protects                                                     | Rule after this check                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Starting a bubble                                        | Nothing beyond usage: a prepare-only bubble only reads and prepares  | No steadiness wait. Start as soon as an action and a target are both present; update or pop if the words change (open question 18).                                                                                                                                                                             |
+| Clarifying questions                                     | A wrong step that cannot be undone                                   | Act on the best guess and say what it was. Ask only when there is no reasonable guess, or a wrong guess cannot be undone.                                                                                                                                                                                       |
+| Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
+| The end-of-speech pause before send, delete, buy, roles  | Real: acting on half a sentence                                      | Kept as a wait for the sentence to finish, never a confirmation prompt.                                                                                                                                                                                                                                         |
+| Prepare-only mode and its tool fences                    | The same as the pause, for outward tools                             | Kept; lifted by the finished utterance. No fence on screen clicks and keys (open question 9 leans no: doc 21 found it breaks navigation and still misses buttons).                                                                                                                                              |
+| Spoken replies waiting for the pause                     | Not talking over the user                                            | The reply's text shows on screen at once; only the voice waits for the pause.                                                                                                                                                                                                                                   |
+| The control queue                                        | Real: two bubbles fighting over one screen                           | It holds bubbles, never the user. The user's own mouse and keyboard always win at once (as today: moving the mouse hands the cursor back and ends the batch with `stopped: "user-input"`); the queue resumes when the user is idle. Typing in the pill never queues. Work that needs no screen skips the queue. |
+| The board re-check before running pre-planned steps      | Real: clicking where a target used to be                             | Kept. It costs no user wait: it reuses a frame under 1.2 s old when nothing changed, and only steps whose targets moved are re-planned.                                                                                                                                                                         |
+| Cluster full, down, or user not on the rollout list      | Latency for the callers already on the box                           | Never refuses the user: the session drops to the subscription fallback without a prompt, the pill shows which path is live, and the last resort is today's thread path.                                                                                                                                         |
+| `steer` only from correction words (open question 17)    | Unwanted interrupts from the add-versus-steer misread                | Leans no: limiting `steer` would block real corrections. Allow it from any decision and measure the misread.                                                                                                                                                                                                    |
+| Bubble feature rules ("promote first", refused sends)    | Keeping short-lived bubbles out of lasting features                  | Never a refusal. Sharing, linking a PR, delegating, forking, handoff or a scheduled task on a bubble promotes it automatically and then proceeds. An agent's send to a bubble is delivered through the session as an `add`.                                                                                     |
+| A user stop refusing the rest of the turn (today's rule) | Real: "stop" meaning stop for a model that keeps calling tools       | Kept, unchanged; the user's next message clears it.                                                                                                                                                                                                                                                             |
+| The `t3_thread_send` forwarding gate                     | Real: forwarding as the user before they finished                    | Kept; it is the pause gate for forwards.                                                                                                                                                                                                                                                                        |
+| Decision engine limits (20 a minute per caller label)    | TruSphere's capacity, not ours                                       | Not a Tandem gate: Tandem gets its own label, and a limit hit fails open to the subscription model.                                                                                                                                                                                                             |
+
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
 Its bottom line was that once a pause is detected, speech-to-text, model and TruSphere together
@@ -218,26 +250,28 @@ there is. Continuous decisions, `add`, `steer`, `pop` and the pause gate are unc
   brings back the 2026-12-29 bug of speech to someone else becoming a request, and it cannot read
   "pull up what she sent" as find plus a person.
 - **(c) Start early and pop.** Speculative read-only bubbles from the first hint, popping the wrong
-  ones. _Against:_ it is what Braden objected to. Bubbles run on the user's subscription, so wrong
-  ones cost real usage, and a popped bubble may already have changed the screen.
+  ones. _Against:_ with no action or target there is nothing to start from, which is what Braden
+  objected to; wrong bubbles cost real usage, and a popped bubble may already have changed the
+  screen.
 
-**Proposal only (a hybrid):** since the orchestrator is already asked continuously, `hold` is just
-one of its answers (the one-token `keep`). Each answer also carries an **intent slip**: `action` and
-`target`, each filled or empty, read from stable words only. **Session code, not the model, starts
-the bubble** once both fields are filled and unchanged for about 0.5 s or 2 updates, whichever comes
-later. That costs no extra model calls, keeps the language judgement (including "that wasn't for
-me") in the model, and keeps the start rule in plain code that tests can pin. If the slip is still
-incomplete when the user stops speaking, Tandem asks one short clarifying question (`reply`). With
-only an action, the session may prefetch cheaply (warm a bubble session, take a fresh frame, run a
-read-only lookup) but starts no bubble and changes nothing on screen. Irreversible steps still wait
-for the end of speech.
+**Proposal only (a hybrid), revised for the product requirement:** since the orchestrator is
+already asked continuously, `hold` is just one of its answers (the one-token `keep`). Each answer
+also carries an **intent slip**: `action` and `target`, each filled or empty. **Session code, not the
+model, starts the bubble as soon as both are present**, with no steadiness wait, and updates or pops
+it if newer words change either field. That costs no extra model calls, keeps the language judgement
+(including "that wasn't for me") in the model, and keeps the start rule in plain code that tests can
+pin. If the slip is still incomplete when the user stops speaking, Tandem **acts on its best guess
+and says what it was**; it asks one short question only when there is no reasonable guess, or a
+wrong guess cannot be undone. With only an action, the session may prefetch cheaply (warm a bubble
+session, take a fresh frame, run a read-only lookup) but starts no bubble and changes nothing on
+screen. Irreversible steps still wait for the end of speech.
 
-_Against the proposal:_ a slip of action plus target does not cover every request. "Make it
-shorter" has no new target (it is an `add` to an existing bubble, which the slip must allow), and
-"find the invoice and send it to finance" is two actions in one goal (one slip with the first action
-and the goal text, or one bubble per action?). And the wait depends on the decision rate: at per
-clause with a 1 s cap, "2 updates" is at least a second, so the steady rule should be counted in
-time, not updates, if the rate stays low.
+_Against the proposal:_ starting at once means more bubbles popped when early words were misheard
+(Parakeet rewrites early words in long sentences), each costing some subscription usage; the popped
+count is measured. And a slip of action plus target does not cover every request. "Make it shorter"
+has no new target (it is an `add` to an existing bubble, which the slip must allow), and "find the
+invoice and send it to finance" is two actions in one goal (one slip with the first action and the
+goal text, or one bubble per action?).
 
 **How often to decide.** Prefill costs the same in every option, since every settled word already
 goes into the model's memory; what changes is how many decodes run per second of speech.
@@ -446,8 +480,8 @@ feature is "bubbles excluded until promoted".
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sidebar, thread lists on all four clients, command palette, home and recent lists | Hidden. Shown only on the Tandem board, with a link that opens its transcript read-only.                                                          |
 | Search (`ThreadSearch`, `t3_thread_search`)                                       | Excluded by default; included only when the search asks for bubbles (the board's own search).                                                     |
-| `t3_thread_list` / `t3_thread_read` / `t3_thread_send`                            | Not listed. Readable by id. Sends only from the session; an agent's send to a bubble is refused with a reason pointing at the session.            |
-| Sharing (Ping shares, guest share links)                                          | Not shareable. Promote first.                                                                                                                     |
+| `t3_thread_list` / `t3_thread_read` / `t3_thread_send`                            | Not listed. Readable by id. An agent's send to a bubble is delivered through the session as an `add`.                                             |
+| Sharing (Ping shares, guest share links)                                          | Sharing promotes the bubble automatically, then shares.                                                                                           |
 | Archive                                                                           | Popped and merged-away bubbles are archived automatically. Archived bubbles never appear in the archive list; the session log is their record.    |
 | Settle, snooze, pin, active ordering, auto-settle                                 | Not applied: the board owns a bubble's state. Promotion starts it as an active thread.                                                            |
 | Unread and last-visited markers                                                   | Not tracked.                                                                                                                                      |
@@ -458,8 +492,8 @@ feature is "bubbles excluded until promoted".
 | Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Opening a worktree or changing code promotes. Checkpoints work as on any thread.                              |
 | Thread groups (`t3_thread_group`, the Tandem group)                               | Not a group member; the board is the grouping. Promoted threads join the Tandem group.                                                            |
 | Title generation                                                                  | Skipped; the orchestrator's one-line goal is the title. Promotion generates a real title.                                                         |
-| Forks, handoff, transfer, move to another environment                             | Promote first.                                                                                                                                    |
-| Scheduled tasks                                                                   | Cannot target a bubble.                                                                                                                           |
+| Forks, handoff, transfer, move to another environment                             | Promotes automatically, then proceeds.                                                                                                            |
+| Scheduled tasks                                                                   | A scheduled task aimed at a bubble promotes it automatically.                                                                                     |
 | Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.              |
 | Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                       |
 | Problem reports                                                                   | Included, marked `kind: "bubble"`.                                                                                                                |
@@ -484,6 +518,9 @@ feature is "bubbles excluded until promoted".
   within each.
 - **The pointer.** Borrowed per lease and restored when no bubble is waiting, so the cursor does not
   fly home between interleaved slices.
+- **The user always comes first.** The queue holds bubbles, never the user. Moving the mouse or
+  typing hands control back at once, as today (`stopped: "user-input"`), and the queue resumes only
+  when the user is idle. Typing in the pill never queues.
 
 **One constraint the queue rests on.** The helper's stdin loop (`DesktopControl.swift`) handles one
 request and waits for it to finish before reading the next, and the server's `request` holds a
@@ -685,6 +722,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - The fallback, when the cluster is busy or down, is per-clause events to a warm fast model on the
   user's subscription.
 - The orchestrator decides conflicts; on the call, corrections cut in mid-sentence.
+- Product requirement: helpful first; a gate must protect something real (see "Every gate, and what
+  it protects").
 - Superseded, pending open question 18: "bubbles start mid-sentence as soon as a clear idea
   appears."
 - Rollout: Braden and a few others first, then wider.
@@ -708,10 +747,10 @@ phases in this doc; each ships behind the setting and a person turns it on.
 8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
    someone has several subscriptions?
 9. **Prepare-only and the screen:** tool fences cover outward tools that can be named; GUI clicks
-   and keys stay under the rules. Should prepare-only also fence some `desktop_act` lines (for
-   example `press return` in a messaging app), knowing doc 21 found that breaks navigation and
-   still misses buttons? And would you like a bubble to confirm a contact name when the transcript
-   is uncertain? Neither is in the design unless you ask.
+   and keys stay under the rules. The product requirement leans against fencing `desktop_act` lines
+   such as `press return` (doc 21 found that breaks navigation and still misses buttons). And would
+   you like a bubble to confirm a contact name when the transcript is uncertain? Neither is in the
+   design unless you ask.
 10. **Replies:** always spoken and shown, or spoken only when the user spoke? A timed fade in
     addition to clearing on subject change?
 11. **The decision engine on the fallback:** make it the board judge (measured 351 ms median warm,
@@ -729,11 +768,12 @@ phases in this doc; each ships behind the setting and a person turns it on.
 16. **The promotion triggers:** code changes or a worktree, a long task, a linked pull request, a
     delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
 17. **`steer` on tentative words:** decisions mid-speech give the add-versus-steer misread more
-    chances. Allow `steer` from any decision, or only from decisions triggered by a correction word
-    or on stable words?
-18. **When a bubble may start:** (a) the orchestrator decides, steady across 2–3 updates; (b) a plain
-    verb-plus-noun rule steady for ~0.5 s; (c) speculative bubbles popped when wrong; or the proposed
-    hybrid: the orchestrator fills an intent slip (action, target) on every answer, session code
-    starts the bubble once both are filled and steady for ~0.5 s or 2 updates, an incomplete slip at
-    the end of speech gets one short clarifying question, and an action alone allows only a cheap
-    prefetch?
+    chances. The product requirement leans toward allowing `steer` from any decision and measuring
+    the misread, rather than limiting it to correction words. Agree?
+18. **When a bubble may start:** (a) the orchestrator decides; (b) a plain verb-plus-noun rule;
+    (c) speculative bubbles popped when wrong; or the proposed hybrid, revised for the product
+    requirement: the orchestrator fills an intent slip (action, target) on every answer, session code
+    starts the bubble as soon as both are present and updates or pops it as words change, an
+    incomplete slip at the end of speech is acted on as a best guess that Tandem states (asking only
+    when there is no reasonable guess or a wrong one cannot be undone), and an action alone allows
+    only a cheap prefetch?
