@@ -90,7 +90,13 @@ import {
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
-import { DELETED_TOPIC, HOST_TOPIC, parseInvite, redeemTags } from "./threadInvites.ts";
+import {
+  ACTIVITY_TOPIC,
+  DELETED_TOPIC,
+  HOST_TOPIC,
+  parseInvite,
+  redeemTags,
+} from "./threadInvites.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
@@ -802,7 +808,8 @@ const make = Effect.gen(function* () {
         unreadCount: counts.unreadCount,
         mentionCount: counts.mentionCount,
         kind,
-        member: memberKeys.includes(s.me),
+        // The relay lists only a shared thread's owner as its member; a grant is everyone else's way in.
+        member: level !== undefined || memberKeys.includes(s.me),
         members: [...new Set(memberKeys.map((key) => sameAs.get(key) ?? key))],
         ...(level ? { level, owner: grant!.tags.some((t) => t[0] === "owner") } : {}),
         ...(kind === "t3_thread"
@@ -935,8 +942,16 @@ const make = Effect.gen(function* () {
     const [chat, activity, receiptEvents] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.chat], "#h": [groupId], limit: PAGE, ...until }]),
-        // Heartbeats share the kind; over-fetch so a quiet thread's page still has activity.
+        // Heartbeats share the kind and outnumber a quiet thread's messages, so ask for the rest by
+        // topic. Hosts from before the topic need the second filter.
         s.connection.query([
+          {
+            kinds: [KIND.threadActivity],
+            "#h": [groupId],
+            "#t": [ACTIVITY_TOPIC],
+            limit: PAGE,
+            ...until,
+          },
           { kinds: [KIND.threadActivity], "#h": [groupId], limit: PAGE * 3, ...until },
         ]),
         withReceipts
@@ -951,14 +966,24 @@ const make = Effect.gen(function* () {
       [...chat].sort((a, b) => a.created_at - b.created_at),
       true,
     );
-    const shown = [...activity]
+    const shown = [...new Map(activity.map((event) => [event.id, event])).values()]
       .filter((event) => !isHostBeat(event))
       .sort((a, b) => a.created_at - b.created_at)
       .slice(-PAGE);
+    const untagged = shown.some((event) => !tagValues(event, "t").includes(ACTIVITY_TOPIC));
+    const moreChat = chat.length >= PAGE;
+    const moreActivity = shown.length >= PAGE || (untagged && activity.length >= PAGE * 3);
+    // Both run back to the same moment, so the next page starts where this one ends for each.
+    const from = Math.max(
+      moreChat ? Math.min(...chat.map((event) => event.created_at)) : 0,
+      moreActivity ? shown[0]!.created_at : 0,
+    );
     return {
-      messages,
-      activity: shown.flatMap((event) => activityOf(event) ?? []),
-      hasMore: chat.length >= PAGE || activity.length >= PAGE * 3 || shown.length >= PAGE,
+      messages: messages.filter((message) => message.createdAt >= from),
+      activity: shown.flatMap((event) =>
+        event.created_at >= from ? (activityOf(event) ?? []) : [],
+      ),
+      hasMore: moreChat || moreActivity,
       ...(withReceipts
         ? {
             receipts: newestReceipts(receiptEvents).filter(
