@@ -20,7 +20,8 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
 
   /// A connection that does not answer within this is treated as dropped.
   private static let answersWithin: TimeInterval = 5
-  private static let readyWithin: TimeInterval = 10
+  /// How long it may take to be ready, or to send the last words after the key is let go.
+  private static let repliesWithin: TimeInterval = 10
   private static let closeReasons = [
     4400: "unsupported-protocol", 4403: "revoked", 4429: "busy", 4503: "offline",
   ]
@@ -53,8 +54,8 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
   private var task: URLSessionWebSocketTask?
   private var words = TandemCallWords(callId: "")
   private var hello = false
-  private var ready = false
-  private var helloAt = Date()
+  /// Since when it owes a reply.
+  private var owedSince: Date?
   private var refused: String?
   private var listening = Listening.off
   private var microphoneOpen = false
@@ -97,7 +98,7 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
       var frame = frame
       frame["listening"] = listening.rawValue
       hello = true
-      helloAt = Date()
+      owedSince = Date()
       self.listening = listening
       microphoneOpen = true
       send(frame)
@@ -133,6 +134,7 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
     queue.async { [self] in
       guard hello, task != nil else { return }
       closeMicrophone(pushToTalk: pushToTalk)
+      owedSince = Date()
     }
   }
 
@@ -195,7 +197,7 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
   private func take(_ frame: [String: Any]) {
     switch frame["type"] as? String {
     case "ready":
-      ready = true
+      if microphoneOpen { owedSince = nil }
       tell(.live)
     case "transcript":
       let audioMs = frame["audioMs"] as? Int ?? 0
@@ -207,7 +209,10 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
         .words(
           changed, rev: frame["rev"] as? Int ?? 0, audioMs: audioMs,
           quietMs: max(0, audio.sentMs - audioMs)))
-      if frame["final"] as? Bool == true { tell(.heardOut) }
+      if frame["final"] as? Bool == true {
+        owedSince = nil
+        tell(.heardOut)
+      }
     case "refused":
       refused = frame["reason"] as? String
     case "action", "decision", "wake":
@@ -228,6 +233,8 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
         isOpen = false
         joined = false
         live = false
+        // The microphone can have opened since, and is held for this call.
+        audio.toLocal()
       default: break
       }
       onEvent?(event)
@@ -258,7 +265,7 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
     session?.invalidateAndCancel()
     session = nil
     hello = false
-    ready = false
+    owedSince = nil
     refused = nil
     pinged = false
     later = []
@@ -271,7 +278,8 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
     timer.schedule(deadline: .now() + Self.answersWithin, repeating: Self.answersWithin)
     timer.setEventHandler { [weak self] in
       guard let self, self.task === task else { return }
-      if self.pinged || (self.hello && !self.ready && -self.helloAt.timeIntervalSinceNow > Self.readyWithin) {
+      let owed = self.owedSince.map { -$0.timeIntervalSinceNow > Self.repliesWithin } ?? false
+      if self.pinged || owed {
         return self.finish("slow")
       }
       self.pinged = true
