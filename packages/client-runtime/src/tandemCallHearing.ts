@@ -21,7 +21,7 @@ export interface CallUtterance {
  * before it when the last word ended earlier still. Measured with the PC's Parakeet (210 to 490 ms);
  * to be set from the cluster's own times.
  */
-export const STARTS_LATE_MS = 500;
+const STARTS_LATE_MS = 500;
 
 interface Word {
   readonly text: string;
