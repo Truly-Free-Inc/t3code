@@ -32,11 +32,8 @@ import {
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
   formatQuoteReply,
-  messageReference,
   messagingMessageLink,
-  reminderTargetTimestamp,
   type ForwardDestination,
-  type ReminderPreset,
 } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -87,7 +84,7 @@ import {
   MessageActionSheet,
 } from "./MessagingConversationSheets";
 import { MessageRow } from "./MessagingMessageRow";
-import { flipSavedMessage, remindAboutMessage } from "./messagingPrefsStore";
+import { useMessageSaves } from "./usePingMessages";
 import {
   chatFailure,
   teamRelayEnvironment,
@@ -310,7 +307,13 @@ function Conversation(props: {
       ? otherDmMembers.map((member) => displayName(member, overview.people)).join(", ")
       : (channel?.name ?? "");
 
-  const savedIds = new Set(prefs.savedMessages.map((entry) => entry.messageId));
+  const { savedIds, toggleSave, setReminder } = useMessageSaves(
+    environmentId,
+    overview,
+    props.conversationKey,
+    setToast,
+    setFailure,
+  );
 
   const run = async (input: TeamRelayChatAction, fallback: string) => {
     setFailure(null);
@@ -443,28 +446,6 @@ function Conversation(props: {
       rootId,
     });
     if (await tryCopyTextWithHaptic(link, { target: "message link" })) setToast(gt`Link copied`);
-  };
-
-  const referenceTo = (message: TeamRelayChatMessage) =>
-    messageReference({ message, conversationKey: props.conversationKey, overview });
-
-  const toggleSave = (message: TeamRelayChatMessage) => {
-    const saved = flipSavedMessage({ ...referenceTo(message), savedAt: Date.now() });
-    setToast(saved ? gt`Saved` : gt`Removed from saved`);
-  };
-
-  const setReminder = async (message: TeamRelayChatMessage, preset: ReminderPreset) => {
-    const reference = referenceTo(message);
-    const nowMs = Date.now();
-    const scheduled = await remindAboutMessage({
-      environmentId,
-      nowMs,
-      reminder: { ...reference, remindAt: reminderTargetTimestamp(preset, nowMs) },
-      title: gt`Reminder: ${{ name: reference.author }}`,
-      body: reference.excerpt || gt`Open the message`,
-    });
-    if (scheduled) setToast(gt`Reminder set`);
-    else setFailure(gt`Turn on notifications for The Hub to get reminders.`);
   };
 
   const confirmDelete = (message: TeamRelayChatMessage) => {
@@ -731,8 +712,9 @@ function Conversation(props: {
               repliesOnly={repliesOnly}
               key={editing?.id ?? "new"}
               overview={overview}
-              draft={activity.drafts.get(id)?.text ?? ""}
-              onDraft={(text) => activity.setText(id, text)}
+              activity={activity}
+              draftKey={id}
+              rootId={rootId}
               confidential={confidential}
               inThread={rootId !== null}
               directMessage={channel?.kind === "dm"}
@@ -759,6 +741,7 @@ function Conversation(props: {
               }
               onSend={async ({
                 bot,
+                replyTo,
                 groups: mentionFields,
                 content,
                 attachments,
@@ -825,7 +808,9 @@ function Conversation(props: {
                                 alsoToChannel,
                                 ...(replyingTo !== null && replyingTo.id !== rootId
                                   ? { replyTo: replyingTo.id }
-                                  : {}),
+                                  : replyTo
+                                    ? { replyTo }
+                                    : {}),
                               }),
                         },
                     gt`Couldn't send the message.`,

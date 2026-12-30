@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
+import type { PingActivity } from "@t3tools/client-runtime/state/ping-sidebar";
+import { usePingDraft } from "./usePingDraft";
+import { PingTime } from "./PingTime";
 import { matchPingCommands, pingCommandQuery } from "@t3tools/client-runtime/state/ping-commands";
 import { pingEmojiMatches } from "@t3tools/client-runtime/state/ping-emoji";
 import {
@@ -7,7 +12,7 @@ import {
   type PingGroupTarget,
 } from "@t3tools/client-runtime/state/ping-mentions";
 import { usePingCommands, type CommandContext } from "./PingCommands";
-import { usePingFeatures } from "./messagingState";
+import { teamRelayEnvironment as relay, usePingUpdate, usePingFeatures } from "./messagingState";
 import {
   MESSAGING_ATTACHMENT_MAX_BYTES,
   completeMention,
@@ -17,7 +22,10 @@ import {
   newClientOperationId,
   otherPeople,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
-import { quoteExcerpt } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
+import {
+  formatQuoteReply,
+  quoteExcerpt,
+} from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import {
   applyMessagingFormat,
   insertMentionTrigger,
@@ -29,7 +37,6 @@ import type {
   TeamRelayAttachment,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
-  TeamRelayChatPerson,
 } from "@t3tools/contracts/teamRelayChat";
 import { useRoute, type RouteProp } from "@react-navigation/native";
 import { getDocumentAsync } from "expo-document-picker";
@@ -49,8 +56,9 @@ export function MessagingComposer(props: {
   readonly groups: readonly PingGroupTarget[];
   readonly onInputFocus: (focused: boolean) => void;
   readonly repliesOnly: boolean;
-  readonly draft: string;
-  readonly onDraft: (text: string) => void;
+  readonly activity: PingActivity;
+  readonly draftKey: string;
+  readonly rootId: string | null;
   readonly confidential: boolean;
   readonly inThread: boolean;
   readonly directMessage: boolean;
@@ -74,6 +82,7 @@ export function MessagingComposer(props: {
   }) => Promise<TeamRelayAttachment | null>;
   readonly onSend: (send: {
     readonly bot?: string;
+    readonly replyTo?: string;
     readonly groups: ReturnType<typeof pingGroupMentionFields>;
     readonly content: string;
     readonly attachments: ReadonlyArray<TeamRelayAttachment>;
@@ -86,25 +95,37 @@ export function MessagingComposer(props: {
   const m = useMessages();
   const commands = usePingCommands(props.context);
   const on = usePingFeatures(props.context.environmentId);
-  const [picked, setPicked] = useState<readonly TeamRelayChatPerson[]>([]);
-  const initialDraft = props.editing?.content ?? props.draft;
-  const [draft, changeDraft] = useState(initialDraft);
+  const { environmentId, channel } = props.context;
+  const { current, change, resolve } = usePingDraft(
+    environmentId,
+    props.overview,
+    props.activity,
+    props.draftKey,
+    props.editing?.content,
+    props.groups,
+  );
+  const { text: draft, picked, attachments, alsoToChannel = false } = current;
   const setDraft = (text: string) => {
-    changeDraft(text);
-    if (!text) {
-      commands.select(null);
-      setPicked([]);
-    }
-    if (!props.editing) props.onDraft(text);
+    if (!text) commands.select(null);
+    change({
+      text,
+      ...(!text ? { picked: [] } : {}),
+      ...(props.rootId && props.replyingTo && props.replyingTo.id !== props.rootId
+        ? { replyTo: props.replyingTo.id }
+        : {}),
+    });
   };
+  const [choosing, choose] = useState(false);
+  const save = usePingUpdate(environmentId);
+  const allowed = useAtomValue(relay.updatePingState.permissionAtom(environmentId));
+  const canSchedule =
+    on("scheduledSend") && allowed && !!channel && !props.editing && !props.confidential;
   const selection = useRef<TextSelection>({
-    start: initialDraft.length,
-    end: initialDraft.length,
+    start: draft.length,
+    end: draft.length,
   });
   // Set only right after the app moves the cursor. Always controlling it makes typing jump.
   const [forcedSelection, setForcedSelection] = useState<TextSelection | undefined>(undefined);
-  const [attachments, setAttachments] = useState<ReadonlyArray<TeamRelayAttachment>>([]);
-  const [alsoToChannel, setAlsoToChannel] = useState(false);
   // Kept across a failed send so the retry reuses it and can't post twice.
   const [operationId, setOperationId] = useState(newClientOperationId);
   const route =
@@ -167,7 +188,7 @@ export function MessagingComposer(props: {
     if (asset === undefined) return;
     if (props.streamUpload) {
       const uploaded = await props.streamUpload(asset);
-      if (uploaded) setAttachments((current) => [...current, uploaded]);
+      if (uploaded) change({ attachments: [...attachments, uploaded] });
       return;
     }
     if ((asset.size ?? 0) > MESSAGING_ATTACHMENT_MAX_BYTES) {
@@ -180,7 +201,7 @@ export function MessagingComposer(props: {
       mime: asset.mimeType ?? "application/octet-stream",
       dataBase64,
     });
-    if (uploaded !== null) setAttachments((current) => [...current, uploaded]);
+    if (uploaded !== null) change({ attachments: [...attachments, uploaded] });
   };
 
   const send = async () => {
@@ -194,6 +215,7 @@ export function MessagingComposer(props: {
       typeof outcome === "boolean" ||
       (await props.onSend({
         content: outcome.content,
+        ...(current.replyTo ? { replyTo: current.replyTo } : {}),
         ...(outcome.bot ? { bot: outcome.bot } : {}),
         groups:
           outcome.bot || props.editing
@@ -205,19 +227,81 @@ export function MessagingComposer(props: {
         clientOperationId: operationId,
       }));
     if (!sent) return;
-    setDraft("");
+    reset();
+  };
+  const reset = () => {
+    change({}, true);
+    commands.select(null);
     selection.current = { start: 0, end: 0 };
     setForcedSelection(undefined);
-    setAttachments([]);
+
     setOperationId(newClientOperationId());
   };
 
+  const schedule = async (sendAt: number) => {
+    if (!canSend || !channel || !canSchedule) return false;
+    const { groupMention, userGroups } = pingGroupMentionFields(
+      pingGroupMentionsIn(draft, props.groups, picked),
+    );
+    const mentions = draftMentions(draft, props.overview, picked);
+    if (
+      userGroups ||
+      props.overview.people.some(
+        (p) => p.bot && mentions.includes(p.pubkey) && !channel.members.includes(p.pubkey),
+      )
+    ) {
+      Dialog.alert(gt`Send user group mentions now and invite bots before scheduling.`);
+      return false;
+    }
+    const quote = props.replyingTo;
+    const replyTo = quote && quote.id !== props.rootId ? quote.id : current.replyTo;
+    const content = quote
+      ? formatQuoteReply(
+          displayName(quote.author, props.overview.people),
+          quote.content,
+          draft.trim(),
+        )
+      : draft.trim();
+    const saved = await save(
+      scheduleMessage(newClientOperationId(), {
+        groupId: channel.groupId,
+        hostKey: props.overview.me,
+        sendAt,
+        content,
+        attachments,
+        mentions,
+        ...(groupMention ? { groupMention } : {}),
+        ...(props.rootId
+          ? {
+              rootId: props.rootId,
+              alsoToChannel: !props.repliesOnly && alsoToChannel,
+              ...(replyTo ? { replyTo } : {}),
+            }
+          : {}),
+      }),
+    );
+    if (saved !== "saved") return false;
+    reset();
+    props.onCancelReply();
+    Dialog.alert(gt`Message scheduled`, new Date(sendAt).toLocaleString());
+    return true;
+  };
   const complete = (text: string) => {
     replaceDraft({ text, selection: { start: text.length, end: text.length } });
     inputRef.current?.focus();
   };
   return (
     <View className="gap-2 px-4 py-2">
+      {resolve ? (
+        <View className="gap-1">
+          <Text>{gt`This draft changed on another device.`}</Text>
+          <View className="flex-row gap-2">
+            <Button size="compact" label={gt`Keep mine`} onPress={() => resolve(true)} />
+            <Button size="compact" label={gt`Use synced draft`} onPress={() => resolve(false)} />
+          </View>
+        </View>
+      ) : null}
+      {canSchedule && choosing ? <PingTime close={() => choose(false)} choose={schedule} /> : null}
       {props.editing ? null : commands.answers}
       {choices.length ? (
         <View>
@@ -291,7 +375,10 @@ export function MessagingComposer(props: {
             accessibilityRole="button"
             accessibilityLabel={gt`Cancel reply`}
             hitSlop={8}
-            onPress={props.onCancelReply}
+            onPress={() => {
+              props.onCancelReply();
+              change({}, false, true);
+            }}
             className="min-h-7 min-w-7 items-center justify-center rounded-full active:bg-background"
           >
             <Text className="text-xs text-foreground-muted">✕</Text>
@@ -306,7 +393,7 @@ export function MessagingComposer(props: {
               accessibilityRole="button"
               onPress={() => {
                 if (on("mentions") || active)
-                  setPicked((prev) => [...prev.filter((p) => p.pubkey !== person.pubkey), person]);
+                  change({ picked: [...picked.filter((p) => p.pubkey !== person.pubkey), person] });
                 const completed = completeMention(draft, person.displayName);
                 replaceDraft({
                   text: completed,
@@ -328,9 +415,9 @@ export function MessagingComposer(props: {
               accessibilityRole="button"
               accessibilityLabel={gt`Remove ${{ name: attachment.name }}`}
               onPress={() =>
-                setAttachments((current) =>
-                  current.filter((entry) => entry.sha256 !== attachment.sha256),
-                )
+                change({
+                  attachments: attachments.filter((entry) => entry.sha256 !== attachment.sha256),
+                })
               }
               className="rounded-lg border border-border-subtle px-2 py-1"
             >
@@ -343,7 +430,7 @@ export function MessagingComposer(props: {
         <Pressable
           accessibilityRole="checkbox"
           accessibilityState={{ checked: alsoToChannel }}
-          onPress={() => setAlsoToChannel((value) => !value)}
+          onPress={() => change({ alsoToChannel: !alsoToChannel })}
           className="flex-row items-center gap-2"
         >
           <Text className="text-sm text-foreground-secondary">
@@ -380,6 +467,9 @@ export function MessagingComposer(props: {
           onPress={() => void send()}
         />
       </View>
+      {canSchedule && canSend && !(active && draft.startsWith("/")) ? (
+        <Button label={gt`Schedule send`} size="compact" tone="text" onPress={() => choose(true)} />
+      ) : null}
       <MessagingFormatBar
         canAttach={!props.confidential && props.editing === null}
         canMention={!props.confidential}

@@ -1,3 +1,6 @@
+import { noDocument } from "./usePingMessages";
+import { usePingFeatures } from "./messagingState";
+import { usePresenceClock } from "./MessagingConversationHeader";
 import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -151,9 +154,12 @@ function Activity({
 }: PageProps & { filter: ActivityFilter }) {
   const gt = useGT();
   const entries = useAtomValue(relay.pingDocument(environmentId, "activity"));
+  const on = usePingFeatures(environmentId);
+  const later = useAtomValue(on("later") ? relay.pingDocument(environmentId, "later") : noDocument);
+  const now = usePresenceClock();
   const update = usePingUpdate(environmentId);
   if (!entries) return <ActivityIndicator />;
-  const rows = activityRows(data, overview, filter, null, 0);
+  const rows = activityRows(data, overview, filter, later, now);
   const mark = (id: string, read: boolean) =>
     void update({ doc: "activity", changes: [{ id, value: { read } }] });
   return (
@@ -174,7 +180,33 @@ function Activity({
       ListEmptyComponent={<Text className="py-5">{gt`No recent activity here.`}</Text>}
       ListFooterComponent={footer ?? undefined}
       renderItem={({ item }) => {
-        if (item.kind === "reminder") return null;
+        if (item.kind === "reminder") {
+          const read = activityRead(entries, item);
+          return (
+            <View className="flex-row items-center gap-2 py-3">
+              <Pressable
+                className="flex-1"
+                accessibilityRole="button"
+                disabled={!item.conversationKey}
+                onPress={() => {
+                  if (item.conversationKey) {
+                    mark(item.id, true);
+                    open(item.conversationKey);
+                  }
+                }}
+              >
+                <Text className="text-xs text-foreground-muted">{gt`Reminder`}</Text>
+                <Text numberOfLines={3}>{item.text || gt`Saved message`}</Text>
+              </Pressable>
+              <Button
+                label={read ? gt`Mark unread` : gt`Mark read`}
+                size="compact"
+                tone="text"
+                onPress={() => mark(item.id, !read)}
+              />
+            </View>
+          );
+        }
         const name = displayName(item.author, overview.people);
         const read = activityRead(entries, item);
         const key = "g:" + item.groupId;

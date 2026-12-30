@@ -1,3 +1,4 @@
+import { phoneReminderAlerts } from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { phoneSidebar } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
@@ -73,7 +74,11 @@ export async function dismissMessagingNotifications(): Promise<void> {
   const presented = await Notifications.getPresentedNotificationsAsync();
   await Promise.all(
     presented
-      .filter(({ request }) => typeof request.content.data?.conversationKey === "string")
+      .filter(
+        ({ request }) =>
+          typeof request.content.data?.conversationKey === "string" ||
+          request.identifier.startsWith("ping-later:"),
+      )
       .map(({ request }) => Notifications.dismissNotificationAsync(request.identifier)),
   );
 }
@@ -89,6 +94,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
   // Reconnecting replays recent messages, so what was already handled is remembered by id.
   const handled = new Set<string>();
 
+  const delivered = new Map<string, Map<string, number>>();
   const stopWatching = () => {
     watching?.stop();
     watching = null;
@@ -98,10 +104,68 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
 
   const watchEnvironment = (environmentId: EnvironmentId) => {
     stopWatching();
+    const later = teamRelayEnvironment.pingDocument(environmentId, "later");
+    const subscribedAt = teamRelayEnvironment.pingSubscribedAt(environmentId);
+    let started: number | undefined;
+    let stopLater: (() => void) | undefined;
+    let enabled = false;
+    const reconcile = () => {
+      if (!enabled || !overview) return;
+      started ??= registry.get(subscribedAt) ?? undefined;
+      const items = registry.get(later);
+      if (!items || started === undefined) return;
+      const device = readMessagingPrefs();
+      const scope = pingScope(environmentId, overview.me);
+      const seen = delivered.get(scope) ?? new Map<string, number>();
+      delivered.set(scope, seen);
+      for (const alarm of device.reminders) {
+        const entry = items[alarm.messageId];
+        if (
+          entry &&
+          alarm.remindAt > Date.now() &&
+          (entry.value?.state !== "in_progress" || entry.value.remindAt !== alarm.remindAt)
+        )
+          void Notifications.cancelScheduledNotificationAsync(
+            "messaging-reminder:" + alarm.messageId,
+          ).catch(() => undefined);
+      }
+      for (const { id, at, value } of phoneReminderAlerts(
+        items,
+        overview.me,
+        started,
+        device,
+        seen,
+      )) {
+        seen.set(id, at);
+        if (
+          registry.get(environmentServerConfigsAtom).get(environmentId)?.settings
+            .messagingDoNotDisturb
+        )
+          continue;
+        const announce = async () => {
+          if (!(await Notifications.getPermissionsAsync()).granted) return;
+          await ensureAndroidMessagingChannel();
+          const m = await getMessages();
+          if (!enabled || !overview || scope !== pingScope(environmentId, overview.me)) return;
+          await Notifications.scheduleNotificationAsync({
+            identifier: "ping-later:" + scope + ":" + id + ":" + at,
+            content: {
+              title: m(msg("Ping reminder")),
+              body: value.text || m(msg("Open Later to see your saved message.")),
+              sound: true,
+              data: { environmentId, conversationKey: value.conversationKey },
+            },
+            trigger: Platform.OS === "android" ? { channelId: MESSAGING_ANDROID_CHANNEL_ID } : null,
+          });
+        };
+        void announce().catch(() => undefined);
+      }
+    };
     const stopOverview = registry.subscribe(
       teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
       (result) => {
         overview = valueOf(result);
+        reconcile();
       },
       { immediate: true },
     );
@@ -110,6 +174,19 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     const stopSettings = registry.subscribe(
       environmentServerConfigsAtom,
       (configs) => {
+        enabled = isPingFeatureOn(configs.get(environmentId), "later");
+        if (enabled && !stopLater) {
+          const stopStart = registry.subscribe(subscribedAt, reconcile, { immediate: true });
+          const stopItems = registry.subscribe(later, reconcile, { immediate: true });
+          stopLater = () => {
+            stopStart();
+            stopItems();
+          };
+        } else if (!enabled) {
+          stopLater?.();
+          stopLater = undefined;
+          started = undefined;
+        }
         if (isPingFeatureOn(configs.get(environmentId), "sidebar"))
           stopSidebar ??= registry.mount(sidebar);
         else {
@@ -171,6 +248,8 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     watching = {
       environmentId,
       stop: () => {
+        enabled = false;
+        stopLater?.();
         stopSettings();
         stopSidebar?.();
         stopOverview();
