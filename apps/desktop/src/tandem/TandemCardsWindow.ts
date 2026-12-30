@@ -17,6 +17,8 @@ import { type CreateTandemWindow, TandemWindow } from "./TandemWindow.ts";
 
 const FOLLOW_MS = 100;
 const CLOSE_SIZE = 22;
+/** Room for a card's shadow and its close button. */
+const CARD_EDGE = 14;
 
 const headingOf = ({ action, to }: NonNullable<TandemCard["approval"]>) => {
   switch (action) {
@@ -60,6 +62,7 @@ const closeButtonOf = (card: Rect): Rect => ({
  */
 export class TandemCardsWindow {
   private page: TandemWindow | undefined;
+  private readonly platform: NodeJS.Platform;
   private readonly create: CreateTandemWindow;
   private readonly preload: string;
   /** The pill and the reader, which cards keep clear of. */
@@ -73,13 +76,16 @@ export class TandemCardsWindow {
   private rev = 0;
   /** The agent has the pointer, so where it goes says nothing about the user. */
   private pointerIsAgents = false;
+  private takesMouse = false;
 
   constructor(
+    platform: NodeJS.Platform,
     create: CreateTandemWindow,
     preload: string,
     avoiding: () => ReadonlyArray<Rect>,
     onShown: (card: TandemCard) => void,
   ) {
+    this.platform = platform;
     this.create = create;
     this.preload = preload;
     this.avoiding = avoiding;
@@ -101,12 +107,32 @@ export class TandemCardsWindow {
       },
     );
     page.window.setIgnoreMouseEvents(true);
+    this.takesMouse = false;
     return page;
   }
 
   passThrough(on: boolean) {
     this.pointerIsAgents = on;
-    if (on) this.page?.window.setIgnoreMouseEvents(true);
+    if (on) this.takeMouse(false);
+  }
+
+  /** The window covers the screen, so while it takes the mouse there is only as much of it as shows. */
+  private takeMouse(on: boolean) {
+    if (this.page === undefined || on === this.takesMouse) return;
+    this.takesMouse = on;
+    const { window } = this.page;
+    window.setIgnoreMouseEvents(!on);
+    if (this.platform !== "win32") return;
+    const origin = window.getBounds();
+    const cards = on ? this.placed.flatMap(({ rect }) => (rect === null ? [] : [rect])) : [];
+    window.setShape(
+      cards.map(({ x, y, width, height }) => ({
+        x: Math.floor(x - origin.x - CARD_EDGE),
+        y: Math.floor(y - origin.y - CARD_EDGE),
+        width: Math.ceil(width + CARD_EDGE * 2),
+        height: Math.ceil(height + CARD_EDGE * 2),
+      })),
+    );
   }
 
   show(card: TandemCard) {
@@ -182,7 +208,7 @@ export class TandemCardsWindow {
     const closing = this.placed.find(({ id }) => id === this.closing)?.rect ?? null;
     const onButton =
       !this.pointerIsAgents && closing !== null && rectContains(closeButtonOf(closing), cursor);
-    this.page.window.setIgnoreMouseEvents(!onButton);
+    this.takeMouse(onButton);
     if (onButton) return;
     const under = this.pointerIsAgents ? null : tandemCardUnderPointer(this.placed, cursor);
     if (under?.todo === "move") {
@@ -199,10 +225,9 @@ export class TandemCardsWindow {
   private onMessage(message: TandemWindowMessage) {
     if (message.type === "close") {
       if (this.closing !== null) this.clear(this.closing);
-      this.page?.window.setIgnoreMouseEvents(true);
+      this.takeMouse(false);
       return;
     }
-    if (message.type === "left") return this.follow();
     if (message.type !== "measured" && message.type !== "shown") return;
     const known = this.cards.get(message.id);
     if (known?.rev !== message.rev) return;

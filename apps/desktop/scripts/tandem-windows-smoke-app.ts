@@ -247,13 +247,12 @@ async function main() {
       for (let tries = 0; tries < 10; tries += 1) {
         user.moveTo(spot);
         await sleep(130 + tries * 7);
-        const away = { x: spot.x, y: spot.y - 60 };
+        const away = { x: area.x + 20, y: area.y + area.height - 20 };
         user.moveTo(away);
-        // The page hears of a move with the next frame.
-        await sleep(50);
+        await sleep(5);
         if (user.windowAt(away) === handleOf(cards)) swallowed += 1;
       }
-      check("clicks beside it go through right after", swallowed === 0, swallowed);
+      check("clicks elsewhere go through at once", swallowed === 0, swallowed);
       user.moveTo(spot);
       await sleep(250);
       tandem.handle({ op: "pointer-passthrough", on: true });

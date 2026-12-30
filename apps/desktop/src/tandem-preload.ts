@@ -121,10 +121,6 @@ function cardsView() {
   /** Measured and waiting for a place. */
   const waiting = new Map<string, { readonly rev: number; readonly element: HTMLElement }>();
   close.addEventListener("click", () => send({ type: "close" }));
-  // The window covers the screen, and takes the mouse only while it is on the button.
-  document.addEventListener("mousemove", (event) => {
-    if (!close.contains(event.target as Node)) send({ type: "left" });
-  });
 
   const draw = (card: TandemCardFace) => {
     const element = document.createElement("div");

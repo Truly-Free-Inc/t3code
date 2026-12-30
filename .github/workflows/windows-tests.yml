@@ -169,6 +169,38 @@ jobs:
           $xml.Save($settings)
           pnputil /restart-device 'ROOT\DISPLAY\0000'
           Start-Sleep -Seconds 5
+          # Windows offers a small display no other scale than 100%, whatever the first one gets.
+          Add-Type -Namespace Smoke -Name Display -MemberDefinition @'
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+          public struct Mode {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+            public ushort SpecVersion, DriverVersion, Size, DriverExtra; public uint Fields;
+            public int X, Y; public uint Orientation, FixedOutput;
+            public short Color, Duplex, YResolution, TTOption, Collate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FormName;
+            public ushort LogPixels; public uint BitsPerPel, Width, Height, Flags, Frequency;
+            public uint A, B, C, D, E, F, G, H;
+          }
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+          static extern bool EnumDisplaySettingsW(string device, int mode, ref Mode found);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+          static extern int ChangeDisplaySettingsExW(string device, ref Mode mode, IntPtr window, uint flags, IntPtr extra);
+          public static string Shrink() {
+            var said = "";
+            for (var i = 1; i < 9; i++) {
+              var mode = new Mode(); mode.Size = (ushort)Marshal.SizeOf(typeof(Mode));
+              var name = @"\\.\DISPLAY" + i;
+              if (!EnumDisplaySettingsW(name, -1, ref mode)) continue;
+              said += name + " at " + mode.X + "," + mode.Y + " " + mode.Width + "x" + mode.Height;
+              if (mode.X == 0 && mode.Y == 0) { said += "; "; continue; }
+              mode.Width = 1024; mode.Height = 768; mode.Fields = 0x180000;
+              said += " -> " + ChangeDisplaySettingsExW(name, ref mode, IntPtr.Zero, 0, IntPtr.Zero) + "; ";
+            }
+            return said;
+          }
+          '@
+          [Smoke.Display]::Shrink()
+          Start-Sleep -Seconds 2
 
       - name: Open the windows
         shell: pwsh

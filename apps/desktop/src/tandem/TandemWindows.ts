@@ -163,6 +163,7 @@ export class TandemWindows {
     this.showPill();
     this.composer ??= this.openComposer();
     this.cards ??= new TandemCardsWindow(
+      this.platform,
       this.create,
       this.preload,
       () => this.ownFrames(),
