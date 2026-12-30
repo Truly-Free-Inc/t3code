@@ -125,7 +125,7 @@ it("ignores the channel cursor for thread-only replies, counts a broadcast as re
 it("retries a stale read stamp with the new explicit choice intact", async () => {
   const id = groupId + ":" + root.id;
   const saved: unknown[] = [];
-  let entry = { value: { follow: true, readAt: 1000 }, updatedAt: 1 };
+  let entry = { value: { follow: true, readAt: 1000 }, updatedAt: 10 };
   await saveThreadRead(
     id,
     3000,
@@ -133,15 +133,15 @@ it("retries a stale read stamp with the new explicit choice intact", async () =>
     async (change) => {
       saved.push(change);
       if (saved.length === 1) {
-        entry = { value: { follow: false, readAt: 2000 }, updatedAt: 2 };
+        entry = { value: { follow: false, readAt: 2000 }, updatedAt: 20 };
         return "conflict";
       }
       return "saved";
     },
   );
   expect(saved).toEqual([
-    { id, expectedUpdatedAt: 1, value: { follow: true, readAt: 3000 } },
-    { id, expectedUpdatedAt: 2, value: { follow: false, readAt: 3000 } },
+    { id, expectedUpdatedAt: 10, value: { follow: true, readAt: 3000 } },
+    { id, expectedUpdatedAt: 20, value: { follow: false, readAt: 3000 } },
   ]);
 });
 
@@ -183,4 +183,19 @@ it("merges older items, replacements and removals until a new subscription reset
   expect(applyInboxPatch(changed, { ...patch, subscriptionId: "second" }).activity).toEqual([
     newest,
   ]);
+});
+
+it("marks an imported thread read without replacing its follow or a pending unfollow", () => {
+  const id = groupId + ":" + root.id;
+  const entry = { id, updatedAt: 1, value: { follow: true } };
+  const change = threadReadChange(id, entry, reply.at);
+  expect(change.id).not.toBe(id);
+  expect(change.value).toEqual({ readAt: reply.at });
+  expect(decodeUpdate({ doc: "threads", changes: [change] }).changes).toEqual([change]);
+  const read = { [change.id]: { ...change, updatedAt: 10 }, [id]: entry };
+  expect(unreadReplies([reply], new Set(["me"]), read, id, 0)).toEqual([]);
+  const unfollow = { ...entry, updatedAt: 5, value: { follow: false } };
+  expect(threadRows(inbox, overview, { ...read, [id]: unfollow }).some((r) => r.key === id)).toBe(
+    false,
+  );
 });
