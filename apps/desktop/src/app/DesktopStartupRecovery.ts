@@ -2,6 +2,7 @@ import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
@@ -27,12 +28,14 @@ const RELEASES_URL = `https://github.com/${INSTALL_IDENTITY.releaseRepository}/r
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
+const RECOVERY_CHECK_INTERVAL = "5 minutes";
+
 const { logInfo, logWarning } = DesktopObservability.makeComponentLogger(
   "desktop-startup-recovery",
 );
 
 export type StartupRecoveryOffer =
-  | { readonly _tag: "Checking" }
+  | { readonly _tag: "Waiting" }
   | { readonly _tag: "Update"; readonly version: string }
   | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
   | { readonly _tag: "Releases" }
@@ -71,10 +74,10 @@ export function resolveStartupRecoveryOffer(
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (kind === "managed-policy") return { _tag: "ManagedPolicy" };
-  if (update.enabled && (update.status === "idle" || update.status === "checking")) {
-    return { _tag: "Checking" };
-  }
-  return { _tag: "Releases" };
+  // An update that did not apply may never apply here, so the person needs the page.
+  return update.enabled && update.notAppliedVersion === undefined
+    ? { _tag: "Waiting" }
+    : { _tag: "Releases" };
 }
 
 const actionLink = (action: StartupRecoveryAction, label: string, primary = false) =>
@@ -82,26 +85,41 @@ const actionLink = (action: StartupRecoveryAction, label: string, primary = fals
 
 function describeOffer(offer: StartupRecoveryOffer): { text: string; action: string } {
   switch (offer._tag) {
-    case "Checking":
-      return { text: m(msg("Checking for a newer version…")), action: "" };
+    case "Waiting":
+      return {
+        text: m(
+          msg(
+            "T3 Code crashed while starting. When a fix is available, it will install automatically. Leave T3 Code open.",
+          ),
+        ),
+        action: actionLink("releases", m(msg("Open releases"))),
+      };
     case "Update":
       return {
-        text: m(msg`Version ${{ version: offer.version }} is available. It can contain a fix.`),
+        text: m(
+          msg`Version ${{ version: offer.version }} is available. It can contain a fix and will install automatically.`,
+        ),
         action: actionLink("update", m(msg`Update to ${{ version: offer.version }}`), true),
       };
     case "Downloading":
       return {
         text:
           offer.percent === null
-            ? m(msg`Downloading ${{ version: offer.version }}.`)
+            ? m(
+                msg`Downloading ${{ version: offer.version }}. T3 Code restarts when it is installed.`,
+              )
             : m(
-                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%).`,
+                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%). T3 Code restarts when it is installed.`,
               ),
         action: "",
       };
     case "Releases":
       return {
-        text: m(msg("Check the releases page for updates.")),
+        text: m(
+          msg(
+            "T3 Code crashed while starting. It can't install a fix by itself here. Check the releases page for updates.",
+          ),
+        ),
         action: actionLink("releases", m(msg("Open releases")), true),
       };
     case "ManagedPolicy":
@@ -168,16 +186,19 @@ export const listen: Effect.Effect<
   const windowRef = yield* Ref.make(Option.none<Electron.BrowserWindow>());
   const failureRef = yield* Ref.make(Option.none<BackendStartupFailure>());
   const renderedHtmlRef = yield* Ref.make("");
-  const checkedRef = yield* Ref.make(false);
+  const recovery = yield* FiberHandle.make();
+  // Whether the crash kept the person out of the app, rather than interrupting a running one.
+  const startupCrashedRef = yield* Ref.make(false);
   let backendHasStarted = false;
   const { latest, changes: updateChanges } = yield* updates.subscribe;
   const updateStateRef = yield* Ref.make(latest);
 
-  const offer = Effect.all([Ref.get(updateStateRef), Ref.get(failureRef)]).pipe(
-    Effect.map(([state, failure]) =>
-      resolveStartupRecoveryOffer(state, Option.isSome(failure) ? failure.value.kind : "generic"),
-    ),
-  );
+  const offerOf = (state: DesktopUpdateState) =>
+    Ref.get(failureRef).pipe(
+      Effect.map((failure) =>
+        resolveStartupRecoveryOffer(state, Option.isSome(failure) ? failure.value.kind : "generic"),
+      ),
+    );
 
   const render = Effect.gen(function* () {
     const window = yield* Ref.get(windowRef);
@@ -186,33 +207,54 @@ export const listen: Effect.Effect<
     const html = buildStartupRecoveryHtml({
       appVersion: environment.appVersion,
       failure: failure.value,
-      offer: yield* offer,
+      offer: yield* offerOf(yield* Ref.get(updateStateRef)),
       logDir: environment.logDir,
     });
     if ((yield* Ref.getAndSet(renderedHtmlRef, html)) === html) return;
     void window.value.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   });
 
+  const installUpdate = Effect.gen(function* () {
+    let state = yield* updates.getState;
+    if ((yield* offerOf(state))._tag !== "Update") return;
+    if (state.downloadedVersion === null) {
+      // The download re-checks first, so it can fetch a newer build than the one offered.
+      const download = yield* updates.download;
+      if (!download.completed) return;
+      state = download.state;
+    }
+    // The server may have started during the download.
+    if (Option.isNone(yield* Ref.get(failureRef))) return;
+    if (state.downloadedVersion !== null && isRecoveryUpdate(state, state.downloadedVersion)) {
+      yield* updates.installPrepared(state.downloadedVersion);
+    }
+  });
+
+  const recover = Effect.gen(function* () {
+    while (Option.isSome(yield* Ref.get(failureRef))) {
+      yield* updates.check("startup-recovery");
+      const current = yield* offerOf(yield* updates.getState);
+      if (
+        current._tag === "Update" &&
+        (yield* Ref.get(startupCrashedRef)) &&
+        // Installing it again by itself could restart the app forever.
+        current.version !== (yield* updates.previousInstallTarget)
+      ) {
+        yield* logInfo("installing an update after a startup crash", { version: current.version });
+        yield* installUpdate;
+      }
+      yield* Effect.sleep(RECOVERY_CHECK_INTERVAL);
+    }
+  });
+
   const runAction = Effect.fn("desktop.startupRecovery.runAction")(function* (
     action: StartupRecoveryAction,
   ) {
     yield* logInfo("startup recovery action", { action });
-    const current = yield* offer;
     switch (action) {
-      case "update": {
-        if (current._tag !== "Update") return;
-        let state = yield* updates.getState;
-        if (state.downloadedVersion === null) {
-          // The download re-checks first, so it can fetch a newer build than the one offered.
-          const download = yield* updates.download;
-          if (!download.completed) return;
-          state = download.state;
-        }
-        if (state.downloadedVersion !== null && isRecoveryUpdate(state, state.downloadedVersion)) {
-          yield* updates.installPrepared(state.downloadedVersion);
-        }
+      case "update":
+        yield* installUpdate;
         return;
-      }
       case "releases":
         yield* electronShell.openExternal(RELEASES_URL);
         return;
@@ -246,6 +288,7 @@ export const listen: Effect.Effect<
         main.value.isVisible()
       )
         return;
+      yield* Ref.set(startupCrashedRef, true);
       const existing = yield* Ref.get(windowRef);
       if (Option.isSome(existing) && !existing.value.isDestroyed()) {
         yield* render;
@@ -324,6 +367,7 @@ export const listen: Effect.Effect<
         if (startup._tag === "Ready") {
           backendHasStarted = true;
           yield* Ref.set(failureRef, Option.none());
+          yield* Ref.set(startupCrashedRef, false);
           yield* closeWhenMainReady;
           return;
         }
@@ -340,9 +384,7 @@ export const listen: Effect.Effect<
         // The backend manager already logs each failure's reason.
         yield* logWarning("primary backend failing to start");
         yield* show();
-        if (!(yield* Ref.getAndSet(checkedRef, true))) {
-          yield* updates.check("startup-recovery").pipe(Effect.forkScoped);
-        }
+        yield* FiberHandle.run(recovery, recover, { onlyIfMissing: true });
       }),
     ),
     Effect.catchCause((cause) =>
