@@ -452,8 +452,9 @@ command. Apple's recognizer has no sign of its own for that: `volatileRange` onl
 was given. It is done when all that was said is final, which happens by itself a second or two into a
 pause; or, while someone talks on, when words come from a second past what the call left; or when it was
 given 3 seconds past that and had nothing to say. It is not asked to finish while it
-catches up. If the first words end a second or more past what the call left, it heard nothing in that: when
-it had heard it, a result ended 0.84 s past it at most, with the call dropped 0.15 s into the first word.
+catches up. It heard nothing in what the call left if the sound that started its recognizer came after that, or if
+the first words end a second or more past it. The second is a guess: with the call dropped 0.1 to 0.4 s into
+the first word it was wrong in 14 of 96 synthesized runs, and the request then comes twice.
 
 **In a pause, two recognizers.** Apple's recognizer, asked to finish in a pause
 (`SpeechAnalyzer.finalize(through:)`), often loses or garbles what is said within the next second: 29 of

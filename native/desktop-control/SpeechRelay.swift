@@ -20,7 +20,7 @@ final class SpeechRelay {
 
   private let transcriber: () -> SpeechTranscriber
   private let firstWaitsForSound: Bool
-  /// The words, where in the audio they start, and which of the recognizers they are from. Off the
+  /// The words, the earliest they can start in the audio, and which of the recognizers they are from. Off the
   /// main thread.
   private let onWords: (SpeechTranscriber.Result, CMTime, Int) -> Void
   private let onFailure: (Error) -> Void
@@ -59,7 +59,7 @@ final class SpeechRelay {
       if let still = stillness(before: silence) { hears.input.yield(still) }
       for one in silence { hears.input.yield(one) }
       hears.input.yield(audio)
-      read(hears, part, from: silence.first?.bufferStartTime ?? audio.bufferStartTime ?? .zero)
+      read(hears, part, from: audio.bufferStartTime ?? .zero)
       silence = []
     }
   }
@@ -98,8 +98,8 @@ final class SpeechRelay {
     await reading?.value
   }
 
-  /// `begin`: where its audio starts, without the stillness, which was never heard. The account that
-  /// spoke is told by that.
+  /// `begin`: where the sound is that it was started for. No word is from before that, but Apple's
+  /// says they start with all it was given, even the stillness.
   private func read(_ runner: Runner, _ part: Int, from begin: CMTime) {
     reading = Task { [onWords, onFailure] in
       do {

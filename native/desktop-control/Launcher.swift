@@ -2417,7 +2417,7 @@ final class Listener {
             DispatchQueue.main.async {
               guard self.isActive(currentSession) else { return }
               self.catchUp.result(
-                through: result.range.end.seconds, final: result.isFinal,
+                from: start.seconds, through: result.range.end.seconds, final: result.isFinal,
                 isSpeech: isMeaningfulUtterance(text), given: self.given)
             }
           },

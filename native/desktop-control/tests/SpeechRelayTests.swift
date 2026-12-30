@@ -150,8 +150,8 @@ func checkSpeechRelay() async throws {
     "a sentence right after a pause is heard whole when another recognizer takes over: \(texts)")
 
   check(
-    starts[0].map { !OtherAccountAudio().holds(Int64($0)) } == true && (starts[newest] ?? 0) >= paused,
-    "words start in audio that was heard, so soon after opening they are nobody else's: \(starts), \(paused)")
+    starts[0].map { !OtherAccountAudio().holds(Int64($0)) } == true && (starts[newest] ?? 0) >= paused + 200 * 16,
+    "words start no sooner than the sound that opened their recognizer: \(starts), \(paused)")
 
   // Such faint hiss alone is "Yeah." to a new recognizer.
   let hiss = (0..<(3_000 * 16)).map { _ in Int16.random(in: -5...5) }
