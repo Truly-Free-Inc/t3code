@@ -39,9 +39,14 @@ export interface NitroPingFlags {
   readonly sidebar: boolean;
   readonly activity: boolean;
   readonly threads: boolean;
+  readonly later: boolean;
+  readonly drafts: boolean;
+  readonly scheduledSend: boolean;
   readonly files: boolean;
+  readonly linkPreviews: boolean;
   readonly shortcuts: boolean;
   readonly emoji: boolean;
+  readonly huddles: boolean;
 }
 
 const INACTIVE_DAYS_PRESETS = [7, 14, 30, 60, 90] as const;
@@ -121,6 +126,11 @@ export function buildNitroPingList(input: {
   readonly mute: (row: PingRow) => void;
   readonly markAllRead: () => void;
   readonly openEmojiAdmin: () => void;
+  readonly linkPreviewsSetting?: {
+    readonly enabled: boolean;
+    readonly disabled: boolean;
+    readonly toggle: () => void;
+  } | undefined;
 }) {
   const {
     rows,
@@ -145,9 +155,14 @@ export function buildNitroPingList(input: {
     flags.sidebar ||
     flags.activity ||
     flags.threads ||
+    flags.later ||
+    flags.drafts ||
+    flags.scheduledSend ||
     flags.files ||
+    flags.linkPreviews ||
     flags.shortcuts ||
-    flags.emoji;
+    flags.emoji ||
+    flags.huddles;
 
   if (!anyFlagOn) {
     const legacy = mobilePingList({
@@ -176,7 +191,7 @@ export function buildNitroPingList(input: {
       sidebarOptions: [] as ReadonlyArray<NitroSidebarOptionItem>,
       unreadOnlyActive: false,
       clearUnreadOnly: () => undefined,
-      activeCustomView: null as "activity" | "threads" | "files" | null,
+      activeCustomView: null as "activity" | "threads" | "later" | "drafts" | "files" | null,
     };
   }
 
@@ -199,9 +214,13 @@ export function buildNitroPingList(input: {
   };
 
   // Normalize filter if a flag was turned off while that view was open.
+  const draftsViewOn = flags.drafts || flags.scheduledSend;
   let filter = query.trim() ? "all" : input.filter;
   if (filter === "activity" && !flags.activity) filter = "all";
   if (filter === "mentions" && flags.activity) filter = "activity";
+  if (filter === "later" && !flags.later) filter = "all";
+  if (filter === "saved" && flags.later) filter = "later";
+  if (filter === "sent" && draftsViewOn) filter = "drafts";
   if (filter === "files" && !flags.files) filter = "all";
 
   const unread = rows.filter((row) => row.joined && !row.archived && isPingRowUnread(row));
@@ -215,10 +234,14 @@ export function buildNitroPingList(input: {
       ? { id: "activity", title: m(msg("Activity")) }
       : { id: "mentions", title: m(msg("Unread mentions")) + " · " + mentions.length },
     { id: "threads", title: m(msg("Threads")) },
+    flags.later
+      ? { id: "later", title: m(msg("Later")) }
+      : { id: "saved", title: m(msg("Saved")) },
+    draftsViewOn
+      ? { id: "drafts", title: m(msg("Drafts & sent")) }
+      : { id: "drafts", title: m(msg("Drafts")) + " · " + recent.drafts.length },
+    ...(draftsViewOn ? [] : [{ id: "sent", title: m(msg("Sent this session")) }]),
     ...(flags.files ? [{ id: "files", title: m(msg("Files")) }] : []),
-    { id: "drafts", title: m(msg("Drafts")) + " · " + recent.drafts.length },
-    { id: "sent", title: m(msg("Sent this session")) },
-    { id: "saved", title: m(msg("Saved")) },
     { id: "agents", title: m(msg("Agent sessions")) },
   ];
 
@@ -246,14 +269,18 @@ export function buildNitroPingList(input: {
     custom: "",
   };
 
-  const activeCustomView: "activity" | "threads" | "files" | null =
+  const activeCustomView: "activity" | "threads" | "later" | "drafts" | "files" | null =
     filter === "activity" && flags.activity
       ? "activity"
       : filter === "threads" && flags.threads
         ? "threads"
-        : filter === "files" && flags.files
-          ? "files"
-          : null;
+        : filter === "later" && flags.later
+          ? "later"
+          : filter === "drafts" && draftsViewOn
+            ? "drafts"
+            : filter === "files" && flags.files
+              ? "files"
+              : null;
 
   const grouped = filter === "all" || filter === "unread" || filter === "mentions";
   const list = filter === "unread" ? unread : filter === "mentions" ? mentions : rows;
@@ -351,6 +378,15 @@ export function buildNitroPingList(input: {
       title: m(msg("Create section")),
       group: m(msg("Actions")),
       select: () => edit({ name: "", emoji: "" }),
+    });
+  }
+  if (flags.linkPreviews && input.linkPreviewsSetting && !input.linkPreviewsSetting.disabled) {
+    sidebarOptions.push({
+      id: "opt:linkPreviews",
+      title: m(msg("Show link previews")),
+      group: m(msg("Preferences")),
+      on: input.linkPreviewsSetting.enabled,
+      select: input.linkPreviewsSetting.toggle,
     });
   }
   if (flags.emoji && isOrgAdmin) {

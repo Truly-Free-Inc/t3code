@@ -1,3 +1,4 @@
+import { messagePreviewLinks } from "@t3tools/client-runtime/state/ping-content";
 import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
 import { displayName } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { parseQuotedReply } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
@@ -21,6 +22,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { PingAvatar, type PingAvatarFace } from "./PingAvatar.tsx";
 import { PingEmojiGlyphView, PingMessageCustomEmojiRow } from "./PingCustomEmoji.tsx";
+import { PingLinkPreviewsView, type NitroLinkPreviewSource } from "./PingLinkPreviewsView.tsx";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
 
@@ -57,6 +59,9 @@ export function PingMessageBlock(props: {
     | undefined;
   readonly buttonsEnabled: boolean;
   readonly onPickButton?: ((buttonId: string) => void) | undefined;
+  readonly linkPreviews?: NitroLinkPreviewSource | undefined;
+  readonly canHideLinkPreviews?: boolean;
+  readonly onRemind?: (() => void) | undefined;
   readonly onTogglePin?: ((pinned: boolean) => void) | undefined;
   readonly onOpenAttachment?: ((attachment: TeamRelayAttachment) => void) | undefined;
   readonly onOpenThread: () => void;
@@ -137,6 +142,19 @@ export function PingMessageBlock(props: {
     ...(message.content.trim().length > 0 ? [{ id: "copy", title: m(msg("Copy text")) }] : []),
     { id: "copy-link", title: m(msg("Copy link")) },
     { id: "save", title: props.saved ? m(msg("Remove from saved")) : m(msg("Save message")) },
+    ...(props.onRemind ? [{ id: "remind", title: m(msg("Remind me")) }] : []),
+    ...(props.canHideLinkPreviews &&
+    props.linkPreviews?.onHide &&
+    messagePreviewLinks(message).length > 0
+      ? [
+          {
+            id: "toggle-link-previews",
+            title: message.linkPreviewsHidden
+              ? m(msg("Show link previews"))
+              : m(msg("Hide link previews")),
+          },
+        ]
+      : []),
     { id: "unread", title: m(msg("Mark unread")) },
     ...(mine && props.canReact
       ? [
@@ -156,6 +174,10 @@ export function PingMessageBlock(props: {
     if (id === "copy") return props.onCopyText();
     if (id === "copy-link") return props.onCopyLink();
     if (id === "save") return props.onToggleSave();
+    if (id === "remind") return props.onRemind?.();
+    if (id === "toggle-link-previews") {
+      return props.linkPreviews?.onHide?.(message, message.linkPreviewsHidden !== true);
+    }
     if (id === "unread") return props.onMarkUnread();
     if (id === "edit") return props.onEdit();
     if (id === "delete") return props.onDelete();
@@ -215,6 +237,13 @@ export function PingMessageBlock(props: {
                 environmentId={props.environmentId}
                 text={body}
                 catalog={emojiCatalog}
+              />
+            ) : null}
+            {props.linkPreviews ? (
+              <PingLinkPreviewsView
+                message={message}
+                canHide={props.canHideLinkPreviews === true}
+                source={props.linkPreviews}
               />
             ) : null}
             {groupHighlights.length > 0 ? (

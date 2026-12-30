@@ -8,7 +8,9 @@ import {
   type PingRecipient,
   type PingRow,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
@@ -21,6 +23,7 @@ import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -49,7 +52,11 @@ import {
 import { PingActivityView } from "./PingActivityView.tsx";
 import { PingAvatar } from "./PingAvatar.tsx";
 import { PingEmojiAdminPanel } from "./PingCustomEmoji.tsx";
+import { PingDraftsView } from "./PingDraftsView.tsx";
 import { PingFilesBrowserView } from "./PingFilesBrowserView.tsx";
+import { PingHuddleRowBadge } from "./PingHuddleBanner.tsx";
+import { PingLaterView } from "./PingLaterView.tsx";
+import { useNitroPingLaterSync, useNitroReminderDelivery } from "./pingLaterSync.ts";
 import { buildNitroPingList, type NitroSectionEdit } from "./pingNitroInbox.ts";
 import {
   markAllPingRead,
@@ -59,6 +66,7 @@ import {
   useNitroPingSidebar,
   useNitroPingSidebarImport,
   usePingFeature,
+  usePingServerConfig,
   usePingViewRequests,
   useRevealedSections,
 } from "./pingSidebarStorage.ts";
@@ -105,7 +113,7 @@ export function MessagingScreen() {
           />
         </ScrollPage>
       ) : (
-        <ConversationList environmentId={environmentId} query={query} />
+        <ConversationList key={environmentId} environmentId={environmentId} query={query} />
       )}
     </>
   );
@@ -135,13 +143,23 @@ function ConversationList(props: {
   const activity = useAtomValue(pingActivity(scope));
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
 
+  const config = usePingServerConfig(environmentId);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const linkPreviewsManaged = isManagedSettingPath(config?.managedPolicy, "messagingLinkPreviews");
+  const linkPreviewsEnabled = config?.settings.messagingLinkPreviews !== false;
+
   const flags = {
     sidebar: usePingFeature(environmentId, "sidebar"),
     activity: usePingFeature(environmentId, "activity"),
     threads: usePingFeature(environmentId, "threads"),
+    later: usePingFeature(environmentId, "later"),
+    drafts: usePingFeature(environmentId, "drafts"),
+    scheduledSend: usePingFeature(environmentId, "scheduledSend"),
     files: usePingFeature(environmentId, "files"),
+    linkPreviews: usePingFeature(environmentId, "linkPreviews"),
     shortcuts: usePingFeature(environmentId, "shortcuts"),
     emoji: usePingFeature(environmentId, "emoji"),
+    huddles: usePingFeature(environmentId, "huddles"),
   };
   const isOrgAdmin = useIsPingOrgAdmin(environmentId);
   const { layout, change, synced, syncMute, effectiveNotifyOverrides } = useNitroPingSidebar(
@@ -190,6 +208,8 @@ function ConversationList(props: {
     prefs,
     allRows.map((row) => row.key),
   );
+  useNitroPingLaterSync({ environmentId, scope, activity, prefs });
+  useNitroReminderDelivery(environmentId, overview?.me ?? null);
 
   const list =
     overview === null
@@ -222,6 +242,16 @@ function ConversationList(props: {
             void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
           },
           openEmojiAdmin: () => setEmojiAdminOpen(true),
+          linkPreviewsSetting: {
+            enabled: linkPreviewsEnabled,
+            disabled: !canWriteSettings || linkPreviewsManaged,
+            toggle: () => {
+              void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+                environmentId,
+                input: { patch: { messagingLinkPreviews: !linkPreviewsEnabled } },
+              });
+            },
+          },
         });
 
   useDrawnPingSections(scope, list?.sections ?? []);
@@ -405,6 +435,19 @@ function ConversationList(props: {
               cards={cards}
               onOpen={(conversationKey, thread) => open(conversationKey, thread)}
             />
+          ) : activeCustomView === "later" ? (
+            <PingLaterView
+              environmentId={environmentId}
+              overview={overview}
+              onOpen={(conversationKey) => open(conversationKey)}
+            />
+          ) : activeCustomView === "drafts" ? (
+            <PingDraftsView
+              environmentId={environmentId}
+              overview={overview}
+              activity={activity}
+              onOpen={open}
+            />
           ) : activeCustomView === "files" ? (
             <PingFilesBrowserView
               environmentId={environmentId}
@@ -446,7 +489,11 @@ function ConversationList(props: {
                         items={menu.map(({ id, title: optTitle }) => ({ id, title: optTitle }))}
                         onSelect={(id) => menu.find((option) => option.id === id)?.select()}
                       >
-                        <ConversationRow row={row} onOpen={() => open(row.key)} />
+                        <ConversationRow
+                          environmentId={environmentId}
+                          row={row}
+                          onOpen={() => open(row.key)}
+                        />
                       </ContextMenu>
                     );
                   })}
@@ -514,7 +561,15 @@ function ConversationList(props: {
   );
 }
 
-function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOpen: () => void }) {
+function ConversationRow({
+  environmentId,
+  row,
+  onOpen,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly row: PingRow;
+  readonly onOpen: () => void;
+}) {
   const theme = useTheme();
   const m = useMessages();
   return (
@@ -540,6 +595,9 @@ function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOp
         ) : null}
       </View>
       <View layout={{ alignItems: "flex-end", gap: 4 }}>
+        {row.conversation._tag === "group" ? (
+          <PingHuddleRowBadge environmentId={environmentId} groupId={row.conversation.groupId} />
+        ) : null}
         {row.lastActivityAt ? (
           <RelativeTimeText
             timestamp={new Date(row.lastActivityAt * 1000).toISOString()}
