@@ -526,6 +526,17 @@ it("a held key is heard here from its press, and the microphone goes off after t
   expect(said.at(-1)).toEqual({ event: "listening", state: "off" });
 });
 
+it("told to listen for its name while it is off, it is open only for a call", () => {
+  const { microphone, connect, join, capturing } = setup();
+  microphone.listen(true, true);
+  expect(microphone.isOn).toBe(true);
+  expect(capturing()).toBe(false);
+  connect("a");
+  expect(capturing()).toBe(false);
+  join("b");
+  expect(capturing()).toBe(true);
+});
+
 it("a key held again before the last words are in is heard, and the pill shows what the microphone does", () => {
   const { microphone, said, join, speak, words, face, capturing, heardHere, hear, problems } =
     setup();
@@ -911,6 +922,33 @@ it("an unfinished utterance is heard again from the middle of the gap before it,
   expect(fromMs(3_000, false)).toBeUndefined();
 });
 
+it("times that can't be right don't count, and a fraction of a millisecond does", () => {
+  const until = (starts: number[], ends: number[], startedMs = 0) => {
+    const words = new TandemCallWords("a");
+    const first = { starts: [startedMs], ends: [startedMs + 200] };
+    words.take({ keep: 0, settled: ["Stop"], tail: [], audioMs: 1_000, ...first });
+    words.take({ keep: 1, settled: ["send", "it"], tail: [], audioMs: 1_000, starts, ends });
+    return [words.finishedMs, words.untoldFromMs];
+  };
+  expect(until([300, 500], [500, 700])).toEqual([700, 700]);
+  expect(until([300.5, 500.5], [500.5, 700.5])).toEqual([700, 700]);
+  // None is sure, so all the call heard counts as told.
+  expect(until([300, 500], [500, 100])).toEqual([0, 1_000]);
+  expect(until([500, 300], [600, 700])).toEqual([0, 1_000]);
+  expect(until([300, 500], [500, 400])).toEqual([0, 1_000]);
+  expect(until([300, 500], [500, 700], 600)).toEqual([0, 1_000]);
+  expect(until([300, 500], [500, 5_000])).toEqual([0, 1_000]);
+});
+
+it("a transcript with a fraction in its times is heard", () => {
+  const { microphone, said, join, speak, words } = setup();
+  microphone.toggle();
+  const relay = join("a");
+  speak(1, 2);
+  words(relay, 1, 200, ["Stop."], [], true, [[0, 100.5]]);
+  expect(said.at(-1)).toMatchObject({ event: "utterance", text: "Stop." });
+});
+
 it("the call's words are finished when this PC can't hear them again after all", () => {
   const { microphone, said, join, speak, words } = setup();
   microphone.localHearing(true);
@@ -927,9 +965,14 @@ it("the call's words are finished when this PC can't hear them again after all",
   );
 });
 
-it.each(["held", "let go"])(
-  "a key that is %s and told to sleep turns the microphone off",
-  (key) => {
+it.each([
+  ["held", "the session"],
+  ["let go", "the session"],
+  ["held", "an agent"],
+  ["let go", "an agent"],
+])(
+  "a key that is %s and told to sleep by %s turns the microphone off",
+  (key, by) => {
     const { microphone, said, join, speak, face, capturing } = setup();
     microphone.localHearing(true);
     microphone.controlKey("pressed");
@@ -938,7 +981,8 @@ it.each(["held", "let go"])(
     if (key === "held") join("a");
     else microphone.controlKey("hold-ended");
     said.length = 0;
-    microphone.line({ microphone: "sleeping" });
+    if (by === "an agent") microphone.listen(true, true);
+    else microphone.line({ microphone: "sleeping" });
     expect(said).toEqual([{ event: "listening", state: "off" }]);
     expect(face()).toMatchObject({ listening: false });
     microphone.controlKey("hold-ended");

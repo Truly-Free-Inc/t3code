@@ -60,12 +60,24 @@ export class TandemCallWords {
     const before = this.words;
     const kept = Math.min(keep, before.length);
     const added = [...settled, ...tail];
-    const isTimed = starts.length === added.length && ends.length === added.length;
+    const last = before.slice(0, kept).findLast(({ at }) => at !== undefined)?.at;
+    const neverBack = (times: ReadonlyArray<number>, from = 0) =>
+      times.every((ms, at) => ms >= (times[at - 1] ?? from));
+    // Times that go backwards are wrong somewhere, and nothing says where.
+    const isTimed =
+      starts.length === added.length &&
+      ends.length === added.length &&
+      neverBack(starts, last?.startMs) &&
+      neverBack(ends, last?.endMs) &&
+      starts.every((ms, at) => ms <= ends[at]!);
     this.words = [
       ...before.slice(0, kept),
       ...added.map((text, at) => ({
         text,
-        at: isTimed ? { startMs: starts[at]!, endMs: ends[at]! } : undefined,
+        at:
+          isTimed && ends[at]! <= audioMs
+            ? { startMs: Math.trunc(starts[at]!), endMs: Math.trunc(ends[at]!) }
+            : undefined,
       })),
     ];
     this.settled = kept + settled.length;

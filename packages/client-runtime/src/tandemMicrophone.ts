@@ -150,6 +150,8 @@ export class TandemMicrophone {
         this.afterLock = !on ? "off" : sleeping ? "sleeping" : "listening";
       return;
     }
+    // A held key's microphone goes off then, and must not start again.
+    if (on && sleeping && this.on) return this.sleep(true);
     if (on) this.sleep(sleeping);
     if (on === this.isOn) return;
     if (on && this.closing !== undefined) this.reopen(false);
@@ -348,7 +350,8 @@ export class TandemMicrophone {
   private began(armed: boolean) {
     this.talk = "none";
     this.pushToTalk = armed;
-    if (!armed) this.open();
+    if (this.sleeping) this.tune();
+    else if (!armed) this.open();
     this.ports.chime("start");
   }
 
