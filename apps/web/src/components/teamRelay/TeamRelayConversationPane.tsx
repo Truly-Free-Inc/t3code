@@ -19,7 +19,7 @@ import {
   type TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -48,9 +48,7 @@ import { PingBookmarksBar } from "./ping/PingBookmarksBar";
 import { mintPingFileUrl, triggerPingFileDownload } from "./ping/PingFilesHttp";
 import { PingFilesPreviewDialog } from "./ping/PingFilesPreviewDialog";
 import {
-  PingConversationFilesTab,
-  PingConversationLinksTab,
-  PingConversationPinsTab,
+  PingConversationTabPanel,
   PingConversationTabs,
   type PingConversationTab,
 } from "./ping/PingTabs";
@@ -126,6 +124,7 @@ export function TeamRelayConversationPane({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
   const newest = useEnvironmentQuery(
@@ -150,11 +149,6 @@ export function TeamRelayConversationPane({
   const activity = useAtomValue(pingActivity(scope));
   const { saved, toggleSaved } = useSavedMessages(scope);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation this pane shows while it is mounted.
-  useEffect(
-    () => markMessagingConversationOnScreen(conversationKey, inSplitPane),
-    [conversationKey, inSplitPane],
-  );
   const [older, setOlder] = useState<ReadonlyArray<TeamRelayChatHistory>>(
     jump?.page ? [jump.page] : [],
   );
@@ -163,6 +157,10 @@ export function TeamRelayConversationPane({
   const [removing, setRemoving] = useState<TeamRelayChatMessage | null>(null);
   const [forwarding, setForwarding] = useState<TeamRelayChatMessage | null>(null);
   const [activeTab, setActiveTab] = useState<PingConversationTab>("messages");
+  const [loadedPinCount, setLoadedPinCount] = useState<{
+    readonly groupId: string;
+    readonly count: number;
+  } | null>(null);
   const [previewingFile, setPreviewingFile] = useState<{
     readonly attachment: TeamRelayAttachment;
     readonly messageId?: string;
@@ -171,6 +169,13 @@ export function TeamRelayConversationPane({
   const filesEnabled =
     isPingFeatureOn(useServerConfigs().get(environmentId), "files") &&
     conversation._tag === "group";
+  const onMessagesTab = !filesEnabled || activeTab === "messages";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation only while its Messages tab is shown.
+  useEffect(
+    () =>
+      onMessagesTab ? markMessagingConversationOnScreen(conversationKey, inSplitPane) : undefined,
+    [conversationKey, inSplitPane, onMessagesTab],
+  );
   const linkedReply = jump?.page?.messages.find((message) => message.id === jump.messageId)?.rootId;
   const [threadRoot, setThreadRoot] = useState<string | null>(
     linkedReply ?? (jump?.thread ? jump.messageId : null),
@@ -239,7 +244,8 @@ export function TeamRelayConversationPane({
     markUnread: true,
     forward: groupId !== null,
   };
-  const readCursor = holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
+  const readCursor =
+    !onMessagesTab || holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
   const presenceNow = usePresenceClock();
   // Typing and receipts are separate runs: a relay that doesn't take them yet shows no error.
   const quiet = useAtomCommand(teamRelayEnvironment.chatAction, {
@@ -393,9 +399,10 @@ export function TeamRelayConversationPane({
   };
 
   const download = async (attachment: TeamRelayAttachment) => {
+    setFailure(null);
     if (filesEnabled) {
-      const ok = await triggerPingFileDownload(environmentId, attachment);
-      if (!ok) setFailure(gt`Could not download that file.`);
+      const result = await triggerPingFileDownload(environmentId, attachment, messages);
+      if (!result.ok) setFailure(result.error);
       return;
     }
     const result = await act({ _tag: "download", sha256: attachment.sha256 });
@@ -597,6 +604,7 @@ export function TeamRelayConversationPane({
       closeThread();
       return;
     }
+    if (!onMessagesTab) return;
     setHoldRead(false);
     setBoundary(undefined);
     const cursor = nextReadCursor(items, holdRead ? undefined : channel?.readCursor);
@@ -633,44 +641,43 @@ export function TeamRelayConversationPane({
               <PingConversationTabs
                 active={activeTab}
                 onChange={setActiveTab}
-                pinCount={channel?.pins?.length ?? 0}
+                pinCount={
+                  loadedPinCount?.groupId === groupId
+                    ? loadedPinCount.count
+                    : (channel?.pins?.length ?? 0)
+                }
               />
-              <PingBookmarksBar environmentId={environmentId} groupId={groupId} canEdit={canPost} />
+              <PingBookmarksBar
+                environmentId={environmentId}
+                groupId={groupId}
+                canEdit={canPost}
+                liveVersion={live.data?.pingBookmarksVersion ?? 0}
+              />
+              {activeTab !== "messages" && failure ? (
+                <p
+                  className="border-b border-destructive/30 bg-destructive/5 px-3 py-1.5 text-destructive text-xs @md/messaging:px-5"
+                  role="alert"
+                >
+                  {failure}
+                </p>
+              ) : null}
             </>
           ) : null}
           {children}
-          {filesEnabled && groupId !== null && activeTab === "files" ? (
-            <PingConversationFilesTab
-              environmentId={environmentId}
-              groupId={groupId}
-              overview={overview}
-              onPreview={(attachment, messageId) => setPreviewingFile({ attachment, messageId })}
-              onDownload={(attachment) => void download(attachment)}
-              onShare={(file) =>
-                setSharingFile({
-                  sha256: file.sha256,
-                  name: file.name,
-                  mime: file.mime,
-                  size: file.size,
-                })
-              }
-              onJump={jumpToMessage}
-            />
-          ) : filesEnabled && groupId !== null && activeTab === "pins" ? (
-            <PingConversationPinsTab
+          {filesEnabled && groupId !== null && activeTab !== "messages" ? (
+            <PingConversationTabPanel
+              activeTab={activeTab}
               environmentId={environmentId}
               groupId={groupId}
               overview={overview}
               canPin={can.pin}
+              live={live.data}
+              onPreview={(attachment, messageId) => setPreviewingFile({ attachment, messageId })}
+              onDownload={(attachment) => void download(attachment)}
+              onShare={setSharingFile}
               onJump={jumpToMessage}
               onChanged={onOverviewChanged}
-            />
-          ) : filesEnabled && groupId !== null && activeTab === "links" ? (
-            <PingConversationLinksTab
-              environmentId={environmentId}
-              groupId={groupId}
-              overview={overview}
-              onJump={jumpToMessage}
+              onPinCount={(count) => setLoadedPinCount({ groupId, count })}
             />
           ) : (
             <section
@@ -907,6 +914,7 @@ export function TeamRelayConversationPane({
             overview={overview}
             sourceGroupId={groupId}
             message={forwarding}
+            filesEnabled={filesEnabled}
             onClose={() => setForwarding(null)}
           />
         ) : null}

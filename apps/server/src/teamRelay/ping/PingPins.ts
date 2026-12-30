@@ -67,9 +67,9 @@ const make = Effect.gen(function* () {
       return yield* refused("Shared threads don't support pinned messages.");
     }
 
-    const pinEvents = yield* person.connection
-      .query([{ kinds: [KIND.groupPins], "#h": [input.groupId], "#d": [input.groupId] }])
-      .pipe(Effect.orElseSucceed(() => []));
+    const pinEvents = yield* person.connection.query([
+      { kinds: [KIND.groupPins], "#h": [input.groupId], "#d": [input.groupId] },
+    ]);
     const live = newestPinEvent(pinEvents, input.groupId);
     const pinIds = pinIdsFromEvent(live);
     if (pinIds.length === 0) {

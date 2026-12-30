@@ -55,7 +55,13 @@ import { openRelayConnection } from "./relayConnection.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayBots from "./TeamRelayBots.ts";
-import { verifyWakeProof, WAKE_MAX_AGE_SECONDS, WAKE_MAX_FUTURE_SECONDS } from "./wakeProof.ts";
+import {
+  encodeWakeProof,
+  verifyWakeProof,
+  WAKE_MAX_AGE_SECONDS,
+  WAKE_MAX_FUTURE_SECONDS,
+} from "./wakeProof.ts";
+import { bookmarkDraft, bookmarkFolderDraft } from "./ping/PingFilesBookmarks.ts";
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./TeamRelayThreadInvites.ts";
@@ -2168,6 +2174,53 @@ describe("TeamRelayBots", () => {
       readonly outcome: string;
     }>`SELECT outcome FROM bot_audit ORDER BY audit_id`;
   });
+
+  it.effect("ignores channel bookmark and folder events in a personal bot DM", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        yield* save(bots, waker, bot("personal"));
+        const pal = botKeyOf(fake, "personal");
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const dm = (yield* chat.act({ _tag: "startDm", people: [pal] })).groupId!;
+        const alice = yield* bobConnection(fake, ALICE_KEY);
+
+        const folder = signEvent(ALICE_KEY, {
+          ...bookmarkFolderDraft({ groupId: dm, id: "bf_botdm123", name: "Links" }),
+          created_at: NOW,
+        });
+        const bm = signEvent(ALICE_KEY, {
+          ...bookmarkDraft({
+            groupId: dm,
+            id: "bm_botdm123",
+            url: "https://example.com",
+            title: "Docs",
+            folderId: "bf_botdm123",
+          }),
+          created_at: NOW + 1,
+        });
+        const bmEdit = signEvent(ALICE_KEY, {
+          ...bookmarkDraft({
+            groupId: dm,
+            id: "bm_botdm123",
+            url: "https://example.com/v2",
+            title: "Docs v2",
+            folderId: "bf_botdm123",
+          }),
+          created_at: NOW + 2,
+        });
+        expect(verifyWakeProof(encodeWakeProof(bm))).toBeUndefined();
+        yield* alice.publish(folder);
+        yield* alice.publish(bm);
+        yield* alice.publish(bmEdit);
+
+        // A real DM right after proves the bot is live and processed everything in order.
+        const realMsg = yield* post(fake, ALICE_KEY, dm, "real question");
+        const wake = yield* Queue.take(waker.wakes);
+        expect(wake.wakeId).toBe(realMsg.id);
+        expect(yield* Queue.size(waker.wakes)).toBe(0);
+      }),
+    ),
+  );
 
   it.effect("registers a bot on this host with proof it holds its key, and a bot profile", () =>
     withBots({ checkLevels: true }, ({ fake, waker, bots }) =>

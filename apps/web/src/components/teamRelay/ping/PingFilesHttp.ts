@@ -1,12 +1,16 @@
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { isLikelyBinaryBytes } from "@t3tools/client-runtime/state/ping-files";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   PING_FILES_MAX_TEXT_PREVIEW_BYTES,
+  PING_FILES_MAX_UPLOAD_BYTES,
   type PingFileDownloadUrlInput,
 } from "@t3tools/contracts/pingFiles";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { TeamRelayAttachment } from "@t3tools/contracts/teamRelayChat";
 import { msg, type useMessages } from "gt-react";
 
@@ -18,7 +22,27 @@ export type PingFileUploadResult =
   | { readonly ok: true; readonly attachment: TeamRelayAttachment }
   | { readonly ok: false; readonly error: string };
 
+export type PingFileDownloadResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
 type MessageResolver = ReturnType<typeof useMessages>;
+
+/**
+ * Direct routes (local, LAN, Tailscale) can stream up to Blossom's 100 MiB cap; tunneled/relayed
+ * routes enforce the same 50 MB limit as chat attachments (`isDirectRouteRequest`).
+ */
+export function pingFileUploadLimit(
+  config: Pick<ServerConfig, "environment"> | undefined,
+  environmentId: EnvironmentId,
+): { readonly maxBytes: number; readonly indirect: boolean } {
+  const connection = readPreparedConnection(environmentId);
+  const tailscalePeer = config?.environment.capabilities.fileAttachments?.tailscalePeer;
+  const direct = isDirectUploadConnection(connection, tailscalePeer);
+  return direct
+    ? { maxBytes: PING_FILES_MAX_UPLOAD_BYTES, indirect: false }
+    : { maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES, indirect: true };
+}
 
 /**
  * Streams a browser `File` directly to the server's signed upload route without reading it into
@@ -100,20 +124,41 @@ export async function mintPingFileUrl(
 export async function triggerPingFileDownload(
   environmentId: EnvironmentId,
   attachment: TeamRelayAttachment,
-): Promise<boolean> {
-  const url = await mintPingFileUrl(environmentId, {
-    sha256: attachment.sha256,
-    name: attachment.name,
-    mime: attachment.mime,
-    download: true,
-  });
-  if (!url) return false;
+  resolveMessage: MessageResolver,
+): Promise<PingFileDownloadResult> {
+  const minted = await runAtomCommand(
+    appAtomRegistry,
+    teamRelayEnvironment.pingFileDownloadUrl,
+    {
+      environmentId,
+      input: {
+        sha256: attachment.sha256,
+        name: attachment.name,
+        mime: attachment.mime,
+        download: true,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (minted._tag !== "Success") {
+    return {
+      ok: false,
+      error:
+        teamRelayFailure(squashAtomCommandFailure(minted)) ??
+        resolveMessage(msg("Could not download that file.")),
+    };
+  }
+  const connection = readPreparedConnection(environmentId);
+  const url = connection ? resolveAssetUrl(connection.httpBaseUrl, minted.value.relativeUrl) : null;
+  if (!url) {
+    return { ok: false, error: resolveMessage(msg("Not connected to this server.")) };
+  }
   const link = document.createElement("a");
   link.href = url;
   link.download = attachment.name;
   link.rel = "noopener noreferrer";
   link.click();
-  return true;
+  return { ok: true };
 }
 
 export interface PingTextPreviewResult {

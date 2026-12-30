@@ -38,7 +38,17 @@ export function createPingFilesAtoms<R, E>(
 
   return {
     pingFilesList,
+    pingFilesPage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-files-page",
+      tag: WS_METHODS.teamRelayPingFilesList,
+      scheduler,
+    }),
     pingLinksList,
+    pingLinksPage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-links-page",
+      tag: WS_METHODS.teamRelayPingLinksList,
+      scheduler,
+    }),
     pingPinsList,
     pingBookmarksList,
     pingPinsSet: createEnvironmentRpcCommand(runtime, {

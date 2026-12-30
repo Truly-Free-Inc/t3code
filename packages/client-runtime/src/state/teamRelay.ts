@@ -163,6 +163,10 @@ export interface TeamRelayLiveState {
   readonly receipts?: Readonly<Record<string, TeamRelayReadReceipt>>;
   /** Key → their newest custom status from the relay; `status: null` means they cleared it. */
   readonly statuses?: Readonly<Record<string, TeamRelayLiveStatus>>;
+  /** Monotonic counters for targeted Ping files/pins/bookmarks live refresh (flag `files`). */
+  readonly pingPinsVersion?: number;
+  readonly pingBookmarksVersion?: number;
+  readonly pingAttachmentsVersion?: number;
 }
 
 export interface TeamRelayLiveStatus {
@@ -201,7 +205,14 @@ export function applyTeamRelayChatEvent(
     case "message": {
       const rest = state.messages.filter((m) => m.id !== event.message.id);
       const { [event.message.author]: _typed, ...typing } = state.typing ?? {};
-      return { ...state, messages: [...rest, event.message].slice(-LIVE_LIMIT), typing };
+      return {
+        ...state,
+        messages: [...rest, event.message].slice(-LIVE_LIMIT),
+        typing,
+        ...(event.message.attachments.length > 0
+          ? { pingAttachmentsVersion: (state.pingAttachmentsVersion ?? 0) + 1 }
+          : {}),
+      };
     }
     case "presence":
       return {
@@ -235,6 +246,14 @@ export function applyTeamRelayChatEvent(
       return { ...state, deleted: new Set([...state.deleted, ...event.ids]) };
     case "ping":
       return { ...state, pings: { ...state.pings, [event.key]: event.at } };
+    case "pingFilesChanged":
+      if (event.kind === "pins") {
+        return { ...state, pingPinsVersion: (state.pingPinsVersion ?? 0) + 1 };
+      }
+      if (event.kind === "bookmarks") {
+        return { ...state, pingBookmarksVersion: (state.pingBookmarksVersion ?? 0) + 1 };
+      }
+      return { ...state, pingAttachmentsVersion: (state.pingAttachmentsVersion ?? 0) + 1 };
     case "overviewChanged":
     case "incoming":
       return state;

@@ -54,6 +54,8 @@ export const PingFilesListInput = Schema.Struct({
   query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   category: Schema.optionalKey(PingFileCategory),
   author: Schema.optionalKey(Pubkey),
+  /** Unix seconds: scan messages strictly older than this timestamp to load older pages. */
+  before: Schema.optionalKey(Schema.Number),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 });
 export type PingFilesListInput = typeof PingFilesListInput.Type;
@@ -61,6 +63,10 @@ export type PingFilesListInput = typeof PingFilesListInput.Type;
 export const PingFilesListResult = Schema.Struct({
   files: Schema.Array(PingFileEntry),
   hasMore: Schema.Boolean,
+  /** Pass as `before` to scan the next older window of messages. */
+  nextBefore: Schema.optionalKey(Schema.Number),
+  /** Number of messages scanned in this page, so empty partial scans can explain what was searched. */
+  scannedMessages: Schema.optionalKey(Schema.Int),
 });
 export type PingFilesListResult = typeof PingFilesListResult.Type;
 
@@ -79,6 +85,8 @@ export type PingLinkEntry = typeof PingLinkEntry.Type;
 export const PingLinksListInput = Schema.Struct({
   groupId: GroupId,
   query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  /** Unix seconds: scan messages strictly older than this timestamp to load older pages. */
+  before: Schema.optionalKey(Schema.Number),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 });
 export type PingLinksListInput = typeof PingLinksListInput.Type;
@@ -86,6 +94,8 @@ export type PingLinksListInput = typeof PingLinksListInput.Type;
 export const PingLinksListResult = Schema.Struct({
   links: Schema.Array(PingLinkEntry),
   hasMore: Schema.Boolean,
+  nextBefore: Schema.optionalKey(Schema.Number),
+  scannedMessages: Schema.optionalKey(Schema.Int),
 });
 export type PingLinksListResult = typeof PingLinksListResult.Type;
 

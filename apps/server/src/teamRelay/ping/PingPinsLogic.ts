@@ -1,6 +1,6 @@
 /**
  * Channel pins (kind 39010): one live list per channel across all authors, newest pin first,
- * at most 100. Retries once on `invalid: ...newer...` with `created_at = max(now, live + 1)`.
+ * at most 100. Retries once on a newer-list refusal with `created_at = live + 1`.
  */
 import { PING_PINS_MAX_COUNT } from "@t3tools/contracts/pingFiles";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
@@ -66,14 +66,20 @@ export function applyPinChange(
   return { ok: true, pins: [eventId, ...without] };
 }
 
-/** True when the relay refused kind 39010 because another author published a newer list first. */
+/**
+ * True when the relay refused kind 39010 because another author published a newer list first.
+ * `openRelayConnection` strips NIP-01 machine prefixes (`invalid: `), so match the message body.
+ */
 export function isNewerListRefusal(error: TeamRelayError): boolean {
-  return error.reason === "refused" && /invalid:.*newer/i.test(error.detail);
+  return error.reason === "refused" && /\bnewer\b/i.test(error.detail);
 }
 
-/** Guarantees the replacement event's `created_at` strictly beats the live list's timestamp. */
+/**
+ * Replacement `created_at` is strictly `live + 1` whenever a list exists (never `max(now, ...)`),
+ * so a list built from an older read is refused by the relay and triggers the merge retry.
+ */
 export function nextPinCreatedAt(nowSeconds: number, liveEvent: NostrEvent | null): number {
-  return liveEvent === null ? nowSeconds : Math.max(nowSeconds, liveEvent.created_at + 1);
+  return liveEvent === null ? nowSeconds : liveEvent.created_at + 1;
 }
 
 /**

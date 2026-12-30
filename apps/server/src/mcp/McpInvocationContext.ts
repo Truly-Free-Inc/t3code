@@ -182,6 +182,8 @@ export interface McpInvocationScope {
   readonly threadGroups?: boolean;
   /** True while Labs → Bots is on here; `/mcp` reads it per request. Unset is off. */
   readonly bots?: boolean;
+  /** True while Labs → Ping → Files is on here; `/mcp` reads it per request. Unset is off. */
+  readonly pingFiles?: boolean;
   /** True while Settings → Tandem → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemMemory?: boolean;
   /** True while the Tandem task ledger is on here; `/mcp` reads it per request. Unset is off. */
@@ -288,6 +290,13 @@ export const ownerThreadsOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (scope.thread !== undefined && !scope.capabilities.has("bot"));
+};
+
+/** `ownerThreadsOnly`, while Ping files is on. Discovery only: PingFiles and PingPins refuse too. */
+export const ownerThreadsWhilePingFilesOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return ownerThreadsOnly() && scope?.pingFiles === true;
 };
 
 /** `ownerThreadsOnly`, while Tandem memory is on. Discovery only: TandemMemory refuses too. */

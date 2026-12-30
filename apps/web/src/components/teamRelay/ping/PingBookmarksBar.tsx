@@ -19,7 +19,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
@@ -51,10 +51,12 @@ export function PingBookmarksBar({
   environmentId,
   groupId,
   canEdit,
+  liveVersion = 0,
 }: {
   readonly environmentId: EnvironmentId;
   readonly groupId: string;
   readonly canEdit: boolean;
+  readonly liveVersion?: number | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -62,6 +64,15 @@ export function PingBookmarksBar({
     teamRelayEnvironment.pingBookmarksList({ environmentId, input: { groupId } }),
     messages,
   );
+  const lastLiveVersion = useRef(liveVersion);
+  const refreshBookmarks = useEffectEvent(() => query.refresh());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refreshes channel bookmarks only when a live bookmark event arrives for this conversation.
+  useEffect(() => {
+    if (liveVersion !== lastLiveVersion.current) {
+      lastLiveVersion.current = liveVersion;
+      refreshBookmarks();
+    }
+  }, [liveVersion]);
   const runAction = useAtomCommand(teamRelayEnvironment.pingBookmarkAction, {
     label: "Ping bookmarks",
     reportFailure: false,
@@ -74,6 +85,22 @@ export function PingBookmarksBar({
   const folders = query.data?.folders ?? [];
   const grouped = groupPingBookmarks(bookmarks, folders);
   const hasAny = bookmarks.length > 0 || folders.length > 0;
+
+  if (query.error && query.data === null) {
+    return (
+      <div
+        aria-label={gt`Channel bookmarks`}
+        className="flex flex-wrap items-center gap-2 border-b bg-background px-3 py-1.5 text-xs @md/messaging:px-5"
+        role="alert"
+        data-ping-bookmarks-bar=""
+      >
+        <span className="text-destructive">{teamRelayFailure(query.failure) ?? query.error}</span>
+        <Button size="xs" variant="outline" onClick={() => query.refresh()}>
+          <T>Try again</T>
+        </Button>
+      </div>
+    );
+  }
 
   if (!hasAny && !canEdit) return null;
 
@@ -258,7 +285,7 @@ export function PingBookmarksBar({
               ...(modal.existing ? { id: modal.existing.id } : {}),
               url: values.url,
               title: values.title,
-              ...(values.emoji ? { emoji: values.emoji } : {}),
+              emoji: values.emoji,
               folderId: values.folderId || null,
             });
             if (ok) setModal(null);
@@ -277,7 +304,7 @@ export function PingBookmarksBar({
               groupId,
               ...(modal.existing ? { id: modal.existing.id } : {}),
               name: values.name,
-              ...(values.emoji ? { emoji: values.emoji } : {}),
+              emoji: values.emoji,
             });
             if (ok) setModal(null);
           }}

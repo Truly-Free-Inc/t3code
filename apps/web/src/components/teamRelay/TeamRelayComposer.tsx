@@ -1,7 +1,6 @@
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PING_FILES_MAX_UPLOAD_BYTES } from "@t3tools/contracts/pingFiles";
 import {
   TEAM_RELAY_MAX_UPLOAD_BYTES,
   type TeamRelayAttachment,
@@ -44,7 +43,7 @@ import {
   operationIdFor,
   readFileAsBase64,
 } from "./teamRelayChat.logic";
-import { uploadPingFile } from "./ping/PingFilesHttp";
+import { pingFileUploadLimit, uploadPingFile } from "./ping/PingFilesHttp";
 import { useServerConfigs } from "~/state/entities";
 import { applyFormat, FORMAT_SHORTCUT_KEYS, type TeamRelayFormat } from "./teamRelayComposerFormat";
 import {
@@ -142,8 +141,12 @@ export function TeamRelayComposer({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const { act, failure, setFailure, busy: uploading } = useTeamRelayChatAction(environmentId);
-  const filesEnabled = isPingFeatureOn(useServerConfigs().get(environmentId), "files");
-  const maxUploadBytes = filesEnabled ? PING_FILES_MAX_UPLOAD_BYTES : TEAM_RELAY_MAX_UPLOAD_BYTES;
+  const serverConfig = useServerConfigs().get(environmentId);
+  const filesEnabled = isPingFeatureOn(serverConfig, "files");
+  const uploadLimit = filesEnabled
+    ? pingFileUploadLimit(serverConfig, environmentId)
+    : { maxBytes: TEAM_RELAY_MAX_UPLOAD_BYTES, indirect: false };
+  const maxUploadBytes = uploadLimit.maxBytes;
   const maxUploadMb = Math.floor(maxUploadBytes / (1024 * 1024));
   const [current, setCurrent] = useState<PingDraft>(
     () => (draftKey && drafts.get(draftKey)) || { text: initialDraft, picked: [], attachments: [] },
@@ -304,7 +307,11 @@ export function TeamRelayComposer({
 
     for (const file of files) {
       if (file.size > maxUploadBytes) {
-        setFailure(gt`${{ name: file.name }} is larger than ${{ size: maxUploadMb }} MB.`);
+        setFailure(
+          uploadLimit.indirect
+            ? gt`This connection accepts files up to 50 MB.`
+            : gt`${{ name: file.name }} is larger than ${{ size: maxUploadMb }} MB.`,
+        );
         continue;
       }
       if (file.size === 0) {

@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 
 import {
   ALICE,
@@ -17,8 +18,9 @@ import {
   type FakeRelay,
 } from "../../../testkit/TeamRelayFakeRelay.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { channelPinsTags, KIND, signEvent, type NostrEvent } from "../nostr.ts";
-import type { RelayConnection } from "../relayConnection.ts";
+import { channelPinsTags, KIND, signEvent, tagValue, type NostrEvent } from "../nostr.ts";
+import { openRelayConnection, type RelayConnection } from "../relayConnection.ts";
+import type { RelayWire } from "../TeamRelaySocket.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import * as PingPins from "./PingPins.ts";
@@ -88,8 +90,10 @@ describe("PingPinsLogic", () => {
     });
     expect(newestPinEvent([older, newer], "general")?.id).toBe(newer.id);
     expect(pinIdsFromEvent(newer)).toEqual([M2, M1]);
+    // Always live + 1 when a live list exists, even when now is far ahead (contract rule).
     expect(nextPinCreatedAt(100, newer)).toBe(106);
-    expect(nextPinCreatedAt(120, newer)).toBe(120);
+    expect(nextPinCreatedAt(2000, newer)).toBe(106);
+    expect(nextPinCreatedAt(2000, null)).toBe(2000);
 
     const full = Array.from({ length: PING_PINS_MAX_COUNT }, (_, i) =>
       i.toString(16).padStart(64, "0"),
@@ -149,6 +153,90 @@ describe("PingPinsLogic", () => {
       expect(published[1]!.created_at).toBe(111);
       expect(result.pins).toEqual([M3, M2, M1]);
     }),
+  );
+
+  it.effect(
+    "retries through the real openRelayConnection when a concurrent pin list arrives first, without erasing either pin",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const M3 = "3".repeat(64);
+          const stored: Array<NostrEvent> = [
+            signEvent(ALICE_KEY, {
+              kind: KIND.groupPins,
+              created_at: 1000,
+              tags: channelPinsTags({ groupId: "general", pins: [M1] }),
+              content: "",
+            }),
+          ];
+          const bobConcurrent = signEvent(BOB_KEY, {
+            kind: KIND.groupPins,
+            created_at: 1001,
+            tags: channelPinsTags({ groupId: "general", pins: [M2, M1] }),
+            content: "",
+          });
+          let injectedConcurrent = false;
+          const published: Array<NostrEvent> = [];
+          const out = yield* Queue.unbounded<ReadonlyArray<unknown>, TeamRelayError>();
+          yield* Queue.offer(out, ["AUTH", "challenge-1"]);
+
+          const wire: RelayWire = {
+            receive: Queue.take(out),
+            send: (message) =>
+              Effect.gen(function* () {
+                const [verb, a] = message;
+                if (verb === "AUTH") {
+                  yield* Queue.offer(out, ["OK", (a as NostrEvent).id, true, ""]);
+                  return;
+                }
+                if (verb === "REQ" && typeof a === "string") {
+                  for (const event of stored) yield* Queue.offer(out, ["EVENT", a, event]);
+                  yield* Queue.offer(out, ["EOSE", a]);
+                  return;
+                }
+                if (verb === "EVENT") {
+                  const event = a as NostrEvent;
+                  published.push(event);
+                  // Simulate Bob publishing created_at=1001 after Alice read live=1000.
+                  if (!injectedConcurrent) {
+                    injectedConcurrent = true;
+                    stored.push(bobConcurrent);
+                  }
+                  const live = newestPinEvent(stored, tagValue(event, "h") ?? "");
+                  if (live && event.created_at <= live.created_at) {
+                    yield* Queue.offer(out, [
+                      "OK",
+                      event.id,
+                      false,
+                      "invalid: a newer pin list already exists",
+                    ]);
+                    return;
+                  }
+                  stored.push(event);
+                  yield* Queue.offer(out, ["OK", event.id, true, ""]);
+                }
+              }),
+          };
+
+          const connection = yield* openRelayConnection(wire, RELAY_URL, ALICE_KEY);
+          // Even though now=2000 is far ahead of live=1000, Alice's first attempt uses 1001,
+          // so the relay refuses it against Bob's 1001, openRelayConnection strips "invalid:",
+          // and publishChannelPin retries with 1002 keeping both M2 and M3.
+          const result = yield* publishChannelPin({
+            connection,
+            secretKey: ALICE_KEY,
+            groupId: "general",
+            eventId: M3,
+            pinned: true,
+            nowSeconds: Effect.succeed(2000),
+          });
+
+          expect(published).toHaveLength(2);
+          expect(published[0]!.created_at).toBe(1001);
+          expect(published[1]!.created_at).toBe(1002);
+          expect(result.pins).toEqual([M3, M2, M1]);
+        }),
+      ),
   );
 
   it.effect(
@@ -242,6 +330,29 @@ describe("PingPins service", () => {
       expect(result.pins).toEqual([m2.id, m1.id]);
       expect(result.messages.map((m) => m.content)).toEqual(["Second pinned", "First pinned"]);
       expect(result.messages.every((m) => m.pinned === true)).toBe(true);
+    }),
+  );
+
+  it.effect("propagates relay errors on list instead of pretending there are no pins", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeRelay({ checkLevels: true });
+      const { pins, chat } = yield* openPins(fake, true);
+      const { groupId } = yield* chat.act({
+        _tag: "createChannel",
+        name: "general",
+        private: false,
+      });
+      fake.setRefuseQuery((filters) =>
+        filters.some((f) => Array.isArray(f.kinds) && f.kinds.includes(KIND.groupPins))
+          ? "restricted: kind 39010 is not accepted"
+          : null,
+      );
+
+      const exit = yield* Effect.exit(pins.list({ groupId: groupId! }));
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail") {
+        expect(exit.cause.reasons[0].error.detail).toContain("39010");
+      }
     }),
   );
 });

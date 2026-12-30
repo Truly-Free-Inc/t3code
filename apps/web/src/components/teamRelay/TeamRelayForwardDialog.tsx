@@ -45,12 +45,14 @@ export function TeamRelayForwardDialog({
   overview,
   sourceGroupId,
   message,
+  filesEnabled = false,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly sourceGroupId: string;
   readonly message: TeamRelayChatMessage;
+  readonly filesEnabled?: boolean | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -165,7 +167,7 @@ export function TeamRelayForwardDialog({
               <span className="line-clamp-3 whitespace-pre-wrap break-words text-messaging-muted">
                 {preview || gt`(no text)`}
               </span>
-              {message.attachments.length > 0 ? (
+              {filesEnabled && message.attachments.length > 0 ? (
                 <span className="mt-1 inline-flex items-center gap-1 text-messaging-muted text-xs">
                   <PaperclipIcon aria-hidden className="size-3" />
                   {gt`${{ count: message.attachments.length }} file(s): ${{ names: message.attachments.map((a) => a.name).join(", ") }}`}

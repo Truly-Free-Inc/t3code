@@ -200,7 +200,7 @@ const FilesTool = Tool.make(MESSAGING_FILES_TOOL, {
   .annotate(Tool.Title, "List Ping files or links")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Idempotent, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
 
 const PinsTool = Tool.make(MESSAGING_PINS_TOOL, {
   description: `List pinned messages in a Ping channel or DM, or pin/unpin a message when \`messageId\` and \`pinned\` are given. Requires the Ping \`files\` Labs flag and relay kind 39010 support.`,
@@ -221,7 +221,7 @@ const PinsTool = Tool.make(MESSAGING_PINS_TOOL, {
   .annotate(Tool.Title, "List or change Ping channel pins")
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
 
 const BookmarksTool = Tool.make(MESSAGING_BOOKMARKS_TOOL, {
   description: `List bookmarks and bookmark folders in a Ping channel or DM, or add/remove one. Requires the Ping \`files\` Labs flag.`,
@@ -263,7 +263,7 @@ const BookmarksTool = Tool.make(MESSAGING_BOOKMARKS_TOOL, {
   .annotate(Tool.Title, "List or manage Ping channel bookmarks")
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
 
 export const MessagingToolkit = Toolkit.make(
   ContactsTool,

@@ -5,8 +5,9 @@
  * are read, so uploads stream chunk-by-chunk into a temporary file while hashing incrementally and
  * then stream that file to `PUT /upload`. Neither upload nor download holds whole files in RAM.
  */
-// oxlint-disable effecttsgo/node-builtin-import -- streaming SHA-256 and os.tmpdir have no Effect equivalent.
+// oxlint-disable effecttsgo/node-builtin-import -- streaming SHA-256, openAsBlob and os.tmpdir have no Effect equivalent.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
@@ -19,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -29,6 +31,59 @@ const encoder = new TextEncoder();
 const BLOSSOM_AUTH_SECONDS = 300;
 const UPLOAD_TIMEOUT = "5 minutes";
 const DOWNLOAD_TIMEOUT = "5 minutes";
+const TEMP_FILE_PREFIXES = ["ping-upload-", "ping-copy-"] as const;
+
+const isDiskFullError = (error: unknown): boolean => {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== null && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    if ("code" in current && current.code === "ENOSPC") return true;
+    if (
+      "reason" in current &&
+      current.reason !== null &&
+      typeof current.reason === "object" &&
+      "cause" in current.reason
+    ) {
+      if (isDiskFullError(current.reason.cause)) return true;
+    }
+    if (
+      "message" in current &&
+      typeof current.message === "string" &&
+      /\bENOSPC\b/.test(current.message)
+    ) {
+      return true;
+    }
+    current = "cause" in current ? current.cause : null;
+  }
+  return false;
+};
+
+const tempWriteError = (cause: unknown, fallbackDetail: string) =>
+  isDiskFullError(cause)
+    ? new TeamRelayError({
+        reason: "failed",
+        detail: "Not enough disk space for this file.",
+        status: 507,
+      })
+    : new TeamRelayError({ reason: "failed", detail: fallbackDetail });
+
+/** Removes leftover `ping-upload-*` and `ping-copy-*` temp files from prior runs. */
+export const cleanupLeftoverPingTempFiles = Effect.fn("PingFiles.cleanupLeftoverTempFiles")(
+  function* (directory: string = NodeOS.tmpdir()) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const entries = yield* fs
+      .readDirectory(directory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const name of entries) {
+      if (!TEMP_FILE_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+      yield* fs
+        .remove(path.join(directory, name), { force: true })
+        .pipe(Effect.orElseSucceed(() => undefined));
+    }
+  },
+);
 
 const decodeUpload = Schema.decodeUnknownEffect(
   Schema.Struct({ sha256: Schema.String, size: Schema.Number }),
@@ -123,16 +178,10 @@ export const streamUploadToBlossom = Effect.fn("PingFiles.streamUploadToBlossom"
           return true;
         }),
       ),
-      fs.sink(tempPath),
+      fs.sink(tempPath, { flag: "wx", mode: 0o600 }),
     ).pipe(
       Effect.tapError((cause) => Effect.logDebug("Failed to stream Ping upload.", { cause })),
-      Effect.mapError(
-        () =>
-          new TeamRelayError({
-            reason: "failed",
-            detail: "Could not read the uploaded file.",
-          }),
-      ),
+      Effect.mapError((cause) => tempWriteError(cause, "Could not read the uploaded file.")),
     );
 
     if (overflowed || receivedBytes !== input.expectedSize) {
@@ -145,6 +194,16 @@ export const streamUploadToBlossom = Effect.fn("PingFiles.streamUploadToBlossom"
     const digest = hash.digest("hex");
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
     const contentType = input.mime.trim() || "application/octet-stream";
+    // openAsBlob streams from disk without holding the file in RAM, and FetchHttpClient sends
+    // Content-Length for a Blob (unlike a raw stream, which FetchHttpClient sends chunked -> 411).
+    const fileBlob = yield* Effect.tryPromise({
+      try: () => NodeFS.openAsBlob(tempPath, { type: contentType }),
+      catch: () =>
+        new TeamRelayError({
+          reason: "failed",
+          detail: "Could not open the staged upload file.",
+        }),
+    });
 
     const response = yield* http
       .execute(
@@ -153,11 +212,7 @@ export const streamUploadToBlossom = Effect.fn("PingFiles.streamUploadToBlossom"
             "authorization",
             blossomAuthorization(input.secretKey, "upload", digest, now, input.groupId),
           ),
-          HttpClientRequest.setHeader("content-length", String(receivedBytes)),
-          HttpClientRequest.bodyStream(fs.stream(tempPath), {
-            contentType,
-            contentLength: receivedBytes,
-          }),
+          HttpClientRequest.setBody(HttpBody.raw(fileBlob, { contentType })),
         ),
       )
       .pipe(Effect.timeout(UPLOAD_TIMEOUT), Effect.mapError(blossomUnreachable));
@@ -189,11 +244,12 @@ export const streamDownloadFromBlossom = Effect.fn("PingFiles.streamDownloadFrom
     readonly secretKey: Uint8Array;
     readonly sha256: string;
     readonly method?: "GET" | "HEAD";
+    readonly range?: string | undefined;
   }) {
     const http = yield* HttpClient.HttpClient;
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
     const method = input.method ?? "GET";
-    const request = (
+    let request = (
       method === "HEAD"
         ? HttpClientRequest.head(
             new URL(`/${input.sha256}`, blossomEndpoint(input.relayUrl)).toString(),
@@ -207,20 +263,25 @@ export const streamDownloadFromBlossom = Effect.fn("PingFiles.streamDownloadFrom
         blossomAuthorization(input.secretKey, "get", input.sha256, now),
       ),
     );
+    if (input.range && method === "GET") {
+      request = HttpClientRequest.setHeader(request, "range", input.range);
+    }
 
     const response = yield* http
       .execute(request)
       .pipe(Effect.timeout(DOWNLOAD_TIMEOUT), Effect.mapError(blossomUnreachable));
-    if (response.status !== 200) return yield* blossomFailure(response);
+    if (response.status !== 200 && response.status !== 206) return yield* blossomFailure(response);
 
     const rawLength = response.headers["content-length"];
     const parsedLength = rawLength !== undefined ? Number(rawLength) : undefined;
     return {
+      status: response.status,
       mime: response.headers["content-type"] ?? "application/octet-stream",
       contentLength:
         parsedLength !== undefined && Number.isSafeInteger(parsedLength) && parsedLength >= 0
           ? parsedLength
           : undefined,
+      contentRange: response.headers["content-range"],
       stream: response.stream,
     };
   },
@@ -276,8 +337,14 @@ export const streamCopyBlossomBlob = Effect.fn("PingFiles.streamCopyBlossomBlob"
             return true;
           }),
         ),
-        fs.sink(tempPath),
-      ).pipe(Effect.mapError(blossomUnreachable));
+        fs.sink(tempPath, { flag: "wx", mode: 0o600 }),
+      ).pipe(
+        Effect.mapError((cause) =>
+          isDiskFullError(cause)
+            ? tempWriteError(cause, "Not enough disk space for this file.")
+            : blossomUnreachable(),
+        ),
+      );
 
       if (tooLarge) {
         return yield* new TeamRelayError({
@@ -294,6 +361,14 @@ export const streamCopyBlossomBlob = Effect.fn("PingFiles.streamCopyBlossomBlob"
       }
       const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       const contentType = input.mime.trim() || downloaded.mime || "application/octet-stream";
+      const fileBlob = yield* Effect.tryPromise({
+        try: () => NodeFS.openAsBlob(tempPath, { type: contentType }),
+        catch: () =>
+          new TeamRelayError({
+            reason: "failed",
+            detail: "Could not open the staged file copy.",
+          }),
+      });
       const response = yield* http
         .execute(
           HttpClientRequest.put(
@@ -309,11 +384,7 @@ export const streamCopyBlossomBlob = Effect.fn("PingFiles.streamCopyBlossomBlob"
                 input.destinationGroupId,
               ),
             ),
-            HttpClientRequest.setHeader("content-length", String(size)),
-            HttpClientRequest.bodyStream(fs.stream(tempPath), {
-              contentType,
-              contentLength: size,
-            }),
+            HttpClientRequest.setBody(HttpBody.raw(fileBlob, { contentType })),
           ),
         )
         .pipe(Effect.timeout(UPLOAD_TIMEOUT), Effect.mapError(blossomUnreachable));

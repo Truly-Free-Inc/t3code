@@ -1,7 +1,12 @@
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { filterPingFiles, isPingFilePreviewable } from "@t3tools/client-runtime/state/ping-files";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
-import type { PingFileCategory, PingFileEntry } from "@t3tools/contracts/pingFiles";
+import type {
+  PingFileCategory,
+  PingFileEntry,
+  PingFilesListResult,
+} from "@t3tools/contracts/pingFiles";
 import {
   teamRelayConversationKey,
   type TeamRelayAttachment,
@@ -9,11 +14,12 @@ import {
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { DownloadIcon, EyeIcon, ForwardIcon, MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useComms } from "../../comms/CommsPage";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -38,21 +44,52 @@ export function PingFilesBrowser() {
   const config = useServerConfigs().get(environmentId);
   const filesEnabled = isPingFeatureOn(config, "files");
 
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<PingFileCategory | "all">("all");
+  const [author, setAuthor] = useState("");
+  const [groupId, setGroupId] = useState("");
+  const [olderState, setOlderState] = useState<{
+    readonly scope: string;
+    readonly pages: ReadonlyArray<PingFilesListResult>;
+  }>({ scope: "", pages: [] });
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState<PingFileEntry | null>(null);
+  const [sharing, setSharing] = useState<PingFileEntry | null>(null);
+
   const overview = useEnvironmentQuery(
     teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
     messages,
   );
   const filesQuery = useEnvironmentQuery(
-    filesEnabled ? teamRelayEnvironment.pingFilesList({ environmentId, input: {} }) : null,
+    filesEnabled
+      ? teamRelayEnvironment.pingFilesList({
+          environmentId,
+          input: groupId ? { groupId } : {},
+        })
+      : null,
     messages,
   );
-
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<PingFileCategory | "all">("all");
-  const [author, setAuthor] = useState("");
-  const [groupId, setGroupId] = useState("");
-  const [previewing, setPreviewing] = useState<PingFileEntry | null>(null);
-  const [sharing, setSharing] = useState<PingFileEntry | null>(null);
+  const live = useEnvironmentQuery(
+    filesEnabled
+      ? teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } })
+      : null,
+    messages,
+  );
+  const fetchOlder = useAtomCommand(teamRelayEnvironment.pingFilesPage, {
+    label: "Older Ping files",
+    reportFailure: false,
+  });
+  const liveVersion = live.data?.pingAttachmentsVersion ?? 0;
+  const lastLiveVersion = useRef(liveVersion);
+  const refreshFiles = useEffectEvent(() => filesQuery.refresh());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refreshes the global files browser only when a new attachment arrives live.
+  useEffect(() => {
+    if (liveVersion !== lastLiveVersion.current) {
+      lastLiveVersion.current = liveVersion;
+      refreshFiles();
+    }
+  }, [liveVersion]);
 
   if (config !== undefined && !filesEnabled) {
     return <Navigate to="/ping/chat" replace />;
@@ -69,8 +106,22 @@ export function PingFilesBrowser() {
     ]),
   );
   const uniquePeople = (data?.people ?? []).filter((person) => person.sameAs === undefined);
+  const olderPages = olderState.scope === groupId ? olderState.pages : [];
+  const pages = filesQuery.data ? [filesQuery.data, ...olderPages] : olderPages;
+  const deduped = new Map<string, PingFileEntry>();
+  let totalScanned = 0;
+  for (const page of pages) {
+    totalScanned += page.scannedMessages ?? 0;
+    for (const file of page.files) {
+      const key = `${file.groupId}:${file.messageId}:${file.sha256}`;
+      if (!deduped.has(key)) deduped.set(key, file);
+    }
+  }
+  const lastPage = pages.at(-1);
+  const hasMore = lastPage?.hasMore === true;
+  const nextBefore = lastPage?.nextBefore;
   const filtered = filterPingFiles(
-    filesQuery.data?.files ?? [],
+    [...deduped.values()],
     {
       query,
       category,
@@ -79,6 +130,27 @@ export function PingFilesBrowser() {
     },
     data?.people ?? [],
   );
+
+  const loadOlder = async () => {
+    if (!hasMore || nextBefore === undefined || loadingOlder) return;
+    setLoadingOlder(true);
+    setPageError(null);
+    const result = await fetchOlder({
+      environmentId,
+      input: { ...(groupId ? { groupId } : {}), before: nextBefore },
+    });
+    setLoadingOlder(false);
+    if (result._tag === "Success") {
+      setOlderState((current) => ({
+        scope: groupId,
+        pages: current.scope === groupId ? [...current.pages, result.value] : [result.value],
+      }));
+      return;
+    }
+    setPageError(
+      teamRelayFailure(squashAtomCommandFailure(result)) ?? gt`Could not load older files.`,
+    );
+  };
 
   const jumpTo = (targetGroupId: string, messageId: string) => {
     void navigate({
@@ -91,8 +163,8 @@ export function PingFilesBrowser() {
   };
 
   const download = async (attachment: TeamRelayAttachment) => {
-    const ok = await triggerPingFileDownload(environmentId, attachment);
-    if (!ok) toastManager.add({ type: "error", title: gt`Could not download file.` });
+    const result = await triggerPingFileDownload(environmentId, attachment, messages);
+    if (!result.ok) toastManager.add({ type: "error", title: result.error });
   };
 
   return (
@@ -173,75 +245,120 @@ export function PingFilesBrowser() {
             </Button>
           </div>
         ) : filtered.length === 0 ? (
-          <p className="rounded-lg border p-8 text-center text-messaging-muted text-sm">
-            {query || category !== "all" || author || groupId
-              ? gt`No files match your filters.`
-              : gt`No files have been shared yet.`}
-          </p>
+          <div className="grid justify-items-center gap-2 rounded-lg border p-8 text-center text-messaging-muted text-sm">
+            <p>
+              {hasMore
+                ? query || category !== "all" || author || groupId
+                  ? gt`No matching files in the last ${{ count: totalScanned }} messages searched.`
+                  : gt`No files in the last ${{ count: totalScanned }} messages searched. Older messages haven't been searched yet.`
+                : query || category !== "all" || author || groupId
+                  ? gt`No files match your filters.`
+                  : gt`No files have been shared yet.`}
+            </p>
+            {hasMore && nextBefore !== undefined ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={loadingOlder}
+                onClick={() => void loadOlder()}
+              >
+                {loadingOlder ? gt`Loading…` : gt`Load older`}
+              </Button>
+            ) : null}
+            {pageError ? (
+              <p className="text-destructive text-xs" role="alert">
+                {pageError}
+              </p>
+            ) : null}
+          </div>
         ) : (
-          <ul className="grid gap-2">
-            {filtered.map((file) => {
-              const Icon = categoryIcon(file.category);
-              const attachment: TeamRelayAttachment = {
-                sha256: file.sha256,
-                name: file.name,
-                mime: file.mime,
-                size: file.size,
-              };
-              return (
-                <li
-                  key={`${file.groupId}:${file.messageId}:${file.sha256}`}
-                  className="flex flex-wrap items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2.5"
-                >
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
-                    <Icon aria-hidden className="size-5" />
-                  </span>
-                  <div className="grid min-w-0 flex-1 gap-0.5">
-                    <span className="truncate font-semibold text-sm">{file.name}</span>
-                    <span className="truncate text-messaging-muted text-xs">
-                      {channelNames.get(file.groupId) ?? file.groupId} ·{" "}
-                      {displayName(file.author, data?.people ?? [])} · {formatFileSize(file.size)} ·{" "}
-                      {new Date(file.createdAt * 1000).toLocaleDateString()}
+          <>
+            <ul className="grid gap-2">
+              {filtered.map((file) => {
+                const Icon = categoryIcon(file.category);
+                const attachment: TeamRelayAttachment = {
+                  sha256: file.sha256,
+                  name: file.name,
+                  mime: file.mime,
+                  size: file.size,
+                };
+                return (
+                  <li
+                    key={`${file.groupId}:${file.messageId}:${file.sha256}`}
+                    className="flex flex-wrap items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2.5"
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
+                      <Icon aria-hidden className="size-5" />
                     </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {isPingFilePreviewable(file.category) ? (
-                      <Button size="xs" variant="outline" onClick={() => setPreviewing(file)}>
-                        <EyeIcon />
-                        <T>Preview</T>
-                      </Button>
-                    ) : null}
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={gt`Download ${{ name: file.name }}`}
-                      onClick={() => void download(attachment)}
-                    >
-                      <DownloadIcon />
-                    </Button>
-                    {data ? (
+                    <div className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="truncate font-semibold text-sm">{file.name}</span>
+                      <span className="truncate text-messaging-muted text-xs">
+                        {channelNames.get(file.groupId) ?? file.groupId} ·{" "}
+                        {displayName(file.author, data?.people ?? [])} · {formatFileSize(file.size)}{" "}
+                        · {new Date(file.createdAt * 1000).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isPingFilePreviewable(file.category) ? (
+                        <Button size="xs" variant="outline" onClick={() => setPreviewing(file)}>
+                          <EyeIcon />
+                          <T>Preview</T>
+                        </Button>
+                      ) : null}
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={gt`Share ${{ name: file.name }}`}
-                        onClick={() => setSharing(file)}
+                        aria-label={gt`Download ${{ name: file.name }}`}
+                        onClick={() => void download(attachment)}
                       >
-                        <ForwardIcon />
+                        <DownloadIcon />
                       </Button>
-                    ) : null}
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={gt`Jump to message`}
-                      onClick={() => jumpTo(file.groupId, file.messageId)}
-                    >
-                      <MessageSquareIcon />
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                      {data ? (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={gt`Share ${{ name: file.name }}`}
+                          onClick={() => setSharing(file)}
+                        >
+                          <ForwardIcon />
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={gt`Jump to message`}
+                        onClick={() => jumpTo(file.groupId, file.messageId)}
+                      >
+                        <MessageSquareIcon />
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {hasMore ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-messaging-muted text-xs">
+                <span>
+                  {gt`Searched the last ${{ count: totalScanned }} messages across visible conversations. Older messages haven't been searched yet.`}
+                </span>
+                {nextBefore !== undefined ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={loadingOlder}
+                    onClick={() => void loadOlder()}
+                  >
+                    {loadingOlder ? gt`Loading…` : gt`Load older`}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {pageError ? (
+              <p className="text-destructive text-xs" role="alert">
+                {pageError}
+              </p>
+            ) : null}
+          </>
         )}
       </WorkspacePageContainer>
 

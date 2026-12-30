@@ -3,6 +3,7 @@
  * Uploads stream via a temp file with incremental SHA-256; downloads stream with sandbox CSP.
  */
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   PING_FILES_DOWNLOAD_ROUTE_PREFIX,
   PING_FILES_MAX_TEXT_PREVIEW_BYTES,
@@ -25,7 +26,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
-import { base64UrlDecodeUtf8, base64UrlEncode } from "../../auth/utils.ts";
+import { base64UrlDecodeUtf8, base64UrlEncode, isDirectRouteRequest } from "../../auth/utils.ts";
 import { downloadContentDisposition } from "../../http.ts";
 import { allowLongUpload } from "../../httpResponseErrorGuard.ts";
 import { requestUrl } from "../../requestUrl.ts";
@@ -245,6 +246,14 @@ export const layerPingFileUploadRoute = HttpRouter.add(
       );
     }
 
+    const large = claims.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+    // A relay or tunnel has its own body limit, and the bytes travel on this request.
+    if (large && !isDirectRouteRequest(request)) {
+      return HttpServerResponse.text("This connection accepts files up to 50 MB.", {
+        status: 413,
+      });
+    }
+
     const relay = yield* TeamRelay.TeamRelay;
     const credentials = yield* relay.credentials.pipe(Effect.result);
     if (credentials._tag === "Failure") {
@@ -331,6 +340,65 @@ const readBoundedBytes = Effect.fn("PingFilesHttp.readBoundedBytes")(function* <
   return { bytes: out, truncated };
 });
 
+type ParsedByteRange =
+  | { readonly _tag: "range"; readonly start: number; readonly end: number }
+  | { readonly _tag: "unsatisfiable" }
+  | { readonly _tag: "ignore" };
+
+/** Parses a single HTTP `Range: bytes=...` header against a known `total` byte length. */
+export function parseByteRange(header: string | undefined, total: number): ParsedByteRange {
+  if (!header || total <= 0) return { _tag: "ignore" };
+  const match = /^bytes=([^,]+)$/i.exec(header.trim());
+  if (!match) return { _tag: "ignore" };
+  const spec = match[1]!.trim();
+  const dash = spec.indexOf("-");
+  if (dash === -1) return { _tag: "ignore" };
+  const startRaw = spec.slice(0, dash).trim();
+  const endRaw = spec.slice(dash + 1).trim();
+
+  if (startRaw === "") {
+    if (!/^\d+$/.test(endRaw)) return { _tag: "ignore" };
+    const suffix = Number(endRaw);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { _tag: "unsatisfiable" };
+    const start = Math.max(0, total - suffix);
+    return { _tag: "range", start, end: total - 1 };
+  }
+  if (!/^\d+$/.test(startRaw)) return { _tag: "ignore" };
+  const start = Number(startRaw);
+  if (!Number.isSafeInteger(start) || start >= total) return { _tag: "unsatisfiable" };
+  if (endRaw === "") return { _tag: "range", start, end: total - 1 };
+  if (!/^\d+$/.test(endRaw)) return { _tag: "ignore" };
+  const end = Math.min(Number(endRaw), total - 1);
+  if (!Number.isSafeInteger(end) || end < start) return { _tag: "unsatisfiable" };
+  return { _tag: "range", start, end };
+}
+
+const EMPTY_BYTES = new Uint8Array(0);
+
+/** Slices a byte stream to `[start, end]` inclusive without buffering preceding or trailing bytes. */
+function sliceByteStream<E, R>(
+  stream: Stream.Stream<Uint8Array, E, R>,
+  start: number,
+  end: number,
+): Stream.Stream<Uint8Array, E, R> {
+  return Stream.suspend(() => {
+    let offset = 0;
+    return stream.pipe(
+      Stream.takeWhile(() => offset <= end),
+      Stream.map((chunk) => {
+        const chunkStart = offset;
+        const chunkEnd = offset + chunk.byteLength - 1;
+        offset += chunk.byteLength;
+        if (chunkEnd < start || chunkStart > end) return EMPTY_BYTES;
+        const sliceStart = Math.max(0, start - chunkStart);
+        const sliceEnd = Math.min(chunk.byteLength, end - chunkStart + 1);
+        return chunk.subarray(sliceStart, sliceEnd);
+      }),
+      Stream.filter((chunk) => chunk.byteLength > 0),
+    );
+  });
+}
+
 const handlePingFileDownload = Effect.fn("PingFilesHttp.download")(function* () {
   if (!(yield* isFilesEnabled)) {
     return HttpServerResponse.text("Turn Ping files on in Settings → Labs first.", {
@@ -353,11 +421,15 @@ const handlePingFileDownload = Effect.fn("PingFilesHttp.download")(function* () 
     });
   }
 
+  const rangeHeader =
+    method === "GET" && claims.maxBytes === undefined ? request.headers["range"] : undefined;
+
   const blob = yield* streamDownloadFromBlossom({
     relayUrl: credentials.success.url,
     secretKey: credentials.success.secretKey,
     sha256: claims.sha256,
     method,
+    ...(rangeHeader ? { range: rangeHeader } : {}),
   }).pipe(Effect.result);
 
   if (blob._tag === "Failure") {
@@ -390,10 +462,67 @@ const handlePingFileDownload = Effect.fn("PingFilesHttp.download")(function* () 
   }
 
   const declaredMime = claims.mime ?? blob.success.mime;
+  const contentType = claims.download
+    ? safeDownloadMime(declaredMime)
+    : safeInlineMime(declaredMime);
+  const dispositionHeaders = claims.download
+    ? { "Content-Disposition": downloadContentDisposition(claims.name) }
+    : {};
+
+  // Pass through upstream 206 Partial Content when Blossom itself answered the Range request.
+  if (blob.success.status === 206 && blob.success.contentRange) {
+    return HttpServerResponse.stream(blob.success.stream, {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "Accept-Ranges": "bytes",
+        "Content-Type": contentType,
+        "Content-Range": blob.success.contentRange,
+        ...dispositionHeaders,
+        ...(blob.success.contentLength !== undefined
+          ? { "Content-Length": String(blob.success.contentLength) }
+          : {}),
+      },
+    });
+  }
+
+  // Blossom answers 200 with full Content-Length; honour Range locally so media seeking & Safari work.
+  if (rangeHeader && blob.success.contentLength !== undefined) {
+    const parsed = parseByteRange(rangeHeader, blob.success.contentLength);
+    if (parsed._tag === "unsatisfiable") {
+      return HttpServerResponse.empty({
+        status: 416,
+        headers: {
+          ...baseHeaders,
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes */${blob.success.contentLength}`,
+        },
+      });
+    }
+    if (parsed._tag === "range") {
+      const length = parsed.end - parsed.start + 1;
+      return HttpServerResponse.stream(
+        sliceByteStream(blob.success.stream, parsed.start, parsed.end),
+        {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            "Accept-Ranges": "bytes",
+            "Content-Type": contentType,
+            "Content-Range": `bytes ${parsed.start}-${parsed.end}/${blob.success.contentLength}`,
+            "Content-Length": String(length),
+            ...dispositionHeaders,
+          },
+        },
+      );
+    }
+  }
+
   const headers: Record<string, string> = {
     ...baseHeaders,
-    "Content-Type": claims.download ? safeDownloadMime(declaredMime) : safeInlineMime(declaredMime),
-    ...(claims.download ? { "Content-Disposition": downloadContentDisposition(claims.name) } : {}),
+    "Accept-Ranges": "bytes",
+    "Content-Type": contentType,
+    ...dispositionHeaders,
     ...(blob.success.contentLength !== undefined
       ? { "Content-Length": String(blob.success.contentLength) }
       : {}),

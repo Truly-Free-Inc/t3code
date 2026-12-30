@@ -121,8 +121,34 @@ function AttachmentCard({
   readonly onShare?: ((attachment: TeamRelayAttachment) => void) | undefined;
 }) {
   const gt = useGT();
+  if (!filesEnabled) {
+    const LegacyIcon = attachment.mime.startsWith("image/")
+      ? FileImageIcon
+      : attachment.mime.startsWith("text/") || attachment.mime === "application/pdf"
+        ? FileTextIcon
+        : FileIcon;
+    return (
+      <button
+        type="button"
+        aria-label={gt`Download ${{ name: attachment.name }}`}
+        className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2 text-start outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={() => onDownload(attachment)}
+      >
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
+          <LegacyIcon aria-hidden className="size-5" />
+        </span>
+        <span className="grid min-w-0">
+          <span className="truncate font-semibold text-sm">{attachment.name}</span>
+          <span className="text-messaging-muted text-xs">
+            {fileKind(attachment)} · {formatSize(attachment.size)}
+          </span>
+        </span>
+      </button>
+    );
+  }
+
   const category = classifyPingFile(attachment);
-  const canPreview = filesEnabled && onPreview !== undefined && isPingFilePreviewable(category);
+  const canPreview = onPreview !== undefined && isPingFilePreviewable(category);
   const Icon =
     category === "image"
       ? FileImageIcon
@@ -135,27 +161,6 @@ function AttachmentCard({
             : category === "text" || category === "pdf"
               ? FileTextIcon
               : FileIcon;
-
-  if (!filesEnabled) {
-    return (
-      <button
-        type="button"
-        aria-label={gt`Download ${{ name: attachment.name }}`}
-        className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2 text-start outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        onClick={() => onDownload(attachment)}
-      >
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
-          <Icon aria-hidden className="size-5" />
-        </span>
-        <span className="grid min-w-0">
-          <span className="truncate font-semibold text-sm">{attachment.name}</span>
-          <span className="text-messaging-muted text-xs">
-            {fileKind(attachment)} · {formatSize(attachment.size)}
-          </span>
-        </span>
-      </button>
-    );
-  }
 
   return (
     <div className="flex w-80 max-w-full items-center gap-2 rounded-lg border bg-messaging-elevated px-3 py-2">

@@ -46,7 +46,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { KIND, signEvent, tagValue, tagValues, type NostrEvent } from "../nostr.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
-import { streamCopyBlossomBlob } from "./PingFilesBlossom.ts";
+import { cleanupLeftoverPingTempFiles, streamCopyBlossomBlob } from "./PingFilesBlossom.ts";
 import {
   BOOKMARK_STATE_TOPIC,
   BOOKMARK_TOPIC,
@@ -145,6 +145,12 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
+  // Remove leftover staged upload/copy files from prior crashed runs.
+  yield* cleanupLeftoverPingTempFiles().pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+    Effect.ignore,
+  );
 
   const requireEnabled = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(
@@ -169,11 +175,9 @@ const make = Effect.gen(function* () {
     const deleted = new Map<string, Set<string>>();
     for (let i = 0; i < eventIds.length; i += 200) {
       const batch = eventIds.slice(i, i + 200);
-      const events = yield* person.connection
-        .query([
-          { kinds: [KIND.deletion], "#h": [...groups], "#e": batch, limit: batch.length * 2 },
-        ])
-        .pipe(Effect.orElseSucceed(() => []));
+      const events = yield* person.connection.query([
+        { kinds: [KIND.deletion], "#h": [...groups], "#e": batch, limit: batch.length * 2 },
+      ]);
       for (const del of events) {
         for (const id of tagValues(del, "e")) {
           const authors = deleted.get(id) ?? new Set<string>();
@@ -199,24 +203,36 @@ const make = Effect.gen(function* () {
     if (input.groupId && groups.length === 0) {
       return yield* refused("You can't read files in that conversation.");
     }
-    if (groups.length === 0) return { files: [], hasMore: false } satisfies PingFilesListResult;
+    if (groups.length === 0) {
+      return { files: [], hasMore: false, scannedMessages: 0 } satisfies PingFilesListResult;
+    }
 
     const perGroup = input.groupId
       ? SINGLE_CONVERSATION_SCAN_LIMIT
       : ALL_CONVERSATIONS_SCAN_PER_GROUP;
+    const until = input.before === undefined ? {} : { until: input.before - 1 };
     const rawEvents: Array<NostrEvent> = [];
-    let hitScanCap = false;
+    const cappedOldest: Array<number> = [];
     for (let i = 0; i < groups.length; i += FILTERS_PER_REQUEST) {
       const slice = groups.slice(i, i + FILTERS_PER_REQUEST);
       const fetched = yield* person.connection.query(
-        slice.map((groupId) => ({ kinds: [KIND.chat], "#h": [groupId], limit: perGroup })),
+        slice.map((groupId) => ({
+          kinds: [KIND.chat],
+          "#h": [groupId],
+          limit: perGroup,
+          ...until,
+        })),
       );
       for (const groupId of slice) {
-        const count = fetched.filter((event) => tagValue(event, "h") === groupId).length;
-        if (count >= perGroup) hitScanCap = true;
+        const groupEvents = fetched.filter((event) => tagValue(event, "h") === groupId);
+        if (groupEvents.length >= perGroup) {
+          cappedOldest.push(Math.min(...groupEvents.map((event) => event.created_at)));
+        }
       }
       rawEvents.push(...fetched);
     }
+    const hitScanCap = cappedOldest.length > 0;
+    const scanNextBefore = hitScanCap ? Math.max(...cappedOldest) : undefined;
 
     const withAttachments = rawEvents.filter(
       (event) =>
@@ -264,9 +280,14 @@ const make = Effect.gen(function* () {
       return true;
     });
     const limit = input.limit ?? DEFAULT_RESULT_LIMIT;
+    const files = filtered.slice(0, limit);
+    const hasMore = hitScanCap || filtered.length > limit;
+    const nextBefore = filtered.length > limit ? files.at(-1)?.createdAt : scanNextBefore;
     return {
-      files: filtered.slice(0, limit),
-      hasMore: hitScanCap || filtered.length > limit,
+      files,
+      hasMore,
+      ...(hasMore && nextBefore !== undefined ? { nextBefore } : {}),
+      scannedMessages: rawEvents.length,
     } satisfies PingFilesListResult;
   });
 
@@ -280,10 +301,20 @@ const make = Effect.gen(function* () {
       return yield* refused("You can't read links in that conversation.");
     }
 
+    const until = input.before === undefined ? {} : { until: input.before - 1 };
     const rawEvents = yield* person.connection.query([
-      { kinds: [KIND.chat], "#h": [input.groupId], limit: SINGLE_CONVERSATION_SCAN_LIMIT },
+      {
+        kinds: [KIND.chat],
+        "#h": [input.groupId],
+        limit: SINGLE_CONVERSATION_SCAN_LIMIT,
+        ...until,
+      },
     ]);
     const hitScanCap = rawEvents.length >= SINGLE_CONVERSATION_SCAN_LIMIT;
+    const scanNextBefore =
+      hitScanCap && rawEvents.length > 0
+        ? Math.min(...rawEvents.map((event) => event.created_at))
+        : undefined;
     const visible = rawEvents.filter(
       (event) =>
         event.kind === KIND.chat &&
@@ -295,11 +326,9 @@ const make = Effect.gen(function* () {
       [
         queryDeletedIds(person, [input.groupId], ids),
         ids.length > 0
-          ? person.connection
-              .query([
-                { kinds: [KIND.messageEdit], "#h": [input.groupId], "#d": ids, limit: ids.length },
-              ])
-              .pipe(Effect.orElseSucceed(() => []))
+          ? person.connection.query([
+              { kinds: [KIND.messageEdit], "#h": [input.groupId], "#d": ids, limit: ids.length },
+            ])
           : Effect.succeed([] as ReadonlyArray<NostrEvent>),
       ],
       { concurrency: "unbounded" },
@@ -357,9 +386,14 @@ const make = Effect.gen(function* () {
     }
 
     const limit = input.limit ?? DEFAULT_RESULT_LIMIT;
+    const slicedLinks = links.slice(0, limit);
+    const hasMore = hitScanCap || links.length > limit;
+    const nextBefore = links.length > limit ? slicedLinks.at(-1)?.createdAt : scanNextBefore;
     return {
-      links: links.slice(0, limit),
-      hasMore: hitScanCap || links.length > limit,
+      links: slicedLinks,
+      hasMore,
+      ...(hasMore && nextBefore !== undefined ? { nextBefore } : {}),
+      scannedMessages: rawEvents.length,
     } satisfies PingLinksListResult;
   });
 
@@ -424,6 +458,7 @@ const make = Effect.gen(function* () {
 
     const current = yield* loadBookmarks(person, action.groupId);
     const now = yield* nowSeconds;
+    let createdAt = now;
     let draft: {
       readonly kind: number;
       readonly tags: ReadonlyArray<ReadonlyArray<string>>;
@@ -434,19 +469,26 @@ const make = Effect.gen(function* () {
       case "upsertBookmark": {
         const parsed = parseSafeHttpUrl(action.url);
         if (!parsed) return yield* refused("Enter a valid http:// or https:// URL.");
+        const existing = action.id
+          ? current.bookmarks.find((item) => item.id === action.id)
+          : undefined;
+        if (existing) createdAt = Math.max(now, existing.updatedAt + 1);
         const id = action.id ?? `bm_${bytesToHex(randomBytes(8))}`;
         const folderId =
-          action.folderId === null || action.folderId === undefined
-            ? undefined
-            : current.folders.some((folder) => folder.id === action.folderId)
-              ? action.folderId
-              : yield* refused("That bookmark folder no longer exists.");
+          action.folderId === undefined
+            ? existing?.folderId
+            : action.folderId === null
+              ? undefined
+              : current.folders.some((folder) => folder.id === action.folderId)
+                ? action.folderId
+                : yield* refused("That bookmark folder no longer exists.");
+        const emoji = action.emoji === undefined ? existing?.emoji : action.emoji;
         draft = bookmarkDraft({
           groupId: action.groupId,
           id,
           url: parsed.href,
           title: action.title.trim(),
-          emoji: action.emoji,
+          emoji,
           folderId,
         });
         break;
@@ -454,6 +496,7 @@ const make = Effect.gen(function* () {
       case "removeBookmark": {
         const existing = current.bookmarks.find((item) => item.id === action.id);
         if (!existing) return yield* refused("That bookmark isn't here anymore.");
+        createdAt = Math.max(now, existing.updatedAt + 1);
         draft = bookmarkRemoveDraft({
           groupId: action.groupId,
           targetEventId: existing.eventId,
@@ -462,18 +505,24 @@ const make = Effect.gen(function* () {
         break;
       }
       case "upsertFolder": {
+        const existing = action.id
+          ? current.folders.find((item) => item.id === action.id)
+          : undefined;
+        if (existing) createdAt = Math.max(now, existing.updatedAt + 1);
         const id = action.id ?? `bf_${bytesToHex(randomBytes(8))}`;
+        const emoji = action.emoji === undefined ? existing?.emoji : action.emoji;
         draft = bookmarkFolderDraft({
           groupId: action.groupId,
           id,
           name: action.name.trim(),
-          emoji: action.emoji,
+          emoji,
         });
         break;
       }
       case "removeFolder": {
         const existing = current.folders.find((item) => item.id === action.id);
         if (!existing) return yield* refused("That bookmark folder isn't here anymore.");
+        createdAt = Math.max(now, existing.updatedAt + 1);
         draft = bookmarkRemoveDraft({
           groupId: action.groupId,
           targetEventId: existing.eventId,
@@ -487,7 +536,7 @@ const make = Effect.gen(function* () {
       kind: draft.kind,
       tags: draft.tags,
       content: draft.content,
-      created_at: now,
+      created_at: createdAt,
     });
     yield* person.connection.publish(event);
     const updated = yield* loadBookmarks(person, action.groupId);

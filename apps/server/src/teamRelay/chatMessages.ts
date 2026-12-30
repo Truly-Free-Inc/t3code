@@ -23,7 +23,7 @@ import {
   type InviteReaction,
   type InviteRecord,
 } from "./threadInvites.ts";
-import { isBookmarkReaction } from "./ping/PingFilesBookmarks.ts";
+import { isBookmarkEvent, isBookmarkReaction } from "./ping/PingFilesBookmarks.ts";
 
 const WINDOW = 500;
 const HEX = /^[0-9a-f]{64}$/;
@@ -265,7 +265,7 @@ const render = (entry: Entry, me: string, secretKey: Uint8Array): TeamRelayChatM
 };
 
 const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
-  if (isBookmarkReaction(event)) return;
+  if (isBookmarkEvent(event) || isBookmarkReaction(event)) return;
   const invite = event.kind === KIND.reaction ? parseInviteReaction(event) : null;
   if (invite) {
     const entry = entries.get(reactionTarget(event) ?? "");
@@ -319,7 +319,9 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
     cache: boolean,
     editsOnly = false,
   ) {
-    const entries = new Map(events.map((e) => [e.id, entryOf(e)]));
+    const entries = new Map(
+      events.filter((e) => !isBookmarkEvent(e)).map((e) => [e.id, entryOf(e)]),
+    );
     if (!entries.size) return [];
     const ids = [...entries.keys()];
     const groups = [...new Set([...entries.values()].map((e) => e.groupId))];
@@ -340,6 +342,7 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
   });
 
   const update = (event: NostrEvent): TeamRelayChatMessage[] => {
+    if (isBookmarkEvent(event) || isBookmarkReaction(event)) return [];
     const changed = new Set<Entry>();
     if (event.kind === KIND.chat) {
       const entry = entryOf(event);

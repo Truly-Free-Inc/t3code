@@ -44,6 +44,7 @@ import {
   type NostrEvent,
 } from "./nostr.ts";
 import { WRITE_WINDOW_TAG, WRITE_WINDOWS_TAG } from "./chatMessages.ts";
+import { isBookmarkEvent } from "./ping/PingFilesBookmarks.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import { isPersonalSlackThreadOrAncestor } from "./personalSlackTaint.ts";
@@ -323,7 +324,8 @@ const make = Effect.gen(function* () {
 
   /** A message the bot can read: wakes it when it's addressed to it by someone it may serve. */
   const hear = Effect.fn("TeamRelayBots.hear")(function* (session: BotSession, event: NostrEvent) {
-    if (event.kind !== KIND.chat || event.pubkey === session.pubkey) return;
+    if (event.kind !== KIND.chat || event.pubkey === session.pubkey || isBookmarkEvent(event))
+      return;
     if (!hasValidSignature(event) || isBroadcast(event)) return;
     const bots_ = waker;
     const bot = bots.get(session.botId);
