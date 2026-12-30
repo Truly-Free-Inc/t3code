@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
   teamRelayConversationKey,
   teamRelayForwardComment,
@@ -1173,7 +1174,7 @@ describe("TeamRelayChat presence, typing and receipts", () => {
   it.effect(
     "discovers new profiles and previously unknown active keys without refreshing on heartbeats",
     () =>
-      withRelay({ checkLevels: true, presence: true }, (fake) =>
+      withRelay({ checkLevels: true, presence: true, contacts: true }, (fake) =>
         Effect.gen(function* () {
           const chat = yield* TeamRelayChat.TeamRelayChat;
           expect((yield* chat.overview).people.map((p) => p.pubkey)).not.toContain(CAROL);
@@ -1235,7 +1236,7 @@ describe("TeamRelayChat presence, typing and receipts", () => {
   it.effect(
     "recovers presence and invalidates missed profiles after only the relay socket drops",
     () =>
-      withRelay({ checkLevels: true, presence: true }, (fake) =>
+      withRelay({ checkLevels: true, presence: true, contacts: true }, (fake) =>
         Effect.gen(function* () {
           const chat = yield* TeamRelayChat.TeamRelayChat;
           yield* chat.overview;

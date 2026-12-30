@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/pingState";
 import type { PingFeatures } from "@t3tools/contracts/pingFeatures";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -72,13 +73,14 @@ const openComputer = (
     memorySecrets(files),
   );
   return PingState.layer.pipe(
-    Layer.provide(TeamRelayChat.layer),
+    Layer.provideMerge(TeamRelayChat.layer),
     Layer.provide(TeamRelay.layer),
     Layer.provideMerge(base),
     Layer.fresh,
     Layer.build,
     Effect.map((context) => ({
       ping: Context.get(context, PingState.PingState),
+      chat: Context.get(context, TeamRelayChat.TeamRelayChat),
       settings: Context.get(context, ServerSettings.ServerSettingsService),
     })),
   );
@@ -107,6 +109,17 @@ const watch = Effect.fnUntraced(function* (ping: PingState.PingState["Service"])
   // The snapshot: this computer is connected and listening.
   const snapshot = yield* Queue.take(events);
   return { until, ids: "docs" in snapshot ? idsIn(snapshot.docs) : [] };
+});
+
+/** Time as computers have it: what one timer sets off is done before the next one is due. */
+const pass = Effect.fnUntraced(function* (duration: Duration.Input) {
+  const total = Duration.toMillis(duration);
+  const step = Math.max(1_000, total / 500);
+  for (let passed = 0; passed < total; passed += step) {
+    yield* Effect.repeat(Effect.yieldNow, { times: 50 });
+    yield* TestClock.adjust(Math.min(step, total - passed));
+  }
+  yield* Effect.repeat(Effect.yieldNow, { times: 50 });
 });
 
 const withRelay = <A, E, R>(
@@ -217,7 +230,7 @@ describe("PingState", () => {
         yield* Effect.gen(function* () {
           const { ping } = yield* openComputer(fake, ALICE_KEY);
           yield* ping.update(setSection("work"));
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
         }).pipe(Effect.scoped);
         const sent = appDataBy(fake, ALICE).length;
         expect(sent).toBeGreaterThan(0);
@@ -230,14 +243,14 @@ describe("PingState", () => {
         );
         const desktop = yield* openComputer(fake, ALICE_KEY);
         yield* desktop.ping.update(setSection("home"));
-        yield* TestClock.adjust("10 seconds");
+        yield* pass("10 seconds");
         expect(appDataBy(fake, ALICE)).toHaveLength(sent);
 
         const onDesktop = yield* watch(desktop.ping);
         fake.setRefuseQuery(undefined);
-        yield* TestClock.adjust("1 minute");
+        yield* pass("1 minute");
         yield* onDesktop.until("sidebar", "section:work");
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         const both = ["section:home", "section:work"];
         expect(Object.keys(yield* desktop.ping.read("sidebar")).sort()).toEqual(both);
         const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
@@ -258,13 +271,13 @@ describe("PingState", () => {
         const sidebar = Effect.gen(function* () {
           const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
           const entries = yield* ping.read("sidebar");
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
           return entries;
         }).pipe(Effect.scoped);
         yield* Effect.gen(function* () {
           const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
           yield* ping.update(setSection("work"));
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
         }).pipe(Effect.scoped);
         const made = NOW * 1000;
         const item = ["section:work", made, section("work", 1)] as const;
@@ -295,7 +308,7 @@ describe("PingState", () => {
         const desktop = yield* openComputer(fake, ALICE_KEY);
         yield* watch(desktop.ping);
         yield* desktop.ping.update(setSection("work"));
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
 
         fake.people.set(ALICE_LAPTOP, fake.people.get(ALICE)!);
         const files = new Map<string, Uint8Array>();
@@ -312,7 +325,7 @@ describe("PingState", () => {
         expect(hellosBy(fake, ALICE_LAPTOP)).toHaveLength(1);
         // Once is enough: the relay keeps every event.
         yield* watch((yield* openComputer(fake, ALICE_LAPTOP_KEY, { files })).ping);
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         expect(hellosBy(fake, ALICE_LAPTOP)).toHaveLength(1);
       }),
     ),
@@ -327,32 +340,168 @@ describe("PingState", () => {
         const turn = (drafts: boolean) => settings.updateSettings({ pingFeatures: { drafts } });
         yield* ping.update(draft("g:launch"));
         yield* turn(false);
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         let attempts = fake.connectionAttempts();
         yield* fake.drop(ALICE);
-        yield* TestClock.adjust("10 minutes");
+        yield* pass("10 minutes");
         expect(fake.connectionAttempts()).toBe(attempts);
 
         // And when it was already trying to connect again.
+        fake.setRefuseAppData(() => "rate-limited: slow down");
         yield* turn(true);
         yield* ping.update(draft("g:launch", "more"));
         fake.setUnreachable(true);
         attempts = fake.connectionAttempts();
         yield* fake.drop(ALICE);
-        yield* TestClock.adjust("10 seconds");
+        yield* pass("10 seconds");
         expect(fake.connectionAttempts()).toBeGreaterThan(attempts);
         yield* turn(false);
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         attempts = fake.connectionAttempts();
-        yield* TestClock.adjust("10 minutes");
+        yield* pass("10 minutes");
         expect(fake.connectionAttempts()).toBe(attempts);
 
-        // Turned on again, what was left is sent.
+        // Turned on again, what was left is sent, with nobody looking.
+        expect(appDataBy(fake, ALICE)).toEqual([]);
+        fake.setRefuseAppData(undefined);
         fake.setUnreachable(false);
         yield* turn(true);
+        yield* pass("2 minutes");
+        yield* fake.next((event) => event.kind === KIND.appData);
+      }),
+    ),
+  );
+
+  it.effect("sends a saved edit however long the relay is away, with nobody looking", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const files = new Map<string, Uint8Array>();
+        const sent = fake.next(
+          (event) => tagValue(event, "d")?.startsWith("thehub/ping/sidebar/0/") === true,
+        );
+        yield* Effect.gen(function* () {
+          const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
+          fake.setRefuseAppData(() => "rate-limited: slow down");
+          yield* ping.update(setSection("work"));
+          yield* pass("5 seconds");
+          // It connects again, can't read, and loses that connection too.
+          fake.setRefuseQuery(() => "error: too busy");
+          yield* fake.drop(ALICE);
+          yield* pass("10 seconds");
+          fake.setUnreachable(true);
+          yield* fake.drop(ALICE);
+          yield* pass("3 hours");
+          fake.setRefuseAppData(undefined);
+          fake.setRefuseQuery(undefined);
+          fake.setUnreachable(false);
+          yield* pass("2 minutes");
+          yield* sent;
+
+          fake.setRefuseAppData(() => "rate-limited: slow down");
+          yield* ping.update(setSection("home"));
+          yield* pass("5 seconds");
+        }).pipe(Effect.scoped);
+        // Nor does it take someone opening Ping after this computer restarts.
+        fake.setRefuseAppData(undefined);
+        yield* openComputer(fake, ALICE_KEY, { files });
+        yield* pass("2 minutes");
+        yield* sent;
+      }),
+    ),
+  );
+
+  it.effect("listens again after the relay closed that, and reads what it missed", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping } = yield* openComputer(fake, ALICE_KEY);
+        const { until } = yield* watch(ping);
+        const item = (id: string) => [`section:${id}`, NOW * 1000, section(id, 1)] as const;
+        const connections = fake.connectionAttempts();
+        let asked = 0;
+        fake.setRefuseQuery((filters) => {
+          const listening = filters.some((filter) => filter.limit === 0);
+          if (listening) asked++;
+          return listening ? "error: too many subscriptions" : null;
+        });
+        yield* fake.closeSubscriptions(ALICE, "ping-state");
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW, [item("work")]);
+        yield* pass("10 minutes");
+        yield* until("sidebar", "section:work");
+        // Refused every time, it asks less and less.
+        expect(asked).toBeGreaterThan(2);
+        expect(asked).toBeLessThan(50);
+
+        fake.setRefuseQuery(undefined);
+        yield* pass("2 minutes");
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW + 1, [item("work"), item("home")]);
+        yield* until("sidebar", "section:home");
+        // All of it on the connection that chat uses too; the laptop opened two.
+        expect(fake.connectionAttempts()).toBe(connections + 2);
+      }),
+    ),
+  );
+
+  it.effect("shares one new connection with chat after the relay dropped both", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping, chat } = yield* openComputer(fake, ALICE_KEY);
+        const { until } = yield* watch(ping);
+        const refreshed = yield* Queue.unbounded<unknown>();
+        yield* chat.subscribe({ conversation: null }, { present: true }).pipe(
+          Stream.runForEach((event) =>
+            event._tag === "overviewChanged" && event.people
+              ? Queue.offer(refreshed, event)
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        yield* pass("1 second");
+        yield* Queue.clear(refreshed);
+        const connections = fake.connectionAttempts();
+        yield* fake.drop(ALICE);
+        yield* pass("5 seconds");
+        yield* Queue.take(refreshed);
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW, [
+          ["section:work", NOW * 1000, section("work", 1)],
+        ]);
+        yield* until("sidebar", "section:work");
+        yield* pass("5 minutes");
+        // The laptop's own connection is the other one.
+        expect(fake.connectionAttempts()).toBe(connections + 2);
+      }),
+    ),
+  );
+
+  it.effect("goes along with someone who is looking when the relay's address changes", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping, chat, settings } = yield* openComputer(fake, ALICE_KEY);
+        const { until } = yield* watch(ping);
+        yield* settings.updateSettings({ teamRelayUrl: `${RELAY_URL}moved` });
+        // Chat closes the old connection itself, which that connection doesn't tell.
+        yield* chat.overview;
+        yield* pass("2 seconds");
+        yield* publishSidebar(fake, ALICE_LAPTOP_KEY, NOW, [
+          ["section:work", NOW * 1000, section("work", 1)],
+        ]);
+        yield* until("sidebar", "section:work");
+      }),
+    ),
+  );
+
+  it.effect("says hello once when a feature turns on before the first hello got through", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping, settings } = yield* openComputer(fake, ALICE_KEY, {
+          features: { drafts: true },
+        });
+        fake.setRefuseAppData(() => "rate-limited: slow down");
         yield* watch(ping);
-        yield* TestClock.adjust("1 second");
-        expect(appDataBy(fake, ALICE).length).toBeGreaterThan(0);
+        yield* settings.updateSettings({ pingFeatures: { later: true } });
+        yield* pass("5 seconds");
+        fake.setRefuseAppData(undefined);
+        yield* pass("5 minutes");
+        expect(hellosBy(fake, ALICE)).toHaveLength(1);
       }),
     ),
   );
@@ -375,7 +524,7 @@ describe("PingState", () => {
         });
         yield* onDesktop.until("sidebar", "section:work");
         yield* onLaptop.until("sidebar", "section:home");
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         yield* onDesktop.until("sidebar", "section:home");
         yield* onLaptop.until("sidebar", "section:work");
 
@@ -387,12 +536,12 @@ describe("PingState", () => {
         expect(fake.events.some((event) => event.content.includes("Secret project"))).toBe(false);
 
         // A removal beats the other computer's older value.
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         yield* laptop.ping.update({
           doc: "sidebar",
           changes: [{ id: "section:work", value: null }],
         });
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         expect(yield* onDesktop.until("sidebar", "section:work")).toBe(null);
       }),
     ),
@@ -413,7 +562,7 @@ describe("PingState", () => {
         const desktop = yield* openComputer(fake, ALICE_KEY);
         yield* watch(desktop.ping);
         yield* desktop.ping.update(setSection("work"));
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
 
         fake.people.set(ALICE_LAPTOP, fake.people.get(ALICE)!);
         const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
@@ -434,19 +583,19 @@ describe("PingState", () => {
         const onLaptop = yield* watch(laptop.ping);
         fake.setRefuseAppData(() => "rate-limited: slow down");
         yield* desktop.ping.update(setSection("work"));
-        yield* TestClock.adjust("2 seconds");
+        yield* pass("2 seconds");
         expect(appDataBy(fake, ALICE)).toEqual([]);
         fake.setRefuseAppData(undefined);
-        yield* TestClock.adjust("2 seconds");
+        yield* pass("2 seconds");
         expect(yield* onLaptop.until("sidebar", "section:work")).toEqual(section("work", 1));
 
         // Nor does it take someone looking at Ping there once the connection is gone.
         fake.setRefuseAppData(() => "error: could not store event");
         yield* desktop.ping.update(setSection("home"));
-        yield* TestClock.adjust("2 seconds");
+        yield* pass("2 seconds");
         yield* fake.drop(ALICE);
         fake.setRefuseAppData(undefined);
-        yield* TestClock.adjust("2 seconds");
+        yield* pass("2 seconds");
         expect(yield* onLaptop.until("sidebar", "section:home")).toEqual(section("home", 1));
       }),
     ),
@@ -459,7 +608,7 @@ describe("PingState", () => {
         const desktop = yield* openComputer(fake, ALICE_KEY);
         const onDesktop = yield* watch(desktop.ping);
         yield* desktop.ping.update(setSection("home"));
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         const sent = appDataBy(fake, ALICE).length;
 
         // The laptop goes away before it reached the tower.
@@ -471,10 +620,10 @@ describe("PingState", () => {
         yield* Effect.gen(function* () {
           const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
           yield* laptop.ping.update(setSection("work"));
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
         }).pipe(Effect.scoped);
         yield* onDesktop.until("sidebar", "section:work");
-        yield* TestClock.adjust("20 seconds");
+        yield* pass("20 seconds");
         expect(appDataBy(fake, ALICE)).toHaveLength(sent);
 
         yield* fake.drop(ALICE);
@@ -493,13 +642,13 @@ describe("PingState", () => {
         yield* Effect.gen(function* () {
           const { ping } = yield* openComputer(fake, ALICE_KEY);
           yield* ping.update(setSection("work"));
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
         }).pipe(Effect.scoped);
         yield* TestClock.setTime((NOW - 3600) * 1000);
         yield* Effect.gen(function* () {
           const { ping } = yield* openComputer(fake, ALICE_KEY);
           yield* ping.update(setSection("home"));
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
         }).pipe(Effect.scoped);
         const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
         expect((yield* watch(laptop.ping)).ids.sort()).toEqual(["section:home", "section:work"]);
@@ -516,10 +665,10 @@ describe("PingState", () => {
         const onLaptop = yield* watch(laptop.ping);
         yield* desktop.ping.update(draft("g:launch", "from the desktop"));
         yield* desktop.settings.updateSettings({ pingFeatures: { drafts: false } });
-        yield* TestClock.adjust("20 seconds");
+        yield* pass("20 seconds");
         expect(appDataBy(fake, ALICE)).toEqual([]);
         yield* laptop.ping.update(draft("g:design", "from the laptop"));
-        yield* TestClock.adjust("20 seconds");
+        yield* pass("20 seconds");
 
         yield* desktop.settings.updateSettings({ pingFeatures: { drafts: true } });
         yield* onDesktop.until("drafts", "g:design");
@@ -538,7 +687,7 @@ describe("PingState", () => {
         const { ping } = yield* openComputer(fake, ALICE_KEY);
         for (const text of ["a", "ab", "abc", "abcd", "abcde"]) {
           yield* ping.update(draft("g:launch", text));
-          yield* TestClock.adjust("2 seconds");
+          yield* pass("2 seconds");
         }
         yield* fake.next((event) => event.kind === KIND.appData);
         expect(appDataBy(fake, ALICE)).toHaveLength(1);
@@ -560,7 +709,7 @@ describe("PingState", () => {
           );
           yield* laptop.ping.update(setSection("home", "h".repeat(40_000)));
           yield* desktop.ping.update(setSection("work", "w".repeat(40_000)));
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
           yield* onLaptop.until("sidebar", "section:work");
           fake.setRefuseAppData(undefined);
 
@@ -568,7 +717,7 @@ describe("PingState", () => {
           const more = yield* Effect.flip(laptop.ping.update(setSection("more")));
           expect(more.reason).toBe("too-large");
           yield* laptop.ping.update(setSection("home", "h".repeat(39_000)));
-          yield* TestClock.adjust("1 minute");
+          yield* pass("1 minute");
           expect(Object.keys(yield* laptop.ping.read("sidebar")).sort()).toEqual([
             "section:home",
             "section:work",
@@ -579,9 +728,9 @@ describe("PingState", () => {
             doc: "sidebar",
             changes: [{ id: "section:work", value: null }],
           });
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
           expect(yield* onLaptop.until("sidebar", "section:work")).toBe(null);
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
           expect(yield* onDesktop.until("sidebar", "section:home")).toEqual(
             section("h".repeat(39_000), 1),
           );
@@ -663,7 +812,7 @@ describe("PingState", () => {
         yield* Effect.gen(function* () {
           const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
           yield* ping.update(change);
-          yield* TestClock.adjust("1 second");
+          yield* pass("1 second");
           const now = yield* ping.changes.pipe(Stream.take(1), Stream.runCollect);
           expect(now[0]).toMatchObject({ _tag: "snapshot", sync: "unsupported" });
         }).pipe(Effect.scoped);
@@ -699,7 +848,7 @@ describe("PingState", () => {
           fake.subscriptionsOf(ALICE).filter((id) => id.startsWith("ping-state"));
         expect(listening()).toHaveLength(2);
         yield* settings.updateSettings({ pingFeatures: { notifications: false, drafts: false } });
-        yield* TestClock.adjust("1 second");
+        yield* pass("1 second");
         expect(listening()).toEqual([]);
       }),
     ),

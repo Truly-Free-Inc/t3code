@@ -497,7 +497,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
           hasValidSignature(event) &&
           event.kind === KIND.clientAuth &&
           tagValue(event, "challenge") === conn.challenge &&
-          tagValue(event, "relay") === RELAY_URL;
+          tagValue(event, "relay")?.startsWith(RELAY_URL) === true;
         if (valid && known) conn.pubkey = event.pubkey;
         return yield* send(conn, [
           "OK",
@@ -549,7 +549,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   const socket = Layer.succeed(TeamRelaySocket.TeamRelaySocket, {
     open: (url) =>
       Effect.gen(function* () {
-        expect(url).toBe(RELAY_URL);
+        // Any path, so a test can change the address.
+        expect(url.startsWith(RELAY_URL)).toBe(true);
         counter++;
         if (unreachable)
           return yield* new TeamRelayError({ reason: "unreachable", detail: "No answer." });
@@ -884,6 +885,18 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       { discard: true },
     );
 
+  /** Ends a key's live subscriptions whose id starts so, as a relay short of memory would. */
+  const closeSubscriptions = (pubkey: string, prefix: string) =>
+    Effect.gen(function* () {
+      for (const conn of conns) {
+        if (conn.pubkey !== pubkey) continue;
+        for (const id of [...conn.subs.keys()].filter((name) => name.startsWith(prefix))) {
+          conn.subs.delete(id);
+          yield* send(conn, ["CLOSED", id, "error: shutting down idle subscription"]);
+        }
+      }
+    });
+
   return {
     people,
     events,
@@ -900,6 +913,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
     addMember,
     approveBot,
     drop,
+    closeSubscriptions,
     /** Someone else shares their thread, as `teamrelay.sharethread` from their server would. */
     shareThread: (groupId: string, personId: string, level: Level | null, at = 0) =>
       Effect.gen(function* () {

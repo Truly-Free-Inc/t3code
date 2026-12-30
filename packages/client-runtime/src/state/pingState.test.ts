@@ -299,6 +299,9 @@ describe("Ping state on a client", () => {
         });
       yield* edit(true);
       expect(registry.get(row)).toEqual({ value: { starred: true }, updatedAt: 20 });
+      // However long that takes.
+      yield* TestClock.adjust("1 hour");
+      expect(registry.get(row)).toEqual({ value: { starred: true }, updatedAt: 20 });
       expect((yield* Effect.flip(edit(null))) as unknown).toMatchObject({ reason: "conflict" });
       // The refused removal showed in between.
       expect(seen).toContain(null);

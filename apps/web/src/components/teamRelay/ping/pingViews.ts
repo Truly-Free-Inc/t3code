@@ -1,4 +1,6 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { PingFeature } from "@t3tools/contracts/pingFeatures";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { LinkProps } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 
@@ -11,7 +13,22 @@ interface PingView {
   readonly label: string;
   /** Its route under `/ping`. */
   readonly to: NonNullable<LinkProps["to"]>;
+  /** The sidebar shortcut that leaves its place to this page, so nothing is listed twice. */
+  readonly replaces?: PingShortcut;
 }
+export type PingShortcut = "unread" | "mentions" | "threads" | "drafts" | "saved";
 
 /** In sidebar order. A view's package adds its entry here with its route file. */
-export const PING_VIEWS: ReadonlyArray<PingView> = [];
+const PING_VIEWS: ReadonlyArray<PingView> = [];
+
+/** The pages to list for this computer, and the shortcuts they replace. */
+export const pingViewsOn = (
+  config: Pick<ServerConfig, "settings"> | null | undefined,
+  all: ReadonlyArray<PingView> = PING_VIEWS,
+) => {
+  const views = all.filter((view) => isPingFeatureOn(config, view.feature));
+  return {
+    views,
+    replaced: new Set(views.flatMap(({ replaces }) => (replaces ? [replaces] : []))),
+  };
+};

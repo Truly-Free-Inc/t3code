@@ -1,11 +1,10 @@
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 
 import { useServerConfigs } from "~/state/entities";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../ui/sidebar";
-import { PING_VIEWS } from "./pingViews";
+import { pingViewsOn } from "./pingViews";
 
 /** Ping's own pages, above the conversation list. Nothing while every view's flag is off. */
 export function PingViewsNav({
@@ -17,9 +16,8 @@ export function PingViewsNav({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const config = useServerConfigs().get(environmentId);
+  const { views } = pingViewsOn(useServerConfigs().get(environmentId));
   const pathname = useLocation({ select: (location) => location.pathname });
-  const views = PING_VIEWS.filter((view) => isPingFeatureOn(config, view.feature));
   if (views.length === 0) return null;
   return (
     <nav aria-label={gt`Ping views`} className="mb-4 w-full min-w-0">

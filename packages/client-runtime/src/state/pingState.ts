@@ -157,8 +157,14 @@ export function saveLocalChanges(
   });
 }
 
-/** Long enough for the subscription, which may be waiting to retry, to show what was saved. */
-const LOCAL_CHANGE_TTL = "1 minute";
+/** The changes the subscription doesn't show yet. They stay however long that takes. */
+const undeliveredChanges = (
+  changes: ReadonlyArray<PingStateLocalChange>,
+  docs: Documents,
+): ReadonlyArray<PingStateLocalChange> =>
+  changes.filter(
+    ({ doc, id, savedAt }) => savedAt === null || savedAt > (docs[doc]?.[id]?.updatedAt ?? -1),
+  );
 
 const DOCUMENTS = Object.keys(PING_STATE_DOCUMENT_FEATURES) as ReadonlyArray<PingStateDocument>;
 
@@ -261,20 +267,24 @@ export function createPingStateAtoms<R, E>(
           const update = ++updates;
           const local = localChanges(target.environmentId);
           const { doc, changes } = target.input;
-          const drop = Effect.sync(() =>
-            registry.update(local, (all) => all.filter((change) => change.update !== update)),
-          );
+          // Only when something shows Ping: asking for its state would subscribe.
+          const state = pingState(target.environmentId);
+          const docs = registry.getNodes().has(state) ? registry.get(state).docs : {};
           registry.update(local, (all) => [
-            ...all,
+            ...undeliveredChanges(all, docs),
             ...changes.map(({ id, value }) => ({ update, doc, id, value, savedAt: null })),
           ]);
           return command.run(registry, target).pipe(
             Effect.tap((saved) =>
               Effect.sync(() =>
                 registry.update(local, (all) => saveLocalChanges(all, update, saved)),
-              ).pipe(Effect.andThen(drop.pipe(Effect.delay(LOCAL_CHANGE_TTL), Effect.forkDetach))),
+              ),
             ),
-            Effect.onError(() => drop),
+            Effect.onError(() =>
+              Effect.sync(() =>
+                registry.update(local, (all) => all.filter((change) => change.update !== update)),
+              ),
+            ),
           );
         }),
     },

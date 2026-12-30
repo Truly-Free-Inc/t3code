@@ -186,6 +186,23 @@ export const withSent = (
   return new Map(document).set(bucket, { entries: held.entries, sent: merged });
 };
 
+/** The keys that lack a bucket as it is. An empty one is news only to who got it filled. */
+export const keysBehind = (
+  { entries, sent }: PingBucket,
+  digest: string,
+  keys: ReadonlyArray<string>,
+) =>
+  keys.filter((key) => {
+    const last = sent.get(key);
+    return last ? last.digest !== digest : entries.size > 0;
+  });
+
+/** The buckets that differ from what this computer last sent to one of these keys. */
+export const bucketsBehind = (document: PingDocument, keys: ReadonlyArray<string>) =>
+  [...document].flatMap(([bucket, held]) =>
+    keysBehind(held, digestOf(encodeBucket(held.entries)), keys).length > 0 ? [bucket] : [],
+  );
+
 // Payloads
 
 const Row = Schema.Tuple([Schema.String, Schema.Number, Schema.Unknown]);
