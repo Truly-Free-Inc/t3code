@@ -25,6 +25,12 @@ import {
   type HuddleTracks,
 } from "./pingHuddleMesh.ts";
 
+export interface HuddleRefusal {
+  readonly detail: string;
+  /** It would be refused every time, whoever it is for. */
+  readonly isTooLarge: boolean;
+}
+
 export interface HuddleTransport {
   /**
    * Keeps the client in the huddle until the returned function is called. It comes back by itself
@@ -39,14 +45,17 @@ export interface HuddleTransport {
     readonly onEnd: (reason: string | null) => void;
   }) => () => void;
   /** Answers with what went wrong, or null. */
-  readonly act: (environmentId: EnvironmentId, action: PingHuddleAction) => Promise<string | null>;
+  readonly act: (
+    environmentId: EnvironmentId,
+    action: PingHuddleAction,
+  ) => Promise<HuddleRefusal | null>;
 }
 
 /** `null` when the person closed the picker. Rejects when the device can't be used. */
 export type HuddleCapture = (line: HuddleLine, onEnded: () => void) => Promise<HuddleTrack | null>;
 
 export interface HuddleNotice {
-  readonly kind: HuddleLine | "screens-full";
+  readonly kind: HuddleLine | "screens-full" | "too-large";
   /** What the device said. */
   readonly detail: string | null;
 }
@@ -266,7 +275,14 @@ export function createHuddleCall(options: {
       createId,
       send: (to, signal) => {
         const send = () =>
-          transport.act(environmentId, { _tag: "signal", sessionId, to, signal }).catch(() => null);
+          transport.act(environmentId, { _tag: "signal", sessionId, to, signal }).then(
+            (refusal) => {
+              // Anything else mends itself with the next attempt, or shows as no connection.
+              if (refusal?.isTooLarge)
+                update(sessionId, { notice: { kind: "too-large", detail: null } });
+            },
+            () => undefined,
+          );
         queues.set(to.sessionId, (queues.get(to.sessionId) ?? Promise.resolve()).then(send));
       },
       onChange: (peers) => update(sessionId, { peers }),
@@ -288,6 +304,7 @@ export function createHuddleCall(options: {
         media: state.call?.media ?? { audio: false, video: false, screenSince: null },
         huddle: state.call?.huddle ?? target.huddle,
         joinedAt: state.call?.joinedAt ?? null,
+        participants: state.call?.participants ?? [],
       }),
       onEvent: (event) => receive(sessionId, event),
       onEnd: (reason) => {
@@ -319,13 +336,16 @@ export function createHuddleCall(options: {
       setLocal(call.sessionId, "audio", track);
       if (state.call.media.audio) live?.mesh.setTrack("audio", track);
     },
-    ring: (people: ReadonlyArray<string>) => {
+    /**
+     * Rings one person at `people`. `isTheirs` knows all their computers: they may have declined on
+     * another one. Answers with what went wrong, or null.
+     */
+    ring: async (people: ReadonlyArray<string>, isTheirs: (pubkey: string) => boolean) => {
       const { call } = state;
-      if (!call) return Promise.resolve(null);
-      update(call.sessionId, {
-        declined: call.declined.filter((pubkey) => !people.includes(pubkey)),
-      });
-      return act({ _tag: "ring", sessionId: call.sessionId, people });
+      if (!call) return null;
+      update(call.sessionId, { declined: call.declined.filter((pubkey) => !isTheirs(pubkey)) });
+      const refusal = await act({ _tag: "ring", sessionId: call.sessionId, people });
+      return refusal?.detail ?? null;
     },
     retry: (sessionId: string) => live?.mesh.retry(sessionId),
     dismissNotice: () => state.call && update(state.call.sessionId, { notice: null }),

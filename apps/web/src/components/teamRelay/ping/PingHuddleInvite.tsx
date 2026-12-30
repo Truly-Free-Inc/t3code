@@ -56,14 +56,15 @@ export function PingHuddleInvite({
   const ring = async (person: string) => {
     setFailure(null);
     // Each of their computers that is in the conversation; the relay refuses any other.
-    let keys = channel?.members.filter((member) => personKey(member, people) === person) ?? [];
+    const isTheirs = (pubkey: string) => personKey(pubkey, people) === person;
+    let keys = channel?.members.filter(isTheirs) ?? [];
     if (keys.length === 0) {
       keys = [person];
       const added = await act({ _tag: "putUser", groupId: call.groupId, people: keys });
       if (added === null) return;
       refresh();
     }
-    const refused = await huddleCall.ring(keys);
+    const refused = await huddleCall.ring(keys, isTheirs);
     setFailure(refused);
     if (refused === null) setRung((before) => [...before, person]);
   };

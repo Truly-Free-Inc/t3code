@@ -625,6 +625,7 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
       chat: {
         personSession: Effect.succeed({
           me: ME,
+          account: ME,
           keys: Effect.succeed([ME]),
           secretKey: new Uint8Array(32),
           channelReadAt: () => 0,

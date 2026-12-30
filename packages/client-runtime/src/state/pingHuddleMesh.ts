@@ -148,7 +148,7 @@ export function createHuddleMesh(options: {
       }),
     );
 
-  /** Between two sessions the lower id calls, and its offer wins when both do. */
+  /** Between two sessions the lower id calls, and its offer always wins. */
   const isCaller = (peer: Peer) => sessionId < peer.peer.sessionId;
 
   const drop = (peer: Peer) => {
@@ -342,8 +342,12 @@ export function createHuddleMesh(options: {
       switch (signal._tag) {
         case "offer": {
           const isOutstanding = attempt !== null && attempt.isOffer && !attempt.isDescribed;
-          // Both called at once. The other side answers this one's offer.
-          if (isOutstanding && isCaller(peer)) return;
+          // They only call when they heard no offer. This one's is lost, or on its way and then
+          // the next one replaces it.
+          if (isOutstanding && isCaller(peer)) {
+            call(peer);
+            return publish();
+          }
           return answer(peer, signal.connection, signal.sdp);
         }
         case "answer": {

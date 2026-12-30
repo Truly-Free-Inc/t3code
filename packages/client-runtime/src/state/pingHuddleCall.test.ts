@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts/pingHuddle";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createHuddleCall, type HuddleTransport } from "./pingHuddleCall.ts";
+import { createHuddleCall, type HuddleRefusal, type HuddleTransport } from "./pingHuddleCall.ts";
 import {
   createHuddleMesh,
   HUDDLE_ATTEMPTS,
@@ -113,6 +113,7 @@ describe("a pair of sessions", () => {
     const me = { a: { pubkey: KEY.a, sessionId: "a" }, b: { pubkey: KEY.b, sessionId: "b" } };
     const seen: Record<string, ReadonlyArray<HuddlePeerState>> = {};
     const offers: string[] = [];
+    const line = { isCut: false };
     const meshes: Record<string, HuddleMesh> = {};
     for (const own of [me.a, me.b])
       meshes[own.sessionId] = createHuddleMesh({
@@ -121,6 +122,7 @@ describe("a pair of sessions", () => {
         createId,
         send: (to, signal) => {
           if (signal._tag === "offer") offers.push(own.sessionId);
+          if (line.isCut) return;
           // oxlint-disable-next-line effecttsgo/global-timers -- The mesh runs on fake timers, not in an Effect.
           setTimeout(() => meshes[to.sessionId]!.receive(own, signal), SIGNAL_TAKES_MS);
         },
@@ -131,6 +133,7 @@ describe("a pair of sessions", () => {
       a,
       b,
       offers,
+      line,
       me,
       status: () => [seen.a?.[0]?.status, seen.b?.[0]?.status],
     };
@@ -144,7 +147,7 @@ describe("a pair of sessions", () => {
     await vi.advanceTimersByTimeAsync(HUDDLE_CALLEE_WAITS_MS - SIGNAL_TAKES_MS / 2);
     a.setPeers([me.b]);
     await settle();
-    expect(offers).toEqual(["a", "b"]);
+    expect(offers).toEqual(["a", "b", "a"]);
     expect(status()).toEqual(["connected", "connected"]);
     const [first, second, ...rest] = scene.network.open();
     expect(rest).toEqual([]);
@@ -152,6 +155,19 @@ describe("a pair of sessions", () => {
     // Candidates that came before the description weren't lost.
     expect(first!.candidates).toEqual([`from-${second!.name}`]);
     expect(second!.candidates).toEqual([`from-${first!.name}`]);
+  });
+
+  it("calls again as soon as the other side shows that it heard nothing", async () => {
+    using scene = setup();
+    const { a, b, me, line, status } = connect(scene);
+    line.isCut = true;
+    a.setPeers([me.b]);
+    b.setPeers([me.a]);
+    await settle();
+    line.isCut = false;
+    await vi.advanceTimersByTimeAsync(HUDDLE_CALLEE_WAITS_MS);
+    expect(status()).toEqual(["connected", "connected"]);
+    expect(scene.network.open()).toHaveLength(2);
   });
 
   it("gives up without a direct path, and can be asked again", async () => {
@@ -208,7 +224,10 @@ describe("a huddle call", () => {
       string,
       { pubkey: string; input: () => PingHuddleJoinInput; onEvent: (e: PingHuddleEvent) => void }
     >();
-    const room = { refuse: null as string | null };
+    const room = {
+      refuse: null as string | null,
+      refuseSignal: null as HuddleRefusal | null,
+    };
     let clock = 0;
     const tell = () => {
       const participants = [...inside].map(([sessionId, { pubkey, input }], index) => ({
@@ -237,6 +256,7 @@ describe("a huddle call", () => {
         },
         act: async (_environmentId, action) => {
           if (action._tag === "media") tell();
+          if (action._tag === "signal" && room.refuseSignal) return room.refuseSignal;
           if (action._tag === "signal") {
             const from: PingHuddlePeer = { pubkey, sessionId: action.sessionId };
             inside
@@ -311,6 +331,20 @@ describe("a huddle call", () => {
     expect(late.call.getState().call!.notice).toEqual({ kind: "screens-full", detail: null });
     await late.call.turnOn("screen");
     expect(late.call.getState().call!.local.screen).toBeNull();
+  });
+
+  it("says so when this device's call setup doesn't fit through the relay", async () => {
+    using scene = setup();
+    const { room, open } = makeRoom(scene);
+    const alice = open(KEY.a);
+    room.refuseSignal = { detail: "They left the huddle.", isTooLarge: false };
+    await alice.call.join(target);
+    await open(KEY.b).call.join(target);
+    await settle();
+    expect(alice.call.getState().call!.notice).toBeNull();
+    room.refuseSignal = { detail: "Too big.", isTooLarge: true };
+    await vi.advanceTimersByTimeAsync(HUDDLE_CONNECT_WITHIN_MS);
+    expect(alice.call.getState().call!.notice).toEqual({ kind: "too-large", detail: null });
   });
 
   it("releases the microphone when it isn't let in, and says why", async () => {

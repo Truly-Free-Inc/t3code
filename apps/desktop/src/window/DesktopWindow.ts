@@ -1823,7 +1823,12 @@ export const make = Effect.gen(function* () {
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
       for (const popout of [...threadPopouts.values(), ...studioWindows.values()]) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+        yield* syncWindowAppearance(
+          popout,
+          !hasSystemTitleBar(popout),
+          shouldUseDarkColors,
+          environment.platform,
+        );
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

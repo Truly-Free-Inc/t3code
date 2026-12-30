@@ -3,9 +3,11 @@ import type {
   PingHuddleEvent,
   PingHuddleJoinInput,
   PingHuddleParticipant,
+  PingHuddleRef,
   PingHuddleSignal,
   PingHuddlesState,
 } from "@t3tools/contracts/pingHuddle";
+import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -21,6 +23,7 @@ import {
   ALICE_LAPTOP_KEY,
   BOB,
   BOB_KEY,
+  BOB_LAPTOP_KEY,
   bobConnection,
   CAROL,
   CAROL_KEY,
@@ -35,7 +38,13 @@ import { KIND, tagValue } from "../nostr.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import * as PingHuddle from "./PingHuddle.ts";
-import { buildNotice, buildSignals, MAX_SIGNAL_BYTES, readSignal } from "./PingHuddleSignals.ts";
+import {
+  buildNotice,
+  buildSignals,
+  MAX_SIGNAL_BYTES,
+  readSignal,
+  type HuddleNoticeType,
+} from "./PingHuddleSignals.ts";
 
 const MEDIA = { audio: true, video: false, screenSince: null };
 const session = (name: string) => `session-${name}`;
@@ -49,6 +58,7 @@ const joinInput = (
   media: MEDIA,
   huddle,
   joinedAt: null,
+  participants: [],
 });
 
 /** One computer: its own key and settings. */
@@ -69,7 +79,7 @@ const openComputer = Effect.fnUntraced(function* (
   );
   const context = yield* PingHuddle.layer.pipe(
     Layer.provideMerge(TeamRelayChat.layer),
-    Layer.provide(TeamRelay.layer),
+    Layer.provideMerge(TeamRelay.layer),
     Layer.provideMerge(base),
     Layer.fresh,
     Layer.build,
@@ -79,6 +89,7 @@ const openComputer = Effect.fnUntraced(function* (
   return {
     act: huddle.act,
     chat: Context.get(context, TeamRelayChat.TeamRelayChat),
+    relay: Context.get(context, TeamRelay.TeamRelay),
     settings: Context.get(context, ServerSettings.ServerSettingsService),
     /** The computer is gone at once, without a word to anyone. */
     crash: Scope.close(scope, Exit.void),
@@ -93,13 +104,18 @@ const openComputer = Effect.fnUntraced(function* (
       return () => states.at(-1)!;
     }),
     /** A client in a huddle. `close` is its connection dropping. */
-    join: (input: PingHuddleJoinInput) =>
+    join: (
+      input: PingHuddleJoinInput,
+      react: (event: PingHuddleEvent) => Effect.Effect<void, TeamRelayError> = () => Effect.void,
+    ) =>
       Effect.gen(function* () {
         const events: PingHuddleEvent[] = [];
         const own = yield* Scope.fork(scope);
         let error: string | null = null;
         yield* huddle.join(input).pipe(
-          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+          Stream.runForEach((event) =>
+            Effect.sync(() => events.push(event)).pipe(Effect.andThen(react(event))),
+          ),
           Effect.catch((failure) => Effect.sync(() => (error = failure.detail))),
           Effect.forkIn(own),
         );
@@ -117,6 +133,13 @@ const openComputer = Effect.fnUntraced(function* (
               ({ sessionId }: PingHuddleParticipant) => sessionId,
             ),
           signals: () => events.filter((event) => event._tag === "signal"),
+          /** What the client says when it comes back. */
+          back: (): PingHuddleJoinInput => ({
+            ...input,
+            huddle: last("joined")!.huddle,
+            joinedAt: last("joined")!.joinedAt,
+            participants: last("participants")!.participants,
+          }),
           close: Scope.close(own, Exit.void),
         };
       }),
@@ -141,6 +164,23 @@ const setup = Effect.fnUntraced(function* (
   const { groupId } = yield* alice.chat.act({ _tag: "startDm", people: [BOB] });
   return { fake, alice, groupId: groupId! };
 });
+
+/** A notice from a computer that runs in the test itself. */
+const noticeFrom = (
+  secretKey: Uint8Array,
+  groupId: string,
+  name: string,
+  type: HuddleNoticeType,
+  options: { readonly huddle: PingHuddleRef; readonly to?: string; readonly nowMs?: number },
+) => {
+  const { huddle, to = null, nowMs = NOW * 1_000 } = options;
+  return buildNotice(
+    { secretKey, groupId, huddleId: huddle.huddleId, nowMs },
+    type,
+    { huddle, session: session(name), joinedAt: NOW * 1_000, media: MEDIA, people: [] },
+    to,
+  );
+};
 
 const messagesIn = (fake: FakeRelay, groupId: string) =>
   fake.events.filter((event) => event.kind === KIND.chat && tagValue(event, "h") === groupId);
@@ -339,6 +379,29 @@ describe("PingHuddle", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps everyone after a restart until they had the time to answer", () =>
+    Effect.gen(function* () {
+      const { fake, alice, groupId } = yield* setup();
+      const bob = yield* bobConnection(fake);
+      const atAlice = yield* alice.join(joinInput(groupId, "alice"));
+      yield* bob.publish(noticeFrom(BOB_KEY, groupId, "bob", "join", { huddle: atAlice.huddle() }));
+      yield* pass("2 seconds");
+      const both = [session("alice"), session("bob")];
+      expect(atAlice.people().toSorted()).toEqual(both);
+      yield* alice.crash;
+      const restarted = yield* openComputer(fake, ALICE_KEY);
+      const again = yield* restarted.join(atAlice.back());
+      // Bob's computer says nothing before its next heartbeat.
+      yield* pass("9 seconds");
+      const lists = again.events.flatMap((event) =>
+        event._tag === "participants" ? [event.participants.length] : [],
+      );
+      expect(new Set(lists)).toEqual(new Set([2]));
+      yield* pass("25 seconds");
+      expect(again.people()).toEqual([session("alice")]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses a seventh person", () =>
     Effect.gen(function* () {
       const { fake, alice, groupId } = yield* setup();
@@ -346,19 +409,7 @@ describe("PingHuddle", () => {
       const bob = yield* bobConnection(fake);
       const huddle = { huddleId: "huddle-1", startedAt: NOW * 1_000, startedBy: BOB };
       for (let i = 0; i < 6; i++)
-        yield* bob.publish(
-          buildNotice(
-            { secretKey: BOB_KEY, groupId, huddleId: "huddle-1", nowMs: NOW * 1_000 },
-            "join",
-            {
-              huddle,
-              session: session(`bob-${i}`),
-              joinedAt: NOW * 1_000,
-              media: MEDIA,
-              people: [],
-            },
-          ),
-        );
+        yield* bob.publish(noticeFrom(BOB_KEY, groupId, `bob-${i}`, "join", { huddle }));
       yield* pass("1 second");
       expect(seen().huddles[0]!.participants).toHaveLength(6);
       const refused = yield* alice.join(joinInput(groupId, "alice", huddle));
@@ -371,23 +422,201 @@ describe("PingHuddle", () => {
     Effect.gen(function* () {
       const { fake, alice, groupId } = yield* setup({ laptops: true, carol: true });
       const bob = yield* openComputer(fake, BOB_KEY);
-      const seen = yield* bob.watch;
+      const laptop = yield* openComputer(fake, BOB_LAPTOP_KEY);
+      const seen = [yield* bob.watch, yield* laptop.watch];
+      const rings = () => seen.map((state) => state().rings.map(({ from }) => from));
       const atAlice = yield* alice.join(joinInput(groupId, "alice"));
       const ring = (people: string[]) =>
         alice.act({ _tag: "ring", sessionId: session("alice"), people });
       yield* ring([BOB]);
       yield* pass("1 second");
-      expect(seen().rings).toMatchObject([{ groupId, from: ALICE }]);
+      expect(rings()).toEqual([[ALICE], [ALICE]]);
       yield* bob.act({ _tag: "decline", groupId, huddleId: atAlice.huddle().huddleId });
       yield* pass("1 second");
-      expect(seen().rings).toEqual([]);
+      expect(rings()).toEqual([[], []]);
       expect(atAlice.events).toContainEqual({ _tag: "declined", pubkey: BOB });
 
       yield* ring([BOB]);
       yield* pass("31 seconds");
-      expect(seen().rings).toEqual([]);
+      expect(rings()).toEqual([[], []]);
       const outsider = yield* Effect.flip(ring([CAROL]));
       expect(outsider.detail).toContain("channel member");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rings only while whoever rings is in the huddle", () =>
+    Effect.gen(function* () {
+      const { fake, alice, groupId } = yield* setup();
+      const seen = yield* alice.watch;
+      const bob = yield* bobConnection(fake);
+      const huddle = { huddleId: "huddle-1", startedAt: NOW * 1_000, startedBy: BOB };
+      const say = (type: HuddleNoticeType, nowMs?: number) =>
+        bob
+          .publish(
+            noticeFrom(BOB_KEY, groupId, "bob", type, {
+              huddle,
+              ...(type === "ring" ? { to: ALICE } : {}),
+              ...(nowMs === undefined ? {} : { nowMs }),
+            }),
+          )
+          .pipe(Effect.andThen(pass("500 millis")));
+      // Expired on the way, such as to a computer that was asleep.
+      yield* say("ring", (NOW - 40) * 1_000);
+      expect(seen().rings).toEqual([]);
+      // Bob's clock is merely slow.
+      yield* say("ring", (NOW - 20) * 1_000);
+      expect(seen().rings).toMatchObject([{ groupId, from: BOB }]);
+      yield* say("leave");
+      expect(seen().rings).toEqual([]);
+      yield* say("ring");
+      expect(seen().rings).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  type Scene = Effect.Success<ReturnType<typeof setup>>;
+  it.effect.each<{
+    readonly change: string;
+    readonly apply: (scene: Scene) => Effect.Effect<unknown>;
+  }>([
+    {
+      change: "signing out",
+      apply: ({ alice }) => Effect.orDie(alice.settings.updateSettings({ teamRelayUrl: "" })),
+    },
+    {
+      change: "another relay",
+      apply: ({ alice }) =>
+        Effect.orDie(alice.settings.updateSettings({ teamRelayUrl: `${RELAY_URL}other` })),
+    },
+    { change: "a new key", apply: ({ alice }) => Effect.orDie(alice.relay.rotateKey) },
+    {
+      change: "a revoked key",
+      apply: ({ fake }) =>
+        Effect.sync(() => fake.people.delete(ALICE)).pipe(Effect.andThen(fake.drop(ALICE))),
+    },
+  ])("$change ends the call, which goes on nowhere else", ({ apply }) =>
+    Effect.gen(function* () {
+      const scene = yield* setup();
+      const { fake, alice, groupId } = scene;
+      const bob = yield* openComputer(fake, BOB_KEY);
+      yield* alice.watch;
+      const atAlice = yield* alice.join(joinInput(groupId, "alice"));
+      const atBob = yield* bob.join(joinInput(groupId, "bob"));
+      yield* pass("2 seconds");
+      expect(atBob.people()).toHaveLength(2);
+      const before = { relayed: fake.relayed.length, messages: messagesIn(fake, groupId).length };
+      yield* apply(scene);
+      yield* pass("2 seconds");
+      expect(atAlice.error()).not.toBeNull();
+      // Her client may have lost its own connection just then, and missed that it is over.
+      const back = yield* alice.join(atAlice.back());
+      yield* pass("30 seconds");
+      expect(back.error()).not.toBeNull();
+      expect(atBob.people()).toEqual([session("bob")]);
+      const said = fake.relayed
+        .slice(before.relayed)
+        .filter((event) => event.kind === KIND.huddleSignal && event.pubkey !== BOB)
+        .map((event) => tagValue(event, "type"));
+      expect(said.filter((type) => type !== "leave")).toEqual([]);
+      expect(messagesIn(fake, groupId)).toHaveLength(before.messages);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("goes on through a relay outage, until the account changes", () =>
+    Effect.gen(function* () {
+      const { fake, alice, groupId } = yield* setup();
+      const bob = yield* openComputer(fake, BOB_KEY);
+      const atAlice = yield* alice.join(joinInput(groupId, "alice"));
+      const atBob = yield* bob.join(joinInput(groupId, "bob"));
+      yield* pass("1 second");
+      const both = [session("alice"), session("bob")];
+      const outage = Effect.gen(function* () {
+        fake.setUnreachable(true);
+        yield* fake.drop(ALICE);
+        yield* fake.drop(BOB);
+      });
+      yield* outage;
+      // Bob's client loses its own connection too, and comes back while the relay is away.
+      yield* atBob.close;
+      yield* pass("5 seconds");
+      const again = yield* bob.join(atBob.back());
+      yield* pass("40 seconds");
+      expect([atAlice.error(), again.error()]).toEqual([null, null]);
+      expect(atAlice.people()).toEqual(both);
+      fake.setUnreachable(false);
+      yield* pass("1 minute");
+      expect(atAlice.people()).toEqual(both);
+      expect(again.people()).toEqual(both);
+
+      yield* outage;
+      yield* pass("20 seconds");
+      expect(atAlice.error()).toBeNull();
+      yield* alice.settings.updateSettings({ teamRelayUrl: "" });
+      yield* pass("1 second");
+      expect(atAlice.error()).toContain("signed out");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends the call at once for someone removed from the channel", () =>
+    Effect.gen(function* () {
+      const { fake, alice } = yield* setup();
+      const { groupId } = yield* alice.chat.act({
+        _tag: "createChannel",
+        name: "Plans",
+        private: true,
+      });
+      yield* alice.chat.act({ _tag: "putUser", groupId: groupId!, people: [BOB] });
+      const bob = yield* openComputer(fake, BOB_KEY);
+      const atAlice = yield* alice.join(joinInput(groupId!, "alice"));
+      const atBob = yield* bob.join(joinInput(groupId!, "bob"));
+      yield* pass("2 seconds");
+      expect(atAlice.people()).toHaveLength(2);
+      yield* alice.chat.act({ _tag: "removeUser", groupId: groupId!, pubkey: BOB });
+      yield* pass("500 millis");
+      expect(atAlice.people()).toEqual([session("alice")]);
+      // The relay tells Bob nothing. His client notices that Alice hung up, and calls her.
+      expect(atBob.error()).toBeNull();
+      yield* bob
+        .act({
+          _tag: "signal",
+          sessionId: session("bob"),
+          to: { pubkey: ALICE, sessionId: session("alice") },
+          signal: offer,
+        })
+        .pipe(Effect.ignore);
+      yield* pass("500 millis");
+      expect(atBob.error()).toContain("aren't in this conversation");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("says that a session is there before that session calls someone", () =>
+    Effect.gen(function* () {
+      const { fake, alice, groupId } = yield* setup();
+      const bob = yield* bobConnection(fake);
+      const first = yield* alice.join(joinInput(groupId, "alice"));
+      let hasCalled = false;
+      // Her other window calls as soon as it hears of Bob, whose computer ignores strangers.
+      yield* alice.join(joinInput(groupId, "alice-2"), (event) => {
+        if (hasCalled || event._tag !== "participants" || event.participants.length < 3)
+          return Effect.void;
+        hasCalled = true;
+        return alice.act({
+          _tag: "signal",
+          sessionId: session("alice-2"),
+          to: { pubkey: BOB, sessionId: session("bob") },
+          signal: offer,
+        });
+      });
+      yield* pass("2 seconds");
+      const before = fake.relayed.length;
+      yield* bob.publish(noticeFrom(BOB_KEY, groupId, "bob", "join", { huddle: first.huddle() }));
+      yield* pass("1 second");
+      expect(
+        fake.relayed
+          .slice(before)
+          .filter((event) => event.kind === KIND.huddleSignal && event.pubkey === ALICE)
+          .map((event) => tagValue(event, "type"))
+          .filter((type, index, all) => type === "offer" || !all.slice(0, index).includes(type)),
+      ).toEqual(["heartbeat", "offer"]);
     }).pipe(Effect.scoped),
   );
 

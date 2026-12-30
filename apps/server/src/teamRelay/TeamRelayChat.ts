@@ -144,8 +144,13 @@ export class TeamRelayChat extends Context.Service<
   }
 >()("t3/teamRelay/TeamRelayChat") {}
 
+/** Which relay a computer is signed in to, and as whom. */
+export const relayAccount = (credentials: { readonly url: string; readonly pubkey: string }) =>
+  `${credentials.url}|${credentials.pubkey}`;
+
 export interface PersonSession {
   readonly me: string;
+  readonly account: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
   /** Every active key of this person, one per computer, this server's first; asks the relay. */
@@ -503,8 +508,16 @@ const make = Effect.gen(function* () {
   /** The open session for the current URL and key, reconnecting when either changed or it closed. */
   const session = lock.withPermits(1)(
     Effect.gen(function* () {
-      const credentials = yield* relay.credentials;
-      const key = `${credentials.url}|${credentials.pubkey}`;
+      const credentials = yield* relay.credentials.pipe(
+        Effect.tapError(({ reason }) => {
+          // Signed out: nothing may go on listening on the relay it was on.
+          if (reason !== "not-configured" || !current) return Effect.void;
+          const { scope } = current;
+          current = null;
+          return Scope.close(scope, Exit.void);
+        }),
+      );
+      const key = relayAccount(credentials);
       if (current && current.open && current.key === key) return current;
       if (current) yield* Scope.close(current.scope, Exit.void);
       current = null;
@@ -1785,6 +1798,7 @@ const make = Effect.gen(function* () {
   const personSession = session.pipe(
     Effect.map((s): PersonSession => ({
       me: s.me,
+      account: s.key,
       secretKey: s.secretKey,
       connection: s.connection,
       channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,

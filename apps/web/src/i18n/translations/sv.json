@@ -7267,6 +7267,7 @@
   "04d6f90226544089": "Your camera can't be used.",
   "8da09cfa5467678c": "Your screen can't be shared.",
   "0e31ee3c3f7a035f": "Two people are already sharing. One of them has to stop first.",
+  "afe07ceda4bf6cc3": "This device's call setup is too big for the relay, so it can't connect to the others.",
   "48f3feb441d6955d": "Open the huddle's chat",
   "edb5dd56bf66ae6b": "Show in a small window",
   "cdae09cc2a73638b": ["No connection to ", ["names"]],

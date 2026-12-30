@@ -30,7 +30,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerSettings from "../../serverSettings.ts";
-import { hasValidSignature, KIND, type NostrEvent } from "../nostr.ts";
+import { hasValidSignature, KIND, tagValue, tagValues, type NostrEvent } from "../nostr.ts";
+import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import {
   buildNotice,
@@ -65,6 +66,17 @@ const full = refused(
   `This huddle is full. Everyone sends to everyone, so it holds ${PING_HUDDLE_MAX_PEOPLE} people; more needs a media server, which Ping doesn't have.`,
 );
 
+const signedOut = refused("This computer is signed out of Ping.");
+const otherAccount = refused("This computer now uses another Ping account or relay.");
+const notMember = refused("You aren't in this conversation any more.");
+
+/**
+ * No relay is set, or the relay doesn't know this key any more. An outage is `unreachable`, and a
+ * huddle goes on through it: its media doesn't pass the relay.
+ */
+const endsAccount = ({ reason }: TeamRelayError) =>
+  reason === "not-configured" || reason === "refused";
+
 /** The relay's words for a kind it doesn't take. */
 const isUnsupported = (error: TeamRelayError) =>
   error.reason === "refused" && /^kind \d+ is not accepted/.test(error.detail);
@@ -78,6 +90,8 @@ const ANNOUNCE_AFTER = "1 second";
 interface Session {
   readonly id: string;
   readonly groupId: string;
+  /** Held while it says something to everyone. */
+  readonly turn: Semaphore.Semaphore;
   huddle: PingHuddleRef;
   readonly joinedAt: number;
   media: PingHuddleMedia;
@@ -103,6 +117,7 @@ interface Link {
 
 const make = Effect.gen(function* () {
   const chat = yield* TeamRelayChat.TeamRelayChat;
+  const relay = yield* TeamRelay.TeamRelay;
   const settings = yield* ServerSettings.ServerSettingsService;
   const layerScope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
@@ -115,6 +130,10 @@ const make = Effect.gen(function* () {
   let link: Link | null = null;
   /** The last connection's key. */
   let me: string | null = null;
+  /** The relay and key the huddles here are on. */
+  let account: string | null = null;
+  /** Sessions that ended with their account. Their clients may not come back on another one. */
+  const over = new Set<string>();
   let relayRefuses = false;
   let listenedOn: TeamRelayChat.PersonSession["connection"] | null = null;
   let watchers = 0;
@@ -128,8 +147,18 @@ const make = Effect.gen(function* () {
     huddles: [],
     rings: [],
   });
+  const isInHuddle = (groupId: string, pubkey: string) =>
+    registry
+      .list()
+      .some(
+        (one) => one.groupId === groupId && one.participants.some((it) => it.pubkey === pubkey),
+      );
   /** Tells clients what changed; most heartbeats change nothing. */
   const publishState = Effect.suspend(() => {
+    // It stops when whoever rings isn't in it any more, and when this person is, on any computer.
+    for (const [key, { groupId, from }] of rings)
+      if (!isInHuddle(groupId, from) || link?.keys.some((own) => isInHuddle(groupId, own)))
+        rings.delete(key);
     const next = {
       me,
       isUnsupported: relayRefuses,
@@ -197,13 +226,11 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const onEnded = (ended: EndedHuddle) => {
-    rings.delete(`${ended.groupId}/${ended.huddle.huddleId}`);
-    // Nobody wrote the summary: they all vanished, or the last two left at the same moment.
-    return !ended.isSummarized && ended.huddle.startedBy === me
+  /** Unless whoever left last did: they all vanished, or the last two left at the same moment. */
+  const onEnded = (ended: EndedHuddle) =>
+    !ended.isSummarized && ended.huddle.startedBy === me
       ? inBackground(summarize(ended))
       : Effect.void;
-  };
 
   // Sending
 
@@ -336,34 +363,41 @@ const make = Effect.gen(function* () {
     yield* publishState;
   });
 
-  /** Says this session is there, to this server first and then to everyone. */
-  const announce = Effect.fnUntraced(function* (current: Link, session: Session) {
-    const now = yield* Clock.currentTimeMillis;
-    const type = session.due;
-    registry.hear(
-      {
-        _tag: "notice",
-        type,
-        groupId: session.groupId,
-        from: current.person.me,
-        notice: { v: 1, ...noticeOf(session) },
-      },
-      now,
-    );
-    session.due = "heartbeat";
-    session.dueAt = now + PING_HUDDLE_HEARTBEAT_MS;
-    yield* settle(session.groupId);
-    if (!sessions.has(session.id)) return;
-    yield* sendNotice(current, session, type).pipe(
-      Effect.tapError(() =>
-        Effect.sync(() => {
-          session.due = type;
-          session.dueAt = now;
-        }),
-      ),
-    );
-    session.refusals = 0;
-  });
+  /**
+   * Says this session is there, to this server first and then to everyone. Does nothing when that
+   * isn't due, so once it returns the others have heard.
+   */
+  const announce = Effect.fnUntraced(
+    function* (current: Link, session: Session) {
+      const now = yield* Clock.currentTimeMillis;
+      if (now < session.dueAt || sessions.get(session.id) !== session) return;
+      const type = session.due;
+      registry.hear(
+        {
+          _tag: "notice",
+          type,
+          groupId: session.groupId,
+          from: current.person.me,
+          notice: { v: 1, ...noticeOf(session) },
+        },
+        now,
+      );
+      session.due = "heartbeat";
+      session.dueAt = now + PING_HUDDLE_HEARTBEAT_MS;
+      yield* settle(session.groupId);
+      if (!sessions.has(session.id)) return;
+      yield* sendNotice(current, session, type).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            session.due = type;
+            session.dueAt = now;
+          }),
+        ),
+      );
+      session.refusals = 0;
+    },
+    (effect, _current, session) => session.turn.withPermits(1)(effect),
+  );
 
   // Listening. It runs on the connection's reader, so nothing here may wait for the relay.
 
@@ -385,25 +419,67 @@ const make = Effect.gen(function* () {
       return yield* publishState;
     }
     const ended = registry.hear(type === "ring" ? { ...signal, type: "heartbeat" } : signal, now);
-    if (type === "ring" && !isMine) {
-      const isIn = registry
-        .find(groupId, notice.huddle.huddleId)
-        ?.sessions.values()
-        .some(({ pubkey }) => keys.includes(pubkey));
-      if (!isIn) rings.set(key, { groupId, huddle: notice.huddle, from, at: now });
-    } else if (isMine && type !== "leave") rings.delete(key);
+    if (type === "ring" && !isMine)
+      rings.set(key, { groupId, huddle: notice.huddle, from, at: now });
     if (type === "join") for (const session of here) session.dueAt = now;
     if (ended) yield* onEnded(ended);
     yield* settle(groupId);
     yield* wake;
   });
 
+  /** Drops whoever isn't a member any more: at once, and not when their heartbeats stop. */
+  const keepMembers = Effect.fnUntraced(function* (
+    groupId: string,
+    members: ReadonlyArray<string>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    for (const { huddle, participants } of registry.list().filter((it) => it.groupId === groupId))
+      for (const { pubkey, sessionId, joinedAt, media } of participants) {
+        if (members.includes(pubkey)) continue;
+        const own = sessions.get(sessionId);
+        if (own) {
+          yield* inBackground(leave(own, Exit.fail(notMember)));
+          continue;
+        }
+        const notice = { v: 1 as const, huddle, session: sessionId, joinedAt, media, people: [] };
+        const ended = registry.hear(
+          { _tag: "notice", type: "leave", groupId, from: pubkey, notice },
+          now,
+        );
+        if (ended) yield* onEnded(ended);
+      }
+    yield* settle(groupId);
+  });
+
+  /** For what wasn't heard: the relay doesn't tell someone that they were removed. */
+  const checkMembers = Effect.fn("PingHuddle.checkMembers")(function* (
+    { person }: Link,
+    groupId: string,
+  ) {
+    const lists = yield* person.connection.query([{ kinds: [KIND.groupMembers], "#d": [groupId] }]);
+    const [newest] = lists.toSorted((a, b) => b.created_at - a.created_at);
+    yield* keepMembers(groupId, newest ? tagValues(newest, "p") : []);
+  });
+
   const receive = (current: Link) => (event: NostrEvent) =>
     Effect.gen(function* () {
       const { me: own, secretKey } = current.person;
+      if (event.kind === KIND.groupMembers) {
+        const groupId = tagValue(event, "d");
+        if (groupId && registry.current(groupId) && hasValidSignature(event))
+          yield* keepMembers(groupId, tagValues(event, "p"));
+        return;
+      }
       if (event.kind !== KIND.huddleSignal || !hasValidSignature(event)) return;
       const signal = readSignal(event, own, secretKey);
       if (!signal) return;
+      // Only for rings: a clock that is a little off must not hide people who are there.
+      if (
+        signal._tag === "notice" &&
+        signal.type === "ring" &&
+        Number(tagValue(event, "expiration")) * 1_000 <= (yield* Clock.currentTimeMillis)
+      )
+        return;
       if (signal._tag === "notice")
         // What this server sent itself comes back too.
         return signal.from === own ? undefined : yield* hearNotice(signal, current.keys);
@@ -428,17 +504,53 @@ const make = Effect.gen(function* () {
     return publishState;
   });
 
+  /** Ends what this computer is in without a word on the relay that comes next. */
+  const endCalls = Effect.fn("PingHuddle.endCalls")(function* (error: TeamRelayError) {
+    const old = link?.lost === false ? link : null;
+    const held = [...sessions.values()];
+    account = null;
+    yield* closeLink;
+    for (const session of held) {
+      over.add(session.id);
+      yield* remove(session, Exit.fail(error));
+    }
+    yield* forgetAll;
+    // The others are still on the old relay. If this can't be sent, they notice in a while.
+    if (old)
+      yield* inBackground(
+        Effect.forEach(held, (session) => sendNotice(old, session, "leave"), { discard: true }),
+      );
+  }, Effect.uninterruptible);
+
+  const switchAccount = (error: TeamRelayError) =>
+    Effect.suspend(() => {
+      failures = 0;
+      retryAt = 0;
+      return endCalls(error);
+    });
+
+  /** Asks this computer and not the relay, which may be away just then. */
+  const checkAccount = Effect.gen(function* () {
+    if (account === null) return;
+    const current = yield* relay.credentials.pipe(
+      Effect.map(TeamRelayChat.relayAccount),
+      // Settings or a key that can't be read say nothing about the account.
+      Effect.catch((error) => Effect.succeed(endsAccount(error) ? null : account)),
+    );
+    if (account !== null && current !== account)
+      yield* switchAccount(current === null ? signedOut : otherAccount);
+  });
+
   /** The person's relay connection with this listening on it, opened if need be. */
   const connected = Effect.gen(function* () {
     // First, so that nothing connects for a feature that is off.
     yield* requireOn;
-    const person = yield* chat.personSession;
+    const person = yield* chat.personSession.pipe(
+      Effect.tapError((error) => (endsAccount(error) ? endCalls(error) : Effect.void)),
+    );
+    if (account !== null && account !== person.account) yield* endCalls(otherAccount);
     if (link && !link.lost && link.person.connection === person.connection) return link;
     yield* closeLink;
-    if (me !== null && me !== person.me) {
-      yield* failAll(refused("This computer now uses another Ping account."));
-      yield* forgetAll;
-    }
     const keys = yield* person.keys.pipe(Effect.orElseSucceed(() => [person.me]));
     if (listenedOn !== person.connection) relayRefuses = false;
     listenedOn = person.connection;
@@ -455,7 +567,12 @@ const make = Effect.gen(function* () {
         );
       });
     yield* person.connection
-      .subscribe("ping-huddles", [{ kinds: [KIND.huddleSignal], limit: 0 }], receive(opening), lose)
+      .subscribe(
+        "ping-huddles",
+        [{ kinds: [KIND.huddleSignal, KIND.groupMembers], limit: 0 }],
+        receive(opening),
+        lose,
+      )
       .pipe(
         Effect.andThen(
           person.connection.closed.pipe(Effect.andThen(lose()), Effect.forkIn(opening.scope)),
@@ -464,6 +581,7 @@ const make = Effect.gen(function* () {
       );
     link = opening;
     me = person.me;
+    account = person.account;
     const now = yield* Clock.currentTimeMillis;
     if (now > lostAt + 2 * RETRY_CAP_MS) failures = 0;
     registry.restartClock(now);
@@ -471,6 +589,8 @@ const make = Effect.gen(function* () {
       session.due = "join";
       session.dueAt = now;
     }
+    for (const groupId of new Set([...sessions.values()].map((session) => session.groupId)))
+      yield* inBackground(checkMembers(opening, groupId));
     yield* publishState;
     yield* wake;
     return opening;
@@ -513,7 +633,7 @@ const make = Effect.gen(function* () {
             if (error === unsupported || ++session.refusals >= 2)
               return leave(session, Exit.fail(error));
             session.dueAt = now + 2_000;
-            return Effect.void;
+            return inBackground(checkMembers(current, session.groupId));
           },
         ),
       );
@@ -558,7 +678,12 @@ const make = Effect.gen(function* () {
   );
   const settingsChanges = yield* settings.subscribeChanges;
   yield* settingsChanges.pipe(
-    Stream.runForEach(() => wake),
+    Stream.runForEach(() => checkAccount.pipe(Effect.andThen(wake))),
+    Effect.forkScoped,
+  );
+  // The same key may belong to someone else now.
+  yield* relay.accountChanges.pipe(
+    Stream.runForEach(() => switchAccount(otherAccount).pipe(Effect.andThen(wake))),
     Effect.forkScoped,
   );
 
@@ -599,7 +724,14 @@ const make = Effect.gen(function* () {
   });
 
   const attach = Effect.fnUntraced(function* (input: PingHuddleJoinInput) {
-    const current = yield* connected;
+    yield* requireOn;
+    if (over.has(input.sessionId)) return yield* otherAccount;
+    const isBack = input.joinedAt !== null && input.huddle !== null;
+    // Coming back needs no relay: the loop says it is here once there is one again.
+    const isAway = (error: TeamRelayError) => isBack && error.reason === "unreachable";
+    const current = sessions.has(input.sessionId)
+      ? null
+      : yield* connected.pipe(Effect.catchIf(isAway, () => Effect.succeed(null)));
     const now = yield* Clock.currentTimeMillis;
     const events = yield* Queue.unbounded<PingHuddleEvent, TeamRelayError | Cause.Done>();
     const held = sessions.get(input.sessionId);
@@ -612,8 +744,9 @@ const make = Effect.gen(function* () {
       yield* wake;
       return held;
     }
+    // It left just now, and it doesn't say what to come back to.
+    if (!current && !isBack) return yield* refused("You aren't in this huddle any more.");
     const { groupId } = input;
-    const isBack = input.joinedAt !== null && input.huddle !== null;
     const known =
       (input.huddle && registry.find(groupId, input.huddle.huddleId)) ?? registry.current(groupId);
     if (!isBack && known && known.sessions.size >= PING_HUDDLE_MAX_PEOPLE) return yield* full;
@@ -621,11 +754,12 @@ const make = Effect.gen(function* () {
     const session: Session = {
       id: input.sessionId,
       groupId,
+      turn: yield* Semaphore.make(1),
       huddle: known?.huddle ??
         (isBack ? input.huddle : null) ?? {
           huddleId: input.sessionId,
           startedAt: now,
-          startedBy: current.person.me,
+          startedBy: current?.person.me ?? "",
         },
       joinedAt: input.joinedAt ?? now,
       media: input.media,
@@ -637,10 +771,24 @@ const make = Effect.gen(function* () {
       told: [],
     };
     sessions.set(session.id, session);
-    rings.delete(`${groupId}/${session.huddle.huddleId}`);
     yield* tellJoined(session);
+    // After a restart nothing is known yet. Whoever the client was with gets the usual time to be
+    // heard, or it would hang up on people who are still there.
+    for (const { pubkey, sessionId, joinedAt, media } of isBack ? input.participants : []) {
+      if (sessionId === session.id || registry.ownerOf(groupId, sessionId) !== null) continue;
+      const { huddle } = session;
+      const notice = { v: 1 as const, huddle, session: sessionId, joinedAt, media, people: [] };
+      registry.hear({ _tag: "notice", type: "heartbeat", groupId, from: pubkey, notice }, now);
+    }
+    if (!current) {
+      yield* wake;
+      return session;
+    }
     // Here and not in the loop, so that whoever joins hears why it was refused.
-    yield* announce(current, session).pipe(Effect.onError(() => remove(session, Exit.void)));
+    yield* announce(current, session).pipe(
+      Effect.catchIf(isAway, () => Effect.void),
+      Effect.onError(() => remove(session, Exit.void)),
+    );
     // Meanwhile it may have joined one that started just before.
     if (isNew && session.huddle.huddleId === session.id) yield* inBackground(postRoot(session));
     yield* wake;
@@ -669,7 +817,9 @@ const make = Effect.gen(function* () {
       rings.delete(key);
       yield* publishState;
       if (!ring) return;
+      const ringsOn = account;
       const { person } = yield* connected;
+      if (account !== ringsOn) return;
       const at = yield* address(person, action.groupId, action.huddleId);
       const notice = {
         huddle: ring.huddle,
@@ -686,10 +836,14 @@ const make = Effect.gen(function* () {
     const session = sessions.get(action.sessionId);
     if (action._tag === "leave") return session ? yield* leave(session) : undefined;
     if (!session) return yield* refused("You aren't in this huddle any more.");
+    // Kept through an outage, for when there is someone to tell again.
+    if (action._tag === "media") session.media = action.media;
     const current = yield* connected;
+    // The account may have changed meanwhile.
+    if (!sessions.has(session.id)) return yield* otherAccount;
     switch (action._tag) {
       case "media": {
-        session.media = action.media;
+        session.dueAt = yield* Clock.currentTimeMillis;
         return yield* announce(current, session);
       }
       case "ring": {
@@ -721,7 +875,16 @@ const make = Effect.gen(function* () {
             reason: "too-large",
             detail: "This device's call setup is too big for the relay.",
           });
-        yield* Effect.forEach(events, current.person.connection.publish, { discard: true });
+        // Their computer ignores a session it hasn't heard of.
+        yield* announce(current, session);
+        yield* Effect.forEach(events, current.person.connection.publish, { discard: true }).pipe(
+          Effect.tapError(({ reason }) =>
+            // One of the two may just have been removed.
+            reason === "refused"
+              ? inBackground(checkMembers(current, session.groupId))
+              : Effect.void,
+          ),
+        );
       }
     }
   });

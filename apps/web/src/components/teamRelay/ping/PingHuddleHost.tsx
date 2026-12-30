@@ -46,7 +46,7 @@ export function PingHuddleHost() {
 function Huddles({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const { call, ended } = useHuddle();
-  const { rings } = useAtomValue(teamRelayEnvironment.huddles(environmentId));
+  const rings = useAtomValue(teamRelayEnvironment.huddleRings(environmentId));
   const miniWindow = useHuddleWindow((state) => state.open);
   const isNeeded = call !== null || rings.length > 0;
   const { data: overview } = useEnvironmentQuery(

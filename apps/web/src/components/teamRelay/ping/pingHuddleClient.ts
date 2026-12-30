@@ -6,7 +6,7 @@ import {
 import type { HuddleConnection, HuddleTrack } from "@t3tools/client-runtime/state/ping-huddle-mesh";
 import { HUDDLE_ICE_SERVERS } from "@t3tools/client-runtime/state/ping-huddle";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+import { isTeamRelayError, teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import type { DesktopHuddleScreens } from "@t3tools/contracts/ipc";
 import { getMessages, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
@@ -38,6 +38,7 @@ export const useHuddleDevices = create<HuddleDevices>()(
 /** The desktop app has no picker of its own for screens, so the app shows one while this is set. */
 export const useHuddleScreenPicker = create<{
   readonly request: {
+    readonly sessionId: string;
     readonly screens: DesktopHuddleScreens;
     readonly pick: (id: string | null) => void;
   } | null;
@@ -46,13 +47,17 @@ export const useHuddleScreenPicker = create<{
 const isNamed = (error: unknown, name: string) =>
   error instanceof DOMException && error.name === name;
 
+const isInCall = (sessionId: string) => huddleCall.getState().call?.sessionId === sessionId;
+
 async function captureScreen(): Promise<MediaStream | null> {
   const desktop = window.desktopBridge;
   if (desktop?.listHuddleScreens && desktop.pickHuddleScreen) {
+    const sessionId = huddleCall.getState().call?.sessionId;
     const screens = await desktop.listHuddleScreens();
+    if (!sessionId || !isInCall(sessionId)) return null;
     const picked = await new Promise<string | null>((resolve) => {
       useHuddleScreenPicker.getState().request?.pick(null);
-      useHuddleScreenPicker.setState({ request: { screens, pick: resolve } });
+      useHuddleScreenPicker.setState({ request: { sessionId, screens, pick: resolve } });
     });
     useHuddleScreenPicker.setState({ request: null });
     if (picked === null) return null;
@@ -121,7 +126,8 @@ export const huddleCall = createHuddleCall({
         onEvent,
         onEnd: (error) => {
           if (error === null) onEnd(null);
-          else void failureOf(error).then(onEnd);
+          // Whatever happens to the words, the microphone has to go off.
+          else void failureOf(error).then(onEnd, () => onEnd(null));
         },
       }),
     act: async (environmentId, input) => {
@@ -131,7 +137,12 @@ export const huddleCall = createHuddleCall({
         { environmentId, input },
         { reportFailure: false },
       );
-      return result._tag === "Success" ? null : failureOf(squashAtomCommandFailure(result));
+      if (result._tag === "Success") return null;
+      const error = squashAtomCommandFailure(result);
+      return {
+        detail: await failureOf(error),
+        isTooLarge: isTeamRelayError(error) && error.reason === "too-large",
+      };
     },
   },
   capture,
@@ -140,6 +151,12 @@ export const huddleCall = createHuddleCall({
     new RTCPeerConnection({ iceServers: HUDDLE_ICE_SERVERS }) as unknown as HuddleConnection,
   createId: randomUUID,
   now: () => Date.now(),
+});
+
+/** The question which screen to share ends with the call it was asked in. */
+huddleCall.subscribe(() => {
+  const { request } = useHuddleScreenPicker.getState();
+  if (request && !isInCall(request.sessionId)) request.pick(null);
 });
 
 export const useHuddle = () => useSyncExternalStore(huddleCall.subscribe, huddleCall.getState);

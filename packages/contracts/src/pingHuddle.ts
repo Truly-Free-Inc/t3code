@@ -112,6 +112,8 @@ export const PingHuddleJoinInput = Schema.Struct({
   huddle: Schema.NullOr(PingHuddleRef),
   /** Set when a client that was in the huddle comes back to it. */
   joinedAt: Schema.NullOr(Millis),
+  /** Who was in it when the client last heard, for a server that restarted and doesn't know. */
+  participants: Schema.Array(PingHuddleParticipant),
 });
 export type PingHuddleJoinInput = typeof PingHuddleJoinInput.Type;
 

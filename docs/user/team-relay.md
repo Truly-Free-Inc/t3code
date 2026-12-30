@@ -50,6 +50,8 @@ A huddle is a call in a channel or standard DM. They need a relay that supports 
 
 The huddle starts with a message in the conversation, and that message's thread is the huddle's chat. When the huddle ends, the thread or the message says how long it was and who joined. In a channel where you may not post, a huddle you start has no message or thread.
 
+You stay in the huddle while the relay is away for a moment. It ends for you when this computer signs out of Ping, or gets another key or relay, and when someone removes you from the channel.
+
 Up to **6 people** fit. Everyone sends their sound and video to everyone else, so with six people and everything on, each uploads about 5 Mbps. More people would need a media server, which Ping doesn't have.
 
 **Some networks can't connect.** Sound and video go straight from one person to the other, and no server passes them on when that isn't possible. Some company networks, VPNs and mobile carriers block it. The panel then names who you can't hear and offers **Try again**; another network, such as a phone's hotspot, often works. To connect, the others in the huddle and the public servers that look up your address (Google's and Cloudflare's) see your IP address. The relay passes on how to connect in encrypted form, and doesn't store it.

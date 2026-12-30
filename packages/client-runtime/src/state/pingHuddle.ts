@@ -70,6 +70,9 @@ export function createPingHuddleAtoms<R, E>(
         : NO_HUDDLES,
     ),
   );
+  const rings = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(huddles(environmentId)).rings).pipe(Atom.withEquality(Equal.equals)),
+  );
   const huddleIn = Atom.family((key: string) => {
     const [environmentId, groupId] = JSON.parse(key) as [EnvironmentId, string];
     return Atom.make(
@@ -101,6 +104,8 @@ export function createPingHuddleAtoms<R, E>(
   return {
     /** Everything about huddles on this computer. Empty while the flag is off. */
     huddles,
+    /** Who rings this person now. Doesn't change with who is in which huddle. */
+    huddleRings: rings,
     /** One conversation's huddle, or null. Changes only when that huddle does. */
     huddleIn: (environmentId: EnvironmentId, groupId: string) =>
       huddleIn(JSON.stringify([environmentId, groupId])),

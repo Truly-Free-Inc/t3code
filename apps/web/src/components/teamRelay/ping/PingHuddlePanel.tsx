@@ -42,6 +42,9 @@ const NOTICES = {
   camera: msg("Your camera can't be used."),
   screen: msg("Your screen can't be shared."),
   "screens-full": msg("Two people are already sharing. One of them has to stop first."),
+  "too-large": msg(
+    "This device's call setup is too big for the relay, so it can't connect to the others.",
+  ),
 } satisfies Record<HuddleNotice["kind"], unknown>;
 
 /** The huddle this client is in: who is there, what they show, and this person's own controls. */
