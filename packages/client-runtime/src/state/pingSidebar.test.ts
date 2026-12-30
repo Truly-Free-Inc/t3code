@@ -63,10 +63,15 @@ const settings = (
 
 const group = (
   rows: ReadonlyArray<PingSidebarItem>,
-  view: Omit<PingSidebarView, "now">,
+  view: Omit<PingSidebarView, "now" | "activityKnown"> & { readonly activityKnown?: boolean },
   layout = EMPTY_LAYOUT,
   selected: string | null = null,
-) => groupPingRows(rows, layout, { searching: false, selected, view: { ...view, now: NOW } });
+) =>
+  groupPingRows(rows, layout, {
+    searching: false,
+    selected,
+    view: { activityKnown: true, ...view, now: NOW },
+  });
 
 const keys = (sections: ReturnType<typeof group>, id = "channels") =>
   sections.find((section) => section.id === id)?.rows.map((entry) => entry.key.slice(2));
@@ -114,6 +119,12 @@ describe("hiding inactive conversations", () => {
     ]);
     expect(keys(sections, "pinned")).toEqual(["starred"]);
     expect(sections.find(({ id }) => id === "channels")).toMatchObject({ inactive: 1, count: 9 });
+  });
+
+  it("hides nothing while the overview can't say when a quiet one was last busy", () => {
+    const sections = group(rows, { ...view, activityKnown: false }, layout);
+    expect(keys(sections)).toContain("quiet");
+    expect(sections.find(({ id }) => id === "channels")).toMatchObject({ inactive: 0 });
   });
 
   it("brings them back per section, and lets a section go its own way", () => {
@@ -179,6 +190,20 @@ describe("sorting and filtering", () => {
   });
 });
 
+/** Two computers edit the same sidebar before they hear from each other; then both have all of it. */
+const onTwoComputers = (
+  start: Entries,
+  first: (entries: Entries) => PingSidebarChanges,
+  second: (entries: Entries) => PingSidebarChanges,
+) => apply(apply(start, first(start)), second(start));
+
+/** An import as the server takes it: what is held, or once was, stays as it is. */
+const applyImport = (entries: Entries, changes: PingSidebarChanges) =>
+  apply(
+    entries,
+    changes.filter(({ id }) => !Object.hasOwn(entries, id)),
+  );
+
 describe("the synced sidebar", () => {
   const edit = (
     entries: Entries,
@@ -208,7 +233,8 @@ describe("the synced sidebar", () => {
     });
     entries = edit(entries, (layout) => removeSection(layout, "work"));
     expect(readPingSidebar(entries).layout.custom.map(({ id }) => id)).toEqual(["misc", "home"]);
-    expect(entries["conversation:g:eng"]?.value).toBeNull();
+    // Its conversations show in their own list, and nothing was written about them.
+    expect(entries["place:g:eng"]?.value).toEqual({ sectionId: "work" });
   });
 
   it("changes only what the edit touched, so another computer's change to the rest stays", () => {
@@ -231,7 +257,6 @@ describe("the synced sidebar", () => {
         entries,
         placeConversation(
           entries,
-          readPingSidebar(entries).layout,
           `g:${key}`,
           null,
           (listed(entries) ?? []).map((entry) => `g:${entry}`),
@@ -246,7 +271,11 @@ describe("the synced sidebar", () => {
     // Halving the gap runs out of numbers in the end; the order must still hold.
     for (let turn = 0; turn < 80; turn += 1) {
       const [, second, third] = listed(entries) ?? [];
+      const before = entries;
       entries = place(entries, third!, second!);
+      // It writes the one that moved, and at most those in its way.
+      const written = Object.keys(entries).filter((id) => entries[id] !== before[id]);
+      expect(written.length).toBeLessThanOrEqual(2);
       expect(listed(entries)?.slice(1, 3)).toEqual([third, second]);
     }
     expect(listed(apply(entries, sortChanges(entries, rows, null, "name")))).toEqual([
@@ -257,8 +286,32 @@ describe("the synced sidebar", () => {
     ]);
   });
 
+  it("keeps a star and a mute another computer set while this one reordered or removed", () => {
+    const move =
+      (change: (layout: typeof EMPTY_LAYOUT) => typeof EMPTY_LAYOUT) => (entries: Entries) => {
+        const { layout } = readPingSidebar(entries);
+        return layoutChanges(entries, layout, change(layout));
+      };
+    const listed = ["g:a", "g:b", "g:c"];
+    const reordered = onTwoComputers(
+      {},
+      move((layout) => moveConversation(layout, "g:a", "pinned")),
+      (entries) => placeConversation(entries, "g:c", null, listed, null),
+    );
+    expect(readPingSidebar(reordered).layout.pinnedConversations).toEqual(["g:a"]);
+
+    const removed = onTwoComputers(
+      edit({}, (layout) => saveSection(layout, "work", "Work", "g:eng")),
+      () => mutedChange("g:eng", true),
+      move((layout) => removeSection(layout, "work")),
+    );
+    const { layout, settings: read } = readPingSidebar(removed);
+    expect(layout.custom).toEqual([]);
+    expect(read.muted.get("g:eng")).toBe(true);
+  });
+
   it("keeps a conversation's mute and a section's settings through other edits", () => {
-    let entries = apply({}, mutedChange({}, "g:eng", true));
+    let entries = apply({}, mutedChange("g:eng", true));
     entries = apply(entries, prefsChange(entries, { hideInactiveDays: 14 }));
     entries = apply(entries, sectionSettingsChange(entries, "channels", { hideInactiveDays: 7 }));
     entries = edit(entries, (layout) => moveConversation(layout, "g:eng", "pinned"));
@@ -270,18 +323,16 @@ describe("the synced sidebar", () => {
   });
 
   it("imports a device's layout without touching what is already there", () => {
+    const sections = [
+      ["mine", "🎨 Design", "g:studio"],
+      ["gone", "Old", "g:old"],
+      ["work-here", "work", "g:eng"],
+    ] as const;
     const device = toggleSection(
       moveConversation(
-        saveSection(
-          saveSection(
-            saveSection(EMPTY_LAYOUT, "mine", "🎨 Design", "g:studio"),
-            "gone",
-            "Old",
-            "g:old",
-          ),
-          "work-here",
-          "work",
-          "g:eng",
+        sections.reduce(
+          (layout, [id, name, key]) => saveSection(layout, id, name, key),
+          EMPTY_LAYOUT,
         ),
         "g:star",
         "pinned",
@@ -289,23 +340,47 @@ describe("the synced sidebar", () => {
       "channels",
     );
     let entries = edit({}, (layout) => saveSection(layout, "work", "Work", "g:pets"));
-    entries = apply(entries, mutedChange(entries, "g:star", false));
-    entries = edit(entries, (layout) => saveSection(layout, "gone", "Old"));
-    entries = edit(entries, (layout) => removeSection(layout, "gone"));
+    entries = edit(entries, (layout) => moveConversation(layout, "g:star", "pinned"));
+    entries = edit(entries, (layout) => moveConversation(layout, "g:star", null));
+    const [old] = importChanges(entries, saveSection(EMPTY_LAYOUT, "gone", "Old"), []).filter(
+      ({ id }) => id.startsWith("section:"),
+    );
+    entries = applyImport(entries, [old!]);
+    entries = edit(entries, (layout) => removeSection(layout, layout.custom[1]!.id));
 
-    const changes = importChanges(entries, device, ["g:loud"]);
-    expect(changes.every((change) => change.expectedUpdatedAt === null)).toBe(true);
-    const imported = apply(entries, changes);
+    const imported = applyImport(entries, importChanges(entries, device, ["g:loud"]));
     const { layout, settings: read } = readPingSidebar(imported);
     expect(layout).toEqual({
       custom: [
         { id: "work", name: "Work", keys: ["g:pets", "g:eng"] },
-        { id: "mine", name: "Design", emoji: "🎨", keys: ["g:studio"] },
+        { id: expect.any(String), name: "Design", emoji: "🎨", keys: ["g:studio"] },
       ],
       collapsed: ["channels", "muted"],
       pinnedConversations: [],
     });
     expect(read.muted.get("g:loud")).toBe(true);
-    expect(importChanges(imported, device, ["g:loud"])).toEqual([]);
+    expect(applyImport(imported, importChanges(imported, device, ["g:loud"]))).toEqual(imported);
+  });
+
+  it("makes one section of what two devices call the same, and keeps the rest apart", () => {
+    const device = (...sections: ReadonlyArray<readonly [name: string, key: string]>) =>
+      sections.reduce(
+        (layout, [name, key]) => saveSection(layout, `local-${key.slice(2)}`, name, key),
+        EMPTY_LAYOUT,
+      );
+    const start: Entries = {};
+    const first = importChanges(start, device(["🚀 Work", "g:a"], ["🎨 Work", "g:b"]), []);
+    const second = importChanges(start, device(["Work", "g:d"], ["🚀 Work", "g:c"]), []);
+    const { layout } = readPingSidebar(applyImport(applyImport(start, first), second));
+    expect(
+      layout.custom.map(({ name, emoji, keys: members }) => [emoji, name, [...members].sort()]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["🚀", "Work", ["g:a", "g:c"]],
+        ["🎨", "Work", ["g:b"]],
+        [undefined, "Work", ["g:d"]],
+      ]),
+    );
+    expect(layout.custom).toHaveLength(3);
   });
 });

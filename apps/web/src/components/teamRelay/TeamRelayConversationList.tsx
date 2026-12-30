@@ -224,6 +224,7 @@ export function TeamRelayConversationList({
       ? {
           settings: synced.settings,
           now,
+          activityKnown: overview.activityKnown === true,
           open: openConversationKeys(splitColumns),
           drafts,
           revealed,
@@ -238,7 +239,6 @@ export function TeamRelayConversationList({
     synced.update(
       placeConversation(
         synced.entries,
-        layout,
         key,
         row?.section === sectionId ? null : sectionId,
         listed.map((entry) => entry.key),
@@ -637,9 +637,7 @@ export function TeamRelayConversationList({
           edit={edit}
           close={() => setMenu(null)}
           onMutedChange={
-            synced
-              ? (muted) => synced.update(mutedChange(synced.entries, menu.row.key, muted))
-              : undefined
+            synced ? (muted) => synced.update(mutedChange(menu.row.key, muted)) : undefined
           }
           onMoveUp={
             canPlace && menuIndex > 0

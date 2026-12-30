@@ -1522,6 +1522,39 @@ describe("TeamRelayChat presence, typing and receipts", () => {
     ),
   );
 
+  it.effect.each([{ seen: "after" }, { seen: "before" }])(
+    "leaves a message unread that arrives while everything is marked read, $seen a first look",
+    ({ seen }) =>
+      withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const say = (at: number) =>
+            signEvent(BOB_KEY, {
+              kind: KIND.chat,
+              created_at: at,
+              tags: [["h", groupId]],
+              content: `message ${at}`,
+            });
+          yield* bob.publish(say(NOW - 5));
+          if (seen === "after") yield* chat.overview;
+          chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, shortcuts: true };
+          let arrived = false;
+          fake.setRefuseQuery(() => {
+            if (!arrived) fake.events.push(say(NOW + 5));
+            arrived = true;
+            return null;
+          });
+          yield* chat.act({ _tag: "markAllRead" });
+          expect(arrived).toBe(true);
+          expect((yield* chat.overview).channels).toMatchObject([
+            { unreadCount: 1, readCursor: { at: NOW - 5 } },
+          ]);
+        }),
+      ),
+  );
+
   it.effect(
     "knows when a quiet channel was last busy, once others fill the overview's window",
     () =>
@@ -1548,18 +1581,50 @@ describe("TeamRelayChat presence, typing and receipts", () => {
               id: index.toString(16).padStart(64, "0"),
               created_at: NOW + 500,
             });
-          const last = chat.overview.pipe(
-            Effect.map(
-              ({ channels }) => channels.find(({ groupId }) => groupId === quiet)?.lastActivityAt,
-            ),
-          );
-          const created = yield* last;
-          expect(created).toBeLessThan(NOW + 100);
-          chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, sidebar: true };
-          expect(yield* last).toBe(NOW + 100);
-          // Asked once; a new message in it is news all the same.
+          let requests = 0;
+          fake.setRefuseQuery(() => {
+            requests++;
+            return null;
+          });
+          const look = Effect.gen(function* () {
+            requests = 0;
+            const { channels, activityKnown } = yield* chat.overview;
+            const at = channels.find(({ groupId }) => groupId === quiet)!.lastActivityAt;
+            return { at, activityKnown, requests };
+          });
+          // Until everything that stays between two looks is there.
+          yield* look;
+          yield* look;
+          const off = yield* look;
+          expect(off.at).toBeLessThan(NOW + 100);
+          expect(off.activityKnown).toBeUndefined();
+          const features = DEFAULT_SERVER_SETTINGS.pingFeatures;
+          chatSettings.pingFeatures = { ...features, sidebar: true };
+          // It was read already to count what is unread, so knowing it costs no request.
+          expect(yield* look).toEqual({ ...off, at: NOW + 100, activityKnown: true });
           yield* bob.publish(say(NOW + 200));
-          expect(yield* last).toBe(NOW + 200);
+          expect((yield* look).at).toBe(NOW + 200);
+
+          // Read, and with its messages forgotten here: the last one read was the last one.
+          yield* chat.act({
+            _tag: "setReadCursor",
+            conversation: { _tag: "group", groupId: quiet },
+            cursor: { eventId: "c".repeat(64), at: NOW + 200 },
+          });
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.deletion,
+              created_at: NOW + 201,
+              tags: [
+                ["h", quiet],
+                ["e", first.id],
+              ],
+              content: "",
+            }),
+          );
+          expect((yield* look).at).toBe(NOW + 200);
+          chatSettings.pingFeatures = features;
+          expect(yield* look).toEqual(off);
         }),
       ),
   );

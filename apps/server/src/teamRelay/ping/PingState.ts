@@ -45,7 +45,8 @@ export class PingState extends Context.Service<
     /**
      * Changes a document whose flag is on and answers with the entries as stored. The change is
      * saved here first; the person's other computers get it a moment later. All of it applies or
-     * none: `conflict` when an `expectedUpdatedAt` differs, `too-large` when there is no room.
+     * none: `conflict` when an `expectedUpdatedAt` differs, `too-large` when there is no room. An
+     * `import` gives way to whatever a person set or removed, here or on another computer.
      */
     readonly update: (
       input: PingStateUpdate,

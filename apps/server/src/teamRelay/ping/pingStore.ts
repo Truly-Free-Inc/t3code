@@ -5,6 +5,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
+  PING_STATE_IMPORTED_AT,
   PingStateDocumentEntries,
   type PingStateDocument,
   type PingStateEvent,
@@ -158,23 +159,35 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
   };
 
   const update = Effect.fn("PingState.apply")(
-    function* ({ doc, changes }: PingStateUpdate) {
+    function* ({ doc, changes, import: isImport = false }: PingStateUpdate) {
       const now = yield* Clock.currentTimeMillis;
       const document = documentOf(doc);
-      const isStale = changes.some(({ id, expectedUpdatedAt: expected }) => {
-        if (expected === undefined) return false;
-        const held = entryOf(doc, document, id);
-        return expected === null ? !!held && held.value !== null : held?.updatedAt !== expected;
-      });
+      const isStale =
+        !isImport &&
+        changes.some(({ id, expectedUpdatedAt: expected }) => {
+          if (expected === undefined) return false;
+          const held = entryOf(doc, document, id);
+          return expected === null ? !!held && held.value !== null : held?.updatedAt !== expected;
+        });
       if (isStale)
         return yield* new TeamRelayError({
           reason: "conflict",
           detail: "This changed on another device. Look at it again and retry.",
         });
-      const staged = new Map<string, RawEntry>();
-      for (const { id, value } of changes) {
+      const staged = new Map<string, RawEntry>(
+        isImport
+          ? newerEntries(
+              doc,
+              document,
+              changes.map(({ id, value }) => [id, { value, updatedAt: PING_STATE_IMPORTED_AT }]),
+            )
+          : [],
+      );
+      for (const { id, value } of isImport ? [] : changes) {
         const held = staged.get(id) ?? entryOf(doc, document, id);
-        if (held && sameValue(held.value, value)) continue;
+        // Setting what an import brought in makes it the person's own, so it does get a new time.
+        if (held && held.updatedAt > PING_STATE_IMPORTED_AT && sameValue(held.value, value))
+          continue;
         staged.set(id, { value, updatedAt: Math.max(now, (held?.updatedAt ?? 0) + 1) });
       }
       if (staged.size > 0) {

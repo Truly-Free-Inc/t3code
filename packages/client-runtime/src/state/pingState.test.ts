@@ -115,7 +115,7 @@ const openClient = Effect.fnUntraced(function* (server: {
 });
 
 const starred = (value: boolean | null, updatedAt: number) => ({
-  id: "conversation:g:launch" as const,
+  id: "star:g:launch" as const,
   value: value === null ? null : { starred: value },
   updatedAt,
 });
@@ -131,12 +131,12 @@ describe("Ping state on a client", () => {
   it("shows a change made here until the server has something as new", () => {
     let synced = applyPingStateEvent(EMPTY_PING_STATE, snapshot(starred(false, 10)));
     const shown = (changes: ReadonlyArray<PingStateLocalChange>) =>
-      withLocalChanges("sidebar", synced, changes)?.["conversation:g:launch"]?.value;
+      withLocalChanges("sidebar", synced, changes)?.["star:g:launch"]?.value;
     const pending: ReadonlyArray<PingStateLocalChange> = [
       {
         update: 1,
         doc: "sidebar",
-        id: "conversation:g:launch",
+        id: "star:g:launch",
         value: { starred: true },
         savedAt: null,
         snapshot: synced.snapshot,
@@ -166,7 +166,7 @@ describe("Ping state on a client", () => {
         Stream.suspend(() => Stream.concat(answers.shift() ?? Stream.never, Stream.fail(away))),
       ).pipe(
         Stream.runForEach(({ docs, sync }) =>
-          Queue.offer(states, [sync, docs.sidebar?.["conversation:g:launch"]?.value]),
+          Queue.offer(states, [sync, docs.sidebar?.["star:g:launch"]?.value]),
         ),
         Effect.forkScoped,
       );
@@ -195,14 +195,14 @@ describe("Ping state on a client", () => {
       const environmentId = EnvironmentId.make("desk");
       const registry = AtomRegistry.make();
       const seen: unknown[] = [];
-      registry.subscribe(pingEntry(environmentId, "sidebar", "conversation:g:launch"), (entry) =>
+      registry.subscribe(pingEntry(environmentId, "sidebar", "star:g:launch"), (entry) =>
         seen.push(entry),
       );
       const statuses = yield* Queue.unbounded<unknown>();
       registry.subscribe(pingSyncStatus(environmentId), (sync) =>
         Queue.offerUnsafe(statuses, sync),
       );
-      const other = { ...starred(true, 15), id: "conversation:g:design" as const };
+      const other = { ...starred(true, 15), id: "star:g:design" as const };
       const first = applyPingStateEvent(EMPTY_PING_STATE, snapshot(starred(false, 10)));
       const away = applyPingStateEvent(first, { _tag: "stopped", reason: "unreachable" });
       const back = applyPingStateEvent(away, snapshot(starred(false, 10)));
@@ -252,7 +252,7 @@ describe("Ping state on a client", () => {
       });
       registry.set(config, configWith(false));
       const seen = yield* Queue.unbounded<unknown>();
-      registry.subscribe(ping.pingEntry(DESK, "sidebar", "conversation:g:launch"), (entry) =>
+      registry.subscribe(ping.pingEntry(DESK, "sidebar", "star:g:launch"), (entry) =>
         Queue.offerUnsafe(seen, entry?.value),
       );
       registry.mount(ping.pingDocument(DESK, "sidebar"));
@@ -283,7 +283,7 @@ describe("Ping state on a client", () => {
         events: () => Stream.concat(Stream.succeed(snapshot(starred(false, 10))), Stream.never),
         update: () => answers.shift() ?? Effect.die("unexpected"),
       });
-      const row = ping.pingEntry(DESK, "sidebar", "conversation:g:launch");
+      const row = ping.pingEntry(DESK, "sidebar", "star:g:launch");
       const seen: unknown[] = [];
       registry.subscribe(row, (entry) => {
         seen.push(entry);
@@ -295,9 +295,7 @@ describe("Ping state on a client", () => {
           environmentId: DESK,
           input: {
             doc: "sidebar",
-            changes: [
-              { id: "conversation:g:launch", value: value === null ? null : { starred: value } },
-            ],
+            changes: [{ id: "star:g:launch", value: value === null ? null : { starred: value } }],
           },
         });
       yield* edit(true);
@@ -312,6 +310,46 @@ describe("Ping state on a client", () => {
     }),
   );
 
+  it.effect("shows an import only where nobody set or removed anything", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const other = { ...starred(false, 40), id: "star:g:design" as const };
+      const { ping, registry } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        // Another computer set the second one, which this client hasn't heard yet.
+        update: () => Effect.succeed({ doc: "sidebar", entries: [starred(null, 10), other] }),
+      });
+      const seen: unknown[] = [];
+      const ready = yield* Queue.unbounded<void>();
+      const [removed, added] = (["star:g:launch", "star:g:design"] as const).map((id) =>
+        ping.pingEntry(DESK, "sidebar", id),
+      );
+      registry.subscribe(removed!, (entry) => seen.push(entry));
+      registry.subscribe(added!, (entry) => seen.push(entry));
+      registry.subscribe(ping.pingDocument(DESK, "sidebar"), () =>
+        Queue.offerUnsafe(ready, undefined),
+      );
+      yield* Queue.offer(events, snapshot(starred(null, 10)));
+      yield* Queue.take(ready);
+      yield* ping.updatePingState.run(registry, {
+        environmentId: DESK,
+        input: {
+          doc: "sidebar",
+          import: true,
+          changes: [
+            { id: "star:g:launch", value: { starred: true } },
+            { id: "star:g:design", value: { starred: true } },
+          ],
+        },
+      });
+      expect(registry.get(removed!)).toBe(null);
+      expect(seen).toEqual([
+        { value: { starred: true }, updatedAt: 1 },
+        { value: { starred: false }, updatedAt: 40 },
+      ]);
+    }),
+  );
+
   it.effect("lets go of a saved edit once the server tells everything anew", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<PingStateEvent>();
@@ -319,7 +357,7 @@ describe("Ping state on a client", () => {
         events: () => Stream.fromQueue(events),
         update: () => Effect.succeed({ doc: "sidebar", entries: [starred(true, 20)] }),
       });
-      const row = ping.pingEntry(DESK, "sidebar", "conversation:g:launch");
+      const row = ping.pingEntry(DESK, "sidebar", "star:g:launch");
       const seen = yield* Queue.unbounded<unknown>();
       registry.subscribe(row, (entry) => Queue.offerUnsafe(seen, entry));
       yield* Queue.offer(events, snapshot(starred(false, 10)));
@@ -328,7 +366,7 @@ describe("Ping state on a client", () => {
         environmentId: DESK,
         input: {
           doc: "sidebar",
-          changes: [{ id: "conversation:g:launch", value: { starred: true } }],
+          changes: [{ id: "star:g:launch", value: { starred: true } }],
         },
       });
       // At once, then as saved.
@@ -358,7 +396,7 @@ describe("Ping state on a client", () => {
             Effect.as({ doc: "sidebar" as const, entries: [starred(true, 20)] }),
           ),
       });
-      const row = ping.pingEntry(DESK, "sidebar", "conversation:g:launch");
+      const row = ping.pingEntry(DESK, "sidebar", "star:g:launch");
       const seen = yield* Queue.unbounded<unknown>();
       registry.subscribe(row, (entry) => Queue.offerUnsafe(seen, entry));
       yield* Queue.offer(events, snapshot(starred(false, 10)));
@@ -368,7 +406,7 @@ describe("Ping state on a client", () => {
           environmentId: DESK,
           input: {
             doc: "sidebar",
-            changes: [{ id: "conversation:g:launch", value: { starred: true } }],
+            changes: [{ id: "star:g:launch", value: { starred: true } }],
           },
         }),
       );

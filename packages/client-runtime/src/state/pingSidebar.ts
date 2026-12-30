@@ -138,6 +138,8 @@ export interface PingSidebarView {
   readonly settings: PingSidebarSettings;
   /** Epoch milliseconds. */
   readonly now: number;
+  /** The overview's `activityKnown`; until it is, nothing hides for being quiet. */
+  readonly activityKnown: boolean;
   /** Conversations open beside the selected one. */
   readonly open?: ReadonlySet<string>;
   readonly drafts?: ReadonlySet<string>;
@@ -277,7 +279,7 @@ export function groupPingRows<Row extends PingSidebarItem>(
         shown = shown.filter((row) => isPingRowUnread(row) || onScreen(row));
         // The section's own filter keeps its heading, which is the way back out of it.
         if (!shown.length && own?.filter === undefined) return [];
-      } else if (days !== "never" && HIDES_INACTIVE.has(section.kind)) {
+      } else if (days !== "never" && view.activityKnown && HIDES_INACTIVE.has(section.kind)) {
         const since = view.now / 1000 - days * DAY_SECONDS;
         const active = members.filter(
           (row) =>

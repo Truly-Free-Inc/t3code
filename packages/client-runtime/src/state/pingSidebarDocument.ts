@@ -1,12 +1,12 @@
 import {
   pingStateValue,
-  type PingSidebarConversation,
   type PingSidebarPrefs,
   type PingSidebarSection,
   type PingSidebarSort,
   type PingStateChange,
   type PingStateEntries,
 } from "@t3tools/contracts/pingState";
+import { fnv1a64 } from "@t3tools/shared/composerContextReferences";
 
 import {
   sectionAssignments,
@@ -18,8 +18,8 @@ import {
 
 /**
  * The one place that turns the synced `sidebar` document into the layout the sidebar draws, and
- * edits of that layout into changes to the document. A removed entry counts as held: another
- * computer took it away on purpose.
+ * edits of that layout into changes to the document. Every thing about a conversation is an entry
+ * of its own, so an edit writes only what it changed.
  */
 type Entries = PingStateEntries<"sidebar">;
 type Change = PingStateChange<"sidebar">;
@@ -46,11 +46,16 @@ const DEFAULT_PREFS: PingSidebarPrefs = {
 };
 
 const sectionEntryId = (id: string) => `section:${BUILT_IN[id] ?? id}` as const;
-const conversationEntryId = (key: string) => `conversation:${key}` as const;
 const sectionAt = (entries: Entries, id: string) => pingStateValue(entries, sectionEntryId(id));
-const conversationAt = (entries: Entries, key: string) =>
-  pingStateValue(entries, conversationEntryId(key));
-const isHeld = (entries: Entries, id: string) => Object.hasOwn(entries, id);
+const isStarred = (entries: Entries, key: string) =>
+  pingStateValue(entries, `star:${key}`)?.starred === true;
+const placeOf = (entries: Entries, key: string) =>
+  pingStateValue(entries, `place:${key}`)?.sectionId ?? null;
+/** Still placed in a section someone removed, so it is back in its own list. */
+const isStray = (entries: Entries, key: string) => {
+  const section = placeOf(entries, key);
+  return section !== null && !isStarred(entries, key) && !sectionAt(entries, section);
+};
 
 export interface PingSidebar {
   readonly layout: PingLayout;
@@ -76,14 +81,22 @@ export function readPingSidebar(entries: Entries): PingSidebar {
       if (!builtIn) custom.push({ id, order: section.order, section, keys: [] });
       if (section.collapsed ?? startsCollapsed(id)) collapsed.push(id);
       sections.set(id, section);
-    } else if (entryId.startsWith("conversation:")) {
-      const key = entryId.slice("conversation:".length);
-      const conversation = conversationAt(entries, key);
-      if (!conversation) continue;
-      if (conversation.starred) pinnedConversations.push(key);
-      else if (conversation.sectionId) homes.set(key, conversation.sectionId);
-      if (conversation.order !== undefined) placed.set(key, conversation.order);
-      if (conversation.muted !== undefined) muted.set(key, conversation.muted);
+    } else if (entryId.startsWith("star:")) {
+      const key = entryId.slice("star:".length);
+      if (isStarred(entries, key)) pinnedConversations.push(key);
+    } else if (entryId.startsWith("place:")) {
+      const key = entryId.slice("place:".length);
+      const section = placeOf(entries, key);
+      if (section !== null && !isStarred(entries, key)) homes.set(key, section);
+    } else if (entryId.startsWith("order:")) {
+      const key = entryId.slice("order:".length);
+      const order = pingStateValue(entries, `order:${key}`)?.order;
+      // Its number was for the section that is gone.
+      if (order !== undefined && !isStray(entries, key)) placed.set(key, order);
+    } else if (entryId.startsWith("mute:")) {
+      const key = entryId.slice("mute:".length);
+      const value = pingStateValue(entries, `mute:${key}`);
+      if (value) muted.set(key, value.muted);
     }
   }
   if (!sections.has("muted")) collapsed.push("muted");
@@ -112,6 +125,11 @@ export function readPingSidebar(entries: Entries): PingSidebar {
   };
 }
 
+const hasRoom = (low: number, high: number) => {
+  const middle = (low + high) / 2;
+  return middle > low && middle < high;
+};
+
 /** The numbers that put `ids` in this order, changing as few of the held ones as it takes. */
 function orderNumbers(
   ids: ReadonlyArray<string>,
@@ -125,41 +143,30 @@ function orderNumbers(
       last = current;
       continue;
     }
-    const before: number = last ?? 0;
+    // The first one that leaves room. Halving runs out of numbers in the end; one that is too close
+    // is then in the way, and gets a number of its own when its turn comes.
     const after = ids
       .slice(index + 1)
       .map((later) => held.get(later))
-      .find((order) => order !== undefined && (last === null || order > last));
+      .find((order) => order !== undefined && (last === null || hasRoom(last, order)));
     const between: number =
-      after === undefined ? before + 1 : last === null ? after - 1 : (before + after) / 2;
-    // No number is left between the two, so everything is numbered again.
-    if (after !== undefined && last !== null && (between <= last || between >= after))
-      return new Map(ids.map((each, position) => [each, position + 1]));
+      last === null ? (after ?? 2) - 1 : after === undefined ? last + 1 : (last + after) / 2;
     changed.set(id, between);
     last = between;
   }
   return changed;
 }
 
-/** The changed fields over what is held; `undefined` takes one away, and nothing left is `null`. */
-function conversationChange(
-  entries: Entries,
-  key: string,
-  patch: {
-    readonly [Field in keyof PingSidebarConversation]?: PingSidebarConversation[Field] | undefined;
-  },
-): Change {
-  const merged = { ...conversationAt(entries, key), ...patch };
-  const value: PingSidebarConversation = {
-    ...(merged.sectionId ? { sectionId: merged.sectionId } : {}),
-    ...(merged.order === undefined ? {} : { order: merged.order }),
-    ...(merged.starred ? { starred: true } : {}),
-    ...(merged.muted === undefined ? {} : { muted: merged.muted }),
-  };
-  return {
-    id: conversationEntryId(key) as Extract<Change, { id: `conversation:${string}` }>["id"],
-    value: Object.keys(value).length > 0 ? value : null,
-  };
+/** Moves a conversation to Starred, a section or, with null, its own list; only what differs. */
+function homeChanges(entries: Entries, key: string, section: string | null): PingSidebarChanges {
+  const starred = isStarred(entries, key);
+  if (section === "pinned") return starred ? [] : [{ id: `star:${key}`, value: { starred: true } }];
+  return [
+    ...(starred ? [{ id: `star:${key}` as const, value: { starred: false } }] : []),
+    ...(placeOf(entries, key) === section
+      ? []
+      : [{ id: `place:${key}` as const, value: section === null ? {} : { sectionId: section } }]),
+  ];
 }
 
 function sectionChange(
@@ -182,11 +189,6 @@ function sectionChange(
     },
   };
 }
-
-const home = (assignment: string | undefined) =>
-  assignment === "pinned"
-    ? { starred: true, sectionId: undefined }
-    : { starred: undefined, sectionId: assignment };
 
 /** What an edit from `before` to `after` changes in the document; only what the edit touched. */
 export function layoutChanges(
@@ -228,9 +230,14 @@ export function layoutChanges(
 
   const from = sectionAssignments(before);
   const to = sectionAssignments(after);
-  for (const key of new Set([...from.keys(), ...to.keys()]))
-    if (from.get(key) !== to.get(key))
-      changes.push(conversationChange(entries, key, { ...home(to.get(key)), order: undefined }));
+  for (const key of new Set([...from.keys(), ...to.keys()])) {
+    const [old, next] = [from.get(key), to.get(key)];
+    if (old === next) continue;
+    // Removing a section says nothing about what was in it.
+    if (next === undefined && old !== "pinned" && !kept.has(old!)) continue;
+    changes.push(...homeChanges(entries, key, next ?? null));
+    if (pingStateValue(entries, `order:${key}`)) changes.push({ id: `order:${key}`, value: null });
+  }
   return changes;
 }
 
@@ -240,7 +247,6 @@ export function layoutChanges(
  */
 export function placeConversation(
   entries: Entries,
-  layout: PingLayout,
   key: string,
   section: string | null,
   listed: ReadonlyArray<string>,
@@ -249,28 +255,25 @@ export function placeConversation(
   const others = listed.filter((entry) => entry !== key);
   const index = above === null ? -1 : others.indexOf(above);
   const at = index === -1 ? others.length : index;
-  const held = new Map<string, number>();
-  for (const entry of others) {
-    const order = conversationAt(entries, entry)?.order;
-    if (order !== undefined) held.set(entry, order);
-  }
+  const { placed } = readPingSidebar(entries).settings;
+  const held = new Map([...placed].filter(([entry]) => others.includes(entry)));
   const sequence = [
     ...others.slice(0, at),
     key,
     ...others.slice(at).filter((entry) => held.has(entry)),
   ];
-  const numbers = orderNumbers(sequence, held);
-  const moved = (sectionAssignments(layout).get(key) ?? null) !== section;
-  return Array.from(numbers, ([entry, order]) =>
-    conversationChange(entries, entry, {
-      ...(entry === key && moved ? home(section ?? undefined) : {}),
-      order,
-    }),
-  );
+  return [
+    ...homeChanges(entries, key, section),
+    ...Array.from(orderNumbers(sequence, held)).flatMap(([entry, order]): PingSidebarChanges => [
+      // Its new number counts only once it no longer points at a section that is gone.
+      ...(entry !== key && isStray(entries, entry) ? homeChanges(entries, entry, null) : []),
+      { id: `order:${entry}`, value: { order } },
+    ]),
+  ];
 }
 
-export const mutedChange = (entries: Entries, key: string, muted: boolean): PingSidebarChanges => [
-  conversationChange(entries, key, { muted }),
+export const mutedChange = (key: string, muted: boolean): PingSidebarChanges => [
+  { id: `mute:${key}`, value: { muted } },
 ];
 
 export function prefsChange(
@@ -314,7 +317,7 @@ export function sortChanges(
       .filter(
         ({ key, section }) => settings.placed.has(key) && sorted(assignments.get(key) ?? section),
       )
-      .map(({ key }) => conversationChange(entries, key, { order: undefined })),
+      .map(({ key }) => ({ id: `order:${key}` as const, value: null })),
   ];
 }
 
@@ -327,9 +330,13 @@ function splitSectionEmoji(name: string): { readonly name: string; readonly emoj
   return emoji?.[1] ? { name: name.slice(emoji[0].length), emoji: emoji[1] } : { name };
 }
 
+const fullName = ({ name, emoji }: { readonly name: string; readonly emoji?: string }) =>
+  (emoji ? `${emoji} ${name}` : name).toLowerCase();
+
 /**
- * This device's own layout and mutes for a document that may already hold some: only what it
- * doesn't know, each on the condition that it still doesn't when the change arrives.
+ * This device's own layout and mutes, for an update with `import`, which passes over what the
+ * document holds or once held. A section's id comes from its whole name, so two devices bringing
+ * the same one make one, also when neither knows of the other yet.
  */
 export function importChanges(
   entries: Entries,
@@ -337,48 +344,41 @@ export function importChanges(
   mutedHere: ReadonlyArray<string>,
 ): PingSidebarChanges {
   const { layout } = readPingSidebar(entries);
-  const byName = new Map(layout.custom.map(({ id, name }) => [name.toLowerCase(), id]));
+  const byName = new Map(layout.custom.map((section) => [fullName(section), section.id]));
   const changes: Change[] = [];
   const sectionIds = new Map<string, string>();
+  const seen = new Map<string, number>();
   let order = Math.max(0, ...layout.custom.map(({ id }) => sectionAt(entries, id)?.order ?? 0));
   for (const section of device.custom) {
-    const { name, emoji } = splitSectionEmoji(section.name);
-    const same = byName.get(name.toLowerCase());
-    if (same !== undefined) sectionIds.set(section.id, same);
-    else if (isHeld(entries, sectionEntryId(section.id))) {
-      // Renamed elsewhere it is still that section; removed elsewhere it stays removed.
-      if (sectionAt(entries, section.id)) sectionIds.set(section.id, section.id);
-    } else {
-      sectionIds.set(section.id, section.id);
-      byName.set(name.toLowerCase(), section.id);
-      const collapsed = device.collapsed.includes(section.id);
-      changes.push(
-        sectionChange(entries, section.id, {
-          name,
-          emoji,
-          order: ++order,
-          ...(collapsed ? { collapsed } : {}),
-        }),
-      );
-    }
+    const name = fullName(section);
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    const made = `device-${fnv1a64(name)}${count > 1 ? `-${count}` : ""}`;
+    const isHeld = Object.hasOwn(entries, sectionEntryId(made));
+    // Made by hand on another computer under the same name, it is that section.
+    const same = count === 1 && !isHeld ? byName.get(name) : undefined;
+    // Renamed elsewhere it is still that section; removed elsewhere it stays removed.
+    if (isHeld && !sectionAt(entries, made)) continue;
+    sectionIds.set(section.id, same ?? made);
+    if (same !== undefined || isHeld) continue;
+    const collapsed = device.collapsed.includes(section.id);
+    changes.push(
+      sectionChange(entries, made, {
+        emoji: section.emoji,
+        ...splitSectionEmoji(section.name),
+        order: ++order,
+        ...(collapsed ? { collapsed } : {}),
+      }),
+    );
   }
   for (const id of Object.keys(BUILT_IN)) {
     const collapsed = device.collapsed.includes(id);
-    if (collapsed !== startsCollapsed(id) && !isHeld(entries, sectionEntryId(id)))
-      changes.push(sectionChange(entries, id, { collapsed }));
+    if (collapsed !== startsCollapsed(id)) changes.push(sectionChange(entries, id, { collapsed }));
   }
-  const homes = sectionAssignments(device);
-  const muted = new Set(mutedHere);
-  for (const key of new Set([...homes.keys(), ...muted])) {
-    if (isHeld(entries, conversationEntryId(key))) continue;
-    const assignment = homes.get(key);
-    const section =
-      assignment === "pinned" || assignment === undefined ? assignment : sectionIds.get(assignment);
-    const change = conversationChange(entries, key, {
-      ...home(section),
-      ...(muted.has(key) ? { muted: true } : {}),
-    });
-    if (change.value) changes.push(change);
+  for (const [key, assignment] of sectionAssignments(device)) {
+    const section = assignment === "pinned" ? assignment : sectionIds.get(assignment);
+    if (section !== undefined) changes.push(...homeChanges({}, key, section));
   }
-  return changes.map((change) => ({ ...change, expectedUpdatedAt: null }));
+  for (const key of mutedHere) changes.push(...mutedChange(key, true));
+  return changes;
 }

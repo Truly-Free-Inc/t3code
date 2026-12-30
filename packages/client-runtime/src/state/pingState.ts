@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isPingStateDocumentOn,
   PING_STATE_DOCUMENT_FEATURES,
+  PING_STATE_IMPORTED_AT,
   type PingStateDocument,
   type PingStateDocumentEntries,
   type PingStateEntries,
@@ -121,7 +122,7 @@ export interface PingStateLocalChange {
   readonly doc: PingStateDocument;
   readonly id: string;
   readonly value: unknown;
-  /** The server's stamp once saved; null while the request runs. */
+  /** The server's stamp once saved, known from the start for an import; null until then. */
   readonly savedAt: number | null;
   /** The snapshot that was shown when it was made. */
   readonly snapshot: object | null;
@@ -163,11 +164,14 @@ export function saveLocalChanges(
   update: number,
   saved: PingStateDocumentEntries,
 ): ReadonlyArray<PingStateLocalChange> {
-  const stamps = byId(saved.entries);
+  const stored = byId(saved.entries);
   return changes.flatMap((change) => {
-    const stamp = change.doc === saved.doc ? stamps[change.id]?.updatedAt : undefined;
-    if (stamp === undefined || change.update > update) return [change];
-    return change.update === update ? [{ ...change, savedAt: stamp }] : [];
+    const entry = change.doc === saved.doc ? stored[change.id] : undefined;
+    if (entry === undefined || change.update > update) return [change];
+    // An import may have given way to a value that isn't shown here yet.
+    return change.update === update
+      ? [{ ...change, value: entry.value, savedAt: entry.updatedAt }]
+      : [];
   });
 }
 
@@ -272,7 +276,8 @@ export function createPingStateAtoms<R, E>(
     /**
      * Changes one document. It shows at once and goes back if the server refuses it: `conflict`
      * when an `expectedUpdatedAt` no longer holds, `too-large` when there is no room. Every call
-     * writes to that computer's disk, so batch draft edits: at most one call a second.
+     * writes to that computer's disk, so batch draft edits: at most one call a second. An `import`
+     * shows only where nothing was ever set or removed.
      */
     updatePingState: {
       ...command,
@@ -283,7 +288,7 @@ export function createPingStateAtoms<R, E>(
         Effect.suspend(() => {
           const update = ++updates;
           const local = localChanges(target.environmentId);
-          const { doc, changes } = target.input;
+          const { doc, changes, import: isImport } = target.input;
           // Only when something shows Ping: asking for its state would subscribe.
           const state = pingState(target.environmentId);
           const shown = registry.getNodes().has(state) ? registry.get(state) : EMPTY_PING_STATE;
@@ -294,7 +299,8 @@ export function createPingStateAtoms<R, E>(
               doc,
               id,
               value,
-              savedAt: null,
+              // As good as saved: what it gives way to never goes away for it.
+              savedAt: isImport ? PING_STATE_IMPORTED_AT : null,
               snapshot: shown.snapshot,
             })),
           ]);

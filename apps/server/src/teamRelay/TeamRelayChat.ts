@@ -278,6 +278,14 @@ const newestByD = (events: ReadonlyArray<NostrEvent>) => {
 const isHostBeat = (event: NostrEvent) =>
   event.kind === KIND.threadActivity && tagValues(event, "t").includes(HOST_TOPIC);
 
+const noteNewest = ({ newest }: Pick<Session, "newest">, events: ReadonlyArray<NostrEvent>) => {
+  for (const event of events) {
+    const groupId = event.kind === KIND.chat ? tagValue(event, "h") : undefined;
+    if (groupId !== undefined && event.created_at > (newest.get(groupId)?.at ?? -1))
+      newest.set(groupId, { eventId: event.id, at: event.created_at });
+  }
+};
+
 const randomId = (bytes: number) => bytesToHex(randomBytes(bytes));
 
 /**
@@ -320,8 +328,11 @@ interface Counts {
 
 interface Session {
   counts: Map<string, Counts>;
-  /** When each channel too quiet for the overview's window last had a message; 0 for never. */
-  readonly quiet: Map<string, number>;
+  /**
+   * Each channel's newest message, as far as anything read here told; one without messages has no
+   * entry. Kept by channel, so news in one doesn't forget the others.
+   */
+  readonly newest: Map<string, TeamRelayReadCursor>;
   revision: number;
   /** The conversations the last overview listed, and any heard from since; null before the first. */
   listed: Set<string> | null;
@@ -532,7 +543,7 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
         const created: Session = {
           counts: new Map(),
-          quiet: new Map(),
+          newest: new Map(),
           revision: 0,
           listed: null,
           owned: new Set(),
@@ -624,7 +635,9 @@ const make = Effect.gen(function* () {
             const groupId = tagValue(event, "h");
             if (groupId && (event.kind === KIND.chat || event.kind === KIND.deletion)) {
               created.counts.delete(groupId);
-              created.quiet.delete(groupId);
+              if (event.kind === KIND.chat) noteNewest(created, [event]);
+              // It may be the newest that goes.
+              else created.newest.delete(groupId);
               created.revision++;
             }
             if (event.kind === KIND.groupMembers) {
@@ -724,6 +737,7 @@ const make = Effect.gen(function* () {
       }
     };
     tally(recent, true);
+    noteNewest(s, recent);
     // A busy room can fill the entire overview window. Recount only incomplete rooms,
     // respecting the relay's per-REQ filter cap and reusing counts until the room changes.
     for (let i = 0; i < missing.length; i += FILTERS_PER_REQUEST) {
@@ -736,7 +750,14 @@ const make = Effect.gen(function* () {
           limit: UNREAD_LIMIT,
         };
       });
-      tally(yield* s.connection.query(filters), false);
+      const found = yield* s.connection.query(filters);
+      tally(found, false);
+      noteNewest(s, found);
+    }
+    // Everything after the read cursor was looked at, so without news the last one read is the last.
+    for (const groupId of counts.keys()) {
+      const cursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
+      if (cursor && !s.newest.has(groupId)) s.newest.set(groupId, cursor);
     }
     return counts;
   });
@@ -860,16 +881,8 @@ const make = Effect.gen(function* () {
     // A live message or deletion during the queries invalidates the snapshot for later reads.
     if (revision === s.revision) s.counts = totals;
     // Without its real last message a quiet channel looks as old as itself, and the sidebar
-    // would hide one that was busy last week.
-    const quiet = new Map(s.quiet);
-    if (recentChats.length >= RECENT_LIMIT && (yield* pingFeatures).sidebar) {
-      const unknown = [...byGroup.keys()].filter(
-        (id) => !lastActivity.has(id) && !quiet.has(id) && !grantsByGroup.has(id),
-      );
-      const newest = yield* newestMessages(s.connection, unknown);
-      for (const id of unknown) quiet.set(id, newest.get(id)?.created_at ?? 0);
-      if (revision === s.revision) for (const [id, at] of quiet) s.quiet.set(id, at);
-    }
+    // would hide one that was busy last week. Counting what is unread already told which it was.
+    const activityKnown = (yield* pingFeatures).sidebar;
     for (const [groupId, meta] of byGroup) {
       const about = tagValue(meta, "about");
       const readCursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
@@ -913,7 +926,10 @@ const make = Effect.gen(function* () {
               ...(botThreads.has(groupId) ? { botThread: true } : {}),
             }
           : {}),
-        lastActivityAt: lastActivity.get(groupId) ?? (quiet.get(groupId) || meta.created_at),
+        lastActivityAt:
+          lastActivity.get(groupId) ??
+          (activityKnown ? s.newest.get(groupId)?.at : undefined) ??
+          meta.created_at,
       });
     }
     const peers = new Map<string, TeamRelayChatMessage>();
@@ -966,6 +982,7 @@ const make = Effect.gen(function* () {
     return {
       me: s.me,
       confidentialMode: permissions.confidentialMode,
+      ...(activityKnown ? { activityKnown } : {}),
       channels: channels.sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       confidentialPeers: [...peers]
         .map(([peer, message]) => ({
@@ -1677,18 +1694,33 @@ const make = Effect.gen(function* () {
       }
       case "markAllRead": {
         if (!(yield* pingFeatures).shortcuts) return yield* turnedOff;
-        const unread = (yield* overview).channels.filter(
-          (channel) =>
-            channel.member && channel.kind !== "t3_thread" && (channel.unreadCount ?? 0) > 0,
-        );
-        const newest = yield* newestMessages(
+        // Read up to what was here when this was asked for. What arrives meanwhile stays unread.
+        const startedAt = yield* nowSeconds;
+        const atStart = new Map(s.listed ? s.newest : []);
+        const unread = (yield* overview).channels
+          .filter(
+            (channel) =>
+              channel.member && channel.kind !== "t3_thread" && (channel.unreadCount ?? 0) > 0,
+          )
+          .map(({ groupId }) => groupId);
+        for (const groupId of unread) {
+          const newest = s.newest.get(groupId);
+          if (newest && newest.at <= startedAt && !atStart.has(groupId))
+            atStart.set(groupId, newest);
+        }
+        const earlier = yield* newestMessages(
           s.connection,
-          unread.map(({ groupId }) => groupId),
+          unread.filter((groupId) => !atStart.has(groupId)),
+          startedAt,
         );
-        const read = Array.from(
-          newest,
-          ([groupId, event]) => [groupId, { eventId: event.id, at: event.created_at }] as const,
-        );
+        noteNewest({ newest: atStart }, [...earlier.values()]);
+        const read = unread.flatMap((groupId) => {
+          const cursor = atStart.get(groupId);
+          const key = teamRelayConversationKey({ _tag: "group", groupId });
+          return cursor && cursor.at > (s.cursors.get(key)?.at ?? -1)
+            ? [[groupId, cursor] as const]
+            : [];
+        });
         yield* s.cursors.update(
           new Map(
             read.map(([groupId, cursor]) => [

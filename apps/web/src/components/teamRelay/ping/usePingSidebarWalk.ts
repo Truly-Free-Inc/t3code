@@ -66,6 +66,7 @@ export function usePingSidebarWalk({
           ? {
               settings: synced.settings,
               now: Date.now(),
+              activityKnown: overview.activityKnown === true,
               open: openConversationKeys(useSplitViewStore.getState().columns),
               drafts: new Set(drafts.map(({ key }) => key)),
               revealed: revealedSections(usePingSidebarStore.getState(), scope),

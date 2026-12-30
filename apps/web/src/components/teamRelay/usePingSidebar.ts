@@ -108,7 +108,7 @@ export function usePingSidebar(environmentId: EnvironmentId, scope: string) {
   return { on, layout, change, synced };
 }
 
-/** Scopes whose import is on its way: until it is saved, the document already shows it. */
+/** Scopes whose import is on its way. */
 const importing = new Set<string>();
 
 /**
@@ -136,7 +136,7 @@ export function usePingSidebarImport(
     reportFailure: false,
   });
   const entries = synced?.entries;
-  // Offline, this computer may not know yet what the others already have.
+  // Offline there is nothing to save it with; it goes ahead once syncing is back.
   const ready = !imported && (sync === "syncing" || sync === "unsupported");
   const run = useEffectEvent(async (current: PingStateEntries<"sidebar">) => {
     if (importing.has(scope)) return;
@@ -150,15 +150,15 @@ export function usePingSidebarImport(
       return;
     }
     importing.add(scope);
-    const result = await save({ environmentId, input: { doc: "sidebar", changes } });
+    const result = await save({ environmentId, input: { doc: "sidebar", changes, import: true } });
     importing.delete(scope);
     if (result._tag === "Success") {
       setImported(true);
       return;
     }
-    // After a conflict the document has changed, which brings this back with the new one.
     const error = squashAtomCommandFailure(result);
-    if (isTeamRelayError(error) && error.reason === "conflict") return;
+    // The relay went away just now; its return brings this back.
+    if (isTeamRelayError(error) && error.reason === "unreachable") return;
     toastManager.add({
       type: "error",
       title: gt`Couldn't bring over this device's sections`,
