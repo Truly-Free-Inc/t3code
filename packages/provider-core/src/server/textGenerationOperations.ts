@@ -8,10 +8,15 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import type {
+  PingSummaryGenerationInput,
+  PingSummaryGenerationResult,
+  ProviderTextGeneration,
+} from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
+  buildPingSummaryPrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
@@ -48,6 +53,8 @@ export interface Request<S extends Schema.Top> {
         readonly projectCwd: string;
       }
     | undefined;
+  /** The prompt holds other people's text: give the model no tools at all, reads included, or fail. */
+  readonly withoutTools?: boolean | undefined;
 }
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
@@ -68,6 +75,35 @@ export const withoutInvestigation =
     request.investigate
       ? Effect.fail(investigationUnsupported(request.operation, provider))
       : run(request);
+
+export const toolsUnavoidable = (operation: Operation, provider: string) =>
+  new TextGenerationError({
+    operation,
+    detail: `${provider} can't run without tools, which reading other people's messages needs. Choose another text generation model in Settings → Threads.`,
+  });
+
+/** For a runner whose agent keeps some tool whatever it's asked. */
+export const alwaysWithTools =
+  (provider: string, run: Runner): Runner =>
+  (request) =>
+    request.withoutTools
+      ? Effect.fail(toolsUnavoidable(request.operation, provider))
+      : run(request);
+
+/** The model numbers messages from 1; one it made up is dropped. */
+export const pingSummaryResult = (
+  generated: ReturnType<typeof buildPingSummaryPrompt>["outputSchema"]["Type"],
+  input: PingSummaryGenerationInput,
+): PingSummaryGenerationResult => ({
+  points: generated.points.flatMap((point) => {
+    const text = point.text.trim();
+    const messages = [...new Set(point.messages)]
+      .map((number) => number - 1)
+      .filter((index) => input.messages[index] !== undefined);
+    return text === "" ? [] : [{ text, messages }];
+  }),
+  modelSelection: input.modelSelection,
+});
 
 export const timeoutResponse =
   (request: Pick<Request<Schema.Top>, "operation" | "responseTimeout">) =>
@@ -248,7 +284,21 @@ export function fromRunner(
     });
   });
 
+  const generatePingSummary: ProviderTextGeneration["generatePingSummary"] = Effect.fn(
+    `${name}.generatePingSummary`,
+  )(function* (input) {
+    const generated = yield* run({
+      operation: "generatePingSummary",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      withoutTools: true,
+      ...buildPingSummaryPrompt(input),
+    });
+    return pingSummaryResult(generated, input);
+  });
+
   return {
+    generatePingSummary,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

@@ -47,6 +47,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
+  | "generatePingSummary"
   | "generateTranscriptionPostProcessing";
 
 const resolveInstance = (
@@ -217,6 +218,14 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         input.projectId,
         (service, modelSelection) => service.generateReviewGuide({ ...input, modelSelection }),
+      );
+    }),
+    generatePingSummary: Effect.fn("TextGeneration.generatePingSummary")(function (input) {
+      return generate(
+        "generatePingSummary",
+        input.modelSelection,
+        null,
+        (service, modelSelection) => service.generatePingSummary({ ...input, modelSelection }),
       );
     }),
     generateTranscriptionPostProcessing: Effect.fn(

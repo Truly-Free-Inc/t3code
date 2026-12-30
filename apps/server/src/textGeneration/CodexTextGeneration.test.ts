@@ -302,6 +302,29 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       ),
   );
 
+  it.effect("summarizes other people's messages without a shell or web search", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ points: [{ text: "Launch is Monday.", messages: [1] }] }),
+        launchArgs: "--config features.shell_tool=true --config 'web_search=\"live\"'",
+        requireArg:
+          '--config features.shell_tool=false --config features.tool_suggest=false --config features.unified_exec=false --config features.view_image=false --config web_search="disabled"',
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generatePingSummary({
+            cwd: process.cwd(),
+            reader: "Alice",
+            conversation: "general",
+            isThread: false,
+            messages: [{ from: "Bob", createdAt: 0, text: "Launch is Monday." }],
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(result.points).toEqual([{ text: "Launch is Monday.", messages: [0] }]);
+        }),
+    ),
+  );
+
   it.effect("does not generate when Codex cannot list its MCP servers", () =>
     withFakeCodexEnv(
       {

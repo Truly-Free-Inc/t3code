@@ -54,6 +54,8 @@ import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
 import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
+import { usePingLinkPreviews } from "./ping/PingLinkPreviews";
+import { PingSummaryDialog, usePingSummaries } from "./ping/PingSummaryDialog";
 import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { presenceOf } from "./teamRelayAvatar.logic";
 import {
@@ -132,6 +134,9 @@ export function TeamRelayConversationPane({
   });
   const [inviting, setInviting] = useState<{ readonly rootId?: string } | null>(null);
   const reader = useTeamRelayChatAction(environmentId);
+  const linkPreviews = usePingLinkPreviews(environmentId, conversation);
+  const canSummarize = usePingSummaries(environmentId, conversation);
+  const [summarizing, setSummarizing] = useState<{ readonly rootId: string | null } | null>(null);
   const conversationKey = teamRelayConversationKey(conversation);
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
@@ -427,6 +432,7 @@ export function TeamRelayConversationPane({
     },
     onDownload: (attachment) => void download(attachment),
     imagePreviews,
+    linkPreviews,
     onAnswer: (approval, decision, writeWindow) =>
       void act({
         _tag: "threadAction",
@@ -500,6 +506,7 @@ export function TeamRelayConversationPane({
       onJoin={() => channel && void refreshing({ _tag: "join", groupId: channel.groupId })}
       onSearch={onSearch}
       onDetails={() => setInfoOpen(true)}
+      onSummarize={canSummarize && channel ? () => setSummarizing({ rootId: null }) : undefined}
       threadOpen={threadRoot !== null}
     />
   );
@@ -766,6 +773,7 @@ export function TeamRelayConversationPane({
             onInvite={
               invite && !confidential ? () => setInviting({ rootId: threadRoot }) : undefined
             }
+            onSummarize={canSummarize ? () => setSummarizing({ rootId: threadRoot }) : undefined}
           />
         ) : null}
         {inviting && groupId !== null ? (
@@ -775,6 +783,18 @@ export function TeamRelayConversationPane({
             conversation={groupId}
             rootId={inviting.rootId}
             onClose={() => setInviting(null)}
+          />
+        ) : null}
+        {summarizing ? (
+          <PingSummaryDialog
+            environmentId={environmentId}
+            overview={overview}
+            conversation={conversation}
+            threadRootId={summarizing.rootId}
+            title={channelLabel}
+            items={items}
+            openedAt={boundary}
+            onClose={() => setSummarizing(null)}
           />
         ) : null}
         {infoOpen && channel ? (

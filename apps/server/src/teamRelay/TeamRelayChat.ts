@@ -50,7 +50,7 @@ import { type TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { agentTag, makeChatMessages } from "./chatMessages.ts";
+import { agentTag, LINK_PREVIEWS_TAG, makeChatMessages } from "./chatMessages.ts";
 import {
   editMetadataTags,
   giftWrapDm,
@@ -1478,6 +1478,7 @@ const make = Effect.gen(function* () {
             ["h", action.groupId],
             ["d", action.eventId],
             ["e", action.eventId],
+            ...(s.messages.hidesLinkPreviews(action.eventId) ? [[LINK_PREVIEWS_TAG, "off"]] : []),
           ],
           content: action.content,
         });

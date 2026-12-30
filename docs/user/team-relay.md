@@ -29,6 +29,23 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
+### Link previews
+
+Turn on **Link previews** under **Settings → Labs** to see a page's title, description and picture under a message that links to it. Up to three links in a message get one; links in code don't.
+
+The computer you're connected to visits the page, so the site sees that computer's internet address and roughly when a message with the link was shown, but not who you are. Everyone's own computer does this for the messages they see. Pages on private networks are never visited.
+
+- To hide the previews of a message you sent, for everyone, choose **Hide link previews** from its menu, or the **×** on one of them. **Show link previews** brings them back. It works from the computer you sent the message from.
+- To stop them for yourself, turn off **Show link previews** in **Settings → Ping**.
+
+### Summaries
+
+Turn on **Summaries** under **Settings → Labs**, then choose **Summarize** at the top of a channel, direct message or thread. Pick what's unread or the last 1 to 30 days.
+
+The messages are sent to the provider and model that write text such as thread titles, which you choose in **Settings → Threads**. The dialog names them before you start. The model gets no tools, and providers that can't run without tools say so instead. Each point links to the messages it comes from. Only you see the summary: it isn't posted or saved.
+
+Confidential messages never get previews or summaries.
+
 ## Share a thread
 
 Choose **Share in Ping** from a thread's menu or the command palette. Share with a person, a user group or a channel at one of four levels:

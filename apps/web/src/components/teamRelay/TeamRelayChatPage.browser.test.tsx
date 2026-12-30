@@ -60,6 +60,8 @@ vi.mock("~/state/teamRelay", () => ({
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
+    hidePingLinkPreviews: { permissionAtom: () => Atom.make(true) },
+    summarizePing: { permissionAtom: () => Atom.make(true) },
   },
 }));
 vi.mock("~/state/query", () => ({

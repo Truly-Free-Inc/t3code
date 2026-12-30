@@ -32,6 +32,7 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { createPingContentAtoms } from "./pingContent.ts";
 import { createPingStateAtoms } from "./pingState.ts";
 
 /**
@@ -84,6 +85,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     holds,
     ...chat,
     ...createPingStateAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
+    ...createPingContentAtoms(runtime, commandScheduler),
     personalSlack: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:personal-slack",
       tag: WS_METHODS.teamRelayPersonalSlack,

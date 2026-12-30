@@ -85,6 +85,7 @@
     "memoryMonitorMode": { "value": "off", "locked": true },
     "messagingDoNotDisturb": { "value": false, "locked": true },
     "messagingDoNotDisturbFromStatus": { "value": null, "locked": true },
+    "messagingLinkPreviews": { "value": true, "locked": true },
     "messagingReadReceipts": { "value": true, "locked": true },
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
     "offeredSourceControlProviders": { "value": {}, "locked": true },

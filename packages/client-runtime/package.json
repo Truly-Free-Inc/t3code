@@ -376,6 +376,10 @@
       "types": "./src/state/teamRelay.ts",
       "default": "./src/state/teamRelay.ts"
     },
+    "./state/ping-content": {
+      "types": "./src/state/pingContent.ts",
+      "default": "./src/state/pingContent.ts"
+    },
     "./state/ping-sidebar": {
       "types": "./src/state/pingSidebar.ts",
       "default": "./src/state/pingSidebar.ts"

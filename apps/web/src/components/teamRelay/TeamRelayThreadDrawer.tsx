@@ -2,7 +2,7 @@ import { draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, ScrollTextIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -39,6 +39,7 @@ export function TeamRelayThreadDrawer({
   onShowSource,
   onClose,
   onInvite,
+  onSummarize,
 }: {
   readonly drafts: RelayDrafts;
   readonly environmentId: EnvironmentId;
@@ -59,6 +60,8 @@ export function TeamRelayThreadDrawer({
   readonly onClose: () => void;
   /** Opens the thread invite form for a reply here. */
   readonly onInvite?: (() => void) | undefined;
+  /** Opens a summary of this thread; undefined where summaries are off. */
+  readonly onSummarize?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const [alsoToChannel, setAlsoToChannel] = useState(false);
@@ -98,6 +101,16 @@ export function TeamRelayThreadDrawer({
           </span>
           <span className="truncate text-messaging-muted text-sm">{channelName}</span>
         </h2>
+        {onSummarize ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`Summarize thread`}
+            onClick={onSummarize}
+          >
+            <ScrollTextIcon />
+          </Button>
+        ) : null}
         <Button
           size="icon-sm"
           variant="ghost"
