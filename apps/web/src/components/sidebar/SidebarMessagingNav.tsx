@@ -14,6 +14,7 @@ import { openMessagingDialog, type MessagingDialog } from "../teamRelay/messagin
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { channelTitle, displayName, parseConversationKey } from "../teamRelay/teamRelayChat.logic";
 import { TeamRelayConversationList } from "../teamRelay/TeamRelayConversationList";
+import { PingViewsNav } from "../teamRelay/ping/PingViewsNav";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { SidebarSearchRow } from "./SidebarSearchRow";
@@ -249,13 +250,16 @@ function SidebarConversations({
     openMessagingDialog(dialog, options);
   };
   return (
-    <TeamRelayConversationList
-      environmentId={environmentId}
-      overview={overview.data}
-      selected={selected}
-      searchQuery={searchQuery}
-      onSelect={onNavigate}
-      onDialog={openDialog}
-    />
+    <>
+      <PingViewsNav environmentId={environmentId} onNavigate={onNavigate} />
+      <TeamRelayConversationList
+        environmentId={environmentId}
+        overview={overview.data}
+        selected={selected}
+        searchQuery={searchQuery}
+        onSelect={onNavigate}
+        onDialog={openDialog}
+      />
+    </>
   );
 }
