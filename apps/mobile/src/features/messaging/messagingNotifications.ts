@@ -1,4 +1,9 @@
-import { pingNotify, type PingNotifySynced } from "@t3tools/client-runtime/state/ping-notify";
+import {
+  pingNotify,
+  type PingIncomingMessage,
+  type PingNotifySynced,
+} from "@t3tools/client-runtime/state/ping-notify";
+import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -9,7 +14,7 @@ import { Platform } from "react-native";
 
 import { environmentServerConfigsAtom } from "../../state/server";
 import { buildMessagingNotificationContent } from "./messagingNotificationContent";
-import { readMessagingPrefs } from "./messagingPrefsStore";
+import { arePhoneMutesImported, readMessagingPrefs } from "./messagingPrefsStore";
 import { messagingEnvironmentIdAtom, teamRelayEnvironment } from "./messagingState";
 
 const MESSAGING_ANDROID_CHANNEL_ID = "messaging-alerts";
@@ -82,7 +87,9 @@ export async function dismissMessagingNotifications(): Promise<void> {
 export function installMessagingNotifications(registry: AtomRegistry.AtomRegistry): () => void {
   let watching: { readonly environmentId: EnvironmentId; readonly stop: () => void } | null = null;
   let overview: TeamRelayChatOverview | null = null;
-  let synced: PingNotifySynced | null = null;
+  let synced: PingNotifySynced | "loading" | null = null;
+  /** What arrived, and when, before the synced choices were here to decide by. */
+  let waiting: Array<{ readonly event: PingIncomingMessage; readonly now: number }> = [];
   let lastSequence = 0;
   // Reconnecting replays recent messages, so what was already handled is remembered by id.
   const handled = new Set<string>();
@@ -92,11 +99,31 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     watching = null;
     overview = null;
     synced = null;
+    waiting = [];
     lastSequence = 0;
   };
 
   const watchEnvironment = (environmentId: EnvironmentId) => {
     stopWatching();
+    const decide = ({ event, now }: (typeof waiting)[number], choices: PingNotifySynced | null) => {
+      if (overview === null) return;
+      const serverConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
+      const settings = {
+        global: "dms-and-mentions",
+        overrides: readMessagingPrefs().notifyOverrides,
+        doNotDisturb: serverConfig?.settings.messagingDoNotDisturb === true,
+        mutesImported: arePhoneMutesImported(pingScope(environmentId, overview.me)),
+        synced: choices,
+      } as const;
+      if (pingNotify({ overview, event, settings, now })?.alert !== true) return;
+      void scheduleLocalMessagingNotification({
+        stillWatching: () => watching?.environmentId === environmentId,
+        environmentId,
+        overview,
+        conversationKey: event.key,
+        message: event.message,
+      }).catch(() => undefined);
+    };
     const stopOverview = registry.subscribe(
       teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
       (result) => {
@@ -108,6 +135,10 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       teamRelayEnvironment.pingNotifySynced(environmentId),
       (value) => {
         synced = value;
+        if (value === "loading") return;
+        const held = waiting;
+        waiting = [];
+        for (const item of held) decide(item, value);
       },
       { immediate: true },
     );
@@ -129,23 +160,10 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
           if (handled.size <= HANDLED_LIMIT) break;
           handled.delete(id);
         }
-        const serverConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
-        const settings = {
-          global: "dms-and-mentions",
-          overrides: readMessagingPrefs().notifyOverrides,
-          doNotDisturb: serverConfig?.settings.messagingDoNotDisturb === true,
-          synced,
-        } as const;
         const now = Date.now() / 1000;
         for (const event of fresh) {
-          if (pingNotify({ overview, event, settings, now })?.alert !== true) continue;
-          void scheduleLocalMessagingNotification({
-            stillWatching: () => watching?.environmentId === environmentId,
-            environmentId,
-            overview,
-            conversationKey: event.key,
-            message: event.message,
-          }).catch(() => undefined);
+          if (synced === "loading") waiting.push({ event, now });
+          else decide({ event, now }, synced);
         }
       },
       { immediate: true },

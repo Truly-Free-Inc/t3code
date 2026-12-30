@@ -39,7 +39,14 @@ export function MessagingNotifyMenu({
   const gt = useGT();
   const global = useClientSettings((settings) => settings.messagingNotifications);
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
-  const level = pingConversationLevel({ key: conversationKey, kind, global, overrides, muted });
+  const level = pingConversationLevel({
+    key: conversationKey,
+    kind,
+    global,
+    overrides,
+    muted,
+    mutesImported: true,
+  });
   // The default needs no entry, so a later change to the global setting still applies.
   const fallback = messagingConversationLevel({
     key: conversationKey,

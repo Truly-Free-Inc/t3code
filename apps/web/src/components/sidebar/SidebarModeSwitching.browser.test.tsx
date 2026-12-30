@@ -301,6 +301,8 @@ describe("SidebarModeSwitching (Stream S1)", () => {
       using commands = new DisposableStack();
       commands.defer(installCommandPaletteCommands(router, { keybindings: () => keybindings }));
 
+      // Left from before; it must not stand in for what the shortcut shows.
+      useSidebarModeStore.getState().setSearchQuery("messaging", "channel-2");
       await userEvent.keyboard("{Control>}{Alt>}{Shift>}u{/Shift}{/Alt}{/Control}");
       if (!shortcuts) {
         expect(useSidebarModeStore.getState().mode).toBe("code");

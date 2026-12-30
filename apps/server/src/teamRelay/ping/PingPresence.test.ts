@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  ALICE,
   ALICE_KEY,
   ALICE_LAPTOP_KEY,
   BOB_KEY,
@@ -60,6 +61,8 @@ const openComputer = Effect.fnUntraced(function* (
   return {
     ping,
     chat: Context.get(context, TeamRelayChat.TeamRelayChat),
+    /** Without waiting for the other computer to hear of it. */
+    setNow: service.updateSettings,
     set: (patch: Parameters<typeof service.updateSettings>[0]) =>
       service.updateSettings(patch).pipe(Effect.andThen(settle)),
     away: service.getSettings.pipe(Effect.map((current) => current.messagingAway)),
@@ -108,6 +111,54 @@ describe("PingPresence", () => {
         yield* laptop.set({ messagingAway: true });
         expect(yield* desktop.away).toBe(true);
         expect(yield* desktop.dnd).toEqual([true, { until }]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps Do Not Disturb from one computer and Away from another set at the same time",
+    () =>
+      withRelay((fake) =>
+        Effect.gen(function* () {
+          const desktop = yield* openComputer(fake, ALICE_KEY);
+          const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+          yield* desktop.setNow({ messagingDoNotDisturb: true });
+          yield* laptop.set({ messagingAway: true });
+          yield* settle;
+          for (const computer of [desktop, laptop])
+            expect([yield* computer.dnd, yield* computer.away]).toEqual([[true, null], true]);
+        }),
+      ),
+  );
+
+  it.effect("keeps a longer Do Not Disturb when an older end passes on another computer", () =>
+    withRelay((fake) =>
+      Effect.gen(function* () {
+        const at = (seconds: number) =>
+          DateTime.formatIso(DateTime.makeUnsafe((NOW + seconds) * 1000));
+        const timed = (until: string) => ({
+          messagingDoNotDisturb: true,
+          messagingDoNotDisturbFromStatus: { until, timed: true as const },
+        });
+        const desktop = yield* openComputer(fake, ALICE_KEY);
+        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+        yield* desktop.set(timed(at(60)));
+        expect(yield* laptop.dnd).toEqual([true, { until: at(60), timed: true }]);
+        // The desktop is away for a moment when the laptop makes it longer.
+        fake.setUnreachable(true);
+        yield* fake.drop(ALICE);
+        yield* laptop.set(timed(at(3_600)));
+        yield* TestClock.setTime((NOW + 60) * 1000);
+        // What `TeamRelayPeople` does there when the end it knows of passes.
+        yield* desktop.set({
+          messagingDoNotDisturb: false,
+          messagingDoNotDisturbFromStatus: null,
+        });
+        fake.setUnreachable(false);
+        yield* TestClock.adjust("1 minute");
+        yield* settle;
+        for (const computer of [desktop, laptop])
+          expect(yield* computer.dnd).toEqual([true, { until: at(3_600), timed: true }]);
       }),
     ),
   );
@@ -162,7 +213,7 @@ describe("keywords", () => {
         expect(yield* counts).toEqual([2, 0]);
         yield* desktop.ping.update({
           doc: "notifications",
-          changes: [{ id: "prefs", value: { keywords: ["deploy"] } }],
+          changes: [{ id: "keywords", value: { words: ["deploy"] } }],
         });
         yield* settle;
         expect(yield* counts).toEqual([2, 1]);

@@ -1,4 +1,4 @@
-import type { PingNotificationPrefs, PingNotificationSchedule } from "@t3tools/contracts/pingState";
+import type { PingNotificationSchedule } from "@t3tools/contracts/pingState";
 import type { TeamRelayChatChannel, TeamRelayChatMessage } from "@t3tools/contracts/teamRelayChat";
 import { pingKeywordMatcher } from "@t3tools/shared/pingKeywords";
 import { describe, expect, it } from "vite-plus/test";
@@ -9,7 +9,9 @@ import {
   notificationPrefsChange,
   pingNotify,
   pingPausePresets,
+  readPingNotificationPrefs,
   type PingIncomingMessage,
+  type PingNotificationPrefs,
   type PingNotifySettings,
 } from "./pingNotify.ts";
 
@@ -86,6 +88,7 @@ describe("pingNotify", () => {
         global: "dms-and-mentions",
         overrides: {},
         doNotDisturb: false,
+        mutesImported: true,
         synced: null,
         ...settings,
       },
@@ -159,6 +162,14 @@ describe("pingNotify", () => {
     expect(reason("g:general", { content: "who is on  call?" }, { synced: on })).toBe("keyword");
     expect(reason("g:general", { content: "redeployed" }, { synced: on })).toBeNull();
     expect(reason("g:general", { content: "the deploy is out" })).toBeNull();
+    // The server can't count these in a confidential message, so no client does.
+    expect(
+      reason(
+        `c:${PEER}`,
+        { author: PEER, content: "deploy" },
+        { synced: on, overrides: { [`c:${PEER}`]: "mentions" } },
+      ),
+    ).toBeNull();
     // Mine stay mine, whatever they say.
     expect(reason("g:general", { author: ME, content: "deploy" }, { synced: on })).toBeNull();
   });
@@ -183,6 +194,14 @@ describe("pingNotify", () => {
     expect(
       decide("g:ann-dm", {}, { overrides, synced: synced({}, { "g:ann-dm": false }) }),
     ).toEqual({ reason: "dm", alert: true });
+    // Its own mute stands until it was brought over, and then only where nobody unmuted it.
+    expect(
+      decide(
+        "g:ann-dm",
+        {},
+        { overrides, synced: synced({}, { "g:ann-dm": false }), mutesImported: false },
+      ),
+    ).toBeNull();
   });
 
   it("counts but doesn't alert during Do Not Disturb, a pause and outside the schedule", () => {
@@ -259,6 +278,11 @@ describe("keywords and preferences", () => {
       "Release notes",
       "release",
     ]);
+    // An accent of its own is the same letter; what is marked is the text as it was sent.
+    const apart = "Un café".normalize("NFD") + " ici";
+    expect(found(["café"], apart)).toEqual(["café".normalize("NFD")]);
+    expect(found(["café".normalize("NFD")], "Élan, café")).toEqual(["café"]);
+    expect(found(["cafe"], apart)).toEqual([]);
     expect(pingKeywordMatcher(["  "])).toBeNull();
   });
 
@@ -275,16 +299,25 @@ describe("keywords and preferences", () => {
     ]);
   });
 
-  it("changes one preference and keeps the others", () => {
+  it("keeps a pause, a schedule and keywords that different computers set at the same time", () => {
     const schedule = { days: [1], from: "09:00", to: "17:00", timeZone: "UTC" };
-    const entries = {
-      prefs: { id: "prefs", value: { schedule, pausedUntil: 5, keywords: ["a"] }, updatedAt: 1 },
-    } as const;
-    expect(notificationPrefsChange(entries, { pausedUntil: undefined })).toEqual([
-      { id: "prefs", value: { schedule, keywords: ["a"] } },
-    ]);
-    expect(notificationPrefsChange(entries, { keywords: [" b ", "B", ""] })).toEqual([
-      { id: "prefs", value: { schedule, pausedUntil: 5, keywords: ["b"] } },
+    const saved = [
+      notificationPrefsChange({ schedule }),
+      notificationPrefsChange({ pausedUntil: 5 }),
+      notificationPrefsChange({ keywords: [" deploy ", "Deploy", ""] }),
+    ].flatMap((changes, updatedAt) =>
+      changes.map((change) => [change.id, { ...change, updatedAt }] as const),
+    );
+    expect(readPingNotificationPrefs(Object.fromEntries(saved))).toEqual({
+      schedule,
+      pausedUntil: 5,
+      keywords: ["deploy"],
+    });
+  });
+
+  it("takes a pause away without touching the rest", () => {
+    expect(notificationPrefsChange({ pausedUntil: undefined })).toEqual([
+      { id: "pause", value: null },
     ]);
   });
 });

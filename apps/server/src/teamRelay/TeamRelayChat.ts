@@ -60,7 +60,7 @@ import { type TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { agentTag, makeChatMessages } from "./chatMessages.ts";
+import { agentTag, LINK_PREVIEWS_TAG, makeChatMessages } from "./chatMessages.ts";
 import {
   editMetadataTags,
   giftWrapDm,
@@ -109,6 +109,7 @@ import {
   setEmoji,
 } from "./ping/PingEmoji.ts";
 import { COMMAND_TOPIC, readCommands, sendToBot } from "./ping/PingBotCommands.ts";
+import { publishMessageEdit } from "./ping/pingMessageEdits.ts";
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { newestMessages } from "./ping/newestMessages.ts";
@@ -176,8 +177,13 @@ export class TeamRelayChat extends Context.Service<
   }
 >()("t3/teamRelay/TeamRelayChat") {}
 
+/** Which relay a computer is signed in to, and as whom. */
+export const relayAccount = (credentials: { readonly url: string; readonly pubkey: string }) =>
+  `${credentials.url}|${credentials.pubkey}`;
+
 export interface PersonSession {
   readonly me: string;
+  readonly account: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
   /** Every active key of this person, one per computer, this server's first; asks the relay. */
@@ -186,6 +192,8 @@ export interface PersonSession {
   readonly channelReadAt: (id: string) => number;
   /** The words that count as a mention of this person when a channel message has one. */
   readonly countKeywords: (keywords: ReadonlyArray<string>) => Effect.Effect<void>;
+  /** Held while an edit is built from the message's newest one and published. */
+  readonly editing: Semaphore.Semaphore;
 }
 
 export interface AgentPost {
@@ -401,6 +409,7 @@ interface Session {
   readonly me: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
+  readonly editing: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   readonly messages: ReturnType<typeof makeChatMessages>;
   readonly cursors: Effect.Success<ReturnType<typeof openReadCursors>>;
@@ -642,8 +651,16 @@ const make = Effect.gen(function* () {
   /** The open session for the current URL and key, reconnecting when either changed or it closed. */
   const session = lock.withPermits(1)(
     Effect.gen(function* () {
-      const credentials = yield* relay.credentials;
-      const key = `${credentials.url}|${credentials.pubkey}`;
+      const credentials = yield* relay.credentials.pipe(
+        Effect.tapError(({ reason }) => {
+          // Signed out: nothing may go on listening on the relay it was on.
+          if (reason !== "not-configured" || !current) return Effect.void;
+          const { scope } = current;
+          current = null;
+          return Scope.close(scope, Exit.void);
+        }),
+      );
+      const key = relayAccount(credentials);
       if (current && current.open && current.key === key) return current;
       if (current) yield* Scope.close(current.scope, Exit.void);
       current = null;
@@ -685,6 +702,7 @@ const make = Effect.gen(function* () {
           me: connection.pubkey,
           secretKey: credentials.secretKey,
           connection,
+          editing: yield* Semaphore.make(1),
           scope,
           open: true,
           confidential: new Map(),
@@ -2095,6 +2113,20 @@ const make = Effect.gen(function* () {
         return { groupId: destination.groupId, eventId: event.id };
       }
       case "edit": {
+        if ((yield* features)?.linkPreviews) {
+          const { id } = yield* publishMessageEdit(s, action, (latest) =>
+            Effect.map(customTags(s, action.content), (emoji) => ({
+              tags: [
+                ...emoji,
+                ...(latest?.tags.filter(
+                  ([name, value]) => name === LINK_PREVIEWS_TAG && value === "off",
+                ) ?? []),
+              ],
+              content: action.content,
+            })),
+          );
+          return { eventId: id };
+        }
         const event = yield* publishAs(s, {
           kind: KIND.messageEdit,
           tags: [
@@ -2444,8 +2476,10 @@ const make = Effect.gen(function* () {
   const personSession = session.pipe(
     Effect.map((s): PersonSession => ({
       me: s.me,
+      account: s.key,
       secretKey: s.secretKey,
       connection: s.connection,
+      editing: s.editing,
       channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
       countKeywords: (keywords) =>
         Effect.suspend(() => {

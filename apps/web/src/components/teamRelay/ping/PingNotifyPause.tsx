@@ -1,9 +1,9 @@
 import {
   pingPausePresets,
   pingQuiet,
+  type PingNotificationPrefs,
   type PingPausePreset,
 } from "@t3tools/client-runtime/state/ping-notify";
-import type { PingNotificationPrefs } from "@t3tools/contracts/pingState";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { BellIcon, BellOffIcon, CalendarClockIcon, ClockIcon, Settings2Icon } from "lucide-react";

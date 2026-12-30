@@ -1,3 +1,5 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import type { PingStateEntries } from "@t3tools/contracts/pingState";
 import {
   pingConversationLevel,
   pingNotify,
@@ -15,7 +17,7 @@ import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contr
 import type { TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, type M, mSource, msg, type Msg, onLocaleChange } from "gt-react";
@@ -118,6 +120,7 @@ function messagingNotificationContent(
   };
 }
 
+type IncomingEvent = TeamRelayIncomingState["events"][number];
 type Result<A> = AsyncResult.AsyncResult<A, unknown>;
 
 /** What the notifier reads and drives; tests pass their own instead of mocking modules. */
@@ -134,13 +137,18 @@ export interface MessagingNotifierDeps {
   readonly status: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayStatus>>;
   readonly overview: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayChatOverview>>;
   readonly incoming: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayIncomingState>>;
+  readonly subscribedAt?: (id: EnvironmentId) => Atom.Atom<number | undefined>;
+  readonly later?: (environmentId: EnvironmentId) => Atom.Atom<PingStateEntries<"later"> | null>;
+  readonly scheduled?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<PingStateEntries<"scheduled"> | null>;
   readonly setBadge: (count: number) => void;
   readonly playSound: () => void;
   readonly toast: Pick<typeof toastManager, "add" | "close">;
   /** Seconds since the epoch. */
   readonly now: () => number;
   /** Mutes, pause, schedule and keywords; null while that server's `notifications` flag is off. */
-  readonly synced: (environmentId: EnvironmentId) => Atom.Atom<PingNotifySynced | null>;
+  readonly synced: (environmentId: EnvironmentId) => Atom.Atom<PingNotifySynced | "loading" | null>;
   /** That server's Do Not Disturb: messages still count, but nothing pops up or sounds. */
   readonly doNotDisturb?: (environmentId: EnvironmentId) => boolean;
 }
@@ -156,6 +164,25 @@ const defaultDeps: MessagingNotifierDeps = {
       environmentId,
       input: { conversation: null, incoming: true },
     }),
+  subscribedAt: (id) =>
+    Atom.make((get) => {
+      const config = get(environmentPresentations.serverConfigsAtom).get(id);
+      return isPingFeatureOn(config, "later") || isPingFeatureOn(config, "scheduledSend")
+        ? get(teamRelayEnvironment.pingSubscribedAt(id))
+        : undefined;
+    }),
+  later: (id) =>
+    Atom.make((get) =>
+      isPingFeatureOn(get(environmentPresentations.serverConfigsAtom).get(id), "later")
+        ? get(teamRelayEnvironment.pingDocument(id, "later"))
+        : null,
+    ),
+  scheduled: (id) =>
+    Atom.make((get) =>
+      isPingFeatureOn(get(environmentPresentations.serverConfigsAtom).get(id), "scheduledSend")
+        ? get(teamRelayEnvironment.pingDocument(id, "scheduled"))
+        : null,
+    ),
   setBadge: (count) => setNotificationBadge(count, "messaging"),
   playSound: () =>
     void playNotificationSound("input", () =>
@@ -168,13 +195,17 @@ const defaultDeps: MessagingNotifierDeps = {
 
 let notificationSequence = 0;
 
+/** How many decided messages to remember, so that hearing of one again doesn't announce it twice. */
+const HANDLED_LIMIT = 500;
+
 /**
  * Shows one Ping notice the way the person set up: a sound, then a toast here or a system
- * notification, which it returns. It asks nothing about Do Not Disturb, a pause or the schedule:
- * those silence messages (`pingNotify` decides that), never something the person asked to be told.
+ * notification, which it returns. Whether to show it is up to the caller: `pingNotify` for a
+ * message. A mute, a pause and the schedule don't hold back what the person asked to be told.
  */
 function showPingNotice(
   notice: {
+    readonly type?: "error" | "info";
     readonly title: string;
     readonly body: string;
     /** A new system notification replaces the one with the same tag. */
@@ -183,14 +214,14 @@ function showPingNotice(
   },
   deps: Pick<MessagingNotifierDeps, "getSettings" | "playSound" | "toast"> = defaultDeps,
 ): Notification | null {
-  const { title, body, onOpen } = notice;
+  const { type = "info", title, body, onOpen } = notice;
   const settings = deps.getSettings();
   const mode = settings.notificationMode;
   if (hasNotificationSound(mode)) deps.playSound();
   const focused = document.visibilityState === "visible" && document.hasFocus();
   if (focused && settings.inAppNotificationsEnabled) {
     const toastId = deps.toast.add({
-      type: "info",
+      type,
       title,
       description: body,
       data: {
@@ -239,7 +270,6 @@ function showPingNotice(
  * Turns new Messaging messages into the same sounds, toasts and system notifications threads
  * use, and adds Messaging's unread count to the dock badge. Message text is never logged.
  */
-
 export function startMessagingNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
@@ -256,7 +286,11 @@ export function startMessagingNotifications(
   const pending = new Map<string, PendingConversation>();
   let watching: { environmentId: EnvironmentId; stop: () => void } | null = null;
   let overview: TeamRelayChatOverview | null = null;
-  let synced: PingNotifySynced | null = null;
+  let synced: PingNotifySynced | "loading" | null = null;
+  /** What arrived, and when, before the synced choices were here to decide by. */
+  let waiting: Array<{ readonly event: IncomingEvent; readonly now: number }> = [];
+  // Kept while notifications are off: turning them on hears of recent messages again.
+  const handled = new Set<string>();
   /**
    * Messages that notified after the overview counted unread: conversation key → message id →
    * sent at. The overview's next count covers those up to its newest activity.
@@ -273,6 +307,8 @@ export function startMessagingNotifications(
   };
 
   const updateBadge = () => {
+    // Which conversations are muted isn't known yet, so the badge stays as it is.
+    if (synced === "loading") return;
     const settings = getSettings();
     if (
       overview === null ||
@@ -292,6 +328,7 @@ export function startMessagingNotifications(
         global: settings.messagingNotifications,
         overrides: settings.messagingConversationNotify,
         muted: synced?.muted.get(key),
+        mutesImported: true,
       });
       const arrived = arrivedSinceCount.get(key)?.size ?? 0;
       if (level !== "nothing") total += (channel.unreadCount ?? 0) + arrived;
@@ -340,34 +377,60 @@ export function startMessagingNotifications(
     if (notification) pending.set(key, { notification, count, at: message.createdAt });
   };
 
-  const onIncoming = (state: TeamRelayIncomingState) => {
+  const decide = (
+    environmentId: EnvironmentId,
+    event: IncomingEvent,
+    now: number,
+    choices: PingNotifySynced | null,
+  ) => {
+    if (overview === null || !enabled()) return;
+    const isNew = !handled.has(event.message.id);
+    handled.add(event.message.id);
+    for (const id of handled) {
+      if (handled.size <= HANDLED_LIMIT) break;
+      handled.delete(id);
+    }
+    const settings = getSettings();
+    const decision = pingNotify({
+      overview,
+      event,
+      settings: {
+        global: settings.messagingNotifications,
+        overrides: settings.messagingConversationNotify,
+        doNotDisturb: doNotDisturb(environmentId),
+        mutesImported: true,
+        synced: choices,
+      },
+      now,
+    });
+    if (decision === null || isMessagingConversationOnScreen(event.key)) return;
+    const counted = overview.channels.find((c) => `g:${c.groupId}` === event.key);
+    if (counted === undefined || event.message.createdAt > counted.lastActivityAt) {
+      const arrived = arrivedSinceCount.get(event.key) ?? new Map<string, number>();
+      arrived.set(event.message.id, event.message.createdAt);
+      arrivedSinceCount.set(event.key, arrived);
+    }
+    if (decision.alert && isNew) present(event.key, event.message);
+  };
+
+  const onIncoming = (environmentId: EnvironmentId, state: TeamRelayIncomingState) => {
     // A new subscription after a reconnect numbers from zero again.
     if (state.sequence < lastSequence) lastSequence = 0;
-    const settings = getSettings();
     for (const event of state.events) {
       if (event.sequence <= lastSequence) continue;
       lastSequence = event.sequence;
-      if (overview === null || !enabled()) continue;
-      const decision = pingNotify({
-        overview,
-        event,
-        settings: {
-          global: settings.messagingNotifications,
-          overrides: settings.messagingConversationNotify,
-          doNotDisturb: watching !== null && doNotDisturb(watching.environmentId),
-          synced,
-        },
-        now: deps.now(),
-      });
-      if (decision === null || isMessagingConversationOnScreen(event.key)) continue;
-      const counted = overview.channels.find((c) => `g:${c.groupId}` === event.key);
-      if (counted === undefined || event.message.createdAt > counted.lastActivityAt) {
-        const arrived = arrivedSinceCount.get(event.key) ?? new Map<string, number>();
-        arrived.set(event.message.id, event.message.createdAt);
-        arrivedSinceCount.set(event.key, arrived);
-      }
-      if (decision.alert) present(event.key, event.message);
+      if (synced === "loading") waiting.push({ event, now: deps.now() });
+      else decide(environmentId, event, deps.now(), synced);
     }
+    updateBadge();
+  };
+
+  const onSynced = (environmentId: EnvironmentId, next: PingNotifySynced | "loading" | null) => {
+    synced = next;
+    if (next === "loading") return;
+    const held = waiting;
+    waiting = [];
+    for (const { event, now } of held) decide(environmentId, event, now, next);
     updateBadge();
   };
 
@@ -394,21 +457,116 @@ export function startMessagingNotifications(
           const connected = valueOf(result)?.state === "connected";
           if (!connected || subscribed) return;
           subscribed = true;
+          const subscribedAt = deps.subscribedAt?.(environmentId);
+          // The first one, on the server's clock. A reconnect subscribes again, and what happened
+          // while the connection was down is still news here.
+          let started: number | undefined;
+          let watchingAlerts = false;
+          const watchAlerts = () => {
+            const seen = new Map<string, number>();
+            const alert = (
+              key: string,
+              stamp: number,
+              at: number,
+              body: string,
+              failed: boolean,
+            ) => {
+              if (seen.get(key) === stamp) return;
+              seen.set(key, stamp);
+              started ??= subscribedAt && registry.get(subscribedAt);
+              if (
+                started === undefined ||
+                at < started ||
+                doNotDisturb(environmentId) ||
+                !enabled()
+              )
+                return;
+              pending.get(key)?.notification?.close();
+              const notification = showPingNotice(
+                {
+                  type: failed ? "error" : "info",
+                  title: failed ? m(msg("Scheduled message failed")) : m(msg("Ping reminder")),
+                  body,
+                  tag: `messaging:${key}`,
+                  onOpen: () => {
+                    pending.delete(key);
+                    syncSidebarModeForSection("messaging");
+                    void router.navigate(
+                      failed ? { to: "/ping/drafts", hash: "scheduled" } : { to: "/ping/later" },
+                    );
+                  },
+                },
+                deps,
+              );
+              if (notification) pending.set(key, { notification, count: 1, at: at / 1000 });
+            };
+            if (subscribedAt)
+              stops.push(
+                registry.subscribe(subscribedAt, (at) => (started ??= at), { immediate: true }),
+              );
+            if (deps.later)
+              stops.push(
+                registry.subscribe(
+                  deps.later(environmentId),
+                  (entries) => {
+                    for (const { id, value, updatedAt } of Object.values(entries ?? {})) {
+                      if (
+                        value?.state === "in_progress" &&
+                        value.notifiedBy &&
+                        value.notifiedBy === overview?.me &&
+                        value.remindAt !== undefined &&
+                        !value.conversationKey?.startsWith("c:")
+                      )
+                        alert(
+                          "later:" + id,
+                          value.remindAt,
+                          updatedAt,
+                          value.text || m(msg("Open Later to see your saved message.")),
+                          false,
+                        );
+                    }
+                  },
+                  { immediate: true },
+                ),
+              );
+            if (deps.scheduled)
+              stops.push(
+                registry.subscribe(
+                  deps.scheduled(environmentId),
+                  (entries) => {
+                    for (const { id, value, updatedAt } of Object.values(entries ?? {})) {
+                      if (value?.state === "failed" && value.hostKey === overview?.me)
+                        alert(
+                          "scheduled:" + id,
+                          updatedAt,
+                          updatedAt,
+                          value.error || m(msg("No room to send.")),
+                          true,
+                        );
+                    }
+                  },
+                  { immediate: true },
+                ),
+              );
+          };
           stops.push(
             // Before the messages, so the first one already knows what is muted.
             registry.subscribe(
               deps.synced(environmentId),
-              (value) => {
-                synced = value;
-                updateBadge();
-              },
+              (value) => onSynced(environmentId, value),
               { immediate: true },
             ),
             registry.subscribe(
               deps.overview(environmentId),
               (overviewResult) => {
                 const value = valueOf(overviewResult);
-                if (value !== null) onOverview(value);
+                if (value !== null) {
+                  onOverview(value);
+                  if (!watchingAlerts) {
+                    watchingAlerts = true;
+                    watchAlerts();
+                  }
+                }
               },
               { immediate: true },
             ),
@@ -416,7 +574,7 @@ export function startMessagingNotifications(
               deps.incoming(environmentId),
               (incomingResult) => {
                 const value = valueOf(incomingResult);
-                if (value !== null) onIncoming(value);
+                if (value !== null) onIncoming(environmentId, value);
               },
               { immediate: true },
             ),
@@ -435,6 +593,7 @@ export function startMessagingNotifications(
     arrivedSinceCount.clear();
     overview = null;
     synced = null;
+    waiting = [];
     lastSequence = 0;
     deps.setBadge(0);
   };

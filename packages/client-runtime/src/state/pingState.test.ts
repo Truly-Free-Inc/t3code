@@ -290,6 +290,55 @@ describe("Ping state on a client", () => {
     }),
   );
 
+  it.effect("waits for the notification choices, but not forever", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const { ping, registry, config } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        update: () => Effect.die("unused"),
+      });
+      const notifying = (notifications: boolean) => {
+        const base = configWith(false);
+        const pingFeatures = { ...base.settings.pingFeatures, notifications };
+        return { ...base, settings: { ...base.settings, pingFeatures } } as ServerConfig;
+      };
+      registry.set(config, notifying(false));
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(ping.pingNotifySynced(DESK), (synced) => Queue.offerUnsafe(seen, synced), {
+        immediate: true,
+      });
+      expect(yield* Queue.take(seen)).toBeNull();
+
+      registry.set(config, notifying(true));
+      expect(yield* Queue.take(seen)).toBe("loading");
+      yield* TestClock.adjust("9 seconds");
+      expect(yield* Queue.size(seen)).toBe(0);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(seen)).toEqual({ muted: new Map(), prefs: null });
+
+      // It came after all.
+      yield* Queue.offer(events, {
+        _tag: "snapshot",
+        sync: "syncing",
+        docs: [
+          {
+            doc: "sidebar",
+            entries: [{ id: "mute:g:launch", value: { muted: true }, updatedAt: 1 }],
+          },
+          {
+            doc: "notifications",
+            entries: [{ id: "keywords", value: { words: ["deploy"] }, updatedAt: 1 }],
+          },
+        ],
+      });
+      yield* Queue.take(seen);
+      expect(registry.get(ping.pingNotifySynced(DESK))).toEqual({
+        muted: new Map([["g:launch", true]]),
+        prefs: { keywords: ["deploy"] },
+      });
+    }),
+  );
+
   it.effect("asks nothing more while every flag is off, until one turns on", () =>
     Effect.gen(function* () {
       const asked = yield* Queue.unbounded<string>();
@@ -325,6 +374,59 @@ describe("Ping state on a client", () => {
       registry.set(config, configWith(true));
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(asked)).toBe(0);
+    }),
+  );
+
+  it.effect("rereads a draft after another computer wins a discard", () =>
+    Effect.gen(function* () {
+      let version = 7;
+      const id = "g:general";
+      const { ping, registry } = yield* openClient({
+        events: () =>
+          Stream.concat(
+            Stream.succeed<PingStateEvent>({
+              _tag: "snapshot",
+              sync: "syncing",
+              docs: [
+                {
+                  doc: "drafts",
+                  entries: [
+                    {
+                      id,
+                      updatedAt: version,
+                      value: { updatedAt: version, text: "draft " + version, attachments: [] },
+                    },
+                  ],
+                },
+              ],
+            }),
+            Stream.never,
+          ),
+        update: () =>
+          Effect.fail(new TeamRelayError({ reason: "conflict", detail: "It changed." })),
+      });
+      const row = ping.pingEntry(DESK, "drafts", id);
+      const seen = yield* Queue.unbounded<string>();
+      const documents: unknown[] = [];
+      registry.subscribe(ping.pingDocument(DESK, "drafts"), (doc) => documents.push(doc));
+      registry.subscribe(row, (entry) => {
+        if (entry) Queue.offerUnsafe(seen, entry.value.text);
+      });
+      expect(yield* Queue.take(seen)).toBe("draft 7");
+      version = 9;
+      yield* Effect.flip(
+        ping.updatePingState.run(registry, {
+          environmentId: DESK,
+          input: {
+            doc: "drafts",
+            changes: [{ id, expectedUpdatedAt: 7, value: null }],
+          },
+        }),
+      );
+      // Rolling back the optimistic discard restores the previous text until the fresh snapshot.
+      expect(yield* Queue.take(seen)).toBe("draft 7");
+      expect(yield* Queue.take(seen)).toBe("draft 9");
+      expect(documents.slice(1)).not.toContain(null);
     }),
   );
 

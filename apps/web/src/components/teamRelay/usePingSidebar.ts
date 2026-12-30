@@ -36,10 +36,13 @@ import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
+import type { unreadOf } from "./teamRelayChat.logic";
+import { useLaterMessages } from "./ping/PingLaterSync";
 
 const savedSchema = Schema.Array(SavedMessagingItem);
 
-export function useSavedMessages(scope: string) {
+export function useSavedMessages(scope: string, environmentId: EnvironmentId) {
+  const relay = useLaterMessages(environmentId);
   const [saved, setSaved] = useLocalStorage(
     "ping-saved:" + scope,
     EMPTY_MESSAGING_PREFS.savedMessages,
@@ -50,7 +53,13 @@ export function useSavedMessages(scope: string) {
       (savedMessages) =>
         toggleSavedMessage({ ...EMPTY_MESSAGING_PREFS, savedMessages }, entry).prefs.savedMessages,
     );
-  return { saved, toggleSaved };
+  return {
+    local: saved,
+    saved: relay.later ? relay.synced : saved,
+    toggleSaved: relay.later ? relay.toggle : toggleSaved,
+    remind: relay.remind,
+    dialog: relay.dialog,
+  };
 }
 
 const usePingLayout = (scope: string) =>
@@ -94,6 +103,27 @@ function useUpdatePingSidebar(environmentId: EnvironmentId) {
           description: teamRelayFailure(squashAtomCommandFailure(result)) ?? undefined,
         });
     });
+  };
+}
+
+/**
+ * What a conversation adds to an unread count outside the list, by the list's own rule. While
+ * neither flag is on, mutes change nothing there, as before.
+ */
+export function usePingMutedCount(environmentId: EnvironmentId | null) {
+  const configs = useServerConfigs();
+  const config = environmentId === null ? undefined : configs.get(environmentId);
+  const mentions = isPingFeatureOn(config, "notifications");
+  const on = mentions || isPingFeatureOn(config, "sidebar");
+  const entries = useAtomValue(
+    environmentId && on ? teamRelayEnvironment.pingDocument(environmentId, "sidebar") : NOT_SYNCED,
+  );
+  const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
+  const muted = entries && readPingMutes(entries);
+  return (key: string, unread: ReturnType<typeof unreadOf>): ReturnType<typeof unreadOf> => {
+    if (!on || !(muted?.get(key) ?? overrides[key] === "nothing")) return unread;
+    const count = mentions ? unread.mentions : 0;
+    return { count, mentions: count, dot: false };
   };
 }
 

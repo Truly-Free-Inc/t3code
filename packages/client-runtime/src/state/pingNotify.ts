@@ -1,5 +1,4 @@
 import type {
-  PingNotificationPrefs,
   PingNotificationSchedule,
   PingStateChange,
   PingStateEntries,
@@ -35,6 +34,12 @@ import {
 /** Why a message counts, the same reasons the TruSphere relay gives a phone push. */
 export type PingNotifyReason = "dm" | "mention" | "keyword" | "thread_reply" | "channel";
 
+export interface PingNotificationPrefs {
+  readonly schedule?: PingNotificationSchedule;
+  readonly pausedUntil?: number;
+  readonly keywords: ReadonlyArray<string>;
+}
+
 /** What follows the person between their computers, while the `notifications` flag is on. */
 export interface PingNotifySynced {
   /** Conversation key → muted or not, where the person said so. */
@@ -47,6 +52,11 @@ export interface PingNotifySettings {
   /** This device's own choice for a conversation. */
   readonly overrides: Readonly<Record<string, MessagingConversationNotify>>;
   readonly doNotDisturb: boolean;
+  /**
+   * Whether this device's own mutes went into the synced ones. Until they did, one of them stands
+   * against a conversation that is unmuted there.
+   */
+  readonly mutesImported: boolean;
   /** Null while the flag is off: then a conversation set to "nothing" is all that mutes it. */
   readonly synced: PingNotifySynced | null;
 }
@@ -68,41 +78,43 @@ export interface PingIncomingMessage {
   readonly groupMentioned?: boolean;
 }
 
-const EMPTY_PREFS: PingNotificationPrefs = { keywords: [] };
-
-export const readPingNotificationPrefs = (
-  entries: PingStateEntries<"notifications"> | null,
-): PingNotificationPrefs | null => entries && (pingStateValue(entries, "prefs") ?? EMPTY_PREFS);
-
-/** What the person changes at once: `undefined` takes a field away. */
-export function notificationPrefsChange(
+export function readPingNotificationPrefs(
   entries: PingStateEntries<"notifications">,
-  patch: {
-    readonly schedule?: PingNotificationSchedule | undefined;
-    readonly pausedUntil?: number | undefined;
-    readonly keywords?: ReadonlyArray<string>;
-  },
-): ReadonlyArray<PingStateChange<"notifications">> {
-  const { schedule, pausedUntil, keywords } = {
-    ...(pingStateValue(entries, "prefs") ?? EMPTY_PREFS),
-    ...patch,
+): PingNotificationPrefs {
+  const schedule = pingStateValue(entries, "schedule");
+  const pause = pingStateValue(entries, "pause");
+  return {
+    ...(schedule ? { schedule } : {}),
+    ...(pause ? { pausedUntil: pause.until } : {}),
+    keywords: pingStateValue(entries, "keywords")?.words ?? [],
   };
-  return [
-    {
-      id: "prefs",
-      value: {
-        ...(schedule ? { schedule } : {}),
-        ...(pausedUntil === undefined ? {} : { pausedUntil }),
-        keywords: cleanPingKeywords(keywords ?? []),
-      },
-    },
-  ];
 }
+
+/** Only what the person changes, so nothing another computer changed meanwhile is undone. */
+export const notificationPrefsChange = (patch: {
+  /** `undefined` takes it away, as it does a pause. */
+  readonly schedule?: PingNotificationSchedule | undefined;
+  readonly pausedUntil?: number | undefined;
+  readonly keywords?: ReadonlyArray<string>;
+}): ReadonlyArray<PingStateChange<"notifications">> => [
+  ...("schedule" in patch ? [{ id: "schedule" as const, value: patch.schedule ?? null }] : []),
+  ...("pausedUntil" in patch
+    ? [
+        {
+          id: "pause" as const,
+          value: patch.pausedUntil === undefined ? null : { until: patch.pausedUntil },
+        },
+      ]
+    : []),
+  ...(patch.keywords
+    ? [{ id: "keywords" as const, value: { words: cleanPingKeywords(patch.keywords) } }]
+    : []),
+];
 
 /** Older than this when it arrives: a backlog after a reconnect, not something just sent. */
 const STALE_NOTIFICATION_SECONDS = 5 * 60;
 
-/** A conversation's level with the synced mute, which goes before this device's own. */
+/** A conversation's level with the synced mute, which goes before this device's own once imported. */
 export function pingConversationLevel(input: {
   readonly key: string;
   readonly kind: TeamRelayChatChannel["kind"] | "confidential";
@@ -110,14 +122,45 @@ export function pingConversationLevel(input: {
   readonly overrides: Readonly<Record<string, MessagingConversationNotify>>;
   /** Undefined where nobody said, or nothing is synced. */
   readonly muted: boolean | undefined;
+  readonly mutesImported: boolean;
 }): MessagingConversationNotify {
   if (input.muted === true) return "nothing";
   const here = messagingConversationLevel(input);
   // Unmuted on another computer: back to the default, not to this device's old mute.
-  return input.muted === false && here === "nothing"
+  return input.muted === false && input.mutesImported && here === "nothing"
     ? messagingConversationLevel({ ...input, overrides: {} })
     : here;
 }
+
+const levelOf = (
+  key: string,
+  kind: TeamRelayChatChannel["kind"] | "confidential",
+  { global, overrides, mutesImported, synced }: PingNotifySettings,
+) =>
+  pingConversationLevel({
+    key,
+    kind,
+    global,
+    overrides,
+    mutesImported,
+    muted: synced?.muted.get(key),
+  });
+
+/**
+ * Whether anything may pop up for this conversation now. A message that counts still has to pass
+ * it, and so does someone asking this person to join a huddle there.
+ */
+export const pingMayAlert = (input: {
+  readonly key: string;
+  readonly kind: TeamRelayChatChannel["kind"] | "confidential";
+  readonly settings: PingNotifySettings;
+  /** Seconds since the epoch. */
+  readonly now: number;
+}) =>
+  input.settings.global !== "off" &&
+  !input.settings.doNotDisturb &&
+  levelOf(input.key, input.kind, input.settings) !== "nothing" &&
+  pingQuiet(input.settings.synced?.prefs ?? null, input.now * 1000) === null;
 
 /**
  * Whether a new message in a conversation that isn't on screen counts, and whether it alerts.
@@ -149,32 +192,23 @@ export function pingNotify(input: {
     kind = channel.kind;
   }
   const { synced } = settings;
-  const level = pingConversationLevel({
-    key,
-    kind,
-    global: settings.global,
-    overrides: settings.overrides,
-    muted: synced?.muted.get(key),
-  });
+  const level = levelOf(key, kind, settings);
   const reason = ((): PingNotifyReason | null => {
     if (level === "nothing" && synced === null) return null;
     if (level === "all" && (kind === "dm" || kind === "confidential")) return "dm";
     if (message.mentions?.includes(overview.me) === true || groupMentioned === true)
       return "mention";
-    if (pingKeywordMatcher(synced?.prefs?.keywords ?? [])?.matches(message.content))
+    if (
+      kind !== "confidential" &&
+      pingKeywordMatcher(synced?.prefs?.keywords ?? [])?.matches(message.content)
+    )
       return "keyword";
     if (level === "nothing") return null;
     if (message.rootId !== undefined && inThread) return "thread_reply";
     return level === "all" ? "channel" : null;
   })();
   if (reason === null) return null;
-  return {
-    reason,
-    alert:
-      level !== "nothing" &&
-      !settings.doNotDisturb &&
-      pingQuiet(synced?.prefs ?? null, now * 1000) === null,
-  };
+  return { reason, alert: pingMayAlert({ key, kind, settings, now }) };
 }
 
 interface MessagePart {

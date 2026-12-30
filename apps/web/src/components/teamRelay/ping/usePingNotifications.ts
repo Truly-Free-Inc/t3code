@@ -3,11 +3,12 @@ import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
   notificationPrefsChange,
   readPingNotificationPrefs,
+  type PingNotificationPrefs,
 } from "@t3tools/client-runtime/state/ping-notify";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PingNotificationPrefs, PingStateEntries } from "@t3tools/contracts/pingState";
+import type { PingStateEntries } from "@t3tools/contracts/pingState";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
 
@@ -21,7 +22,7 @@ const NOTHING = Atom.make((): PingStateEntries<"notifications"> | null => null);
 export interface PingNotifications {
   readonly prefs: PingNotificationPrefs;
   /** Changes what is given; `undefined` takes a schedule or a pause away. */
-  readonly update: (patch: Parameters<typeof notificationPrefsChange>[1]) => void;
+  readonly update: (patch: Parameters<typeof notificationPrefsChange>[0]) => void;
 }
 
 /**
@@ -38,12 +39,11 @@ export function usePingNotifications(environmentId: EnvironmentId): PingNotifica
     label: "Ping notifications",
     reportFailure: false,
   });
-  const prefs = readPingNotificationPrefs(entries);
-  if (!entries || !prefs) return null;
+  if (!entries) return null;
   return {
-    prefs,
+    prefs: readPingNotificationPrefs(entries),
     update: (patch) => {
-      const changes = notificationPrefsChange(entries, patch);
+      const changes = notificationPrefsChange(patch);
       void save({ environmentId, input: { doc: "notifications", changes } }).then((result) => {
         if (result._tag !== "Success")
           toastManager.add({

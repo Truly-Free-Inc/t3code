@@ -1,7 +1,7 @@
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { AnyRouter } from "@tanstack/react-router";
 
-import { activateSidebarMode } from "~/sidebarModeStore";
+import { activateSidebarMode, useSidebarModeStore } from "~/sidebarModeStore";
 import { usePingSidebarStore } from "./pingSidebarStore";
 import { pingViewsOn, type PingShortcut } from "./pingViews";
 
@@ -12,6 +12,8 @@ export function jumpToPing(
   router: Pick<AnyRouter, "navigate">,
 ) {
   const page = pingViewsOn(config).views.find((view) => view.replaces === shortcut);
+  // A search left in the sidebar would show in place of what was asked for.
+  useSidebarModeStore.getState().setSearchQuery("messaging", "");
   activateSidebarMode("messaging", { openSidebar: true });
   if (page) void router.navigate({ to: page.to });
   else usePingSidebarStore.getState().requestView(shortcut);

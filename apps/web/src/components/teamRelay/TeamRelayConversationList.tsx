@@ -55,6 +55,7 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { PingConversationMenu, type PingMenuTarget } from "./PingConversationMenu";
 import { PingSectionDialog, type SectionEditor } from "./PingSectionDialog";
 import { PingShortcuts, type PingView } from "./PingShortcuts";
+import { PingHuddleIndicator } from "./ping/PingHuddleIndicator";
 import { TeamRelayAvatar, TeamRelayGroupAvatar, TeamRelayPhotosContext } from "./TeamRelayAvatar";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import { usePresenceClock } from "./TeamRelayPresence";
@@ -563,6 +564,11 @@ export function TeamRelayConversationList({
                             >
                               {label}
                             </span>
+                            <PingHuddleIndicator
+                              environmentId={environmentId}
+                              conversation={conversation}
+                              people={overview.people}
+                            />
                             {drafts.has(key) ? (
                               <PencilLineIcon aria-label={gt`Draft`} className="size-3.5" />
                             ) : null}

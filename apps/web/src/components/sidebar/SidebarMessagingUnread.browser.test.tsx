@@ -8,6 +8,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { useSidebarModeStore } from "../../sidebarModeStore";
 import { SidebarProvider } from "../ui/sidebar";
+import { MessagingSwitcherBadge } from "./SidebarModeSwitcher";
 import { SidebarMessagingNav } from "./SidebarMessagingNav";
 import {
   BRYANT_PUBKEY,
@@ -132,6 +133,30 @@ describe("Messaging sidebar unread (Slack's convention)", () => {
     ]);
   });
 
+  it("leaves muted conversations out of the badge on the rail, but for their mentions", async () => {
+    const mute = (key: string) => ({
+      [`mute:${key}`]: { id: `mute:${key}` as const, value: { muted: true }, updatedAt: 1 },
+    });
+    const pingDocuments = {
+      sidebar: { ...mute("g:busy"), ...mute("g:pinged") },
+      notifications: {},
+    };
+    // 27 + 14 + 3 + 1 unread; muted, only the two mentions of the first 41 are left.
+    for (const [notifications, count] of [
+      [false, 45],
+      [true, 6],
+    ] as const) {
+      using env = setup({ pingFeatures: { notifications }, pingDocuments });
+      await using _ = await render(
+        <RegistryContext value={env.registry}>
+          <MessagingSwitcherBadge hidden={false} />
+        </RegistryContext>,
+        { router: "/ping/chat" },
+      );
+      await expect.element(page.getByLabelText(`${count} unread messages`)).toBeVisible();
+    }
+  });
+
   it("pauses notifications, says until when, and resumes", async () => {
     const pausedUntil = Date.UTC(2100, 0, 1);
     const updates: PingStateUpdate[] = [];
@@ -140,7 +165,7 @@ describe("Messaging sidebar unread (Slack's convention)", () => {
       pingDocuments: {
         sidebar: {},
         notifications: {
-          prefs: { id: "prefs", value: { keywords: ["deploy"], pausedUntil }, updatedAt: 1 },
+          pause: { id: "pause", value: { until: pausedUntil }, updatedAt: 1 },
         },
       },
       onPingUpdate: (update) => updates.push(update),
@@ -153,8 +178,7 @@ describe("Messaging sidebar unread (Slack's convention)", () => {
     const [sooner, resumed] = updates.flatMap(({ doc, changes }) =>
       doc === "notifications" ? changes.map(({ value }) => value) : [],
     );
-    expect(sooner).toMatchObject({ keywords: ["deploy"] });
-    expect(sooner && "pausedUntil" in sooner && sooner.pausedUntil).toBeLessThan(pausedUntil);
-    expect(resumed).toEqual({ keywords: ["deploy"] });
+    expect(sooner && "until" in sooner && sooner.until).toBeLessThan(pausedUntil);
+    expect(resumed).toBeNull();
   });
 });
