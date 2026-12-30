@@ -1829,9 +1829,13 @@ describe("TeamRelayChat presence, typing and receipts", () => {
     ),
   );
 
-  it.effect.each([{ seen: "after" }, { seen: "before" }])(
+  it.effect.each([
+    { seen: "after", at: NOW + 5, left: { unreadCount: 1, readCursor: { at: NOW - 5 } } },
+    // Nothing here was known when it was asked for, and what comes in later never counts as read.
+    { seen: "before", at: NOW - 3, left: { unreadCount: 2 } },
+  ])(
     "leaves a message unread that arrives while everything is marked read, $seen a first look",
-    ({ seen }) =>
+    ({ seen, at, left }) =>
       withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
         Effect.gen(function* () {
           const chat = yield* TeamRelayChat.TeamRelayChat;
@@ -1849,15 +1853,15 @@ describe("TeamRelayChat presence, typing and receipts", () => {
           chatSettings.pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, shortcuts: true };
           let arrived = false;
           fake.setRefuseQuery(() => {
-            if (!arrived) fake.events.push(say(NOW + 5));
+            if (!arrived) fake.events.push(say(at));
             arrived = true;
             return null;
           });
           yield* chat.act({ _tag: "markAllRead" });
           expect(arrived).toBe(true);
-          expect((yield* chat.overview).channels).toMatchObject([
-            { unreadCount: 1, readCursor: { at: NOW - 5 } },
-          ]);
+          const [channel] = (yield* chat.overview).channels;
+          expect(channel).toMatchObject(left);
+          expect(channel?.readCursor?.at).toBe(left.readCursor?.at);
         }),
       ),
   );
@@ -1869,7 +1873,9 @@ describe("TeamRelayChat presence, typing and receipts", () => {
         Effect.gen(function* () {
           const chat = yield* TeamRelayChat.TeamRelayChat;
           const bob = yield* bobConnection(fake);
-          const quiet = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+          const carol = yield* bobConnection(fake, CAROL_KEY);
+          const quiet = (yield* chat.act({ _tag: "startDm", people: [BOB, CAROL] })).groupId!;
           const busy = (yield* chat.act({ _tag: "createChannel", name: "Busy", private: false }))
             .groupId!;
           const say = (at: number) =>
@@ -1881,6 +1887,18 @@ describe("TeamRelayChat presence, typing and receipts", () => {
             });
           const first = say(NOW + 100);
           yield* bob.publish(first);
+          // A bookmark travels as a message, but adding one isn't activity.
+          fake.events.push(
+            signEvent(BOB_KEY, {
+              created_at: NOW + 150,
+              ...bookmarkDraft({
+                groupId: quiet,
+                id: "bm_quiet1234",
+                url: "https://example.com/",
+                title: "Runbook",
+              }),
+            }),
+          );
           for (let index = 0; index < 301; index++)
             fake.events.push({
               ...first,
@@ -1889,8 +1907,13 @@ describe("TeamRelayChat presence, typing and receipts", () => {
               created_at: NOW + 500,
             });
           let requests = 0;
-          fake.setRefuseQuery(() => {
+          let lookups = 0;
+          fake.setRefuseQuery((filters) => {
             requests++;
+            if (
+              filters.some(({ kinds, limit }) => String(kinds) === `${KIND.chat}` && limit === 10)
+            )
+              lookups++;
             return null;
           });
           const look = Effect.gen(function* () {
@@ -1909,27 +1932,47 @@ describe("TeamRelayChat presence, typing and receipts", () => {
           chatSettings.pingFeatures = { ...features, sidebar: true };
           // It was read already to count what is unread, so knowing it costs no request.
           expect(yield* look).toEqual({ ...off, at: NOW + 100, activityKnown: true });
-          yield* bob.publish(say(NOW + 200));
+          const second = say(NOW + 200);
+          yield* bob.publish(second);
           expect((yield* look).at).toBe(NOW + 200);
-
-          // Read, and with its messages forgotten here: the last one read was the last one.
           yield* chat.act({
             _tag: "setReadCursor",
             conversation: { _tag: "group", groupId: quiet },
-            cursor: { eventId: "c".repeat(64), at: NOW + 200 },
+            cursor: { eventId: second.id, at: NOW + 200 },
           });
-          yield* bob.publish(
-            signEvent(BOB_KEY, {
-              kind: KIND.deletion,
-              created_at: NOW + 201,
-              tags: [
-                ["h", quiet],
-                ["e", first.id],
-              ],
-              content: "",
-            }),
-          );
+          const remove = (event: NostrEvent, key = BOB_KEY) =>
+            (key === BOB_KEY ? bob : carol).publish(
+              signEvent(key, {
+                kind: KIND.deletion,
+                created_at: NOW + 301,
+                tags: [
+                  ["h", quiet],
+                  ["e", event.id],
+                ],
+                content: "",
+              }),
+            );
+          // Nothing newer than the last one read is left, so that is the last one.
+          const third = say(NOW + 300);
+          yield* bob.publish(third);
+          yield* remove(third);
           expect((yield* look).at).toBe(NOW + 200);
+          expect(lookups).toBe(0);
+
+          // Only its author can take a message away.
+          yield* remove(second, CAROL_KEY);
+          expect((yield* look).at).toBe(NOW + 200);
+          lookups = 0;
+
+          // The last one read goes too: asking for the one before it takes one request, once.
+          yield* remove(second);
+          expect((yield* look).at).toBe(NOW + 100);
+          expect((yield* look).at).toBe(NOW + 100);
+          expect(lookups).toBe(1);
+          yield* remove(first);
+          expect((yield* look).at).toBe(off.at);
+          expect((yield* look).at).toBe(off.at);
+          expect(lookups).toBe(2);
           chatSettings.pingFeatures = features;
           const { requests: _, ...times } = off;
           expect(yield* look).toMatchObject(times);

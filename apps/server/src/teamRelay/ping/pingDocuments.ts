@@ -4,7 +4,11 @@
  */
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import { PING_STATE_DOCUMENT_FEATURES, type PingStateDocument } from "@t3tools/contracts/pingState";
+import {
+  PING_STATE_IMPORTED_AT,
+  PING_STATE_DOCUMENT_FEATURES,
+  type PingStateDocument,
+} from "@t3tools/contracts/pingState";
 import { TEAM_RELAY_CONVERSATION_CAPABILITIES } from "@t3tools/contracts/teamRelayCapabilities";
 import * as Schema from "effect/Schema";
 
@@ -102,14 +106,13 @@ export const isSyncable = (doc: PingStateDocument, id: string) =>
 
 export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/**
- * Newest wins; a tie goes to the greater JSON text, so every computer picks the same one. Values
- * are objects and `{` sorts after `null`, so a value beats a removal of the same millisecond.
- */
-const beats = (a: RawEntry, b: RawEntry) =>
-  a.updatedAt === b.updatedAt
-    ? JSON.stringify(a.value) > JSON.stringify(b.value)
-    : a.updatedAt > b.updatedAt;
+/** Imports favor the smaller JSON text (the earlier first visit). Ordinary ties favor the larger. */
+const beats = (a: RawEntry, b: RawEntry) => {
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt;
+  const left = JSON.stringify(a.value);
+  const right = JSON.stringify(b.value);
+  return a.updatedAt === PING_STATE_IMPORTED_AT ? left < right : left > right;
+};
 
 /**
  * Removals older than this are forgotten once no computer's events hold the item any more. One

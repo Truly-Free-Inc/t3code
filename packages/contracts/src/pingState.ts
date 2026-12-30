@@ -50,7 +50,10 @@ export type PingSidebarSection = typeof PingSidebarSection.Type;
  * What a person sets for one conversation, an entry for each thing, so that two computers changing
  * different things about it both keep their change.
  */
-/** `star:<conversation key>`; a starred conversation shows in Starred, whatever its place. */
+/**
+ * `star:<conversation key>`; a starred conversation shows in Starred, whatever its place. A star or
+ * place that was only imported gives way to the other once the person set that one.
+ */
 export const PingSidebarStar = Schema.Struct({ starred: Schema.Boolean });
 /** `mute:<conversation key>` */
 export const PingSidebarMute = Schema.Struct({ muted: Schema.Boolean });
@@ -208,6 +211,13 @@ const Changes = {
     Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}:[0-9a-f]{64}$/)),
     PingThreadState,
   ),
+  // Reading an imported thread must leave the imported follow at its original priority.
+  threadRead: change(
+    Schema.TemplateLiteral(["read:", Schema.String]).check(
+      Schema.isPattern(/^read:[a-z0-9_-]{1,64}:[0-9a-f]{64}$/),
+    ),
+    PingActivityPrefs,
+  ),
   notificationPrefs: change(PREFS, PingNotificationPrefs),
   availability: change(Schema.Literal("availability"), PingAvailability),
   readPrefs: change(PREFS, PingActivityPrefs),
@@ -264,7 +274,7 @@ export const PingStateUpdate = Schema.Union([
   updateOf("later", Changes.later),
   updateOf("drafts", Changes.draft),
   updateOf("scheduled", Changes.scheduled),
-  updateOf("threads", Schema.Union([Changes.thread, Changes.readPrefs])),
+  updateOf("threads", Schema.Union([Changes.thread, Changes.threadRead, Changes.readPrefs])),
   updateOf("notifications", Schema.Union([Changes.notificationPrefs, Changes.availability])),
   updateOf("activity", Schema.Union([Changes.readPrefs, Changes.activityItem])),
 ]);
@@ -291,7 +301,14 @@ export const PingStateDocumentEntries = Schema.Union([
   entriesOf("later", stamped(Changes.later)),
   entriesOf("drafts", stamped(Changes.draft)),
   entriesOf("scheduled", stamped(Changes.scheduled)),
-  entriesOf("threads", Schema.Union([stamped(Changes.thread), stamped(Changes.readPrefs)])),
+  entriesOf(
+    "threads",
+    Schema.Union([
+      stamped(Changes.thread),
+      stamped(Changes.threadRead),
+      stamped(Changes.readPrefs),
+    ]),
+  ),
   entriesOf(
     "notifications",
     Schema.Union([stamped(Changes.notificationPrefs), stamped(Changes.availability)]),
