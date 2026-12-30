@@ -32,16 +32,17 @@ export const INSTALL_IDENTITY = {
 } as const;
 
 /**
- * Test build: nothing is adopted from an older install, so these name nothing that exists. Only
- * the page origin scheme is real; it lives inside this app and is not registered with macOS.
+ * Test build: nothing is adopted from an older install, so these name nothing that exists. The
+ * scheme is real: it is the page's origin, and the Clerk bridge makes this app the Mac's default
+ * handler for it at every launch, so it must never be the normal app's trucode.
  */
 export const LEGACY_INSTALL_IDENTITY = {
   homeDirName: ".thehub-tandem-test-none",
   cliBinName: "thehub-tandem-test-none",
   appId: "com.trulyfree.thehub-tandem-test-none",
   /** Also the desktop page's origin scheme: it keys the page's Local Storage and IndexedDB. */
-  urlScheme: "trucode",
-  devUrlScheme: "trucode-dev",
+  urlScheme: "thehub-tandem-test",
+  devUrlScheme: "thehub-tandem-test-dev",
   userDataDirName: "thehub-tandem-test-none",
   launchdLabel: "com.trulyfree.thehub-tandem-test-none.service",
 } as const;
