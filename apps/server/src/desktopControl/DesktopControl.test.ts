@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
@@ -2298,7 +2299,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         readonly over: Queue.Queue<TandemReplyOver>;
         readonly stops: Queue.Queue<DesktopControl.StopReason>;
         readonly bubbles: { now: ReadonlyArray<string> };
-        readonly boards: Queue.Queue<TandemBoard>;
+        readonly boards: PubSub.PubSub<TandemBoard>;
         readonly spoken: ReadonlyArray<string>;
         readonly told: ReadonlyArray<{ text: string; aloud: boolean }>;
       }) => Effect.Effect<A, E>,
@@ -2308,7 +2309,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const over = yield* Queue.unbounded<TandemReplyOver>();
       const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
       const bubbles: { now: ReadonlyArray<string> } = { now: ["thread-b"] };
-      const boards = yield* Queue.unbounded<TandemBoard>();
+      const boards = yield* PubSub.unbounded<TandemBoard>({ replay: 1 });
       const { spoken, told, layer } = setup({
         calls,
         stops,
@@ -2316,7 +2317,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         repliesOver: over,
         voice: { replies: true },
         session: {
-          boards: Stream.fromQueue(boards),
+          boards: Stream.fromPubSub(boards),
           board: Effect.sync(() => ({
             ...emptyState("fallback").board,
             bubbles: bubbles.now.map((id) => ({ threadId: id }) as TandemBubble),
@@ -2386,7 +2387,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
             const approval = { id: "a1", bubbleId: "b1", version: 1, ...step };
             const approved = { version: 1, via: "spoken-yes" } as const;
             const shows = (answered: boolean) =>
-              Queue.offer(boards, {
+              PubSub.publish(boards, {
                 ...emptyState("fallback").board,
                 bubbles: [
                   {
@@ -2412,7 +2413,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
             yield* Queue.offer(over, { event: "reply-over", turn: 2 });
             yield* called(calls, "speak");
             expect(spoken).toEqual(["One.", "Three.", "I also found the address."]);
-            expect(yield* Queue.size(cards)).toBe(0);
+            // Only the question's own card, which has no answer on it.
+            expect(yield* Queue.clear(cards)).toEqual([""]);
           }),
         ),
     );
