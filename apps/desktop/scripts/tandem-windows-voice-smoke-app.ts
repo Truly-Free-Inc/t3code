@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console, t3code/no-global-process-runtime -- A standalone Electron script.
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type * as NodeNet from "node:net";
 
@@ -116,6 +117,17 @@ async function main() {
   const voicePage = () =>
     made.findLast((one) => !one.isDestroyed() && one.webContents.getURL().startsWith("https:"));
 
+  const shoot = async (name: string) => {
+    for (const window of made) {
+      if (window.isDestroyed() || !window.isVisible()) continue;
+      const image = await window.webContents.capturePage();
+      await NodeFSP.writeFile(
+        NodePath.join(process.env.TANDEM_SMOKE_SHOTS!, `voice-${name}-${window.id}.png`),
+        image.toPNG(),
+      );
+    }
+  };
+
   tandem.handle({ op: "voice", session: true });
   await until("the voice page loads", () => voicePage()?.webContents.isLoading() === false);
   check(
@@ -132,6 +144,7 @@ async function main() {
     events.some((e) => e.event === "call" && e.state === "wanted"),
   );
   await sleep(1000);
+  await shoot("connecting");
   const first = await connect("a");
   await until("the call hears the microphone", () => first.bytes > 32_000 && first.loudest > 1000);
   check("with what was said before it joined", first.frames[0]?.type === "hello", first.frames[0]);
@@ -140,6 +153,8 @@ async function main() {
   await sleep(2000);
   const rate = (first.bytes - since) / 2 / 32;
   check("audio arrives as fast as it is said", rate > 850 && rate < 1150, rate);
+
+  await shoot("on-call");
 
   // A reply plays while the microphone is open.
   const pcm = new Int16Array(24_000).map((_, at) => Math.sin(at / 9) * 8000);
@@ -150,6 +165,7 @@ async function main() {
   const asleep = first.bytes;
   await sleep(500);
   check("asleep, the call still hears", first.bytes > asleep && state()?.state === "sleeping");
+  await shoot("asleep");
   first.socket.send(JSON.stringify({ type: "wake" }));
   await until("the call can wake it", () =>
     events.some((event) => event.event === "call" && event.frame !== undefined),
@@ -207,6 +223,8 @@ async function main() {
   tandem.handle({ op: "listening", on: true });
   tandem.handle({ op: "call", line: { refused: "not-enabled" } });
   check("a refusal turns it off", state()?.state === "off");
+  await sleep(500);
+  await shoot("refused");
 
   tandem.handle({ op: "listening", on: true });
   const third = await connect("c");

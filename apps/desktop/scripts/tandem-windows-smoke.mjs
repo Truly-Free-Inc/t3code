@@ -80,13 +80,17 @@ try {
       { TANDEM_SMOKE_SHOTS: shots, TANDEM_SMOKE_SCALE: scale },
     );
   }
-  open("tandem-windows-voice-smoke-app.cjs", [
-    "--use-fake-device-for-media-stream",
-    `--use-file-for-fake-audio-capture=${wav}`,
-    // The recording is read by the process that has the sandbox.
-    "--disable-features=AudioServiceSandbox",
-    "--mute-audio",
-  ]);
+  open(
+    "tandem-windows-voice-smoke-app.cjs",
+    [
+      "--use-fake-device-for-media-stream",
+      `--use-file-for-fake-audio-capture=${wav}`,
+      // The recording is read by the process that has the sandbox.
+      "--disable-features=AudioServiceSandbox",
+      "--mute-audio",
+    ],
+    { TANDEM_SMOKE_SHOTS: shots },
+  );
 } finally {
   await NodeFSP.rm(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 }

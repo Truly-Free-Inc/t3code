@@ -326,8 +326,9 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   decides: while listening a double press stops, and from off it turns Tandem back on (decided; a
   double tap still never starts push-to-talk recording). A tap-then-hold while already listening
   changes nothing.
-- **Windows:** the helper's low-level keyboard hook (`hooks.rs`) could read the same gesture, but
-  there is no microphone there yet.
+- **Windows:** the helper's low-level hooks read the same gesture (`gesture.rs`) and the desktop
+  app, which has the microphone, acts on it. Windows doesn't show a low-level hook the keys pressed
+  over a window running as administrator, so the gesture does nothing there.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -921,9 +922,10 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
    rollout, and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
 2. _Closed:_ the Mac helper holds the call's connection, as for Gemini Live, so audio stays off the
-   server's request lane. The cost is Windows: its helper has no microphone, so
-   The Hub's desktop app, which already draws the pill there, has to capture the audio and hold the
-   connection too. Until it does, Windows never asks for a call.
+   server's request lane. On Windows the desktop app captures the audio and
+   holds the connection (`TandemMicrophone`), in its main process so the page that captures never
+   has the token. Nothing there hears without a call yet, so a microphone that can't get one says
+   so and turns off instead of looking as if it listens.
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall
