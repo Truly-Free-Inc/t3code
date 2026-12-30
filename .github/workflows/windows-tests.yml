@@ -151,7 +151,7 @@ jobs:
       - name: Setup Vite+ and install
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter={./apps/desktop}... --filter=@t3tools/shared... --filter=@t3tools/monorepo
+          install-args: --filter={./apps/desktop}... --filter={./scripts}... --filter=@t3tools/shared... --filter=@t3tools/monorepo
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter "@t3tools/desktop" ensure:electron
