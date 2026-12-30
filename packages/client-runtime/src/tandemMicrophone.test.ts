@@ -2,7 +2,7 @@ import { TandemCallClientFrame } from "@t3tools/contracts/tandemCall";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import type { OpenTandemCallSocket } from "./tandemCallConnection.ts";
-import { pcmBytes, pcmMs } from "./tandemCallHearing.ts";
+import { pcmBytes, pcmMs, TandemCallWords } from "./tandemCallHearing.ts";
 import { TandemMicrophone, type TandemMicrophoneFace } from "./tandemMicrophone.ts";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -634,9 +634,16 @@ const randomFrom = (seed: number) => () => {
   return (seed >>> 8) / 2 ** 24;
 };
 
-it.each(["exact", "late", "without gaps", "none"] as const)(
+/** How often and by how much the cluster's times were off when it was measured, in ms. */
+const MEASURED = {
+  starts: { early: [0.51, 50, 150, 190], late: [0.2, 80, 400, 1_600] },
+  ends: { early: [0.61, 110, 210, 510], late: [0.35, 60, 390, 430] },
+} as const;
+
+it.each(["exact", "measured", "without gaps", "none"] as const)(
   "wherever a call drops, no word it told is lost, repeated or mixed with this PC's (its times: %s)",
   (times) => {
+    let clipped = 0;
     for (let run = 0; run < 1_000; run += 1) {
       const random = randomFrom(run);
       const pick = <T>(...values: ReadonlyArray<T>) =>
@@ -673,12 +680,38 @@ it.each(["exact", "late", "without gaps", "none"] as const)(
         readUntil = pieces;
         const keep = settled;
         settled = Math.max(settled, Math.min(toldByCall, ...reads.slice(-2)));
+        // It can also finish at once, in the middle of a word or with the next one begun.
+        if (random() < 0.15) settled = toldByCall;
         reads.push(toldByCall);
         const added = said.slice(keep, toldByCall);
-        // As measured with real ones: a word begins well before the recognizer says so.
-        const off = () => (times === "late" ? Math.round((random() - 0.5) * 100) : 0);
-        const late = () => (times === "late" ? 210 + Math.round(random() * 280) : 0);
+        const off = (edge: keyof typeof MEASURED) => {
+          if (times !== "measured") return 0;
+          const { early, late } = MEASURED[edge];
+          const which = random();
+          if (which >= early[0] + late[0]) return 0;
+          const [, half, most, all] = which < early[0] ? early : late;
+          const at = random();
+          const [from, to, part] =
+            at < 0.5
+              ? [0, half, at * 2]
+              : at < 0.95
+                ? [half, most, (at - 0.5) / 0.45]
+                : [most, all, (at - 0.95) * 20];
+          return Math.round(from + (to - from) * part) * (which < early[0] ? -1 : 1);
+        };
         const before = (word: number) => (word === 0 ? 0 : said[word - 1]!.to);
+        const starts = added.map(({ word, from }) =>
+          Math.max(0, (times === "without gaps" ? before(word) : from) * 100 + off("starts")),
+        );
+        // It takes a word to last 240 ms from its last piece on, or until the next one.
+        const ends = added.map(({ to }, at) =>
+          times === "measured"
+            ? Math.min(
+                Math.max(to * 100 + off("ends"), starts[at]! + 240),
+                starts[at + 1] ?? Infinity,
+              )
+            : Math.min(to * 100, pieces * 100),
+        );
         relay.on.text(
           JSON.stringify({
             type: "transcript",
@@ -687,15 +720,7 @@ it.each(["exact", "late", "without gaps", "none"] as const)(
             settled: added.slice(0, settled - keep).map(({ word }) => `w${word}`),
             tail: added.slice(settled - keep).map(({ word }) => `w${word}`),
             audioMs: pieces * 100,
-            ...(times === "none"
-              ? {}
-              : {
-                  starts: added.map(
-                    ({ word, from }) =>
-                      (times === "without gaps" ? before(word) : from) * 100 + late(),
-                  ),
-                  ends: added.map(({ to }) => Math.min(to * 100 + off(), pieces * 100)),
-                }),
+            ...(times === "none" ? {} : { starts, ends }),
           }),
         );
       };
@@ -755,9 +780,15 @@ it.each(["exact", "late", "without gaps", "none"] as const)(
       expect(whole, where).toEqual(
         said.map(({ word }) => word).filter((word) => whole.includes(word)),
       );
-      // Without times this PC goes on from what the call had heard, which can be inside the next word.
+      // Without exact times this PC can go on from inside the next word, which the call hadn't told.
       const isCut = ({ word, from }: (typeof said)[number]) =>
-        times === "none" && word >= toldByCall && from < readUntil;
+        (times === "none" || times === "measured") && word >= toldByCall && from < readUntil;
+      if (times === "measured") {
+        clipped += said.filter(
+          ({ word }) => word < toldByCall && !missed(word) && !whole.includes(word),
+        ).length;
+        continue;
+      }
       for (const one of said) {
         if (!missed(one.word) && !isCut(one)) expect(whole, where).toContain(one.word);
       }
@@ -767,6 +798,8 @@ it.each(["exact", "late", "without gaps", "none"] as const)(
         if (!isCut(one)) expect(all, where).toContain(`w${one.word}`);
       }
     }
+    // Times that are off can show a gap where there is none.
+    expect(clipped).toBeLessThanOrEqual(1);
   },
 );
 
@@ -779,8 +812,11 @@ it("what the call had finished isn't heard again when this PC writes it differen
   words(relay, 1, 300, [], ["add", "3", "rows"]);
   words(relay, 2, 1_100, ["add", "3", "rows."], []);
   speak(70);
-  const times = [100, 200, 300].map((to) => [to - 100, to] as const);
-  words(relay, 3, 1_200, ["add", "3", "rows."], ["don't"], false, [...times, [1_100, 1_200]]);
+  const times = [100, 200, 300, 1_200].map((to) => [to - 100, to] as const);
+  words(relay, 3, 1_200, ["add", "3", "rows.", "don't"], ["send"], false, [
+    ...times,
+    [1_200, 1_200],
+  ]);
   relay.on.closed(1006);
   expect(heardHere.filter((piece) => Number(piece) >= 60)).toEqual([70]);
   speak(71, ...QUIET);
@@ -857,6 +893,22 @@ it("words told right after a finished utterance stand when this PC can't show wh
     expect.objectContaining({ id: "a:2", text: "don't delete it" }),
     expect.objectContaining({ id: "pc:1", text: "Now." }),
   ]);
+});
+
+it("an unfinished utterance is heard again from the middle of the gap before it, if that is sure", () => {
+  const fromMs = (beginsMs: number, isSettled = true) => {
+    const words = new TandemCallWords("a");
+    const at = { starts: [0], ends: [1_000] };
+    words.take({ keep: 0, settled: ["Stop"], tail: [], audioMs: 1_000, ...at });
+    const next = { starts: [beginsMs, beginsMs + 200], ends: [beginsMs + 200, beginsMs + 400] };
+    const [settled, tail] = isSettled ? [["send"], ["it"]] : [[], ["send", "it"]];
+    words.take({ keep: 1, settled, tail, audioMs: 5_000, ...next });
+    return words.unfinishedFromMs(500);
+  };
+  expect(fromMs(1_300)).toBe(1_150);
+  expect(fromMs(3_000)).toBe(1_400);
+  expect(fromMs(1_230)).toBeUndefined();
+  expect(fromMs(3_000, false)).toBeUndefined();
 });
 
 it("the call's words are finished when this PC can't hear them again after all", () => {

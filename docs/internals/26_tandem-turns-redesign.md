@@ -347,9 +347,10 @@ dictation offers first, turns it into words. English only.
   version is final and hearing goes on after the last word it told.
 - **The times come from the call** (`starts` and `ends` on its transcript), never from the sound: the
   end of a word can't be told from the start of the next by listening for quiet, and guessing it once
-  turned "don't delete it" into "Delete it." A recognizer says a word begins later than its sound does,
-  210 to 490 ms with the PC's Parakeet, so a gap counts from 500 ms before that (`STARTS_LATE_MS`). Set
-  it from the cluster's times once they are measured.
+  turned "don't delete it" into "Delete it." An end is an estimate on the cluster (its last piece plus
+  240 ms), so a gap counts from 240 ms on, only between settled words, and hearing starts in its
+  middle, at most 400 ms after the last word. The PC's Parakeet hears a finished word again when it
+  starts 200 ms before that word's sound ends, and never did at 100 ms (59 gaps).
 - **What can still go wrong:** the rest of a word that was told while it was being said can come back as
   a new utterance, and a word the call hadn't told can lose its start when the one before it is said to
   end too late.

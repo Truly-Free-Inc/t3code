@@ -17,11 +17,11 @@ export interface CallUtterance {
 }
 
 /**
- * A word's sound begins up to this long before the recognizer says it does, so there is only a gap
- * before it when the last word ended earlier still. Measured with the PC's Parakeet (210 to 490 ms);
- * to be set from the cluster's own times.
+ * The least there has to be between two words, by the call's times, to go on in between. Below it the
+ * two mostly turn out to touch. Measured on the cluster, as is how early it can say a word ended.
  */
-const STARTS_LATE_MS = 500;
+const GAP_MS = 240;
+const ENDS_EARLY_MS = 400;
 
 interface Word {
   readonly text: string;
@@ -108,7 +108,8 @@ export class TandemCallWords {
 
   /**
    * Where to begin to hear all of what was being said again, in audio that is kept from `keptMs` on:
-   * in the gap before its first word. Without one the call's words have to stand.
+   * in the gap before its first word. Without one the call's words have to stand, and also while that
+   * word isn't settled, as its time still moves.
    */
   unfinishedFromMs(keptMs: number) {
     if (this.unfinished === undefined) return undefined;
@@ -116,9 +117,10 @@ export class TandemCallWords {
     if (start === 0 && keptMs === 0) return 0;
     const endedMs = start === 0 ? 0 : this.words[start - 1]!.at?.endMs;
     const beginsMs = this.words[start]!.at?.startMs;
-    if (endedMs === undefined || beginsMs === undefined) return undefined;
-    const fromMs = beginsMs - STARTS_LATE_MS;
-    return fromMs >= Math.max(endedMs, keptMs) ? fromMs : undefined;
+    if (start >= this.settled || endedMs === undefined || beginsMs === undefined) return undefined;
+    const gapFromMs = Math.max(endedMs, keptMs);
+    const gapMs = beginsMs - gapFromMs;
+    return gapMs < GAP_MS ? undefined : gapFromMs + Math.min(gapMs / 2, ENDS_EARLY_MS);
   }
 
   /** Nothing before this has to be heard again. */
