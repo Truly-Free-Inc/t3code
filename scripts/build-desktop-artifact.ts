@@ -18,11 +18,7 @@ import {
 } from "@electron/asar";
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";
-import {
-  INSTALL_IDENTITY,
-  LEGACY_INSTALL_IDENTITY,
-  brandText,
-} from "@t3tools/shared/installIdentity";
+import { INSTALL_IDENTITY, brandText } from "@t3tools/shared/installIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -76,13 +72,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 // Forks signing with their own Apple team set their own bundle ID.
 const DESKTOP_APP_ID = process.env.T3CODE_DESKTOP_APP_ID?.trim() || INSTALL_IDENTITY.appId;
-// trucode:// keeps working for one release cycle, and the page still loads from it.
-const DESKTOP_LINK_SCHEMES = [
-  INSTALL_IDENTITY.urlScheme,
-  INSTALL_IDENTITY.devUrlScheme,
-  LEGACY_INSTALL_IDENTITY.urlScheme,
-  LEGACY_INSTALL_IDENTITY.devUrlScheme,
-];
+const DESKTOP_LINK_SCHEMES = [INSTALL_IDENTITY.urlScheme];
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -3086,7 +3076,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
   }
 
   return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
+    macIconPng: "assets/tandem-test/macos-1024.png",
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
@@ -3182,21 +3172,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version)) {
-    const publishConfig =
-      (yield* resolveWorkPublishConfig(updateChannel)) ??
-      (yield* resolveGitHubPublishConfig(updateChannel));
-    if (publishConfig) {
-      buildConfig.publish = [publishConfig];
-    } else if (mockUpdates) {
-      buildConfig.publish = [
-        {
-          provider: "generic",
-          url: resolveMockUpdateServerUrl(mockUpdateServerPort),
-        },
-      ];
-    }
-  }
+  // Test build: no feed at all, so it has no app-update.yml and never updates.
 
   if (platform === "mac") {
     const path = yield* Path.Path;
@@ -3208,12 +3184,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // Without an asset catalog, macOS 26 and newer draw some sizes of our .icns on a grey tile.
       extraResources: [
         {
-          from: path.join(
-            repoRoot,
-            "assets",
-            updateChannel === "nightly" ? "nightly" : "prod",
-            "Assets.car",
-          ),
+          from: path.join(repoRoot, "assets", "tandem-test", "Assets.car"),
           to: "Assets.car",
         },
       ],
@@ -3223,43 +3194,27 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "T3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "Hub Tandem Test connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSCalendarsUsageDescription:
-          "Commands you run in T3 Code may need access to your calendars.",
+          "Commands you run in Hub Tandem Test may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in T3 Code may need to read and write your calendar events.",
+          "Commands you run in Hub Tandem Test may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in T3 Code may need to add events to your calendars.",
+          "Commands you run in Hub Tandem Test may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "T3 Code captures the active window when you use the window capture shortcut.",
+          "Hub Tandem Test captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents use the camera.",
-        NSMicrophoneUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents use the microphone.",
+          "Hub Tandem Test lets commands run by terminals and coding agents use the camera.",
+        NSMicrophoneUsageDescription: "Hub Tandem Test listens while you talk to Tandem.",
         NSAppleEventsUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents control other apps.",
+          "Hub Tandem Test lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
-        // macOS lists an app under Default web browser only when it opens web
-        // pages as documents as well as http and https links (see protocols).
-        CFBundleDocumentTypes: [
-          {
-            CFBundleTypeName: "Web page",
-            CFBundleTypeRole: "Viewer",
-            LSHandlerRank: "Alternate",
-            LSItemContentTypes: ["public.html", "public.xhtml"],
-          },
-        ],
+          "Hub Tandem Test transcribes your dictation on this Mac when you choose Apple Speech.",
       },
       protocols: [
         {
           name: INSTALL_IDENTITY.productName,
           schemes: DESKTOP_LINK_SCHEMES,
-        },
-        {
-          name: "Web site URL",
-          schemes: ["http", "https"],
-          role: "Viewer",
         },
       ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),

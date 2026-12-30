@@ -94,8 +94,10 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // Test build: the subscription model always decides, even once TruSphere is signed in.
+  void grant;
   return TandemCallClient.of({
-    grant,
+    grant: Effect.succeed(refused("not-enabled")),
     onAccountChange: Effect.fn("TandemCallClient.onAccountChange")((listener) =>
       binding.onAccountChange((change) => listener(change !== "unknown" && Option.isSome(change))),
     ),

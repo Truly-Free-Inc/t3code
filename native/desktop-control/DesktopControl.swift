@@ -247,8 +247,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
         return item
       }()
     item.button?.image = icon
-    item.button?.title = count == 0 ? "" : count == 1 ? " 1 mark" : " \(count) marks"
-    item.button?.toolTip = "Tandem"
+    item.button?.title = count == 0 ? " Test" : count == 1 ? " Test, 1 mark" : " Test, \(count) marks"
+    item.button?.toolTip = "Tandem (Hub Tandem Test)"
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {

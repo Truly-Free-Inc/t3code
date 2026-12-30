@@ -2,28 +2,28 @@
 // would otherwise share (home, app identity, URL scheme, service, CLI, port, releases) lives here.
 export const INSTALL_IDENTITY = {
   /** The name people see since 2026-12; LEGACY_INSTALL_IDENTITY has the ids from before. */
-  productName: "The Hub",
+  productName: "Hub Tandem Test",
   /** Publisher on installers and executables (Windows Installed apps, file Company and Copyright). */
   publisherName: "Truly Free, Inc.",
   publisherEmail: "developers@trulyfreehome.com",
   /** Release file names, which must not contain spaces. */
-  artifactBaseName: "TheHub",
+  artifactBaseName: "HubTandemTest",
   /** Upstream's remote-access service, as people see it. */
   connectProductName: "The Hub Connect",
-  homeDirName: ".thehub",
-  cliBinName: "thehub",
-  appId: "com.trulyfree.thehub",
-  urlScheme: "thehub",
-  devUrlScheme: "thehub-dev",
-  userDataDirName: "thehub",
-  devUserDataDirName: "thehub-dev",
+  homeDirName: ".thehub-tandem-test",
+  cliBinName: "thehub-tandem-test",
+  appId: "com.trulyfree.thehub-tandem-test",
+  urlScheme: "thehub-tandem-test",
+  devUrlScheme: "thehub-tandem-test-dev",
+  userDataDirName: "thehub-tandem-test",
+  devUserDataDirName: "thehub-tandem-test-dev",
   /**
    * Still trucode: macOS and Linux key the keychain item on the packaged app's package name, so
    * saved connections stay readable. Windows names its service folders after it too.
    */
-  serviceName: "trucode",
-  launchdLabel: "com.trulyfree.thehub.service",
-  defaultPort: 4773,
+  serviceName: "thehub-tandem-test",
+  launchdLabel: "com.trulyfree.thehub-tandem-test.service",
+  defaultPort: 4873,
   releaseRepository: "Truly-Free-Inc/t3code",
   /** The Hub isn't on npm, so servers update with the app from releaseRepository, never npm's `t3`. */
   npmPackage: null as string | null,
@@ -32,18 +32,18 @@ export const INSTALL_IDENTITY = {
 } as const;
 
 /**
- * Install ids from before The Hub. The desktop app moves their data on first launch and keeps
- * answering their links and CLI name for one release cycle.
+ * Test build: nothing is adopted from an older install, so these name nothing that exists. Only
+ * the page origin scheme is real; it lives inside this app and is not registered with macOS.
  */
 export const LEGACY_INSTALL_IDENTITY = {
-  homeDirName: ".trucode",
-  cliBinName: "trucode",
-  appId: "com.trulyfree.trucode",
+  homeDirName: ".thehub-tandem-test-none",
+  cliBinName: "thehub-tandem-test-none",
+  appId: "com.trulyfree.thehub-tandem-test-none",
   /** Also the desktop page's origin scheme: it keys the page's Local Storage and IndexedDB. */
   urlScheme: "trucode",
   devUrlScheme: "trucode-dev",
-  userDataDirName: "trucode",
-  launchdLabel: "com.trulyfree.trucode.service",
+  userDataDirName: "thehub-tandem-test-none",
+  launchdLabel: "com.trulyfree.thehub-tandem-test-none.service",
 } as const;
 
 /** Schemes whose links the desktop app opens: The Hub's and the legacy one. */

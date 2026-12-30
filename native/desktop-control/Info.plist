@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key>
-  <string>com.trulyfree.truhub.desktop-control</string>
+  <string>com.trulyfree.thehub-tandem-test.desktop-control</string>
   <key>CFBundleName</key>
-  <string>TruHub Desktop Control</string>
+  <string>Hub Tandem Test Desktop Control</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>TruHub listens while you turn on listening in its pill, so you can talk to your agent.</string>
+  <string>Hub Tandem Test listens while you turn on listening in its pill, so you can talk to your agent.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>TruHub lists and switches browser tabs when your agent asks.</string>
+  <string>Hub Tandem Test lists and switches browser tabs when your agent asks.</string>
   <key>LSUIElement</key>
   <true/>
 </dict>
