@@ -39,6 +39,12 @@ export type UtilityPageKind = "pull-requests" | "issues" | "usage" | "workflows"
 export type PaneTarget =
   | { readonly kind: "thread"; readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
   | { readonly kind: "draft"; readonly draftId: DraftId }
+  /** A thread shared through Team Relay, read through this person's own environment. */
+  | {
+      readonly kind: "shared-thread";
+      readonly environmentId: EnvironmentId;
+      readonly groupId: string;
+    }
   | {
       readonly kind: "messaging-chat";
       readonly environmentId: EnvironmentId;
@@ -85,6 +91,8 @@ export function paneTargetKey(target: PaneTarget): string {
       return `thread:${target.environmentId}:${target.threadId}`;
     case "draft":
       return `draft:${target.draftId}`;
+    case "shared-thread":
+      return `shared-thread:${target.environmentId}:${target.groupId}`;
     case "messaging-chat":
       return `messaging-chat:${target.environmentId}:${target.conversationKey}`;
     case "messaging-manage":
@@ -125,6 +133,8 @@ export function paneTargetToHref(target: PaneTarget): string {
       return `/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}`;
     case "draft":
       return `/draft/${encodeURIComponent(target.draftId)}`;
+    case "shared-thread":
+      return `/shared/${encodeURIComponent(target.groupId)}`;
     case "messaging-chat":
       return target.conversationKey
         ? `/ping/chat?c=${encodeURIComponent(target.conversationKey)}`
@@ -182,6 +192,7 @@ function safeDecode(segment: string): string {
 
 const RESERVED_TOP_LEVEL_SEGMENTS = new Set([
   "draft",
+  "shared",
   "ping",
   "messaging",
   "comms",
@@ -227,23 +238,28 @@ export function hrefToPaneTarget(
   }
 
   const params = new URLSearchParams(rawQuery);
-  const defaultEnv = options?.defaultEnvironmentId ?? EnvironmentId.make("");
+  // Ping panes need an environment; without one these paths are not pane targets yet.
+  const defaultEnv = options?.defaultEnvironmentId ?? null;
 
   if (pathname === "/ping/chat" || pathname === "/messaging/chat") {
+    if (defaultEnv === null) return null;
     return {
       kind: "messaging-chat",
       environmentId: defaultEnv,
       conversationKey: params.get("c") ?? "",
     };
   }
-  if (pathname === "/ping/people" || pathname === "/messaging/people") {
-    return { kind: "messaging-manage", environmentId: defaultEnv, tab: "people" };
-  }
-  if (pathname === "/ping/org" || pathname === "/messaging/org") {
-    return { kind: "messaging-manage", environmentId: defaultEnv, tab: "org" };
-  }
-  if (pathname === "/ping/compliance" || pathname === "/messaging/compliance") {
-    return { kind: "messaging-manage", environmentId: defaultEnv, tab: "compliance" };
+  const pingTab =
+    pathname === "/ping/people" || pathname === "/messaging/people"
+      ? "people"
+      : pathname === "/ping/org" || pathname === "/messaging/org"
+        ? "org"
+        : pathname === "/ping/compliance" || pathname === "/messaging/compliance"
+          ? "compliance"
+          : null;
+  if (pingTab !== null) {
+    if (defaultEnv === null) return null;
+    return { kind: "messaging-manage", environmentId: defaultEnv, tab: pingTab };
   }
   if (pathname === "/bots/new") {
     return { kind: "bot-new" };
@@ -264,10 +280,12 @@ export function hrefToPaneTarget(
     segments[1] === "trusphere" &&
     segments[3] === "computer"
   ) {
-    return { kind: "bot-computer", botId: BotId.make(safeDecode(segments[2]!)) };
+    const botId = safeDecode(segments[2]!).trim();
+    return botId === "" ? null : { kind: "bot-computer", botId: BotId.make(botId) };
   }
   if (segments.length === 3 && segments[0] === "bots" && segments[1] === "trusphere") {
-    return { kind: "bot-hub", scope: "trusphere", botId: BotId.make(safeDecode(segments[2]!)) };
+    const botId = safeDecode(segments[2]!).trim();
+    return botId === "" ? null : { kind: "bot-hub", scope: "trusphere", botId: BotId.make(botId) };
   }
   if (
     segments.length === 3 &&
@@ -276,20 +294,30 @@ export function hrefToPaneTarget(
     segments[1] !== "org" &&
     segments[1] !== "trusphere"
   ) {
+    const environmentId = safeDecode(segments[1]!).trim();
+    const botId = safeDecode(segments[2]!).trim();
+    if (environmentId === "" || botId === "") return null;
     const tab = parseBotDrawerTab(params.get("tab"));
     const chat = params.get("chat");
     return {
       kind: "bot-hub",
       scope: "local",
-      environmentId: EnvironmentId.make(safeDecode(segments[1]!)),
-      botId: BotId.make(safeDecode(segments[2]!)),
+      environmentId: EnvironmentId.make(environmentId),
+      botId: BotId.make(botId),
       ...(tab !== null ? { tab } : {}),
       ...(chat ? { chat } : {}),
     };
   }
 
   if (segments.length === 2 && segments[0] === "draft") {
-    return { kind: "draft", draftId: safeDecode(segments[1]!) as DraftId };
+    const draftId = safeDecode(segments[1]!).trim();
+    return draftId === "" ? null : { kind: "draft", draftId: draftId as DraftId };
+  }
+
+  if (segments.length === 2 && segments[0] === "shared") {
+    const groupId = safeDecode(segments[1]!).trim();
+    if (groupId === "" || defaultEnv === null) return null;
+    return { kind: "shared-thread", environmentId: defaultEnv, groupId };
   }
 
   if (segments[0] === "settings") {
@@ -322,10 +350,13 @@ export function hrefToPaneTarget(
   }
 
   if (segments.length === 2 && !RESERVED_TOP_LEVEL_SEGMENTS.has(segments[0]!)) {
+    const environmentId = safeDecode(segments[0]!).trim();
+    const threadId = safeDecode(segments[1]!).trim();
+    if (environmentId === "" || threadId === "") return null;
     return {
       kind: "thread",
-      environmentId: EnvironmentId.make(safeDecode(segments[0]!)),
-      threadId: ThreadId.make(safeDecode(segments[1]!)),
+      environmentId: EnvironmentId.make(environmentId),
+      threadId: ThreadId.make(threadId),
     };
   }
 
@@ -344,6 +375,7 @@ export function appSectionForPaneTarget(target: PaneTarget): AppSection {
       return "bots";
     case "thread":
     case "draft":
+    case "shared-thread":
     case "settings":
     case "utility":
       return "code";
@@ -374,6 +406,13 @@ export function isPaneTarget(value: unknown): value is PaneTarget {
       );
     case "draft":
       return typeof candidate.draftId === "string" && candidate.draftId.length > 0;
+    case "shared-thread":
+      return (
+        typeof candidate.environmentId === "string" &&
+        candidate.environmentId.length > 0 &&
+        typeof candidate.groupId === "string" &&
+        candidate.groupId.length > 0
+      );
     case "messaging-chat":
       return (
         typeof candidate.environmentId === "string" && typeof candidate.conversationKey === "string"
@@ -452,6 +491,8 @@ export function paneTargetFallbackTitle(target: PaneTarget, m: M = mSource): str
       return m(msg("Thread"));
     case "draft":
       return m(msg("New thread"));
+    case "shared-thread":
+      return m(msg("Shared thread"));
     case "messaging-chat":
       return target.conversationKey.startsWith("g:")
         ? `#${target.conversationKey.slice(2)}`

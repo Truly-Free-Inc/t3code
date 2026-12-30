@@ -47,6 +47,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.desktopUseThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopTandemTasksList]: AuthOrchestrationReadScope,
   [WS_METHODS.desktopTandemTasksUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopTandemVoicePreview]: AuthOrchestrationOperateScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,
@@ -174,6 +175,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  [WS_METHODS.problemReportsSubmit]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

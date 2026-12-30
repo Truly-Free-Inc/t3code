@@ -123,6 +123,7 @@ import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
+import { SidebarSharedThreads } from "./sidebar/SidebarSharedThreads";
 import {
   pickableProjectGroups,
   projectDisplayNamesByKey,
@@ -190,7 +191,10 @@ import {
 } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
-import { canShareOnTeamRelayAtom } from "./teamRelay/teamRelayAvailability";
+import {
+  canShareOnTeamRelayAtom,
+  useTeamRelayChatEnvironmentId,
+} from "./teamRelay/teamRelayAvailability";
 import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -1198,6 +1202,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const defaultEnvironmentId = useTeamRelayChatEnvironmentId() ?? primaryEnvironmentId;
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1232,7 +1237,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     splitPanes.length > 1 &&
     (isAppModalPage(routePathname) ||
       routePathname === "/" ||
-      hrefToPaneTarget(routePathname) !== null);
+      hrefToPaneTarget(routePathname, { defaultEnvironmentId }) !== null);
   if (splitPanesVisible) {
     for (const pane of splitPanes) {
       const target = paneCurrentTarget(pane);
@@ -4367,6 +4372,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 </div>
               </>
             ) : null}
+            {isSearchingThreads || scopedProjectGroups.length > 0 ? null : (
+              <SidebarSharedThreads onNavigate={closeMobileSidebar} />
+            )}
             {isSearchingThreads ? (
               threadSearchResults.length > 0 ? (
                 <DndContext
@@ -4399,18 +4407,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     onFileDropThreads={handleFileDrop}
                   />
                 </DndContext>
-              ) : (
-                <p
-                  role="status"
-                  className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
-                >
-                  {threadSearch.isPending
-                    ? gt`Searching thread messages…`
-                    : threadSearch.failed
-                      ? gt`Couldn't search thread messages`
-                      : gt`No threads found`}
-                </p>
-              )
+              ) : null
+            ) : null}
+            {isSearchingThreads ? (
+              <SidebarSharedThreads
+                searchQuery={threadSearchQuery}
+                onNavigate={closeMobileSidebar}
+                fallback={
+                  threadSearchResults.length > 0 ? null : (
+                    <p
+                      role="status"
+                      className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+                    >
+                      {threadSearch.isPending
+                        ? gt`Searching thread messages…`
+                        : threadSearch.failed
+                          ? gt`Couldn't search thread messages`
+                          : gt`No threads found`}
+                    </p>
+                  )
+                }
+              />
             ) : null}
             {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
             {showEmptyState ? (

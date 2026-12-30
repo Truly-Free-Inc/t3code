@@ -799,12 +799,38 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem answers on screen ink label arrow pill reply readable")],
   },
   {
+    id: "tandem-voice-replies",
+    title: msg("Read replies aloud"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem voice speak replies aloud read out loud talk back mute")],
+  },
+  {
     id: "desktop-control-voice-provider",
     title: msg("Tandem voice"),
     to: "/settings/tandem",
     scope: "environment",
     tandemEnabledOnly: true,
-    searchTerms: [msg("tandem pill voice provider apple google gemini live speech conversation")],
+    searchTerms: [
+      msg("tandem pill voice provider engine apple kokoro google gemini live speech conversation"),
+    ],
+  },
+  {
+    id: "tandem-voice-kokoro-voice",
+    title: msg("Kokoro voice"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem kokoro voice heart bella george preview accent british american")],
+  },
+  {
+    id: "tandem-voice-speed",
+    title: msg("Speaking speed"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem kokoro voice speed rate faster slower")],
   },
   {
     id: "desktop-control-careful-voice",
@@ -1526,6 +1552,20 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "problem-reports",
+    title: msg("Problem reports"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("crash report bug trusphere work logs send problem")],
+  },
+  {
+    id: "report-problem",
+    title: msg("Report a problem"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("crash bug broken feedback trusphere help send logs")],
+  },
+  {
     id: "agent-feedback",
     title: msg("Agent feedback"),
     to: "/settings/maintenance",
@@ -2172,7 +2212,10 @@ const SETTINGS_SUBSECTIONS = {
   "tandem-voice": {
     title: msg("Voice"),
     rows: [
+      "tandem-voice-replies",
       "desktop-control-voice-provider",
+      "tandem-voice-kokoro-voice",
+      "tandem-voice-speed",
       "desktop-control-careful-voice",
       "desktop-control-realtime-voice",
     ],
@@ -2282,7 +2325,10 @@ const SETTINGS_SUBSECTIONS = {
       "git-fetch-interval",
     ],
   },
-  "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
+  "diagnostics-section": {
+    title: msg("Diagnostics"),
+    rows: ["agent-feedback", "problem-reports", "report-problem", "diagnostics"],
+  },
   browser: {
     title: msg("Browsing"),
     rows: [

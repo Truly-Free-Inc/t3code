@@ -21,6 +21,7 @@
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./tandem-cursor-palette": "./src/tandemCursorPalette.ts",
     "./tandem-settings": "./src/tandemSettings.ts",
+    "./tandem-voice": "./src/tandemVoice.ts",
     "./tandem-tasks": "./src/tandemTasks.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
@@ -117,6 +118,7 @@
     "./handoff-request": "./src/handoffRequest.ts",
     "./environment-access": "./src/environmentAccess.ts",
     "./personal-slack": "./src/personalSlack.ts",
+    "./problem-reports": "./src/problemReports.ts",
     "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
     "./link-batch": "./src/linkBatch.ts",
@@ -373,6 +375,10 @@
     "./state/team-relay-people": {
       "types": "./src/state/teamRelayPeople.ts",
       "default": "./src/state/teamRelayPeople.ts"
+    },
+    "./state/team-relay-shared-threads": {
+      "types": "./src/state/teamRelaySharedThreads.ts",
+      "default": "./src/state/teamRelaySharedThreads.ts"
     },
     "./state/team-relay-thread-invites": {
       "types": "./src/state/teamRelayThreadInvites.ts",

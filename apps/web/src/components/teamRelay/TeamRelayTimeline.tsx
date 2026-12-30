@@ -8,14 +8,13 @@ import type { ReactElement, ReactNode, RefObject } from "react";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import {
-  TeamRelayActivityRow,
   TeamRelayMessageRow,
   TIMELINE_ROW_OVERFLOW,
   type TeamRelayMessageCapabilities,
   type TeamRelayMessageHandlers,
 } from "./TeamRelayMessageRow";
 import { cn } from "~/lib/utils";
-import { createdAt, type TeamRelayTimelineItem } from "./teamRelayChat.logic";
+import { createdAt, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 /** Further than this from the end, the newest message is out of view and Jump to latest shows. */
 const AWAY_FROM_END_PX = 64;
@@ -52,7 +51,7 @@ export function TeamRelayTimeline({
   readonly status: "loading" | "error" | "ready";
   readonly error: string | null;
   readonly onRetry: () => void;
-  readonly stream: ReadonlyArray<TeamRelayTimelineItem>;
+  readonly stream: ReadonlyArray<TeamRelayMessageItem>;
   readonly replies: ReadonlyMap<string, ReadonlyArray<TeamRelayChatMessage>>;
   readonly overview: TeamRelayChatOverview;
   /** The conversation intro; null until the start of history is loaded. */
@@ -157,7 +156,7 @@ export function TeamRelayTimeline({
             ) : undefined
           }
           renderItem={({ item, index: row }) => {
-            if (item.kind === "intro") return intro;
+            if ("kind" in item) return intro;
             const index = row - offset;
             const previous = stream[index - 1];
             const date = new Date(createdAt(item) * 1000);
@@ -168,14 +167,13 @@ export function TeamRelayTimeline({
             const compact =
               !divider &&
               !unread &&
-              previous?.kind === "message" &&
-              item.kind === "message" &&
+              previous !== undefined &&
               !previous.removed &&
               !item.removed &&
               !startsMessageRun(previous.message, item.message, overview.people);
             const responses = replies.get(item.id);
             return (
-              <div className="messages-timeline-row-frame" data-timeline-row-kind={item.kind}>
+              <div className="messages-timeline-row-frame" data-timeline-row-kind="message">
                 {divider && (
                   <div className="relative my-3 flex items-center justify-center px-3 @md/pane:px-5">
                     <span
@@ -199,29 +197,25 @@ export function TeamRelayTimeline({
                     </span>
                   </div>
                 )}
-                {item.kind === "activity" ? (
-                  <TeamRelayActivityRow entry={item.entry} />
-                ) : (
-                  <TeamRelayMessageRow
-                    item={item}
-                    compact={compact}
-                    overview={overview}
-                    recentReplies={responses?.slice(-3)}
-                    thread={
-                      item.message.rootId
-                        ? null
-                        : {
-                            count: Math.max(item.message.replyCount ?? 0, responses?.length ?? 0),
-                            today,
-                          }
-                    }
-                    can={can}
-                    handlers={handlers}
-                    highlighted={highlightedId === item.id}
-                    busy={busy}
-                    receipt={receipt?.messageId === item.id ? receipt.line : undefined}
-                  />
-                )}
+                <TeamRelayMessageRow
+                  item={item}
+                  compact={compact}
+                  overview={overview}
+                  recentReplies={responses?.slice(-3)}
+                  thread={
+                    item.message.rootId
+                      ? null
+                      : {
+                          count: Math.max(item.message.replyCount ?? 0, responses?.length ?? 0),
+                          today,
+                        }
+                  }
+                  can={can}
+                  handlers={handlers}
+                  highlighted={highlightedId === item.id}
+                  busy={busy}
+                  receipt={receipt?.messageId === item.id ? receipt.line : undefined}
+                />
               </div>
             );
           }}
