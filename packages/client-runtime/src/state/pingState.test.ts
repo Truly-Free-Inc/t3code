@@ -6,7 +6,9 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -137,18 +139,13 @@ describe("Ping state on a client", () => {
         id: "conversation:g:launch",
         value: { starred: true },
         savedAt: null,
-        snapshot: null,
+        snapshot: synced.snapshot,
       },
     ];
     expect(shown(pending)).toEqual({ starred: true });
 
     // Saved, but the subscription hasn't caught up: no flicker back to the old value.
-    const saved = saveLocalChanges(
-      pending,
-      1,
-      { doc: "sidebar", entries: [starred(true, 20)] },
-      synced,
-    );
+    const saved = saveLocalChanges(pending, 1, { doc: "sidebar", entries: [starred(true, 20)] });
     expect(shown(saved)).toEqual({ starred: true });
 
     // Another computer removed it afterwards, and that is newer than the saved change.
@@ -345,6 +342,48 @@ describe("Ping state on a client", () => {
         docs: [{ doc: "sidebar", entries: [] }],
       });
       expect(yield* Queue.take(seen)).toBe(null);
+    }),
+  );
+
+  it.effect("doesn't show an edit on another relay when its save is confirmed late", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const asked = yield* Deferred.make<void>();
+      const confirmed = yield* Deferred.make<void>();
+      const { ping, registry } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        update: () =>
+          Deferred.succeed(asked, undefined).pipe(
+            Effect.andThen(Deferred.await(confirmed)),
+            Effect.as({ doc: "sidebar" as const, entries: [starred(true, 20)] }),
+          ),
+      });
+      const row = ping.pingEntry(DESK, "sidebar", "conversation:g:launch");
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(row, (entry) => Queue.offerUnsafe(seen, entry));
+      yield* Queue.offer(events, snapshot(starred(false, 10)));
+      expect(yield* Queue.take(seen)).toEqual({ value: { starred: false }, updatedAt: 10 });
+      const saving = yield* Effect.forkChild(
+        ping.updatePingState.run(registry, {
+          environmentId: DESK,
+          input: {
+            doc: "sidebar",
+            changes: [{ id: "conversation:g:launch", value: { starred: true } }],
+          },
+        }),
+      );
+      yield* Deferred.await(asked);
+      expect(yield* Queue.take(seen)).toEqual({ value: { starred: true }, updatedAt: 10 });
+
+      yield* Queue.offer(events, {
+        _tag: "snapshot",
+        sync: "syncing",
+        docs: [{ doc: "sidebar", entries: [] }],
+      });
+      expect(yield* Queue.take(seen)).toEqual({ value: { starred: true }, updatedAt: 0 });
+      yield* Deferred.succeed(confirmed, undefined);
+      yield* Fiber.join(saving);
+      expect(registry.get(row)).toBe(null);
     }),
   );
 });
