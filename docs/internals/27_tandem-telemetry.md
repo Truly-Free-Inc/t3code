@@ -181,9 +181,10 @@ reporter's events around it and how many people have the same problem.
   intake adds the label `tandem` when that log is there, so the wire shape stays as it is.
 - Asking Tandem ("report a problem with Tandem, it keeps missing my first word") starts a bubble that
   files it with `t3_report_problem` ([25](25_problem-reports.md#open-decisions)). The live model can't
-  file anything itself, so its rules say this is new work. Where that line sits matters: longer
-  wordings made it leave finished bubbles on the board, so rerun the whole
-  [tandem-orchestrator](../../evals/tandem-orchestrator/) set when changing it.
+  file anything itself, so its rules say the request is for Tandem. The place of that line matters:
+  next to `start` it made the model act on phone calls or keep finished bubbles, so rerun the whole
+  [tandem-orchestrator](../../evals/tandem-orchestrator/) set when changing it. A bubble's own rules
+  exempt the report from the approval other sends wait for; without that, GPT models never sent it.
 
 ## How we'll know the numbers are right
 
