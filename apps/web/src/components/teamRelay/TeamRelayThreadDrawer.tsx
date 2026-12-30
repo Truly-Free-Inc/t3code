@@ -19,6 +19,7 @@ import {
   type TeamRelayMessageCapabilities,
   type TeamRelayMessageHandlers,
 } from "./TeamRelayMessageRow";
+import { PingThreadsFollow, usePingThreadItems } from "./ping/PingThreadsFollow";
 import { threadOf, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 export function TeamRelayThreadDrawer({
@@ -30,7 +31,7 @@ export function TeamRelayThreadDrawer({
   members,
   rootId,
   highlightedId,
-  items,
+  items: channelItems,
   can,
   handlers,
   canWrite,
@@ -62,6 +63,7 @@ export function TeamRelayThreadDrawer({
 }) {
   const gt = useGT();
   const [alsoToChannel, setAlsoToChannel] = useState(false);
+  const items = usePingThreadItems(environmentId, groupId, rootId, channelItems);
   const { root, replies } = threadOf(items, rootId);
   const threadCan = { ...can, reply: false };
 
@@ -98,6 +100,9 @@ export function TeamRelayThreadDrawer({
           </span>
           <span className="truncate text-messaging-muted text-sm">{channelName}</span>
         </h2>
+        {handlers.pingThread ? (
+          <PingThreadsFollow drawer {...{ environmentId, groupId, overview, rootId, items }} />
+        ) : null}
         <Button
           size="icon-sm"
           variant="ghost"

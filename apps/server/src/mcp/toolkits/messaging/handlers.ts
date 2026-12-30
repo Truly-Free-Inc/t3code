@@ -1,3 +1,4 @@
+import { readAll } from "@t3tools/contracts/pingInbox";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   type TeamRelayChatChannel,
@@ -6,6 +7,7 @@ import {
   teamRelayConversationKey,
 } from "@t3tools/contracts/teamRelayChat";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,11 +15,14 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as BotThreads from "../../../bots/BotThreads.ts";
+import * as PingInbox from "../../../teamRelay/ping/PingInbox.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   MESSAGING_CONTACTS_TOOL,
+  MESSAGING_INBOX_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_READ_TOOL,
   MESSAGING_SEND_TOOL,
@@ -174,6 +179,43 @@ const toReadMessage = (
 };
 
 export const layer = McpToolAccess.toLayer(MessagingToolkit, {
+  [MESSAGING_INBOX_TOOL]: McpToolAccess.actsAsCaller(({ action, conversationId, rootId, itemId }) =>
+    Effect.gen(function* () {
+      yield* refuseBotThreads(MESSAGING_INBOX_TOOL);
+      const chat = yield* TeamRelayChat.TeamRelayChat;
+      const state = yield* PingState.PingState;
+      if (action === "follow" || action === "unfollow") {
+        if (!conversationId || !rootId) return yield* invalid("Give conversationId and rootId.");
+        const id = conversationId + ":" + rootId;
+        const entries = yield* state.read("threads");
+        const target = yield* chat.history({
+          conversation: { _tag: "group", groupId: conversationId },
+          threadRootId: rootId,
+        });
+        if (!target.messages.some((m) => m.id === rootId && !m.rootId))
+          return yield* invalid("Choose the first message of a thread you can read.");
+        yield* state.update({
+          doc: "threads",
+          changes: [{ id, value: { ...entries[id]?.value, follow: action === "follow" } }],
+        });
+      } else if (action === "read" || action === "unread") {
+        if (!itemId) return yield* invalid("Give the activity itemId.");
+        yield* state.update({
+          doc: "activity",
+          changes: [{ id: itemId, value: { read: action === "read" } }],
+        });
+      } else if (action === "readAll") {
+        const entries = yield* state.read("activity");
+        const now = yield* Clock.currentTimeMillis;
+        yield* state.update(readAll(entries, now));
+      }
+      const view =
+        action === "threads" || action === "follow" || action === "unfollow"
+          ? "threads"
+          : "activity";
+      return yield* PingInbox.read(chat, state, { view });
+    }).pipe(Effect.catchTags({ TeamRelayError: (error) => Effect.fail(messagingFailure(error)) })),
+  ),
   [MESSAGING_CONTACTS_TOOL]: McpToolAccess.readsAsCaller((params) =>
     Effect.gen(function* () {
       yield* refuseBotThreads(MESSAGING_CONTACTS_TOOL);

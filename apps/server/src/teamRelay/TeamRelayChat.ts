@@ -102,6 +102,8 @@ import { openRelayConnection, type RelayConnection } from "./relayConnection.ts"
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 
+type ChatSubscription = TeamRelayChatSubscribeInput & { readonly inbox?: "activity" | "threads" };
+
 export class TeamRelayChat extends Context.Service<
   TeamRelayChat,
   {
@@ -114,7 +116,7 @@ export class TeamRelayChat extends Context.Service<
      * subscribed, this server sends the person's presence.
      */
     readonly subscribe: (
-      input: TeamRelayChatSubscribeInput,
+      input: ChatSubscription,
       options?: { readonly present?: boolean },
     ) => Stream.Stream<TeamRelayChatEvent, TeamRelayError>;
     readonly act: (
@@ -255,7 +257,7 @@ const activityOf = (event: NostrEvent): TeamRelayThreadActivityEntry | null => {
 };
 
 /** The newest event per `d` tag (replaceable state such as 39000), NIP-01 order. */
-const newestByD = (events: ReadonlyArray<NostrEvent>) => {
+export const newestByD = (events: ReadonlyArray<NostrEvent>) => {
   const out = new Map<string, NostrEvent>();
   for (const event of events) {
     const d = tagValue(event, "d") ?? "";
@@ -1249,10 +1251,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const subscribeOnce = (
-    input: TeamRelayChatSubscribeInput,
-    mode: "agent" | "join" | "reconnect",
-  ) =>
+  const subscribeOnce = (input: ChatSubscription, mode: "agent" | "join" | "reconnect") =>
     Stream.unwrap(
       session.pipe(
         Effect.map((s) =>
@@ -1265,14 +1264,27 @@ const make = Effect.gen(function* () {
             ),
             Stream.fromPubSub(live).pipe(
               Stream.filter((item) => item.connection === s.connection),
-              Stream.mapEffect((item) =>
-                Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
+              Stream.mapEffect((item) => {
+                if (input.inbox) {
+                  const kind = item.event?.kind;
+                  const refresh =
+                    kind === KIND.chat ||
+                    kind === KIND.groupMembers ||
+                    kind === KIND.deletion ||
+                    kind === KIND.messageEdit ||
+                    (input.inbox === "activity" &&
+                      (kind === KIND.reaction || kind === KIND.groupPutUser));
+                  return Effect.succeed<TeamRelayChatEvent[]>(
+                    refresh ? [{ _tag: "overviewChanged" }] : [],
+                  );
+                }
+                return Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
                   Effect.map(([incoming, now, current]) => [
                     ...toEvents(input, s, item, now, current.receipts),
                     ...incoming,
                   ]),
-                ),
-              ),
+                );
+              }),
               Stream.flattenIterable,
             ),
           ).pipe(
@@ -1299,10 +1311,7 @@ const make = Effect.gen(function* () {
 
   // A dropped relay socket leaves the client RPC session healthy. Only retry the live
   // subscription, and refresh the directory once to cover events missed during the gap.
-  const subscribe = (
-    input: TeamRelayChatSubscribeInput,
-    options?: { readonly present?: boolean },
-  ) => {
+  const subscribe = (input: ChatSubscription, options?: { readonly present?: boolean }) => {
     if (!options?.present) return subscribeOnce(input, "agent");
     return Stream.suspend(() => {
       let reconnecting = false;

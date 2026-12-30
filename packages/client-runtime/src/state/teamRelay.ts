@@ -387,6 +387,11 @@ function createTeamRelayChatAtoms<R, E>(
   });
   return {
     chatOverview,
+    pingInbox: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:team-relay:ping-inbox",
+      tag: WS_METHODS.teamRelayPingInbox,
+      idleTtlMs: 0,
+    }),
     people: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:people",
       tag: WS_METHODS.teamRelayPeople,

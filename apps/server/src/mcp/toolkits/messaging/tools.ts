@@ -1,3 +1,4 @@
+import { PingInbox } from "@t3tools/contracts/pingInbox";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -6,11 +7,13 @@ import * as Toolkit from "effect/ai/Toolkit";
 
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const MESSAGING_CONTACTS_TOOL = "t3_messaging_contacts";
 export const MESSAGING_SEND_TOOL = "t3_messaging_send";
+export const MESSAGING_INBOX_TOOL = "t3_messaging_inbox";
 export const MESSAGING_READ_TOOL = "t3_messaging_read";
 
 /** One message an agent may send; people write longer ones themselves. */
@@ -146,4 +149,30 @@ const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
-export const MessagingToolkit = Toolkit.make(ContactsTool, SendTool, ReadTool);
+const InboxTool = Tool.make(MESSAGING_INBOX_TOOL, {
+  description:
+    "Read recent Ping activity or followed threads. Only on request, follow or unfollow with conversationId and rootId, or mark an activity item read or unread with itemId. Returns the updated relay window. No confidential messages or personal reminders.",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "activity",
+      "threads",
+      "follow",
+      "unfollow",
+      "read",
+      "unread",
+      "readAll",
+    ]),
+    conversationId: Schema.optionalKey(ConversationId),
+    rootId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+    itemId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+  }),
+  success: PingInbox,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...dependencies, PingState.PingState],
+})
+  .annotate(Tool.Title, "Manage Ping activity and threads")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingInboxOn);
+
+export const MessagingToolkit = Toolkit.make(ContactsTool, SendTool, ReadTool, InboxTool);

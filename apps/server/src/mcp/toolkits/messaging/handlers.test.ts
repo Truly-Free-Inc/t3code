@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -27,6 +28,7 @@ import {
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_READ_TOOL,
+  MESSAGING_INBOX_TOOL,
   MESSAGING_SEND_TOOL,
   MessagingToolkit,
   layer as messagingHandlersLayer,
@@ -163,10 +165,18 @@ const handlersWith = (
   } = {},
 ) => {
   const recorded: Recorded = { actions: [], posts: [], histories: [] };
+  const disabled = Effect.fail(
+    new TeamRelayError({ reason: "disabled", detail: "Turn on Ping in Labs." }),
+  );
   const layer = McpToolAccess.HandlersLayer.layer(messagingHandlersLayer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         inMemoryChat(recorded, options.chat),
+        Layer.succeed(PingState.PingState, {
+          read: () => disabled,
+          update: () => disabled,
+          changes: Stream.fromEffect(disabled),
+        }),
         McpToolAccessTestkit.liveThreadsLayer,
         BotThreads.layerWithProjections.pipe(
           Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -504,6 +514,7 @@ it.effect("every tool says clearly when Messaging is not set up or signed in", (
     });
     for (const [tool, input] of [
       [MESSAGING_CONTACTS_TOOL, {}],
+      [MESSAGING_INBOX_TOOL, { action: "activity" }],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
       [MESSAGING_READ_TOOL, { conversationId: "general" }],
     ] as const) {
@@ -548,6 +559,7 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
       providerInstanceId: INSTANCE,
     };
     const calls = [
+      [MESSAGING_INBOX_TOOL, { action: "threads" }],
       [MESSAGING_CONTACTS_TOOL, {}],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
       [MESSAGING_READ_TOOL, { conversationId: "general" }],
@@ -579,7 +591,12 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
 
 it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
   const policy = { mcpServers: [], allow: ["mcp__t3-code__*", "*"], deny: [] };
-  for (const tool of [MESSAGING_CONTACTS_TOOL, MESSAGING_SEND_TOOL, MESSAGING_READ_TOOL]) {
+  for (const tool of [
+    MESSAGING_CONTACTS_TOOL,
+    MESSAGING_SEND_TOOL,
+    MESSAGING_READ_TOOL,
+    MESSAGING_INBOX_TOOL,
+  ]) {
     expect(botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, tool))).toBe(false);
   }
 });

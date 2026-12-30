@@ -29,6 +29,15 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
+### Activity and followed threads
+
+On web and desktop, turn on **Activity** or **Threads** under **Settings → Labs → Ping**. Each replaces its old sidebar shortcut. Open either from Ping or use **Jump to Activity** or **Jump to Threads** in the command palette. Choose **Back to chat** to return.
+
+- **Activity** collects mentions, reactions to your messages, thread replies and channel invitations. Filter by **Mentions**, **Threads**, **Reactions** or **Apps** (bots). **All** also includes due reminders when Later is on. Open an item to read it, use the envelope to change its read status, or choose **Mark all read** across all filters.
+- **Threads** puts unread replies first. Open a thread to reply. You follow threads you start, reply to or are mentioned in. Use **Follow thread** or **Unfollow thread** in a message menu or the bell in the thread. Your choice overrides automatic following. Reply alerts respect the conversation’s notification setting.
+
+Read status and follow choices sync between your computers. The relay lookup uses up to 100 recent posts of your own, 100 mentions, 100 saved follows and 100 recent replies across those threads. Activity shows up to 100 events plus reminders. Older items can fall outside these windows. Confidential messages stay out of both views.
+
 ## Share a thread
 
 Choose **Share in Ping** from a thread's menu or the command palette. Share with a person, a user group or a channel at one of four levels:

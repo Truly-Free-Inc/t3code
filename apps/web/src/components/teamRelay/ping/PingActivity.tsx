@@ -1,0 +1,259 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import {
+  activityRows,
+  pingInboxCopy,
+  type ActivityFilter,
+  type ActivityRow,
+} from "@t3tools/client-runtime/state/ping-inbox";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  activityRead,
+  readAll,
+  type PingInbox,
+  type PingInboxInput,
+} from "@t3tools/contracts/pingInbox";
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import { Link, Navigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { AlarmClockIcon, MailIcon, MailOpenIcon } from "lucide-react";
+import { useState } from "react";
+import { useNowAfterDeadlines } from "~/hooks/useDeadline";
+import { useServerConfigs } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
+import { teamRelayEnvironment } from "~/state/teamRelay";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useComms } from "../../comms/CommsPage";
+import { Button } from "../../ui/button";
+import { Skeleton } from "../../ui/skeleton";
+import { TeamRelayAvatar } from "../TeamRelayAvatar";
+import { channelTitle, displayName } from "../teamRelayChat.logic";
+import { PingThreads } from "./PingThreads";
+
+export function PingActivityPage({ view }: PingInboxInput) {
+  const { environmentId } = useComms();
+  const config = useServerConfigs().get(environmentId);
+  if (!config) return <Skeleton className="h-10 w-full" />;
+  if (!isPingFeatureOn(config, view)) return <Navigate to="/ping/chat" replace />;
+  return <Inbox key={environmentId} environmentId={environmentId} view={view} />;
+}
+
+function Inbox({ view, environmentId }: PingInboxInput & { environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const allowed = useAtomValue(teamRelayEnvironment.updatePingState.permissionAtom(environmentId));
+  const overview = useEnvironmentQuery(
+    allowed ? teamRelayEnvironment.chatOverview({ environmentId, input: {} }) : null,
+  );
+  const inbox = useEnvironmentQuery(
+    allowed ? teamRelayEnvironment.pingInbox({ environmentId, input: { view } }) : null,
+  );
+  const error = overview.error ?? inbox.error;
+  const data = inbox.data;
+  const people = overview.data;
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both">
+      <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-5 sm:px-6">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-xl font-semibold">
+            {view === "activity" ? gt`Activity` : gt`Threads`}
+          </h1>
+          <Button render={<Link to="/ping/chat" />} size="sm" variant="ghost">
+            {pingInboxCopy.back}
+          </Button>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {view === "activity" ? pingInboxCopy.activityWindow : pingInboxCopy.threadsWindow}
+        </p>
+        {!allowed ? (
+          <p role="alert">{pingInboxCopy.denied}</p>
+        ) : error ? (
+          <div role="alert">
+            {error}{" "}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                overview.refresh();
+                inbox.refresh();
+              }}
+            >{gt`Retry`}</Button>
+          </div>
+        ) : !data || !people || data.me !== people.me ? (
+          <Skeleton className="h-20 w-full" />
+        ) : view === "threads" ? (
+          <PingThreads environmentId={environmentId} inbox={data} overview={people} />
+        ) : (
+          <Activity environmentId={environmentId} inbox={data} overview={people} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Activity({
+  environmentId,
+  inbox,
+  overview,
+}: {
+  environmentId: EnvironmentId;
+  inbox: PingInbox;
+  overview: TeamRelayChatOverview;
+}) {
+  const gt = useGT();
+  const [filter, setFilter] = useState<ActivityFilter>("all");
+  const [limit, setLimit] = useState(50);
+  const entries = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "activity"));
+  const later = useAtomValue(teamRelayEnvironment.pingDocument(environmentId, "later"));
+  const update = useAtomCommand(teamRelayEnvironment.updatePingState);
+  const now = useNowAfterDeadlines(
+    Object.values(later ?? {}).flatMap(({ value }) =>
+      value?.state === "in_progress" && value.remindAt !== undefined ? [value.remindAt] : [],
+    ),
+  );
+  const rows = activityRows(inbox, overview, filter, later, now);
+  const filters = {
+    all: pingInboxCopy.all,
+    mentions: pingInboxCopy.mentions,
+    threads: gt`Threads`,
+    reactions: gt`Reactions`,
+    apps: pingInboxCopy.apps,
+  };
+  const mark = (id: string, read: boolean) =>
+    void update({ environmentId, input: { doc: "activity", changes: [{ id, value: { read } }] } });
+  if (!entries) return <Skeleton className="h-20 w-full" />;
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1" role="group" aria-label={pingInboxCopy.filter}>
+          {(Object.keys(filters) as ActivityFilter[]).map((key) => (
+            <Button
+              key={key}
+              size="sm"
+              variant={filter === key ? "secondary" : "ghost"}
+              aria-pressed={filter === key}
+              onClick={() => {
+                setFilter(key);
+                setLimit(50);
+              }}
+            >
+              {filters[key]}
+            </Button>
+          ))}
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void update({ environmentId, input: readAll(entries, Date.now()) })}
+        >
+          {pingInboxCopy.markAll}
+        </Button>
+      </div>
+      {!rows.length ? (
+        <p role="status" className="py-10 text-center text-sm text-muted-foreground">
+          {pingInboxCopy.empty}
+        </p>
+      ) : null}
+      <ul className="divide-y divide-border">
+        {rows.slice(0, limit).map((row) => (
+          <ActivityItem
+            key={row.id}
+            row={row}
+            overview={overview}
+            read={activityRead(entries, row)}
+            mark={mark}
+          />
+        ))}
+      </ul>
+      {rows.length > limit ? (
+        <Button variant="outline" onClick={() => setLimit(limit + 50)}>{gt`Show more`}</Button>
+      ) : null}
+    </>
+  );
+}
+
+function ActivityItem({
+  row,
+  overview,
+  read,
+  mark,
+}: {
+  row: ActivityRow;
+  overview: TeamRelayChatOverview;
+  read: boolean;
+  mark: (id: string, read: boolean) => void;
+}) {
+  const gt = useGT();
+  const who = row.kind === "reminder" ? "" : displayName(row.author, overview.people);
+  const key = row.kind === "reminder" ? row.conversationKey : "g:" + row.groupId;
+  const group = overview.channels.find((c) => c.groupId === key?.slice(2));
+  const where = group ? channelTitle(group, overview) : "";
+  const label =
+    row.kind === "reminder"
+      ? pingInboxCopy.reminder
+      : row.kind === "reaction"
+        ? pingInboxCopy.reacted(who, row.reaction ?? "")
+        : row.kind === "mention"
+          ? pingInboxCopy.mentioned(who)
+          : row.kind === "invite"
+            ? pingInboxCopy.invited(who)
+            : pingInboxCopy.replied(who);
+  const action = read ? gt`Mark unread` : pingInboxCopy.markRead;
+  const content = (
+    <>
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        {!read ? (
+          <span className="size-2 shrink-0 rounded-full bg-primary">
+            <span className="sr-only">{gt`Unread`}</span>
+          </span>
+        ) : null}
+        <span className="truncate">{where}</span>
+        <time className="shrink-0">
+          {new Date(row.at).toLocaleString([], {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })}
+        </time>
+      </div>
+      <p className={read ? "text-sm" : "text-sm font-semibold"}>{label}</p>
+      {row.text ? (
+        <p dir="auto" className="line-clamp-2 text-sm text-muted-foreground">
+          {row.text}
+        </p>
+      ) : null}
+    </>
+  );
+  return (
+    <li className="flex items-start gap-3 rounded-md px-2 py-3 hover:bg-muted/50">
+      {row.kind === "reminder" ? (
+        <AlarmClockIcon aria-hidden className="size-8 p-1 text-muted-foreground" />
+      ) : (
+        <TeamRelayAvatar size={32} pubkey={row.author} people={overview.people} />
+      )}
+      {key ? (
+        <Link
+          className="min-w-0 flex-1 rounded-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          to="/ping/chat"
+          search={{ c: key, ...(row.target ? { m: row.target } : {}) }}
+          onClick={() => {
+            if (!read) mark(row.id, true);
+          }}
+        >
+          {content}
+        </Link>
+      ) : (
+        <div className="min-w-0 flex-1">{content}</div>
+      )}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        title={action}
+        aria-label={action + ", " + label}
+        onClick={() => mark(row.id, !read)}
+      >
+        {read ? <MailIcon /> : <MailOpenIcon />}
+      </Button>
+    </li>
+  );
+}

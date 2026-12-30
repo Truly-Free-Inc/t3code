@@ -320,6 +320,8 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
+import { pingInboxCopy } from "@t3tools/client-runtime/state/ping-inbox";
+import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
 import { useCommsTabs } from "./comms/useCommsTabs";
@@ -2300,6 +2302,20 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         syncSidebarModeForSection("bots");
         await navigate({ to: "/bots/new" });
+      },
+    });
+  }
+  for (const view of pingViewsOn(teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null).views) {
+    if (view.id !== "activity" && view.id !== "threads") continue;
+    actionItems.push({
+      kind: "action",
+      value: "action:ping-" + view.id,
+      searchTerms: ["ping", "messaging", view.id],
+      title: view.id === "activity" ? pingInboxCopy.jumpActivity : pingInboxCopy.jumpThreads,
+      icon: <view.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        syncSidebarModeForSection("messaging");
+        await navigate({ to: view.to });
       },
     });
   }
