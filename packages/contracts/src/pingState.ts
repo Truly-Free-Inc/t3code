@@ -49,7 +49,10 @@ export type PingSidebarSection = typeof PingSidebarSection.Type;
  * What a person sets for one conversation, an entry for each thing, so that two computers changing
  * different things about it both keep their change.
  */
-/** `star:<conversation key>`; a starred conversation shows in Starred, whatever its place. */
+/**
+ * `star:<conversation key>`; a starred conversation shows in Starred, whatever its place. A star or
+ * place that was only imported gives way to the other once the person set that one.
+ */
 export const PingSidebarStar = Schema.Struct({ starred: Schema.Boolean });
 /** `mute:<conversation key>` */
 export const PingSidebarMute = Schema.Struct({ muted: Schema.Boolean });

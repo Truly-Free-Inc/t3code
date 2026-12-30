@@ -1,4 +1,5 @@
 import {
+  PING_STATE_IMPORTED_AT,
   pingStateValue,
   type PingSidebarPrefs,
   type PingSidebarSection,
@@ -47,15 +48,28 @@ const DEFAULT_PREFS: PingSidebarPrefs = {
 
 const sectionEntryId = (id: string) => `section:${BUILT_IN[id] ?? id}` as const;
 const sectionAt = (entries: Entries, id: string) => pingStateValue(entries, sectionEntryId(id));
+/**
+ * Where a device had it before syncing says nothing once the person put it somewhere: a star and a
+ * place are two entries, so the document alone doesn't settle that.
+ */
+const isOutdone = (entry: { readonly updatedAt: number } | undefined, other: typeof entry) =>
+  entry?.updatedAt === PING_STATE_IMPORTED_AT &&
+  other !== undefined &&
+  other.updatedAt !== PING_STATE_IMPORTED_AT;
 const isStarred = (entries: Entries, key: string) =>
-  pingStateValue(entries, `star:${key}`)?.starred === true;
+  pingStateValue(entries, `star:${key}`)?.starred === true &&
+  !isOutdone(entries[`star:${key}`], entries[`place:${key}`]);
 const placeOf = (entries: Entries, key: string) =>
-  pingStateValue(entries, `place:${key}`)?.sectionId ?? null;
+  isOutdone(entries[`place:${key}`], entries[`star:${key}`])
+    ? null
+    : (pingStateValue(entries, `place:${key}`)?.sectionId ?? null);
 /** Still placed in a section someone removed, so it is back in its own list. */
 const isStray = (entries: Entries, key: string) => {
   const section = placeOf(entries, key);
   return section !== null && !isStarred(entries, key) && !sectionAt(entries, section);
 };
+
+const isIdBefore = (a: string, b: string) => a < b;
 
 export interface PingSidebar {
   readonly layout: PingLayout;
@@ -101,7 +115,7 @@ export function readPingSidebar(entries: Entries): PingSidebar {
   }
   if (!sections.has("muted")) collapsed.push("muted");
   // Two computers can give two sections one number; the id then keeps the order the same on both.
-  custom.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
+  custom.sort((a, b) => a.order - b.order || (isIdBefore(a.id, b.id) ? -1 : 1));
   const byId = new Map(custom.map((section) => [section.id, section]));
   // One whose section was removed goes back to its own list.
   for (const [key, id] of homes) byId.get(id)?.keys.push(key);
@@ -130,16 +144,23 @@ const hasRoom = (low: number, high: number) => {
   return middle > low && middle < high;
 };
 
-/** The numbers that put `ids` in this order, changing as few of the held ones as it takes. */
+/**
+ * The numbers that put `ids` in this order, changing as few of the held ones as it takes. `tied`
+ * says whether two with one number are in order as they are.
+ */
 function orderNumbers(
   ids: ReadonlyArray<string>,
   held: ReadonlyMap<string, number>,
+  tied: (before: string, after: string) => boolean = () => false,
 ): Map<string, number> {
   const changed = new Map<string, number>();
   let last: number | null = null;
   for (const [index, id] of ids.entries()) {
     const current = held.get(id);
-    if (current !== undefined && (last === null || current > last)) {
+    if (
+      current !== undefined &&
+      (last === null || current > last || (current === last && tied(ids[index - 1]!, id)))
+    ) {
       last = current;
       continue;
     }
@@ -161,9 +182,14 @@ function orderNumbers(
 function homeChanges(entries: Entries, key: string, section: string | null): PingSidebarChanges {
   const starred = isStarred(entries, key);
   if (section === "pinned") return starred ? [] : [{ id: `star:${key}`, value: { starred: true } }];
+  // Unstarring is the person's own word, and outdoes a place that was only imported.
+  const place =
+    starred && entries[`place:${key}`]?.updatedAt === PING_STATE_IMPORTED_AT
+      ? null
+      : placeOf(entries, key);
   return [
     ...(starred ? [{ id: `star:${key}` as const, value: { starred: false } }] : []),
-    ...(placeOf(entries, key) === section
+    ...(place === section
       ? []
       : [{ id: `place:${key}` as const, value: section === null ? {} : { sectionId: section } }]),
   ];
@@ -190,6 +216,27 @@ function sectionChange(
   };
 }
 
+/** New numbers for the sections this edit adds or moves. Any other keeps what it has. */
+function sectionOrders(
+  entries: Entries,
+  before: PingLayout,
+  after: PingLayout,
+): ReadonlyMap<string, number> {
+  const held = new Map<string, number>();
+  for (const { id } of after.custom) {
+    const order = sectionAt(entries, id)?.order;
+    if (order !== undefined) held.set(id, order);
+  }
+  const ids = after.custom.map((section) => section.id);
+  const stayed = ids.filter((id) => before.custom.some((section) => section.id === id));
+  const previous = before.custom.map(({ id }) => id).filter((id) => stayed.includes(id));
+  // Two computers can give two sections one number; `readPingSidebar` then goes by id.
+  if (stayed.some((id, index) => id !== previous[index]))
+    return orderNumbers(ids, held, isIdBefore);
+  let last = Math.max(0, ...held.values());
+  return new Map(ids.filter((id) => !stayed.includes(id)).map((id) => [id, ++last]));
+}
+
 /** What an edit from `before` to `after` changes in the document; only what the edit touched. */
 export function layoutChanges(
   entries: Entries,
@@ -202,15 +249,7 @@ export function layoutChanges(
   for (const { id } of before.custom)
     if (!kept.has(id)) changes.push({ ...sectionChange(entries, id, {}), value: null } as Change);
 
-  const orders = new Map<string, number>();
-  for (const { id } of after.custom) {
-    const order = sectionAt(entries, id)?.order;
-    if (order !== undefined) orders.set(id, order);
-  }
-  const reordered = orderNumbers(
-    after.custom.map((section) => section.id),
-    orders,
-  );
+  const reordered = sectionOrders(entries, before, after);
   const folded = { before: new Set(before.collapsed), after: new Set(after.collapsed) };
   for (const id of [...Object.keys(BUILT_IN), ...kept]) {
     const section = after.custom.find((candidate) => candidate.id === id);

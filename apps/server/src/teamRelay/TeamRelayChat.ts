@@ -295,8 +295,13 @@ const newestByD = (events: ReadonlyArray<NostrEvent>) => {
 const isHostBeat = (event: NostrEvent) =>
   event.kind === KIND.threadActivity && tagValues(event, "t").includes(HOST_TOPIC);
 
-const noteNewest = ({ newest }: Pick<Session, "newest">, events: ReadonlyArray<NostrEvent>) => {
+const noteNewest = (
+  { newest, deleted }: Pick<Session, "newest" | "deleted">,
+  events: ReadonlyArray<NostrEvent>,
+) => {
   for (const event of events) {
+    // A request that was under way can still bring one its author deleted since.
+    if (deleted.get(event.id) === event.pubkey) continue;
     const groupId = event.kind === KIND.chat ? tagValue(event, "h") : undefined;
     if (groupId !== undefined && event.created_at > (newest.get(groupId)?.at ?? -1))
       newest.set(groupId, { eventId: event.id, at: event.created_at });
@@ -353,10 +358,16 @@ interface Session {
   membership?: Membership;
   counts: Map<string, Counts>;
   /**
-   * Each channel's newest message, as far as anything read here told; one without messages has no
-   * entry. Kept by channel, so news in one doesn't forget the others.
+   * Each channel's newest message, as far as anything read here told: no entry when nothing did,
+   * null when its last message was deleted. Kept by channel, so news in one doesn't forget the
+   * others.
    */
-  readonly newest: Map<string, TeamRelayReadCursor>;
+  readonly newest: Map<string, TeamRelayReadCursor | null>;
+  /**
+   * Messages someone asked to delete while this ran, and who: only their author can. They are not
+   * activity, also not as the last one read.
+   */
+  readonly deleted: Map<string, string>;
   revision: number;
   /** The conversations the last overview listed, and any heard from since; null before the first. */
   listed: Set<string> | null;
@@ -581,6 +592,7 @@ const make = Effect.gen(function* () {
         const created: Session = {
           counts: new Map(),
           newest: new Map(),
+          deleted: new Map(),
           revision: 0,
           listed: null,
           owned: new Set(),
@@ -673,8 +685,11 @@ const make = Effect.gen(function* () {
             if (groupId && (event.kind === KIND.chat || event.kind === KIND.deletion)) {
               created.counts.delete(groupId);
               if (event.kind === KIND.chat) noteNewest(created, [event]);
-              // It may be the newest that goes.
-              else created.newest.delete(groupId);
+              else {
+                for (const id of tagValues(event, "e")) created.deleted.set(id, event.pubkey);
+                const newest = created.newest.get(groupId);
+                if (newest && created.deleted.has(newest.eventId)) created.newest.delete(groupId);
+              }
               created.revision++;
             }
             if (event.kind === KIND.groupMembers || event.kind === KIND.threadGrant)
@@ -811,10 +826,12 @@ const make = Effect.gen(function* () {
       tally(found, false);
       noteNewest(s, found);
     }
-    // Everything after the read cursor was looked at, so without news the last one read is the last.
+    // Everything after the read cursor was looked at, so without news the last one read is the
+    // last, unless that one is deleted.
     for (const groupId of counts.keys()) {
       const cursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
-      if (cursor && !s.newest.has(groupId)) s.newest.set(groupId, cursor);
+      if (cursor && !s.newest.has(groupId) && !s.deleted.has(cursor.eventId))
+        s.newest.set(groupId, cursor);
     }
     return counts;
   });
@@ -962,6 +979,20 @@ const make = Effect.gen(function* () {
     // Without its real last message a quiet channel looks as old as itself, and the sidebar
     // would hide one that was busy last week. Counting what is unread already told which it was.
     const activityKnown = (yield* pingFeatures).sidebar;
+    if (activityKnown) {
+      // Its last message was read and then deleted. Ask once for the one before it.
+      const unknown = [...byGroup.keys()].filter((groupId) => {
+        const cursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
+        return (
+          cursor &&
+          s.deleted.has(cursor.eventId) &&
+          !s.newest.has(groupId) &&
+          !lastActivity.has(groupId)
+        );
+      });
+      noteNewest(s, yield* newestMessages(s.connection, unknown));
+      for (const groupId of unknown) if (!s.newest.has(groupId)) s.newest.set(groupId, null);
+    }
     for (const [groupId, meta] of byGroup) {
       const about = tagValue(meta, "about");
       const readCursor = s.cursors.get(teamRelayConversationKey({ _tag: "group", groupId }));
@@ -1796,29 +1827,18 @@ const make = Effect.gen(function* () {
         return {};
       }
       case "markAllRead": {
+        // Read up to the newest message known here when this was asked for. What this fetches or
+        // what arrives meanwhile was never seen, so it stays unread.
+        const known = new Map(s.newest);
         if (!(yield* pingFeatures).shortcuts) return yield* turnedOff;
-        // Read up to what was here when this was asked for. What arrives meanwhile stays unread.
-        const startedAt = yield* nowSeconds;
-        const atStart = new Map(s.listed ? s.newest : []);
         const unread = (yield* overview).channels
           .filter(
             (channel) =>
               channel.member && channel.kind !== "t3_thread" && (channel.unreadCount ?? 0) > 0,
           )
           .map(({ groupId }) => groupId);
-        for (const groupId of unread) {
-          const newest = s.newest.get(groupId);
-          if (newest && newest.at <= startedAt && !atStart.has(groupId))
-            atStart.set(groupId, newest);
-        }
-        const earlier = yield* newestMessages(
-          s.connection,
-          unread.filter((groupId) => !atStart.has(groupId)),
-          startedAt,
-        );
-        noteNewest({ newest: atStart }, [...earlier.values()]);
         const read = unread.flatMap((groupId) => {
-          const cursor = atStart.get(groupId);
+          const cursor = known.get(groupId);
           const key = teamRelayConversationKey({ _tag: "group", groupId });
           return cursor && cursor.at > (s.cursors.get(key)?.at ?? -1)
             ? [[groupId, cursor] as const]

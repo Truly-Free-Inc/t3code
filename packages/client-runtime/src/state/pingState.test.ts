@@ -1,4 +1,8 @@
-import type { PingStateEvent, PingStateUpdate } from "@t3tools/contracts/pingState";
+import {
+  PING_STATE_IMPORTED_AT,
+  type PingStateEvent,
+  type PingStateUpdate,
+} from "@t3tools/contracts/pingState";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -161,6 +165,18 @@ describe("Ping state on a client", () => {
     // Another computer removed it afterwards, and that is newer than the saved change.
     synced = applyPingStateEvent(synced, { _tag: "changed", docs: docsOf(starred(null, 30)) });
     expect(shown(saved)).toBe(null);
+  });
+
+  it("shows a change to an imported entry as the person's own before it is saved", () => {
+    const synced = applyPingStateEvent(
+      EMPTY_PING_STATE,
+      snapshot(starred(true, PING_STATE_IMPORTED_AT)),
+    );
+    const change = { update: 1, doc: "sidebar", id: "star:g:launch", savedAt: null } as const;
+    const shown = withLocalChanges("sidebar", synced, [
+      { ...change, value: { starred: true }, snapshot: synced.snapshot },
+    ]);
+    expect(shown?.["star:g:launch"]?.updatedAt).toBeGreaterThan(PING_STATE_IMPORTED_AT);
   });
 
   it.effect("keeps the last inbox during a relay outage and resumes after backoff", () =>

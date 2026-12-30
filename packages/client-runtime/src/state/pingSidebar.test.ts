@@ -1,4 +1,5 @@
 import {
+  PING_STATE_IMPORTED_AT,
   PingStateUpdate,
   type PingSidebarPrefs,
   type PingStateEntries,
@@ -78,11 +79,11 @@ const keys = (sections: ReturnType<typeof group>, id = "channels") =>
   sections.find((section) => section.id === id)?.rows.map((entry) => entry.key.slice(2));
 
 /** The server's part: checks the update as it arrives and stamps each entry. */
-function apply(entries: Entries, changes: PingSidebarChanges): Entries {
+function apply(entries: Entries, changes: PingSidebarChanges, updatedAt = NOW): Entries {
   encodeUpdate({ doc: "sidebar", changes });
   const next: Record<string, PingStateEntry<"sidebar">> = { ...entries };
   for (const { id, value } of changes)
-    next[id] = { id, value, updatedAt: 1 } as PingStateEntry<"sidebar">;
+    next[id] = { id, value, updatedAt } as PingStateEntry<"sidebar">;
   return next;
 }
 
@@ -222,6 +223,7 @@ const applyImport = (entries: Entries, changes: PingSidebarChanges) =>
   apply(
     entries,
     changes.filter(({ id }) => !Object.hasOwn(entries, id)),
+    PING_STATE_IMPORTED_AT,
   );
 
 describe("the synced sidebar", () => {
@@ -402,5 +404,76 @@ describe("the synced sidebar", () => {
       ]),
     );
     expect(layout.custom).toHaveLength(3);
+  });
+
+  it("keeps a conversation where it was put when another device imports where it had it", () => {
+    const work = edit({}, (layout) => saveSection(layout, "work", "Work"));
+    const imports = (entries: Entries, section: string) =>
+      applyImport(
+        entries,
+        importChanges(
+          entries,
+          moveConversation(readPingSidebar(entries).layout, "g:eng", section),
+          [],
+        ),
+      );
+    const home = (entries: Entries) => {
+      const { layout } = readPingSidebar(entries);
+      if (layout.pinnedConversations.includes("g:eng")) return "pinned";
+      return layout.custom.find((section) => section.keys.includes("g:eng"))?.id ?? null;
+    };
+    const move = (entries: Entries, section: string | null) =>
+      edit(entries, (layout) => moveConversation(layout, "g:eng", section));
+
+    const placed = imports(move(work, "work"), "pinned");
+    expect(home(placed)).toBe("work");
+    expect(home(move(placed, "pinned"))).toBe("pinned");
+    const unstarred = imports(move(move(work, "pinned"), null), "work");
+    expect(home(unstarred)).toBeNull();
+    expect(home(move(unstarred, "work"))).toBe("work");
+
+    // Nobody placed it by hand: imports only. Putting it where one of them had it still counts.
+    const both = imports(imports(work, "work"), "pinned");
+    expect(home(both)).toBe("pinned");
+    expect(home(move(both, "work"))).toBe("work");
+    expect(home(move(both, null))).toBeNull();
+  });
+
+  it("writes a section only when that section changes, so one removed elsewhere stays away", () => {
+    const layoutEdit =
+      (change: (layout: typeof EMPTY_LAYOUT) => typeof EMPTY_LAYOUT) => (entries: Entries) => {
+        const { layout } = readPingSidebar(entries);
+        return layoutChanges(entries, layout, change(layout));
+      };
+    // Devices that never met each number their first section 1.
+    const start = ["Home", "Work", "Misc"].reduce(
+      (entries, name) =>
+        applyImport(entries, importChanges({}, saveSection(EMPTY_LAYOUT, "here", name), [])),
+      {} as Entries,
+    );
+    const [first, second, third] = readPingSidebar(start).layout.custom.map(({ id }) => id);
+    const names = (entries: Entries) =>
+      readPingSidebar(entries).layout.custom.map(({ id, name }) => (name === "New" ? name : id));
+    expect(names(start)).toHaveLength(3);
+    for (const change of [
+      (layout: typeof EMPTY_LAYOUT) => saveSection(layout, third!, "Team"),
+      (layout: typeof EMPTY_LAYOUT) => saveSection(layout, third!, "Team", undefined, "🚀"),
+      (layout: typeof EMPTY_LAYOUT) => toggleSection(layout, third!),
+      (layout: typeof EMPTY_LAYOUT) => saveSection(layout, "new", "New"),
+    ]) {
+      const after = onTwoComputers(
+        start,
+        layoutEdit((layout) => removeSection(layout, second!)),
+        layoutEdit(change),
+      );
+      expect(names(after).slice(0, 2)).toEqual([first, third]);
+    }
+    const added = apply(start, layoutEdit((layout) => saveSection(layout, "new", "New"))(start));
+    expect(names(added)).toEqual([first, second, third, "New"]);
+    const swapped = layoutEdit((layout) => reorderSection(layout, "new", -1))(added);
+    expect(swapped).toHaveLength(1);
+    expect(names(apply(added, swapped))).toEqual([first, second, "New", third]);
+    const up = layoutEdit((layout) => reorderSection(layout, second!, -1))(added);
+    expect(names(apply(added, up))).toEqual([second, first, third, "New"]);
   });
 });
