@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { PingStateDocument, PingStateEvent } from "@t3tools/contracts/pingState";
+import {
+  pingStateValue,
+  type PingStateDocument,
+  type PingStateEvent,
+} from "@t3tools/contracts/pingState";
 import type { PingFeatures } from "@t3tools/contracts/pingFeatures";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -162,6 +166,7 @@ describe("PingState", () => {
         const read = yield* desktop.ping.read("sidebar");
         expect(read).toEqual(yield* laptop.ping.read("sidebar"));
         expect(Object.keys(read).sort()).toEqual(["section:home", "section:work"]);
+        expect(pingStateValue(read, "section:home")?.name).toBe("Home");
         // The relay stores only ciphertext.
         expect(fake.events.some((event) => event.content.includes("Secret project"))).toBe(false);
 
@@ -231,7 +236,9 @@ describe("PingState", () => {
           yield* TestClock.adjust("1 second");
         }).pipe(Effect.scoped);
         const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
-        expect((yield* ping.read("later"))["item-1"]?.value).toEqual(change.changes[0].value);
+        expect(pingStateValue(yield* ping.read("later"), "item-1")).toEqual(
+          change.changes[0].value,
+        );
       }),
     ),
   );

@@ -266,13 +266,13 @@ export type PingStateValue<Doc extends PingStateDocument, Id extends string> = V
   Id
 >;
 
-/** The value at `id`, or null when it was never set or was removed. */
-export const pingStateValue = <Doc extends PingStateDocument, Id extends string>(
-  entries: PingStateEntries<Doc>,
+/** The value at `id`, or null when it was never set or was removed. Typed by the id's shape. */
+export const pingStateValue = <
+  Entry extends { readonly id: string; readonly value: unknown },
+  Id extends string,
+>(
+  entries: Readonly<Record<string, Entry>>,
   id: Id,
-): PingStateValue<Doc, Id> | null =>
+): ValueOf<Entry, Id> | null =>
   // The entry schemas pair each id with its value's shape.
-  (Object.hasOwn(entries, id) ? (entries[id]?.value ?? null) : null) as PingStateValue<
-    Doc,
-    Id
-  > | null;
+  (Object.hasOwn(entries, id) ? (entries[id]?.value ?? null) : null) as ValueOf<Entry, Id> | null;
