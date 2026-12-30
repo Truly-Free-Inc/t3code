@@ -1,8 +1,10 @@
+import * as Dialog from "../../components/ui/Dialog";
 import { EmojiPicker } from "./PingControls";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import {
   displayName,
+  newClientOperationId,
   messagingConversationLevel,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
@@ -15,6 +17,7 @@ import {
 import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
 import type { MessagingConversationNotify } from "@t3tools/contracts/settings";
 import type {
+  TeamRelayChatAction,
   TeamRelayChatChannel,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
@@ -474,4 +477,36 @@ export function ForwardPickerSheet(props: {
       </SheetScrollView>
     </Sheet>
   );
+}
+
+export function useConfirmDelete(
+  groupId: string | null,
+  run: (input: TeamRelayChatAction, fallback: string) => Promise<unknown>,
+) {
+  const gt = useGT();
+  return (message: TeamRelayChatMessage) => {
+    if (groupId === null) return;
+    Dialog.alert(
+      gt`Delete for everyone?`,
+      gt`People in this conversation won't see it any more. Your organization keeps the original for its records.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Delete`,
+          style: "destructive",
+          onPress: () => {
+            void run(
+              {
+                _tag: "delete",
+                groupId,
+                eventId: message.id,
+                clientOperationId: newClientOperationId(),
+              },
+              gt`Couldn't delete the message.`,
+            );
+          },
+        },
+      ],
+    );
+  };
 }

@@ -1,3 +1,4 @@
+import { LinkCards } from "./PingContent";
 import { pingEmojiIn } from "@t3tools/client-runtime/state/ping-emoji";
 import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -24,6 +25,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { PingAvatar, type PingAvatarFace } from "./PingAvatar";
 
 export function MessageRow(props: {
+  readonly previewGroup: string | null;
   readonly message: TeamRelayChatMessage;
   readonly environmentId: EnvironmentId;
   readonly actionsEnabled: boolean;
@@ -127,6 +129,16 @@ export function MessageRow(props: {
             <Text className="text-xs text-foreground-muted">{tags.join(" · ")}</Text>
           ) : null}
         </Pressable>
+        {props.previewGroup && message.content.includes("://") ? (
+          <LinkCards
+            environmentId={props.environmentId}
+            groupId={props.previewGroup}
+            message={message}
+            canHide={
+              props.actionsEnabled && message.author === overview.me && !message.sentByWebhook
+            }
+          />
+        ) : null}
         {message.attachments.map((attachment) => (
           <Pressable
             key={attachment.sha256}

@@ -1,3 +1,4 @@
+import { HuddleStatus, PreviewSetting, PingSummaryPanel } from "./PingContent";
 import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { usePingKeys, PingViewSheet, type ViewName } from "./PingKeys";
 import { PingControls } from "./PingControls";
@@ -63,7 +64,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import * as Dialog from "../../components/ui/Dialog";
 import { ScreenEmptyState } from "../../components/ui/ScreenEmptyState";
 import { Notice } from "../../components/ui/Notice";
 import { Toast } from "../../components/ui/Toast";
@@ -80,6 +80,7 @@ import {
 } from "./MessagingConversationHeader";
 import {
   ConversationSettingsSheet,
+  useConfirmDelete,
   ForwardPickerSheet,
   MessageActionSheet,
 } from "./MessagingConversationSheets";
@@ -215,6 +216,7 @@ function Conversation(props: {
       ? overview.channels.find((candidate) => candidate.groupId === conversation.groupId)
       : undefined;
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
+  const [openedAt] = useState(channel?.readCursor);
   const [selectedTab, selectTab] = useState<PingTab>("messages");
   const files = !!groupId && on("files");
   const tabs = files && !rootId;
@@ -448,32 +450,7 @@ function Conversation(props: {
     if (await tryCopyTextWithHaptic(link, { target: "message link" })) setToast(gt`Link copied`);
   };
 
-  const confirmDelete = (message: TeamRelayChatMessage) => {
-    if (groupId === null) return;
-    Dialog.alert(
-      gt`Delete for everyone?`,
-      gt`People in this conversation won't see it any more. Your organization keeps the original for its records.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Delete`,
-          style: "destructive",
-          onPress: () => {
-            void run(
-              {
-                _tag: "delete",
-                groupId,
-                eventId: message.id,
-                clientOperationId: newClientOperationId(),
-              },
-              gt`Couldn't delete the message.`,
-            );
-          },
-        },
-      ],
-    );
-  };
-
+  const confirmDelete = useConfirmDelete(groupId, run);
   const shown =
     rootId === null
       ? channelTimeline(items).filter((item) => item.kind === "message")
@@ -518,6 +495,9 @@ function Conversation(props: {
           inThread={rootId !== null}
           onOpenSettings={() => setSettingsOpen(true)}
         />
+        {on("huddles") && groupId ? (
+          <HuddleStatus environmentId={environmentId} groupId={groupId} overview={overview} />
+        ) : null}
         {on("threads") && groupId && rootId ? (
           <ThreadFollow
             environmentId={environmentId}
@@ -608,6 +588,9 @@ function Conversation(props: {
                   onSwipeToThread={() => openThread(item.message.id)}
                 >
                   <MessageRow
+                    previewGroup={
+                      focused && tab === "messages" && on("linkPreviews") ? groupId : null
+                    }
                     environmentId={environmentId}
                     actionsEnabled={!!groupId && !readOnly && !mustJoin && !busy}
                     onPick={(button) => {
@@ -833,12 +816,29 @@ function Conversation(props: {
           key={searchText}
           initialQuery={searchText}
           controls={
-            <PingControls
-              environmentId={environmentId}
-              channel={channel}
-              catalog={overview.emoji ?? []}
-              orgAdmin={orgAdmin}
-            />
+            <>
+              {groupId && settingsOpen ? <PreviewSetting environmentId={environmentId} /> : null}
+              {groupId && settingsOpen && on("summaries") ? (
+                <PingSummaryPanel
+                  environmentId={environmentId}
+                  groupId={groupId}
+                  overview={overview}
+                  rootId={rootId}
+                  cursor={openedAt}
+                  messages={items.flatMap((i) => (i.kind === "message" ? [i.message] : []))}
+                  open={(id) => {
+                    setSettingsOpen(false);
+                    void fileMessage(groupId, id);
+                  }}
+                />
+              ) : null}
+              <PingControls
+                environmentId={environmentId}
+                channel={channel}
+                catalog={overview.emoji ?? []}
+                orgAdmin={orgAdmin}
+              />
+            </>
           }
           open={settingsOpen}
           onClose={() => {
