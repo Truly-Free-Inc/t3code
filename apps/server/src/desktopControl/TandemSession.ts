@@ -42,6 +42,7 @@ import * as TandemReading from "./TandemReading.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import {
   CALLED_BACK,
+  sentenceEnded,
   leftBoard,
   recentText,
   STOPPED,
@@ -447,6 +448,22 @@ export const make = Effect.gen(function* () {
     if (from !== null) yield* edit((now) => TandemBoardLogic.rewritten(now, from));
   });
 
+  /** The sentences the call was asked to read to their end, by approval. */
+  const rereading = yield* Ref.make<ReadonlySet<string>>(new Set());
+  /** The call knows no end of a sentence that says nothing new, so it is told. */
+  const askToReread = Effect.fnUntraced(function* (
+    endOf: (word: number) => ReturnType<typeof TandemTranscript.endOf>,
+    sentence: (word: number) => string,
+  ) {
+    const parts = TandemBoardLogic.partlyRead(yield* SubscriptionRef.get(state), endOf);
+    const keyOf = (one: (typeof parts)[number]) => `${one.id} ${one.end}`;
+    const asked = yield* Ref.getAndSet(rereading, new Set(parts.map(keyOf)));
+    for (const one of parts.filter((part) => !asked.has(keyOf(part)))) {
+      yield* consult(sentenceEnded(one.bubbleId, sentence(one.end - 1)), one.bubbleId);
+      yield* call.awaits;
+    }
+  });
+
   /** Under the lock: approvals that waited for their words or for the end of a sentence. */
   const settleHeld = Effect.gen(function* () {
     yield* dropRewritten;
@@ -457,18 +474,23 @@ export const make = Effect.gen(function* () {
     // An answer that came meanwhile did not read these, though it counts them.
     const first = TandemUnread.firstOf(more);
     const words = yield* Ref.get(transcript);
+    const endOf = (word: number) => TandemTranscript.endOf(words, word);
+    const sentence = (word: number) => TandemTranscript.utteranceWith(words, word);
+    // A call that is gone reads nothing again.
+    const rereads = read?.byCall !== true || (yield* call.answers) ? read?.rereads : undefined;
     const applied = TandemBoardLogic.settle(now, {
       settled: TandemTranscript.heardOf(words, startedAt).settled,
-      endOf: (word) => TandemTranscript.endOf(words, word),
-      sentence: (word) => TandemTranscript.utteranceWith(words, word),
+      endOf,
+      sentence,
       readTo: first === undefined ? undefined : Math.min(read?.words ?? 0, first),
       decidedTo: read?.words,
-      rereads: read?.rereads,
+      rereads,
       over: now.board.listening === "sleeping" || now.board.path === "thread",
     });
     yield* SubscriptionRef.set(state, applied.state);
     yield* noteQuestions;
     yield* carryOut(applied.effects, false);
+    if (read?.byCall === true && first === undefined) yield* askToReread(endOf, sentence);
     yield* Effect.forEach(applied.questions, (one) =>
       // Forked, as it takes a second and the board goes on meanwhile.
       askIfMeant(one, TandemTranscript.saidFrom(words, one.held.words - 1)).pipe(
@@ -691,7 +713,8 @@ export const make = Effect.gen(function* () {
       {
         id,
         words: basis?.words ?? 0,
-        rereads: from === undefined && read.heard.tentative ? read.heard.settled : undefined,
+        rereads: read.heard.tentative ? read.heard.settled : undefined,
+        byCall: from !== undefined,
         rewritten: from !== undefined && stale,
         onAll: from !== undefined || fromFallback?.about === "all",
       },
@@ -916,7 +939,13 @@ export const make = Effect.gen(function* () {
         // The sentence ended with words that weren't worth a question, and the yes waits for them.
         yield* Ref.set(worth, { id: words.id, rev: heard.transcript.rev });
         yield* source.changed(true);
-      } else if (words.final && id === words.id && last?.tentative === true && last.rev >= rev) {
+      } else if (
+        words.final &&
+        // Something typed since can be what was last worth a question.
+        (id === words.id || TandemBoardLogic.hasHeld(now)) &&
+        last?.tentative === true &&
+        last.rev >= rev
+      ) {
         // The model may have waited for these words to settle, and no more are coming.
         yield* source.changed(false);
       }

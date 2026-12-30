@@ -268,7 +268,8 @@ export const cutAt = (transcript: Transcript, { at, cuts }: Stop): Transcript =>
 
 /** The words an approval rests on. */
 export interface Ground {
-  /** Where they end. */
+  /** Where they begin, if a quote was found, and where they end. */
+  readonly from?: number;
   readonly words: number;
   /** When the first and the last of them were said. */
   readonly said: number;
@@ -307,7 +308,8 @@ export const groundOf = (
     const by = [...new Set(quoted.map(sourceOf)), same];
     if (said > Math.max(stoppedAt, lostAt, spentAt(uses, by))) {
       const words = transcript.dropped + found.end;
-      return { words, said, at: quoted.at(-1)?.at ?? said, by };
+      const from = transcript.dropped + found.from;
+      return { from, words, said, at: quoted.at(-1)?.at ?? said, by };
     }
   }
   if (found === undefined && (mustQuote || (quotes && since > -Infinity))) return undefined;

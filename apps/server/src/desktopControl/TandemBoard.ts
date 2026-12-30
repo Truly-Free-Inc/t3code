@@ -52,7 +52,8 @@ export interface SessionState {
   readonly answers: ReadonlyArray<{
     readonly via: TandemApprovalVia;
     readonly decisionId: string;
-    /** Where its words end, and what tells them from others. */
+    /** Where its words begin and end, and what tells them from others. */
+    readonly from: number;
     readonly words: number;
     readonly by: ReadonlyArray<string>;
     /** Nobody could say what it meant for this step, so for that one it can be given again. */
@@ -627,29 +628,30 @@ const isUsed = (
         one.by.slice(0, -1).some((source) => ground.by?.slice(0, -1).includes(source))),
   );
 
-/** Whether an earlier decision used this very quote as an answer, to whichever step. */
+/** Whether an earlier decision used some of these very words as an answer, to whichever step. */
 const isQuoteUsed = (
   { answers }: SessionState,
-  { words, by }: TandemTranscript.Ground,
+  { from = Infinity, words }: TandemTranscript.Ground,
   decisionId: string,
+  approvalId: string | undefined,
 ) =>
-  by !== undefined &&
   answers.some(
     (one) =>
       one.decisionId !== decisionId &&
-      words <= one.words &&
-      one.by.length === by.length &&
-      one.by.every((part, index) => part === by[index]),
+      (approvalId === undefined || one.freeFor !== approvalId) &&
+      Math.max(from, one.from) < Math.min(words, one.words),
   );
 
 const withAnswer = (
   before: SessionState,
   now: SessionState,
   via: TandemApprovalVia,
-  { words, by = [] }: TandemTranscript.Ground,
+  { words, from = words, by = [] }: TandemTranscript.Ground,
   decisionId: string,
 ): SessionState =>
-  now === before ? before : { ...now, answers: [...now.answers, { via, decisionId, words, by }] };
+  now === before
+    ? before
+    : { ...now, answers: [...now.answers, { via, decisionId, from, words, by }] };
 
 /** An instruction for a step, which is an answer when such a step waited already. */
 const instruct = (
@@ -668,9 +670,9 @@ const instruct = (
     (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
   const id = Records.pendingFor(approvals, step)?.approval.id;
   // "Yes, and text Kim the notes" still asks for Kim's, but its "yes" alone doesn't.
-  const used = answers
-    ? isUsed(state, "instruction", ground, decisionId, id)
-    : isQuoteUsed(state, ground, decisionId);
+  const used =
+    isQuoteUsed(state, ground, decisionId, id) ||
+    (answers && isUsed(state, "instruction", ground, decisionId, id));
   if (used) return { state, told: undefined };
   const grounds = instructed(context, ground, answers);
   const given = approve(state, bubbleId, "instruction", grounds, step);
@@ -1063,6 +1065,18 @@ export const openQuestions = (state: SessionState): ReadonlyArray<string> =>
 
 /** Whether an approval waits for the words it rests on. */
 export const hasHeld = (state: SessionState) => heldBy(state).length > 0;
+
+/** The requests whose sentence has ended by now, and that the model gave with only a part of it. */
+export const partlyRead = (
+  state: SessionState,
+  endOf: Records.Hearing["endOf"],
+): ReadonlyArray<{ readonly bubbleId: string; readonly id: string; readonly end: number }> =>
+  heldBy(state).flatMap(([bubbleId, { approvals }]) =>
+    approvals.flatMap(({ held, approval: { id } }) => {
+      const end = held?.ends === undefined ? "open" : endOf(held.ends - 1);
+      return typeof end === "number" && end > held!.read ? [{ bubbleId, id, end }] : [];
+    }),
+  );
 
 /** Whether a yes waits for the end of the sentence it is in. */
 export const hasHeldYes = (state: SessionState) => heldYesEnds(state).length > 0;

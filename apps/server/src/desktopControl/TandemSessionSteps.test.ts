@@ -594,6 +594,23 @@ it.effect.each(["again", "alone", "keep"] as const)(
     }).pipe(Effect.scoped),
 );
 
+it.effect("a request is read to its end also when something was typed before that", () =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, say, keep, step, reads } = yield* instructing;
+    const part = "text Sam that I'm running late";
+    yield* say(part);
+    yield* session.hear({ ...said(`${part} and bring cake`), id: "u2" });
+    yield* decide(clearly(bubbleId, "Running late", part));
+    yield* session.hear({ id: "typed:1", text: "open Stripe", final: true, typed: true });
+    yield* decide(clearly(bubbleId, "Running late", part));
+    yield* Queue.clear(reads);
+    yield* say(`${part} and bring cake`, true);
+    assert.strictEqual(yield* Queue.size(reads), 1);
+    yield* keep;
+    assert.strictEqual(yield* step, "asked");
+  }).pipe(Effect.scoped),
+);
+
 it.effect.each(["sleeps", "loses its model"] as const)(
   "a request whose sentence never ended is a question when Tandem %s",
   (how) =>
@@ -637,6 +654,8 @@ it.effect("a yes that answered one step approves no new one, whatever the model 
     assert.strictEqual(other.approval?.to, "Kim");
     assert.isUndefined(other.approval?.approved);
     yield* asks("yes");
+    assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+    yield* asks("yes, and");
     assert.deepStrictEqual(yield* lateNews(decide, sent), []);
     // Its own words still do.
     yield* asks("text Kim the notes");

@@ -1066,6 +1066,7 @@ const clearly = (what?: string, words = "send it to Sam"): ReadonlyArray<TandemA
   ask(what),
   { kind: "approved", bubbleId: "b1", via: "instruction", words },
 ];
+const KEEP: TandemAction = { kind: "keep" };
 const yes = (bubbleId = "b1"): TandemAction => ({
   kind: "approved",
   bubbleId,
@@ -1313,6 +1314,31 @@ it.effect("an instruction the call is still hearing is approved as it ended", ()
     yield* hears("c1", 4, "send Sam the spring notes", { utterance: 2, final: true });
     assert.deepStrictEqual(yield* told, ["[Approved by the user] send (Sam): The spring notes"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect.each(["approves", "keeps", "drops"] as const)(
+  "the call decides again once a sentence has ended that it approved a part of: it %s",
+  (how) =>
+    Effect.gen(function* () {
+      const { hears, decides, told, session, report, drops, news, step } = yield* texting;
+      const question = Effect.map(session.board, ({ bubbles }) => bubbles[0]!.approval);
+      yield* hears("c1", 2, "send it to Sam please", { utterance: 2, settled: 4 });
+      yield* decides("c1", "d2", 2, ...clearly());
+      yield* hears("c1", 3, "send it to Sam please", { utterance: 2, final: true });
+      assert.deepStrictEqual(yield* told, []);
+      assert.isUndefined(yield* question);
+      assert.include((yield* report).text, "send it to Sam please");
+      if (how === "drops") {
+        yield* drops;
+        assert.include((yield* Queue.takeAll(news)).join(), "send it to Sam please");
+      } else {
+        yield* decides("c1", "d3", 3, ...(how === "approves" ? clearly() : [KEEP]));
+      }
+      assert.deepStrictEqual(yield* told, how === "approves" ? [GIVEN] : []);
+      if (how === "approves") return;
+      assert.isTrue((yield* question) !== undefined && (yield* question)!.approved === undefined);
+      assert.strictEqual(yield* step(), "refused");
+    }).pipe(Effect.scoped),
 );
 
 it.effect("a request that the call heard go on into something else sends nothing", () =>
