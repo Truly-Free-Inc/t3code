@@ -1148,7 +1148,7 @@ describe("TeamRelayChat", () => {
           const channel = { _tag: "createChannel", name: "Old", private: false } as const;
           const groupId = (yield* chat.act(channel)).groupId!;
           const archive = chat.act({ _tag: "archiveChannel", groupId });
-          expect((yield* archive.pipe(Effect.flip)).reason).toBe("refused");
+          expect((yield* archive.pipe(Effect.flip)).reason).toBe("disabled");
           turnOn("slashCommands");
           yield* archive;
           expect(fake.events.at(-1)).toMatchObject({ kind: 9008, tags: [["h", groupId]] });
