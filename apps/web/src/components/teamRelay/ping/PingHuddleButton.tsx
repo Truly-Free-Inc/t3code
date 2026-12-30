@@ -62,16 +62,16 @@ function HuddleButton({
     );
   const pubkeys = running?.participants.map(({ pubkey }) => pubkey) ?? [];
   const names = pubkeys.map((pubkey) => displayName(pubkey, people)).join(", ");
+  // Nobody is listed yet while this person's own join is on its way.
+  const leave = names ? gt`Leave the huddle with ${{ names }}` : gt`Leave the huddle`;
   return (
     <SharedTooltipTrigger
-      label={names}
+      label={names || leave}
       render={
         <Button
           size="sm"
           variant={isIn ? "secondary" : "outline"}
-          aria-label={
-            isIn ? gt`Leave the huddle with ${{ names }}` : gt`Join the huddle with ${{ names }}`
-          }
+          aria-label={isIn ? leave : gt`Join the huddle with ${{ names }}`}
           onClick={() =>
             isIn
               ? huddleCall.leave()
