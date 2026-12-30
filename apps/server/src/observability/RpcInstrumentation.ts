@@ -290,6 +290,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayHuddles]: "server",
   [WS_METHODS.teamRelayHuddleJoin]: "server",
   [WS_METHODS.teamRelayHuddleAction]: "server",
+  [WS_METHODS.teamRelayPingWebhooks]: "server",
   [WS_METHODS.teamRelayPingInbox]: "server",
   [WS_METHODS.teamRelayPingInboxOlder]: "server",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",

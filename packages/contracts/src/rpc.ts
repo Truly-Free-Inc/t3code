@@ -304,6 +304,7 @@ import {
   TeamRelayThreadSharing,
   TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
+import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
 import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
@@ -1046,6 +1047,7 @@ export const WS_METHODS = {
   teamRelayHuddles: "teamRelay.huddles",
   teamRelayHuddleJoin: "teamRelay.huddleJoin",
   teamRelayHuddleAction: "teamRelay.huddleAction",
+  teamRelayPingWebhooks: "teamRelay.pingWebhooks",
   teamRelayPingInbox: "teamRelay.pingInbox",
   teamRelayPingInboxOlder: "teamRelay.pingInboxOlder",
 
@@ -2295,6 +2297,12 @@ const WsTeamRelayHuddleJoinRpc = Rpc.make(WS_METHODS.teamRelayHuddleJoin, {
 const WsTeamRelayHuddleActionRpc = Rpc.make(WS_METHODS.teamRelayHuddleAction, {
   payload: PingHuddleAction,
   success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingWebhooksRpc = Rpc.make(WS_METHODS.teamRelayPingWebhooks, {
+  payload: PingWebhookInput,
+  success: PingWebhookResult,
   error: TeamRelayRpcError,
 });
 
@@ -3703,6 +3711,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayHuddlesRpc,
   WsTeamRelayHuddleJoinRpc,
   WsTeamRelayHuddleActionRpc,
+  WsTeamRelayPingWebhooksRpc,
   WsTeamRelayPingInboxRpc,
   WsTeamRelayPingInboxOlderRpc,
   WsGuestShareCreateRpc,

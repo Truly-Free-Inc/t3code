@@ -101,6 +101,7 @@
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
     "./tandemRoutines": "./src/tandemRoutines.ts",
     "./pingFeatures": "./src/pingFeatures.ts",
+    "./pingAdmin": "./src/pingAdmin.ts",
     "./pingInbox": "./src/pingInbox.ts",
     "./pingState": "./src/pingState.ts",
     "./pingHuddle": "./src/pingHuddle.ts",

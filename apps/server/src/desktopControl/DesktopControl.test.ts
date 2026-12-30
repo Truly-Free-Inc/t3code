@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -5,12 +6,14 @@ import {
   type OrchestrationV2RunStatus,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
+import type { TandemBoard, TandemBubble, TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -21,6 +24,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
+import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import { classifyPillRequest } from "./PillAnswer.ts";
@@ -113,6 +119,8 @@ const setup = (options: {
   readonly realFinder?: boolean;
   /** Tandem's live session is on; takes the text of each card it shows. */
   readonly sessionCards?: Queue.Queue<string>;
+  /** Tells when a spoken reply is over; without it, each is as soon as it was handed over. */
+  readonly repliesOver?: Queue.Queue<TandemReplyOver>;
   /** Saved reply-voice settings, and whether Kokoro is installed. */
   readonly voice?: {
     readonly replies?: boolean;
@@ -230,7 +238,15 @@ const setup = (options: {
     notice: (text) => Effect.sync(() => void notices.push(text)),
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
-    speak: (text) => Effect.sync(() => void spoken.push(text)),
+    speak: (text) => Effect.sync(() => void spoken.push(text)).pipe(Effect.andThen(call("speak"))),
+    ...(options.repliesOver === undefined
+      ? {}
+      : {
+          replies: {
+            end: (turn, cut) => (cut ? call(`cut ${turn}`) : Effect.void),
+            over: Stream.fromQueue(options.repliesOver),
+          },
+        }),
     play: (pcm, _rate, first) =>
       Effect.sync(() => void played.push({ samples: pcm.length, first })),
     reader: (input) =>
@@ -471,6 +487,15 @@ const idleSession = TandemSession.TandemSession.of({
 const layerScriptedHelper = (path: string) =>
   DesktopControl.layerMacHelper.pipe(
     Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: path })),
+    Layer.provide(
+      SpeechService.layer.pipe(
+        Layer.provide(SpeechCleanupTagger.layer),
+        Layer.provideMerge(SpeechModelStore.layer),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(NodeCrypto.layerSecureRandom),
+      ),
+    ),
+    Layer.provide(ServerSettingsService.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" })),
   );
 
@@ -2275,6 +2300,162 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       expect(yield* order(false)).toEqual([]);
     }),
   );
+
+  describe("two replies at once, with voice on", () => {
+    const other = { threadId: ThreadId.make("thread-b") };
+    /** Says "One." and has it still playing; the calls name each reply as it begins. */
+    const speaking = Effect.fnUntraced(function* <A, E>(
+      use: (at: {
+        readonly desktop: DesktopControl.DesktopControl["Service"];
+        readonly calls: Queue.Queue<string>;
+        readonly cards: Queue.Queue<string>;
+        readonly over: Queue.Queue<TandemReplyOver>;
+        readonly stops: Queue.Queue<DesktopControl.StopReason>;
+        readonly bubbles: { now: ReadonlyArray<string> };
+        readonly boards: Queue.Queue<TandemBoard>;
+        readonly spoken: ReadonlyArray<string>;
+        readonly told: ReadonlyArray<{ text: string; aloud: boolean }>;
+      }) => Effect.Effect<A, E>,
+    ) {
+      const calls = yield* Queue.unbounded<string>();
+      const cards = yield* Queue.unbounded<string>();
+      const over = yield* Queue.unbounded<TandemReplyOver>();
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const bubbles: { now: ReadonlyArray<string> } = { now: ["thread-b"] };
+      const boards = yield* Queue.unbounded<TandemBoard>();
+      const { spoken, told, layer } = setup({
+        calls,
+        stops,
+        sessionCards: cards,
+        repliesOver: over,
+        voice: { replies: true },
+        session: {
+          boards: Stream.fromQueue(boards),
+          board: Effect.sync(() => ({
+            ...emptyState("fallback").board,
+            bubbles: bubbles.now.map((id) => ({ threadId: id }) as TandemBubble),
+          })),
+        },
+      });
+      return yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* desktop.speakReply({ text: "One." }, thread);
+        yield* called(calls, "speak");
+        return yield* use({ desktop, calls, cards, over, stops, bubbles, boards, spoken, told });
+      }).pipe(Effect.provide(layer));
+    });
+    it.effect("the second is said once the first has played, and only then counts as heard", () =>
+      speaking(({ desktop, calls, over, spoken, told }) =>
+        Effect.gen(function* () {
+          // The bubble's turn goes on meanwhile.
+          expect((yield* desktop.speakReply({ text: "Two." }, other)).spoken).toBe(true);
+          yield* desktop.speakReply({ text: "Three." }, thread);
+          expect(spoken).toEqual(["One."]);
+          expect(told).toEqual([{ text: "One.", aloud: true }]);
+          yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["One.", "Two."]);
+          yield* Queue.offer(over, { event: "reply-over", turn: 2 });
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["One.", "Two.", "Three."]);
+        }),
+      ),
+    );
+
+    it.effect("Stop silences the first, and the second is neither said nor written", () =>
+      speaking(({ desktop, calls, cards, over, stops, spoken }) =>
+        Effect.gen(function* () {
+          yield* desktop.speakReply({ text: "Two." }, other);
+          yield* Queue.offer(stops, "escape");
+          yield* called(calls, "cut 1");
+          yield* Queue.offer(over, { event: "reply-over", turn: 1, cut: "stop" });
+          yield* desktop.speakReply({ text: "Three." }, other);
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["One.", "Three."]);
+          expect(yield* Queue.size(cards)).toBe(0);
+        }),
+      ),
+    );
+
+    it.effect("a reply that waits is not said once its bubble popped", () =>
+      speaking(({ desktop, calls, cards, over, bubbles, spoken }) =>
+        Effect.gen(function* () {
+          yield* desktop.speakReply({ text: "Two." }, other);
+          yield* desktop.speakReply({ text: "Three." }, thread);
+          bubbles.now = [];
+          yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["One.", "Three."]);
+          expect(yield* Queue.size(cards)).toBe(0);
+        }),
+      ),
+    );
+
+    it.effect("a question that waits is not said once its step was answered", () =>
+      speaking(({ desktop, calls, cards, over, boards, spoken }) =>
+        Effect.gen(function* () {
+          const step = { action: "send", what: "Running late", to: "Sam" } as const;
+          const approval = { id: "a1", bubbleId: "b1", version: 1, ...step };
+          const approved = { version: 1, via: "spoken-yes" } as const;
+          const board = (answered = false) => ({
+            ...emptyState("fallback").board,
+            bubbles: [
+              {
+                threadId: other.threadId,
+                approval: { ...approval, ...(answered && { approved }) },
+              } as TandemBubble,
+            ],
+          });
+          yield* Queue.offer(boards, board());
+          yield* desktop.speakReply({ text: "Shall I send it?" }, other);
+          yield* desktop.speakReply({ text: "Three." }, thread);
+          yield* Queue.offer(boards, board(true));
+          yield* Effect.yieldNow.pipe(Effect.repeat({ times: 50 }));
+          yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["One.", "Three."]);
+          expect(yield* Queue.size(cards)).toBe(0);
+        }),
+      ),
+    );
+
+    it.effect("a bubble's newer reply replaces the one that waits; the thread keeps both", () =>
+      speaking(({ desktop, calls, over, spoken }) =>
+        Effect.gen(function* () {
+          yield* desktop.speakReply({ text: "Two, old." }, other);
+          yield* desktop.speakReply({ text: "Three." }, thread);
+          yield* desktop.speakReply({ text: "Two, new." }, other);
+          yield* desktop.speakReply({ text: "Four." }, thread);
+          for (const turn of [1, 2, 3]) {
+            yield* Queue.offer(over, { event: "reply-over", turn });
+            yield* called(calls, "speak");
+          }
+          expect(spoken).toEqual(["One.", "Three.", "Two, new.", "Four."]);
+        }),
+      ),
+    );
+
+    it.effect("when the user cuts the first off, those that wait go on cards, none lost", () =>
+      speaking(({ desktop, calls, cards, over, spoken, told }) =>
+        Effect.gen(function* () {
+          yield* desktop.speakReply({ text: "Two." }, thread);
+          yield* desktop.speakReply({ text: "Three." }, other);
+          yield* desktop.speakReply({ text: "Four." }, thread);
+          yield* Queue.offer(over, { event: "reply-over", turn: 1, cut: "user" });
+          // One thread has one card.
+          expect(yield* Queue.takeN(cards, 2)).toEqual(["Two.\n\nFour.", "Three."]);
+          yield* desktop.speakReply({ text: "Five." }, thread);
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["One.", "Five."]);
+          expect(told.filter(({ aloud }) => !aloud).map(({ text }) => text)).toEqual([
+            "Two.",
+            "Four.",
+            "Three.",
+          ]);
+        }),
+      ),
+    );
+  });
 
   it.effect("the microphone never goes on while the pill can't be seen", () => {
     const { mic, layer } = setup({ pillShows: false });
