@@ -317,7 +317,7 @@ const noteNewest = (
 ) => {
   for (const event of events) {
     // A request that was under way can still bring one its author deleted since.
-    if (deleted.get(event.id) === event.pubkey) continue;
+    if (deleted.get(event.id) === event.pubkey || isBookmarkEvent(event)) continue;
     const groupId = event.kind === KIND.chat ? tagValue(event, "h") : undefined;
     if (groupId !== undefined && event.created_at > (newest.get(groupId)?.at ?? -1))
       newest.set(groupId, { eventId: event.id, at: event.created_at });

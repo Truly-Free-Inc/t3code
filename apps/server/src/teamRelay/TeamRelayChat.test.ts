@@ -1887,6 +1887,18 @@ describe("TeamRelayChat presence, typing and receipts", () => {
             });
           const first = say(NOW + 100);
           yield* bob.publish(first);
+          // A bookmark travels as a message, but adding one isn't activity.
+          fake.events.push(
+            signEvent(BOB_KEY, {
+              created_at: NOW + 150,
+              ...bookmarkDraft({
+                groupId: quiet,
+                id: "bm_quiet1234",
+                url: "https://example.com/",
+                title: "Runbook",
+              }),
+            }),
+          );
           for (let index = 0; index < 301; index++)
             fake.events.push({
               ...first,
@@ -1898,7 +1910,9 @@ describe("TeamRelayChat presence, typing and receipts", () => {
           let lookups = 0;
           fake.setRefuseQuery((filters) => {
             requests++;
-            if (filters.some(({ kinds, limit }) => String(kinds) === `${KIND.chat}` && limit === 1))
+            if (
+              filters.some(({ kinds, limit }) => String(kinds) === `${KIND.chat}` && limit === 10)
+            )
               lookups++;
             return null;
           });
