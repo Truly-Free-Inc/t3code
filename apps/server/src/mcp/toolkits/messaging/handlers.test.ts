@@ -13,6 +13,7 @@ import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -632,6 +633,7 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
           me: ME,
           keys: Effect.succeed([ME]),
           secretKey: new Uint8Array(32),
+          editing: Semaphore.makeUnsafe(1),
           channelReadAt: () => 0,
           membership: Effect.succeed({
             members: new Map([["general", event("m", 1, [])]]),

@@ -115,6 +115,7 @@ describe("PingSummaries", () => {
       const recent = yield* alice.summaries.summarize({
         conversation,
         range: { _tag: "days", days: 1 },
+        modelSelection: MODEL,
       });
       const [request] = alice.requests;
       expect(request?.withoutTools).toBe(true);
@@ -147,6 +148,7 @@ describe("PingSummaries", () => {
         conversation,
         threadRootId: old,
         range: { _tag: "unread", after: NOW - 60 },
+        modelSelection: MODEL,
       });
       expect(linesOf(alice.requests[1]!.prompt).map(({ text }) => text)).toEqual([
         "five days old",
@@ -158,6 +160,7 @@ describe("PingSummaries", () => {
       const none = yield* alice.summaries.summarize({
         conversation,
         range: { _tag: "unread", after: NOW },
+        modelSelection: MODEL,
       });
       expect(none).toEqual({
         points: [],
@@ -165,6 +168,22 @@ describe("PingSummaries", () => {
         truncated: false,
         modelSelection: null,
       });
+      expect(alice.requests).toHaveLength(2);
+
+      // Settings changed after the dialog said where the messages go.
+      for (const changed of [
+        { ...MODEL, instanceId: ProviderInstanceId.make("claudeAgent") },
+        { ...MODEL, model: "gpt-other" },
+      ]) {
+        const error = yield* alice.summaries
+          .summarize({
+            conversation,
+            range: { _tag: "days", days: 1 },
+            modelSelection: changed,
+          })
+          .pipe(Effect.flip);
+        expect(error.reason).toBe("refused");
+      }
       expect(alice.requests).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
@@ -184,7 +203,7 @@ describe("PingSummaries", () => {
       const conversation: TeamRelayConversation = { _tag: "group", groupId: groupId! };
       const range = { _tag: "days", days: 1 } as const;
       const reason = (from: typeof alice, target: TeamRelayConversation) =>
-        from.summaries.summarize({ conversation: target, range }).pipe(
+        from.summaries.summarize({ conversation: target, range, modelSelection: MODEL }).pipe(
           Effect.flip,
           Effect.map((error) => error.reason),
         );

@@ -325,6 +325,35 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
+  it.effect("names the model that wrote a summary when this account can't run the chosen one", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ points: [] }),
+        models: ["gpt-other"],
+        defaultModel: "gpt-other",
+        requireArg: "--model gpt-other",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generatePingSummary({
+            cwd: process.cwd(),
+            reader: "Alice",
+            conversation: "general",
+            isThread: false,
+            messages: [{ from: "Bob", createdAt: 0, text: "Launch is Monday." }],
+            modelSelection: {
+              ...DEFAULT_TEST_MODEL_SELECTION,
+              options: [{ id: "reasoningEffort", value: "high" }],
+            },
+          });
+          expect(result.modelSelection).toEqual({
+            instanceId: DEFAULT_TEST_MODEL_SELECTION.instanceId,
+            model: "gpt-other",
+          });
+        }),
+    ),
+  );
+
   it.effect("does not generate when Codex cannot list its MCP servers", () =>
     withFakeCodexEnv(
       {

@@ -448,8 +448,5 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
       : new Set([entry.message.author, ...entry.replies.values()]);
   };
 
-  /** Whether a cached message's author hid its link previews, which its next edit has to repeat. */
-  const hidesLinkPreviews = (id: string) => recent.get(id)?.message.linkPreviewsHidden === true;
-
-  return { project, update, threadAuthors, hidesLinkPreviews };
+  return { project, update, threadAuthors };
 };

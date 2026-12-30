@@ -89,16 +89,17 @@ export function PingLinkPreviewsMenuItem({
 /** What each page a message links to says about itself, fetched by this computer's server. */
 export function PingLinkPreviews({
   message,
-  own,
+  canHide,
   source,
 }: {
   readonly message: TeamRelayChatMessage;
-  readonly own: boolean;
+  /** It's this person's own message, in a conversation where it can still be edited. */
+  readonly canHide: boolean;
   readonly source: PingLinkPreviewSource;
 }) {
   const links = message.linkPreviewsHidden ? [] : messagePreviewLinks(message);
   const { ref, near } = useNearViewport(links.length > 0);
-  const onHide = own ? source.onHide : undefined;
+  const onHide = canHide ? source.onHide : undefined;
   if (links.length === 0) return null;
   return (
     <div ref={ref} className="grid justify-items-start gap-1">

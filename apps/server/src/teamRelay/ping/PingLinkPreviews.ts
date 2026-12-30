@@ -16,7 +16,6 @@ import {
   teamRelayConversationClass,
 } from "@t3tools/contracts/teamRelayCapabilities";
 import * as Cache from "effect/Cache";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -25,8 +24,9 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSettings from "../../serverSettings.ts";
 import { LINK_PREVIEWS_TAG, makeChatMessages } from "../chatMessages.ts";
-import { KIND, signEvent } from "../nostr.ts";
+import { KIND } from "../nostr.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
+import { publishMessageEdit } from "./pingMessageEdits.ts";
 import { makeLinkFetcher } from "./PingLinkPreviewsFetch.ts";
 import { readPageHead } from "./PingLinkPreviewsHead.ts";
 
@@ -97,9 +97,10 @@ export const make = Effect.fn("PingLinkPreviews.make")(function* (
     const events = yield* connection.query([
       { kinds: [KIND.chat], ids: [eventId], "#h": [groupId], limit: 1 },
     ]);
+    const [event] = events;
     const [message] = yield* makeChatMessages(connection, secretKey).project(events, false, true);
-    if (!message) return yield* refused("You can't see that message.");
-    return { person, message, event: events[0] };
+    if (!event || !message) return yield* refused("You can't see that message.");
+    return { person, message, event };
   });
 
   /** Fails unless the link is in a message whose previews this person may and wants to see. */
@@ -148,23 +149,13 @@ export const make = Effect.fn("PingLinkPreviews.make")(function* (
     // The relay takes edits only from the key that sent the message.
     if (message.author !== person.me)
       return yield* refused("Only the computer that sent this message can change its previews.");
-    const [edit] = yield* person.connection.query([
-      { kinds: [KIND.messageEdit], "#h": [input.groupId], "#d": [input.eventId], limit: 1 },
-    ]);
-    const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-    yield* person.connection.publish(
-      signEvent(person.secretKey, {
-        kind: KIND.messageEdit,
+    yield* publishMessageEdit(person, input, (latest) =>
+      Effect.succeed({
         tags: [
-          ["h", input.groupId],
-          ["d", input.eventId],
-          ["e", input.eventId],
-          ...((edit ?? event)?.tags.filter(([name]) => name === "emoji") ?? []),
+          ...(latest ?? event).tags.filter(([name]) => name === "emoji"),
           [LINK_PREVIEWS_TAG, input.hidden ? "off" : "on"],
         ],
-        content: message.content,
-        // Of two edits in one second, the relay keeps the one with the lower id.
-        created_at: Math.max(now, (edit?.created_at ?? 0) + 1),
+        content: (latest ?? event).content,
       }),
     );
     return {};

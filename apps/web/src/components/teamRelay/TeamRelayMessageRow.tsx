@@ -571,7 +571,11 @@ export function TeamRelayMessageRow({
           />
         ) : null}
         {!item.removed && handlers.linkPreviews ? (
-          <PingLinkPreviews message={message} own={own} source={handlers.linkPreviews} />
+          <PingLinkPreviews
+            message={message}
+            canHide={own && can.edit}
+            source={handlers.linkPreviews}
+          />
         ) : null}
         {!item.removed && (message.reactions?.length ?? 0) > 0 ? (
           <TeamRelayReactions

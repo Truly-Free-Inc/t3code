@@ -101,6 +101,7 @@ import {
   setEmoji,
 } from "./ping/PingEmoji.ts";
 import { COMMAND_TOPIC, readCommands, sendToBot } from "./ping/PingBotCommands.ts";
+import { publishMessageEdit } from "./ping/pingMessageEdits.ts";
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import {
@@ -171,6 +172,8 @@ export interface PersonSession {
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
   readonly membership: Effect.Effect<Membership, TeamRelayError>;
   readonly channelReadAt: (id: string) => number;
+  /** Held while an edit is built from the message's newest one and published. */
+  readonly editing: Semaphore.Semaphore;
 }
 
 export interface AgentPost {
@@ -361,6 +364,7 @@ interface Session {
   readonly me: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
+  readonly editing: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   readonly messages: ReturnType<typeof makeChatMessages>;
   readonly cursors: Effect.Success<ReturnType<typeof openReadCursors>>;
@@ -629,6 +633,7 @@ const make = Effect.gen(function* () {
           me: connection.pubkey,
           secretKey: credentials.secretKey,
           connection,
+          editing: yield* Semaphore.make(1),
           scope,
           open: true,
           confidential: new Map(),
@@ -1774,6 +1779,20 @@ const make = Effect.gen(function* () {
         return { groupId: destination.groupId, eventId: event.id };
       }
       case "edit": {
+        if ((yield* features)?.linkPreviews) {
+          const { id } = yield* publishMessageEdit(s, action, (latest) =>
+            Effect.map(customTags(s, action.content), (emoji) => ({
+              tags: [
+                ...emoji,
+                ...(latest?.tags.filter(
+                  ([name, value]) => name === LINK_PREVIEWS_TAG && value === "off",
+                ) ?? []),
+              ],
+              content: action.content,
+            })),
+          );
+          return { eventId: id };
+        }
         const event = yield* publishAs(s, {
           kind: KIND.messageEdit,
           tags: [
@@ -1781,7 +1800,6 @@ const make = Effect.gen(function* () {
             ["d", action.eventId],
             ...(yield* customTags(s, action.content)),
             ["e", action.eventId],
-            ...(s.messages.hidesLinkPreviews(action.eventId) ? [[LINK_PREVIEWS_TAG, "off"]] : []),
           ],
           content: action.content,
         });
@@ -2082,6 +2100,7 @@ const make = Effect.gen(function* () {
       me: s.me,
       secretKey: s.secretKey,
       connection: s.connection,
+      editing: s.editing,
       channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
       membership: Effect.gen(function* () {
         if (s.membership) return s.membership;

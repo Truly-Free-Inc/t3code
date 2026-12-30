@@ -3,6 +3,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { pingPreviewLinks, type PingSummary } from "@t3tools/contracts/pingContent";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   teamRelayConversationKey,
   type TeamRelayChatMessage,
@@ -10,8 +11,10 @@ import {
   type TeamRelayReadCursor,
 } from "@t3tools/contracts/teamRelayChat";
 import * as Atom from "effect/reactivity/Atom";
+import type { M } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { textGeneratorDisplayName } from "../textGenerators.ts";
 import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 import {
   createEnvironmentRpcCommand,
@@ -49,14 +52,15 @@ export function pingUnreadAfter(input: {
     Pick<TeamRelayChatMessage, "id" | "author" | "createdAt" | "rootId">
   >;
   readonly cursor: TeamRelayReadCursor | null | undefined;
-  readonly me: string;
+  /** Every key of this person, one per computer: `inboxPeople(overview).mine`. */
+  readonly mine: ReadonlySet<string>;
   readonly threadRootId?: string | null;
 }): number | null {
-  const { messages, cursor, me, threadRootId = null } = input;
+  const { messages, cursor, mine, threadRootId = null } = input;
   if (!cursor) return null;
   const isUnread = messages.some(
     (message) =>
-      message.author !== me &&
+      !mine.has(message.author) &&
       message.createdAt > cursor.at &&
       (threadRootId === null || message.id === threadRootId || message.rootId === threadRootId),
   );
@@ -67,10 +71,19 @@ export function pingUnreadAfter(input: {
 export function pingSummaryModel(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
+  textGenerators: ServerSettings["textGenerators"] = {},
+  resolve?: M,
 ): { readonly provider: string; readonly model: string } {
   const provider = providers.find(({ instanceId }) => instanceId === selection.instanceId);
+  const textGenerator = Object.hasOwn(textGenerators, selection.instanceId)
+    ? textGenerators[selection.instanceId]
+    : undefined;
   return {
-    provider: provider ? resolveProviderInstanceDisplayName(provider) : selection.instanceId,
+    provider: textGenerator
+      ? textGeneratorDisplayName(textGenerator, resolve)
+      : provider
+        ? resolveProviderInstanceDisplayName(provider)
+        : selection.instanceId,
     model: provider?.models.find(({ slug }) => slug === selection.model)?.name ?? selection.model,
   };
 }

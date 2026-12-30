@@ -167,6 +167,9 @@ export function TeamRelayConversationPane({
   const threadInvoker = useRef<HTMLElement | null>(null);
   const channelColumn = useRef<HTMLDivElement>(null);
   const [sourceShown, setSourceShown] = useState<string | null>(null);
+  const threadPane = useRef<HTMLElement>(null);
+  /** The message in the open thread that a summary's link led to. */
+  const [cited, setCited] = useState<string | null>(null);
   const lastMarked = useRef<string | null>(null);
 
   const channel =
@@ -232,6 +235,7 @@ export function TeamRelayConversationPane({
     ? pingGroupTargets({ overview, channel, presence: live.data?.presence, now: presenceNow })
     : undefined;
   const [previewsShown, setPreviewsShown] = useState(true);
+  const onSummarize = canSummarize && channel ? () => setSummarizing({ rootId: null }) : undefined;
   const slash = usePingSlashCommands({
     environmentId,
     overview,
@@ -240,6 +244,7 @@ export function TeamRelayConversationPane({
     onOverviewChanged,
     onLeft: onBack,
     onShowPreviews: setPreviewsShown,
+    onSummarize,
   });
   /** Where command answers show: this conversation, or one of its threads. */
   const placeOf = (rootId: string | null) => JSON.stringify([scope, conversationKey, rootId]);
@@ -384,9 +389,23 @@ export function TeamRelayConversationPane({
   const closeThread = () => {
     setThreadRoot(null);
     setSourceShown(null);
+    setCited(null);
     const invoker = threadInvoker.current;
     threadInvoker.current = null;
     requestAnimationFrame(() => invoker?.isConnected && invoker.focus());
+  };
+
+  const openThread = (rootId: string, invoker: HTMLElement | null) => {
+    threadInvoker.current = invoker;
+    if (!syncedThreads)
+      activity.visitThread(
+        conversationKey,
+        rootId,
+        items.find((item) => item.id === rootId)?.message.content ?? "",
+      );
+    setThreadRoot(rootId);
+    setSourceShown(null);
+    setCited(null);
   };
 
   const handlers: TeamRelayMessageHandlers = {
@@ -412,17 +431,7 @@ export function TeamRelayConversationPane({
       });
       return new URL(router.history.createHref(location.publicHref), window.location.href).href;
     },
-    onReply: (messageId, invoker) => {
-      threadInvoker.current = invoker;
-      if (!syncedThreads)
-        activity.visitThread(
-          conversationKey,
-          messageId,
-          items.find((item) => item.id === messageId)?.message.content ?? "",
-        );
-      setThreadRoot(messageId);
-      setSourceShown(null);
-    },
+    onReply: openThread,
     onEdit: (message) => {
       setThreadRoot(null);
       setEditing(message);
@@ -528,7 +537,7 @@ export function TeamRelayConversationPane({
       onJoin={() => channel && void refreshing({ _tag: "join", groupId: channel.groupId })}
       onSearch={onSearch}
       onDetails={() => setInfoOpen(true)}
-      onSummarize={canSummarize && channel ? () => setSummarizing({ rootId: null }) : undefined}
+      onSummarize={onSummarize}
       threadOpen={threadRoot !== null}
     />
   );
@@ -541,6 +550,25 @@ export function TeamRelayConversationPane({
       closeThread();
     else setSourceShown(rootId);
     void list.current?.scrollToItem({ item, animated: false, viewPosition: 0.3 });
+  };
+
+  /** Shows a message a summary cites, a reply in its thread; false when it isn't loaded. */
+  const openCited = (eventId: string) => {
+    const rowInThread = () =>
+      threadPane.current?.querySelector(`[data-message-id="${CSS.escape(eventId)}"]`);
+    const rootId = rowInThread()
+      ? threadRoot
+      : items.find((item) => item.id === eventId)?.message.rootId;
+    if (rootId) {
+      if (rootId !== threadRoot) openThread(rootId, null);
+      setCited(eventId);
+      requestAnimationFrame(() => rowInThread()?.scrollIntoView({ block: "center" }));
+      return true;
+    }
+    if (!stream.some((item) => item.id === eventId)) return false;
+    setCited(null);
+    showSource(eventId);
+    return true;
   };
 
   const [today, setToday] = useState(() => new Date());
@@ -780,6 +808,7 @@ export function TeamRelayConversationPane({
         {threadRoot !== null && groupId !== null ? (
           <TeamRelayThreadDrawer
             key={threadRoot}
+            ref={threadPane}
             drafts={drafts}
             environmentId={environmentId}
             overview={overview}
@@ -787,6 +816,7 @@ export function TeamRelayConversationPane({
             channelName={channelLabel}
             members={channel?.members ?? []}
             highlightedId={jump?.messageId}
+            citedId={cited}
             rootId={threadRoot}
             items={items}
             can={can}
@@ -827,6 +857,7 @@ export function TeamRelayConversationPane({
             title={channelLabel}
             items={items}
             openedAt={boundary}
+            onOpenMessage={openCited}
             onClose={() => setSummarizing(null)}
           />
         ) : null}

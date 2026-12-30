@@ -115,6 +115,14 @@ const make = Effect.gen(function* () {
         reason: "disabled",
         detail: "Turn this Ping feature on in Settings → Labs first.",
       });
+    const shown = input.modelSelection;
+    if (
+      shown.instanceId !== textGenerationModelSelection.instanceId ||
+      shown.model !== textGenerationModelSelection.model
+    )
+      return yield* refused(
+        "The text generation model changed in Settings. Nothing was sent. Check where the messages go now, then try again.",
+      );
     const { conversation } = input;
     if (conversation._tag !== "group")
       return yield* refused(

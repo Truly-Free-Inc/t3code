@@ -116,6 +116,8 @@ export const PingSummaryInput = Schema.Struct({
   /** Only this thread: its first message and its replies. */
   threadRootId: Schema.optionalKey(EventId),
   range: PingSummaryRange,
+  /** What the person was told the messages go to; the server refuses when that isn't its choice. */
+  modelSelection: ModelSelection,
 });
 export type PingSummaryInput = typeof PingSummaryInput.Type;
 
@@ -139,7 +141,7 @@ export const PingSummary = Schema.Struct({
   messageCount: Schema.Int,
   /** The range held more than fits, so its oldest messages were left out. */
   truncated: Schema.Boolean,
-  /** The model that wrote it, which differs from the one chosen in Settings after a fallback. */
+  /** What wrote it: the provider asked for, and the model it ran when it can't run the chosen one. */
   modelSelection: Schema.NullOr(ModelSelection),
 });
 export type PingSummary = typeof PingSummary.Type;

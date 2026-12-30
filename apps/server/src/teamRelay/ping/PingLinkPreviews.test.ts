@@ -295,12 +295,26 @@ describe("PingLinkPreviews", () => {
       expect(yield* reason(link)).toBe("refused");
       const shown = Effect.map(bob.chat.history({ conversation }), ({ messages }) => messages[0]!);
       expect(yield* shown).toMatchObject({ edited: false, linkPreviewsHidden: true });
-      // Editing the text keeps them hidden.
+      // Editing the text keeps them hidden, also from a server that just started.
       yield* TestClock.setTime((NOW + 60) * 1000);
-      yield* alice.chat.history({ conversation });
-      yield* alice.chat.act({ _tag: "edit", groupId: groupId!, eventId: eventId!, content: url });
-      expect(yield* shown).toMatchObject({ edited: true, linkPreviewsHidden: true });
-      yield* alice.previews.hide({ ...hide, hidden: false });
+      const restarted = yield* openServer(fake, ALICE_KEY);
+      const edit = (content: string) =>
+        restarted.chat.act({ _tag: "edit", groupId: groupId!, eventId: eventId!, content });
+      yield* edit(url);
+      expect(yield* shown).toMatchObject({ content: url, edited: true, linkPreviewsHidden: true });
+      // Within one second, neither a hide nor an edit undoes the other.
+      for (const [index, hidden] of [false, true, false].entries()) {
+        yield* restarted.previews.hide({ ...hide, hidden });
+        yield* edit(`${index} ${url}`);
+        const now = yield* shown;
+        expect(now.content).toBe(`${index} ${url}`);
+        expect(now.linkPreviewsHidden === true).toBe(hidden);
+      }
+      yield* Effect.all(
+        [edit(`last ${url}`), restarted.previews.hide({ ...hide, hidden: false })],
+        { concurrency: "unbounded" },
+      );
+      expect((yield* shown).content).toBe(`last ${url}`);
       expect((yield* bob.previews.preview(link)).preview?.title).toBe("Page /post");
 
       // Other clients draw custom emoji from the newest edit's tags, so hiding has to repeat them.
@@ -314,16 +328,31 @@ describe("PingLinkPreviews", () => {
       });
       yield* connection.publish(posted);
       yield* alice.previews.hide({ ...hide, eventId: posted.id });
-      const [edit] = yield* connection.query([
+      const [repeated] = yield* connection.query([
         { kinds: [KIND.messageEdit], "#h": [groupId!], "#d": [posted.id] },
       ]);
-      expect(edit?.tags).toContainEqual(party);
+      expect(repeated?.tags).toContainEqual(party);
 
       yield* bob.settings.updateSettings({ messagingLinkPreviews: false });
       expect(yield* reason(link)).toBe("disabled");
       yield* alice.settings.updateSettings({ pingFeatures: { linkPreviews: false } });
       expect(yield* reason(link, alice)).toBe("disabled");
       expect((yield* Effect.flip(alice.previews.hide(hide))).reason).toBe("disabled");
+      // An edit is then the one Ping always sent.
+      yield* TestClock.setTime((NOW + 120) * 1000);
+      yield* alice.chat.act({ _tag: "edit", groupId: groupId!, eventId: eventId!, content: "off" });
+      const [plain] = yield* connection.query([
+        { kinds: [KIND.messageEdit], "#h": [groupId!], "#d": [eventId!] },
+      ]);
+      expect(plain).toMatchObject({
+        content: "off",
+        created_at: NOW + 120,
+        tags: [
+          ["h", groupId!],
+          ["d", eventId!],
+          ["e", eventId!],
+        ],
+      });
       expect(site.seen).toHaveLength(2);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );

@@ -1,7 +1,8 @@
 import { pingPreviewLinks } from "@t3tools/contracts/pingContent";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
-import { pingUnreadAfter } from "./pingContent.ts";
+import { pingSummaryModel, pingUnreadAfter } from "./pingContent.ts";
 
 it("finds the links people see in a message, without the text around them", () => {
   const links = (content: string) => [...pingPreviewLinks(content)];
@@ -26,15 +27,32 @@ it("starts unread where reading stopped, and only when someone else wrote since"
     createdAt,
     ...(rootId === undefined ? {} : { rootId }),
   });
+  const mine = new Set(["me", "my-laptop"]);
   const messages = [
     message("root", "bob", 50),
     message("read", "bob", 100),
     message("mine", "me", 110),
+    message("elsewhere", "my-laptop", 115),
     message("reply", "bob", 120, "root"),
   ];
-  expect(pingUnreadAfter({ messages, cursor, me: "me" })).toBe(100);
-  expect(pingUnreadAfter({ messages, cursor, me: "me", threadRootId: "root" })).toBe(100);
-  expect(pingUnreadAfter({ messages, cursor, me: "me", threadRootId: "read" })).toBeNull();
-  expect(pingUnreadAfter({ messages: messages.slice(0, 3), cursor, me: "me" })).toBeNull();
-  expect(pingUnreadAfter({ messages, cursor: undefined, me: "me" })).toBeNull();
+  expect(pingUnreadAfter({ messages, cursor, mine })).toBe(100);
+  expect(pingUnreadAfter({ messages, cursor, mine, threadRootId: "root" })).toBe(100);
+  expect(pingUnreadAfter({ messages, cursor, mine, threadRootId: "read" })).toBeNull();
+  expect(pingUnreadAfter({ messages: messages.slice(0, 4), cursor, mine })).toBeNull();
+  expect(pingUnreadAfter({ messages, cursor: undefined, mine })).toBeNull();
+});
+
+it("names a person's own text generator the way Settings does", () => {
+  const instanceId = ProviderInstanceId.make("custom-2");
+  expect(
+    pingSummaryModel({ instanceId, model: "gpt-x" }, [], {
+      [instanceId]: {
+        kind: "openaiCompatible",
+        baseUrl: "https://llm.test/v1",
+        label: "Office server",
+        apiKey: "",
+        enabled: true,
+      },
+    }),
+  ).toEqual({ provider: "Office server", model: "gpt-x" });
 });

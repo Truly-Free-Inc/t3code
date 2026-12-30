@@ -5,9 +5,11 @@ import {
   pingSummaryModel,
   pingUnreadAfter,
 } from "@t3tools/client-runtime/state/ping-content";
+import { inboxPeople } from "@t3tools/client-runtime/state/ping-inbox";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { PingSummary, PingSummaryRange } from "@t3tools/contracts/pingContent";
 import {
   teamRelayConversationKey,
@@ -16,8 +18,8 @@ import {
   type TeamRelayReadCursor,
 } from "@t3tools/contracts/teamRelayChat";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { useEffect, useRef, useState } from "react";
 
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
@@ -58,6 +60,7 @@ export function PingSummaryDialog({
   title,
   items,
   openedAt,
+  onOpenMessage,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
@@ -68,9 +71,12 @@ export function PingSummaryDialog({
   readonly items: ReadonlyArray<TeamRelayMessageItem>;
   /** The read cursor from when the conversation was opened. */
   readonly openedAt: TeamRelayReadCursor | undefined;
+  /** Shows a message without leaving the conversation; false when it isn't loaded here. */
+  readonly onOpenMessage: (eventId: string) => boolean;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const config = useServerConfigs().get(environmentId);
   const providers = useEnvironmentProvidersIgnoringCheckedAt().get(environmentId) ?? [];
   const [summary, setSummary] = useAtom(
@@ -87,7 +93,7 @@ export function PingSummaryDialog({
     pingUnreadAfter({
       messages: items.flatMap((item) => (item.removed ? [] : [item.message])),
       cursor: openedAt,
-      me: overview.me,
+      mine: inboxPeople(overview).mine,
       threadRootId,
     }),
   );
@@ -97,13 +103,15 @@ export function PingSummaryDialog({
   const request = useRef<AbortController | null>(null);
 
   const chosen = config?.settings.textGenerationModelSelection;
-  const model = chosen ? pingSummaryModel(chosen, providers) : null;
+  const nameOf = (selection: ModelSelection) =>
+    pingSummaryModel(selection, providers, config?.settings.textGenerators, m);
+  const model = chosen ? nameOf(chosen) : null;
 
-  const close = () => {
-    request.current?.abort();
-    onClose();
-  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Leaving the conversation unmounts this without closing it, and has to stop the model too.
+  useEffect(() => () => request.current?.abort(), []);
+
   const summarize = async () => {
+    if (!chosen) return;
     const range: PingSummaryRange =
       choice === "unread"
         ? { _tag: "unread", after: unreadAfter ?? 0 }
@@ -115,7 +123,12 @@ export function PingSummaryDialog({
     const result = await run(
       {
         environmentId,
-        input: { conversation, range, ...(threadRootId === null ? {} : { threadRootId }) },
+        input: {
+          conversation,
+          range,
+          modelSelection: chosen,
+          ...(threadRootId === null ? {} : { threadRootId }),
+        },
       },
       { signal: controller.signal },
     );
@@ -126,7 +139,7 @@ export function PingSummaryDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup className="max-w-xl" data-ping-summary="">
         <DialogHeader>
           <DialogTitle>
@@ -181,22 +194,19 @@ export function PingSummaryDialog({
                   summary={summary}
                   overview={overview}
                   conversationKey={teamRelayConversationKey(conversation)}
-                  writtenBy={
-                    summary.modelSelection
-                      ? pingSummaryModel(summary.modelSelection, providers)
-                      : null
-                  }
-                  onOpenMessage={close}
+                  writtenBy={summary.modelSelection ? nameOf(summary.modelSelection) : null}
+                  onOpenMessage={onOpenMessage}
+                  onClose={onClose}
                 />
               ) : null}
             </div>
           </div>
         </DialogPanel>
         <DialogFooter>
-          <Button variant="outline" onClick={close}>
+          <Button variant="outline" onClick={onClose}>
             <T>Close</T>
           </Button>
-          <Button type="submit" form="ping-summary" disabled={busy}>
+          <Button type="submit" form="ping-summary" disabled={busy || !chosen}>
             {summary ? <T>Summarize again</T> : <T>Summarize</T>}
           </Button>
         </DialogFooter>
@@ -211,12 +221,14 @@ function SummaryView({
   conversationKey,
   writtenBy,
   onOpenMessage,
+  onClose,
 }: {
   readonly summary: PingSummary;
   readonly overview: TeamRelayChatOverview;
   readonly conversationKey: string;
   readonly writtenBy: ReturnType<typeof pingSummaryModel> | null;
-  readonly onOpenMessage: () => void;
+  readonly onOpenMessage: (eventId: string) => boolean;
+  readonly onClose: () => void;
 }) {
   const gt = useGT();
   if (summary.messageCount === 0)
@@ -244,7 +256,13 @@ function SummaryView({
                       key={eventId}
                       to="/ping/chat"
                       search={{ c: conversationKey, m: eventId }}
-                      onClick={onOpenMessage}
+                      onClick={(event) => {
+                        // Opened in another tab or window, so this one stays as it is.
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                          return;
+                        if (onOpenMessage(eventId)) event.preventDefault();
+                        onClose();
+                      }}
                       className="rounded-sm text-info-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                     >
                       {gt`${{ person: displayName(author, overview.people) }}, ${{ time: citedTime(createdAt) }}`}

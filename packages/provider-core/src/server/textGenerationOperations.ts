@@ -1,5 +1,6 @@
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
@@ -55,6 +56,8 @@ export interface Request<S extends Schema.Top> {
     | undefined;
   /** The prompt holds other people's text: give the model no tools at all, reads included, or fail. */
   readonly withoutTools?: boolean | undefined;
+  /** For a runner that may replace a model this account can't run: called with the one it runs. */
+  readonly onModel?: ((model: string) => Effect.Effect<void>) | undefined;
 }
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
@@ -94,6 +97,7 @@ export const alwaysWithTools =
 const pingSummaryResult = (
   generated: ReturnType<typeof buildPingSummaryPrompt>["outputSchema"]["Type"],
   input: PingSummaryGenerationInput,
+  model: string,
 ): PingSummaryGenerationResult => ({
   points: generated.points.flatMap((point) => {
     const text = point.text.trim();
@@ -102,7 +106,10 @@ const pingSummaryResult = (
       .filter((index) => input.messages[index] !== undefined);
     return text === "" ? [] : [{ text, messages }];
   }),
-  modelSelection: input.modelSelection,
+  modelSelection:
+    model === input.modelSelection.model
+      ? input.modelSelection
+      : { instanceId: input.modelSelection.instanceId, model },
 });
 
 export const timeoutResponse =
@@ -287,14 +294,16 @@ export function fromRunner(
   const generatePingSummary: ProviderTextGeneration["generatePingSummary"] = Effect.fn(
     `${name}.generatePingSummary`,
   )(function* (input) {
+    const model = yield* Ref.make(input.modelSelection.model);
     const generated = yield* run({
       operation: "generatePingSummary",
       cwd: input.cwd,
       modelSelection: input.modelSelection,
       withoutTools: true,
+      onModel: (ran) => Ref.set(model, ran),
       ...buildPingSummaryPrompt(input),
     });
-    return pingSummaryResult(generated, input);
+    return pingSummaryResult(generated, input, yield* Ref.get(model));
   });
 
   return {

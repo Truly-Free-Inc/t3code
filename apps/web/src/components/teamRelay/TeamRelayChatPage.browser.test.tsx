@@ -2,6 +2,7 @@ import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PingSummary } from "@t3tools/contracts/pingContent";
 import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
@@ -28,6 +29,9 @@ import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
 import { resetTeamRelayImagePreviews } from "./teamRelayImagePreview.logic";
 
 const environmentId = EnvironmentId.make("laptop");
+const pingSummary = Atom.family((_key: string) =>
+  Atom.make<PingSummary | null>(null).pipe(Atom.keepAlive),
+);
 const ME = "a".repeat(64);
 const BOB = "b".repeat(64);
 
@@ -39,6 +43,7 @@ const state = vi.hoisted(() => ({
   status: null as unknown,
   cards: null as unknown,
   configs: new Map<string, unknown>(),
+  linkPreview: null as unknown,
   historyError: null as string | null,
   run: vi.fn(
     async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
@@ -65,7 +70,9 @@ vi.mock("~/state/teamRelay", () => ({
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
     hidePingLinkPreviews: { permissionAtom: () => Atom.make(true) },
+    pingLinkPreview: () => "linkPreview",
     summarizePing: { permissionAtom: () => Atom.make(true) },
+    pingSummary: (key: string) => pingSummary(key),
   },
 }));
 vi.mock("~/state/query", () => ({
@@ -79,9 +86,11 @@ vi.mock("~/state/query", () => ({
       | "cards"
       | "profile"
       | "mine"
-      | "bots",
+      | "bots"
+      | "linkPreview"
+      | null,
   ) => ({
-    data: atom in state ? state[atom as keyof typeof state] : null,
+    data: atom && atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
     error: atom === "history" ? state.historyError : null,
     failure: null,
@@ -160,6 +169,7 @@ const setup = (extra: Partial<typeof state> = {}) => {
     live: null,
     sharing: null,
     configs: new Map(),
+    linkPreview: null,
     historyError: null,
     ...extra,
   });
@@ -1968,5 +1978,183 @@ describe("Messaging composer", () => {
     await expect.element(thread.getByRole("button", { name: "Formatting" })).toBeVisible();
     await expect.element(thread.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();
     await expect.element(thread.getByRole("checkbox")).toBeVisible();
+  });
+});
+
+describe("Ping summaries and link previews", () => {
+  const modelSelection = { instanceId: "custom-2", model: "gpt-x" };
+  const on = (...features: ReadonlyArray<PingFeature>) =>
+    new Map(
+      [...pingFeaturesOn("slashCommands", ...features)].map(([id, { settings }]) => [
+        id,
+        {
+          settings: {
+            ...settings,
+            messagingLinkPreviews: true,
+            textGenerationModelSelection: modelSelection,
+            textGenerators: {
+              "custom-2": {
+                kind: "openaiCompatible",
+                baseUrl: "https://llm.test/v1",
+                label: "Office server",
+              },
+            },
+          },
+        },
+      ]),
+    );
+  const message = (id: string, author: string, createdAt: number, content: string) => ({
+    id,
+    author,
+    createdAt,
+    content,
+    edited: false,
+    attachments: [],
+  });
+  const history = {
+    messages: [
+      message("root", BOB, 1_765_000_000, "deploy?"),
+      { ...message("r1", BOB, 1_765_000_010, "after lunch"), rootId: "root" },
+      message("m2", BOB, 1_765_000_020, "lunch is at noon"),
+    ],
+    activity: [],
+    hasMore: false,
+  };
+  const row = (id: string, within: ParentNode = document) =>
+    within.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+  const isHighlighted = (element: HTMLElement | null) =>
+    element?.classList.contains("bg-warning-surface") === true;
+
+  it("summarizes from /summarize with the model it named, and opens what it cites in place", async () => {
+    setup({ configs: on("summaries"), history });
+    const cite = (eventId: string, createdAt: number) => ({ eventId, author: BOB, createdAt });
+    state.run.mockImplementation(async (value) => ({
+      _tag: "Success",
+      value:
+        "range" in (value as { input: object }).input
+          ? {
+              points: [
+                { text: "The deploy waits.", messages: [cite("r1", 1_765_000_010)] },
+                { text: "Lunch is at noon.", messages: [cite("m2", 1_765_000_020)] },
+                { text: "Older news.", messages: [cite("gone", 1_764_000_000)] },
+              ],
+              messageCount: 3,
+              truncated: false,
+              modelSelection,
+            }
+          : {},
+    }));
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "/summarize");
+    await userEvent.keyboard("{Enter}");
+    const dialog = page.getByRole("dialog", { name: "Summarize #general" });
+    await expect
+      .element(dialog.getByText(/^The messages are sent to Office server, where gpt-x writes/))
+      .toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Summarize", exact: true }));
+    expect(state.run).toHaveBeenCalledWith(
+      {
+        environmentId,
+        input: {
+          conversation: { _tag: "group", groupId: "general" },
+          range: { _tag: "days", days: 7 },
+          modelSelection,
+        },
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+
+    // A reply opens in its thread.
+    await userEvent.click(dialog.getByRole("link").nth(0));
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(box).toHaveValue("");
+    const thread = page.getByRole("complementary", { name: "Thread" });
+    await expect.element(thread.getByText("after lunch")).toBeVisible();
+    expect(isHighlighted(row("r1", thread.element()))).toBe(true);
+
+    // A channel message shows beside the open thread.
+    await userEvent.click(page.getByRole("button", { name: "Summarize", exact: true }));
+    await userEvent.click(dialog.getByRole("link").nth(1));
+    await expect.poll(() => isHighlighted(row("m2"))).toBe(true);
+    await expect.element(thread.getByText("after lunch")).toBeVisible();
+    expect(isHighlighted(row("r1", thread.element()))).toBe(false);
+
+    // One that isn't loaded is fetched by its link.
+    await userEvent.click(page.getByRole("button", { name: "Summarize", exact: true }));
+    await userEvent.click(dialog.getByRole("link").nth(2));
+    await expect.element(page.getByText(/^That message is further back/)).toBeVisible();
+  });
+
+  it("stops a running summary when the conversation is left", async () => {
+    setup({ configs: on("summaries"), history });
+    await using _ = await renderAt("g:general");
+    await userEvent.click(page.getByRole("button", { name: "Summarize", exact: true }));
+    const signals: AbortSignal[] = [];
+    state.run.mockImplementation((...args: ReadonlyArray<unknown>) => {
+      const { signal } = (args[1] ?? {}) as { signal?: AbortSignal };
+      if (signal) signals.push(signal);
+      return new Promise(() => {});
+    });
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Summarize", exact: true }),
+    );
+    await expect.element(page.getByText("Summarizing…")).toBeVisible();
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
+    document.querySelector<HTMLElement>('a[href*="g%3Adm-1"], a[href*="g:dm-1"]')!.click();
+    await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toBeInTheDocument();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
+  it.each([
+    { where: "with summaries off", at: "g:general", features: [], name: "Message #general" },
+    {
+      where: "in a confidential DM",
+      at: `c:${BOB}`,
+      features: ["summaries"] as const,
+      name: "Message Bob",
+    },
+  ])("offers no /summarize $where", async ({ at, features, name }) => {
+    setup({ configs: on(...features), overview: overview({ confidentialMode: true }) });
+    await using _ = await renderAt(at);
+    const box = page.getByRole("textbox", { name });
+    await userEvent.fill(box, "/s");
+    await expect.element(page.getByRole("option", { name: /^\/search/ })).toBeVisible();
+    expect(page.getByRole("option", { name: /^\/summarize/ }).elements()).toHaveLength(0);
+    await userEvent.fill(box, "/summarize");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(/There's no \/summarize command/)).toBeVisible();
+    expect(page.getByRole("dialog").elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Summarize", exact: true }).elements()).toHaveLength(0);
+  });
+
+  it("offers hiding previews only where the message can still be edited", async () => {
+    const mine = { messages: [message("m", ME, 1_765_000_000, "https://news.test/a")] };
+    const linkPreview = {
+      preview: { title: "The news", description: null, siteName: null, hasImage: false },
+    };
+    const hide = page.getByRole("button", { name: "Hide link previews for everyone" });
+    const show = {
+      configs: on("linkPreviews"),
+      linkPreview,
+      history: { ...mine, activity: [], hasMore: false },
+    };
+    setup(show);
+    {
+      await using _ = await renderAt("g:general");
+      await expect.element(page.getByRole("link", { name: "The news" })).toBeVisible();
+      expect(hide.elements()).toHaveLength(1);
+    }
+    const data = overview();
+    setup({
+      ...show,
+      overview: {
+        ...data,
+        channels: data.channels.map((channel) => ({ ...channel, archived: true })),
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByRole("link", { name: "The news" })).toBeVisible();
+    expect(hide.elements()).toHaveLength(0);
   });
 });
