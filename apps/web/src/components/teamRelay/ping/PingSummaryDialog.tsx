@@ -71,8 +71,8 @@ export function PingSummaryDialog({
   readonly items: ReadonlyArray<TeamRelayMessageItem>;
   /** The read cursor from when the conversation was opened. */
   readonly openedAt: TeamRelayReadCursor | undefined;
-  /** Shows a message without leaving the conversation; false when it isn't loaded here. */
-  readonly onOpenMessage: (eventId: string) => boolean;
+  /** Shows a message without leaving the conversation, or follows its link when it isn't loaded. */
+  readonly onOpenMessage: (eventId: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -227,7 +227,7 @@ function SummaryView({
   readonly overview: TeamRelayChatOverview;
   readonly conversationKey: string;
   readonly writtenBy: ReturnType<typeof pingSummaryModel> | null;
-  readonly onOpenMessage: (eventId: string) => boolean;
+  readonly onOpenMessage: (eventId: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -260,8 +260,9 @@ function SummaryView({
                         // Opened in another tab or window, so this one stays as it is.
                         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
                           return;
-                        if (onOpenMessage(eventId)) event.preventDefault();
+                        event.preventDefault();
                         onClose();
+                        onOpenMessage(eventId);
                       }}
                       className="rounded-sm text-info-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                     >

@@ -147,6 +147,9 @@ export interface TeamRelayMessageHandlers {
   readonly onMarkUnread: (messageId: string) => void;
   readonly onForward: (message: TeamRelayChatMessage) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
+  readonly filesEnabled?: boolean | undefined;
+  readonly onPreviewFile?: ((attachment: TeamRelayAttachment) => void) | undefined;
+  readonly onShareFile?: ((attachment: TeamRelayAttachment) => void) | undefined;
   /** Wraps an author's avatar or name so a click opens their profile. */
   readonly renderPerson?: (pubkey: string, children: ReactElement) => ReactElement;
   /** Inline previews of image attachments; without it every file shows as a card. */
@@ -568,6 +571,9 @@ export function TeamRelayMessageRow({
             attachments={message.attachments}
             onDownload={handlers.onDownload}
             previews={handlers.imagePreviews}
+            filesEnabled={handlers.filesEnabled}
+            onPreview={handlers.onPreviewFile}
+            onShare={handlers.onShareFile}
           />
         ) : null}
         {!item.removed && handlers.linkPreviews ? (

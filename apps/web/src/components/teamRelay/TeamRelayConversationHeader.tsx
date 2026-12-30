@@ -41,6 +41,7 @@ export function TeamRelayConversationHeader({
   onSummarize,
   threadOpen,
   presence,
+  hidePinsButton = false,
 }: {
   /** Live statuses from the conversation's subscription. */
   readonly presence?: TeamRelayLiveState["presence"];
@@ -57,6 +58,8 @@ export function TeamRelayConversationHeader({
   readonly onSummarize?: (() => void) | undefined;
   /** A thread pane sits to the right, so it owns the window's trailing edge. */
   readonly threadOpen: boolean;
+  /** When Ping files tabs are enabled, Pins live in the conversation tab bar instead. */
+  readonly hidePinsButton?: boolean;
 }) {
   const gt = useGT();
   const now = usePresenceClock();
@@ -152,7 +155,7 @@ export function TeamRelayConversationHeader({
           <ScrollTextIcon />
         </Button>
       ) : null}
-      {channel && (channel.pins?.length ?? 0) > 0 ? (
+      {!hidePinsButton && channel && (channel.pins?.length ?? 0) > 0 ? (
         <Popover>
           <PopoverTrigger
             render={

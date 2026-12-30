@@ -89,6 +89,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayPingWebhooks]: AuthAccessWriteScope,
   [WS_METHODS.teamRelayPingInbox]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingInboxOlder]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingPinsSet]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingBookmarkAction]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingFileUploadUrl]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingFileShare]: AuthSettingsWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
