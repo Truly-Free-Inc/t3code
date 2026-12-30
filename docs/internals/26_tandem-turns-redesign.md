@@ -101,6 +101,11 @@ while something moves or scrolls, and four times a second otherwise. Why it work
 - **Window moves come from WindowServer** (`SLSRequestNotificationsForWindows`, private). It follows
   a drag as closely as reading the bounds on every frame and costs nothing at rest. Without it a
   card falls back to those reads.
+- **Chromium and Electron report a control's place late** (about twice a second while scrolling, and
+  after the window during a move) and cut one that is off screen to a line at the edge. So a card on
+  a page trusts the window while it moves, and steps aside while the page scrolls.
+- **A Chromium browser may expose no page controls.** A card there keeps its spot until the page
+  scrolls, then sits beside the window.
 - **Covered and closed come from the window list,** never from a lost control: scrolling can
   lose it too.
 - **A window still listed is not still open.** Apps keep closed windows around, so one that left the

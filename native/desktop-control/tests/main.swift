@@ -669,6 +669,11 @@ do {
   check(
     "a card whose target scrolled off the top waits at the top edge",
     isScrolledAway(above, from: view) && view.contains(edge) && edge.minY < 120)
+  // What Chromium reports for a control above a list that starts under a 60-point header.
+  let cut = CGRect(x: 200, y: 160, width: 80, height: 1)
+  check(
+    "a control Chromium cut to a line counts as scrolled away, and its card stays under the header",
+    isScrolledAway(cut, from: view) && cardAtEdge(card, target: cut, view: view, room: room).minY > 160)
 
   func window(_ id: UInt32, _ bounds: CGRect, pid: pid_t = 9, layer: Int = 0) -> ListedWindow {
     ListedWindow(id: id, pid: pid, layer: layer, bounds: bounds, alpha: 1)

@@ -127,13 +127,16 @@ final class WindowNotices {
 
 func isAlive(_ element: AXUIElement) -> Bool { axValue(element, kAXRoleAttribute) != nil }
 
-/// The parts of a window an element scrolls inside: each holds something bigger than itself.
-func scrollViews(around element: AXUIElement) -> [AXUIElement] {
+/// The parts of a window an element scrolls inside, each holding something bigger than itself, and
+/// whether it is in a web page.
+func scrollViews(around element: AXUIElement) -> (views: [AXUIElement], web: Bool) {
   var found: [AXUIElement] = []
+  var web = false
   var inner = axFrame(element) ?? .zero
   var next = axElement(element, kAXParentAttribute)
-  while let view = next, found.count < 4 {
+  while let view = next {
     let role = axRole(view)
+    if role == "WebArea" { web = true }
     if role == "Window" || role == "Application" { break }
     if let frame = axFrame(view), frame.width > 1, frame.height > 1 {
       let overflows = inner.width > frame.width + 1 || inner.height > frame.height + 1
@@ -142,7 +145,7 @@ func scrollViews(around element: AXUIElement) -> [AXUIElement] {
     }
     next = axElement(view, kAXParentAttribute)
   }
-  return found
+  return (found, web)
 }
 
 /// The control at a spot found by sight, so the card can follow it as the page scrolls. Nothing when

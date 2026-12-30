@@ -91,7 +91,11 @@ func cardByWindow(
 /// At the edge of `view` that its target scrolled past; at the nearest side when the target is gone.
 func cardAtEdge(_ card: CGSize, target: CGRect, view: CGRect, room: CGRect) -> CGRect {
   var origin = CGPoint(x: target.midX - card.width / 2, y: target.midY - card.height / 2)
-  if target.midY < view.minY {
+  if target.height <= 1 {
+    origin.y = target.midY < view.midY ? target.midY + 12 : target.midY - 12 - card.height
+  } else if target.width <= 1 {
+    origin.x = target.midX < view.midX ? target.midX + 12 : target.midX - 12 - card.width
+  } else if target.midY < view.minY {
     origin.y = view.minY
   } else if target.midY > view.maxY {
     origin.y = view.maxY
@@ -141,7 +145,8 @@ func isCovered(_ target: CGRect, of window: CGWindowID, by windows: [ListedWindo
   return seen * 4 < steps * steps
 }
 
-/// Whether an element has left the part of its window that shows it.
+/// Whether an element has left the part of its window that shows it. Chromium cuts a control to what
+/// shows of it, which leaves a line at the edge it went past.
 func isScrolledAway(_ target: CGRect, from view: CGRect) -> Bool {
-  !view.contains(CGPoint(x: target.midX, y: target.midY))
+  target.width <= 1 || target.height <= 1 || !view.contains(CGPoint(x: target.midX, y: target.midY))
 }

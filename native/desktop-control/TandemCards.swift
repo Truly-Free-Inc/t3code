@@ -57,6 +57,9 @@ private final class PlacedCard {
   /// Goes up when the anchor changes, so an older look at the old target is dropped.
   var round = 0
 
+  /// Whether where the control is reported to be can be trusted now.
+  var readsControl: Bool { !web || CACurrentMediaTime() - windowMoved > TandemCards.webSettle }
+
   // The target. `target` and `view` are offsets inside the window, so a move needs only its bounds.
   var windowId: CGWindowID?
   var window: CGRect?
@@ -65,6 +68,12 @@ private final class PlacedCard {
   var executable = ""
   var element: AXUIElement?
   var views: [AXUIElement] = []
+  /// Chromium says where a control is only about twice a second while its page scrolls, too seldom
+  /// to follow, so the card steps aside until the page is still.
+  var web = false
+  var scrolling = false
+  /// When its window last moved. Chromium's positions trail the window's too.
+  var windowMoved: TimeInterval = 0
   var target: CGRect?
   var view: CGRect?
   var found = false
@@ -98,6 +107,7 @@ private struct Seen {
   var view: CGRect?
   var element: AXUIElement?
   var views: [AXUIElement] = []
+  var web = false
   var elementGone = false
 }
 
@@ -105,6 +115,8 @@ final class TandemCards {
   private static let lookEvery: TimeInterval = 0.25
   /// How long after the last movement a scrolled card is still read every frame.
   private static let settle: TimeInterval = 0.4
+  /// Longer than Chromium takes between two positions.
+  fileprivate static let webSettle: TimeInterval = 0.6
 
   private var cards: [PlacedCard] = []
   private let notices = WindowNotices()
@@ -239,6 +251,8 @@ final class TandemCards {
     card.state = .visible
     card.element = nil
     card.views = []
+    card.web = false
+    card.scrolling = false
     card.target = nil
     card.view = nil
     card.window = nil
@@ -275,7 +289,10 @@ final class TandemCards {
       ) { [weak self] event in
         guard let self else { return }
         switch event.type {
-        case .scrollWheel, .leftMouseDragged: self.readEveryFrame()
+        case .scrollWheel:
+          self.scrolled(at: pointer.userLocation)
+          self.readEveryFrame()
+        case .leftMouseDragged: self.readEveryFrame()
         default: self.checkWork(after: 0.15)
         }
       }
@@ -320,6 +337,7 @@ final class TandemCards {
     let anchor = card.anchor
     var element = card.element
     var views = card.views
+    var web = card.web
     let target = card.target
     let view = card.view
     return { windows in
@@ -346,7 +364,7 @@ final class TandemCards {
           seen.target = rect.offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
         default: break
         }
-        if let element { views = scrollViews(around: element) }
+        if let element { (views, web) = scrollViews(around: element) }
       }
       if let element {
         if let frame = axFrame(element), frame.width > 0 || frame.height > 0 {
@@ -362,6 +380,7 @@ final class TandemCards {
       }
       seen.element = element
       seen.views = views
+      seen.web = web
       let box = (seen.target ?? CGRect(origin: .zero, size: window.bounds.size))
         .offsetBy(dx: window.bounds.minX, dy: window.bounds.minY)
       seen.covered = isCovered(box.intersection(window.bounds).isEmpty ? window.bounds : box, of: id, by: windows, own: getpid())
@@ -376,7 +395,13 @@ final class TandemCards {
       card.executable = app.executableURL?.lastPathComponent ?? ""
     }
     guard let window = seen.window, seen.canReturn else { return targetGone(card) }
+    var seen = seen
+    if card.found {
+      if card.window?.origin != window.origin { card.windowMoved = CACurrentMediaTime() }
+      if !card.readsControl { (seen.target, seen.view) = (card.target, card.view) }
+    }
     let moved = card.found && (card.window != window || card.target != seen.target)
+    if card.web && card.found && card.target != seen.target { card.scrolling = true }
     card.found = true
     card.window = window
     card.target = seen.target
@@ -384,6 +409,7 @@ final class TandemCards {
     if seen.onScreen {
       card.element = seen.element
       card.views = seen.views
+      card.web = seen.web
     }
     let view = seen.view ?? CGRect(origin: .zero, size: window.size)
     set(
@@ -404,24 +430,49 @@ final class TandemCards {
     }
     for card in following {
       card.window = window.bounds
+      card.windowMoved = CACurrentMediaTime()
       settle(card)
+    }
+  }
+
+  /// The user scrolls at a point, which takes what a card is about with it.
+  private func scrolled(at point: CGPoint) {
+    for card in cards where card.found && !card.released {
+      guard let window = card.window, window.contains(point), card.target != nil else { continue }
+      if card.element == nil {
+        // A spot found by sight is lost once it scrolls; its window is still right.
+        card.target = nil
+        card.side = nil
+        settle(card)
+      } else if card.web, card.view?.offsetBy(dx: window.minX, dy: window.minY).contains(point) != false {
+        card.scrolling = true
+        settle(card)
+      }
     }
   }
 
   /// Reads the moving targets on every frame until they have been still for a moment.
   private func readEveryFrame() {
     guard cards.contains(where: { $0.found && $0.windowId != nil && !$0.released }) else { return }
-    framesUntil = CACurrentMediaTime() + Self.settle
+    stayAwake()
     guard frames == nil else { return }
     let link = NSScreen.main?.displayLink(target: self, selector: #selector(frame(_:)))
     link?.add(to: .main, forMode: .common)
     frames = link
   }
 
+  private func stayAwake() {
+    framesUntil = CACurrentMediaTime() + (cards.contains(where: \.web) ? Self.webSettle : Self.settle)
+  }
+
   @objc private func frame(_ link: CADisplayLink) {
     if CACurrentMediaTime() > framesUntil {
       link.invalidate()
       frames = nil
+      for card in cards where card.scrolling {
+        card.scrolling = false
+        settle(card)
+      }
       return look()
     }
     guard !readingFrame else { return }
@@ -443,12 +494,14 @@ final class TandemCards {
         self.readingFrame = false
         for (card, round, window, target) in answers where card.round == round && card.found {
           guard let window else { continue }
-          let next = target ?? card.target
+          if card.window?.origin != window.origin { card.windowMoved = CACurrentMediaTime() }
+          let next = (card.readsControl ? target : nil) ?? card.target
           if card.window == window && card.target == next { continue }
-          self.framesUntil = CACurrentMediaTime() + Self.settle
+          if card.web && card.target != next { card.scrolling = true }
+          self.stayAwake()
           card.window = window
           card.target = next
-          if target != nil, let next {
+          if target != nil, card.readsControl, let next {
             let view = card.view ?? CGRect(origin: .zero, size: window.size)
             self.set(isScrolledAway(next, from: view) ? .scrolledAway : .visible, of: card)
           }
@@ -522,7 +575,7 @@ final class TandemCards {
       return appear(card)
     }
     guard card.found, let window = card.window else { return }
-    guard card.state == .visible || card.state == .scrolledAway else {
+    guard !card.scrolling, card.state == .visible || card.state == .scrolledAway else {
       if closing == card.id { hideCloseButton() }
       return card.surface.hide()
     }
