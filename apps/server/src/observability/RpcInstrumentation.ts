@@ -285,6 +285,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayPersonProfile]: "server",
   [WS_METHODS.teamRelayMyProfile]: "server",
   [WS_METHODS.teamRelayUpdateMyProfile]: "server",
+  [WS_METHODS.teamRelayPingState]: "server",
+  [WS_METHODS.teamRelayPingStateUpdate]: "server",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",
   [WS_METHODS.sourceControlCloneRepository]: "source-control",
   [WS_METHODS.sourceControlPublishRepository]: "source-control",

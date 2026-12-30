@@ -304,6 +304,7 @@ import {
   TeamRelayThreadSharing,
   TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
+import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
   TeamRelayMyProfile,
   TeamRelayMyProfilePatch,
@@ -1033,6 +1034,8 @@ export const WS_METHODS = {
   teamRelayPersonProfile: "teamRelay.personProfile",
   teamRelayMyProfile: "teamRelay.myProfile",
   teamRelayUpdateMyProfile: "teamRelay.updateMyProfile",
+  teamRelayPingState: "teamRelay.pingState",
+  teamRelayPingStateUpdate: "teamRelay.pingStateUpdate",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -2243,6 +2246,21 @@ const WsTeamRelayMyProfileRpc = Rpc.make(WS_METHODS.teamRelayMyProfile, {
 const WsTeamRelayUpdateMyProfileRpc = Rpc.make(WS_METHODS.teamRelayUpdateMyProfile, {
   payload: TeamRelayMyProfilePatch,
   success: TeamRelayMyProfile,
+  error: TeamRelayRpcError,
+});
+
+/** The person's Ping documents whose flags are on: a snapshot, then what changes. */
+const WsTeamRelayPingStateRpc = Rpc.make(WS_METHODS.teamRelayPingState, {
+  payload: Schema.Struct({}),
+  success: PingStateEvent,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+/** Answers with the changed entries as stored, so a client can settle its optimistic copy. */
+const WsTeamRelayPingStateUpdateRpc = Rpc.make(WS_METHODS.teamRelayPingStateUpdate, {
+  payload: PingStateUpdate,
+  success: PingStateDocumentEntries,
   error: TeamRelayRpcError,
 });
 
@@ -3633,6 +3651,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPersonProfileRpc,
   WsTeamRelayMyProfileRpc,
   WsTeamRelayUpdateMyProfileRpc,
+  WsTeamRelayPingStateRpc,
+  WsTeamRelayPingStateUpdateRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

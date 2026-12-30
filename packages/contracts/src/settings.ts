@@ -54,6 +54,7 @@ import {
 import { KeybindingShortcut } from "./keybindings.ts";
 import { CustomModelSetting, ProviderOptionSelections } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { PingFeatures, PingFeaturesPatch } from "./pingFeatures.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BotsProactiveGate, KevEngageThreshold } from "./kev.ts";
@@ -1999,6 +2000,10 @@ export const ServerSettings = Schema.Struct({
   messagingDoNotDisturbFromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Ping's 0.5.0 features (Labs), each off until a person turns it on. */
+  pingFeatures: PingFeatures.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(PingFeatures)({}))),
+  ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2822,6 +2827,7 @@ export const ServerSettingsPatch = Schema.Struct({
   messagingDoNotDisturbFromStatus: Schema.optionalKey(
     Schema.NullOr(MessagingDoNotDisturbFromStatus),
   ),
+  pingFeatures: Schema.optionalKey(PingFeaturesPatch),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),

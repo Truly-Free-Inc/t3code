@@ -143,6 +143,8 @@ export interface PersonSession {
   readonly me: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
+  /** Every active key of this person, one per computer, this server's first; asks the relay. */
+  readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
 }
 
 export interface AgentPost {
@@ -1692,6 +1694,12 @@ const make = Effect.gen(function* () {
       me: s.me,
       secretKey: s.secretKey,
       connection: s.connection,
+      keys: Effect.gen(function* () {
+        const directory = yield* loadDirectory(relay);
+        if (directory.length > 0) s.directory = directory;
+        yield* loadSameAs(s);
+        return keysOf(s, s.me);
+      }),
     })),
   );
 

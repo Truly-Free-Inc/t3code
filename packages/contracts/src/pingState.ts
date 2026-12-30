@@ -1,0 +1,278 @@
+import * as Schema from "effect/Schema";
+
+import type { PingFeature } from "./pingFeatures.ts";
+import { TeamRelayAttachment } from "./teamRelayChat.ts";
+
+/**
+ * Ping state: what a person sets up for themselves in Ping (sections, saved items, drafts…),
+ * synced between their own computers through the relay, encrypted. Each document is a map of
+ * entries; the newest `updatedAt` wins per entry and a `null` value means it was removed.
+ * Every time here is epoch milliseconds.
+ */
+const Pubkey = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const GroupId = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
+const EventId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const Millis = Schema.Number;
+
+const PREFS = Schema.Literal("prefs");
+/** An id a client or server makes up (a UUID, an event id); `prefs` is taken by the settings entry. */
+const ItemId = Schema.String.check(Schema.isPattern(/^(?!prefs$)[A-Za-z0-9:._-]{1,200}$/));
+/** A conversation as `teamRelayConversationKey` writes it. */
+const ConversationKey = Schema.String.check(
+  Schema.isPattern(/^(g:[a-z0-9_-]{1,64}|c:[0-9a-f]{64})$/),
+);
+
+// Sidebar
+
+export const PingSidebarSort = Schema.Literals(["recent", "name", "priority"]);
+export type PingSidebarSort = typeof PingSidebarSort.Type;
+export const PingSidebarFilter = Schema.Literals(["all", "unread"]);
+export type PingSidebarFilter = typeof PingSidebarFilter.Type;
+
+/** `section:<id>`; the built-in sections are `section:channels`, `section:dms` and `section:starred`. */
+export const PingSidebarSection = Schema.Struct({
+  name: Schema.String,
+  emoji: Schema.optionalKey(Schema.String),
+  /** Sections sort by this number, lowest first; a fraction places one between two others. */
+  order: Schema.Number,
+  sort: Schema.optionalKey(PingSidebarSort),
+  filter: Schema.optionalKey(PingSidebarFilter),
+  /** `default` (or absent) follows the sidebar's own setting. */
+  hideInactiveDays: Schema.optionalKey(
+    Schema.Union([Schema.Number, Schema.Literals(["never", "default"])]),
+  ),
+  collapsed: Schema.optionalKey(Schema.Boolean),
+});
+export type PingSidebarSection = typeof PingSidebarSection.Type;
+
+/** `conversation:<conversation key>` */
+export const PingSidebarConversation = Schema.Struct({
+  sectionId: Schema.optionalKey(Schema.String),
+  order: Schema.optionalKey(Schema.Number),
+  starred: Schema.optionalKey(Schema.Boolean),
+  muted: Schema.optionalKey(Schema.Boolean),
+});
+export type PingSidebarConversation = typeof PingSidebarConversation.Type;
+
+export const PingSidebarPrefs = Schema.Struct({
+  hideInactiveDays: Schema.Union([Schema.Number, Schema.Literal("never")]),
+  sort: PingSidebarSort,
+  unreadOnly: Schema.Boolean,
+  showMuted: Schema.Boolean,
+});
+export type PingSidebarPrefs = typeof PingSidebarPrefs.Type;
+
+// Later, drafts and scheduled messages
+
+export const PingLaterItem = Schema.Struct({
+  conversationKey: ConversationKey,
+  eventId: Schema.optionalKey(EventId),
+  text: Schema.optionalKey(Schema.String),
+  state: Schema.Literals(["in_progress", "done", "archived"]),
+  remindAt: Schema.optionalKey(Millis),
+  createdAt: Millis,
+});
+export type PingLaterItem = typeof PingLaterItem.Type;
+
+/** `<conversation key>`, or `<conversation key>:<root id>` for a reply in a thread. */
+export const PingDraft = Schema.Struct({
+  text: Schema.String,
+  attachments: Schema.Array(TeamRelayAttachment),
+  updatedAt: Millis,
+});
+export type PingDraft = typeof PingDraft.Type;
+
+export const PingScheduledMessage = Schema.Struct({
+  groupId: GroupId,
+  rootId: Schema.optionalKey(EventId),
+  content: Schema.String,
+  attachments: Schema.Array(TeamRelayAttachment),
+  mentions: Schema.Array(Pubkey),
+  sendAt: Millis,
+  /** The computer that sends it: only the server with this key does, so two never both send. */
+  hostKey: Pubkey,
+  state: Schema.Literals(["pending", "sent", "failed"]),
+  error: Schema.optionalKey(Schema.String),
+  /** The sent message. */
+  eventId: Schema.optionalKey(EventId),
+});
+export type PingScheduledMessage = typeof PingScheduledMessage.Type;
+
+// Threads, notifications and activity
+
+/** `<group id>:<root id>` */
+export const PingThreadState = Schema.Struct({
+  follow: Schema.Boolean,
+  readAt: Schema.optionalKey(Millis),
+});
+export type PingThreadState = typeof PingThreadState.Type;
+
+const ClockTime = Schema.String.check(Schema.isPattern(/^([01][0-9]|2[0-3]):[0-5][0-9]$/));
+
+export const PingNotificationSchedule = Schema.Struct({
+  /** Days notifications are on, 0 (Sunday) to 6. */
+  days: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
+  /** `HH:MM` in `timeZone`. */
+  from: ClockTime,
+  to: ClockTime,
+  /** IANA zone, e.g. America/Detroit. */
+  timeZone: Schema.String,
+});
+export type PingNotificationSchedule = typeof PingNotificationSchedule.Type;
+
+export const PingNotificationPrefs = Schema.Struct({
+  schedule: Schema.optionalKey(PingNotificationSchedule),
+  pausedUntil: Schema.optionalKey(Millis),
+  keywords: Schema.Array(Schema.String),
+});
+export type PingNotificationPrefs = typeof PingNotificationPrefs.Type;
+
+/** Everything up to `readAt` counts as read; one item's own entry overrides it. */
+export const PingActivityPrefs = Schema.Struct({ readAt: Millis });
+export type PingActivityPrefs = typeof PingActivityPrefs.Type;
+export const PingActivityItem = Schema.Struct({ read: Schema.Boolean });
+export type PingActivityItem = typeof PingActivityItem.Type;
+
+// Documents
+
+const change = <Id extends Schema.Top, Value extends Schema.Top>(id: Id, value: Value) =>
+  Schema.Struct({ id, value: Schema.NullOr(value) });
+
+const Changes = {
+  section: change(
+    Schema.TemplateLiteral(["section:", Schema.String]).check(
+      Schema.isPattern(/^section:[A-Za-z0-9_-]{1,64}$/),
+    ),
+    PingSidebarSection,
+  ),
+  conversation: change(
+    Schema.TemplateLiteral(["conversation:", Schema.String]).check(
+      Schema.isPattern(/^conversation:(g:[a-z0-9_-]{1,64}|c:[0-9a-f]{64})$/),
+    ),
+    PingSidebarConversation,
+  ),
+  sidebarPrefs: change(PREFS, PingSidebarPrefs),
+  later: change(ItemId, PingLaterItem),
+  draft: change(
+    Schema.String.check(Schema.isPattern(/^(g:[a-z0-9_-]{1,64}|c:[0-9a-f]{64})(:[0-9a-f]{64})?$/)),
+    PingDraft,
+  ),
+  scheduled: change(ItemId, PingScheduledMessage),
+  thread: change(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}:[0-9a-f]{64}$/)),
+    PingThreadState,
+  ),
+  notificationPrefs: change(PREFS, PingNotificationPrefs),
+  activityPrefs: change(PREFS, PingActivityPrefs),
+  activityItem: change(ItemId, PingActivityItem),
+};
+
+const stamped = <Fields extends Schema.Struct.Fields>(schema: Schema.Struct<Fields>) =>
+  Schema.Struct({ ...schema.fields, updatedAt: Millis });
+
+/** Which flag turns each document on; the server refuses changes to one whose flag is off. */
+export const PING_STATE_DOCUMENT_FEATURE = {
+  sidebar: "sidebar",
+  later: "later",
+  drafts: "drafts",
+  scheduled: "scheduledSend",
+  threads: "threads",
+  notifications: "notifications",
+  activity: "activity",
+} as const satisfies Record<string, PingFeature>;
+export type PingStateDocument = keyof typeof PING_STATE_DOCUMENT_FEATURE;
+
+const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
+  doc: Doc,
+  changes: Change,
+) => Schema.Struct({ doc: Schema.Literal(doc), changes: Schema.Array(changes) });
+
+/** Changes to one document. The server stamps the time. */
+export const PingStateUpdate = Schema.Union([
+  updateOf("sidebar", Schema.Union([Changes.section, Changes.conversation, Changes.sidebarPrefs])),
+  updateOf("later", Changes.later),
+  updateOf("drafts", Changes.draft),
+  updateOf("scheduled", Changes.scheduled),
+  updateOf("threads", Changes.thread),
+  updateOf("notifications", Changes.notificationPrefs),
+  updateOf("activity", Schema.Union([Changes.activityPrefs, Changes.activityItem])),
+]);
+export type PingStateUpdate = typeof PingStateUpdate.Type;
+
+const entriesOf = <Doc extends PingStateDocument, Entry extends Schema.Top>(
+  doc: Doc,
+  entries: Entry,
+) => Schema.Struct({ doc: Schema.Literal(doc), entries: Schema.Array(entries) });
+
+/** One document's entries, removed ones included, so a reader can tell which side is newer. */
+export const PingStateDocumentEntries = Schema.Union([
+  entriesOf(
+    "sidebar",
+    Schema.Union([
+      stamped(Changes.section),
+      stamped(Changes.conversation),
+      stamped(Changes.sidebarPrefs),
+    ]),
+  ),
+  entriesOf("later", stamped(Changes.later)),
+  entriesOf("drafts", stamped(Changes.draft)),
+  entriesOf("scheduled", stamped(Changes.scheduled)),
+  entriesOf("threads", stamped(Changes.thread)),
+  entriesOf("notifications", stamped(Changes.notificationPrefs)),
+  entriesOf(
+    "activity",
+    Schema.Union([stamped(Changes.activityPrefs), stamped(Changes.activityItem)]),
+  ),
+]);
+export type PingStateDocumentEntries = typeof PingStateDocumentEntries.Type;
+
+export const PingStateEvent = Schema.Union([
+  /** Every document whose flag is on; replaces what the client had. */
+  Schema.TaggedStruct("snapshot", { docs: Schema.Array(PingStateDocumentEntries) }),
+  Schema.TaggedStruct("changed", { docs: Schema.Array(PingStateDocumentEntries) }),
+]);
+export type PingStateEvent = typeof PingStateEvent.Type;
+
+export type PingStateChange<Doc extends PingStateDocument> = Extract<
+  PingStateUpdate,
+  { readonly doc: Doc }
+>["changes"][number];
+export type PingStateEntry<Doc extends PingStateDocument> = Extract<
+  PingStateDocumentEntries,
+  { readonly doc: Doc }
+>["entries"][number];
+
+/** A document's entries by id. */
+export type PingStateEntries<Doc extends PingStateDocument> = Readonly<
+  Record<string, PingStateEntry<Doc>>
+>;
+
+type ValueOf<Entry, Id extends string> = Entry extends {
+  readonly id: infer EntryId;
+  readonly value: infer Value;
+}
+  ? Id extends "prefs"
+    ? EntryId extends "prefs"
+      ? NonNullable<Value>
+      : never
+    : Id extends EntryId
+      ? NonNullable<Value>
+      : never
+  : never;
+
+/** What a document holds at `Id`: `PingStateValue<"sidebar", "prefs">` is `PingSidebarPrefs`. */
+export type PingStateValue<Doc extends PingStateDocument, Id extends string> = ValueOf<
+  PingStateEntry<Doc>,
+  Id
+>;
+
+/** The value at `id`, or null when it was never set or was removed. */
+export const pingStateValue = <Doc extends PingStateDocument, Id extends string>(
+  entries: PingStateEntries<Doc>,
+  id: Id,
+): PingStateValue<Doc, Id> | null =>
+  // The entry schemas pair each id with its value's shape.
+  (Object.hasOwn(entries, id) ? (entries[id]?.value ?? null) : null) as PingStateValue<
+    Doc,
+    Id
+  > | null;

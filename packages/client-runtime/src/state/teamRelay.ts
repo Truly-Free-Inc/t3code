@@ -27,6 +27,7 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { createPingStateAtoms } from "./pingState.ts";
 
 /**
  * Team Relay (Labs) per environment: that server's key, who the relay says it belongs to, the
@@ -77,6 +78,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     org,
     holds,
     ...chat,
+    ...createPingStateAtoms(runtime, commandScheduler),
     personalSlack: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:personal-slack",
       tag: WS_METHODS.teamRelayPersonalSlack,
