@@ -445,7 +445,9 @@ goes to a new recognizer, and the old one finishes its own (`SpeechRelay`): fina
 of the 64 damaged. A recognizer starts with its first audio, as one that never got any never ends.
 In the live session each waits for a sound above the hiss of a silent room and gets the half second before it: with
 faint hiss alone it heard "Yeah." in 29 of 32 pairs, and waiting for the level that tells a voice lost
-quiet speech. Today's Tandem still asks its one recognizer; `Launcher.finishWords` is the switch.
+quiet speech. It gives words about once a second, counted from its own start, so digital silence before
+that half second makes its start 1.2 s of quiet: the first word then shows after 0.77 s, not 1.5 s, and longer real
+silence was heard as "Yeah.". Today's Tandem still asks its one recognizer; `Launcher.finishWords` is the switch.
 
 **Waking.** Asleep on the cluster call, the microphone's audio still goes to the call, because that is
 the only thing listening for the wake; the call sends back no words, only `wake`. Off, no audio
