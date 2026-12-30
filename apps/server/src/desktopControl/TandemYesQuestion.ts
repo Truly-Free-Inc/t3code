@@ -43,11 +43,11 @@ const PUT: Readonly<Record<Step["action"], (what: string, to: string) => string>
   "change-access": (what, to) => `Change access for ${to}: ${what}?`,
 };
 
-export const questionText = ({ action, what, to }: Step, sentence: string) =>
+const questionText = ({ action, what, to }: Step, sentence: string) =>
   `Tandem asked: "${PUT[action](line(what), line(to))}"\nThe microphone heard: "${line(sentence)}"`;
 
 /** Its last word; undefined when that is neither of the two. */
-export const readAnswer = (text: string): boolean | undefined => {
+const readAnswer = (text: string): boolean | undefined => {
   const last = text.trim().split(/\s+/).at(-1)?.toLowerCase().replace(/[.*]/g, "") ?? "";
   return last.startsWith("yes") ? true : last.startsWith("other") ? false : undefined;
 };
