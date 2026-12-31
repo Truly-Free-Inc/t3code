@@ -140,6 +140,12 @@ const normalizeProviderInstances = (settings: ServerSettings): ServerSettings =>
   };
 };
 
+// Ping 0.5.0 features graduated out of Labs; older settings files may still hold `false` defaults.
+function enableBakedInPingFeatures(settings: ServerSettings): ServerSettings {
+  if (Object.values(settings.pingFeatures).every(Boolean)) return settings;
+  return { ...settings, pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures };
+}
+
 // Older builds named these providers "Cursor" and "Grok". The flag is saved with the next write,
 // so the rename happens once and users can pick those names again.
 function migrateProviderDisplayNames(settings: ServerSettings): ServerSettings {
@@ -1413,11 +1419,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = migrateProviderDisplayNames(
-      normalizeProviderInstances(
-        legacyProviders === undefined
-          ? settings
-          : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+    const loaded = enableBakedInPingFeatures(
+      migrateProviderDisplayNames(
+        normalizeProviderInstances(
+          legacyProviders === undefined
+            ? settings
+            : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+        ),
       ),
     );
     const folded = settingsFileTrusted

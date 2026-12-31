@@ -25,6 +25,7 @@ export const REVEAL_THREAD_POPOUT_CHANNEL = "desktop:reveal-thread-popout";
 export const HUDDLE_MEDIA_ACCESS_CHANNEL = "desktop:huddle-media-access";
 export const HUDDLE_SCREENS_CHANNEL = "desktop:huddle-screens";
 export const HUDDLE_PICK_SCREEN_CHANNEL = "desktop:huddle-pick-screen";
+export const HUDDLE_WINDOW_FULLSCREEN_CHANNEL = "desktop:huddle-window-fullscreen";
 export const ALLOW_STUDIO_WINDOW_CHANNEL = "desktop:allow-studio-window";
 export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
 export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";

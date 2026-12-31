@@ -45,8 +45,11 @@ import {
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
 import {
+  adoptHuddleScreenWindow,
   hasSystemTitleBar,
+  huddleScreenWindowOptions,
   huddleWindowOptions,
+  isHuddleScreenWindow,
   isHuddleWindow,
   keepHuddleWindowOnTop,
 } from "../huddle/huddleWindow.ts";
@@ -182,6 +185,7 @@ export class DesktopWindow extends Context.Service<
     /** Lets the app's next `window.open` of its `/studio` page under `name` through. */
     readonly allowStudioWindow: (name: string) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
+    readonly setThreadPopoutFullscreen: (name: string, fullscreen: boolean) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     /** The thread pop-out the user last worked in, unless that was the main window. */
@@ -1010,6 +1014,7 @@ export const make = Effect.gen(function* () {
         : details.url === "about:blank" && allowedThreadPopoutNames.delete(details.frameName);
       if (!admitted) return openWebLink(details);
       const isHuddle = isHuddleWindow(details.frameName);
+      const isHuddleScreen = isHuddleScreenWindow(details.frameName);
       const size = isStudio ? STUDIO_WINDOW_SIZE : THREAD_POPOUT_SIZE;
       const { workArea, workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
       return {
@@ -1025,7 +1030,9 @@ export const make = Effect.gen(function* () {
           // The chat draws its own header, like the main window.
           ...(isHuddle
             ? huddleWindowOptions(workArea)
-            : getWindowTitleBarOptions(shouldUseDarkColors, environment.platform)),
+            : isHuddleScreen
+              ? huddleScreenWindowOptions(workArea)
+              : getWindowTitleBarOptions(shouldUseDarkColors, environment.platform)),
           // Electron gives a `window.open` child only the opener's security preferences, not its
           // preload, and Studio's own client needs the desktop bridge.
           ...(isStudio
@@ -1152,8 +1159,10 @@ export const make = Effect.gen(function* () {
         return;
       }
       const isHuddle = isHuddleWindow(frameName);
+      const isHuddleScreen = isHuddleScreenWindow(frameName);
       if (isHuddle) keepHuddleWindowOnTop(popout);
-      if (!isHuddle && threadPopouts.size > 0 && !popout.isFullScreen()) {
+      if (isHuddleScreen) adoptHuddleScreenWindow(popout);
+      if (!isHuddle && !isHuddleScreen && threadPopouts.size > 0 && !popout.isFullScreen()) {
         const bounds = popout.getBounds();
         const cascaded = cascadedPopoutBounds(
           bounds,
@@ -1175,29 +1184,29 @@ export const make = Effect.gen(function* () {
         if (window.isDestroyed()) return;
         runFork(zoomWindow(window, direction));
       });
-      if (environment.platform === "darwin") {
-        syncMacosWindowButtons(popout);
-        // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
-        // A pop-out opened from a full screen window starts full screen without an enter event.
-        // The page subscribes in the same task as `window.open`, so this message cannot beat it.
-        if (popout.isFullScreen()) {
+      // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
+      // A pop-out opened from a full screen window (or as a fullscreen screenshare) starts full
+      // screen without an enter event; the page subscribes in the same task as `window.open`.
+      if (popout.isFullScreen()) {
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
+      }
+      popout.on("enter-full-screen", () => {
+        if (!window.isDestroyed()) {
           window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
         }
-        popout.on("enter-full-screen", () => {
-          if (!window.isDestroyed()) {
-            window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
-          }
-        });
+      });
+      popout.on("leave-full-screen", () => {
+        if (environment.platform === "darwin") syncMacosWindowButtons(popout);
+        if (!window.isDestroyed()) {
+          window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false, frameName);
+        }
+      });
+      if (environment.platform === "darwin") {
+        syncMacosWindowButtons(popout);
         fitUnmaximizedWindowAfterDisplayRemoval(
           popout,
           () => Electron.screen.getDisplayMatching(popout.getBounds()).id,
         );
-        popout.on("leave-full-screen", () => {
-          syncMacosWindowButtons(popout);
-          if (!window.isDestroyed()) {
-            window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false, frameName);
-          }
-        });
       }
       if (environment.platform === "win32") {
         const readPopoutState = makeWindowStateReader(popout, null);
@@ -1842,6 +1851,16 @@ export const make = Effect.gen(function* () {
       const popout = threadPopouts.get(name);
       if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
     }),
+    setThreadPopoutFullscreen: Effect.fn("desktop.window.setThreadPopoutFullscreen")(
+      function* (name, fullscreen) {
+        yield* Effect.sync(() => {
+          const popout = threadPopouts.get(name);
+          if (popout && !popout.isDestroyed() && popout.isFullScreen() !== fullscreen) {
+            popout.setFullScreen(fullscreen);
+          }
+        });
+      },
+    ),
     threadPopout: Effect.fn("desktop.window.threadPopout")(function* (name) {
       const popout = yield* Effect.sync(() => threadPopouts.get(name));
       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());

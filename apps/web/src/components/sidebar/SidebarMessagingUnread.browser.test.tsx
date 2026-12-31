@@ -116,7 +116,7 @@ describe("Messaging sidebar unread (Slack's convention)", () => {
     });
     const updates: PingStateUpdate[] = [];
     using env = setup({
-      pingFeatures: { notifications: true },
+      pingFeatures: { notifications: true, sidebar: false },
       pingDocuments: { sidebar: { ...mute("g:busy"), ...mute("g:pinged") }, notifications: {} },
       onPingUpdate: (update) => updates.push(update),
     });
@@ -146,7 +146,10 @@ describe("Messaging sidebar unread (Slack's convention)", () => {
       [false, 45],
       [true, 6],
     ] as const) {
-      using env = setup({ pingFeatures: { notifications }, pingDocuments });
+      using env = setup({
+        pingFeatures: { notifications, sidebar: notifications },
+        pingDocuments,
+      });
       await using _ = await render(
         <RegistryContext value={env.registry}>
           <MessagingSwitcherBadge hidden={false} />

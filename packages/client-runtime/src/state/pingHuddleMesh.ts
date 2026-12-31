@@ -16,6 +16,12 @@ export interface HuddleTrack {
   enabled: boolean;
   stop(): void;
 }
+export interface HuddleDataChannel {
+  readonly readyState: string;
+  onmessage: ((event: { readonly data: unknown }) => void) | null;
+  send(data: string): void;
+  close(): void;
+}
 interface EncodingParameters {
   encodings: Array<{ maxBitrate?: number }>;
 }
@@ -43,6 +49,10 @@ export interface HuddleConnection {
   setLocalDescription(description: Description): Promise<void>;
   setRemoteDescription(description: Description): Promise<void>;
   addIceCandidate(candidate: PingHuddleCandidate): Promise<void>;
+  createDataChannel?(
+    label: string,
+    init?: { readonly negotiated?: boolean; readonly id?: number },
+  ): HuddleDataChannel;
   close(): void;
 }
 interface Candidate {
@@ -95,6 +105,7 @@ interface Attempt {
   readonly id: string;
   readonly isOffer: boolean;
   readonly connection: HuddleConnection;
+  readonly dataChannel: HuddleDataChannel | null;
   transceivers: ReadonlyArray<HuddleTransceiver>;
   /** Their description is in, so their candidates can go in too. */
   isDescribed: boolean;
@@ -122,6 +133,8 @@ export function createHuddleMesh(options: {
   /** Signals to one person arrive in the order they are sent. */
   readonly send: (to: PingHuddlePeer, signal: PingHuddleSignal) => void;
   readonly onChange: (peers: ReadonlyArray<HuddlePeerState>) => void;
+  /** Optional peer-to-peer data channel message (e.g. live screen annotations). */
+  readonly onData?: (from: PingHuddlePeer, payload: string) => void;
   /** 8 to 64 letters, digits, `-` or `_`, never the same twice. */
   readonly createId: () => string;
 }) {
@@ -157,6 +170,10 @@ export function createHuddleMesh(options: {
     peer.attempt = null;
     if (!attempt) return;
     clearTimeout(attempt.gather);
+    if (attempt.dataChannel) {
+      attempt.dataChannel.onmessage = null;
+      attempt.dataChannel.close();
+    }
     attempt.connection.onicecandidate = null;
     attempt.connection.onconnectionstatechange = null;
     attempt.connection.close();
@@ -209,16 +226,25 @@ export function createHuddleMesh(options: {
   const start = (peer: Peer, id: string, isOffer: boolean): Attempt => {
     drop(peer);
     const connection = createConnection();
+    const dataChannel =
+      connection.createDataChannel?.("huddle-data", { negotiated: true, id: 0 }) ?? null;
     const attempt: Attempt = {
       id,
       isOffer,
       connection,
+      dataChannel,
       transceivers: [],
       isDescribed: false,
       theirs: [],
       mine: [],
       gather: undefined,
     };
+    if (dataChannel) {
+      dataChannel.onmessage = ({ data }) => {
+        if (!isLive(peer, attempt) || typeof data !== "string") return;
+        options.onData?.(peer.peer, data);
+      };
+    }
     peer.attempt = attempt;
     peer.status = peer.wasConnected ? "reconnecting" : "connecting";
     peer.timer = setTimeout(() => fail(peer), HUDDLE_CONNECT_WITHIN_MS);
@@ -369,6 +395,19 @@ export function createHuddleMesh(options: {
         const { attempt } = peer;
         const sender = attempt?.transceivers[index]?.sender;
         if (attempt && sender) run(peer, attempt, () => sender.replaceTrack(track));
+      }
+    },
+    /** Broadcasts a small message over the negotiated data channel to all connected peers. */
+    sendData(payload: string) {
+      for (const peer of peers.values()) {
+        const channel = peer.attempt?.dataChannel;
+        if (peer.status === "connected" && channel?.readyState === "open") {
+          try {
+            channel.send(payload);
+          } catch {
+            // Peer closing concurrently; ignored.
+          }
+        }
       }
     },
     /** Tries again with someone it gave up on. */

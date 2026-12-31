@@ -1,4 +1,5 @@
 import type { PingFeatures } from "@t3tools/contracts/pingFeatures";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +19,10 @@ const ALL_ON = {
   activity: true,
 } satisfies Partial<PingFeatures>;
 
+const ALL_OFF = Object.fromEntries(
+  Object.keys(DEFAULT_SERVER_SETTINGS.pingFeatures).map((feature) => [feature, false]),
+) as PingFeatures;
+
 /** One of the person's computers: its own key, settings and saved files. */
 export const openComputer = (
   fake: FakeRelay,
@@ -36,7 +41,7 @@ export const openComputer = (
     fake.socket,
     ServerSettings.ServerSettingsService.layerTest({
       teamRelayUrl: RELAY_URL,
-      pingFeatures: options.features ?? ALL_ON,
+      pingFeatures: options.features ? { ...ALL_OFF, ...options.features } : ALL_ON,
     }),
     memorySecrets(files, options.isDiskFull, options.beforeWrite),
   );

@@ -11,7 +11,7 @@ it("gives a page the place of its sidebar shortcut only while its flag is on", (
     { ...page, id: "later", feature: "later", replaces: "saved" },
   ] as const;
   const shown = (threads: boolean) => {
-    const pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, threads };
+    const pingFeatures = { ...DEFAULT_SERVER_SETTINGS.pingFeatures, threads, later: false };
     const settings = { ...DEFAULT_SERVER_SETTINGS, pingFeatures };
     const { views, replaced } = pingViewsOn({ settings }, pages);
     return { views: views.map(({ id }) => id), replaced: [...replaced] };
