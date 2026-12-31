@@ -23,6 +23,16 @@ export type HardwareKeyboardCommand =
   | "toggleInspector"
   | "cycleHost"
   | "arrangeThreads"
+  | "pingPrevious"
+  | "pingNext"
+  | "pingPreviousUnread"
+  | "pingNextUnread"
+  | "pingMarkAllRead"
+  | "pingViewAll"
+  | "pingViewActivity"
+  | "pingViewThreads"
+  | "pingViewFiles"
+  | "pingSwitcher"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

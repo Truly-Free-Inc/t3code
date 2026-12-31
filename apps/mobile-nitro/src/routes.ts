@@ -71,6 +71,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly conversationKey: string;
     readonly thread?: string;
+    readonly messageId?: string;
   };
   BotDetail: {
     readonly page?: "chat" | "raw";
