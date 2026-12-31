@@ -1291,6 +1291,8 @@ export class LocalSpeechSynthesis extends Context.Service<
   LocalSpeechSynthesis,
   {
     readonly catalog: Effect.Effect<SpeechSynthesisCatalog>;
+    /** One model's install as in `catalog`, which looks for every file of every model. */
+    readonly install: (modelId: string) => Effect.Effect<SpeechSynthesisModelInstall | undefined>;
     /** Resolves when the install finishes or is cancelled; poll `catalog` for progress. */
     readonly download: (
       modelId: string,
@@ -1562,6 +1564,13 @@ const make = Effect.gen(function* () {
       ...(unavailable ? { error: unavailable } : {}),
     } satisfies SpeechSynthesisCatalog;
   });
+
+  const install = (modelId: string) => {
+    const model = LOCAL_SYNTHESIS_MODELS.find(({ id }) => id === modelId);
+    return model === undefined
+      ? Effect.undefined
+      : installOf(model.id, modelFiles(model), model.file);
+  };
 
   const findModel = (modelId: string) =>
     Effect.fromNullishOr(LOCAL_SYNTHESIS_MODELS.find((model) => model.id === modelId)).pipe(
@@ -2027,6 +2036,7 @@ const make = Effect.gen(function* () {
 
   return LocalSpeechSynthesis.of({
     catalog,
+    install,
     download,
     cancel,
     link,

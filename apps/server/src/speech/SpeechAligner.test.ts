@@ -34,6 +34,7 @@ const setup = (options: {
         LocalSpeechSynthesis.LocalSpeechSynthesis,
         LocalSpeechSynthesis.LocalSpeechSynthesis.of({
           catalog: Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          install: () => Effect.undefined,
           download: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
           cancel: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
           prepare: () => Effect.void,

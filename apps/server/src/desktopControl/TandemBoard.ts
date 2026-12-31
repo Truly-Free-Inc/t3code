@@ -89,7 +89,14 @@ export type SessionEffect =
   | { readonly kind: "end"; readonly bubbleId: string; readonly threadId: ThreadId }
   | { readonly kind: "promote"; readonly threadId: ThreadId }
   | { readonly kind: "log"; readonly entry: TandemSessionLogEntry }
-  | { readonly kind: "reply"; readonly text: string; readonly subjectChanged: boolean }
+  | {
+      readonly kind: "reply";
+      readonly text: string;
+      readonly subjectChanged: boolean;
+      readonly complete?: boolean | undefined;
+      /** The call that gave it, if one did. */
+      readonly callId?: string | undefined;
+    }
   | { readonly kind: "listen"; readonly state: TandemListeningState };
 
 export interface Applied {
@@ -793,7 +800,12 @@ const applyAction = (
       return {
         state,
         effects: [
-          { kind: "reply", text: action.text, subjectChanged: action.subjectChanged === true },
+          {
+            kind: "reply",
+            text: action.text,
+            subjectChanged: action.subjectChanged === true,
+            ...(action.complete === undefined ? {} : { complete: action.complete }),
+          },
         ],
       };
     case "listen":
