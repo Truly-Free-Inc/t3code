@@ -61,6 +61,7 @@ export function ConversationSettingsSheet(props: {
 }) {
   const gt = useGT();
   const [query, setQuery] = useState(props.initialQuery);
+  const [returnToSearch, requestSearch] = useState(false);
   const [searching, setSearching] = useState(false);
   const [hits, setHits] = useState<ReadonlyArray<TeamRelayChatSearchHit> | null>(null);
 
@@ -100,7 +101,17 @@ export function ConversationSettingsSheet(props: {
   ];
 
   return (
-    <Sheet open={props.open} title={props.title} onClose={props.onClose}>
+    <Sheet
+      open={!returnToSearch}
+      title={props.title}
+      onClose={() => {
+        props.onClose();
+        if (returnToSearch) {
+          requestSearch(false);
+          props.find?.();
+        }
+      }}
+    >
       <SheetScrollView contentContainerClassName="gap-5 px-5 pb-8 pt-2">
         <View className="gap-2">
           <View className="flex-row items-center justify-between py-1">
@@ -161,7 +172,7 @@ export function ConversationSettingsSheet(props: {
         </View>
 
         {props.find ? (
-          <Button label={gt`Search in conversation`} onPress={props.find} />
+          <Button label={gt`Search in conversation`} onPress={() => requestSearch(true)} />
         ) : (
           <View className="gap-2">
             <Text className="text-xs uppercase text-foreground-muted">

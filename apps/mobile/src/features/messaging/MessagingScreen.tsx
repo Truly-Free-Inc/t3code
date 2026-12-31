@@ -1,3 +1,4 @@
+import { PingNotificationSheet, usePingQuietLabel } from "./PingNotificationSettings";
 import { PingFindSheet, type FindView } from "./PingFindSheet";
 import { PingDrafts } from "./PingDrafts";
 import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
@@ -128,6 +129,8 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
   const on = usePingFeatures(environmentId);
   const act = useAtomCommand(teamRelayEnvironment.chatAction, { reportFailure: false });
+  const [notify, setNotify] = useState(false);
+  const quietLabel = usePingQuietLabel(environmentId, now);
   const [find, setFind] = useState<FindView | null>(null);
   const canFind = useAtomValue(teamRelayEnvironment.chatAction.permissionAtom(environmentId));
   const [filter, setFilter] = useState("all");
@@ -235,6 +238,12 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
     });
   if (on("files"))
     actions.splice(4, 0, { id: "files", title: gt`Files`, select: () => setFilter("files") });
+  if (on("notifications"))
+    actions.push({
+      id: "notifications",
+      title: gt`Ping notifications`,
+      select: () => setNotify(true),
+    });
   if (on("shortcuts"))
     actions.push({
       id: "read",
@@ -312,6 +321,9 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
     );
   return (
     <>
+      {notify ? (
+        <PingNotificationSheet environmentId={environmentId} close={() => setNotify(false)} />
+      ) : null}
       {find ? (
         <PingFindSheet
           environmentId={environmentId}
@@ -324,9 +336,15 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
       ) : null}
       <PingListKeys
         environmentId={environmentId}
-        blocked={!!find || !!editor || options !== undefined || !grouped}
+        blocked={notify || !!find || !!editor || options !== undefined || !grouped}
         sections={sections}
-        setFilter={setFilter}
+        setFilter={(id) => {
+          if (id === "switcher") setFind("switcher");
+          else {
+            setQuery("");
+            setFilter(id);
+          }
+        }}
       />
       <AppBar
         leading={leading}
@@ -386,6 +404,14 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
           </View>
         ) : (
           <>
+            {quietLabel ? (
+              <Button
+                label={quietLabel}
+                size="compact"
+                tone="text"
+                onPress={() => setNotify(true)}
+              />
+            ) : null}
             {query.trim() && on("search") && canFind ? (
               <Button label={gt`Search messages`} tone="text" onPress={() => setFind("search")} />
             ) : null}

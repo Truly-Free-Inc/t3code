@@ -5,6 +5,11 @@ import {
   pingSearchChoices,
   pingSuggestions,
   replacePingChips,
+  replacePingDate,
+  pingConversations,
+  excerptAround,
+  plainSnippet,
+  highlightParts,
 } from "@t3tools/client-runtime/state/ping-search";
 import { localTimeInput } from "@t3tools/client-runtime/state/ping-later";
 import { displayName } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -112,15 +117,16 @@ export function PingSearch({
   const apply = (value: Date) => {
     if (dateFilter)
       set(
-        replacePingChips(
+        replacePingDate(
           text,
-          parsed.chips.filter((c) => c.key === dateFilter),
-          dateFilter + ":" + localTimeInput(value.getTime()).slice(0, 10),
+          parsed.chips,
+          dateFilter,
+          localTimeInput(value.getTime()).slice(0, 10),
         ),
       );
     pick(null);
   };
-  const titles = new Map(choices.in.map((c) => [c.id, c.name]));
+  const titles = new Map(pingConversations(overview).map((row) => [row.key, row.title]));
   return (
     <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-3 px-4">
       <View className="flex-row items-center gap-2">
@@ -230,15 +236,32 @@ export function PingSearch({
         >
           <Text className="font-t3-medium text-primary-text">
             {displayName(message.author, overview.people)} ·{" "}
-            {titles.get(groupId) ?? gt`Conversation`}
+            {titles.get("g:" + groupId) ?? gt`Conversation`}
           </Text>
           <Text className="text-xs text-foreground-muted">
             {new Date(message.createdAt * 1000).toLocaleString()}
           </Text>
           <Text numberOfLines={4}>
-            {message.content ||
-              message.attachments?.map((a) => a.name).join(", ") ||
-              gt`Attachment`}
+            {highlightParts(
+              excerptAround(
+                plainSnippet(message.content) ||
+                  message.attachments.map((a) => a.name).join(", ") ||
+                  gt`Attachment`,
+                parsed.query,
+                28,
+                60,
+              ),
+              parsed.query,
+            ).map((part, i) =>
+              part.match ? (
+                // oxlint-disable-next-line react/no-array-index-key -- Static fragments of this message, with repeated matches.
+                <Text key={i} className="font-t3-bold bg-warning/25">
+                  {part.text}
+                </Text>
+              ) : (
+                part.text
+              ),
+            )}
           </Text>
         </Pressable>
       ))}

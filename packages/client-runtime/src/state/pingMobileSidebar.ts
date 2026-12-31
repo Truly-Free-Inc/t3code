@@ -13,6 +13,7 @@ export function phoneSidebarImport(
   device: MessagingConversationPrefs,
   scope: string,
   conversations: ReadonlySet<string>,
+  mode: "all" | "layout" | "mutes" = "all",
 ): PingStateUpdate {
   const layout = messagingLayout(device, scope);
   const pins = layout.pinnedConversations.filter((key) => conversations.has(key));
@@ -21,7 +22,11 @@ export function phoneSidebarImport(
   return {
     doc: "sidebar",
     import: true,
-    changes: changes.filter(({ id }) => !Object.hasOwn(entries, id)),
+    changes: changes.filter(
+      ({ id }) =>
+        !Object.hasOwn(entries, id) &&
+        (mode === "all" || id.startsWith("mute:") === (mode === "mutes")),
+    ),
   };
 }
 
@@ -30,6 +35,7 @@ export function phoneSidebar(
   device: MessagingConversationPrefs,
   scope: string,
   entries: Entries | null,
+  syncLayout = true,
 ) {
   if (!entries) return { prefs: device, layout: messagingLayout(device, scope), settings: null };
   const { layout, settings } = readPingSidebar(entries);
@@ -39,9 +45,13 @@ export function phoneSidebar(
     else if (notifyOverrides[key] === "nothing") delete notifyOverrides[key];
   }
   return {
-    layout,
-    settings,
-    prefs: { ...device, pinnedConversations: layout.pinnedConversations, notifyOverrides },
+    layout: syncLayout ? layout : messagingLayout(device, scope),
+    settings: syncLayout ? settings : null,
+    prefs: {
+      ...device,
+      ...(syncLayout ? { pinnedConversations: layout.pinnedConversations } : {}),
+      notifyOverrides,
+    },
   };
 }
 

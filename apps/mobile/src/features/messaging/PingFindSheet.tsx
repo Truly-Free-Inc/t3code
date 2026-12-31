@@ -121,7 +121,7 @@ export function PingFindSheet(props: FindProps) {
             overview={overview}
             live={live}
             open={openFile}
-            initialQuery={plain}
+            search={{ value: plain, set: setPlain }}
           />
         ) : (
           <Targets

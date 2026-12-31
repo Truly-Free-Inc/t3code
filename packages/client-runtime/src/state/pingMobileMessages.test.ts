@@ -183,3 +183,9 @@ it("brings new local drafts over after sync is enabled a second time", () => {
   source.delete("g:work");
   expect(pendingPhoneDrafts(source.entries(), true)).toEqual([]);
 });
+it("holds reminders during Do Not Disturb and keeps alarms due after its end", () => {
+  const plan = (quietUntil: number) =>
+    phoneAlarmPlan("me", due, device, new Map(), new Set([pendingAlarm]), 10, 64, quietUntil);
+  expect(plan(30)).toEqual({ cancel: [pendingAlarm], schedule: [] });
+  expect(plan(15)).toEqual({ cancel: [], schedule: [] });
+});

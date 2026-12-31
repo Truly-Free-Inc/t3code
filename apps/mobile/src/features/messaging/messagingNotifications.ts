@@ -1,3 +1,5 @@
+import * as Atom from "effect/reactivity/Atom";
+import { readPingMutes } from "@t3tools/client-runtime/state/ping-sidebar-document";
 import { reconcilePhoneAlarms } from "./pingPhoneAlarms";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
@@ -119,6 +121,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     let started: number | undefined;
     let stopLater: (() => void) | undefined;
     let enabled: boolean | undefined;
+    let quietUntil = 0;
     let scheduledEnabled = false;
     const scheduled = teamRelayEnvironment.pingDocument(environmentId, "scheduled");
     let stopScheduled: (() => void) | undefined;
@@ -127,6 +130,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       void reconcilePhoneAlarms({
         environmentId,
         scope: pingScope(environmentId, overview.me),
+        quietUntil,
         entries: enabled ? registry.get(later) : "off",
       });
     };
@@ -217,7 +221,14 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
         const config = configs.get(environmentId);
         if (!config) return;
         const next = isPingFeatureOn(config, "later");
-        if (enabled !== next) {
+        const dnd = config.settings.messagingDoNotDisturbFromStatus?.until;
+        const until = config.settings.messagingDoNotDisturb
+          ? dnd
+            ? Date.parse(dnd)
+            : Infinity
+          : 0;
+        if (enabled !== next || quietUntil !== until) {
+          quietUntil = until;
           enabled = next;
           stopLater?.();
           stopLater = enabled ? registry.subscribe(later, reconcile) : undefined;
@@ -239,8 +250,16 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       },
       { immediate: true },
     );
+    const notify = teamRelayEnvironment.pingNotifySynced(environmentId);
+    const sidebar = teamRelayEnvironment.pingDocument(environmentId, "sidebar");
     const stopSynced = registry.subscribe(
-      teamRelayEnvironment.pingNotifySynced(environmentId),
+      Atom.make((get): PingNotifySynced | "loading" | null => {
+        const config = get(environmentServerConfigsAtom).get(environmentId);
+        if (!isPingFeatureOn(config, "sidebar") || isPingFeatureOn(config, "notifications"))
+          return get(notify);
+        const entries = get(sidebar);
+        return entries ? { muted: readPingMutes(entries), prefs: null } : "loading";
+      }),
       (value) => {
         synced = value;
         decideWaiting();

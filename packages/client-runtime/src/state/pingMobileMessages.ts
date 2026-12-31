@@ -112,6 +112,7 @@ export function phoneAlarmPlan(
   pending: ReadonlySet<string>,
   now: number,
   limit: number,
+  quietUntil = 0,
 ) {
   const prefix = "ping-later:" + scope + ":";
   const cancel = new Set<string>();
@@ -130,7 +131,7 @@ export function phoneAlarmPlan(
       const entry = entries[id];
       if (
         entry &&
-        (entry.value?.state !== "in_progress" || entry.value.remindAt !== at) &&
+        (entry.value?.state !== "in_progress" || entry.value.remindAt !== at || at < quietUntil) &&
         pending.has(identifier)
       )
         cancel.add(identifier);
@@ -154,6 +155,7 @@ export function phoneAlarmPlan(
       if (
         (!own && sameComputer) ||
         (own && entries === "off") ||
+        (unchanged && at < quietUntil) ||
         (entries && entries !== "off" && (own || entry) && !unchanged) ||
         retained.has(key) ||
         local.get(id!) === at
@@ -169,7 +171,12 @@ export function phoneAlarmPlan(
   const schedule = upcoming
     .sort((a, b) => a.at - b.at)
     .flatMap((alarm) => {
-      if (local.get(alarm.id) === alarm.at || slots <= 0 || retained.has(alarm.id + ":" + alarm.at))
+      if (
+        (entries !== "off" && alarm.at < quietUntil) ||
+        local.get(alarm.id) === alarm.at ||
+        slots <= 0 ||
+        retained.has(alarm.id + ":" + alarm.at)
+      )
         return [];
       const identifier =
         entries === "off" ? "messaging-reminder:" + alarm.id : prefix + alarm.id + ":" + alarm.at;

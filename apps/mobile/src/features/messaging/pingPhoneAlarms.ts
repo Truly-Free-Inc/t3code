@@ -26,6 +26,7 @@ export function reconcilePhoneAlarms(
   input: {
     environmentId: EnvironmentId;
     scope: string;
+    quietUntil: number;
     entries: PingStateEntries<"later"> | "off" | null;
   } | null,
 ) {
@@ -51,6 +52,7 @@ export function reconcilePhoneAlarms(
         pending,
         Date.now(),
         Platform.OS === "ios" ? 64 : Infinity,
+        input.quietUntil,
       );
       await Promise.all(
         plan.cancel.map((id) => Notifications.cancelScheduledNotificationAsync(id)),

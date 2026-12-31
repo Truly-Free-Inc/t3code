@@ -830,14 +830,7 @@ function Conversation(props: {
         <ConversationSettingsSheet
           key={searchText}
           initialQuery={searchText}
-          find={
-            advanced
-              ? () => {
-                  setSettingsOpen(false);
-                  setView("search");
-                }
-              : null
-          }
+          find={advanced ? () => setView("search") : null}
           controls={
             <>
               {groupId && settingsOpen ? <PreviewSetting environmentId={environmentId} /> : null}

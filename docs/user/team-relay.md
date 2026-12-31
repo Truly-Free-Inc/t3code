@@ -48,7 +48,7 @@ With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all a
 
 ### Choose what notifies you
 
-Turn on **Notification schedule and keywords** in **Settings → Labs → Ping** first; it's off by default on each server. Your choices then follow you to every computer you sign in on where it's on. Set them on web or desktop.
+Turn on **Notification schedule and keywords** in **Settings → Labs → Ping** first; it's off by default on each server. Your choices then follow you to every computer you sign in on where it's on. Set them on web, desktop or the main mobile app.
 
 - **Mute a conversation**: right-click it and choose **Mute and hide**, or pick **Nothing** from its bell. It stops notifying you and counting as unread, its row is dimmed, and mentions of you still show a number. What you had already muted on a computer is added the first time you open Ping there.
 - **Pause notifications**: use the bell above your conversations, or **Settings → General**. Pick a time or **Custom time…**. The bell then shows when the pause ends, and its menu has **Resume notifications**.
@@ -250,10 +250,11 @@ Sharing and Ping settings are on web and desktop. The mobile app has your conver
 
 Choose **Sign in with TruSphere** in the app. Your computers, threads, conversations and bots appear, as long as at least one of your computers is on and signed in to Ping. Signing out removes all of it from the phone.
 
-In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. With **Sidebar sections** off, muted and pinned conversations stay on that phone. With **Later** off, saved messages and reminders stay on the phone.
+In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. With **Sidebar sections** off, pinned conversations stay on that phone. Mutes stay on the phone when both **Sidebar sections** and **Notification schedule and keywords** are off. With **Later** off, saved messages and reminders stay on the phone.
 
 On the main mobile app, turn on the Ping features you want in **Settings → Labs** for the computer you connect to.
 
+- Choose **Ping notifications** in the conversation list menu or **Settings → Notifications → Ping notification settings**. Pause alerts until a preset or custom time, tap **Resume notifications**, set your weekly hours and time zone, or add and remove keywords. The phone imports your mutes once when you open Ping with either notification sync or sidebar sync enabled. **Do Not Disturb** and **Appear away** use the connected computer’s settings. Away requires slash commands. Incoming message alerts require a connected computer.
 - In the conversation list menu, choose **Search Ping**. Use **Filters** to pick a sender, conversation, date, file, link, reaction or thread. Tap a filter to remove it. **Search older** checks earlier messages. A partial result means some messages or reactions may be missing. Switch to **People** or **Files** to search by name. Confidential conversations keep their own local search.
 - Choose **People directory** to filter by shared department or title. Tap a name for a profile or **Message** to start a DM. **Quick switcher** finds conversations and people and puts recent conversations first.
 - **Sidebar sections** brings over this phone’s sections, stars and mutes once. Turning it off shows the original phone layout again. Long-press a conversation to move it or a section heading to change how it sorts and filters. **Show all** reveals inactive conversations.
@@ -263,6 +264,6 @@ On the main mobile app, turn on the Ping features you want in **Settings → Lab
 - Open **Drafts & sent** to resume a draft, see sent messages or manage scheduled sends. Confidential drafts stay on this phone for the session. If two devices edit a synced draft, choose **Keep mine** or **Use synced draft** before closing the app.
 - Tap **Schedule send** below a message and pick a local date and time. The connected computer sends it. In **Scheduled**, connect to that computer to edit, cancel or send now.
 - Tap the conversation or thread title to change **Link previews** or choose **Summarize**. Check the provider, model and date range before sending any messages for summarization. Use **Hide link previews** under a message you sent to hide its cards for everyone.
-- On iPad with **Keyboard shortcuts** enabled and the text field unfocused, use ↑ and ↓ to move between conversations and ⌘⇧H for the next unread conversation. ⌘⇧R opens Activity, ⌘⇧T opens Threads and ⌘⇧F opens Files.
+- On iPad with **Keyboard shortcuts** enabled and the text field unfocused, use ↑ and ↓ to move between conversations and ⌘⇧H for the next unread conversation. ⌘⇧R opens Activity, ⌘⇧T opens Threads and ⌘⇧F opens Files. The web shortcuts ⌘⌥⇧M, ⌘⌥⇧R and ⌘⌥⇧U open Activity, Threads and Unreads. With search enabled, ⌘⌥K opens the quick switcher.
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key belongs to the server, so it applies to the desktop app as well. A compliance session stays in the browser where you started it.

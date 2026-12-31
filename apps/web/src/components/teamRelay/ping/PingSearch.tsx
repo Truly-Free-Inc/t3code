@@ -5,6 +5,7 @@ import {
   pingChoiceLabels,
   pingSuggestions,
   replacePingChips,
+  replacePingDate,
   type PingChoices,
 } from "@t3tools/client-runtime/state/ping-search";
 import { filterPingFiles } from "@t3tools/client-runtime/state/ping-files";
@@ -373,18 +374,7 @@ function Filters({
               value={chips.find((c) => c.key === key)?.value ?? ""}
               onChange={(e) => {
                 const value = e.currentTarget.value;
-                set(
-                  replacePingChips(
-                    text,
-                    chips.filter(
-                      (c) =>
-                        c.key === key ||
-                        c.key === "on" ||
-                        (key === "on" && (c.key === "before" || c.key === "after")),
-                    ),
-                    value ? key + ":" + value : "",
-                  ),
-                );
+                set(replacePingDate(text, chips, key, value));
               }}
             />
           </label>
