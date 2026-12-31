@@ -626,6 +626,33 @@ it.effect.each(["by click", "by click, for a new bubble", "by voice"] as const)(
     }).pipe(Effect.scoped),
 );
 
+it.effect("a No to a refused call's question is over once nobody can quote what came before", () =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, say, keep, approvals } = yield* instructing;
+    const approval = Effect.map(session.board, ({ bubbles }) => bubbles[0]!.approval);
+    yield* say("write to Sam", true);
+    yield* approvals.check({
+      threadId: THREAD,
+      action: "send",
+      tool: "t3_messaging_send",
+      input: { personId: "p-sam", text: "Running late" },
+    });
+    yield* keep;
+    yield* approvals.declined((yield* approval)!.id);
+    yield* TestClock.adjust("1 minute");
+    yield* say("text Kim the notes", true, "u3");
+    const forKim = { action: "send", what: "The notes", to: "Kim" } as const;
+    const words = "send Kim those notes";
+    yield* decide({
+      actions: [
+        { kind: "approve", bubbleId, ...forKim },
+        { kind: "approved", bubbleId, via: "instruction", words },
+      ],
+    });
+    assert.isDefined((yield* approval)?.approved);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a request is read to its end also when something was typed before that", () =>
   Effect.gen(function* () {
     const { session, decide, bubbleId, say, keep, step, reads } = yield* instructing;
