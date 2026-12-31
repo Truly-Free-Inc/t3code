@@ -223,13 +223,13 @@ function PersonalSlackPromptBound({
       <p>
         {isReconnect ? (
           <T>
-            Reconnect your Slack account so your personal bots have every required read, search,
-            send, and user lookup permission.
+            Reconnect Slack so The Hub can read and search messages, look up people, and send
+            messages with your confirmation.
           </T>
         ) : (
           <T>
-            Connect your Slack account through TruSphere so your personal bots can read your DMs,
-            channels, and mentions, and send replies when you confirm.
+            Connect Slack through TruSphere to read DMs, channels, and mentions in your private Hub
+            threads. You confirm each reply before sending.
           </T>
         )}
       </p>

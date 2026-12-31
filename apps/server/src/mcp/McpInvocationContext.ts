@@ -278,6 +278,9 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   );
 };
 
+/** Thread-bound tools that delegated helpers cannot discover, including via tool_search. */
+export const rootThreadsOnly = (): boolean => hiddenFromOutsideClients() && hiddenFromSubagents();
+
 /** `McpSchema.EnabledWhen` for tools only a bot's own non-subagent thread is offered. */
 export const botThreadsOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
