@@ -63,6 +63,7 @@ it("ignores deleted friction, context-only pins, optional validation and normal 
     patch(
       "service.ts",
       "reason: z.string().optional(),",
+      "reason: Schema.optionalKey(Schema.String),",
       "catch (e) { log.warn('failed', e.message); }",
       "return {ok: true, truncated: true};",
     );
@@ -225,7 +226,7 @@ it("links observed activity and wrapped clauses without matching permission, sub
     new Map([
       [
         "GEMINI.md",
-        "- You don't need approval.\n- Always consult the catalog or dialog.\n- You must never skip\n  checkToken.",
+        "- You don't need approval.\n- Always consult the catalog or dialog.\n- Don't invent guardrails or add unrequested approval locks.\n- You must never skip\n  checkToken.",
       ],
       [
         "skills/review/SKILL.md",
@@ -241,6 +242,6 @@ it("links observed activity and wrapped clauses without matching permission, sub
     review_skill: 2,
     thread_history: 1,
   });
-  expect(result.causes[0]).toMatchObject({ line: 3, matchedTerms: ["checktoken"] });
+  expect(result.causes[0]).toMatchObject({ line: 4, matchedTerms: ["checktoken"] });
   expect(result.causes.find((c) => c.threadId)?.path).toBe("activity/a");
 });

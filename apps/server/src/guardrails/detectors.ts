@@ -107,7 +107,7 @@ const patterns: ReadonlyArray<
     (t, _c, p) =>
       !money.test(p + " " + t) &&
       /\b(?:reason|justification|idempotency-?key|actorId)\b/i.test(t) &&
-      !/\.optional\(|\.nullish\(/.test(t) &&
+      !/\.optional(?:Key|With)?\(|\.nullish\(/.test(t) &&
       /required|\.min\(|\.nonempty\(|\.length\s*(?:<|===?\s*0)|:\s*(?:z\.|Schema\.|idSchema\b|\w+Id\(["']actorId)|!(?:\w+\.)*(?:reason|justification|actorId|idempotencyKey)\b|require\w*\(/i.test(
         t,
       ),

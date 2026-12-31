@@ -312,17 +312,28 @@ export const makeOpenRepo = Effect.gen(function* () {
                   message:
                     "A file resolves outside the repository. Remove the symlink or narrow the scope.",
                 });
-              if (Number(info.size) > limit)
+              if (Number(info.size) > limit) {
+                if (partial) {
+                  skipped++;
+                  return;
+                }
                 return yield* new AuditError({ kind: "orchestration_error", message: readError });
+              }
               const data = yield* fs.readFile(real);
               if (!NodeBuffer.isUtf8(data) || data.includes(0)) {
                 skipped++;
                 return;
               }
               const text = Buffer.from(data).toString("utf8");
-              bytes += Buffer.byteLength(text);
-              if (bytes > limit)
+              const size = Buffer.byteLength(text);
+              if (bytes + size > limit) {
+                if (partial) {
+                  skipped++;
+                  return;
+                }
                 return yield* new AuditError({ kind: "orchestration_error", message: readError });
+              }
+              bytes += size;
               files.set(path, text);
             });
           },
