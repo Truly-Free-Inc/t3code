@@ -128,6 +128,7 @@ export function TeamRelayPersonPopover({
   presence,
   trigger,
   onMessage,
+  onNavigate,
 }: {
   readonly pubkey: string;
   readonly overview: TeamRelayChatOverview;
@@ -135,6 +136,8 @@ export function TeamRelayPersonPopover({
   readonly presence?: TeamRelayPresenceStatus | undefined;
   readonly trigger: ReactElement;
   readonly onMessage?: ((pubkey: string) => void) | undefined;
+  /** After Message or View full profile, so a dialog holding the card can close. */
+  readonly onNavigate?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const people = useContext(PeopleContext);
@@ -179,8 +182,22 @@ export function TeamRelayPersonPopover({
             }
             now={people?.now ?? 0}
             me={me}
-            onMessage={message ? () => message(pubkey) : undefined}
-            onViewProfile={people ? () => people.openProfile(pubkey) : undefined}
+            onMessage={
+              message
+                ? () => {
+                    message(pubkey);
+                    onNavigate?.();
+                  }
+                : undefined
+            }
+            onViewProfile={
+              people
+                ? () => {
+                    people.openProfile(pubkey);
+                    onNavigate?.();
+                  }
+                : undefined
+            }
           />
         )}
       </PopoverPopup>
