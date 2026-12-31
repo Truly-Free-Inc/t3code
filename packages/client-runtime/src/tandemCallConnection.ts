@@ -143,6 +143,19 @@ export class TandemCallConnection {
     return Math.round(monotonicMs() - this.times.of(utterance, this.newest.audioMs));
   }
 
+  /** Where each of its words is in the call's audio, and how long ago it ended. */
+  wordsOf({ id }: CallUtterance) {
+    const now = monotonicMs();
+    const words = this.words
+      .timesOf(id)
+      .map((at) =>
+        at === undefined
+          ? null
+          : ([at.startMs, at.endMs, Math.round(now - this.times.at(at.endMs))] as const),
+      );
+    return words.some((word) => word !== null) ? words : undefined;
+  }
+
   /** What was being said when the call ended. */
   get unfinished() {
     const utterance = this.words.unfinished;

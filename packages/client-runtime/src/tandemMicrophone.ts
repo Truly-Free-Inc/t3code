@@ -541,13 +541,14 @@ export class TandemMicrophone {
     const { id, text, settled, final } = utterance;
     const finished = final && isMeaningfulUtterance(text);
     if (finished) this.ports.hush();
+    const words = call.wordsOf(utterance);
     this.ports.emit({
       event: finished ? "utterance" : "transcript",
       id,
       text,
       quietMs: call.quietMs(utterance),
       ...(call.otherAccount ? { otherAccount: true } : {}),
-      call: { callId: call.callId, rev, settled, audioMs },
+      call: { callId: call.callId, rev, settled, audioMs, ...(words && { words }) },
     });
   }
 

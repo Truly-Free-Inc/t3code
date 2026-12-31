@@ -97,6 +97,12 @@ struct TandemCallWords {
     return changed
   }
 
+  /// Where each word of an utterance is in the call's audio, if the call said.
+  func times(of id: String) -> [(startMs: Int, endMs: Int)?] {
+    guard let span = spans.last(where: { $0.id == id }) else { return [] }
+    return words[min(span.start, words.count)..<(span.end ?? words.count)].map(\.at)
+  }
+
   /// Nothing before this has to be heard again.
   var finishedMs: Int {
     spans.last { $0.end != nil }?.end.flatMap { words[$0 - 1].at?.endMs } ?? 0
@@ -283,7 +289,13 @@ final class TandemCallAudio {
   func quietMs(after ms: Int) -> Int {
     lock.withLock {
       let end = ms * Self.bytesPerMs
-      guard let buffer = heard.first(where: { $0.end >= end }) ?? heard.last else { return 0 }
+      // The first buffer that ends there or later. They are in order, and there can be thousands.
+      var (low, high) = (0, heard.count)
+      while low < high {
+        let middle = (low + high) / 2
+        if heard[middle].end < end { low = middle + 1 } else { high = middle }
+      }
+      guard let buffer = low < heard.count ? heard[low] : heard.last else { return 0 }
       return max(0, buffer.end - end) / Self.bytesPerMs + Int(((now() - buffer.at) * 1000).rounded())
     }
   }
