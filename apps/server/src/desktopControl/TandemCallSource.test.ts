@@ -256,6 +256,7 @@ it.effect("gives the call the microphone only once the fallback has decided on w
       ["Open the dashboard"],
     );
     assert.strictEqual(hello.hello.recent, "open the dashboard");
+    assert.deepStrictEqual(hello.hello.reports, ["spoke", "shown"]);
     assert.strictEqual((yield* session.board).path, "fallback");
     yield* call.take({ callId: "c1", state: "live" });
     assert.strictEqual((yield* session.board).path, "call");
@@ -1019,6 +1020,19 @@ it.effect(
       assert.deepStrictEqual(yield* line("frame"), {
         callId: "c1",
         frame: { type: "spoke", text: "Two are incomplete." },
+      });
+      // With voice replies off they only read it, and a yes can answer it all the same.
+      yield* session.told("Shall I mail them?", false);
+      assert.deepStrictEqual(yield* line("frame"), {
+        callId: "c1",
+        frame: { type: "shown", text: "Shall I mail them?" },
+      });
+      // So they can once they press the key again, had it been said aloud while the microphone was closed.
+      yield* session.listens("off");
+      yield* session.told("Mail Kim too?", true);
+      assert.deepStrictEqual(yield* line("frame"), {
+        callId: "c1",
+        frame: { type: "shown", text: "Mail Kim too?" },
       });
     }).pipe(Effect.scoped),
 );

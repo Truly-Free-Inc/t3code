@@ -74,6 +74,11 @@ export const TandemCallClientFrame = Schema.Union([
     screen: Schema.optionalKey(Schema.String),
     /** The last ~30 s of transcript, after a reconnect. */
     recent: Schema.optionalKey(Schema.String),
+    /**
+     * The frames this Hub sends for every reply once the user is given it: one of the two for each.
+     * Without both the call can't know which replies still wait, and counts each as given at once.
+     */
+    reports: Schema.optionalKey(Schema.Array(Schema.Literals(["spoke", "shown"]))),
   }),
   /** The bubbles that changed or left since the last frame. */
   Schema.Struct({
@@ -105,6 +110,11 @@ export const TandemCallClientFrame = Schema.Union([
   }),
   /** What Tandem is about to say, sent as it starts, so the call knows its own voice from the first word. */
   Schema.Struct({ type: Schema.Literal("spoke"), text: Schema.String }),
+  /**
+   * What Tandem told the user in writing only, or aloud while the microphone was closed, sent once
+   * they can read or hear it, so a yes from here on can answer it. An older service ignores it.
+   */
+  Schema.Struct({ type: Schema.Literal("shown"), text: Schema.String }),
 ]);
 export type TandemCallClientFrame = typeof TandemCallClientFrame.Type;
 

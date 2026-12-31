@@ -81,13 +81,25 @@ export const repliedTo = (
 
 /** What Tandem last told the user. */
 export interface Told {
+  /** It asked something. What else it says closes that only once the user has answered. */
   readonly asked: boolean;
+  readonly askedAt: number;
+  readonly isAnswered: boolean;
+  /** Nothing was said aloud after that question. */
+  readonly askedLast: boolean;
   /** The words it last said aloud, and until when an echo of them can begin. */
   readonly aloud: ReadonlyArray<string>;
   readonly echoUntil: number;
 }
 
-export const NOTHING_TOLD: Told = { asked: false, aloud: [], echoUntil: 0 };
+export const NOTHING_TOLD: Told = {
+  asked: false,
+  askedAt: 0,
+  isAnswered: false,
+  askedLast: false,
+  aloud: [],
+  echoUntil: 0,
+};
 
 const keysOf = (words: ReadonlyArray<string>) => words.map(wordKey);
 
@@ -96,15 +108,49 @@ export const tell = (
   how: { readonly aloud: boolean; readonly at: number },
   before: Told = NOTHING_TOLD,
 ): Told => {
-  const asked = text.includes("?");
-  if (!how.aloud) return { ...before, asked };
+  const now: Told = text.includes("?")
+    ? { ...before, asked: true, askedAt: how.at, isAnswered: false, askedLast: true }
+    : {
+        ...before,
+        asked: before.asked && !before.isAnswered,
+        askedLast: before.askedLast && !how.aloud,
+      };
+  if (!how.aloud) return now;
   const aloud = keysOf(split(text));
   return {
-    asked,
+    ...now,
     aloud,
     echoUntil: how.at + aloud.length * SPEAKING_MS_PER_WORD + ECHO_AFTER_MS,
   };
 };
+
+/** Whether something said here begins with a "yes" or an "ok". "Is that right" doesn't. */
+const acknowledgesIn = (words: ReadonlyArray<{ readonly text: string; readonly source: string }>) =>
+  words.some(({ text, source }, index) => {
+    const before = words.slice(0, index).filter((word) => word.source === source);
+    return (
+      acknowledges.has(wordKey(text)) && before.every((word) => hesitates.has(wordKey(word.text)))
+    );
+  });
+
+/**
+ * A decision on these words did `kinds`. A reply to a question of the user's, or work they asked for
+ * besides, leaves open what Tandem asked.
+ */
+export const answered = (
+  told: Told,
+  words: ReadonlyArray<{ readonly text: string; readonly at: number; readonly source: string }>,
+  kinds: ReadonlyArray<string>,
+): Told => {
+  const acted = kinds.some((kind) => kind !== "keep" && kind !== "ignore");
+  const isAnswered =
+    kinds.includes("approved") ||
+    (acted && acknowledgesIn(words.filter(({ at }) => at >= told.askedAt)));
+  return isAnswered ? { ...told, isAnswered } : told;
+};
+
+/** Stop closes what was asked before it. */
+export const stopped = (told: Told): Told => ({ ...told, asked: false });
 
 export interface Utterance {
   /** All its words so far. */
@@ -133,8 +179,9 @@ export const isEcho = (told: Told, input: Utterance): boolean => {
     return times(upTo) > times(told.aloud);
   });
   if (repeats) return false;
-  // "Send it to Sam" answers "Shall I send it to Sam?" in its own words.
-  const answering = told.asked || input.approvalWaits;
+  // "Send it to Sam" answers "Shall I send it to Sam?" in its own words. An older question doesn't
+  // matter here, as these words are in what was said aloud after it.
+  const answering = (told.asked && told.askedLast) || input.approvalWaits;
   if (answering && !(heard[0] === told.aloud[0] && heard[1] === told.aloud[1])) return false;
   return heard.filter((key) => said.has(key)).length >= ECHO_SHARE * heard.length;
 };

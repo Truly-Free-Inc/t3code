@@ -276,6 +276,7 @@ export const make = Effect.gen(function* () {
           bubbles: board,
           ...(screen === undefined ? {} : { screen }),
           ...(recent === "" ? {} : { recent }),
+          reports: ["spoke", "shown"],
         },
       });
     }).pipe(telling.withPermits(1));

@@ -381,6 +381,29 @@ it.effect("asks nothing about Tandem's own voice, and hears the user talk over i
   }).pipe(Effect.scoped),
 );
 
+it.effect.each([{ aloud: true }, { aloud: false }])(
+  "asks about a yes to an open question after a statement, once, aloud: $aloud",
+  ({ aloud }) =>
+    Effect.gen(function* () {
+      const { session, decide, reads } = yield* makeSession();
+      const yes = Effect.fnUntraced(function* (id: string) {
+        yield* TestClock.adjust("20 seconds");
+        yield* session.hear({ ...said("yes", true), id });
+        return yield* Queue.takeAll(reads).pipe(Effect.timeoutOption(0));
+      });
+      yield* session.told("Shall I send it to Sam now?", aloud);
+      yield* session.told("The garden plan is ready.", aloud);
+      assert.strictEqual(Option.getOrThrow(yield* yes("u1")).length, 1);
+      yield* decide({ actions: [{ kind: "start", goal: "Send it to Sam" }] });
+      yield* session.told("On it.", aloud);
+      assert.deepStrictEqual(yield* yes("u2"), Option.none());
+      // Stop closes a question too.
+      yield* session.told("And to Kim?", aloud);
+      yield* session.stop;
+      assert.deepStrictEqual(yield* yes("u3"), Option.none());
+    }).pipe(Effect.scoped),
+);
+
 it.effect("still asks again at the end of a request whose last words were not worth an ask", () =>
   Effect.gen(function* () {
     const { session, reads } = yield* makeSession();
