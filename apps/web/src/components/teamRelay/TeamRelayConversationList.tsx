@@ -206,7 +206,7 @@ export function TeamRelayConversationList({
     mutes?.muted,
     mutes?.mentions,
   );
-  usePingSidebarImport(environmentId, scope, on, mutes, [
+  usePingSidebarImport(environmentId, scope, overview.me, on, mutes, [
     ...rows.map((row) => row.key),
     ...overview.channels.flatMap(({ kind, groupId }) =>
       kind === "t3_thread" ? [`g:${groupId}`] : [],

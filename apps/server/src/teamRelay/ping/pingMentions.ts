@@ -16,6 +16,8 @@ import { tagValue, type NostrEvent } from "../nostr.ts";
 import type { TeamRelay } from "../TeamRelay.ts";
 
 const GROUP_MENTION_TAG = "t3_mention";
+/** Relays index only one-letter tags, so this is how Activity finds mentions of everyone. */
+export const GROUP_MENTION_TOPIC = "t3-mention";
 const USER_GROUP_TAG = "t3_group";
 const USER_GROUP_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const HANDLE = /^[\p{L}\p{N}_.-]{1,64}$/u;
@@ -47,7 +49,12 @@ export const groupMentionTags = (
   groupMention: TeamRelayGroupMention | undefined,
   userGroups: ReadonlyArray<UserGroup>,
 ): Array<Array<string>> => [
-  ...(groupMention === undefined ? [] : [[GROUP_MENTION_TAG, groupMention]]),
+  ...(groupMention === undefined
+    ? []
+    : [
+        [GROUP_MENTION_TAG, groupMention],
+        ["t", GROUP_MENTION_TOPIC],
+      ]),
   ...userGroups.map(({ id, handle }) => [USER_GROUP_TAG, id, handle]),
 ];
 

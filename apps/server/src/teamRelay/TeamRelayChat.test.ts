@@ -1154,6 +1154,7 @@ describe("TeamRelayChat", () => {
           expect(sent.tags).toEqual([
             ["h", groupId],
             ["t3_mention", "channel"],
+            ["t", "t3-mention"],
           ]);
           const page = yield* chat.history({ conversation: { _tag: "group", groupId } });
           expect(page.messages.map((message) => message.groupMention)).toEqual([

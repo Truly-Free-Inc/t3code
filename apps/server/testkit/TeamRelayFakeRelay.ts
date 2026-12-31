@@ -977,9 +977,11 @@ export const memorySecrets = (
   files: Map<string, Uint8Array>,
   /** Asked before each write, which fails when this says so. */
   isDiskFull: () => boolean = () => false,
+  /** Runs before each write. */
+  beforeWrite: (name: string) => Effect.Effect<unknown> = () => Effect.void,
 ) => {
   const set = (name: string, value: Uint8Array) =>
-    Effect.suspend(() =>
+    Effect.andThen(beforeWrite(name), () =>
       isDiskFull()
         ? Effect.fail(
             new ServerSecretStore.SecretStorePersistError({
