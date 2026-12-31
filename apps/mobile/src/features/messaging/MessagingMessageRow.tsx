@@ -1,8 +1,16 @@
+import { LinkCards } from "./PingContent";
 import { pingEmojiIn } from "@t3tools/client-runtime/state/ping-emoji";
 import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EmojiImage } from "./PingControls";
-import { usePingFeatures } from "./messagingState";
+import { teamRelayEnvironment, usePingFeatures } from "./messagingState";
+import { useAtomValue } from "@effect/atom-react";
+import { useState } from "react";
+import { pingKeywordMatcher, type PingKeywordMatcher } from "@t3tools/shared/pingKeywords";
+import { markPingKeywords } from "@t3tools/client-runtime/state/ping-notify";
+import { noDocument } from "./usePingMessages";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { displayName } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { parseQuotedReply } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import { messageMarkdown } from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
@@ -23,7 +31,43 @@ import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { PingAvatar, type PingAvatarFace } from "./PingAvatar";
 
+export function usePingKeywords(environmentId: EnvironmentId, enabled: boolean) {
+  const entry = useAtomValue(
+    enabled
+      ? teamRelayEnvironment.pingEntry(environmentId, "notifications", "keywords")
+      : noDocument,
+  );
+  return entry ? pingKeywordMatcher(entry.value.words) : null;
+}
+
+function MessageBody({ body, keywords }: { body: string; keywords: PingKeywordMatcher | null }) {
+  const markdown = useMarkdownPreviewStyles();
+  const { themeVariables } = useAppearancePreferences();
+  // Native offsets count the rendered text, without Markdown delimiters or link destinations.
+  const [shown, setShown] = useState("");
+  const color = themeColorWithAlpha(themeVariables["--color-warning-foreground"], 0.28);
+  return (
+    <SelectableMarkdownText
+      markdown={messageMarkdown(body)}
+      textStyle={markdown.nativeTextStyle}
+      selectable={false}
+      preserveSoftBreaks
+      onLinkPress={(href) => void tryOpenWebLink(href, "markdown-link")}
+      {...(keywords
+        ? {
+            onRenderedTextChange: ({ text }) => setShown(text),
+            highlights: keywords
+              .ranges(shown)
+              .map((range) => ({ ...range, color, borderRadius: 3 })),
+          }
+        : {})}
+    />
+  );
+}
+
 export function MessageRow(props: {
+  readonly keywords: PingKeywordMatcher | null;
+  readonly previewGroup: string | null;
   readonly message: TeamRelayChatMessage;
   readonly environmentId: EnvironmentId;
   readonly actionsEnabled: boolean;
@@ -41,7 +85,6 @@ export function MessageRow(props: {
 }) {
   const { message, overview } = props;
   const gt = useGT();
-  const markdown = useMarkdownPreviewStyles();
   const sent = new Date(message.createdAt * 1000);
   const sentAt = sent.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   const author = displayName(message.author, overview.people);
@@ -49,8 +92,18 @@ export function MessageRow(props: {
   const catalog = new Map((on("emoji") ? (overview.emoji ?? []) : []).map((e) => [e.name, e]));
   const glyphs = pingEmojiIn(message.content, catalog);
   const groups = on("mentions") ? pingGroupHighlights(message, overview) : [];
+  const keywords =
+    props.keywords?.matches(message.content) &&
+    message.author !== overview.me &&
+    !overview.people.some(
+      (person) => person.pubkey === message.author && person.sameAs === overview.me,
+    )
+      ? props.keywords
+      : null;
   const mentionsMe =
-    groups.some((group) => group.self) || message.mentions?.includes(overview.me) === true;
+    keywords !== null ||
+    groups.some((group) => group.self) ||
+    message.mentions?.includes(overview.me) === true;
   const canAnswer = message.approval?.askers.includes(overview.me) === true;
   const quoted = parseQuotedReply(message.content);
   const body = quoted === null ? message.content : quoted.body;
@@ -103,19 +156,24 @@ export function MessageRow(props: {
                 {quoted.author}
               </Text>
               <Text numberOfLines={2} className="text-xs text-foreground-muted">
-                {quoted.excerpt}
+                {keywords
+                  ? markPingKeywords(
+                      [{ text: quoted.excerpt, mention: false, start: 0 }],
+                      keywords,
+                    ).map((part) =>
+                      part.mention ? (
+                        <Text key={part.start} className="bg-warning/25">
+                          {part.text}
+                        </Text>
+                      ) : (
+                        part.text
+                      ),
+                    )
+                  : quoted.excerpt}
               </Text>
             </View>
           )}
-          {body.length > 0 ? (
-            <SelectableMarkdownText
-              markdown={messageMarkdown(body)}
-              textStyle={markdown.nativeTextStyle}
-              selectable={false}
-              preserveSoftBreaks
-              onLinkPress={(href) => void tryOpenWebLink(href, "markdown-link")}
-            />
-          ) : null}
+          {body.length > 0 ? <MessageBody body={body} keywords={keywords} /> : null}
           {glyphs.length ? (
             <View className="flex-row flex-wrap gap-1">
               {glyphs.map((emoji) => (
@@ -127,6 +185,16 @@ export function MessageRow(props: {
             <Text className="text-xs text-foreground-muted">{tags.join(" · ")}</Text>
           ) : null}
         </Pressable>
+        {props.previewGroup && message.content.includes("://") ? (
+          <LinkCards
+            environmentId={props.environmentId}
+            groupId={props.previewGroup}
+            message={message}
+            canHide={
+              props.actionsEnabled && message.author === overview.me && !message.sentByWebhook
+            }
+          />
+        ) : null}
         {message.attachments.map((attachment) => (
           <Pressable
             key={attachment.sha256}

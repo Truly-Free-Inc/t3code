@@ -1,8 +1,11 @@
+import { usePingFeatures } from "./messagingState";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmojiPicker } from "./PingControls";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import {
   displayName,
+  newClientOperationId,
   messagingConversationLevel,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
@@ -15,6 +18,7 @@ import {
 import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
 import type { MessagingConversationNotify } from "@t3tools/contracts/settings";
 import type {
+  TeamRelayChatAction,
   TeamRelayChatChannel,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
@@ -37,6 +41,7 @@ const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as con
 
 export function ConversationSettingsSheet(props: {
   readonly initialQuery: string;
+  readonly find: (() => void) | null;
   readonly controls: React.ReactNode;
   readonly open: boolean;
   readonly onClose: () => void;
@@ -56,6 +61,7 @@ export function ConversationSettingsSheet(props: {
 }) {
   const gt = useGT();
   const [query, setQuery] = useState(props.initialQuery);
+  const [returnToSearch, requestSearch] = useState(false);
   const [searching, setSearching] = useState(false);
   const [hits, setHits] = useState<ReadonlyArray<TeamRelayChatSearchHit> | null>(null);
 
@@ -95,7 +101,17 @@ export function ConversationSettingsSheet(props: {
   ];
 
   return (
-    <Sheet open={props.open} title={props.title} onClose={props.onClose}>
+    <Sheet
+      open={!returnToSearch}
+      title={props.title}
+      onClose={() => {
+        props.onClose();
+        if (returnToSearch) {
+          requestSearch(false);
+          props.find?.();
+        }
+      }}
+    >
       <SheetScrollView contentContainerClassName="gap-5 px-5 pb-8 pt-2">
         <View className="gap-2">
           <View className="flex-row items-center justify-between py-1">
@@ -155,55 +171,59 @@ export function ConversationSettingsSheet(props: {
           </View>
         </View>
 
-        <View className="gap-2">
-          <Text className="text-xs uppercase text-foreground-muted">
-            {gt`Search in conversation`}
-          </Text>
-          <View className="flex-row items-center gap-2">
-            <TextInput
-              accessibilityLabel={gt`Search messages`}
-              className="min-h-10 flex-1 rounded-xl border border-border-subtle px-3 py-2 text-sm text-foreground"
-              placeholder={gt`Search messages…`}
-              returnKeyType="search"
-              value={query}
-              onChangeText={setQuery}
-              onSubmitEditing={() => void runSearch()}
-            />
-            <Button
-              label={gt`Search`}
-              size="compact"
-              loading={searching}
-              disabled={query.trim().length === 0}
-              onPress={() => void runSearch()}
-            />
-          </View>
-          {hits === null ? null : hits.length === 0 ? (
-            <Text className="text-xs text-foreground-muted">{gt`No matching messages.`}</Text>
-          ) : (
-            <View className="gap-2 pt-1">
-              {hits.slice(0, 20).map((hit) => (
-                <View
-                  key={hit.message.id}
-                  className="gap-0.5 rounded-xl border border-border-subtle px-3 py-2"
-                >
-                  <View className="flex-row items-baseline justify-between gap-2">
-                    <Text className="font-t3-semibold text-xs text-foreground">
-                      {displayName(hit.message.author, props.overview.people)}
-                    </Text>
-                    <Text className="text-xs text-foreground-muted">
-                      <RelativeTime
-                        timestamp={new Date(hit.message.createdAt * 1000).toISOString()}
-                      />
+        {props.find ? (
+          <Button label={gt`Search in conversation`} onPress={() => requestSearch(true)} />
+        ) : (
+          <View className="gap-2">
+            <Text className="text-xs uppercase text-foreground-muted">
+              {gt`Search in conversation`}
+            </Text>
+            <View className="flex-row items-center gap-2">
+              <TextInput
+                accessibilityLabel={gt`Search messages`}
+                className="min-h-10 flex-1 rounded-xl border border-border-subtle px-3 py-2 text-sm text-foreground"
+                placeholder={gt`Search messages…`}
+                returnKeyType="search"
+                value={query}
+                onChangeText={setQuery}
+                onSubmitEditing={() => void runSearch()}
+              />
+              <Button
+                label={gt`Search`}
+                size="compact"
+                loading={searching}
+                disabled={query.trim().length === 0}
+                onPress={() => void runSearch()}
+              />
+            </View>
+            {hits === null ? null : hits.length === 0 ? (
+              <Text className="text-xs text-foreground-muted">{gt`No matching messages.`}</Text>
+            ) : (
+              <View className="gap-2 pt-1">
+                {hits.slice(0, 20).map((hit) => (
+                  <View
+                    key={hit.message.id}
+                    className="gap-0.5 rounded-xl border border-border-subtle px-3 py-2"
+                  >
+                    <View className="flex-row items-baseline justify-between gap-2">
+                      <Text className="font-t3-semibold text-xs text-foreground">
+                        {displayName(hit.message.author, props.overview.people)}
+                      </Text>
+                      <Text className="text-xs text-foreground-muted">
+                        <RelativeTime
+                          timestamp={new Date(hit.message.createdAt * 1000).toISOString()}
+                        />
+                      </Text>
+                    </View>
+                    <Text numberOfLines={3} className="text-sm text-foreground-secondary">
+                      {hit.message.content}
                     </Text>
                   </View>
-                  <Text numberOfLines={3} className="text-sm text-foreground-secondary">
-                    {hit.message.content}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
 
         {props.controls}
         {showMembers && props.channel !== undefined ? (
@@ -279,6 +299,8 @@ export function MessageActionSheet(props: {
   readonly onDelete: () => void;
 }) {
   const gt = useGT();
+  const later = usePingFeatures(props.environmentId)("later");
+  const canRemind = !later || props.canReact;
   const [showRemind, setShowRemind] = useState(false);
 
   if (props.message === null) return null;
@@ -345,14 +367,24 @@ export function MessageActionSheet(props: {
           ) : null}
           <ActionRow label={gt`Copy link`} onPress={closeAnd(props.onCopyLink)} />
           <ActionRow
-            label={props.isSaved ? gt`Remove from saved` : gt`Save message`}
+            label={
+              later
+                ? props.isSaved
+                  ? gt`Remove from Later`
+                  : gt`Save for later`
+                : props.isSaved
+                  ? gt`Remove from saved`
+                  : gt`Save message`
+            }
             onPress={closeAnd(props.onToggleSave)}
           />
-          <ActionRow
-            label={showRemind ? gt`Hide reminder times` : gt`Remind me`}
-            onPress={() => setShowRemind((current) => !current)}
-          />
-          {showRemind ? (
+          {canRemind ? (
+            <ActionRow
+              label={showRemind ? gt`Hide reminder times` : gt`Remind me`}
+              onPress={() => setShowRemind((current) => !current)}
+            />
+          ) : null}
+          {canRemind && showRemind ? (
             <View className="flex-row flex-wrap gap-2 py-1 pl-3">
               <Button
                 label={gt`In 30 minutes`}
@@ -474,4 +506,36 @@ export function ForwardPickerSheet(props: {
       </SheetScrollView>
     </Sheet>
   );
+}
+
+export function useConfirmDelete(
+  groupId: string | null,
+  run: (input: TeamRelayChatAction, fallback: string) => Promise<unknown>,
+) {
+  const gt = useGT();
+  return (message: TeamRelayChatMessage) => {
+    if (groupId === null) return;
+    Dialog.alert(
+      gt`Delete for everyone?`,
+      gt`People in this conversation won't see it any more. Your organization keeps the original for its records.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Delete`,
+          style: "destructive",
+          onPress: () => {
+            void run(
+              {
+                _tag: "delete",
+                groupId,
+                eventId: message.id,
+                clientOperationId: newClientOperationId(),
+              },
+              gt`Couldn't delete the message.`,
+            );
+          },
+        },
+      ],
+    );
+  };
 }

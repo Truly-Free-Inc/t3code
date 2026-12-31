@@ -5,6 +5,7 @@
  */
 import {
   isPingStateDocumentOn,
+  pingStateValue,
   type PingStateDocument,
   type PingStateDocumentEntries,
   type PingStateEntries,
@@ -31,6 +32,8 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as TeamRelay from "../TeamRelay.ts";
 import * as TeamRelayChat from "../TeamRelayChat.ts";
 import { isSyncable, PING_STATE_DOCUMENTS } from "./pingDocuments.ts";
+import { remindDue } from "./PingLater.ts";
+import { checkSchedule, hasScheduled, sendDue } from "./PingScheduled.ts";
 import { openPingSession, type PingSession } from "./pingSession.ts";
 import { openPingStore, typedEntries, type PingStore } from "./pingStore.ts";
 import { turnedOff } from "./turnedOff.ts";
@@ -43,13 +46,14 @@ export class PingState extends Context.Service<
       doc: Doc,
     ) => Effect.Effect<PingStateEntries<Doc>, TeamRelayError>;
     /**
-     * Changes a document whose flag is on and answers with the entries as stored. The change is
-     * saved here first; the person's other computers get it a moment later. All of it applies or
-     * none: `conflict` when an `expectedUpdatedAt` differs, `too-large` when there is no room. An
-     * `import` gives way to whatever a person set or removed, here or on another computer.
+     * Saved here first, the person's other computers get it a moment later. All of it applies or
+     * none: `conflict` when an `expectedUpdatedAt` differs, `too-large` when there is no room.
+     * `import` gives way to whatever a person set or removed anywhere. `madeAt`, for a change that
+     * failed before and is tried again, gives way to anything newer.
      */
     readonly update: (
       input: PingStateUpdate,
+      madeAt?: number,
     ) => Effect.Effect<PingStateDocumentEntries, TeamRelayError>;
     /**
      * Every document whose flag is on, then changes from this and the person's other computers.
@@ -57,6 +61,12 @@ export class PingState extends Context.Service<
      * back. Fails only when there is no connection to start with.
      */
     readonly changes: Stream.Stream<PingStateEvent, TeamRelayError>;
+    /** What is saved here now, for work that isn't worth a connection. Null while off or unread. */
+    readonly held: <Doc extends PingStateDocument>(
+      doc: Doc,
+    ) => Effect.Effect<PingStateEntries<Doc> | null>;
+    /** After every change to what is `held` and every new connection. It opens none itself. */
+    readonly heard: Stream.Stream<void>;
   }
 >()("t3/teamRelay/ping/PingState") {}
 
@@ -83,6 +93,7 @@ const make = Effect.gen(function* () {
   let store: PingStore | null = null;
   let current: {
     readonly session: PingSession;
+    readonly person: TeamRelayChat.PersonSession;
     readonly scope: Scope.Closeable;
     /** Its connection closed. */
     lost: boolean;
@@ -126,6 +137,22 @@ const make = Effect.gen(function* () {
     Effect.andThen(wake),
   );
 
+  const byId = <Doc extends PingStateDocument>(doc: Doc, from: PingStore) =>
+    Object.fromEntries(
+      typedEntries(doc, from.entries(doc)).entries.map((entry) => [entry.id, entry]),
+    ) as unknown as PingStateEntries<Doc>;
+
+  const held = <Doc extends PingStateDocument>(doc: Doc) =>
+    isOn(doc).pipe(Effect.map((on) => (on && store ? byId(doc, store) : null)));
+
+  /** Chat counts what is unread, so it has to know which words count as a mention. */
+  const passKeywords = Effect.gen(function* () {
+    if (!current || current.lost) return;
+    const { person } = current;
+    const entries = yield* held("notifications");
+    yield* person.countKeywords((entries && pingStateValue(entries, "keywords")?.words) ?? []);
+  });
+
   const close = Effect.suspend(() => {
     const closing = current;
     current = null;
@@ -141,13 +168,25 @@ const make = Effect.gen(function* () {
       (personId ?? store.personId) === store.personId
     )
       return store;
-    store = yield* openPingStore({
+    const opened: PingStore | null = yield* openPingStore({
       url,
       me: pubkey,
       personId,
-      publishChange: (event) => PubSub.publish(live, event),
+      publishChange: (event) =>
+        Effect.suspend(() => {
+          // A slow save can end after someone else signed in, who must not see it.
+          if (store !== opened) return Effect.void;
+          return PubSub.publish(live, event).pipe(
+            Effect.andThen(
+              event._tag === "changed" && event.docs.some(({ doc }) => doc === "notifications")
+                ? passKeywords
+                : Effect.void,
+            ),
+          );
+        }),
     }).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
-    return store;
+    store = opened;
+    return opened;
   });
 
   /** The documents, on the person's open relay connection, which this opens if need be. */
@@ -180,7 +219,7 @@ const make = Effect.gen(function* () {
       });
       // What other computers wrote is in, unless the relay is too busy: the loop tries that again.
       yield* session.read(docs).pipe(Effect.ignore);
-      const opening = { session, scope, lost: false };
+      const opening = { session, person, scope, lost: false };
       current = opening;
       retryAt = 0;
       yield* person.connection.closed.pipe(
@@ -202,7 +241,10 @@ const make = Effect.gen(function* () {
   const hasUnsent = (docs: ReadonlyArray<PingStateDocument>) =>
     findStore(null).pipe(
       lock.withPermits(1),
-      Effect.map((saved) => saved?.isBehind(docs) === true),
+      Effect.map(
+        (saved) =>
+          !!saved && (saved.isBehind(docs) || (docs.includes("scheduled") && hasScheduled(saved))),
+      ),
       Effect.catchIf(
         (error) => error.reason === "not-configured",
         () => Effect.succeed(false),
@@ -212,6 +254,7 @@ const make = Effect.gen(function* () {
   /** Does what there is to do now, and answers when to look again if nothing wakes it before. */
   const tend = Effect.fn("PingState.tend")(function* () {
     const docs = yield* enabled;
+    yield* passKeywords;
     if (docs.length === 0) {
       yield* close.pipe(lock.withPermits(1));
       failures = 0;
@@ -227,8 +270,17 @@ const make = Effect.gen(function* () {
     // A relay too busy to answer may still take what this computer has.
     yield* session.send(docs);
     yield* read;
+    let next = Number.POSITIVE_INFINITY;
+    const saved = store;
+    if (saved && watchers > 0 && docs.includes("later")) next = yield* remindDue(saved);
+    if (saved && docs.includes("scheduled")) {
+      const person = yield* chat.personSession;
+      const flags = (yield* settings.getSettings).pingFeatures;
+      if (flags.scheduledSend && person.connection === session.connection && person.me === saved.me)
+        next = Math.min(next, yield* sendDue(saved, person, flags.mentions));
+    }
     yield* forgetFailures;
-    return Math.max(session.nextSend(docs), retryAt);
+    return Math.max(Math.min(next, session.nextSend(docs)), retryAt);
   });
 
   yield* tend().pipe(
@@ -263,23 +315,39 @@ const make = Effect.gen(function* () {
 
   const read = Effect.fn("PingState.read")(function* <Doc extends PingStateDocument>(doc: Doc) {
     yield* requireOn(doc);
-    const { entries } = typedEntries(doc, (yield* connected).entries(doc));
-    return Object.fromEntries(
-      entries.map((entry) => [entry.id, entry]),
-    ) as unknown as PingStateEntries<Doc>;
+    return byId(doc, yield* connected);
   });
 
-  const update = Effect.fn("PingState.update")(function* (input: PingStateUpdate) {
+  const update = Effect.fn("PingState.update")(function* (input: PingStateUpdate, madeAt?: number) {
     yield* requireOn(input.doc);
-    if (input.changes.some(({ id }) => !isSyncable(input.doc, id)))
+    if (input.changes.some(({ id, value }) => !isSyncable(input.doc, id, value)))
       return yield* new TeamRelayError({
         reason: "refused",
-        detail: "Drafts in confidential messages stay on the device you wrote them on.",
+        detail: "Confidential messages stay on this device.",
       });
     const saved = yield* connected;
+    if (input.me !== undefined && input.me !== saved.me && !saved.keys().includes(input.me))
+      return yield* new TeamRelayError({
+        reason: "refused",
+        detail: "Someone else is signed in to Ping on this computer now.",
+      });
+    if (input.doc === "scheduled") {
+      const error = checkSchedule(saved, input);
+      if (error) return yield* error;
+      // The host clock owns the lease even when the browser is on a different computer.
+      const now = yield* Clock.currentTimeMillis;
+      input = {
+        ...input,
+        changes: input.changes.map((change) =>
+          change.value?.holdUntil !== undefined
+            ? { ...change, value: { ...change.value, holdUntil: now + 120000 } }
+            : change,
+        ),
+      };
+    }
     return typedEntries(
       input.doc,
-      yield* saved.update(input).pipe(
+      yield* saved.update(input, undefined, madeAt).pipe(
         Effect.tap(() => wake),
         Effect.uninterruptible,
       ),
@@ -287,13 +355,14 @@ const make = Effect.gen(function* () {
   });
 
   /** These documents' snapshot, their changes, and a snapshot for every new connection. */
-  const follow = (docs: ReadonlyArray<PingStateDocument>) =>
+  const follow = (docs: ReadonlyArray<PingStateDocument>, subscribedAt: number) =>
     Stream.unwrap(
       Effect.gen(function* () {
         // Before the snapshot, so nothing falls between the two.
         const events = yield* PubSub.subscribe(live);
         const snapshot = (): PingStateEvent => ({
           _tag: "snapshot",
+          subscribedAt,
           sync: current && !current.lost ? current.session.sync() : "offline",
           docs: store ? docs.map((doc) => typedEntries(doc, store!.entries(doc))) : [],
         });
@@ -315,6 +384,7 @@ const make = Effect.gen(function* () {
   const changes: PingState["Service"]["changes"] = Stream.unwrap(
     Effect.gen(function* () {
       const updates = yield* settings.subscribeChanges;
+      const subscribedAt = yield* Clock.currentTimeMillis;
       yield* connected;
       yield* Effect.acquireRelease(Effect.sync(() => watchers++).pipe(Effect.andThen(wake)), () =>
         Effect.sync(() => watchers--),
@@ -324,13 +394,18 @@ const make = Effect.gen(function* () {
         Stream.switchMap((docs) =>
           docs.length === 0
             ? Stream.succeed<PingStateEvent>({ _tag: "snapshot", sync: "syncing", docs: [] })
-            : follow(docs),
+            : follow(docs, subscribedAt),
         ),
       );
     }),
   );
 
-  return PingState.of({ read, update, changes });
+  const heard: PingState["Service"]["heard"] = Stream.fromPubSub(live).pipe(
+    Stream.filter((event) => event._tag === "changed" || event._tag === "opened"),
+    Stream.map(() => undefined),
+  );
+
+  return PingState.of({ read, update, changes, held, heard });
 });
 
 export const layer = Layer.effect(PingState, make);

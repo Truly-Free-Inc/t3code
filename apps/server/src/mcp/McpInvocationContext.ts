@@ -185,6 +185,7 @@ export interface McpInvocationScope {
   /** True while Labs → Ping → Files is on here; `/mcp` reads it per request. Unset is off. */
   readonly pingFiles?: boolean;
   readonly pingInbox?: boolean;
+  readonly pingSearch?: boolean;
   /** True while Settings → Tandem → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemMemory?: boolean;
   /** True while the Tandem task ledger is on here; `/mcp` reads it per request. Unset is off. */
@@ -203,6 +204,7 @@ export interface McpInvocationScope {
   readonly studio?: boolean;
   /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
   readonly designCatalog?: boolean;
+  readonly pingSchedule?: boolean;
   readonly pingAdmin?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
@@ -309,10 +311,22 @@ export const ownerThreadsWhilePingAdminOn = (): boolean => {
   return scope === undefined || (ownerThreadsOnly() && scope.pingAdmin === true);
 };
 
+export const ownerThreadsWhilePingSearchOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return ownerThreadsOnly() && scope?.pingSearch === true;
+};
+
 export const ownerThreadsWhilePingInboxOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return ownerThreadsOnly() && scope?.pingInbox === true;
+};
+
+export const ownerThreadsWhilePingScheduleOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return ownerThreadsOnly() && scope?.pingSchedule === true;
 };
 
 /** `ownerThreadsOnly`, while Tandem memory is on. Discovery only: TandemMemory refuses too. */

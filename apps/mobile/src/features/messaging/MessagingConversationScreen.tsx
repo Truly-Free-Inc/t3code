@@ -1,4 +1,6 @@
-import { phoneInboxRows } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
+import { useRecentPing } from "./PingFindSheet";
+import { HuddleStatus, PreviewSetting, PingSummaryPanel } from "./PingContent";
+import { phoneInboxRows } from "@t3tools/client-runtime/state/ping-mobile-sidebar";
 import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { usePingKeys, PingViewSheet, type ViewName } from "./PingKeys";
 import { PingControls } from "./PingControls";
@@ -34,11 +36,8 @@ import {
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
   formatQuoteReply,
-  messageReference,
   messagingMessageLink,
-  reminderTargetTimestamp,
   type ForwardDestination,
-  type ReminderPreset,
 } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -68,7 +67,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import * as Dialog from "../../components/ui/Dialog";
 import { ScreenEmptyState } from "../../components/ui/ScreenEmptyState";
 import { Notice } from "../../components/ui/Notice";
 import { Toast } from "../../components/ui/Toast";
@@ -85,11 +83,12 @@ import {
 } from "./MessagingConversationHeader";
 import {
   ConversationSettingsSheet,
+  useConfirmDelete,
   ForwardPickerSheet,
   MessageActionSheet,
 } from "./MessagingConversationSheets";
-import { MessageRow } from "./MessagingMessageRow";
-import { flipSavedMessage, remindAboutMessage } from "./messagingPrefsStore";
+import { MessageRow, usePingKeywords } from "./MessagingMessageRow";
+import { useMessageSaves } from "./usePingMessages";
 import {
   chatFailure,
   teamRelayEnvironment,
@@ -147,7 +146,12 @@ export function MessagingConversationRouteScreen({
   }
   return (
     <Conversation
-      key={`${route.params.conversationKey}:${route.params.thread ?? ""}`}
+      key={JSON.stringify([
+        environmentId,
+        overview.data.me,
+        route.params.conversationKey,
+        route.params.thread,
+      ])}
       environmentId={environmentId}
       conversationKey={route.params.conversationKey}
       conversation={conversation}
@@ -220,6 +224,7 @@ function Conversation(props: {
       ? overview.channels.find((candidate) => candidate.groupId === conversation.groupId)
       : undefined;
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
+  const [openedAt] = useState(channel?.readCursor);
   const [selectedTab, selectTab] = useState<PingTab>("messages");
   const files = !!groupId && on("files");
   const tabs = files && !rootId;
@@ -227,6 +232,9 @@ function Conversation(props: {
   const [view, setView] = useState<ViewName | null>(null);
   const [typing, setTyping] = useState(false);
   const [searchText, setSearchText] = useState("");
+  const canSearch = useAtomValue(teamRelayEnvironment.chatAction.permissionAtom(environmentId));
+  const advanced = canSearch && !!groupId && on("search");
+  useRecentPing(scope, props.conversationKey, on("search"));
   const status = useEnvironmentQuery(
     on("channelAdmin") || on("emoji") || on("slashCommands")
       ? teamRelayEnvironment.status({ environmentId, input: {} })
@@ -237,6 +245,14 @@ function Conversation(props: {
   const groups = on("mentions")
     ? pingGroupTargets({ overview, channel, presence: live.data?.presence, now: presenceNow })
     : [];
+  const { savedIds, toggleSave, setReminder, readDraftKeys } = useMessageSaves(
+    environmentId,
+    overview,
+    props.conversationKey,
+    setToast,
+    setFailure,
+  );
+
   usePingKeys(
     environmentId,
     !!(
@@ -272,7 +288,7 @@ function Conversation(props: {
                 settings: synced.settings,
                 activityKnown: !!overview.activityKnown,
                 now: presenceNow,
-                drafts: new Set(activity.read().drafts.map((d) => d.key)),
+                drafts: readDraftKeys(),
               }
             : undefined,
         },
@@ -295,6 +311,7 @@ function Conversation(props: {
     ),
   );
   const confidential = conversation._tag === "confidential";
+  const keywords = usePingKeywords(environmentId, on("notifications") && !confidential);
   const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
   const pages = newest.data ? [newest.data, ...older] : older;
   const items = mergeConversation(pages, live.data);
@@ -316,8 +333,6 @@ function Conversation(props: {
       ? otherDmMembers.map((member) => displayName(member, overview.people)).join(", ")
       : (channel?.name ?? "");
 
-  const savedIds = new Set(prefs.savedMessages.map((entry) => entry.messageId));
-
   const run = async (input: TeamRelayChatAction, fallback: string) => {
     setFailure(null);
     setBusy(true);
@@ -330,7 +345,7 @@ function Conversation(props: {
 
   const focused = useIsFocused();
   const read =
-    tab !== "messages" || (on("threads") && (rootId || !focused)) || (view && on("shortcuts"))
+    tab !== "messages" || (on("threads") && (rootId || !focused)) || view
       ? null
       : readCursorAction({ conversation, items, me: overview.me, channel });
   const readKey = read?._tag === "setReadCursor" ? (read.cursor?.eventId ?? null) : null;
@@ -452,54 +467,7 @@ function Conversation(props: {
     if (await tryCopyTextWithHaptic(link, { target: "message link" })) setToast(gt`Link copied`);
   };
 
-  const referenceTo = (message: TeamRelayChatMessage) =>
-    messageReference({ message, conversationKey: props.conversationKey, overview });
-
-  const toggleSave = (message: TeamRelayChatMessage) => {
-    const saved = flipSavedMessage({ ...referenceTo(message), savedAt: Date.now() });
-    setToast(saved ? gt`Saved` : gt`Removed from saved`);
-  };
-
-  const setReminder = async (message: TeamRelayChatMessage, preset: ReminderPreset) => {
-    const reference = referenceTo(message);
-    const nowMs = Date.now();
-    const scheduled = await remindAboutMessage({
-      environmentId,
-      nowMs,
-      reminder: { ...reference, remindAt: reminderTargetTimestamp(preset, nowMs) },
-      title: gt`Reminder: ${{ name: reference.author }}`,
-      body: reference.excerpt || gt`Open the message`,
-    });
-    if (scheduled) setToast(gt`Reminder set`);
-    else setFailure(gt`Turn on notifications for The Hub to get reminders.`);
-  };
-
-  const confirmDelete = (message: TeamRelayChatMessage) => {
-    if (groupId === null) return;
-    Dialog.alert(
-      gt`Delete for everyone?`,
-      gt`People in this conversation won't see it any more. Your organization keeps the original for its records.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Delete`,
-          style: "destructive",
-          onPress: () => {
-            void run(
-              {
-                _tag: "delete",
-                groupId,
-                eventId: message.id,
-                clientOperationId: newClientOperationId(),
-              },
-              gt`Couldn't delete the message.`,
-            );
-          },
-        },
-      ],
-    );
-  };
-
+  const confirmDelete = useConfirmDelete(groupId, run);
   const shown =
     rootId === null
       ? channelTimeline(items).filter((item) => item.kind === "message")
@@ -534,7 +502,12 @@ function Conversation(props: {
             overview={overview}
             live={live.data}
             view={view}
-            close={() => setView(null)}
+            groupId={groupId}
+            query={searchText}
+            close={() => {
+              setView(null);
+              setSearchText("");
+            }}
           />
         ) : null}
         <MessagingConversationBar
@@ -544,6 +517,9 @@ function Conversation(props: {
           inThread={rootId !== null}
           onOpenSettings={() => setSettingsOpen(true)}
         />
+        {on("huddles") && groupId ? (
+          <HuddleStatus environmentId={environmentId} groupId={groupId} overview={overview} />
+        ) : null}
         {on("threads") && groupId && rootId ? (
           <ThreadFollow
             environmentId={environmentId}
@@ -634,6 +610,10 @@ function Conversation(props: {
                   onSwipeToThread={() => openThread(item.message.id)}
                 >
                   <MessageRow
+                    keywords={keywords}
+                    previewGroup={
+                      focused && tab === "messages" && on("linkPreviews") ? groupId : null
+                    }
                     environmentId={environmentId}
                     actionsEnabled={!!groupId && !readOnly && !mustJoin && !busy}
                     onPick={(button) => {
@@ -727,10 +707,12 @@ function Conversation(props: {
                 place: scope + id,
                 orgAdmin,
                 trusphere: cards !== undefined,
-                openMentions: () => setView("mentions"),
+                openView: setView,
+                summarize: () => setSettingsOpen(true),
                 search: (text) => {
                   setSearchText(text);
-                  setSettingsOpen(true);
+                  if (advanced) setView("search");
+                  else setSettingsOpen(true);
                 },
               }}
               groups={groups}
@@ -738,8 +720,9 @@ function Conversation(props: {
               repliesOnly={repliesOnly}
               key={editing?.id ?? "new"}
               overview={overview}
-              draft={activity.drafts.get(id)?.text ?? ""}
-              onDraft={(text) => activity.setText(id, text)}
+              activity={activity}
+              draftKey={id}
+              rootId={rootId}
               confidential={confidential}
               inThread={rootId !== null}
               directMessage={channel?.kind === "dm"}
@@ -854,13 +837,31 @@ function Conversation(props: {
         <ConversationSettingsSheet
           key={searchText}
           initialQuery={searchText}
+          find={advanced ? () => setView("search") : null}
           controls={
-            <PingControls
-              environmentId={environmentId}
-              channel={channel}
-              catalog={overview.emoji ?? []}
-              orgAdmin={orgAdmin}
-            />
+            <>
+              {groupId && settingsOpen ? <PreviewSetting environmentId={environmentId} /> : null}
+              {groupId && settingsOpen && on("summaries") ? (
+                <PingSummaryPanel
+                  environmentId={environmentId}
+                  groupId={groupId}
+                  overview={overview}
+                  rootId={rootId}
+                  cursor={openedAt}
+                  messages={items.flatMap((i) => (i.kind === "message" ? [i.message] : []))}
+                  open={(id) => {
+                    setSettingsOpen(false);
+                    void fileMessage(groupId, id);
+                  }}
+                />
+              ) : null}
+              <PingControls
+                environmentId={environmentId}
+                channel={channel}
+                catalog={overview.emoji ?? []}
+                orgAdmin={orgAdmin}
+              />
+            </>
           }
           open={settingsOpen}
           onClose={() => {
