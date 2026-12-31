@@ -911,6 +911,7 @@ checkTandemCall()
 checkTandemDrops()
 checkScreenLock()
 checkPointerLease()
+checkMicrophoneWatch()
 checkSpeechParts()
 try await checkSpeechRelay()
 if failures > 0 {

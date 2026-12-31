@@ -1,0 +1,64 @@
+import AVFoundation
+import CoreAudio
+
+func checkMicrophoneWatch() {
+  let mac = MicrophoneDevices(input: 1, output: 2)
+  let earbuds = MicrophoneDevices(input: 3, output: 4)
+
+  // As on 2026-12-31: every failed try made macOS report a change, which opened the microphone again.
+  var echo = EchoCancelling()
+  var tries = 0
+  for _ in 0..<10 where echo.isWorthTrying(on: earbuds) {
+    tries += 1
+    echo.failed(on: earbuds)
+  }
+  check(tries == 1, "echo cancellation that failed is not tried again on the same devices")
+  let onMac = echo.isWorthTrying(on: mac)
+  echo.failed(on: mac)
+  check(
+    onMac && echo.isWorthTrying(on: earbuds) && !echo.isWorthTrying(on: mac),
+    "other devices get their own try")
+
+  func answers(_ formats: inout BufferFormats, _ expected: Bool, _ count: Int) -> [BufferFormats.Answer] {
+    (0..<count).map { _ in formats.takes(isExpected: expected, for: 0.1) }.filter { $0 != .use && $0 != .drop }
+  }
+  var formats = BufferFormats(cancelsEcho: true)
+  _ = answers(&formats, true, 5)
+  check(
+    answers(&formats, false, 20) == [.reopen(withoutEchoCancelling: false)],
+    "buffers that stay in another format open the microphone again, once")
+
+  formats = BufferFormats(cancelsEcho: true)
+  let brief = (0..<10).flatMap { _ in answers(&formats, false, 2) + answers(&formats, true, 1) }
+  check(brief.isEmpty, "a format that changes back within a moment does not")
+
+  formats = BufferFormats(cancelsEcho: true)
+  check(
+    answers(&formats, false, 20) == [.reopen(withoutEchoCancelling: true)],
+    "echo cancellation that never gave a usable buffer is left out")
+  formats = BufferFormats(cancelsEcho: false)
+  check(
+    answers(&formats, false, 20).isEmpty,
+    "a plain microphone that never gave one is not opened over and over")
+
+  func buffer(_ amplitudes: [Float]) -> AVAudioPCMBuffer {
+    let format = AVAudioFormat(
+      standardFormatWithSampleRate: 1000, channels: AVAudioChannelCount(amplitudes.count))!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1000)!
+    buffer.frameLength = 1000
+    for (channel, amplitude) in amplitudes.enumerated() {
+      for i in 0..<1000 { buffer.floatChannelData![channel][i] = i % 2 == 0 ? amplitude : -amplitude }
+    }
+    return buffer
+  }
+  var level = MicrophoneLevel()
+  let quiet = (0..<4).map { level.took(buffer([0.001, 0.1]), used: $0 > 0) }
+  check(
+    quiet.allSatisfy { $0 == nil }
+      && level.took(buffer([0.001, 0.1]), used: true)
+        == .init(average: -60, peak: -60, loudestChannel: -20, dropped: 1),
+    "every 5 s of audio reports its level, a louder channel that is not heard and what was dropped")
+  check(
+    (0..<5).map { _ in level.took(buffer([0, 0]), used: true) }.last == .some(.init()),
+    "each report starts afresh, and silence is a number too")
+}

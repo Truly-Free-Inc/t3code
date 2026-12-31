@@ -2340,7 +2340,7 @@ final class Listener {
   private let audioQueue = voiceAudioQueue
   private var engine: AVAudioEngine?
   private var configObserver: NSObjectProtocol?
-  private var defaultInputListener: AudioObjectPropertyListenerBlock?
+  private let microphone = MicrophoneWatch()
   private var pendingRebuild: DispatchWorkItem?
   private var targetFormat: AVAudioFormat?
   private var onLevelCallback: ((CGFloat) -> Void)?
@@ -2434,7 +2434,10 @@ final class Listener {
           self.onFailureCallback = onFailure
           self.onTalkOver = onTalkOver
           self.speech = speech
-          self.installDefaultInputListener(for: currentSession)
+          self.microphone.begin(on: self.audioQueue) { [weak self] in
+            self?.scheduleRebuildOnAudioQueue(
+              for: currentSession, delay: Self.rebuildDebounceSeconds, attempt: 0)
+          }
           do {
             try self.openEngineOnAudioQueue(for: currentSession)
             return .success(())
@@ -2459,33 +2462,6 @@ final class Listener {
     stateLock.withLock { sessionID == session }
   }
 
-  private func installDefaultInputListener(for session: Int) {
-    removeDefaultInputListener()
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioHardwarePropertyDefaultInputDevice,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain)
-    let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-      self?.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
-    }
-    if AudioObjectAddPropertyListenerBlock(
-      AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block) == noErr
-    {
-      defaultInputListener = block
-    }
-  }
-
-  private func removeDefaultInputListener() {
-    guard let block = defaultInputListener else { return }
-    defaultInputListener = nil
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioHardwarePropertyDefaultInputDevice,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain)
-    AudioObjectRemovePropertyListenerBlock(
-      AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block)
-  }
-
   private func teardownEngineOnAudioQueue() {
     if let observer = configObserver {
       NotificationCenter.default.removeObserver(observer)
@@ -2502,11 +2478,18 @@ final class Listener {
   private func openEngineOnAudioQueue(for session: Int) throws {
     // macOS refuses echo cancellation for some pairs of devices, such as AirPods' microphone with
     // the Mac's speakers. The server still leaves out words Tandem just said.
-    if let onTalkOver, (try? openEngine(for: session, onTalkOver: onTalkOver)) != nil { return }
-    try openEngine(for: session, onTalkOver: nil)
+    let devices = microphone.devices
+    if let onTalkOver, microphone.shouldCancelEcho(on: devices) {
+      do { return try openEngine(for: session, on: devices, onTalkOver: onTalkOver) } catch {
+        microphone.echoCancellingFailed(on: devices, error)
+      }
+    }
+    try openEngine(for: session, on: devices, onTalkOver: nil)
   }
 
-  private func openEngine(for session: Int, onTalkOver: (() -> Void)?) throws {
+  private func openEngine(
+    for session: Int, on devices: MicrophoneDevices, onTalkOver: (() -> Void)?
+  ) throws {
     guard let format = targetFormat, let speech, let onLevel = onLevelCallback else {
       throw CancellationError()
     }
@@ -2535,8 +2518,20 @@ final class Listener {
     if cancelsEcho { callConverter?.channelMap = [0] }
     let divert = divert
     var talkOver = TalkOver()
-    input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
-      guard let self, self.isActive(session), buffer.format == converter.inputFormat else { return }
+    var formats = BufferFormats(cancelsEcho: cancelsEcho)
+    var loudnessLog = MicrophoneLevel()
+    input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self, weak engine] buffer, _ in
+      guard let self, self.isActive(session) else { return }
+      let answer = formats.takes(isExpected: buffer.format == converter.inputFormat, for: seconds(of: buffer))
+      if let report = loudnessLog.took(buffer, used: answer == .use) { MicrophoneWatch.write(report) }
+      if case .reopen(let withoutEchoCancelling) = answer {
+        self.audioQueue.async {
+          guard let engine, self.engine === engine else { return }
+          if withoutEchoCancelling { self.microphone.echoCancellingFailed(on: devices) }
+          self.scheduleRebuildOnAudioQueue(for: session, delay: 0, attempt: 0)
+        }
+      }
+      guard answer == .use else { return }
       let level = self.envelope.process(buffer)
       onLevel(level)
       if let onTalkOver, talkOver.hears(loudness(of: buffer), for: seconds(of: buffer)) {
@@ -2564,6 +2559,7 @@ final class Listener {
       }
     }
     self.engine = engine
+    microphone.didOpen(inputFormat, on: devices.input, cancelsEcho: cancelsEcho)
   }
 
   private func feed(_ audio: AVAudioPCMBuffer, to speech: SpeechRelay) {
@@ -2647,7 +2643,7 @@ final class Listener {
   private func teardownOnAudioQueue() {
     pendingRebuild?.cancel()
     pendingRebuild = nil
-    removeDefaultInputListener()
+    microphone.end(on: audioQueue)
     teardownEngineOnAudioQueue()
     targetFormat = nil
     divert = nil
@@ -2680,7 +2676,7 @@ final class Listener {
     audioQueue.sync {
       pendingRebuild?.cancel()
       pendingRebuild = nil
-      removeDefaultInputListener()
+      microphone.end(on: audioQueue)
       teardownEngineOnAudioQueue()
     }
   }

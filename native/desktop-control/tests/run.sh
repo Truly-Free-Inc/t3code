@@ -3,7 +3,7 @@
 # RequestLines.swift,
 # CursorStyle.swift, FrameTiling.swift, SessionPill.swift, ControlKeyGesture.swift,
 # TandemGeometry.swift, TandemCardPlacement.swift, TandemCallHearing.swift, TandemCall.swift,
-# ScreenLock.swift, SpeechRelay.swift (Apple's recognizer, on files of the system's voice)
+# ScreenLock.swift, MicrophoneWatch.swift, SpeechRelay.swift (Apple's recognizer, on files of the system's voice)
 # and ReplyPlayer.swift (rendered to memory, silent).
 # macOS only.
 set -euo pipefail
@@ -20,10 +20,10 @@ xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
   "$root/CursorSprites.swift" "$root/NamedPointerSprite.swift" "$root/TandemGeometry.swift" \
   "$root/TandemCardPlacement.swift" "$root/ReplyPlayer.swift" "$root/SpokenTurn.swift" \
   "$root/TandemCallHearing.swift" "$root/TandemCall.swift" "$root/SpeechRelay.swift" \
-  "$root/ScreenLock.swift" "$root/PointerLease.swift" \
+  "$root/ScreenLock.swift" "$root/PointerLease.swift" "$root/MicrophoneWatch.swift" \
   "$root/tests/CursorStyleTests.swift" "$root/tests/TandemCallTests.swift" \
   "$root/tests/SpeechRelayTests.swift" "$root/tests/ScreenLockTests.swift" \
-  "$root/tests/PointerLeaseTests.swift" \
+  "$root/tests/PointerLeaseTests.swift" "$root/tests/MicrophoneWatchTests.swift" \
   "$root/tests/main.swift" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$output/Info.plist" \
   -o "$output/helper-tests"
 "$output/helper-tests"
