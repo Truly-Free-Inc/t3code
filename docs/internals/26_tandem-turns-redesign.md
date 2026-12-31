@@ -162,7 +162,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | -------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | Decided: start as soon as an action and a target are both present, with no wait for the words to settle; update or pop if the words change.                                                                                                                                                                     |
 | Clarifying questions                                     | A wrong step that cannot be undone                                   | Act on the best guess and say what it was. Ask only when there is no reasonable guess, or a wrong guess cannot be undone.                                                                                                                                                                                       |
-| Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
+| Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. "Do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request. Not built yet: showing ignored words dimmed in the live transcript.                                               |
 | Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. Both wait for the end of their sentence.                                                                                           |
 | The tool-layer approval check                            | The same, enforced so a model cannot skip it                         | Irreversible tools run only with an approval on record; a clear instruction counts. Screen clicks cannot be classed exactly (open question 9).                                                                                                                                                                  |
 | When Tandem speaks                                       | Not talking over the user, not hearing itself                        | Never by default, only when needed (decided); with voice off, text and pointing.                                                                                                                                                                                                                                |
@@ -324,10 +324,12 @@ before the handler):
   a later decision, so after "send both" the second may wait on with its card, unless one decision
   approves both. The question is never dropped, and no list of words decides it, so it works in any language.
 - **A no to a step uses up what was said about it before,** as doing the step does, so a later decision
-  on those words neither takes the step nor asks again. A no on the card counts from the click. When
-  a decision only drops the bubble, everything before the utterance it was dropped in is used up. A
-  question in a refused call's words names nobody, so a no to it counts for every step of that kind
-  in its bubble. Asked for in new words, the step is approved as usual.
+  on those words neither takes the step nor asks again, in whichever bubble. A no on the card and
+  closing the bubble count from the click. A decision that drops the bubble uses up everything before
+  the utterance it was dropped in. Where it isn't sure what the no was to, older words make a
+  question instead: when other work came with it, as that can be a correction or a move, and when the
+  question was in a refused call's words, which name nobody. After a correction only the replaced text
+  is asked about. Asked for in new words, a step is approved as usual.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
@@ -894,7 +896,8 @@ connection drops, the session runs the earlier design for as long as needed:
 - **Model.** A fast hosted model on the user's own subscription: Haiku through Claude,
   or a GPT mini through Codex. One warm, reused provider session, because agent providers cost
   seconds to start one (doc 20). Asking about once a second, and only while words change, is the
-  usage control. Haiku tends to hold back on words still marked tentative, so an utterance that ends
+  usage control. A model that ignored the first words of a sentence tends to repeat that to its end,
+  so the rules allow `ignore` only once a whole sentence has ended. Haiku tends to hold back on words still marked tentative, so an utterance that ends
   on such words gets one more ask.
 - **Nothing said is saved.** Asks carry the transcript, so they never go through a thread: thread
   messages, the event history and provider session files would all keep it. The provider session has
