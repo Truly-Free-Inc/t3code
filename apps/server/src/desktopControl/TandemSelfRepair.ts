@@ -46,7 +46,9 @@ export const settledOutcome = (wait: {
   if (wait.timedOut) return "running" as const;
   const attempt = wait.resultRun ?? wait.run;
   if (attempt?.status === "rolled_back") return "rolled_back" as const;
-  return attempt?.status === "completed" && reviewed(attempt.output?.value)
+  // A delegated wake can submit the output owed by the original run.
+  const output = wait.resultRun?.output ?? wait.run?.output;
+  return attempt?.status === "completed" && reviewed(output?.value)
     ? ("reviewed" as const)
     : ("failed" as const);
 };

@@ -37,6 +37,12 @@ describe("Tandem self health", () => {
     const reviewed = { ...completed, output: { value: { result: "reviewed" } } };
     expect(Repair.settledOutcome({ timedOut: true, run: completed })).toBe("running");
     expect(Repair.settledOutcome({ timedOut: false, run: completed })).toBe("failed");
+    expect(Repair.settledOutcome({ timedOut: false, run: reviewed, resultRun: completed })).toBe(
+      "reviewed",
+    );
+    expect(
+      Repair.settledOutcome({ timedOut: false, run: reviewed, resultRun: { status: "failed" } }),
+    ).toBe("failed");
     expect(
       Repair.settledOutcome({ timedOut: false, run: { status: "cancelled" }, resultRun: reviewed }),
     ).toBe("reviewed");
