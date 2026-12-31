@@ -84,6 +84,9 @@ export function useAvailableSettingsSearchItems() {
     ) === true;
   const hasPingShortcutsEnvironment =
     environments.some(({ serverConfig }) => isPingFeatureOn(serverConfig, "shortcuts")) === true;
+  const hasPingNotificationsEnvironment =
+    environments.some(({ serverConfig }) => isPingFeatureOn(serverConfig, "notifications")) ===
+    true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const hasTandemEnabledEnvironment = useHasTandemEnabledEnvironment();
   const hasTandemTelemetryEnvironment =
@@ -138,6 +141,7 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasPingShortcutsEnvironment,
+    hasPingNotificationsEnvironment,
   });
   return pingSearch
     ? items

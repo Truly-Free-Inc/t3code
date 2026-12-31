@@ -30,7 +30,7 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 - **Commands** (a Labs feature, **Slash commands**): type `/` at the start of a message to pick one, such as `/away`, `/dnd 1 hour`, `/status 🥪 Lunch`, `/topic`, `/invite @person` or `/msg #channel`. `/help` lists the ones you can use. Their answers are marked **Only visible to you**, are never sent, and go away when you reload. To send a message that starts with `/`, put a space first.
 - **Mention everyone** (a Labs feature, **Group mentions**): `@channel` and `@everyone` notify everyone in a channel, and `@here` only the people online; for the others it's an ordinary unread message. The menu shows how many people that is. Bots don't react to them, and some channels let only their admins use them. Relay Admins can also mention a user group, such as `@eng`.
 
-`/away` and `/dnd` are settings of the computer you use them on, not of your other computers. `/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. If you're active on another computer, others still see you as online. `/dnd` ends by itself and pauses notifications on that computer. While it's on for any of your computers, others see you as Do Not Disturb and `@here` doesn't notify you.
+`/away` and `/dnd` are settings of the computer you use them on, not of your other computers. `/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. If you're active on another computer, others still see you as online. `/dnd` ends by itself and pauses notifications on that computer. While it's on for any of your computers, others see you as Do Not Disturb and `@here` doesn't notify you. With **Notification schedule and keywords** on in **Settings → Labs → Ping**, both follow you to every computer where that's on.
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
@@ -42,9 +42,20 @@ Turn on **Sidebar sections** in **Settings → Labs → Ping** first; it's off b
 - **Hide inactive**: open **Sidebar options** and pick how many days a conversation can go without a new message before it's hidden. A section can use its own number, from the menu beside its name. **Show all** under a section brings its hidden conversations back. Conversations that are unread, starred, open or hold a draft always stay.
 - **Unread only** shows only conversations with something new, in the whole sidebar or in one section.
 - **Sort** by most recent, A to Z, or mentions and then unread.
-- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer.
+- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer, unless you turn on [**Notification schedule and keywords**](#choose-what-notifies-you).
 
 With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all as read** in **Sidebar options** marks everything read, and `Alt+Shift+Up/Down` moves through the unread conversations in the list. What you've read in channels and direct messages stays on that computer: marking everything read here doesn't mark it read on your others. See [Keybindings](./keybindings.md#commands-with-special-behavior).
+
+### Choose what notifies you
+
+Turn on **Notification schedule and keywords** in **Settings → Labs → Ping** first; it's off by default on each server. Your choices then follow you to every computer you sign in on where it's on. Set them on web or desktop.
+
+- **Mute a conversation**: right-click it and choose **Mute and hide**, or pick **Nothing** from its bell. It stops notifying you and counting as unread, its row is dimmed, and mentions of you still show a number. What you had already muted on a computer is added the first time you open Ping there.
+- **Pause notifications**: use the bell above your conversations, or **Settings → General**. Pick a time or **Custom time…**. The bell then shows when the pause ends, and its menu has **Resume notifications**.
+- **Schedule**: in **Settings → General**, choose the days, hours and time zone in which Ping may notify you. Outside them, mentions and direct messages wait as unread.
+- **Keywords**: also in **Settings → General**. A message with one of your words in a channel you're in is highlighted and notifies you like a mention. Words match whole, in upper or lower case. Keywords don't add to the count for confidential messages and aren't listed under **Activity**.
+
+A mute, a pause, the schedule and Do Not Disturb also keep an invitation to a huddle from ringing. Reminders and failed scheduled messages still reach you during a pause, outside the schedule and from muted conversations, but not during Do Not Disturb.
 
 ### Link previews
 
