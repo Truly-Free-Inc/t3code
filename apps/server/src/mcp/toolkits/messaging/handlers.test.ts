@@ -207,6 +207,8 @@ const handlersWith = (
               read: () => (options.inbox ? Effect.succeed({}) : disabled),
               update: () => disabled,
               changes: Stream.fromEffect(disabled),
+              held: () => Effect.succeed(null),
+              heard: Stream.empty,
             }),
         options.schedule
           ? McpToolAccessTestkit.ownerTurnThreadsLayer(
@@ -799,6 +801,7 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
           account: ME,
           keys: Effect.succeed([ME]),
           secretKey: new Uint8Array(32),
+          countKeywords: () => Effect.void,
           editing: Semaphore.makeUnsafe(1),
           channelReadAt: () => 0,
           membership: Effect.succeed({

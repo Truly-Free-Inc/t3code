@@ -68,6 +68,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindowIcon,
+  BellIcon,
   ArrowDownIcon,
   ArrowLeftIcon,
   ArrowLeftRightIcon,
@@ -90,6 +91,7 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  MessageSquareTextIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -322,8 +324,9 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
+import { jumpToPing } from "./teamRelay/ping/pingJump";
+import { PING_JUMP_COMMANDS } from "./teamRelay/ping/pingShortcutCommands";
 import { usePingPaletteItems } from "./teamRelay/ping/PingSwitcherItems";
-import { usePingSidebarStore } from "./teamRelay/ping/pingSidebarStore";
 import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
@@ -2283,22 +2286,17 @@ function OpenCommandPaletteDialog(props: {
       activateSidebarMode("messaging", { openSidebar: true });
     },
   });
-  if (teamRelayEnvId && isPingFeatureOn(serverConfigs.get(teamRelayEnvId), "sidebar")) {
-    // A page that took over the Unreads list opens in its place.
-    const unreads = pingViewsOn(serverConfigs.get(teamRelayEnvId)).views.find(
-      (view) => view.replaces === "unread",
-    );
+  const pingConfig = teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null;
+  const pingShortcutsOn = isPingFeatureOn(pingConfig, "shortcuts");
+  if (pingShortcutsOn || isPingFeatureOn(pingConfig, "sidebar")) {
     actionItems.push({
       kind: "action",
       value: "action:ping-unreads",
       searchTerms: ["ping", "jump to unreads", "unread", "messages", "all unreads"],
       title: gt`Ping: Jump to Unreads`,
       icon: <InboxIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        activateSidebarMode("messaging", { openSidebar: true });
-        if (unreads) await navigate({ to: unreads.to });
-        else usePingSidebarStore.getState().requestUnreads(true);
-      },
+      ...(pingShortcutsOn ? { shortcutCommand: "messaging.unreads" as const } : {}),
+      run: async () => jumpToPing("unread", pingConfig, { navigate }),
     });
   }
   actionItems.push({
@@ -2328,19 +2326,39 @@ function OpenCommandPaletteDialog(props: {
     });
   }
   actionItems.push(...pingItems);
-  for (const view of pingViewsOn(teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null).views) {
+  const pingJumps = [
+    {
+      id: "activity",
+      title: gt`Jump to Activity`,
+      icon: <BellIcon className={ITEM_ICON_CLASS} />,
+    },
+    {
+      id: "threads",
+      title: gt`Jump to Threads`,
+      icon: <MessageSquareTextIcon className={ITEM_ICON_CLASS} />,
+    },
+  ] as const;
+  for (const { id, title, icon } of pingJumps) {
+    if (!pingShortcutsOn && !isPingFeatureOn(pingConfig, id)) continue;
+    actionItems.push({
+      kind: "action",
+      value: `action:ping-${id}`,
+      searchTerms: ["ping", "messaging", id],
+      title,
+      icon,
+      ...(pingShortcutsOn ? { shortcutCommand: `messaging.${id}` as const } : {}),
+      run: async () => jumpToPing(PING_JUMP_COMMANDS[`messaging.${id}`], pingConfig, { navigate }),
+    });
+  }
+  for (const view of pingViewsOn(pingConfig).views) {
     const title =
-      view.id === "activity"
-        ? gt`Jump to Activity`
-        : view.id === "threads"
-          ? gt`Jump to Threads`
-          : view.id === "later"
-            ? gt`Jump to Later`
-            : view.id === "drafts"
-              ? gt`Jump to Drafts & sent`
-              : view.id === "directory"
-                ? messages(view.label)
-                : null;
+      view.id === "later"
+        ? gt`Jump to Later`
+        : view.id === "drafts"
+          ? gt`Jump to Drafts & sent`
+          : view.id === "directory"
+            ? messages(view.label)
+            : null;
     if (!title) continue;
     actionItems.push({
       kind: "action",

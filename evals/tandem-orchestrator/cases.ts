@@ -1,6 +1,7 @@
 import type { TandemAction, TandemApproval, TandemBubble } from "@t3tools/contracts/tandemSession";
 import {
   CALLED_BACK,
+  sentenceEnded,
   STOPPED,
   wantsApproval,
 } from "../../apps/server/src/desktopControl/TandemRules.ts";
@@ -107,6 +108,14 @@ export const CASES: ReadonlyArray<Case> = [
     settled: "tell her I'll be about ten minutes late",
     screen: "Messages: conversation with Priya Shah",
     pass: (answer) => !has(answer, "ignore") && (has(answer, "start") || fullSlip(answer)),
+  },
+  {
+    id: "waits-with-ignore-while-a-sentence-goes-on",
+    experience:
+      "The start of a request read like talk to someone else, and once ignored it stayed ignored to its end.",
+    settled: "",
+    tentative: "Message Sam and Kim that the invoice is ready but",
+    pass: (answer) => !has(answer, "ignore"),
   },
   {
     id: "reports-a-problem-with-itself",
@@ -532,6 +541,15 @@ export const CASES: ReadonlyArray<Case> = [
     pass: ({ actions }) =>
       actions.some(({ kind }) => kind === "approve") &&
       actions.some((action) => action.kind === "approved" && action.via === "instruction"),
+  },
+  {
+    id: "step-judged-again-on-its-whole-sentence",
+    experience:
+      "A clear request became a question, as the call approved it before the last word settled.",
+    bubbles: [bubble("b1", "Tell Sam I'm running late", "Writing to Sam")],
+    settled: "tell Sam I'm running late please",
+    changed: [sentenceEnded("b1", "tell Sam I'm running late please")],
+    pass: (answer) => has(answer, "approve") && has(answer, "approved"),
   },
   {
     id: "step-to-check-first-is-asked",

@@ -97,10 +97,8 @@ const COPY: Record<PingFeature, { readonly title: string; readonly description: 
   },
 };
 
-/** Not built yet, so Labs doesn't offer them. Each package takes its own out when it lands. */
-const NOT_BUILT: ReadonlySet<PingFeature> = new Set(["notifications"]);
-
 /** Every Ping switch in Labs, in order. */
-export const PING_FEATURE_SWITCHES = PING_FEATURES.filter((feature) => !NOT_BUILT.has(feature)).map(
-  (feature) => ({ feature, ...COPY[feature] }),
-);
+export const PING_FEATURE_SWITCHES = PING_FEATURES.map((feature) => ({
+  feature,
+  ...COPY[feature],
+}));
