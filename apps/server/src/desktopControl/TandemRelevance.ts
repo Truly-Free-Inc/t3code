@@ -4,7 +4,7 @@
  * else is the model's to judge. The cluster call applies the same rule, so keep it the same as
  * TruSphere's ml/tandem-call/tandem_call/relevance.py.
  */
-import { split, wordKey } from "./TandemTranscript.ts";
+import { split, wordKey, type Ground, type Transcript } from "./TandemTranscript.ts";
 
 const HESITATIONS: ReadonlyArray<string> = [
   "uh",
@@ -52,6 +52,31 @@ export const isBareAnswer = (text: string) => {
     .map(wordKey)
     .filter((word) => /[\p{L}\p{N}]/u.test(word));
   return words.length > 0 && words.every((word) => acknowledges.has(word) || hesitates.has(word));
+};
+
+/**
+ * What Tandem told the user since `after` and before they said the words of `ground`, if they said
+ * nothing else in between but words of answers.
+ */
+export const repliedTo = (
+  told: ReadonlyArray<{ readonly text: string; readonly at: number; readonly words: number }>,
+  { dropped, words }: Transcript,
+  { from, said }: Pick<Ground, "from" | "said">,
+  after: number,
+): string | undefined => {
+  if (from === undefined) return undefined;
+  const others = words.filter(
+    ({ text, at }, index) => (dropped + index < from || at < said) && !isBareAnswer(text),
+  );
+  const replies = told.filter(
+    (one) =>
+      one.at > after &&
+      one.at <= said &&
+      // Words that are gone may have been said after it.
+      dropped <= one.words &&
+      !others.some(({ at }) => at > one.at),
+  );
+  return replies.length === 0 ? undefined : replies.map(({ text }) => text).join(" ");
 };
 
 /** What Tandem last told the user. */

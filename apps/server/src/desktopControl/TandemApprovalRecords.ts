@@ -47,6 +47,8 @@ export interface ApprovalRecord {
     readonly confirm?: true;
     /** The answer gave only another open question's step with it. */
     readonly isElsewhere?: true;
+    /** What Tandem had said, where it is a yes to that and no question for the step was open. */
+    readonly replied?: string | undefined;
     /** That question is out, about a sentence that ends here. */
     readonly asked?: number | undefined;
   };
@@ -586,6 +588,8 @@ export interface Grounds {
   readonly confirms?: boolean | undefined;
   /** The answer gave only another open question's step with it. */
   readonly isElsewhere?: boolean | undefined;
+  /** What Tandem had said, where it is a yes to that and no question for the step was open. */
+  readonly replied?: string | undefined;
 }
 
 /** What an instruction is for: the step it names, or else the last that has no approval. */
@@ -596,7 +600,7 @@ export const pendingFor = (records: Records, step?: Step) =>
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { said, by: quoted, seen, asYes, confirms = false, isElsewhere, ...rest }: Grounds,
+  { said, by: quoted, seen, asYes, confirms = false, isElsewhere, replied, ...rest }: Grounds,
   step?: Step,
 ): Approved => {
   // A yes answers what was asked for before it, so all of that is used up along with it.
@@ -634,6 +638,7 @@ export const approve = (
     ...(asYes && { answers: true as const }),
     ...(asks && { confirm: true as const }),
     ...(isElsewhere === true && { isElsewhere }),
+    ...(replied !== undefined && { replied }),
   };
   return {
     records: records.map((one) => (one === record ? { ...record, held } : one)),

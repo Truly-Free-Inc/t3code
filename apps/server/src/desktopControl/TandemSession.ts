@@ -541,7 +541,7 @@ export const make = Effect.gen(function* () {
     said: string,
   ): Effect.fn.Return<void> {
     const stoppedAt = yield* stop.at;
-    const meant = yield* yesQuestion.ask(question.step, said).pipe(
+    const meant = yield* yesQuestion.ask(question.step, said, question.held.replied).pipe(
       // Its words are given back however it ended, or that step could never be approved by them.
       Effect.catchCause(() =>
         Effect.logWarning("Tandem's question about a yes crashed").pipe(Effect.as(undefined)),
@@ -702,6 +702,7 @@ export const make = Effect.gen(function* () {
     const seen = yield* approvals.seen;
     const questionsSince = yield* Ref.get(askedSince);
     const kindsSince = yield* Ref.get(kindSince);
+    const allTold = yield* replies.allTold;
     const context: TandemBoardLogic.ApplyContext = {
       now: yield* nowIso,
       rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
@@ -730,6 +731,7 @@ export const make = Effect.gen(function* () {
           read: Math.min(read.words, read.changedFrom ?? read.words),
         };
       },
+      replied: (ground) => TandemRelevance.repliedTo(allTold, words, ground, stoppedAt),
       // Not for news or typed words, beside which another decides on what is said.
       readTo:
         from === undefined
@@ -1247,6 +1249,7 @@ export const make = Effect.gen(function* () {
     telling: replies.telling,
     told: Effect.fn("TandemSession.told")(function* (text, aloud) {
       if (aloud) yield* call.tell({ type: "spoke", text });
+      yield* replies.told(text, TandemTranscript.wordCount(yield* Ref.get(transcript)));
       const at = yield* Clock.currentTimeMillis;
       yield* Ref.update(told, (before) => TandemRelevance.tell(text, { aloud, at }, before));
     }),

@@ -2763,6 +2763,39 @@ it.effect.each(
   }).pipe(Effect.scoped),
 );
 
+const READY = "The notes are ready.";
+const SEND_THEM = "Send them to Sam?";
+it.effect.each([
+  { name: "one reply", replies: [SEND_THEM], meant: true },
+  { name: "all replies since they spoke", replies: [READY, SEND_THEM], meant: true },
+  { name: "a reply about something else", replies: ["It rains until noon."], meant: false },
+  { name: "no reply", replies: [], meant: undefined },
+])("a yes to Tandem's reply does the step of a new bubble if it was meant: $name", (one) =>
+  Effect.gen(function* () {
+    const { hears, decides, told, meant, meantAsked, session, launched } = yield* texting;
+    yield* Ref.set(meant, Effect.succeed(one.meant === false ? "other" : "yes"));
+    yield* TestClock.adjust("10 seconds");
+    for (const reply of one.replies) yield* session.told(reply, true);
+    yield* TestClock.adjust("1 second");
+    yield* hears("c1", 130, "um, yes", { utterance: 2, final: true });
+    // Said by the time the call has decided, so the yes can't be to this.
+    yield* TestClock.adjust("1 second");
+    yield* session.told("Kim wrote back.", true);
+    const clear = { ...SEND_SAM, words: "yes" };
+    yield* decides("c1", "d2", 130, { kind: "start", goal: "Send Sam the notes", clear });
+    yield* Queue.take(launched);
+    yield* told;
+    if (one.meant === undefined) assert.strictEqual(yield* Queue.size(meantAsked), 0);
+    else
+      assert.deepStrictEqual(yield* Queue.takeAll(meantAsked), [
+        `Tandem said: "${one.replies.join(" ")}"\nThe step is: "Send ${SEND_SAM.what} to Sam?" Tandem didn't ask that itself, so answer yes only if what it said asked for this step or offered it, and they agreed.\nThe microphone heard: "um, yes"`,
+      ]);
+    const { approval } = (yield* session.board).bubbles.at(-1)!;
+    assert.strictEqual(approval?.what, SEND_SAM.what);
+    assert.strictEqual(approval?.approved !== undefined, one.meant === true);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a yes for a question that was then closed doesn't answer the one behind it", () =>
   Effect.gen(function* () {
     const { hears, decides, told, approvals, session } = yield* texting;

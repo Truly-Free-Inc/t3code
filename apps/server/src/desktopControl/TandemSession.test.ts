@@ -175,13 +175,37 @@ it.effect("knows what a yes answers that the thread asked for before the pill le
     );
     const clear = { action: "send", what: "the notes", to: "Kim", words: "yes" } as const;
     yield* decide({ actions: [{ kind: "start", goal: "Send the notes to Kim", clear }] });
-    // The thread asked in its own words, and no step was open that a bare "yes" could be for.
-    assert.isUndefined((yield* Queue.take(launches)).approved);
-    const { approval } = (yield* session.board).bubbles[0]!;
-    assert.isTrue(approval?.what === "the notes" && approval.approved === undefined);
+    assert.include((yield* Queue.take(launches)).approved, "send (Kim): the notes");
     // Decided on, so it is not brought up again.
     yield* says("u3", "and what's the weather");
     assert.deepStrictEqual((yield* packet)?.thread, []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  "no reply",
+  "words after the reply",
+  "a stop after the reply",
+  "a yes from before the reply",
+] as const)("asks before a step for a yes with %s", (one) =>
+  Effect.gen(function* () {
+    const { session, free, says, decide, launches } = yield* onThread;
+    const reply = session.told("The notes are ready. Send them to Kim?", false);
+    assert.isFalse(yield* says("u1", "mail the notes to Kim"));
+    if (one.endsWith("after the reply")) yield* reply;
+    yield* TestClock.adjust("1 second");
+    yield* Ref.set(free, true);
+    if (one === "words after the reply") yield* says("u2", "what's the weather");
+    if (one === "a stop after the reply") yield* session.stop;
+    yield* TestClock.adjust("1 second");
+    yield* says("u3", "yes");
+    yield* TestClock.adjust("1 second");
+    if (one === "a yes from before the reply") yield* reply;
+    const clear = { action: "send", what: "the notes", to: "Kim", words: "yes" } as const;
+    yield* decide({ actions: [{ kind: "start", goal: "Send the notes to Kim", clear }] });
+    assert.isUndefined((yield* Queue.take(launches)).approved);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval?.what === "the notes" && approval.approved === undefined);
   }).pipe(Effect.scoped),
 );
 

@@ -129,6 +129,8 @@ export interface ApplyContext {
   ) => TandemTranscript.Ground | undefined;
   /** What more is known of a yes, which counts once the sentence it is in has ended. */
   readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
+  /** What Tandem had said just before these words, if they can be a yes to that. */
+  readonly replied?: (ground: TandemTranscript.Ground) => string | undefined;
   /** From the call, whose approval of a step that already waited is asked about. */
   readonly confirms?: boolean;
   /** The steps that waited for an answer before this decision. */
@@ -639,7 +641,17 @@ const askedClearly = (
     given: true,
   });
   if (ground === undefined) return { state: asked, effects: applied.effects };
-  const { state, told } = instruct(asked, bubbleId, step, step.words, ground, decisionId, context);
+  const replied = context.replied?.(ground);
+  const { state, told } = instruct(
+    asked,
+    bubbleId,
+    step,
+    step.words,
+    ground,
+    decisionId,
+    context,
+    replied,
+  );
   if (told === undefined) return { state, effects: applied.effects };
   const starts = (effect: SessionEffect) =>
     effect.kind === "launch" && effect.bubbleId === bubbleId ? effect : undefined;
@@ -716,7 +728,8 @@ const withAnswer = (
 
 /**
  * An instruction for a step, which is an answer when such a step waited already. A bare "yes" names
- * no step, so it can be nothing else, or one from before the step could approve it.
+ * no step, so it can be nothing else, or one from before the step could approve it. It can also
+ * answer what Tandem said in its own words, before any step was there: `replied`.
  */
 const instruct = (
   state: SessionState,
@@ -726,6 +739,7 @@ const instruct = (
   ground: TandemTranscript.Ground,
   decisionId: string,
   context: ApplyContext,
+  replied?: string,
 ) => {
   const approvals = state.work.get(bubbleId)?.approvals ?? NO_APPROVALS;
   // The call can also replace a waiting step by one of a new bubble, in one decision or in two.
@@ -736,15 +750,24 @@ const instruct = (
   const id = Records.pendingFor(approvals, step)?.approval.id;
   const isYes = quote !== undefined && isBareAnswer(quote);
   const isEarly = id !== undefined && context.yes?.(ground).isEarly?.(id, step.action) === true;
-  if (isYes && (!answers || isEarly)) return { state, told: undefined };
+  const isToReply = isYes && (!answers || isEarly);
+  if (isToReply && replied === undefined) return { state, told: undefined };
   // "Yes, and text Kim the notes" still asks for Kim's, but its "yes" alone doesn't.
   const used =
     isQuoteUsed(state, ground, decisionId, id) ||
-    (answers && isUsed(state, isYes ? "spoken-yes" : "instruction", ground, decisionId, id));
+    ((answers || isToReply) &&
+      isUsed(state, isYes ? "spoken-yes" : "instruction", ground, decisionId, id));
   if (used) return { state, told: undefined };
-  const grounds = instructed(context, ground, answers);
-  const given = approve(state, bubbleId, "instruction", grounds, step);
-  return answers
+  // On the call a model is asked whether that is what they said yes to.
+  const grounds = instructed(context, ground, isToReply ? context.confirms === true : answers);
+  const given = approve(
+    state,
+    bubbleId,
+    "instruction",
+    isToReply ? { ...grounds, replied } : grounds,
+    step,
+  );
+  return answers || isToReply
     ? {
         ...given,
         state: withAnswer(state, given.state, "instruction", ground, decisionId),

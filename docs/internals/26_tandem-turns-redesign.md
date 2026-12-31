@@ -344,8 +344,11 @@ before the handler):
   the question open. When its card came on screen doesn't matter, as that is reported a moment late.
   An approval that the model calls an instruction is taken for a request of its own, unless its
   quote holds only words of an answer ("yes", "um, okay"). That names no step, so it is a spoken yes
-  whatever the label: from before the step was asked about, it leaves the question open. The words
-  are a list in English. Others, as an early "do it", still count on the fallback, and on the call
+  whatever the label: from before the step was asked about, it leaves the question open. It can
+  still answer what Tandem had said in its own words, as "Send them to Kim?" from the pill's thread:
+  the yes that starts a bubble counts if Tandem's reply was said or shown before it, with nothing
+  else from the user in between. On the call the model that is asked about a yes sees that reply. The
+  words are a list in English. Others, as an early "do it", still count on the fallback, and on the call
   go to the question described below.
 - **A yes reaches the bubble in the user's words** when the question changed after it was shown. With
   "yes, send the one to Sam" the model makes a question about two people one about Sam, so the
