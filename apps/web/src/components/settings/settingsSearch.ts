@@ -4,7 +4,6 @@ import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/uti
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
-import { PING_FEATURE_SWITCHES, pingFeaturesTitle } from "@t3tools/client-runtime/ping-features";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
@@ -744,13 +743,6 @@ const SETTINGS_ROWS = [
       ),
     ],
   },
-  ...PING_FEATURE_SWITCHES.map(({ feature, title, description }) => ({
-    id: `ping-feature-${feature}` as const,
-    title,
-    to: "/settings/labs" as const,
-    scope: "environment-defaults" as const,
-    searchTerms: [description, msg("labs beta messaging chat messages")],
-  })),
   {
     id: "bots-beta",
     title: msg("Bots"),
@@ -2532,10 +2524,6 @@ const SETTINGS_SUBSECTIONS = {
       "keep-running-in-tray",
       "delete-old-tool-calls",
     ],
-  },
-  "ping-features": {
-    title: pingFeaturesTitle,
-    rows: PING_FEATURE_SWITCHES.map(({ feature }) => `ping-feature-${feature}` as const),
   },
   "hidden-settings": { title: hiddenSettingsTitle, rows: ["fold-background-updates"] },
   about: {

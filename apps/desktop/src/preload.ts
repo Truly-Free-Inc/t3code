@@ -177,6 +177,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.HUDDLE_MEDIA_ACCESS_CHANNEL, device),
   listHuddleScreens: () => ipcRenderer.invoke(IpcChannels.HUDDLE_SCREENS_CHANNEL),
   pickHuddleScreen: (id) => ipcRenderer.invoke(IpcChannels.HUDDLE_PICK_SCREEN_CHANNEL, id),
+  setHuddleWindowFullscreen: (name, fullscreen) =>
+    ipcRenderer.invoke(IpcChannels.HUDDLE_WINDOW_FULLSCREEN_CHANNEL, { name, fullscreen }),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getWindowSlotId: () => windowSlotId,
   getSystemLocale: () => {

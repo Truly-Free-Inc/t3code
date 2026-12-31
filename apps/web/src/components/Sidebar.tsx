@@ -301,6 +301,7 @@ import {
 import { SidebarMessagingHeader, SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
 import { HubSectionSwitcher } from "./hub/HubRail";
 import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
+import { PingHuddleSidebarDockSlot } from "./teamRelay/ping/PingHuddleSidebarDockSlot";
 import { PersonalSlackPrompt } from "./settings/PersonalSlackPrompt";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
@@ -4765,6 +4766,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
       </SidebarContent>
       <SidebarPinnedManage mode={sidebarMode} onNavigate={closeMobileSidebar} />
+      <PingHuddleSidebarDockSlot />
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );

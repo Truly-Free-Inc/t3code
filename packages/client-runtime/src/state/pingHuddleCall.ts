@@ -13,6 +13,7 @@ import {
   type PingHuddleJoinInput,
   type PingHuddleMedia,
   type PingHuddleParticipant,
+  type PingHuddlePeer,
   type PingHuddleRef,
 } from "@t3tools/contracts/pingHuddle";
 
@@ -129,6 +130,7 @@ export function createHuddleCall(options: {
 }) {
   const { transport, capture, createConnection, createId, now } = options;
   const listeners = new Set<() => void>();
+  const dataListeners = new Set<(from: PingHuddlePeer, payload: string) => void>();
   let state: HuddleState = { call: null, ended: null };
   /** What belongs to the current call and isn't drawn. */
   let live: Live | null = null;
@@ -339,6 +341,10 @@ export function createHuddleCall(options: {
         queues.set(to.sessionId, (queues.get(to.sessionId) ?? Promise.resolve()).then(send));
       },
       onChange: (peers) => update(sessionId, { peers }),
+      onData: (from, payload) => {
+        if (!isCurrent(sessionId)) return;
+        for (const listener of dataListeners) listener(from, payload);
+      },
     });
     if (microphone) {
       setLocal(sessionId, "audio", microphone);
@@ -395,6 +401,17 @@ export function createHuddleCall(options: {
       setLocal(call.sessionId, "audio", track);
       if (state.call.media.audio) live?.mesh.setTrack("audio", track);
     },
+    /** Reopens the camera with current settings (e.g. toggling background blur) while live. */
+    switchCamera: async () => {
+      const { call } = state;
+      if (!call || !call.media.video) return;
+      const track = await open(call.sessionId, "camera");
+      if (!track || !state.call) return;
+      state.call.local.camera?.stop();
+      track.enabled = state.call.media.video;
+      setLocal(call.sessionId, "camera", track);
+      if (state.call.media.video) live?.mesh.setTrack("camera", track);
+    },
     /**
      * Rings one person at `people`. `isTheirs` knows all their computers: they may have declined on
      * another one. Answers with what went wrong, or null.
@@ -407,6 +424,11 @@ export function createHuddleCall(options: {
       return refusal?.detail ?? null;
     },
     retry: (sessionId: string) => live?.mesh.retry(sessionId),
+    sendData: (payload: string) => live?.mesh.sendData(payload),
+    onData: (listener: (from: PingHuddlePeer, payload: string) => void) => {
+      dataListeners.add(listener);
+      return () => void dataListeners.delete(listener);
+    },
     dismissNotice: () => state.call && update(state.call.sessionId, { notice: null }),
     dismissEnded: () => set({ ...state, ended: null }),
   };

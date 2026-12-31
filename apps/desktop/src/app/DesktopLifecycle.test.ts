@@ -107,6 +107,7 @@ function layerDesktopWindow(
     allowThreadPopout: () => Effect.void,
     allowStudioWindow: () => Effect.void,
     revealThreadPopout: () => Effect.void,
+    setThreadPopoutFullscreen: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
     workingThreadPopout: Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,

@@ -20,7 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PingFeature } from "@t3tools/contracts/pingFeatures";
+import type { PingFeature, PingFeatures } from "@t3tools/contracts/pingFeatures";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
@@ -97,6 +97,10 @@ import {
   bobConnection,
 } from "../../testkit/TeamRelayFakeRelay.ts";
 
+const ALL_PING_FEATURES_OFF = Object.fromEntries(
+  Object.keys(DEFAULT_SERVER_SETTINGS.pingFeatures).map((feature) => [feature, false]),
+) as PingFeatures;
+
 /** Server settings the chat reads on each use, changed by tests between steps. */
 const defaultChatSettings = {
   messagingReadReceipts: true,
@@ -104,7 +108,7 @@ const defaultChatSettings = {
   messagingAway: false,
   messagingDoNotDisturbFromStatus:
     DEFAULT_SERVER_SETTINGS.messagingDoNotDisturbFromStatus as ServerSettings["messagingDoNotDisturbFromStatus"],
-  pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures,
+  pingFeatures: ALL_PING_FEATURES_OFF,
 };
 const chatSettings = { ...defaultChatSettings };
 const turnOn = (...features: ReadonlyArray<PingFeature>) => {
@@ -1964,8 +1968,8 @@ describe("TeamRelayChat presence, typing and receipts", () => {
           const off = yield* look;
           expect(off.at).toBeLessThan(NOW + 100);
           expect(off.activityKnown).toBeUndefined();
-          const features = DEFAULT_SERVER_SETTINGS.pingFeatures;
-          chatSettings.pingFeatures = { ...features, sidebar: true };
+          const features = chatSettings.pingFeatures;
+          turnOn("sidebar");
           // It was read already to count what is unread, so knowing it costs no request.
           expect(yield* look).toEqual({ ...off, at: NOW + 100, activityKnown: true });
           const second = say(NOW + 200);

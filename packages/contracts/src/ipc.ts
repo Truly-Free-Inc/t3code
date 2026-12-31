@@ -1219,6 +1219,8 @@ export interface DesktopBridge {
   listHuddleScreens?: () => Promise<DesktopHuddleScreens>;
   /** This page's next `getDisplayMedia` captures the screen or window with this id. */
   pickHuddleScreen?: (id: string) => Promise<void>;
+  /** Enters or exits OS fullscreen on an open huddle/pop-out window by its frame name. */
+  setHuddleWindowFullscreen?: (name: string, fullscreen: boolean) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

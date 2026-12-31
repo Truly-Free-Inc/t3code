@@ -112,4 +112,14 @@ it("connects two browsers, and sends nothing of what is off", async () => {
   await expect.poll(ana.sent).toEqual([null, null, "video"]);
   // Without a new offer: the connection that was there carries it.
   expect(bob.peer()?.status).toBe("connected");
+
+  // Negotiated data channel delivers live screen annotations peer-to-peer.
+  const received: string[] = [];
+  bob.call.onData((_from, payload) => received.push(payload));
+  await expect
+    .poll(() => {
+      ana.call.sendData('{"_tag":"annotation-clear","screenSessionId":"ana"}');
+      return received.length;
+    })
+    .toBeGreaterThan(0);
 });
