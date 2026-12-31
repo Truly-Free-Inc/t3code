@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   phoneDraftValue,
+  phoneCurrentDrafts,
   pendingPhoneDrafts,
   phoneLaterImport,
   phoneDraftImport,
@@ -48,6 +49,21 @@ describe("phone Ping imports", () => {
       ).input,
     ).toMatchObject({ import: true, changes: [{ id: "g:work" }] });
   });
+});
+
+it("keeps a phone conflict over a pending save and hides an offline discard", () => {
+  const value = { text: "remote", attachments: [], updatedAt: 1 };
+  const saved = { "g:work": { id: "g:work", value, updatedAt: 1 } };
+  const pending = [
+    { id: "g:work", value: null },
+    { id: "g:other", value: { ...value, text: "pending" } },
+  ];
+  const conflict = { ...value, text: "mine", updatedAt: 3 };
+  const held = new Map([["g:other", conflict]]);
+  expect(phoneCurrentDrafts(saved, pending, held)).toEqual([{ id: "g:other", value: conflict }]);
+  held.clear();
+  expect(phoneCurrentDrafts(saved, pending, held)).toEqual([pending[1]]);
+  expect(phoneCurrentDrafts(null, pending, held)).toEqual([pending[1]]);
 });
 
 it("distinguishes a loaded empty draft document from one still loading", () => {

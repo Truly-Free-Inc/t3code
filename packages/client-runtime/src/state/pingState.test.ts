@@ -339,6 +339,40 @@ describe("Ping state on a client", () => {
     }),
   );
 
+  it.effect("falls back to phone mutes after ten seconds waiting for Sidebar alone", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const { ping, registry, config } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        update: () => Effect.die("unused"),
+      });
+      registry.set(config, configWith(true));
+      const choices = ping.pingNotifySynced(DESK, { includeSidebarMutes: true });
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(choices, (value) => Queue.offerUnsafe(seen, value), { immediate: true });
+      expect(yield* Queue.take(seen)).toBe("loading");
+      yield* TestClock.adjust("9 seconds");
+      expect(yield* Queue.size(seen)).toBe(0);
+      yield* TestClock.adjust("1 second");
+      expect(registry.get(choices)).toBeNull();
+      expect(yield* Queue.take(seen)).toBeNull();
+      yield* Queue.offer(events, {
+        _tag: "snapshot",
+        sync: "syncing",
+        docs: [
+          {
+            doc: "sidebar",
+            entries: [{ id: "mute:g:launch", value: { muted: true }, updatedAt: 1 }],
+          },
+        ],
+      });
+      expect(yield* Queue.take(seen)).toEqual({
+        muted: new Map([["g:launch", true]]),
+        prefs: null,
+      });
+    }),
+  );
+
   it.effect("asks nothing more while every flag is off, until one turns on", () =>
     Effect.gen(function* () {
       const asked = yield* Queue.unbounded<string>();
