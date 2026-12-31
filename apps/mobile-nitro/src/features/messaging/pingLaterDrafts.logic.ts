@@ -1,11 +1,85 @@
+import { toWireDraft, wireDraftId } from "@t3tools/client-runtime/state/ping-drafts";
 import {
   phoneDraftImport,
   phoneDraftValue,
   phoneLaterImport,
 } from "@t3tools/client-runtime/state/ping-mobile-messages";
-import type { PingLaterItem, PingStateEntries } from "@t3tools/contracts/pingState";
+import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
+import type {
+  PingDraft as StoredDraft,
+  PingLaterItem,
+  PingStateEntries,
+} from "@t3tools/contracts/pingState";
 
 export { phoneDraftImport, phoneDraftValue, phoneLaterImport };
+
+export interface SkippedDraftConflict {
+  readonly key: string;
+  readonly id: string;
+  readonly wire: StoredDraft;
+}
+
+function sameDraftContent(local: StoredDraft, remote: StoredDraft): boolean {
+  if (local.text !== remote.text) return false;
+  if (local.attachments.length !== remote.attachments.length) return false;
+  return local.attachments.every(
+    (attachment, index) => attachment.sha256 === remote.attachments[index]?.sha256,
+  );
+}
+
+/**
+ * Reconciles local `g:` drafts against the actual post-import `serverEntries` snapshot:
+ * deletes only confirmed matches, surfacing differing/tombstoned/lost drafts as conflicts.
+ */
+export function reconcileLocalDraftsAfterImport(
+  localDrafts: Iterable<readonly [string, PingDraft]>,
+  serverEntries: PingStateEntries<"drafts">,
+  now: number,
+): {
+  readonly confirmedKeys: ReadonlyArray<string>;
+  readonly conflicts: ReadonlyArray<SkippedDraftConflict>;
+} {
+  const confirmedKeys: string[] = [];
+  const conflicts: SkippedDraftConflict[] = [];
+  for (const [key, draft] of localDrafts) {
+    if (!key.startsWith("g:")) continue;
+    if (!draft.text && draft.attachments.length === 0) {
+      confirmedKeys.push(key);
+      continue;
+    }
+    const id = wireDraftId(key);
+    const wire = toWireDraft(draft, now);
+    const remote = serverEntries[id]?.value ?? null;
+    if (remote !== null && sameDraftContent(wire, remote)) {
+      confirmedKeys.push(key);
+    } else {
+      conflicts.push({ key, id, wire });
+    }
+  }
+  return { confirmedKeys, conflicts };
+}
+
+/**
+ * Clears only the submitted portion of a draft after Send or Schedule succeeds:
+ * preserves later typing/attachments (B4) and hidden synced attachments when Files is off (B9).
+ */
+export function clearSubmittedDraft(
+  current: PingDraft,
+  submitted: {
+    readonly text: string;
+    readonly attachmentShas: ReadonlySet<string>;
+    readonly clearAttachments: boolean;
+  },
+): Partial<PingDraft> {
+  const textUnchanged = current.text === submitted.text;
+  const remainingAttachments = submitted.clearAttachments
+    ? current.attachments.filter((attachment) => !submitted.attachmentShas.has(attachment.sha256))
+    : current.attachments;
+  return {
+    ...(textUnchanged ? { text: "", picked: [], alsoToChannel: undefined } : {}),
+    attachments: remainingAttachments,
+  };
+}
 
 export interface InAppPingAnnouncement {
   readonly key: string;
@@ -16,8 +90,7 @@ export interface InAppPingAnnouncement {
 
 /**
  * Selects newly due reminders (`notifiedBy === me`) and newly failed scheduled posts to announce
- * in-app, skipping entries older than `subscribedAt`, confidential items, and anything already
- * recorded in `seenReminders` / `announcedScheduled`.
+ * in-app. Never suppresses reminders for OS alarms since Nitro schedules none for Ping (B7).
  */
 export function collectNewDueAnnouncements(input: {
   readonly me: string;

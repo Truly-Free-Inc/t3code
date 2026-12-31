@@ -13,10 +13,12 @@ import type { M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  clearSubmittedDraft,
   collectNewDueAnnouncements,
   dueLaterReminders,
   phoneDraftImport,
   phoneLaterImport,
+  reconcileLocalDraftsAfterImport,
 } from "./pingLaterDrafts.logic.ts";
 import { buildNitroPingList, type NitroPingFlags } from "./pingNitroInbox.ts";
 import { accountConversationKeys } from "./pingSidebarStorage.logic.ts";
@@ -213,6 +215,85 @@ describe("Drafts one-time import and conflict preservation", () => {
       value: { text: "My unsent phone reply" },
     });
   });
+
+  it("preserves an unsent local draft as a conflict when its synced entry was removed (tombstone) (B1)", () => {
+    const local = new Map<string, PingDraft>([
+      ["g:general", { text: "Unsent phone text", attachments: [], picked: [] }],
+    ]);
+    const entries: PingStateEntries<"drafts"> = {
+      "g:general": { id: "g:general", value: null, updatedAt: NOW_MS - 1_000 },
+    };
+
+    const { confirmedKeys: tombstoneConfirmed, conflicts } = reconcileLocalDraftsAfterImport(
+      local.entries(),
+      entries,
+      NOW_MS,
+    );
+    expect(tombstoneConfirmed).toEqual([]);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]).toMatchObject({
+      key: "g:general",
+      id: "g:general",
+      wire: { text: "Unsent phone text" },
+    });
+
+    // When an import returns Success but another computer's newer text won, keep as conflict (B1).
+    const postImportEntries: PingStateEntries<"drafts"> = {
+      "g:general": {
+        id: "g:general",
+        value: { text: "Newer desktop text", attachments: [], mentions: [], updatedAt: NOW_MS },
+        updatedAt: NOW_MS,
+      },
+      "g:synced-ok": {
+        id: "g:synced-ok",
+        value: { text: "Exact match", attachments: [], mentions: [], updatedAt: NOW_MS },
+        updatedAt: NOW_MS,
+      },
+    };
+    const both = new Map<string, PingDraft>([
+      ["g:general", { text: "Unsent phone text", attachments: [], picked: [] }],
+      ["g:synced-ok", { text: "Exact match", attachments: [], picked: [] }],
+    ]);
+    const reconciled = reconcileLocalDraftsAfterImport(both.entries(), postImportEntries, NOW_MS);
+    expect(reconciled.confirmedKeys).toEqual(["g:synced-ok"]);
+    expect(reconciled.conflicts.map((c) => c.key)).toEqual(["g:general"]);
+  });
+});
+
+describe("clearSubmittedDraft (B4, B9)", () => {
+  it("preserves later typing and newly added attachments after scheduling or sending (B4)", () => {
+    const fileA = { sha256: "a".repeat(64), name: "a.txt", mime: "text/plain", size: 10 };
+    const fileB = { sha256: "b".repeat(64), name: "b.txt", mime: "text/plain", size: 20 };
+    const current: PingDraft = {
+      text: "Hello world + typed while saving",
+      picked: [],
+      attachments: [fileA, fileB],
+      alsoToChannel: true,
+    };
+    const patch = clearSubmittedDraft(current, {
+      text: "Hello world",
+      attachmentShas: new Set([fileA.sha256]),
+      clearAttachments: true,
+    });
+    expect(patch.text).toBeUndefined();
+    expect(patch.attachments).toEqual([fileB]);
+  });
+
+  it("preserves hidden synced attachments when sending text with Files turned off (B9)", () => {
+    const fileA = { sha256: "a".repeat(64), name: "a.txt", mime: "text/plain", size: 10 };
+    const current: PingDraft = {
+      text: "Hello world",
+      picked: [],
+      attachments: [fileA],
+    };
+    const patch = clearSubmittedDraft(current, {
+      text: "Hello world",
+      attachmentShas: new Set(),
+      clearAttachments: false,
+    });
+    expect(patch.text).toBe("");
+    expect(patch.attachments).toEqual([fileA]);
+  });
 });
 
 describe("In-app reminder and failed scheduled send delivery", () => {
@@ -295,6 +376,37 @@ describe("In-app reminder and failed scheduled send delivery", () => {
 
     const due = dueLaterReminders(later, NOW_MS + 5_000);
     expect(due.map((item) => item.id)).toEqual(["new-due", "old-due"]);
+  });
+
+  it("still announces an imported reminder in-app without OS-alarm suppression (B7)", () => {
+    const subscribedAt = NOW_MS;
+    const remindAt = NOW_MS + 1_000;
+    const later: PingStateEntries<"later"> = {
+      "imported-rem": {
+        id: "imported-rem",
+        value: {
+          conversationKey: "g:general",
+          eventId: "imported-rem",
+          text: "Follow up",
+          createdAt: NOW_MS - 10_000,
+          state: "in_progress",
+          remindAt,
+          notifiedBy: ME,
+        },
+        updatedAt: subscribedAt + 1_000,
+      },
+    };
+
+    const notices = collectNewDueAnnouncements({
+      me: ME,
+      subscribedAt,
+      later,
+      scheduled: null,
+      seenReminders: new Map(),
+      announcedScheduled: new Set(),
+    });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ kind: "reminder", text: "Follow up" });
   });
 });
 

@@ -206,20 +206,30 @@ function ConversationInbox(props: {
   const revealed = useRevealedSections(scope);
 
   const [filter, setFilter] = useState("all");
+  const [draftsTabRequest, setDraftsTabRequest] = useState<{
+    readonly tab: "drafts" | "scheduled" | "sent";
+    readonly seq: number;
+  }>({ tab: "drafts", seq: 0 });
   const [editor, edit] = useState<NitroSectionEdit | null>(null);
   const [emojiAdminOpen, setEmojiAdminOpen] = useState(false);
 
   usePingViewRequests((requested) => {
     setEmojiAdminOpen(false);
     edit(null);
+    if (requested === "scheduled") {
+      setDraftsTabRequest((prev) => ({ tab: "scheduled", seq: prev.seq + 1 }));
+      setFilter("drafts");
+      return;
+    }
     setFilter(requested);
   });
 
-  const open = (conversationKey: string, thread?: string) =>
+  const open = (conversationKey: string, thread?: string, messageId?: string) =>
     navigation.navigate("MessagingConversation", {
       environmentId,
       conversationKey,
       ...(thread ? { thread } : {}),
+      ...(messageId ? { messageId } : {}),
     });
 
   const rawRows = pingInbox(
@@ -244,7 +254,7 @@ function ConversationInbox(props: {
 
   useNitroPingSidebarImport(environmentId, scope, synced, prefs, overview);
   useNitroPingLaterSync({ environmentId, scope, overview, activity, prefs });
-  useNitroReminderDelivery(environmentId, overview.me, prefs);
+  useNitroReminderDelivery(environmentId, overview.me);
 
   const list = buildNitroPingList({
     rows: allRows,
@@ -477,13 +487,15 @@ function ConversationInbox(props: {
             <PingLaterView
               environmentId={environmentId}
               overview={overview}
-              onOpen={(conversationKey) => open(conversationKey)}
+              onOpen={(conversationKey, messageId) => open(conversationKey, undefined, messageId)}
             />
           ) : activeCustomView === "drafts" ? (
             <PingDraftsView
+              key={`drafts:${draftsTabRequest.seq}`}
               environmentId={environmentId}
               overview={overview}
               activity={activity}
+              initialTab={draftsTabRequest.seq > 0 ? draftsTabRequest.tab : undefined}
               onOpen={open}
             />
           ) : activeCustomView === "files" ? (

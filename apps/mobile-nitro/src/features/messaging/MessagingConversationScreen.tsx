@@ -44,7 +44,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -76,6 +76,7 @@ import {
 } from "./PingConversationTabsView.tsx";
 import { downloadAndSharePingAttachment, previewPingAttachment } from "./pingFilesTransfer.ts";
 import {
+  buildConversationNavMenu,
   buildThreadFollowIndex,
   confirmDeletePingMessage,
   findOrLoadConversationMessage,
@@ -154,7 +155,8 @@ function Conversation(props: {
   readonly rootId: string | null;
 }) {
   const { environmentId, conversation, overview, rootId } = props;
-  const { focusComposer } = useRoute().params as DetailRoutes["MessagingConversation"];
+  const { focusComposer, messageId: initialMessageId } = useRoute()
+    .params as DetailRoutes["MessagingConversation"];
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -291,7 +293,10 @@ function Conversation(props: {
         : null,
     [confidential, groupId, items, overview, rootId, threadsDoc, threadsOn],
   );
-  const pinnedIds = useMemo(() => (channel?.pins ? new Set(channel.pins) : null), [channel?.pins]);
+  const pinnedIds = useMemo(
+    () => (filesOn && channel !== undefined ? new Set(channel.pins ?? []) : null),
+    [channel, filesOn],
+  );
 
   const savedIds = new Set(
     (laterMessages.later ? laterMessages.syncedSaved : prefs.savedMessages).map(
@@ -460,6 +465,16 @@ function Conversation(props: {
     showBriefToast(m(msg("Could not find that message in this conversation.")));
   };
 
+  const jumpedInitialMessage = useRef<string | null>(null);
+  const runInitialJump = useEffectEvent((targetId: string) => void jumpToMessage(targetId));
+  useEffect(() => {
+    if (!initialMessageId || newest === null || jumpedInitialMessage.current === initialMessageId) {
+      return;
+    }
+    jumpedInitialMessage.current = initialMessageId;
+    runInitialJump(initialMessageId);
+  }, [initialMessageId, newest]);
+
   const searchConversation = async (
     query: string,
   ): Promise<ReadonlyArray<TeamRelayChatSearchHit>> => {
@@ -557,6 +572,7 @@ function Conversation(props: {
         prefs={synced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs}
         isMutedOverride={isMuted}
         isPinnedOverride={isPinned}
+        syncedMuteOnly={sidebarOn}
         initialSearchQuery={initialSearchQuery}
         onClose={() => {
           setSettingsOpen(false);
@@ -632,71 +648,20 @@ function Conversation(props: {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: rootId === null ? title : m(msg({ context: "screen title" })`Thread`) }}
-        menu={
-          rootId === null
-            ? {
-                title: m(msg("Conversation settings")),
-                items: [
-                  {
-                    id: "settings",
-                    icon: "magnifyingglass",
-                    title: m(msg("Conversation settings & search")),
-                    onPress: () => setSettingsOpen(true),
-                  },
-                  {
-                    id: "mute",
-                    icon: isMuted ? "bell" : "bell.slash",
-                    title: isMuted ? m(msg("Unmute")) : m(msg("Mute")),
-                    onPress: toggleMute,
-                  },
-                  ...(canSummarize
-                    ? [
-                        {
-                          id: "summarize",
-                          icon: "sparkles",
-                          title: m(msg("Summarize")),
-                          onPress: () => setSummaryOpen(true),
-                        },
-                      ]
-                    : []),
-                  {
-                    id: "pin",
-                    icon: isPinned ? "pin.slash" : "pin",
-                    title: isPinned ? m(msg("Unpin conversation")) : m(msg("Pin conversation")),
-                    onPress: togglePin,
-                  },
-                ],
-              }
-            : openThreadFollow.available || canSummarize
-              ? {
-                  title: m(msg("Thread options")),
-                  items: [
-                    ...(openThreadFollow.available
-                      ? [
-                          {
-                            id: "follow",
-                            icon: openThreadFollow.following ? "bell.slash" : "bell",
-                            title: openThreadFollow.following
-                              ? m(msg("Unfollow thread"))
-                              : m(msg("Follow thread")),
-                            onPress: openThreadFollow.toggle,
-                          },
-                        ]
-                      : []),
-                    ...(canSummarize
-                      ? [
-                          {
-                            id: "summarize",
-                            icon: "sparkles",
-                            title: m(msg("Summarize thread")),
-                            onPress: () => setSummaryOpen(true),
-                          },
-                        ]
-                      : []),
-                  ],
-                }
-              : undefined
-        }
+        menu={buildConversationNavMenu({
+          rootId,
+          isMuted,
+          isPinned,
+          canSummarize,
+          threadFollowAvailable: openThreadFollow.available,
+          threadFollowing: openThreadFollow.following,
+          onOpenSettings: () => setSettingsOpen(true),
+          onToggleMute: toggleMute,
+          onTogglePin: togglePin,
+          onOpenSummary: () => setSummaryOpen(true),
+          onToggleThreadFollow: openThreadFollow.toggle,
+          m,
+        })}
       />
 
       {huddlesOn && rootId === null && channel !== undefined && !confidential ? (
@@ -831,6 +796,7 @@ function Conversation(props: {
                 canPin={canPinHere}
                 showAttachmentPreviews={showAttachmentPreviews}
                 linkPreviews={linkPreviews}
+                canHideLinkPreviews={!readOnly && !mustJoin && item.message.author === overview.me}
                 onRemind={
                   laterMessages.remind && !confidential
                     ? () =>
