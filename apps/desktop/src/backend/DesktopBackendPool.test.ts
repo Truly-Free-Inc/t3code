@@ -278,6 +278,7 @@ function layerPool(
           handleBackendNotReady: Effect.void,
           flushMainWindowBounds: Effect.void,
           prepareCaptureReveal: Effect.void,
+          activateForCapture: Effect.void,
           dispatchMenuAction: () => Effect.die("unexpected menu action"),
           dispatchSnapShotEvent: () => Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
@@ -285,6 +286,7 @@ function layerPool(
           allowStudioWindow: () => Effect.void,
           revealThreadPopout: () => Effect.void,
           threadPopout: () => Effect.succeedNone,
+          workingThreadPopout: Effect.succeedNone,
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
           syncAppearance: Effect.void,
