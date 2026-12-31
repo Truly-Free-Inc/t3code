@@ -14,6 +14,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import { expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
+import * as TandemVoice from "../desktopControl/TandemVoice.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
@@ -314,4 +316,35 @@ it.effect(
           }),
       );
     }),
+);
+
+it.effect("a reply read aloud looks only for the files of the voice that reads it", () =>
+  Effect.gen(function* () {
+    const checked: Array<string> = [];
+    yield* withService(
+      { isReady: (file) => Effect.sync(() => checked.push(file.filename) > 0) },
+      (service) =>
+        Effect.gen(function* () {
+          const voice = yield* TandemVoice.TandemVoice;
+          expect(yield* voice.enabled).toBe(true);
+          expect(yield* voice.speaker(false)).toMatchObject({ engine: "kokoro" });
+          expect(checked).toEqual([
+            "Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf",
+            AUDIO_CPP_ESPEAK_DATA.filename,
+          ]);
+        }).pipe(
+          Effect.provide(
+            TandemVoice.layer.pipe(
+              Layer.provide(Layer.succeed(LocalSpeechSynthesis.LocalSpeechSynthesis, service)),
+              Layer.provide(
+                ServerSettingsService.layerTest({
+                  tandemVoiceReplies: true,
+                  tandemVoiceEngine: "kokoro",
+                }),
+              ),
+            ),
+          ),
+        ),
+    );
+  }),
 );
