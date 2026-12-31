@@ -190,6 +190,8 @@ export interface PersonSession {
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
   readonly membership: Effect.Effect<Membership, TeamRelayError>;
   readonly channelReadAt: (id: string) => number;
+  /** Tells whether a message mentions this person by mentioning everyone. */
+  readonly groupMentioned: Effect.Effect<(event: NostrEvent) => boolean>;
   /** The words that count as a mention of this person when a channel message has one. */
   readonly countKeywords: (keywords: ReadonlyArray<string>) => Effect.Effect<void>;
   /** Held while an edit is built from the message's newest one and published. */
@@ -2522,6 +2524,13 @@ const make = Effect.gen(function* () {
       connection: s.connection,
       editing: s.editing,
       channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
+      groupMentioned: chatSettings.pipe(
+        Effect.map(
+          ({ mentions }) =>
+            (event) =>
+              mentions && groupMentionReached(s, event.id, groupMentionOf(event)),
+        ),
+      ),
       countKeywords: (keywords) =>
         Effect.suspend(() => {
           const key = keywords.join("\n");

@@ -17,6 +17,7 @@ import {
   ALICE_LAPTOP,
   ALICE,
   ALICE_LAPTOP_KEY,
+  BOB,
   bobConnection,
   CAROL,
   CAROL_KEY,
@@ -910,6 +911,19 @@ describe("PingState", () => {
         expect(pingStateValue(yield* ping.read("later"), "item-1")).toEqual(
           change.changes[0].value,
         );
+      }),
+    ),
+  );
+
+  it.effect("keeps a draft out of the documents of someone who signed in after it was typed", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping } = yield* openComputer(fake, ALICE_KEY);
+        const refused = yield* Effect.flip(ping.update({ ...draft("g:general"), me: BOB }));
+        expect(refused.reason).toBe("refused");
+        expect(yield* ping.read("drafts")).toEqual({});
+        yield* ping.update({ ...draft("g:general"), me: ALICE });
+        expect(Object.keys(yield* ping.read("drafts"))).toEqual(["g:general"]);
       }),
     ),
   );

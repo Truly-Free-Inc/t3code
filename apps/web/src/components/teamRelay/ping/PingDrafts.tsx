@@ -26,7 +26,7 @@ export function PingDraftsPage() {
 
 function Drafts({ environmentId, overview }: PageProps) {
   const gt = useGT();
-  const { drafts, scheduled, saveDrafts } = usePingActions(environmentId);
+  const { drafts, scheduled, saveDrafts } = usePingActions(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(pingScope(environmentId, overview.me)));
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
   const entries = useAtomValue(

@@ -321,6 +321,11 @@ const make = Effect.gen(function* () {
         detail: "Confidential messages stay on this device.",
       });
     const saved = yield* connected;
+    if (input.me !== undefined && input.me !== saved.me)
+      return yield* new TeamRelayError({
+        reason: "refused",
+        detail: "Someone else is signed in to Ping on this computer now.",
+      });
     if (input.doc === "scheduled") {
       const error = checkSchedule(saved, input);
       if (error) return yield* error;

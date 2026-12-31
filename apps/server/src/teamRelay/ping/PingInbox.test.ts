@@ -29,6 +29,7 @@ import { KIND, signEvent, type NostrEvent } from "../nostr.ts";
 import * as PingState from "./PingState.ts";
 import { bookmarkDraft, bookmarkRemoveDraft } from "./PingFilesBookmarks.ts";
 import { make, notification, read } from "./PingInbox.ts";
+import { groupMentionTags } from "./pingMentions.ts";
 
 const setup = Effect.fnUntraced(function* (enabled = true) {
   const relay = yield* makeFakeRelay({
@@ -46,7 +47,7 @@ const setup = Effect.fnUntraced(function* (enabled = true) {
         relay.socket,
         ServerSettings.ServerSettingsService.layerTest({
           teamRelayUrl: RELAY_URL,
-          pingFeatures: { activity: enabled, threads: enabled },
+          pingFeatures: { activity: enabled, threads: enabled, mentions: enabled },
         }),
         memorySecrets(new Map([["team-relay-nostr-key", ALICE_KEY]])),
       ),
@@ -196,6 +197,33 @@ it.effect(
       expect(yield* incoming(other, false)).toMatchObject({ inThread: true });
       expect(yield* incoming(mention, false)).toMatchObject({ inThread: true });
     }),
+);
+
+it.effect("lists a mention of the whole channel, and one of whoever is online only then", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW * 1000);
+    const { relay, chat, state } = yield* setup();
+    const bob = yield* bobConnection(relay);
+    const post = Effect.fnUntraced(function* (kind: number, content: string, tags: string[][]) {
+      const event = signEvent(BOB_KEY, {
+        kind,
+        content,
+        tags: [["h", "general"], ...tags],
+        created_at: NOW,
+      });
+      yield* bob.publish(event);
+      return event.id;
+    });
+    yield* post(KIND.groupCreate, "", [["p", ALICE]]);
+    const everyone = yield* post(KIND.chat, "@channel hi", groupMentionTags("channel", []));
+    yield* post(KIND.chat, "@here anyone?", groupMentionTags("here", []));
+    yield* post(KIND.chat, "Reply", [["e", everyone, "", "root"]]);
+    const listed = (yield* read(chat, state, { view: "activity" })).activity;
+    expect(listed.map(({ id, kind }) => ({ id, kind }))).toEqual([
+      { id: everyone, kind: "mention" },
+    ]);
+    expect((yield* read(chat, state, { view: "threads" })).threads).toEqual([]);
+  }),
 );
 
 it.effect("refreshes an open inbox on a new mention without a channel page", () =>
