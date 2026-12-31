@@ -29,6 +29,7 @@ import * as TandemCallSource from "./TandemCallSource.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
+import * as TandemReplyTurns from "./TandemReplyTurns.ts";
 import * as TandemRules from "./TandemRules.ts";
 import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
@@ -1305,6 +1306,100 @@ it.effect("the call replies once to the same words, and not while a bubble speak
     assert.include((yield* report).text, "It is ready for Sam.");
     assert.deepStrictEqual(yield* Queue.takeAll(replies), ["It is 51."]);
   }).pipe(Effect.scoped),
+);
+
+/** The session's replies in a voice that says 15 characters a second, and when it began each. */
+const saidAloud = Effect.fnUntraced(function* ({
+  session,
+}: Pick<Effect.Success<typeof makeSession>, "session">) {
+  const said: Array<{ readonly text: string; readonly at: number }> = [];
+  let sounds = Effect.void;
+  const turns = yield* TandemReplyTurns.make({
+    voice: {
+      say: Effect.fnUntraced(function* (text) {
+        said.push({ text, at: yield* Clock.currentTimeMillis });
+        sounds = Effect.sleep((text.length / 15) * 1000);
+        return { spoken: true };
+      }),
+      idle: Effect.suspend(() => sounds),
+      stop: Effect.void,
+    },
+    player: undefined,
+    wanted: () => Effect.succeed(true),
+    card: () => Effect.void,
+  });
+  yield* session.outputs.pipe(
+    Stream.runForEach((output) =>
+      output.kind === "reply"
+        ? turns.say({
+            ...output,
+            isBubble: false,
+            aloud: false,
+            onCard: true,
+            told: (aloud) => session.told(output.text, aloud),
+          })
+        : Effect.void,
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  return said;
+});
+
+/** Real use of 2026-12-30: when each answer came, what it had read, and how long it was. */
+const ANSWERS = [
+  [9.21, 6, 24],
+  [9.79, 7, 41],
+  [10.29, 8, 14],
+  [12.71, 11, 41],
+  [13.35, 12, 51],
+  [15.23, 13, 78],
+  [16.17, 14, 105],
+  [17.32, 15, 53],
+  [18.01, 16, 52],
+  [19.73, 18, 134],
+  [20.82, 21, 127],
+  [21.99, 24, 131],
+  [23.18, 27, 130],
+  [24.36, 30, 131],
+  [25.18, 32, 54],
+  [27.76, 38, 127],
+  [29.4, 41, 131],
+  [30.92, 43, 80],
+  [32.18, 45, 170],
+  [34.6, 47, 179],
+  [36.31, 50, 144],
+] as const;
+
+it.effect("21 answers in one sentence are all said, unless the call says each is complete", () =>
+  Effect.gen(function* () {
+    const saidAfter = Effect.fnUntraced(function* (complete?: true) {
+      const made = yield* texting;
+      const said = yield* saidAloud(made);
+      const start = yield* Clock.currentTimeMillis;
+      for (const [index, [at, rev, length]] of ANSWERS.entries()) {
+        const now = yield* Clock.currentTimeMillis;
+        yield* TestClock.adjust(Math.round(start + (at - ANSWERS[0][0]) * 1000 - now));
+        yield* made.hears("c1", rev, `what is ${"very ".repeat(index)}late`, { utterance: 2 });
+        const answer = reply(`${index + 1}`.padEnd(length, "."));
+        yield* made.decides("c1", `r${rev}`, rev, { ...answer, ...(complete && { complete }) });
+      }
+      const ended = yield* Clock.currentTimeMillis;
+      yield* TestClock.adjust("5 minutes");
+      return {
+        answers: said.map(({ text }) => parseInt(text)),
+        late: said.filter(({ at }) => at > ended).length,
+      };
+    });
+    // Each can be only an addition to those before it, so nothing may be lost.
+    const unmarked = yield* saidAfter().pipe(Effect.scoped);
+    assert.deepStrictEqual(
+      unmarked.answers,
+      ANSWERS.map((_, index) => index + 1),
+    );
+    const complete = yield* saidAfter(true).pipe(Effect.scoped);
+    assert.strictEqual(complete.answers.at(-1), 21);
+    assert.isAtMost(complete.late, 1);
+  }),
 );
 
 it.effect("an instruction the call is still hearing is approved as it ended", () =>

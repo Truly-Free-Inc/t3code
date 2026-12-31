@@ -171,6 +171,11 @@ export const TandemAction = Schema.Union([
     text: Schema.String,
     /** Clears the replies and callouts of the subject before. */
     subjectChanged: Schema.optionalKey(Schema.Boolean),
+    /**
+     * Only from a call that knew which of its replies wait to be said: this one holds all that they
+     * said, so they aren't said any more. Without it a reply can be just an addition to them.
+     */
+    complete: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ kind: Schema.Literal("listen"), state: TandemListeningState }),
   Schema.Struct({ kind: Schema.Literal("ignore") }),
