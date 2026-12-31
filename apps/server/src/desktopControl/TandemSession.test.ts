@@ -175,7 +175,10 @@ it.effect("knows what a yes answers that the thread asked for before the pill le
     );
     const clear = { action: "send", what: "the notes", to: "Kim", words: "yes" } as const;
     yield* decide({ actions: [{ kind: "start", goal: "Send the notes to Kim", clear }] });
-    assert.include((yield* Queue.take(launches)).approved, "send (Kim): the notes");
+    // The thread asked in its own words, and no step was open that a bare "yes" could be for.
+    assert.isUndefined((yield* Queue.take(launches)).approved);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval?.what === "the notes" && approval.approved === undefined);
     // Decided on, so it is not brought up again.
     yield* says("u3", "and what's the weather");
     assert.deepStrictEqual((yield* packet)?.thread, []);

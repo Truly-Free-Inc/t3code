@@ -246,10 +246,24 @@ export const make = Effect.gen(function* () {
   });
   /** Since when each question is in front, as an earlier yes is no answer to it. */
   const askedSince = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  /** The same for a step of each kind, which stays once none is left. */
+  const kindSince = yield* Ref.make<
+    ReadonlyMap<TandemIrreversibleAction, { readonly at: number; readonly waits: boolean }>
+  >(new Map());
   const noteQuestions = Effect.gen(function* () {
     const at = yield* Clock.currentTimeMillis;
-    const open = TandemBoardLogic.openQuestions(yield* SubscriptionRef.get(state));
+    const now = yield* SubscriptionRef.get(state);
+    const open = TandemBoardLogic.openQuestions(now);
     yield* Ref.update(askedSince, (all) => new Map(open.map((id) => [id, all.get(id) ?? at])));
+    const kinds = new Set(TandemBoardLogic.waitingKinds(now));
+    yield* Ref.update(kindSince, (all) => {
+      const next = new Map([...all].map(([kind, one]) => [kind, { ...one, waits: false }]));
+      for (const kind of kinds) {
+        const before = all.get(kind);
+        next.set(kind, { at: before?.waits === true ? before.at : at, waits: true });
+      }
+      return next;
+    });
   });
 
   /** What is said now can answer the steps that wait now, also once they are gone. */
@@ -687,6 +701,7 @@ export const make = Effect.gen(function* () {
     const approving = TandemTranscript.cutAt(TandemTranscript.withoutPast(words), stopNow);
     const seen = yield* approvals.seen;
     const questionsSince = yield* Ref.get(askedSince);
+    const kindsSince = yield* Ref.get(kindSince);
     const context: TandemBoardLogic.ApplyContext = {
       now: yield* nowIso,
       rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
@@ -706,7 +721,10 @@ export const make = Effect.gen(function* () {
         const latest = from === undefined ? at : Math.min(at, startedAt + read.heard.audioMs);
         return {
           seen: (approvalId) => seen(approvalId, latest),
-          isEarly: (approvalId) => latest < (questionsSince.get(approvalId) ?? -Infinity),
+          isEarly: (approvalId, action) => {
+            const kind = action && kindsSince.get(action);
+            return latest < (questionsSince.get(approvalId) ?? kind?.at ?? -Infinity);
+          },
           stale: TandemReading.reached(end, read.changedFrom),
           unsettled: end,
           read: Math.min(read.words, read.changedFrom ?? read.words),

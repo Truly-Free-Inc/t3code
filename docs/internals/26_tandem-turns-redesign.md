@@ -342,9 +342,11 @@ before the handler):
 - **A yes answers only the question that was open on the board when it was said,** and none that
   waited behind it. An earlier one leaves
   the question open. When its card came on screen doesn't matter, as that is reported a moment late.
-  An approval that the
-  model calls an instruction is taken for a request of its own, so an early "yes" labelled that way
-  still counts on the fallback, and on the call goes to the question described below.
+  An approval that the model calls an instruction is taken for a request of its own, unless its
+  quote holds only words of an answer ("yes", "um, okay"). That names no step, so it is a spoken yes
+  whatever the label: from before the step was asked about, it leaves the question open. The words
+  are a list in English. Others, as an early "do it", still count on the fallback, and on the call
+  go to the question described below.
 - **A yes reaches the bubble in the user's words** when the question changed after it was shown. With
   "yes, send the one to Sam" the model makes a question about two people one about Sam, so the
   bubble gets what was asked, the answer and what it is now, and does what was answered.

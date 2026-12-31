@@ -2726,6 +2726,43 @@ it.effect.each([
     }).pipe(Effect.scoped),
 );
 
+it.effect.each(
+  (["the step's bubble", "a new bubble", "the request's own bubble"] as const).flatMap((where) => [
+    { where, words: "yes", counts: false },
+    { where, words: "um, okay —", counts: false },
+    { where, words: "send it to Sam", counts: true },
+    { where, words: "yes, send it to Sam", counts: true },
+  ]),
+)("words from before the step, taken for clear, approve it in $where: $words, $counts", (one) =>
+  Effect.gen(function* () {
+    const { hears, decides, frame, told, meantAsked, session, launched } = yield* texting;
+    yield* TestClock.adjust("10 seconds");
+    yield* hears("c1", 100, one.words, { utterance: 2, final: true });
+    yield* decides("c1", "d2", 100, KEEP);
+    yield* TestClock.adjust("5 seconds");
+    const clear = { ...SEND_SAM, words: one.words };
+    if (one.where === "the step's bubble") {
+      yield* decides("c1", "d3", 100, ...clearly(undefined, one.words));
+      yield* decides("c1", "d4", 100, ...clearly(undefined, one.words));
+    } else if (one.where === "a new bubble") {
+      // The one it replaces came after those words too.
+      if (!one.counts) yield* decides("c1", "d3", 100, ask());
+      yield* decides("c1", "d4", 100, { kind: "start", goal: "Tell Sam", clear });
+      yield* Queue.take(launched);
+    } else {
+      const slip = { action: "Send", target: "Sam", status: "Texting", clear };
+      const heard = { rev: 100, settled: 4, tentative: false, audioMs: 10_000 };
+      yield* frame("c1", { type: "decision", decision: { id: "d3", heard, actions: [], slip } });
+      yield* frame("c1", { type: "decision", decision: { id: "d4", heard, actions: [], slip } });
+    }
+    yield* told;
+    assert.strictEqual(yield* Queue.size(meantAsked), 0);
+    const { approval } = (yield* session.board).bubbles.at(-1)!;
+    assert.strictEqual(approval?.what, SEND_SAM.what);
+    assert.strictEqual(approval?.approved !== undefined, one.counts);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a yes for a question that was then closed doesn't answer the one behind it", () =>
   Effect.gen(function* () {
     const { hears, decides, told, approvals, session } = yield* texting;

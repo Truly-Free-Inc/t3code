@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/contracts/tandemSession";
 
 import * as Records from "./TandemApprovalRecords.ts";
+import { isBareAnswer } from "./TandemRelevance.ts";
 import { correctionText } from "./TandemRules.ts";
 import * as TandemSpans from "./TandemSpans.ts";
 import type * as TandemTranscript from "./TandemTranscript.ts";
@@ -638,7 +639,7 @@ const askedClearly = (
     given: true,
   });
   if (ground === undefined) return { state: asked, effects: applied.effects };
-  const { state, told } = instruct(asked, bubbleId, step, ground, decisionId, context);
+  const { state, told } = instruct(asked, bubbleId, step, step.words, ground, decisionId, context);
   if (told === undefined) return { state, effects: applied.effects };
   const starts = (effect: SessionEffect) =>
     effect.kind === "launch" && effect.bubbleId === bubbleId ? effect : undefined;
@@ -713,11 +714,15 @@ const withAnswer = (
     ? before
     : { ...now, answers: [...now.answers, { via, decisionId, from, words, by, spans }] };
 
-/** An instruction for a step, which is an answer when such a step waited already. */
+/**
+ * An instruction for a step, which is an answer when such a step waited already. A bare "yes" names
+ * no step, so it can be nothing else, or one from before the step could approve it.
+ */
 const instruct = (
   state: SessionState,
   bubbleId: string,
   step: Records.Step,
+  quote: string | undefined,
   ground: TandemTranscript.Ground,
   decisionId: string,
   context: ApplyContext,
@@ -729,10 +734,13 @@ const instruct = (
     Records.answersOne(approvals, bubbleId, step, context.waiting ?? NONE_WAITING, anyBubble) ||
     (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
   const id = Records.pendingFor(approvals, step)?.approval.id;
+  const isYes = quote !== undefined && isBareAnswer(quote);
+  const isEarly = id !== undefined && context.yes?.(ground).isEarly?.(id, step.action) === true;
+  if (isYes && (!answers || isEarly)) return { state, told: undefined };
   // "Yes, and text Kim the notes" still asks for Kim's, but its "yes" alone doesn't.
   const used =
     isQuoteUsed(state, ground, decisionId, id) ||
-    (answers && isUsed(state, "instruction", ground, decisionId, id));
+    (answers && isUsed(state, isYes ? "spoken-yes" : "instruction", ground, decisionId, id));
   if (used) return { state, told: undefined };
   const grounds = instructed(context, ground, answers);
   const given = approve(state, bubbleId, "instruction", grounds, step);
@@ -870,7 +878,7 @@ const applyAction = (
         const ground = step && groundFor(state, step, action.words, context).ground;
         // No words for it that are new enough, so the question stays.
         if (step === undefined || ground === undefined) return unchanged;
-        const given = instruct(state, bubble.id, step, ground, decisionId, context);
+        const given = instruct(state, bubble.id, step, action.words, ground, decisionId, context);
         return tellApproved(given.state, bubble.id, given.told, decisionId);
       }
       const open = Records.asking(approvals);

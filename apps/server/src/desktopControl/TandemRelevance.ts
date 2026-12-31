@@ -46,6 +46,14 @@ const ECHO_SHARE = 0.8;
 const SPEAKING_MS_PER_WORD = 450;
 const ECHO_AFTER_MS = 2_000;
 
+/** Only words of answers, as "um, yes": they name no step, so they can only answer a question. */
+export const isBareAnswer = (text: string) => {
+  const words = split(text)
+    .map(wordKey)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word));
+  return words.length > 0 && words.every((word) => acknowledges.has(word) || hesitates.has(word));
+};
+
 /** What Tandem last told the user. */
 export interface Told {
   readonly asked: boolean;

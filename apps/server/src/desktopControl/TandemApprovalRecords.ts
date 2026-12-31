@@ -567,8 +567,11 @@ export interface Grounds {
   readonly by?: By;
   /** The version on screen as the user said yes. */
   readonly seen?: (approvalId: string) => number | undefined;
-  /** It was said before that question was there, so it answers something else. */
-  readonly isEarly?: (approvalId: string) => boolean;
+  /**
+   * It was said before that question was there, so it answers something else. With `action`, for a
+   * step nobody was asked about yet: before any question that it can take the place of.
+   */
+  readonly isEarly?: (approvalId: string, action?: TandemIrreversibleAction) => boolean;
   /** Words up to here can still change, and it counts once they no longer can. */
   readonly unsettled?: number | undefined;
   /** How far the model has read, where that is not up to `unsettled`. */
