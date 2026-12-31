@@ -172,7 +172,8 @@ it.effect("what the call hears is the pill's words, and replies play where the m
 
     const heard = yield* tandem.prompts.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
     yield* Effect.yieldNow;
-    const call = { callId: "c", rev: 3, settled: 1, audioMs: 900 };
+    const words = [[200, 500, 700], null] as const;
+    const call = { callId: "c", rev: 3, settled: 1, audioMs: 900, words };
     yield* app.say({ event: "transcript", id: "c:1", text: "Open", quietMs: 300, call });
     yield* app.say({
       event: "utterance",

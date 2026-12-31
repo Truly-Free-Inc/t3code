@@ -1,6 +1,8 @@
 import type { TandemHeard } from "@t3tools/contracts/tandemSession";
+import type { HeardByCall } from "@t3tools/contracts/tandemSurface";
 
 import { spentAt, type Use } from "./TandemApprovalRecords.ts";
+import type { Span, Spans } from "./TandemSpans.ts";
 
 /** How much of the talk an ask carries. */
 export const WINDOW_MS = 30_000;
@@ -9,7 +11,9 @@ const SETTLED_AFTER = 2;
 
 interface Word {
   readonly text: string;
+  /** When it was said, or else when it was first heard. */
   readonly at: number;
+  readonly span?: Span | undefined;
   readonly unchanged: number;
   /** The utterance it belongs to. */
   readonly source: string;
@@ -73,6 +77,9 @@ export const hear = (
     readonly keep?: number | undefined;
     /** So does the one with this word, but only for the question about it. */
     readonly asked?: number | undefined;
+    /** How long before now `at` is. */
+    readonly quietMs?: number | undefined;
+    readonly call?: HeardByCall | undefined;
   },
 ): Heard => {
   const first = transcript.words.findIndex((word) => word.source === input.id);
@@ -108,10 +115,19 @@ export const hear = (
       return { transcript, changedFrom: null, cutFrom, fresh: [], correction: false };
     }
   }
+  const { callId = "", words: spoken = [] } = input.call ?? {};
+  const timed = spoken.length === texts.length ? spoken : [];
+  const now = input.at + (input.quietMs ?? 0);
+  const saidWhen = (index: number): Pick<Word, "at" | "span"> => {
+    const time = timed[index];
+    // A word heard differently now was still said when it was first heard.
+    if (time == null) return { at: old[index]?.at ?? input.at };
+    const [startMs, endMs, agoMs] = time;
+    return { at: now - Math.max(0, agoMs), span: { callId, startMs, endMs } };
+  };
   const next = texts.map((text, index): Word => ({
     text,
-    // A word heard differently now was still said when it was first heard.
-    at: old[index]?.at ?? input.at,
+    ...saidWhen(index),
     unchanged:
       settled !== undefined
         ? index < settled
@@ -285,7 +301,14 @@ export interface Ground {
    * was said once can be heard twice.
    */
   readonly by?: ReadonlyArray<string>;
+  /** Where its words are in the call's audio, if the call said so for all of them. */
+  readonly spans?: Spans | undefined;
 }
+
+const spansOf = (words: ReadonlyArray<Word>): Spans | undefined => {
+  const [first, ...rest] = words.flatMap(({ span }) => span ?? []);
+  return first !== undefined && rest.length + 1 === words.length ? [first, ...rest] : undefined;
+};
 
 /**
  * What an approval rests on: `quote`, as said last among the first `within` words. Unless it
@@ -315,7 +338,7 @@ export const groundOf = (
     if (said > Math.max(stoppedAt, lostAt, spentAt(uses, by))) {
       const words = transcript.dropped + found.end;
       const from = transcript.dropped + found.from;
-      return { from, words, said, at: quoted.at(-1)?.at ?? said, by };
+      return { from, words, said, at: quoted.at(-1)?.at ?? said, by, spans: spansOf(quoted) };
     }
   }
   if (found === undefined && (mustQuote || (quotes && since > -Infinity))) return undefined;

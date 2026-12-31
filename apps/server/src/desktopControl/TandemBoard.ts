@@ -15,6 +15,7 @@ import type {
 
 import * as Records from "./TandemApprovalRecords.ts";
 import { correctionText } from "./TandemRules.ts";
+import * as TandemSpans from "./TandemSpans.ts";
 import type * as TandemTranscript from "./TandemTranscript.ts";
 
 /** Words for a bubble that its thread has not been sent yet. */
@@ -60,6 +61,7 @@ export interface SessionState {
     readonly from: number;
     readonly words: number;
     readonly by: ReadonlyArray<string>;
+    readonly spans?: TandemSpans.Spans | undefined;
     /** Nobody could say what it meant for this step, so for that one it can be given again. */
     readonly freeFor?: string;
   }>;
@@ -655,6 +657,15 @@ const askedClearly = (
 
 const NONE_WAITING: ReadonlySet<string> = new Set();
 
+type Said = Pick<TandemTranscript.Ground, "words" | "spans">;
+
+/**
+ * Whether the first of these were over by the end of the others. Their places tell that only while no
+ * word before them is heard anew, so where the call timed both, that does.
+ */
+const isOverBy = (one: Said, other: Said) =>
+  TandemSpans.isOverBy(one.spans, other.spans) ?? one.words <= other.words;
+
 /**
  * Whether an earlier decision used these words as an answer. A spoken yes uses up everything said
  * before its end; besides that, only the utterance an answer was in counts.
@@ -670,7 +681,7 @@ const isUsed = (
     (one) =>
       one.decisionId !== decisionId &&
       (approvalId === undefined || one.freeFor !== approvalId) &&
-      ground.words <= one.words &&
+      isOverBy(ground, one) &&
       ((via === "spoken-yes" && one.via === "spoken-yes") ||
         // The last of them is the quote's text.
         one.by.slice(0, -1).some((source) => ground.by?.slice(0, -1).includes(source))),
@@ -679,7 +690,7 @@ const isUsed = (
 /** Whether an earlier decision used some of these very words as an answer, to whichever step. */
 const isQuoteUsed = (
   { answers }: SessionState,
-  { from = Infinity, words }: TandemTranscript.Ground,
+  { from = Infinity, words, spans }: TandemTranscript.Ground,
   decisionId: string,
   approvalId: string | undefined,
 ) =>
@@ -687,19 +698,20 @@ const isQuoteUsed = (
     (one) =>
       one.decisionId !== decisionId &&
       (approvalId === undefined || one.freeFor !== approvalId) &&
-      Math.max(from, one.from) < Math.min(words, one.words),
+      (TandemSpans.overlap(spans, one.spans) ??
+        Math.max(from, one.from) < Math.min(words, one.words)),
   );
 
 const withAnswer = (
   before: SessionState,
   now: SessionState,
   via: TandemApprovalVia,
-  { words, from = words, by = [] }: TandemTranscript.Ground,
+  { words, from = words, by = [], spans }: TandemTranscript.Ground,
   decisionId: string,
 ): SessionState =>
   now === before
     ? before
-    : { ...now, answers: [...now.answers, { via, decisionId, from, words, by }] };
+    : { ...now, answers: [...now.answers, { via, decisionId, from, words, by, spans }] };
 
 /** An instruction for a step, which is an answer when such a step waited already. */
 const instruct = (

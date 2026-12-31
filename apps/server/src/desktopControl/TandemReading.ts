@@ -7,8 +7,8 @@ import type {
   TandemIrreversibleAction,
   TandemListeningState,
 } from "@t3tools/contracts/tandemSession";
+import type { HeardByCall } from "@t3tools/contracts/tandemSurface";
 
-import type { HeardByCall } from "./TandemCallSource.ts";
 import type { Answer } from "./TandemDecisionSource.ts";
 import type { Knows } from "./TandemReplies.ts";
 import { type Transcript, wordCount } from "./TandemTranscript.ts";

@@ -117,8 +117,10 @@ extension Launcher {
     case .live:
       sessionMark.onCall = listening
       reply(["event": "call", "callId": call.callId, "state": "live"])
-    case .words(let changed, let rev, let audioMs, let quietMs):
-      for utterance in changed { send(utterance, rev: rev, audioMs: audioMs, quietMs: quietMs) }
+    case .words(let changed, let times, let rev, let audioMs, let quietMs):
+      for (utterance, words) in zip(changed, times) {
+        send(utterance, words: words, rev: rev, audioMs: audioMs, quietMs: quietMs)
+      }
     case .heardOut:
       if closing { stopListening() }
     case .frame(let frame):
@@ -153,15 +155,14 @@ extension Launcher {
   }
 
   private func send(
-    _ utterance: TandemCallWords.Utterance, rev: Int, audioMs: Int, quietMs: Int
+    _ utterance: TandemCallWords.Utterance, words: [Any], rev: Int, audioMs: Int, quietMs: Int
   ) {
     guard !asleep else { return }
-    let heard: [String: Any] = [
-      "call": [
-        "callId": call.callId, "rev": rev, "settled": utterance.settled, "audioMs": audioMs,
-      ],
-      "quietMs": quietMs,
+    var marks: [String: Any] = [
+      "callId": call.callId, "rev": rev, "settled": utterance.settled, "audioMs": audioMs,
     ]
+    if words.contains(where: { !($0 is NSNull) }) { marks["words"] = words }
+    let heard: [String: Any] = ["call": marks, "quietMs": quietMs]
     guard utterance.final, isMeaningfulUtterance(utterance.text) else {
       var event: [String: Any] = ["event": "transcript", "id": utterance.id, "text": utterance.text]
       if isOthers(utterance.id) { event["otherAccount"] = true }

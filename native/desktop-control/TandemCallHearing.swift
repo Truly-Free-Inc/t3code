@@ -97,6 +97,12 @@ struct TandemCallWords {
     return changed
   }
 
+  /// Where each word of an utterance is in the call's audio, if the call said.
+  func times(of id: String) -> [(startMs: Int, endMs: Int)?] {
+    guard let span = spans.last(where: { $0.id == id }) else { return [] }
+    return words[min(span.start, words.count)..<(span.end ?? words.count)].map(\.at)
+  }
+
   /// Nothing before this has to be heard again.
   var finishedMs: Int {
     spans.last { $0.end != nil }?.end.flatMap { words[$0 - 1].at?.endMs } ?? 0

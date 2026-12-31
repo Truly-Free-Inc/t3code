@@ -463,6 +463,9 @@ version he saw is sent, then the sent message is edited to add the change, or a 
 it can't be edited, with no second yes. So the helper reports when each version is on screen, and the
 session matches that to when the yes was spoken. Hearing runs behind speech, so the helper also says
 how long it had been quiet (`quietMs`), and the time a yes was spoken is not the time it arrived.
+Where the call timed its words, the helper passes on when each one ended (`call.words`), so a yes is
+as old as itself and not as what was said after it. The same times tell whether a yes was used
+already: its place in the text moves when a word before it is heard late or as two.
 Words the Mac hears again after a dropped call keep the age of their audio.
 Details like this are left to the orchestrator in the moment.
 

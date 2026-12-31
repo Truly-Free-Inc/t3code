@@ -7,6 +7,7 @@ import type {
   TandemCallServerFrame,
 } from "@t3tools/contracts/tandemCall";
 import type { TandemAction } from "@t3tools/contracts/tandemSession";
+import type { HeardByCall } from "@t3tools/contracts/tandemSurface";
 import * as Clock from "effect/Clock";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import * as Deferred from "effect/Deferred";
@@ -188,7 +189,19 @@ const makeSession = Effect.gen(function* () {
       callId: string,
       rev: number,
       text: string,
-      { utterance = 1, final = false, settled = 0, quietMs = 0 } = {},
+      {
+        utterance = 1,
+        final = false,
+        settled = 0,
+        quietMs = 0,
+        words,
+      }: {
+        readonly utterance?: number;
+        readonly final?: boolean;
+        readonly settled?: number;
+        readonly quietMs?: number;
+        readonly words?: HeardByCall["words"];
+      } = {},
     ) =>
       session.hear({
         id: `${callId}:${utterance}`,
@@ -196,7 +209,7 @@ const makeSession = Effect.gen(function* () {
         final,
         typed: false,
         quietMs,
-        call: { callId, rev, settled, audioMs: rev * 100 },
+        call: { callId, rev, settled, audioMs: rev * 100, ...(words && { words }) },
       }),
     decides: (callId: string, id: string, rev: number, ...actions: ReadonlyArray<TandemAction>) =>
       frame(callId, {
@@ -1069,11 +1082,11 @@ const clearly = (what?: string, words = "send it to Sam"): ReadonlyArray<TandemA
   { kind: "approved", bubbleId: "b1", via: "instruction", words },
 ];
 const KEEP: TandemAction = { kind: "keep" };
-const yes = (bubbleId = "b1"): TandemAction => ({
+const yes = (bubbleId = "b1", words = "yes"): TandemAction => ({
   kind: "approved",
   bubbleId,
   via: "spoken-yes",
-  words: "yes",
+  words,
 });
 
 /** On the call `c1`, a bubble `b1` that texts Sam once it may. */
@@ -2626,6 +2639,91 @@ it.effect.each([
     yield* decides("c1", "d5", 201, yes());
     assert.deepStrictEqual(yield* told, [GIVEN]);
   }).pipe(Effect.scoped),
+);
+
+it.effect("a yes said just before a question isn't for it, whatever was said after it", () =>
+  Effect.gen(function* () {
+    const { hears, decides, told, meantAsked, session, launched } = yield* texting;
+    yield* TestClock.adjust("10 seconds");
+    yield* decides("c1", "d2", 1, start("Text Kim"));
+    yield* Queue.take(launched);
+    yield* decides("c1", "d3", 1, { ...SEND_SAM, kind: "approve", bubbleId: "b2", to: "Kim" });
+    yield* TestClock.adjust("1 second");
+    // The step for Sam comes 200 ms after the "yes" and 300 ms before the "okay".
+    yield* decides("c1", "d4", 1, ask());
+    yield* TestClock.adjust("1 second");
+    yield* hears("c1", 200, "yes okay", {
+      utterance: 2,
+      final: true,
+      quietMs: 700,
+      words: [
+        [18_500, 18_800, 1_200],
+        [19_000, 19_300, 700],
+      ],
+    });
+    yield* decides("c1", "d5", 200, yes("b1"), yes("b2", "okay"));
+    assert.lengthOf(yield* Queue.takeAll(meantAsked), 1);
+    assert.include((yield* told).join(), "send (Kim)");
+    const [sam, kim] = (yield* session.board).bubbles;
+    assert.isUndefined(sam!.approval?.approved);
+    assert.isDefined(kim!.approval?.approved);
+  }).pipe(Effect.scoped),
+);
+
+/** Sam's step waits in `b1` and Kim's in `b2`. */
+const textingTwo = Effect.gen(function* () {
+  const all = yield* texting;
+  yield* all.decides("c1", "d2", 1, start("Text Kim"));
+  yield* Queue.take(all.launched);
+  yield* all.decides("c1", "d3", 1, ask(), {
+    ...SEND_SAM,
+    kind: "approve",
+    bubbleId: "b2",
+    to: "Kim",
+  });
+  yield* TestClock.adjust("5 seconds");
+  return all;
+});
+
+it.effect.each([
+  {
+    how: "a word before it is heard as two",
+    before: ["gonna yes", [0, 400], [500, 800]],
+    after: ["going to yes", [0, 200], [200, 400], [520, 810]],
+    counts: false,
+  },
+  {
+    how: "a word before it is heard late",
+    before: ["yes", [500, 800]],
+    after: ["um yes", [100, 300], [480, 800]],
+    counts: false,
+  },
+  {
+    how: "it is another one close after it",
+    before: ["yes", [500, 800]],
+    after: ["yes yes", [500, 820], [800, 1_100]],
+    counts: true,
+  },
+] as const)(
+  "a yes that was used and is heard again, as $how, counts for the next step: $counts",
+  (one) =>
+    Effect.gen(function* () {
+      const { hears, decides, told, session } = yield* textingTwo;
+      const say = (rev: number, [text, ...spans]: typeof one.before | typeof one.after) =>
+        hears("c1", rev, text, {
+          utterance: 2,
+          final: true,
+          words: spans.map(([start, end]) => [start, end, 1_200 - end] as const),
+        });
+      yield* say(2, one.before);
+      yield* decides("c1", "d4", 2, yes("b1"));
+      yield* say(3, one.after);
+      yield* decides("c1", "d5", 3, yes("b2"));
+      yield* told;
+      const [sam, kim] = (yield* session.board).bubbles;
+      assert.isDefined(sam!.approval?.approved);
+      assert.strictEqual(kim!.approval?.approved !== undefined, one.counts);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("a yes for a question that was then closed doesn't answer the one behind it", () =>
