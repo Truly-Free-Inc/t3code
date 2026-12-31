@@ -49,9 +49,17 @@ const ALL_FLAGS_OFF: NitroPingFlags = {
   sidebar: false,
   activity: false,
   threads: false,
+  later: false,
+  drafts: false,
+  scheduledSend: false,
   files: false,
+  linkPreviews: false,
   shortcuts: false,
   emoji: false,
+  huddles: false,
+  search: false,
+  directory: false,
+  notifications: false,
 };
 
 function makeOverview(): TeamRelayChatOverview {
@@ -652,9 +660,17 @@ describe("buildNitroPingList", () => {
       sidebar: true,
       activity: true,
       threads: true,
+      later: false,
+      drafts: false,
+      scheduledSend: false,
       files: true,
+      linkPreviews: false,
       shortcuts: true,
       emoji: true,
+      huddles: false,
+      search: false,
+      directory: false,
+      notifications: false,
     };
 
     const list = buildNitroPingList({

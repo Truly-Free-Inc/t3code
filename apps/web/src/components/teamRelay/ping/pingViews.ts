@@ -3,7 +3,15 @@ import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { LinkProps } from "@tanstack/react-router";
 import { msg } from "gt-react";
-import { BellIcon, FolderIcon, MessageSquareTextIcon, type LucideIcon } from "lucide-react";
+import {
+  UsersIcon,
+  BellIcon,
+  FolderIcon,
+  BookmarkIcon,
+  SendIcon,
+  MessageSquareTextIcon,
+  type LucideIcon,
+} from "lucide-react";
 
 /** A page of its own in Ping, listed above the conversations while its flag is on. */
 interface PingView {
@@ -38,6 +46,29 @@ const PING_VIEWS: ReadonlyArray<PingView> = [
     replaces: "threads",
   },
   {
+    id: "later",
+    feature: "later",
+    label: msg("Later"),
+    to: "/ping/later",
+    icon: BookmarkIcon,
+    replaces: "saved",
+  },
+  {
+    id: "drafts",
+    feature: "drafts",
+    label: msg("Drafts & sent"),
+    to: "/ping/drafts",
+    icon: SendIcon,
+    replaces: "drafts",
+  },
+  {
+    id: "directory",
+    feature: "directory",
+    icon: UsersIcon,
+    label: msg("People directory"),
+    to: "/ping/directory",
+  },
+  {
     id: "files",
     feature: "files",
     icon: FolderIcon,
@@ -51,7 +82,11 @@ export const pingViewsOn = (
   config: Pick<ServerConfig, "settings"> | null | undefined,
   all: ReadonlyArray<PingView> = PING_VIEWS,
 ) => {
-  const views = all.filter((view) => isPingFeatureOn(config, view.feature));
+  const views = all.filter(
+    (view) =>
+      isPingFeatureOn(config, view.feature) ||
+      (view.id === "drafts" && isPingFeatureOn(config, "scheduledSend")),
+  );
   return {
     views,
     replaced: new Set(views.flatMap(({ replaces }) => (replaces ? [replaces] : []))),

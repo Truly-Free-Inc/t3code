@@ -1728,6 +1728,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           KeyEvent.KEYCODE_O -> "arrangeThreads"
           KeyEvent.KEYCODE_M -> "pingViewAll"
           KeyEvent.KEYCODE_A -> "pingViewActivity"
+          KeyEvent.KEYCODE_K -> "pingSwitcher"
           KeyEvent.KEYCODE_T -> "pingViewThreads"
           KeyEvent.KEYCODE_F -> "pingViewFiles"
           else -> null

@@ -1,3 +1,5 @@
+import { createDraftQueue } from "./pingDrafts.ts";
+import type { TeamRelayGroupMention } from "@t3tools/contracts/teamRelayChat";
 import * as Schema from "effect/Schema";
 import {
   matchesPingName,
@@ -152,6 +154,8 @@ export interface PingSidebarItem {
   readonly key: string;
   readonly section: MessagingSectionId;
   readonly muted: boolean;
+  /** Mentions count here though it is muted. */
+  readonly mutedMentions?: boolean;
   readonly unreadCount: number;
   readonly mentionCount: number;
   readonly fresh?: boolean;
@@ -163,7 +167,9 @@ export interface PingSidebarItem {
 
 /** What the Unreads list, the unread-only filter and the unread shortcuts all go by. */
 export const isPingRowUnread = (row: PingSidebarItem) =>
-  !row.muted && (row.unreadCount > 0 || row.mentionCount > 0 || row.fresh === true);
+  row.muted
+    ? row.mutedMentions === true && row.mentionCount > 0
+    : row.unreadCount > 0 || row.mentionCount > 0 || row.fresh === true;
 
 const byRecent = (a: PingSidebarItem, b: PingSidebarItem) =>
   (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0);
@@ -361,6 +367,9 @@ export function nextPingRow<Row extends PingSidebarItem>(
 }
 
 export interface PingDraft {
+  groupMention?: TeamRelayGroupMention;
+  alsoToChannel?: boolean;
+  replyTo?: string;
   text: string;
   picked: ReadonlyArray<TeamRelayChatPerson>;
   attachments: ReadonlyArray<TeamRelayAttachment>;
@@ -377,7 +386,7 @@ export type PingDestination = {
 export const draftId = (key: string, rootId?: string | null) => (rootId ? key + "/" + rootId : key);
 
 /** Session-only. Index changes notify the sidebar, ordinary keystrokes do not. */
-function createActivity() {
+function createActivity(scope: string) {
   const drafts = new Map<string, PingDraft>();
   const listeners = new Set<() => void>();
   let snapshot: { drafts: PingDestination[]; threads: PingDestination[]; sent: PingDestination[] } =
@@ -395,6 +404,9 @@ function createActivity() {
     });
   return {
     drafts: {
+      scope,
+      queue: createDraftQueue(),
+      entries: () => drafts.entries(),
       get: (id: string) => drafts.get(id),
       set: (id: string, draft: PingDraft) => {
         const existing = drafts.has(id);
@@ -434,8 +446,8 @@ function createActivity() {
   };
 }
 
-export const pingActivity = Atom.family((_scope: string) =>
-  Atom.make(() => createActivity()).pipe(Atom.keepAlive),
+export const pingActivity = Atom.family((scope: string) =>
+  Atom.make(() => createActivity(scope)).pipe(Atom.keepAlive),
 );
 
 export type PingActivity = ReturnType<typeof createActivity>;

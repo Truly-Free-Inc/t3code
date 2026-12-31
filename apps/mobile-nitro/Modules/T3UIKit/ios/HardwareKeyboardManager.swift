@@ -75,6 +75,7 @@ public final class T3HardwareKeyboardManager {
     add("pingViewActivity", "a", [.command, .alternate], "Ping Activity")
     add("pingViewThreads", "t", [.command, .alternate], "Ping Threads")
     add("pingViewFiles", "f", [.command, .alternate], "Ping Files")
+    add("pingSwitcher", "k", [.command, .alternate], "Switch Ping Conversation")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
     }

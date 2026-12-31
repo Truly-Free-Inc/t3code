@@ -27,10 +27,10 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 - **Confidential messages** are end-to-end encrypted, so only you and the other person can read them. The option appears only when an Admin has given you confidential mode. Files can't be attached to them.
 - **Files** up to 8 MB can be attached in channels and standard DMs (or up to 100 MB on direct connections and 50 MB over tunneled/relayed connections with **Settings → Labs → Ping → Files** enabled). They're stored on the relay.
 - **Files, links, pins and bookmarks** (**Settings → Labs → Ping → Files**): channels and standard DMs gain **Messages**, **Files**, **Pins** and **Links** tabs (with **Load older** to search further back in history), a header bookmark bar with optional folders, in-app previews for images, PDFs, video, audio, code and text, single-file sharing to other conversations, and a **Files** browser across every conversation you can read (`/ping/files`). Confidential DMs have no files, pins or bookmarks.
-- **Commands** (a Labs feature, **Slash commands**, on web and desktop): type `/` at the start of a message to pick one, such as `/away`, `/dnd 1 hour`, `/status 🥪 Lunch`, `/topic`, `/invite @person` or `/msg #channel`. `/help` lists the ones you can use. Their answers are marked **Only visible to you**, are never sent, and go away when you reload. To send a message that starts with `/`, put a space first.
-- **Mention everyone** (a Labs feature, **Group mentions**; send them from web and desktop): `@channel` and `@everyone` notify everyone in a channel, and `@here` only the people online; for the others it's an ordinary unread message. The menu shows how many people that is. Bots don't react to them, and some channels let only their admins use them. Relay Admins can also mention a user group, such as `@eng`.
+- **Commands** (a Labs feature, **Slash commands**): type `/` at the start of a message to pick one, such as `/away`, `/dnd 1 hour`, `/status 🥪 Lunch`, `/topic`, `/invite @person` or `/msg #channel`. `/help` lists the ones you can use. Their answers are marked **Only visible to you**, are never sent, and go away when you reload. To send a message that starts with `/`, put a space first.
+- **Mention everyone** (a Labs feature, **Group mentions**): `@channel` and `@everyone` notify everyone in a channel, and `@here` only the people online; for the others it's an ordinary unread message. The menu shows how many people that is. Bots don't react to them, and some channels let only their admins use them. Relay Admins can also mention a user group, such as `@eng`.
 
-`/away` and `/dnd` are settings of the computer you use them on, not of your other computers. `/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. If you're active on another computer, others still see you as online. `/dnd` ends by itself and pauses notifications on that computer. While it's on for any of your computers, others see you as Do Not Disturb and `@here` doesn't notify you.
+`/away` and `/dnd` are settings of the computer you use them on, not of your other computers. `/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. If you're active on another computer, others still see you as online. `/dnd` ends by itself and pauses notifications on that computer. While it's on for any of your computers, others see you as Do Not Disturb and `@here` doesn't notify you. With **Notification schedule and keywords** on in **Settings → Labs → Ping**, both follow you to every computer where that's on.
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
@@ -42,9 +42,37 @@ Turn on **Sidebar sections** in **Settings → Labs → Ping** first; it's off b
 - **Hide inactive**: open **Sidebar options** and pick how many days a conversation can go without a new message before it's hidden. A section can use its own number, from the menu beside its name. **Show all** under a section brings its hidden conversations back. Conversations that are unread, starred, open or hold a draft always stay.
 - **Unread only** shows only conversations with something new, in the whole sidebar or in one section.
 - **Sort** by most recent, A to Z, or mentions and then unread.
-- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer.
+- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer, unless you turn on [**Notification schedule and keywords**](#choose-what-notifies-you).
 
 With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all as read** in **Sidebar options** marks everything read, and `Alt+Shift+Up/Down` moves through the unread conversations in the list. What you've read in channels and direct messages stays on that computer: marking everything read here doesn't mark it read on your others. See [Keybindings](./keybindings.md#commands-with-special-behavior).
+
+### Choose what notifies you
+
+Turn on **Notification schedule and keywords** in **Settings → Labs → Ping** first; it's off by default on each server. Your choices then follow you to every computer you sign in on where it's on. Set them on web, desktop or the main mobile app.
+
+- **Mute a conversation**: right-click it and choose **Mute and hide**, or pick **Nothing** from its bell. It stops notifying you and counting as unread, its row is dimmed, and mentions of you still show a number. What you had already muted on a computer is added the first time you open Ping there.
+- **Pause notifications**: use the bell above your conversations, or **Settings → General**. Pick a time or **Custom time…**. The bell then shows when the pause ends, and its menu has **Resume notifications**.
+- **Schedule**: in **Settings → General**, choose the days, hours and time zone in which Ping may notify you. Outside them, mentions and direct messages wait as unread.
+- **Keywords**: also in **Settings → General**. A message with one of your words in a channel you're in is highlighted and notifies you like a mention. Words match whole, in upper or lower case. Keywords don't add to the count for confidential messages and aren't listed under **Activity**.
+
+A mute, a pause, the schedule and Do Not Disturb also keep an invitation to a huddle from ringing. Reminders and failed scheduled messages still reach you during a pause, outside the schedule and from muted conversations, but not during Do Not Disturb.
+
+### Link previews
+
+Turn on **Link previews** under **Settings → Labs → Ping** to see a page's title, description and picture under a message that links to it. Up to three links in a message get one; links in code don't.
+
+The computer you're connected to visits the page, so the site sees that computer's internet address and roughly when a message with the link was shown, but not who you are. Everyone's own computer does this for the messages they see. Pages on private networks are never visited.
+
+- To hide the previews of a message you sent, for everyone, choose **Hide link previews** from its menu, or the **×** on one of them. **Show link previews** brings them back. It works from the computer you sent the message from.
+- To stop them for yourself, turn off **Show link previews** in **Settings → Ping**.
+
+### Summaries
+
+Turn on **Summaries** under **Settings → Labs → Ping**, then choose **Summarize** at the top of a channel, direct message or thread, or type `/summarize` for the whole conversation. Pick what's unread or the last 1 to 30 days.
+
+The messages are sent to the provider and model that write text such as thread titles, which you choose in **Settings → Threads**. The dialog names them before you start, and the messages go to no other provider: if that one can't run, the summary says why instead. If Codex can't run the chosen model on your account, it uses its own default and the summary names the model that wrote it. The model gets no tools, and providers that can't run without tools say so instead. Each point links to the messages it comes from. Leaving the conversation stops a summary that's still being written. Only you see the summary: it isn't posted or saved.
+
+Confidential messages never get previews or summaries.
 
 ### Optional Ping controls on web and desktop
 
@@ -63,14 +91,54 @@ Which report should I prepare?
 ping:{"buttons":[{"id":"weekly","label":"Weekly report"}],"commands":[{"name":"report","args":"period","help":"Prepare a report"}]}
 ```
 
+### Search and people on web and desktop
+
+Turn on **Settings → Labs → Ping → Search filters**. Press **Cmd/Ctrl+F** in Ping to search. Pick a filter or type it, for example `deploy from:@"Alice Lee" in:#release has:link`. Select a suggestion to complete a name. Remove a chip to clear that filter.
+
+- Use `on:2026-12-10` for a day in your time zone. `after:` and `before:` exclude the dates you enter.
+- Combine `has:file`, `has:link`, `has:reaction` and `is:thread` (replies). These filters check up to 200 candidate messages per page. Choose **Search older** to continue, even if a page has no matches. **Newer results** takes you back. When a full page falls in one second, search may skip other messages from that second. Confidential messages stay out of search.
+- Choose **People** to find a coworker, open a profile or start a DM. **Files** searches file names when **Files and links** is also on.
+- Press **Cmd/Ctrl+Alt+K** in Ping for the quick switcher. Type a conversation, person or view, use the arrow keys and press Enter. Escape closes it. The app-wide **Cmd/Ctrl+K** palette also finds Ping conversations.
+
+Turn on **People directory** independently in the same Labs group. Open **People directory** in the Ping sidebar to filter by shared department or title. Guests see people they share channels with. If TruSphere cards are unavailable, you can still look up Ping names.
+
 ### Activity and followed threads
 
 On web and desktop, turn on **Activity** or **Threads** under **Settings → Labs → Ping**. Each replaces its old sidebar shortcut. Open either from Ping or use **Jump to Activity** or **Jump to Threads** in the command palette. Choose **Back to chat** to return.
 
-- **Activity** collects mentions, reactions to your messages, thread replies and channel invitations. Filter by **Mentions**, **Threads**, **Reactions** or **Apps** (bots). **All** also includes due reminders when Later is on. Open an item to read it, use the envelope to change its read status, or choose **Mark all read** across all filters.
+- **Activity** collects mentions (`@channel`, `@everyone` and your user groups too, and `@here` if you were online), reactions to your messages, thread replies and channel invitations. Filter by **Mentions**, **Threads**, **Reactions** or **Apps** (bots). **All** also includes due reminders when Later is on. Open an item to read it, use the envelope to change its read status, or choose **Mark all read** across all filters.
 - **Threads** puts unread replies first. Open a thread to reply. You follow threads you start, reply to or are mentioned in. Use **Follow thread** or **Unfollow thread** in a message menu or the bell in the thread. Your choice overrides automatic following. Reply alerts respect the conversation’s notification setting.
 
 Both views cover the last 30 days and exclude confidential messages. Choose **Load older** at the bottom to see more. Each Activity filter searches the full 30 days. Read status and follow choices sync across computers. The first time you open Threads, existing replies count as read. Choose **Mark all read** in Threads to catch up again. Opening a channel only marks replies that also appeared in the channel. Opening a thread or replying catches you up in that thread.
+
+### Later, drafts and scheduled messages
+
+On web and desktop, turn these on separately in **Settings → Labs → Ping**.
+
+- **Later** replaces Saved. Choose **Save for later** or **Remind me** from a message’s menu. In **Later**, add a personal to-do, choose a reminder, mark it done, archive it, reopen it or remove it. Reminders appear anywhere in The Hub and use your desktop notification settings. Removing a reminder keeps the item.
+- **Synced drafts** keeps channel, standard DM and thread drafts across sessions and computers. Open **Drafts & sent → Drafts** and select the conversation to resume, or choose **Discard**. If another computer changes the draft, your edit stays on this device even after a reload. Send it, choose **Replace synced draft**, or **Discard local copy** to return to the synced version. Confidential drafts stay in this session. When you save a confidential message, Ping syncs only an encrypted reference to the conversation and message, without the text. Confidential messages cannot be scheduled or given reminders.
+- **Scheduled messages** adds a menu beside Send. Choose a preset or a local date and time. The computer you scheduled on sends the message. If offline, it sends when it reconnects. On that computer, use **Drafts & sent → Scheduled** to edit, send now, cancel or see a failure. Opening an edit holds delivery. If you leave without saving, the saved version resumes within two minutes. Ping retries temporary storage rejections for up to an hour. You can cancel while it waits. You can remove a message if the sending computer is no longer linked. **Sent** includes messages from this session and scheduled messages delivered in the last 24 hours. A message sent at least a minute late is marked **Sent late**.
+- With **Slash commands** and **Later**, try `/remind me check the plan tomorrow at 9am`. With **Scheduled messages** too, replace `me` with a picked person or a channel you’ve joined to schedule a message there.
+
+## Huddles
+
+A huddle is a call in a channel or standard DM. They need a relay that supports them. On an older one, starting a huddle says they aren't available yet. Turn them on for a computer under **Settings → Labs → Ping → Huddles**, then:
+
+- Choose the headphones in a conversation's header to start a huddle or join the one that is running, or type `/huddle` there. The header and the sidebar show who is in it. Every member can join, also in a channel where only admins post.
+- Mute, turn your camera on, or share your screen from the huddle's panel. Muting stops the sound from being sent. Two people can share a screen at once, without its sound.
+- **Invite people** rings them, and they choose **Join** or **Decline**. Someone who isn't in the channel is added to it first, and can then read its messages.
+- Choose your microphone, your speaker and noise reduction under **Huddle sound settings**. Not every browser can choose a speaker.
+- **Show in a small window** keeps the huddle above your other apps. Browsers without picture-in-picture for pages don't offer it.
+
+The huddle starts with a message in the conversation, and that message's thread is the huddle's chat. When the huddle ends, the thread or the message says how long it was and who joined. In a channel where you may not post, a huddle you start has no message or thread.
+
+You stay in the huddle while the relay is away for a moment. It ends for you when this computer signs out of Ping, or gets another key or relay, and when someone removes you from the channel.
+
+Up to **6 people** fit. Everyone sends their sound and video to everyone else, so with six people and everything on, each uploads about 5 Mbps. More people would need a media server, which Ping doesn't have.
+
+**Some networks can't connect.** Sound and video go straight from one person to the other, and no server passes them on when that isn't possible. Some company networks, VPNs and mobile carriers block it. The panel then names who you can't hear and offers **Try again**; another network, such as a phone's hotspot, often works. To connect, the others in the huddle and the public servers that look up your address (Google's and Cloudflare's) see your IP address. The relay passes on how to connect in encrypted form, and doesn't store it.
+
+You can see who's in a huddle in the main mobile app. Join on desktop or web. Confidential messages and shared threads have no huddles. There is no background blur.
 
 ## Share a thread
 
@@ -182,6 +250,20 @@ Sharing and Ping settings are on web and desktop. The mobile app has your conver
 
 Choose **Sign in with TruSphere** in the app. Your computers, threads, conversations and bots appear, as long as at least one of your computers is on and signed in to Ping. Signing out removes all of it from the phone.
 
-In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. Muted and pinned conversations, saved messages and reminders stay on that phone.
+In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. With **Sidebar sections** off, pinned conversations stay on that phone. Mutes stay on the phone when both **Sidebar sections** and **Notification schedule and keywords** are off. With **Later** off, saved messages and reminders stay on the phone.
+
+On the main mobile app, turn on the Ping features you want in **Settings → Labs** for the computer you connect to.
+
+- Choose **Ping notifications** in the conversation list menu or **Settings → Notifications → Ping notification settings**. Pause alerts until a preset or custom time, tap **Resume notifications**, set your weekly hours and time zone, or add and remove keywords. The phone imports your mutes once when you open Ping with either notification sync or sidebar sync enabled. **Do Not Disturb** and **Appear away** use the connected computer’s settings. Away requires slash commands. If you turn on **Do Not Disturb** without an end time, the phone stays silent until the app reconnects, even if you turn it off on a computer in the meantime. Incoming message alerts require a connected computer.
+- In the conversation list menu, choose **Search Ping**. Use **Filters** to pick a sender, conversation, date, file, link, reaction or thread. Tap a filter to remove it. **Search older** checks earlier messages. A partial result means some messages or reactions may be missing. Switch to **People** or **Files** to search by name. Confidential conversations keep their own local search.
+- Choose **People directory** to filter by shared department or title. Tap a name for a profile or **Message** to start a DM. **Quick switcher** finds conversations and people and puts recent conversations first.
+- **Sidebar sections** brings over this phone’s sections, stars and mutes once. Turning it off shows the original phone layout again. Long-press a conversation to move it or a section heading to change how it sorts and filters. **Show all** reveals inactive conversations.
+- Open the menu above the conversation list for **Activity**, **Threads** and **Files**. Long-press a message to follow its thread or pin it. Inside a conversation, swipe along the tab bar to find **Links** and **Bookmarks**. Tap a file to download it to the system share sheet.
+- Type `/` for commands, `@` for people and groups, or `:` for custom emoji. Tap a channel title to manage posting rules, custom emoji or incoming webhooks when you have access.
+- Open **Later** to manage saved messages, reminders and personal to-dos. The first time you turn it on, it imports this account's saved messages and upcoming reminders. Allow notifications and open the app while connected to schedule upcoming reminders. Once scheduled, they can ring while the phone is locked or offline. Reconnect for changes made elsewhere. On iOS, the soonest reminders fill the available notification slots. Open the app to schedule more. Turning Later off restores upcoming reminders from the original phone list. Due reminders also appear in **Activity**.
+- Open **Drafts & sent** to resume a draft, see sent messages or manage scheduled sends. Confidential drafts stay on this phone for the session. If two devices edit a synced draft, choose **Keep mine** or **Use synced draft** before closing the app.
+- Tap **Schedule send** below a message and pick a local date and time. The connected computer sends it. In **Scheduled**, connect to that computer to edit, cancel or send now.
+- Tap the conversation or thread title to change **Link previews** or choose **Summarize**. Check the provider, model and date range before sending any messages for summarization. Use **Hide link previews** under a message you sent to hide its cards for everyone.
+- On iPad with **Keyboard shortcuts** enabled and the text field unfocused, use ↑ and ↓ to move between conversations and ⌘⇧H for the next unread conversation. ⌘⇧R opens Activity, ⌘⇧T opens Threads and ⌘⇧F opens Files. The web shortcuts ⌘⌥⇧M, ⌘⌥⇧R and ⌘⌥⇧U open Activity, Threads and Unreads. With search enabled, ⌘⌥K opens the quick switcher.
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key belongs to the server, so it applies to the desktop app as well. A compliance session stays in the browser where you started it.

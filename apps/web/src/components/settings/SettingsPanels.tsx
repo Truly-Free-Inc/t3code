@@ -5,6 +5,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { BoringSidebarRow } from "./BoringSidebarSettings";
+import { PingNotifySettings } from "../teamRelay/ping/PingNotifySettings";
 import { MessagingNotificationSettings, NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -45,7 +46,7 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL, MOBILE_APP_URL } from "../../branding";
+import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { ForkAttributionRow } from "./ForkAttributionRow";
@@ -938,6 +939,7 @@ export function GeneralSettingsPanel() {
       <SettingsSection {...subsection("notifications")}>
         <NotificationSettings />
         <MessagingNotificationSettings />
+        <PingNotifySettings />
         <SettingsRow
           {...setting("notifications-only-when-needed")}
           description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}
@@ -2961,7 +2963,7 @@ export function AboutSettingsPanel() {
           </>
         )}
         <ForkAttributionRow />
-        {MOBILE_APP_URL ? <MobileAppSettingsRow /> : null}
+        <MobileAppSettingsRow />
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}

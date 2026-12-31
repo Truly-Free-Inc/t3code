@@ -46,6 +46,7 @@ import {
   type TeamRelayThreadActivityEntry,
   type TeamRelayReadCursor,
 } from "@t3tools/contracts/teamRelayChat";
+import { pingKeywordMatcher, type PingKeywordMatcher } from "@t3tools/shared/pingKeywords";
 import {
   TeamRelayError,
   TeamRelayIdentity,
@@ -59,7 +60,7 @@ import { type TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { agentTag, makeChatMessages } from "./chatMessages.ts";
+import { agentTag, LINK_PREVIEWS_TAG, makeChatMessages } from "./chatMessages.ts";
 import {
   editMetadataTags,
   giftWrapDm,
@@ -108,6 +109,7 @@ import {
   setEmoji,
 } from "./ping/PingEmoji.ts";
 import { COMMAND_TOPIC, readCommands, sendToBot } from "./ping/PingBotCommands.ts";
+import { publishMessageEdit } from "./ping/pingMessageEdits.ts";
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { newestMessages } from "./ping/newestMessages.ts";
@@ -175,14 +177,25 @@ export class TeamRelayChat extends Context.Service<
   }
 >()("t3/teamRelay/TeamRelayChat") {}
 
+/** Which relay a computer is signed in to, and as whom. */
+export const relayAccount = (credentials: { readonly url: string; readonly pubkey: string }) =>
+  `${credentials.url}|${credentials.pubkey}`;
+
 export interface PersonSession {
   readonly me: string;
+  readonly account: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
   /** Every active key of this person, one per computer, this server's first; asks the relay. */
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
   readonly membership: Effect.Effect<Membership, TeamRelayError>;
   readonly channelReadAt: (id: string) => number;
+  /** Tells whether a message mentions this person by mentioning everyone; null while that is off. */
+  readonly groupMentioned: Effect.Effect<((event: NostrEvent) => boolean) | null>;
+  /** The words that count as a mention of this person when a channel message has one. */
+  readonly countKeywords: (keywords: ReadonlyArray<string>) => Effect.Effect<void>;
+  /** Held while an edit is built from the message's newest one and published. */
+  readonly editing: Semaphore.Semaphore;
 }
 
 export interface AgentPost {
@@ -373,6 +386,7 @@ interface Membership {
 
 interface Session {
   watchEmoji?: Effect.Effect<void>;
+  keywords?: { readonly key: string; readonly matcher: PingKeywordMatcher | null };
   membership?: Membership;
   counts: Map<string, Counts>;
   /**
@@ -397,6 +411,7 @@ interface Session {
   readonly me: string;
   readonly secretKey: Uint8Array;
   readonly connection: RelayConnection;
+  readonly editing: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   readonly messages: ReturnType<typeof makeChatMessages>;
   readonly cursors: Effect.Success<ReturnType<typeof openReadCursors>>;
@@ -638,8 +653,16 @@ const make = Effect.gen(function* () {
   /** The open session for the current URL and key, reconnecting when either changed or it closed. */
   const session = lock.withPermits(1)(
     Effect.gen(function* () {
-      const credentials = yield* relay.credentials;
-      const key = `${credentials.url}|${credentials.pubkey}`;
+      const credentials = yield* relay.credentials.pipe(
+        Effect.tapError(({ reason }) => {
+          // Signed out: nothing may go on listening on the relay it was on.
+          if (reason !== "not-configured" || !current) return Effect.void;
+          const { scope } = current;
+          current = null;
+          return Scope.close(scope, Exit.void);
+        }),
+      );
+      const key = relayAccount(credentials);
       if (current && current.open && current.key === key) return current;
       if (current) yield* Scope.close(current.scope, Exit.void);
       current = null;
@@ -681,6 +704,7 @@ const make = Effect.gen(function* () {
           me: connection.pubkey,
           secretKey: credentials.secretKey,
           connection,
+          editing: yield* Semaphore.make(1),
           scope,
           open: true,
           confidential: new Map(),
@@ -923,6 +947,8 @@ const make = Effect.gen(function* () {
         count.unreadCount++;
         if (
           tagValues(event, "p").some((p) => mainKey(s, p) === s.me) ||
+          // In this person's own shared thread most of it is their agent talking.
+          (!s.owned.has(groupId) && s.keywords?.matcher?.matches(event.content)) ||
           (groupMentions && groupMentionReached(s, event.id, groupMentionOf(event)))
         )
           count.mentionCount++;
@@ -2089,6 +2115,20 @@ const make = Effect.gen(function* () {
         return { groupId: destination.groupId, eventId: event.id };
       }
       case "edit": {
+        if ((yield* features)?.linkPreviews) {
+          const { id } = yield* publishMessageEdit(s, action, (latest) =>
+            Effect.map(customTags(s, action.content), (emoji) => ({
+              tags: [
+                ...emoji,
+                ...(latest?.tags.filter(
+                  ([name, value]) => name === LINK_PREVIEWS_TAG && value === "off",
+                ) ?? []),
+              ],
+              content: action.content,
+            })),
+          );
+          return { eventId: id };
+        }
         const event = yield* publishAs(s, {
           kind: KIND.messageEdit,
           tags: [
@@ -2299,17 +2339,50 @@ const make = Effect.gen(function* () {
           yield* sendQuietly(s, typingDraft(action.groupId, yield* nowSeconds));
         return {};
       case "search": {
-        if (action.search.query.length > 256)
-          return yield* refused("Search for up to 256 characters.");
-        const filter = searchFilter(action.search);
-        const hits = (yield* s.connection.query([filter])).filter(
+        const input = action.search;
+        const advanced =
+          input.advanced || input.has !== undefined || input.thread !== undefined || !input.query;
+        if (advanced && !(yield* features)?.search) return yield* pingDisabled();
+        if (input.query.length > 256) return yield* refused("Search for up to 256 characters.");
+        const { search, limit, ...scope } = searchFilter(input);
+        const postFilter = input.has?.length || input.thread;
+        const scan = postFilter ? 200 : limit;
+        const authors =
+          advanced && input.authors
+            ? [...new Set(input.authors.flatMap((key) => keysOf(s, mainKey(s, key))))]
+            : scope.authors;
+        const events = yield* s.connection.query([
+          {
+            ...scope,
+            ...(authors ? { authors } : {}),
+            ...(search ? { search } : {}),
+            limit: scan,
+          },
+        ]);
+        const page = (reactionsLimited = false, truncatedAt?: number) => {
+          if (!advanced) return {};
+          const full = events.length >= scan;
+          const oldest =
+            truncatedAt ?? (full ? Math.min(...events.map((e) => e.created_at)) : undefined);
+          // A whole page in the same second would otherwise repeat forever.
+          const next = oldest !== undefined && oldest === input.until ? oldest - 1 : oldest;
+          return {
+            searchScanned: events.length,
+            searchPartial:
+              full ||
+              truncatedAt !== undefined ||
+              (reactionsLimited && input.has?.includes("reaction") === true),
+            ...(next !== undefined && next >= (input.since ?? 0) ? { searchNextUntil: next } : {}),
+          };
+        };
+        const hits = events.filter(
           (event) =>
             event.kind === KIND.chat &&
             !isBookmarkEvent(event) &&
             tagValues(event, "h").length === 1 &&
-            (!action.search.groupIds || action.search.groupIds.includes(tagValue(event, "h")!)),
+            (!input.groupIds || input.groupIds.includes(tagValue(event, "h")!)),
         );
-        if (!hits.length) return { found: [] };
+        if (!hits.length) return { found: [], ...page() };
         // Recheck visibility through the authenticated metadata path, even for an unscoped search.
         const groups = [...new Set(hits.map((event) => tagValue(event, "h")!))];
         const metadata = yield* s.connection.query([
@@ -2319,13 +2392,21 @@ const make = Effect.gen(function* () {
         const visible = hits
           .filter((event) => readable.has(tagValue(event, "h")!))
           .sort((a, b) => b.created_at - a.created_at)
-          .slice(0, filter.limit);
-        const messages = yield* s.messages.project(visible, false);
+          .slice(0, scan);
+        const { messages, reactionsLimited } = yield* s.messages.projectPage(visible, false);
+        const found = messages.flatMap((message, index) => {
+          if (input.thread && !message.rootId) return [];
+          if (input.has?.includes("file") && !message.attachments.length) return [];
+          if (input.has?.includes("link") && !extractPingLinks(message.content).length) return [];
+          if (input.has?.includes("reaction") && !message.reactions?.length) return [];
+          return [{ groupId: tagValue(visible[index]!, "h")!, message }];
+        });
         return {
-          found: messages.map((message, index) => ({
-            groupId: tagValue(visible[index]!, "h")!,
-            message,
-          })),
+          found: found.slice(0, limit),
+          ...page(
+            reactionsLimited,
+            found.length > limit ? found[limit - 1]?.message.createdAt : undefined,
+          ),
         };
       }
       case "redeemThreadInvite": {
@@ -2438,9 +2519,27 @@ const make = Effect.gen(function* () {
   const personSession = session.pipe(
     Effect.map((s): PersonSession => ({
       me: s.me,
+      account: s.key,
       secretKey: s.secretKey,
       connection: s.connection,
+      editing: s.editing,
       channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
+      groupMentioned: chatSettings.pipe(
+        Effect.map(({ mentions }) =>
+          mentions
+            ? (event: NostrEvent) => groupMentionReached(s, event.id, groupMentionOf(event))
+            : null,
+        ),
+      ),
+      countKeywords: (keywords) =>
+        Effect.suspend(() => {
+          const key = keywords.join("\n");
+          if (key === (s.keywords?.key ?? "")) return Effect.void;
+          s.keywords = { key, matcher: pingKeywordMatcher(keywords) };
+          s.counts = new Map();
+          s.revision++;
+          return PubSub.publish(live, { connection: s.connection });
+        }),
       membership: Effect.gen(function* () {
         if (s.membership) return s.membership;
         const revision = s.revision;

@@ -162,6 +162,12 @@ export const saidTo = ({ dropped, words }: Transcript, within: number) =>
     .findLastIndex(({ source }) => !source.startsWith("typed:")) +
   1;
 
+/** When the last word was said before the utterance that these first `within` words end in. */
+export const saidBeforeLast = ({ dropped, words }: Transcript, within: number) => {
+  const read = words.slice(0, Math.max(0, within - dropped));
+  return read.findLast(({ source }) => source !== read.at(-1)?.source)?.at;
+};
+
 /** Without the words that are only left for a question. */
 export const withoutPast = ({ past = 0, ...transcript }: Transcript): Transcript => ({
   ...transcript,
@@ -197,6 +203,13 @@ export const saidFrom = ({ dropped, words }: Transcript, index: number) => {
     .map(({ text }) => text)
     .join(" ");
 };
+
+/** All of the utterance with word `index`. */
+export const utteranceWith = ({ dropped, words }: Transcript, index: number) =>
+  words
+    .filter(({ source }) => source === words[index - dropped]?.source)
+    .map(({ text }) => text)
+    .join(" ");
 
 /** Nobody will hear how the utterance that is still open ends. */
 export const cutOff = (transcript: Transcript): Transcript => ({
@@ -261,7 +274,8 @@ export const cutAt = (transcript: Transcript, { at, cuts }: Stop): Transcript =>
 
 /** The words an approval rests on. */
 export interface Ground {
-  /** Where they end. */
+  /** Where they begin, if a quote was found, and where they end. */
+  readonly from?: number;
   readonly words: number;
   /** When the first and the last of them were said. */
   readonly said: number;
@@ -300,7 +314,8 @@ export const groundOf = (
     const by = [...new Set(quoted.map(sourceOf)), same];
     if (said > Math.max(stoppedAt, lostAt, spentAt(uses, by))) {
       const words = transcript.dropped + found.end;
-      return { words, said, at: quoted.at(-1)?.at ?? said, by };
+      const from = transcript.dropped + found.from;
+      return { from, words, said, at: quoted.at(-1)?.at ?? said, by };
     }
   }
   if (found === undefined && (mustQuote || (quotes && since > -Infinity))) return undefined;

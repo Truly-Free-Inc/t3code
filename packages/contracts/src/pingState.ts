@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import type { PingFeature, PingFeatures } from "./pingFeatures.ts";
+import { MessagingDoNotDisturbFromStatus } from "./settings.ts";
 import { TeamRelayAttachment, TeamRelayGroupMention } from "./teamRelayChat.ts";
 
 /**
@@ -79,6 +80,8 @@ export const PingLaterItem = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["in_progress", "done", "archived"]),
   remindAt: Schema.optionalKey(Millis),
+  /** The computer that delivered this reminder. Keep remindAt for Activity. */
+  notifiedBy: Schema.optionalKey(Pubkey),
   createdAt: Millis,
 });
 export type PingLaterItem = typeof PingLaterItem.Type;
@@ -112,6 +115,12 @@ export const PingScheduledMessage = Schema.Struct({
   attachments: Schema.Array(TeamRelayAttachment),
   ...PostOptions,
   sendAt: Millis,
+  /** The host stamps a short lease on each edit heartbeat. */
+  holdUntil: Schema.optionalKey(Millis),
+  /** A negative relay receipt allows cancellation until the next claim. */
+  retryAt: Schema.optionalKey(Millis),
+  /** Signing time stays fixed across the retry's changes to updatedAt. */
+  signedAt: Schema.optionalKey(Millis),
   /** The computer that sends it: only the server with this key does, so two never both send. */
   hostKey: Pubkey,
   state: Schema.Literals(["pending", "sent", "failed"]),
@@ -143,12 +152,20 @@ export const PingNotificationSchedule = Schema.Struct({
 });
 export type PingNotificationSchedule = typeof PingNotificationSchedule.Type;
 
-export const PingNotificationPrefs = Schema.Struct({
-  schedule: Schema.optionalKey(PingNotificationSchedule),
-  pausedUntil: Schema.optionalKey(Millis),
-  keywords: Schema.Array(Schema.String),
+/*
+ * What a person chose about being notified, an entry for each choice, so that computers changing
+ * different ones all keep their change.
+ */
+export const PingNotificationPause = Schema.Struct({ until: Millis });
+export const PingNotificationKeywords = Schema.Struct({ words: Schema.Array(Schema.String) });
+/** Do Not Disturb and Away as this person's computers share them; each keeps its settings to it. */
+export const PingDoNotDisturb = Schema.Struct({
+  on: Schema.Boolean,
+  /** Its end, which passes on every computer by itself: nobody writes that here. */
+  fromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus),
 });
-export type PingNotificationPrefs = typeof PingNotificationPrefs.Type;
+export type PingDoNotDisturb = typeof PingDoNotDisturb.Type;
+export const PingAway = Schema.Struct({ away: Schema.Boolean });
 
 /** Everything up to `readAt` counts as read; one item's own entry overrides it. */
 export const PingActivityPrefs = Schema.Struct({ readAt: Millis });
@@ -209,7 +226,11 @@ const Changes = {
     ),
     PingActivityPrefs,
   ),
-  notificationPrefs: change(PREFS, PingNotificationPrefs),
+  schedule: change(Schema.Literal("schedule"), PingNotificationSchedule),
+  pause: change(Schema.Literal("pause"), PingNotificationPause),
+  keywords: change(Schema.Literal("keywords"), PingNotificationKeywords),
+  doNotDisturb: change(Schema.Literal("dnd"), PingDoNotDisturb),
+  away: change(Schema.Literal("away"), PingAway),
   readPrefs: change(PREFS, PingActivityPrefs),
   activityItem: change(ItemId, PingActivityItem),
 };
@@ -243,6 +264,8 @@ const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
     changes: Schema.Array(changes),
     /** A first visit or device import always loses to an explicit change, even one yet to arrive. */
     import: Schema.optionalKey(Schema.Literal(true)),
+    /** Whose changes these are (`overview.me`). Refused once someone else is signed in. */
+    me: Schema.optionalKey(Schema.String),
   });
 
 /** The `updatedAt` of what an `import` brought in: the lowest there is. */
@@ -262,10 +285,26 @@ export const PingStateUpdate = Schema.Union([
     ]),
   ),
   updateOf("later", Changes.later),
-  updateOf("drafts", Changes.draft),
+  updateOf(
+    "drafts",
+    Schema.Struct({
+      ...Changes.draft.fields,
+      /** Exact prior write whose acknowledgement was lost. */
+      previousDraft: Schema.optionalKey(Schema.NullOr(PingDraft)),
+    }),
+  ),
   updateOf("scheduled", Changes.scheduled),
   updateOf("threads", Schema.Union([Changes.thread, Changes.threadRead, Changes.readPrefs])),
-  updateOf("notifications", Changes.notificationPrefs),
+  updateOf(
+    "notifications",
+    Schema.Union([
+      Changes.schedule,
+      Changes.pause,
+      Changes.keywords,
+      Changes.doNotDisturb,
+      Changes.away,
+    ]),
+  ),
   updateOf("activity", Schema.Union([Changes.readPrefs, Changes.activityItem])),
 ]);
 export type PingStateUpdate = typeof PingStateUpdate.Type;
@@ -299,7 +338,16 @@ export const PingStateDocumentEntries = Schema.Union([
       stamped(Changes.readPrefs),
     ]),
   ),
-  entriesOf("notifications", stamped(Changes.notificationPrefs)),
+  entriesOf(
+    "notifications",
+    Schema.Union([
+      stamped(Changes.schedule),
+      stamped(Changes.pause),
+      stamped(Changes.keywords),
+      stamped(Changes.doNotDisturb),
+      stamped(Changes.away),
+    ]),
+  ),
   entriesOf("activity", Schema.Union([stamped(Changes.readPrefs), stamped(Changes.activityItem)])),
 ]);
 export type PingStateDocumentEntries = typeof PingStateDocumentEntries.Type;
@@ -315,6 +363,7 @@ export type PingSyncStatus = typeof PingSyncStatus.Type;
 export const PingStateEvent = Schema.Union([
   /** Every document whose flag is on; replaces what the client had. */
   Schema.TaggedStruct("snapshot", {
+    subscribedAt: Schema.optionalKey(Millis),
     sync: PingSyncStatus,
     docs: Schema.Array(PingStateDocumentEntries),
   }),

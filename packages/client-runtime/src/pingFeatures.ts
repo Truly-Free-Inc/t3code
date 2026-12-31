@@ -7,7 +7,7 @@ export function isPingFeatureOn(
   config: Pick<ServerConfig, "settings"> | null | undefined,
   feature: PingFeature,
 ): boolean {
-  return config?.settings.pingFeatures[feature] === true;
+  return config?.settings?.pingFeatures?.[feature] === true;
 }
 
 export const pingFeaturesTitle = msg("Ping");
@@ -88,8 +88,8 @@ const COPY: Record<PingFeature, { readonly title: string; readonly description: 
     description: msg("Let other apps post into a channel."),
   },
   messageActions: {
-    title: msg("More message actions"),
-    description: msg("Extra things to do with a message, from its menu."),
+    title: msg("Message buttons"),
+    description: msg("Let bots put buttons under their messages."),
   },
   huddles: {
     title: msg("Huddles"),

@@ -294,6 +294,8 @@ export const TeamRelayChatMessage = Schema.Struct({
   forwarded: Schema.optionalKey(TeamRelayForward),
   /** An invitation to a shared T3 thread; `content` holds a plain-text summary of it. */
   threadInvite: Schema.optionalKey(TeamRelayThreadInvite),
+  /** Its author hid the previews of its links, for everyone. */
+  linkPreviewsHidden: Schema.optionalKey(Schema.Literal(true)),
 });
 export type TeamRelayChatMessage = typeof TeamRelayChatMessage.Type;
 
@@ -595,7 +597,11 @@ export const TEAM_RELAY_MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
  * relay matches plain words, so scoping goes in the fields, never as `from:` or `in:` text.
  */
 export const TeamRelayChatSearchInput = Schema.Struct({
-  query: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  query: Schema.Union([TrimmedNonEmptyString.check(Schema.isMaxLength(500)), Schema.Literal("")]),
+  /** Opt in to filter-only searches and a bounded scan of projected messages. */
+  advanced: Schema.optionalKey(Schema.Literal(true)),
+  has: Schema.optionalKey(Schema.Array(Schema.Literals(["file", "link", "reaction"]))),
+  thread: Schema.optionalKey(Schema.Boolean),
   groupIds: Schema.optionalKey(Schema.Array(GroupId)),
   authors: Schema.optionalKey(Schema.Array(Pubkey)),
   /** Seconds since the epoch, inclusive. */
@@ -783,6 +789,10 @@ export const TeamRelayChatActionResult = Schema.Struct({
   file: Schema.optionalKey(Schema.Struct({ mime: Schema.String, dataBase64: Schema.String })),
   /** A `search` action's hits, newest first. */
   found: Schema.optionalKey(Schema.Array(TeamRelayChatSearchHit)),
+  searchPartial: Schema.optionalKey(Schema.Boolean),
+  searchScanned: Schema.optionalKey(Schema.Int),
+  /** Inclusive until for the next page, including a second split across pages. */
+  searchNextUntil: Schema.optionalKey(Schema.Int),
   /** A `fetchAround` action's page. */
   around: Schema.optionalKey(TeamRelayChatHistory),
 });

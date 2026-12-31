@@ -1,3 +1,4 @@
+import { messagePreviewLinks } from "@t3tools/client-runtime/state/ping-content";
 import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
 import { displayName } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { parseQuotedReply } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
@@ -9,6 +10,7 @@ import type {
   TeamRelayChatMessage,
   TeamRelayChatOverview,
 } from "@t3tools/contracts/teamRelayChat";
+import type { PingKeywordMatcher } from "@t3tools/shared/pingKeywords";
 import { msg, part, plural } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -21,6 +23,8 @@ import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { PingAvatar, type PingAvatarFace } from "./PingAvatar.tsx";
 import { PingEmojiGlyphView, PingMessageCustomEmojiRow } from "./PingCustomEmoji.tsx";
+import { PingLinkPreviewsView, type NitroLinkPreviewSource } from "./PingLinkPreviewsView.tsx";
+import { matchedPingKeywords } from "./pingRound3.logic.ts";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
 
@@ -58,6 +62,11 @@ export function PingMessageBlock(props: {
     | undefined;
   readonly buttonsEnabled: boolean;
   readonly onPickButton?: ((buttonId: string) => void) | undefined;
+  readonly linkPreviews?: NitroLinkPreviewSource | undefined;
+  readonly canHideLinkPreviews?: boolean;
+  readonly confidential?: boolean;
+  readonly keywordMatcher?: PingKeywordMatcher | null | undefined;
+  readonly onRemind?: (() => void) | undefined;
   readonly onTogglePin?: ((pinned: boolean) => void) | undefined;
   readonly onOpenAttachment?: ((attachment: TeamRelayAttachment) => void) | undefined;
   readonly onOpenThread: () => void;
@@ -76,11 +85,23 @@ export function PingMessageBlock(props: {
   const m = useMessages();
   const theme = useTheme();
   const mine = message.author === overview.me;
+  const isSelf =
+    mine ||
+    overview.people.some(
+      (person) => person.pubkey === message.author && person.sameAs === overview.me,
+    );
   const groupHighlights = props.mentionsEnabled ? pingGroupHighlights(message, overview) : [];
   const groupMentionsMe = groupHighlights.some((entry) => entry.self);
-  const mentionsMe = message.mentions?.includes(overview.me) === true || groupMentionsMe;
   const quoted = parseQuotedReply(message.content);
   const body = quoted === null ? message.content : quoted.body;
+  const matchedKeywords =
+    !props.confidential && !isSelf && props.keywordMatcher?.matches(message.content)
+      ? matchedPingKeywords(body, props.keywordMatcher)
+      : [];
+  const mentionsMe =
+    matchedKeywords.length > 0 ||
+    message.mentions?.includes(overview.me) === true ||
+    groupMentionsMe;
 
   const tags = [
     ...(message.edited ? [m(msg({ context: "label on a message that was changed" })`edited`)] : []),
@@ -138,6 +159,19 @@ export function PingMessageBlock(props: {
     ...(message.content.trim().length > 0 ? [{ id: "copy", title: m(msg("Copy text")) }] : []),
     { id: "copy-link", title: m(msg("Copy link")) },
     { id: "save", title: props.saved ? m(msg("Remove from saved")) : m(msg("Save message")) },
+    ...(props.onRemind ? [{ id: "remind", title: m(msg("Remind me")) }] : []),
+    ...(props.canHideLinkPreviews &&
+    props.linkPreviews?.onHide &&
+    messagePreviewLinks(message).length > 0
+      ? [
+          {
+            id: "toggle-link-previews",
+            title: message.linkPreviewsHidden
+              ? m(msg("Show link previews"))
+              : m(msg("Hide link previews")),
+          },
+        ]
+      : []),
     { id: "unread", title: m(msg("Mark unread")) },
     ...(mine && props.canReact
       ? [
@@ -157,6 +191,10 @@ export function PingMessageBlock(props: {
     if (id === "copy") return props.onCopyText();
     if (id === "copy-link") return props.onCopyLink();
     if (id === "save") return props.onToggleSave();
+    if (id === "remind") return props.onRemind?.();
+    if (id === "toggle-link-previews") {
+      return props.linkPreviews?.onHide?.(message, message.linkPreviewsHidden !== true);
+    }
     if (id === "unread") return props.onMarkUnread();
     if (id === "edit") return props.onEdit();
     if (id === "delete") return props.onDelete();
@@ -218,7 +256,14 @@ export function PingMessageBlock(props: {
                 catalog={emojiCatalog}
               />
             ) : null}
-            {groupHighlights.length > 0 ? (
+            {props.linkPreviews ? (
+              <PingLinkPreviewsView
+                message={message}
+                canHide={props.canHideLinkPreviews === true}
+                source={props.linkPreviews}
+              />
+            ) : null}
+            {groupHighlights.length > 0 || matchedKeywords.length > 0 ? (
               <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                 {groupHighlights.map((highlight) => (
                   <View
@@ -235,6 +280,20 @@ export function PingMessageBlock(props: {
                       color={highlight.self ? theme.warningForeground : theme.secondary}
                     >
                       {`@${highlight.handle}`}
+                    </Text>
+                  </View>
+                ))}
+                {matchedKeywords.map((word) => (
+                  <View
+                    key={`kw:${word.toLowerCase()}`}
+                    layout={{ paddingHorizontal: 6, paddingVertical: 2 }}
+                    style={{
+                      background: theme.warningBackground,
+                      cornerRadius: 6,
+                    }}
+                  >
+                    <Text fontSize={12} fontWeight="semibold" color={theme.warningForeground}>
+                      {word}
                     </Text>
                   </View>
                 ))}

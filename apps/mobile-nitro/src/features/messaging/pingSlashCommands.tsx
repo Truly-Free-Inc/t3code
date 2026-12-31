@@ -15,6 +15,7 @@ import {
   type PingCommandId,
   type PingLocalReply,
 } from "@t3tools/client-runtime/state/ping-commands";
+import { reminderTarget, scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -87,6 +88,7 @@ export function useNitroPingSlashCommands(props: {
   readonly onOpenSearch: (initialQuery: string) => void;
   readonly onLeft: () => void;
   readonly onShowPreviews: (show: boolean) => void;
+  readonly onSummarize?: () => void;
 }):
   | {
       readonly list: ReadonlyArray<PingCommand>;
@@ -108,6 +110,7 @@ export function useNitroPingSlashCommands(props: {
     onOpenSearch,
     onLeft,
     onShowPreviews,
+    onSummarize,
   } = props;
   const m = useMessages();
   const config = usePingServerConfig(environmentId);
@@ -195,9 +198,57 @@ export function useNitroPingSlashCommands(props: {
     };
 
   const handlers: Partial<Record<PingCommandId, Handler>> = {
-    remind: async ({ args, reply, refuse }) => {
+    remind: async (input) => {
+      const { args, picked, reply, refuse } = input;
       if (/^[@#]/.test(args)) {
-        return refuse(m(msg("Reminders are only for you for now. Start with “me”.")));
+        if (!isPingFeatureOn(config, "scheduledSend")) {
+          return refuse(m(msg("Reminders are only for you for now. Start with “me”.")));
+        }
+        const target = reminderTarget(args, overview, picked);
+        if (!target) {
+          return refuse(
+            m(
+              msg(
+                "Name a person (@name) or a channel (#channel) you've joined, followed by what and when.",
+              ),
+            ),
+          );
+        }
+        const reminder = parsePingReminder(target.rest, new Date());
+        if (!reminder) {
+          return refuse(
+            m(msg("Say what and when, such as “/remind #general standup tomorrow at 9am”.")),
+          );
+        }
+        let targetGroupId: string | undefined;
+        if ("groupId" in target) {
+          targetGroupId = target.groupId;
+        } else {
+          const { value, refused } = await act({ _tag: "startDm", people: [target.pubkey] }, input);
+          if (refused) return refused;
+          targetGroupId = value?.groupId;
+        }
+        if (!targetGroupId) return refuse(m(msg("Couldn't find that conversation.")));
+        const update = scheduleMessage(randomUUID(), {
+          groupId: targetGroupId,
+          content: reminder.what,
+          attachments: [],
+          sendAt: reminder.at,
+          hostKey: overview.me,
+        });
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          teamRelayEnvironment.updatePingState,
+          { environmentId, input: update },
+          { reportFailure: false },
+        );
+        if (result._tag !== "Success") return refuse(failed(result));
+        reply(
+          m(
+            msg`Scheduled for ${{ time: timeLabel(reminder.at) }} (sends when this computer is on): ${{ what: reminder.what }}`,
+          ),
+        );
+        return DONE;
       }
       const reminder = parsePingReminder(args.replace(/^me(?:\s+|$)/i, ""), new Date());
       if (!reminder) {
@@ -205,7 +256,7 @@ export function useNitroPingSlashCommands(props: {
           m(msg("Say what and when, such as “/remind me send the notes tomorrow at 9am”.")),
         );
       }
-      const input: PingStateUpdate = {
+      const update: PingStateUpdate = {
         doc: "later",
         changes: [
           {
@@ -222,7 +273,7 @@ export function useNitroPingSlashCommands(props: {
       const result = await runAtomCommand(
         appAtomRegistry,
         teamRelayEnvironment.updatePingState,
-        { environmentId, input },
+        { environmentId, input: update },
         { reportFailure: false },
       );
       if (result._tag !== "Success") return refuse(failed(result));
@@ -367,10 +418,18 @@ export function useNitroPingSlashCommands(props: {
         }
       : {}),
     saved: () => {
-      requestPingView("saved");
+      requestPingView(isPingFeatureOn(config, "later") ? "later" : "saved");
       onLeft();
       return DONE;
     },
+    ...(onSummarize
+      ? {
+          summarize: () => {
+            onSummarize();
+            return DONE;
+          },
+        }
+      : {}),
     drafts: () => {
       requestPingView("drafts");
       onLeft();

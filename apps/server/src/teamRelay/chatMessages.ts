@@ -106,6 +106,23 @@ const writeWindowOf = (
     : undefined;
 };
 
+/** Tag `["t3_previews", "off" | "on"]` on an edit: its author hid the link previews, or shows them. */
+export const LINK_PREVIEWS_TAG = "t3_previews";
+
+const editedMessage = (
+  { linkPreviewsHidden: _, ...message }: TeamRelayChatMessage,
+  event: NostrEvent,
+): TeamRelayChatMessage => {
+  const previews = tagValue(event, LINK_PREVIEWS_TAG);
+  return {
+    ...message,
+    // Changing only the previews is an edit to the relay, but not to a reader.
+    edited: message.edited || previews === undefined || event.content !== message.content,
+    content: event.content,
+    ...(previews === "off" ? { linkPreviewsHidden: true } : {}),
+  };
+};
+
 const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
   const botThread = tagValue(event, "t3_thread");
   const buttons = botButtons(event);
@@ -334,7 +351,7 @@ const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
       break;
     case KIND.messageEdit:
       if (event.pubkey !== entry.message.author) return;
-      entry.message = { ...entry.message, edited: true, content: event.content };
+      entry.message = editedMessage(entry.message, event);
       break;
     case KIND.reaction:
       if (entry.reactions.size >= WINDOW || event.content.length > 64) return;
@@ -355,7 +372,7 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
     if (recent.size > WINDOW) recent.delete(recent.keys().next().value!);
   };
 
-  const project = Effect.fn("TeamRelayChat.project")(function* (
+  const projectPage = Effect.fn("TeamRelayChat.project")(function* (
     events: ReadonlyArray<NostrEvent>,
     cache: boolean,
     editsOnly = false,
@@ -363,7 +380,7 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
     const entries = new Map(
       events.filter((e) => !isBookmarkEvent(e)).map((e) => [e.id, entryOf(e)]),
     );
-    if (!entries.size) return [];
+    if (!entries.size) return { messages: [], reactionsLimited: false };
     const ids = [...entries.keys()];
     const groups = [...new Set([...entries.values()].map((e) => e.groupId))];
     const related = yield* connection.query([
@@ -375,15 +392,21 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
             { kinds: [KIND.chat], "#h": groups, "#e": ids, limit: WINDOW },
           ]),
     ]);
+    let reactionCount = 0;
     for (const event of [...related].reverse()) {
+      if (event.kind === KIND.reaction) reactionCount++;
       applyRelated(entries, event);
       applyClick(entries, event);
     }
-    return [...entries.values()].map((entry) => {
+    const messages = [...entries.values()].map((entry) => {
       if (cache) remember(entry);
       return render(entry, connection.pubkey, secretKey);
     });
+    return { messages, reactionsLimited: reactionCount >= WINDOW * 2 };
   });
+
+  const project = (...args: Parameters<typeof projectPage>) =>
+    projectPage(...args).pipe(Effect.map((page) => page.messages));
 
   const update = (event: NostrEvent): TeamRelayChatMessage[] => {
     if (isBookmarkEvent(event) || isBookmarkReaction(event)) return [];
@@ -436,5 +459,5 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
       : new Set([entry.message.author, ...entry.replies.values()]);
   };
 
-  return { project, update, threadAuthors };
+  return { project, projectPage, update, threadAuthors };
 };

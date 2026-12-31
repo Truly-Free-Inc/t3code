@@ -10,6 +10,7 @@ import {
   pingEmojiMatches,
   pingRepliesOnly,
 } from "@t3tools/client-runtime/state/ping-emoji";
+import { scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
 import {
   matchPingGroupTargets,
   pingGroupMentionFields,
@@ -39,7 +40,6 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PingEmoji } from "@t3tools/contracts/pingAdmin";
 import type {
-  TeamRelayAttachment,
   TeamRelayChatAction,
   TeamRelayChatChannel,
   TeamRelayChatMessage,
@@ -48,10 +48,11 @@ import type {
   TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -66,16 +67,15 @@ import {
 } from "./MessagingComposerParts.tsx";
 import { teamRelayEnvironment } from "./messagingState.ts";
 import { pickAndUploadPingFile } from "./pingFilesTransfer.ts";
+import { composerSubmitStore } from "./pingLaterDrafts.logic.ts";
+import { pickPingDateTime, useNitroComposerDraft } from "./pingLaterSync.ts";
+import { showBriefToast } from "./pingSidebarStorage.ts";
 import type { PingCommandOutcome } from "./pingSlashCommands.tsx";
-
-function focusOnMount(input: TextInputRef | null) {
-  input?.focus();
-}
 
 /**
  * Ping conversation composer footer: handles archived/restore notice, join button,
- * replies-only posting notice, slash command menu, group mentions, custom emoji shortcodes,
- * file uploads, bot commands, quote replies, and message edits.
+ * replies-only posting notice, synced draft queue, scheduled send, slash command menu,
+ * group mentions, custom emoji shortcodes, file uploads, bot commands, quote replies, and edits.
  */
 export function PingConversationComposer(props: {
   readonly environmentId: EnvironmentId;
@@ -91,20 +91,14 @@ export function PingConversationComposer(props: {
   readonly focusComposer: boolean | undefined;
   readonly failure: string | null;
   readonly setFailure: (error: string | null) => void;
-  readonly draft: string;
-  readonly changeDraft: (value: string) => void;
+  readonly editing: TeamRelayChatMessage | null;
+  readonly setEditing: (message: TeamRelayChatMessage | null) => void;
+  readonly editDraft: string;
+  readonly setEditDraft: (value: string) => void;
   readonly composerKey: number;
   readonly bumpComposerKey: () => void;
   readonly replyingTo: TeamRelayChatMessage | null;
   readonly setReplyingTo: (message: TeamRelayChatMessage | null) => void;
-  readonly editing: TeamRelayChatMessage | null;
-  readonly setEditing: (message: TeamRelayChatMessage | null) => void;
-  readonly stagedAttachments: ReadonlyArray<TeamRelayAttachment>;
-  readonly setStagedAttachments: (
-    updater:
-      | ReadonlyArray<TeamRelayAttachment>
-      | ((current: ReadonlyArray<TeamRelayAttachment>) => ReadonlyArray<TeamRelayAttachment>),
-  ) => void;
   readonly isOrgAdmin: boolean;
   readonly filesOn: boolean;
   readonly mentionsOn: boolean;
@@ -136,16 +130,14 @@ export function PingConversationComposer(props: {
     focusComposer,
     failure,
     setFailure,
-    draft,
-    changeDraft,
+    editing,
+    setEditing,
+    editDraft,
+    setEditDraft,
     composerKey,
     bumpComposerKey,
     replyingTo,
     setReplyingTo,
-    editing,
-    setEditing,
-    stagedAttachments,
-    setStagedAttachments,
     isOrgAdmin,
     filesOn,
     mentionsOn,
@@ -160,13 +152,6 @@ export function PingConversationComposer(props: {
   const theme = useTheme();
   const bottomInset = useBottomInset();
 
-  const [pickedPeople, setPickedPeople] = useState<ReadonlyArray<TeamRelayChatPerson>>([]);
-  const [uploadingFile, setUploadingFile] = useState(false);
-  const [selectedBotCommandId, setSelectedBotCommandId] = useState<string | null>(null);
-  const [alsoToChannel, setAlsoToChannel] = useState(false);
-  const [operationId, setOperationId] = useState(newClientOperationId);
-  const lastTypedSent = useRef(0);
-
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
   const readOnly = channel?.archived === true;
@@ -174,9 +159,71 @@ export function PingConversationComposer(props: {
   const repliesOnly = pingRepliesOnly(channel);
   const canPostHere = !readOnly && !mustJoin && (rootId !== null || !repliesOnly);
 
+  const allGroupTargets =
+    mentionsOn && !confidential
+      ? pingGroupTargets({ overview, channel, presence: live?.presence, now: presenceNow })
+      : [];
+
+  const {
+    place,
+    current: syncedDraft,
+    changeDraft,
+    clearAfterSubmit,
+    actions: laterActions,
+    resolveConflict,
+  } = useNitroComposerDraft({
+    environmentId,
+    overview,
+    activity,
+    key: id,
+    groups: allGroupTargets,
+  });
+
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const submitting = useSyncExternalStore(
+    composerSubmitStore.subscribe,
+    () => composerSubmitStore.isSubmitting(place),
+    () => false,
+  );
+  const [selectedBotCommandId, setSelectedBotCommandId] = useState<string | null>(null);
+  const [operationId, setOperationId] = useState(newClientOperationId);
+  const lastTypedSent = useRef(0);
+
+  const draft = editing !== null ? editDraft : syncedDraft.text;
+  const alsoToChannel = editing !== null ? false : syncedDraft.alsoToChannel === true;
+  const pickedPeople = editing !== null ? [] : syncedDraft.picked;
+  const stagedAttachments = editing !== null ? [] : syncedDraft.attachments;
+
+  const inputRef = useRef<TextInputRef | null>(null);
+  const focusedOnMountRef = useRef(false);
+  const bindInputRef = useCallback(
+    (node: TextInputRef | null) => {
+      inputRef.current = node;
+      if (node && focusComposer === true && !focusedOnMountRef.current) {
+        focusedOnMountRef.current = true;
+        node.focus();
+      }
+    },
+    [focusComposer],
+  );
+  const lastNativeTextRef = useRef(draft);
+  // The native TextInput reads defaultValue only on mount; push external draft updates in.
+  useLayoutEffect(() => {
+    if (lastNativeTextRef.current === draft) return;
+    lastNativeTextRef.current = draft;
+    const node = inputRef.current;
+    if (!node) return;
+    const composing = node.markedTextRange !== undefined;
+    node.setText(draft);
+    if (composing) node.blur();
+  }, [draft]);
+
   const setDraft = (value: string) => {
-    changeDraft(value);
-    if (!editing) activity.setText(id, value);
+    if (editing !== null) {
+      setEditDraft(value);
+      return;
+    }
+    changeDraft({ text: value });
     if (!value.startsWith("/")) setSelectedBotCommandId(null);
   };
 
@@ -206,10 +253,6 @@ export function PingConversationComposer(props: {
   const parsedBuiltin = slashCommands ? parsePingCommand(draft, slashCommands.list)?.command : null;
   const notifies = !parsedBuiltin || parsedBuiltin.sends === true;
 
-  const allGroupTargets =
-    mentionsOn && !confidential
-      ? pingGroupTargets({ overview, channel, presence: live?.presence, now: presenceNow })
-      : [];
   const mQuery = cmdQuery === null ? mentionQuery(draft) : null;
   const personSuggestions =
     mQuery === null || confidential
@@ -280,115 +323,232 @@ export function PingConversationComposer(props: {
       return;
     }
     if (uploaded.attachment) {
-      setStagedAttachments((current) => [...current, uploaded.attachment!]);
+      const attachment = uploaded.attachment;
+      changeDraft((current) => ({
+        attachments: [...current.attachments, attachment],
+      }));
+    }
+  };
+
+  const scheduleSend = async () => {
+    if (groupId === null || confidential || editing !== null) return;
+    const submittedText = draft;
+    const submittedAttachments = [...effectiveAttachments];
+    const submittedShas = new Set(submittedAttachments.map((attachment) => attachment.sha256));
+    const submittedAlsoToChannel = alsoToChannel;
+    const content = submittedText.trim();
+    if (content.length === 0 && submittedAttachments.length === 0) return;
+    if (submittedText.startsWith("/")) {
+      setFailure(m(msg("Slash commands can't be scheduled. Send them directly.")));
+      return;
+    }
+    const groupsNamed = mentionsOn
+      ? pingGroupMentionsIn(content, allGroupTargets, pickedPeople)
+      : [];
+    const { groupMention, userGroups } = pingGroupMentionFields(groupsNamed);
+    if (userGroups && userGroups.length > 0) {
+      setFailure(
+        m(
+          msg(
+            "User group mentions can't be scheduled yet. Send them now or remove the group mention.",
+          ),
+        ),
+      );
+      return;
+    }
+    const ticket = composerSubmitStore.beginSubmit(place);
+    if (ticket === null) return;
+    try {
+      const sendAt = await pickPingDateTime({
+        title: m(
+          msg(
+            "Schedule send (this computer must be on; if offline, the message sends when it reconnects)",
+          ),
+        ),
+        confirmTitle: m(msg("Schedule send")),
+        m,
+      });
+      if (sendAt === null) return;
+      const payload =
+        replyingTo !== null
+          ? formatQuoteReply(
+              displayName(replyingTo.author, overview.people),
+              replyingTo.content,
+              content,
+            )
+          : content;
+      const mentions = draftMentions(content, overview, pickedPeople);
+      const update = scheduleMessage(randomUUID(), {
+        groupId,
+        ...(rootId !== null ? { rootId } : {}),
+        content: payload,
+        attachments: submittedAttachments,
+        ...(mentions.length > 0 ? { mentions } : {}),
+        ...(groupMention ? { groupMention } : {}),
+        ...(rootId !== null && replyingTo !== null && replyingTo.id !== rootId
+          ? { replyTo: replyingTo.id }
+          : {}),
+        ...(rootId !== null && !repliesOnly && submittedAlsoToChannel
+          ? { alsoToChannel: true }
+          : {}),
+        sendAt,
+        hostKey: overview.me,
+      });
+      const ok = await laterActions.save(update);
+      if (!ok) return;
+      setReplyingTo(null);
+      setSelectedBotCommandId(null);
+      clearAfterSubmit({
+        text: submittedText,
+        attachmentShas: submittedShas,
+        clearAttachments: filesOn,
+        revision: ticket.revision,
+      });
+      showBriefToast(
+        m(
+          msg`Scheduled for ${{
+            time: new Date(sendAt).toLocaleString([], {
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+          }}`,
+        ),
+      );
+    } finally {
+      composerSubmitStore.endSubmit(place);
     }
   };
 
   const send = async () => {
-    let content = draft.trim();
-    if (content.length === 0 && effectiveAttachments.length === 0) return;
-    if (editing !== null && groupId !== null) {
-      const done = await runAction(
-        { _tag: "edit", groupId, eventId: editing.id, content, clientOperationId: operationId },
-        m(msg("Couldn't save the edit.")),
-      );
-      if (done === null) return;
-      setEditing(null);
-      changeDraft(activity.drafts.get(id)?.text ?? "");
-      bumpComposerKey();
-      setOperationId(newClientOperationId());
-      return;
-    }
-    if (!activeBotCommand && (botMatches.length > 0 || selectedBotCommandId !== null)) {
-      setFailure(m(msg("Choose a bot from the slash menu before sending.")));
-      return;
-    }
-    if (activeBotCommand && effectiveAttachments.length > 0) {
-      setFailure(m(msg("Remove attachments before sending a bot command.")));
-      return;
-    }
-    if (slashCommands && !activeBotCommand) {
-      const outcome = await slashCommands.run(draft, pickedPeople);
-      if (outcome?._tag === "keep") return;
-      if (outcome?._tag === "done") {
-        setDraft("");
-        setPickedPeople([]);
+    const submittedText = draft;
+    const submittedAttachments = [...effectiveAttachments];
+    const submittedShas = new Set(submittedAttachments.map((attachment) => attachment.sha256));
+    const submittedAlsoToChannel = alsoToChannel;
+    let content = submittedText.trim();
+    if (content.length === 0 && submittedAttachments.length === 0) return;
+    const ticket = composerSubmitStore.beginSubmit(place);
+    if (ticket === null) return;
+    try {
+      if (editing !== null && groupId !== null) {
+        const done = await runAction(
+          { _tag: "edit", groupId, eventId: editing.id, content, clientOperationId: operationId },
+          m(msg("Couldn't save the edit.")),
+        );
+        if (done === null) return;
+        setEditing(null);
+        setEditDraft("");
         bumpComposerKey();
+        setOperationId(newClientOperationId());
         return;
       }
-      if (outcome) content = outcome.content;
-    }
-    const payload =
-      replyingTo !== null
-        ? formatQuoteReply(
-            displayName(replyingTo.author, overview.people),
-            replyingTo.content,
-            content,
-          )
-        : content;
-    const mentions = draftMentions(content, overview, pickedPeople);
-    const groupsNamed =
-      mentionsOn && !confidential && !activeBotCommand
-        ? pingGroupMentionsIn(content, allGroupTargets, pickedPeople)
-        : [];
-    const sent =
-      conversation._tag === "confidential"
-        ? await runAction(
-            {
-              _tag: "sendConfidential",
-              peer: conversation.peer,
-              content: payload,
-              clientOperationId: operationId,
-            },
-            m(msg("Couldn't send the message.")),
-          )
-        : activeBotCommand
+      if (!activeBotCommand && (botMatches.length > 0 || selectedBotCommandId !== null)) {
+        setFailure(m(msg("Choose a bot from the slash menu before sending.")));
+        return;
+      }
+      if (activeBotCommand && submittedAttachments.length > 0) {
+        setFailure(m(msg("Remove attachments before sending a bot command.")));
+        return;
+      }
+      if (slashCommands && !activeBotCommand) {
+        const outcome = await slashCommands.run(submittedText, pickedPeople);
+        if (outcome?._tag === "keep") return;
+        if (outcome?._tag === "done") {
+          clearAfterSubmit({
+            text: submittedText,
+            attachmentShas: new Set(),
+            clearAttachments: false,
+            revision: ticket.revision,
+          });
+          return;
+        }
+        if (outcome) content = outcome.content;
+      }
+      const payload =
+        replyingTo !== null
+          ? formatQuoteReply(
+              displayName(replyingTo.author, overview.people),
+              replyingTo.content,
+              content,
+            )
+          : content;
+      const mentions = draftMentions(content, overview, pickedPeople);
+      const groupsNamed =
+        mentionsOn && !confidential && !activeBotCommand
+          ? pingGroupMentionsIn(content, allGroupTargets, pickedPeople)
+          : [];
+      const sent =
+        conversation._tag === "confidential"
           ? await runAction(
               {
-                _tag: "botCommand",
-                groupId: conversation.groupId,
-                bot: activeBotCommand.bot,
+                _tag: "sendConfidential",
+                peer: conversation.peer,
                 content: payload,
-                ...(mentions.length > 0 ? { mentions } : {}),
-                ...(rootId === null ? {} : { rootId, ...(repliesOnly ? {} : { alsoToChannel }) }),
+                clientOperationId: operationId,
               },
               m(msg("Couldn't send the message.")),
             )
-          : await runAction(
-              {
-                _tag: "post",
-                groupId: conversation.groupId,
-                content: payload,
-                clientOperationId: operationId,
-                ...(mentions.length > 0 ? { mentions } : {}),
-                ...pingGroupMentionFields(groupsNamed),
-                ...(effectiveAttachments.length > 0 ? { attachments: effectiveAttachments } : {}),
-                ...(rootId === null
-                  ? {}
-                  : {
-                      rootId,
-                      alsoToChannel: repliesOnly ? false : alsoToChannel,
-                      ...(replyingTo !== null && replyingTo.id !== rootId
-                        ? { replyTo: replyingTo.id }
-                        : {}),
-                    }),
-              },
-              m(msg("Couldn't send the message.")),
-            );
-    if (sent === null) return;
-    activity.sent({
-      key: props.conversationKey,
-      ...(rootId ? { rootId } : {}),
-      excerpt: confidential ? "" : content.slice(0, 120),
-    });
-    setReplyingTo(null);
-    setPickedPeople([]);
-    setStagedAttachments([]);
-    setSelectedBotCommandId(null);
-    setDraft("");
-    bumpComposerKey();
-    setOperationId(newClientOperationId());
+          : activeBotCommand
+            ? await runAction(
+                {
+                  _tag: "botCommand",
+                  groupId: conversation.groupId,
+                  bot: activeBotCommand.bot,
+                  content: payload,
+                  ...(mentions.length > 0 ? { mentions } : {}),
+                  ...(rootId === null
+                    ? {}
+                    : {
+                        rootId,
+                        ...(repliesOnly ? {} : { alsoToChannel: submittedAlsoToChannel }),
+                      }),
+                },
+                m(msg("Couldn't send the message.")),
+              )
+            : await runAction(
+                {
+                  _tag: "post",
+                  groupId: conversation.groupId,
+                  content: payload,
+                  clientOperationId: operationId,
+                  ...(mentions.length > 0 ? { mentions } : {}),
+                  ...pingGroupMentionFields(groupsNamed),
+                  ...(submittedAttachments.length > 0 ? { attachments: submittedAttachments } : {}),
+                  ...(rootId === null
+                    ? {}
+                    : {
+                        rootId,
+                        alsoToChannel: repliesOnly ? false : submittedAlsoToChannel,
+                        ...(replyingTo !== null && replyingTo.id !== rootId
+                          ? { replyTo: replyingTo.id }
+                          : {}),
+                      }),
+                },
+                m(msg("Couldn't send the message.")),
+              );
+      if (sent === null) return;
+      activity.sent({
+        key: props.conversationKey,
+        ...(rootId ? { rootId } : {}),
+        excerpt: confidential ? "" : content.slice(0, 120),
+      });
+      setReplyingTo(null);
+      setSelectedBotCommandId(null);
+      clearAfterSubmit({
+        text: submittedText,
+        attachmentShas: submittedShas,
+        clearAttachments: filesOn,
+        revision: ticket.revision,
+      });
+      setOperationId(newClientOperationId());
+    } finally {
+      composerSubmitStore.endSubmit(place);
+    }
   };
+
+  const canScheduleHere =
+    laterActions.scheduled && groupId !== null && !confidential && editing === null;
 
   return (
     <View>
@@ -439,6 +599,38 @@ export function PingConversationComposer(props: {
           </Text>
         ) : (
           <>
+            {resolveConflict !== null && editing === null ? (
+              <View
+                layout={{ gap: 6, padding: 8 }}
+                style={{ background: theme.warningBackground, cornerRadius: 10 }}
+              >
+                <Text fontSize={12} color={theme.warningForeground} numberOfLines={0}>
+                  {m(
+                    msg(
+                      "This draft changed on another computer. Keep your local draft or use the synced one.",
+                    ),
+                  )}
+                </Text>
+                <View layout={{ flexDirection: "row", gap: 8 }}>
+                  <Button
+                    compact
+                    label={m(msg("Save mine"))}
+                    onPress={() => {
+                      resolveConflict(true);
+                      bumpComposerKey();
+                    }}
+                  />
+                  <Button
+                    compact
+                    label={m(msg("Use synced"))}
+                    onPress={() => {
+                      resolveConflict(false);
+                      bumpComposerKey();
+                    }}
+                  />
+                </View>
+              </View>
+            ) : null}
             {editing === null ? null : (
               <View
                 layout={{
@@ -455,7 +647,7 @@ export function PingConversationComposer(props: {
                   label={m(msg("Cancel"))}
                   onPress={() => {
                     setEditing(null);
-                    changeDraft(activity.drafts.get(id)?.text ?? "");
+                    setEditDraft("");
                     bumpComposerKey();
                   }}
                 />
@@ -495,9 +687,11 @@ export function PingConversationComposer(props: {
                   <Pressable
                     key={attachment.sha256}
                     onPress={() =>
-                      setStagedAttachments((current) =>
-                        current.filter((item) => item.sha256 !== attachment.sha256),
-                      )
+                      changeDraft({
+                        attachments: stagedAttachments.filter(
+                          (item) => item.sha256 !== attachment.sha256,
+                        ),
+                      })
                     }
                     layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
                     style={{ background: theme.subtle, cornerRadius: 10 }}
@@ -528,12 +722,12 @@ export function PingConversationComposer(props: {
               people={personSuggestions}
               groups={groupSuggestions}
               onPickPerson={(person) => {
-                setDraft(completeMention(draft, person.displayName));
-                setPickedPeople((current) =>
-                  current.some((entry) => entry.pubkey === person.pubkey)
-                    ? current
-                    : [...current, person],
-                );
+                changeDraft({
+                  text: completeMention(draft, person.displayName),
+                  picked: pickedPeople.some((entry) => entry.pubkey === person.pubkey)
+                    ? pickedPeople
+                    : [...pickedPeople, person],
+                });
                 bumpComposerKey();
               }}
               onPickGroup={(target) => {
@@ -552,32 +746,57 @@ export function PingConversationComposer(props: {
                 bumpComposerKey();
               }}
             />
+            {!filesOn && editing === null && stagedAttachments.length > 0 ? (
+              <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                {m(
+                  msg(
+                    "This synced draft has attachments that aren't shown while Files is off. They stay in the draft.",
+                  ),
+                )}
+              </Text>
+            ) : null}
             {rootId === null || editing !== null || repliesOnly ? null : (
-              <Pressable onPress={() => setAlsoToChannel((value) => !value)}>
+              <Pressable onPress={() => changeDraft({ alsoToChannel: !alsoToChannel })}>
                 <Text fontSize={14} color={theme.secondary}>
                   {`${alsoToChannel ? "☑" : "☐"} ${channel?.kind === "dm" ? m(msg("Also send to the conversation")) : m(msg("Also send to the channel"))}`}
                 </Text>
               </Pressable>
             )}
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <TextInput
                 key={composerKey}
-                ref={focusComposer === true ? focusOnMount : null}
+                ref={bindInputRef}
                 multiline
                 defaultValue={draft}
                 placeholder={rootId === null ? m(msg("Message")) : m(msg("Reply"))}
                 onTextChanged={(change) => {
+                  if (change.text === lastNativeTextRef.current) return;
+                  lastNativeTextRef.current = change.text;
                   setDraft(change.text);
                   if (change.text.trim().length > 0) notifyTyping(change.text);
                 }}
                 layout={{ flex: 1, minHeight: 40 }}
               />
+              {canScheduleHere ? (
+                <Button
+                  compact
+                  label={m(msg("Later"))}
+                  disabled={
+                    submitting ||
+                    uploadingFile ||
+                    (draft.trim().length === 0 && effectiveAttachments.length === 0)
+                  }
+                  onPress={() => void scheduleSend()}
+                />
+              ) : null}
               <Button
                 compact
                 tone="primary"
                 label={editing === null ? m(msg("Send")) : m(msg("Save"))}
                 disabled={
-                  uploadingFile || (draft.trim().length === 0 && effectiveAttachments.length === 0)
+                  submitting ||
+                  uploadingFile ||
+                  (draft.trim().length === 0 && effectiveAttachments.length === 0)
                 }
                 onPress={() => void send()}
               />

@@ -11,7 +11,9 @@ import {
   type PingRecipient,
   type PingRow,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -25,6 +27,7 @@ import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -53,8 +56,24 @@ import {
 import { PingActivityView } from "./PingActivityView.tsx";
 import { PingAvatar } from "./PingAvatar.tsx";
 import { PingEmojiAdminPanel } from "./PingCustomEmoji.tsx";
+import { PingDirectoryView } from "./PingDirectoryView.tsx";
+import { PingDraftsView } from "./PingDraftsView.tsx";
 import { PingFilesBrowserView } from "./PingFilesBrowserView.tsx";
+import { PingHuddleRowBadge } from "./PingHuddleBanner.tsx";
+import { PingLaterView } from "./PingLaterView.tsx";
+import {
+  useNitroDraftConversations,
+  useNitroPingLaterSync,
+  useNitroReminderDelivery,
+} from "./pingLaterSync.ts";
 import { buildNitroPingList, type NitroSectionEdit } from "./pingNitroInbox.ts";
+import {
+  PingNotifySettingsView,
+  PingPauseBellButton,
+  useNitroPingNotifications,
+} from "./PingNotifySettingsView.tsx";
+import { PingSearchView } from "./PingSearchView.tsx";
+import { PingSwitcherView, rememberRecentPing } from "./PingSwitcherView.tsx";
 import {
   markAllPingRead,
   showBriefToast,
@@ -64,6 +83,7 @@ import {
   useNitroPingSidebar,
   useNitroPingSidebarImport,
   usePingFeature,
+  usePingServerConfig,
   usePingViewRequests,
   useRevealedSections,
 } from "./pingSidebarStorage.ts";
@@ -175,40 +195,93 @@ function ConversationInbox(props: {
   const activity = useAtomValue(pingActivity(scope));
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
 
+  const config = usePingServerConfig(environmentId);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const linkPreviewsManaged = isManagedSettingPath(config?.managedPolicy, "messagingLinkPreviews");
+  const linkPreviewsEnabled = config?.settings.messagingLinkPreviews !== false;
+
   const flags = {
     sidebar: usePingFeature(environmentId, "sidebar"),
     activity: usePingFeature(environmentId, "activity"),
     threads: usePingFeature(environmentId, "threads"),
+    later: usePingFeature(environmentId, "later"),
+    drafts: usePingFeature(environmentId, "drafts"),
+    scheduledSend: usePingFeature(environmentId, "scheduledSend"),
     files: usePingFeature(environmentId, "files"),
+    linkPreviews: usePingFeature(environmentId, "linkPreviews"),
     shortcuts: usePingFeature(environmentId, "shortcuts"),
     emoji: usePingFeature(environmentId, "emoji"),
+    huddles: usePingFeature(environmentId, "huddles"),
+    search: usePingFeature(environmentId, "search"),
+    directory: usePingFeature(environmentId, "directory"),
+    notifications: usePingFeature(environmentId, "notifications"),
   };
   const isOrgAdmin = useIsPingOrgAdmin(environmentId);
-  const { layout, change, synced, syncMute } = useNitroPingSidebar(environmentId, scope, prefs);
+  const {
+    layout,
+    change,
+    synced,
+    muteSyncOn,
+    muteSynced,
+    sidebarEntries,
+    syncMute,
+    effectiveNotifyOverrides,
+  } = useNitroPingSidebar(environmentId, scope, prefs);
+  const pingNotifications = useNitroPingNotifications(environmentId);
   const revealed = useRevealedSections(scope);
 
   const [filter, setFilter] = useState("all");
+  const [draftsTabRequest, setDraftsTabRequest] = useState<{
+    readonly tab: "drafts" | "scheduled" | "sent";
+    readonly seq: number;
+  }>({ tab: "drafts", seq: 0 });
   const [editor, edit] = useState<NitroSectionEdit | null>(null);
   const [emojiAdminOpen, setEmojiAdminOpen] = useState(false);
+  const [searchOverlay, setSearchOverlay] = useState<{ readonly initialQuery?: string } | null>(
+    null,
+  );
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [notifySettingsOpen, setNotifySettingsOpen] = useState(false);
+
+  // Close overlays immediately when their feature switch turns off so re-enabling won't reopen them (C11).
+  if (!flags.emoji && emojiAdminOpen) setEmojiAdminOpen(false);
+  if (!flags.search && searchOverlay !== null) setSearchOverlay(null);
+  if (!flags.search && switcherOpen) setSwitcherOpen(false);
+  if (!flags.notifications && notifySettingsOpen) setNotifySettingsOpen(false);
+  if (!flags.directory && filter === "people-directory") setFilter("all");
 
   usePingViewRequests((requested) => {
     setEmojiAdminOpen(false);
+    setSearchOverlay(null);
+    setSwitcherOpen(false);
+    setNotifySettingsOpen(false);
     edit(null);
+    if (requested === "scheduled") {
+      setDraftsTabRequest((prev) => ({ tab: "scheduled", seq: prev.seq + 1 }));
+      setFilter("drafts");
+      return;
+    }
     setFilter(requested);
   });
 
-  const open = (conversationKey: string, thread?: string) =>
+  const open = (conversationKey: string, thread?: string, messageId?: string) => {
+    if (flags.search) rememberRecentPing(scope, conversationKey);
     navigation.navigate("MessagingConversation", {
       environmentId,
       conversationKey,
       ...(thread ? { thread } : {}),
+      ...(messageId ? { messageId } : {}),
     });
+  };
 
+  // Apply synced mutes to `pingInbox` so unread counts follow synced mutes even when only
+  // `notifications` is on (with `sidebar` off), keeping muted mentions in Unreads (C4).
+  const inboxPrefs = muteSynced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs;
   const rawRows = pingInbox(
     overview,
     live,
     now,
-    prefs,
+    inboxPrefs,
     query,
     m(msg("You")),
     m(msg("Attachment")),
@@ -221,10 +294,26 @@ function ConversationInbox(props: {
         prefs.notifyOverrides,
         live?.pings,
         synced?.settings.muted,
+        null,
+        flags.notifications,
       )
-    : rawRows;
+    : flags.notifications
+      ? rawRows.map((row) => ({ ...row, mutedMentions: true }))
+      : rawRows;
 
-  useNitroPingSidebarImport(environmentId, scope, synced, prefs, overview);
+  useNitroPingSidebarImport({
+    environmentId,
+    scope,
+    sidebarOn: flags.sidebar,
+    notificationsOn: flags.notifications,
+    entries: sidebarEntries,
+    prefs,
+    overview,
+  });
+  useNitroPingLaterSync({ environmentId, scope, overview, activity, prefs });
+  const doNotDisturb = config?.settings.messagingDoNotDisturb === true;
+  useNitroReminderDelivery(environmentId, overview.me, doNotDisturb);
+  const draftConversations = useNitroDraftConversations(environmentId, activity);
 
   const list = buildNitroPingList({
     rows: allRows,
@@ -247,8 +336,8 @@ function ConversationInbox(props: {
     directory: () => navigation.navigate("NewMessage", { environmentId }),
     mute: (row) => {
       applyNitroMuteChoice({
-        sidebarOn: flags.sidebar,
-        synced: synced !== null,
+        sidebarOn: muteSyncOn,
+        synced: muteSynced,
         key: row.key,
         nextMuted: !row.muted,
         syncMute,
@@ -262,18 +351,45 @@ function ConversationInbox(props: {
       void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
     },
     openEmojiAdmin: () => setEmojiAdminOpen(true),
+    openSearch: () => setSearchOverlay({}),
+    openSwitcher: () => setSwitcherOpen(true),
+    openNotifySettings: pingNotifications ? () => setNotifySettingsOpen(true) : undefined,
+    draftConversations,
+    linkPreviewsSetting: {
+      enabled: linkPreviewsEnabled,
+      disabled: !canWriteSettings || linkPreviewsManaged,
+      toggle: () => {
+        void runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          {
+            environmentId,
+            input: { patch: { messagingLinkPreviews: !linkPreviewsEnabled } },
+          },
+          { reportFailure: false },
+        ).then((result) => {
+          if (result._tag === "Failure") {
+            showBriefToast(
+              teamRelayFailure(Cause.squash(result.cause)) ??
+                m(msg("Could not update link preview setting.")),
+            );
+          }
+        });
+      },
+    },
   });
 
   useDrawnPingSections(scope, list.sections);
 
   const enabledShortcuts: HardwareKeyboardCommand[] = [];
-  if (!editor && !emojiAdminOpen) {
+  if (!editor && !emojiAdminOpen && !searchOverlay && !switcherOpen && !notifySettingsOpen) {
     if (flags.sidebar || flags.shortcuts) {
       enabledShortcuts.push("pingPrevious", "pingNext");
     }
     if (flags.shortcuts) {
       enabledShortcuts.push("pingPreviousUnread", "pingNextUnread", "pingMarkAllRead");
     }
+    if (flags.search) enabledShortcuts.push("pingSwitcher");
     if (flags.activity || flags.threads || flags.files) {
       enabledShortcuts.push("pingViewAll");
     }
@@ -283,6 +399,10 @@ function ConversationInbox(props: {
   }
 
   useHardwareKeyboardCommand(enabledShortcuts, (command) => {
+    if (command === "pingSwitcher") {
+      setSwitcherOpen(true);
+      return true;
+    }
     if (command === "pingViewAll") {
       setFilter("all");
       return true;
@@ -313,6 +433,51 @@ function ConversationInbox(props: {
   if (emojiAdminOpen && flags.emoji && isOrgAdmin) {
     return (
       <PingEmojiAdminPanel environmentId={environmentId} onClose={() => setEmojiAdminOpen(false)} />
+    );
+  }
+
+  if (searchOverlay !== null && flags.search) {
+    return (
+      <PingSearchView
+        environmentId={environmentId}
+        overview={overview}
+        live={live}
+        filesOn={flags.files}
+        initialQuery={searchOverlay.initialQuery}
+        onOpenMessage={(conversationKey, messageId, thread) => {
+          setSearchOverlay(null);
+          open(conversationKey, thread, messageId);
+        }}
+        onClose={() => setSearchOverlay(null)}
+      />
+    );
+  }
+
+  if (switcherOpen && flags.search) {
+    return (
+      <PingSwitcherView
+        environmentId={environmentId}
+        scope={scope}
+        overview={overview}
+        onOpenConversation={(conversationKey) => {
+          setSwitcherOpen(false);
+          open(conversationKey);
+        }}
+        onSearchMessages={(initialQuery) => {
+          setSwitcherOpen(false);
+          setSearchOverlay({ initialQuery });
+        }}
+        onClose={() => setSwitcherOpen(false)}
+      />
+    );
+  }
+
+  if (notifySettingsOpen && flags.notifications && pingNotifications) {
+    return (
+      <PingNotifySettingsView
+        notifications={pingNotifications}
+        onClose={() => setNotifySettingsOpen(false)}
+      />
     );
   }
 
@@ -387,6 +552,13 @@ function ConversationInbox(props: {
                   onSelect={(id) => actions.find((action) => action.id === id)?.select()}
                 />
               </View>
+              {flags.notifications && pingNotifications ? (
+                <PingPauseBellButton
+                  notifications={pingNotifications}
+                  now={now}
+                  onOpenSettings={() => setNotifySettingsOpen(true)}
+                />
+              ) : null}
               {sidebarOptions.length > 0 ? (
                 <View
                   layout={{ paddingHorizontal: 12, paddingVertical: 10 }}
@@ -431,12 +603,34 @@ function ConversationInbox(props: {
               cards={cards}
               onOpen={(conversationKey, thread) => open(conversationKey, thread)}
             />
+          ) : activeCustomView === "later" ? (
+            <PingLaterView
+              environmentId={environmentId}
+              overview={overview}
+              onOpen={(conversationKey, messageId) => open(conversationKey, undefined, messageId)}
+            />
+          ) : activeCustomView === "drafts" ? (
+            <PingDraftsView
+              key={`drafts:${draftsTabRequest.seq}`}
+              environmentId={environmentId}
+              overview={overview}
+              activity={activity}
+              initialTab={draftsTabRequest.seq > 0 ? draftsTabRequest.tab : undefined}
+              onOpen={open}
+            />
           ) : activeCustomView === "files" ? (
             <PingFilesBrowserView
               environmentId={environmentId}
               overview={overview}
               live={live}
               navigation={navigation}
+              onOpenConversation={(conversationKey) => open(conversationKey)}
+            />
+          ) : activeCustomView === "people-directory" ? (
+            <PingDirectoryView
+              environmentId={environmentId}
+              overview={overview}
+              live={live}
               onOpenConversation={(conversationKey) => open(conversationKey)}
             />
           ) : (
@@ -472,7 +666,12 @@ function ConversationInbox(props: {
                         items={menu.map(({ id, title: optTitle }) => ({ id, title: optTitle }))}
                         onSelect={(id) => menu.find((option) => option.id === id)?.select()}
                       >
-                        <ConversationRow row={row} onOpen={() => open(row.key)} />
+                        <ConversationRow
+                          environmentId={environmentId}
+                          row={row}
+                          hasDraft={draftConversations.has(row.key)}
+                          onOpen={() => open(row.key)}
+                        />
                       </ContextMenu>
                     );
                   })}
@@ -540,7 +739,17 @@ function ConversationInbox(props: {
   );
 }
 
-function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOpen: () => void }) {
+function ConversationRow({
+  environmentId,
+  row,
+  hasDraft,
+  onOpen,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly row: PingRow;
+  readonly hasDraft: boolean;
+  readonly onOpen: () => void;
+}) {
   const theme = useTheme();
   const m = useMessages();
   return (
@@ -559,13 +768,20 @@ function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOp
         >
           {row.title + (row.joined ? "" : " · " + m(msg("Not joined")))}
         </Text>
-        {row.preview ? (
+        {hasDraft ? (
+          <Text numberOfLines={1} fontSize={13} color={theme.primary}>
+            {`✎ ${m(msg("Draft"))}`}
+          </Text>
+        ) : row.preview ? (
           <Text numberOfLines={1} fontSize={14} color={theme.muted}>
             {row.preview}
           </Text>
         ) : null}
       </View>
       <View layout={{ alignItems: "flex-end", gap: 4 }}>
+        {row.conversation._tag === "group" ? (
+          <PingHuddleRowBadge environmentId={environmentId} groupId={row.conversation.groupId} />
+        ) : null}
         {row.lastActivityAt ? (
           <RelativeTimeText
             timestamp={new Date(row.lastActivityAt * 1000).toISOString()}
