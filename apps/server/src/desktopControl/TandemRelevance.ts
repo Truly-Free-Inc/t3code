@@ -135,17 +135,17 @@ const acknowledgesIn = (words: ReadonlyArray<{ readonly text: string; readonly s
 
 /**
  * A decision on these words did `kinds`. A reply to a question of the user's, or work they asked for
- * besides, leaves open what Tandem asked.
+ * besides, leaves open what Tandem asked. So does an approval with words from before it was asked.
  */
 export const answered = (
   told: Told,
   words: ReadonlyArray<{ readonly text: string; readonly at: number; readonly source: string }>,
   kinds: ReadonlyArray<string>,
 ): Told => {
+  const since = words.filter(({ at }) => at >= told.askedAt);
   const acted = kinds.some((kind) => kind !== "keep" && kind !== "ignore");
   const isAnswered =
-    kinds.includes("approved") ||
-    (acted && acknowledgesIn(words.filter(({ at }) => at >= told.askedAt)));
+    (since.length > 0 && kinds.includes("approved")) || (acted && acknowledgesIn(since));
   return isAnswered ? { ...told, isAnswered } : told;
 };
 

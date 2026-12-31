@@ -88,7 +88,7 @@ describe("TandemRelevance", () => {
         words: [word("um", 2_000, "u"), word("yes", 2_300, "u")],
         kinds: ["reply"],
       },
-      { by: "an approval", words: [], kinds: ["approved"] },
+      { by: "an approval", words: [word("send", 2_000)], kinds: ["approved"] },
     ] as const)("is closed by $by, with the next statement", ({ words, kinds }) => {
       const answered = TandemRelevance.answered(asked, words, kinds);
       expect(skipsNow(tell(answered, STATEMENT, 5_000), "ok", 20_000)).toBe(true);
@@ -103,6 +103,11 @@ describe("TandemRelevance", () => {
         kinds: ["reply"],
       },
       { why: "a yes from before it", words: [word("yes", 500)], kinds: ["start"] },
+      {
+        why: "an approval with words from before it",
+        words: [word("send", 500)],
+        kinds: ["approved"],
+      },
       { why: "a yes the model waits with", words: [word("yes", 2_000)], kinds: ["keep"] },
     ] as const)("is not answered by $why", ({ words, kinds }) => {
       const told = tell(TandemRelevance.answered(asked, words, kinds), STATEMENT, 5_000);
