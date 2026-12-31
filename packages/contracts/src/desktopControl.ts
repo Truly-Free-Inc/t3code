@@ -295,7 +295,9 @@ export type DesktopControlError = typeof DesktopControlError.Type;
  * General techniques only: facts about one person's Mac never ship in source. Agents add those
  * with `desktop_remember`, and the owner edits all of it in Settings → Tandem.
  */
-export const TANDEM_MEMORY_DEFAULT = `## This Mac
+export const TANDEM_MEMORY_DEFAULT = `## Preferences
+
+## This Mac
 
 ## Techniques
 - first-click-focus: The first click on an app that isn't in front often only brings it forward. Look again, then click.
@@ -304,7 +306,7 @@ export const TANDEM_MEMORY_DEFAULT = `## This Mac
 - readable-labels: A label on a platter can be hard to read. Draw rect X Y W H fill #000000, then the label on it.
 `;
 
-export const TandemMemoryAbout = Schema.Literals(["this-mac", "technique"]);
+export const TandemMemoryAbout = Schema.Literals(["preference", "this-mac", "technique"]);
 export type TandemMemoryAbout = typeof TandemMemoryAbout.Type;
 
 export const DesktopRememberInput = Schema.Struct({
@@ -313,7 +315,7 @@ export const DesktopRememberInput = Schema.Struct({
   }),
   about: Schema.optional(TandemMemoryAbout).annotate({
     description:
-      "`this-mac`: this Mac's apps, displays and the owner's shortcuts. `technique` (default): works on any Mac.",
+      "`preference`: standing user preferences such as which browser, app or tool to use. `this-mac`: this Mac's apps, displays and the owner's shortcuts. `technique` (default): works on any Mac.",
   }),
   fact: Schema.optional(Schema.String).annotate({
     description: "One sentence, under 300 characters. Omit to remove the entry.",

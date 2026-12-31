@@ -162,15 +162,26 @@ export class TandemCardsWindow {
     this.following = undefined;
   }
 
+  private pinnedDisplay(): Electron.Display | undefined {
+    if (
+      this.displayId === undefined ||
+      !this.placed.some((card) => card.pinned === true && card.rect !== null)
+    ) {
+      return undefined;
+    }
+    return Electron.screen.getAllDisplays().find(({ id }) => id === this.displayId);
+  }
+
   /** Finds a place for every card without one that still fits the display the user is on. */
   settle() {
     if (this.page === undefined) return;
     if (this.placed.length === 0) {
+      this.displayId = undefined;
       this.stopFollowing();
       return this.page.hide();
     }
     const cursor = Electron.screen.getCursorScreenPoint();
-    const display = Electron.screen.getDisplayNearestPoint(cursor);
+    const display = this.pinnedDisplay() ?? Electron.screen.getDisplayNearestPoint(cursor);
     const room = display.workArea;
     this.displayId = display.id;
     this.placed = placeTandemCards(this.placed, { cursor, room, avoiding: this.avoiding() });
@@ -208,7 +219,12 @@ export class TandemCardsWindow {
   private follow() {
     if (this.page === undefined) return;
     const cursor = Electron.screen.getCursorScreenPoint();
-    if (Electron.screen.getDisplayNearestPoint(cursor).id !== this.displayId) return this.settle();
+    if (
+      Electron.screen.getDisplayNearestPoint(cursor).id !== this.displayId &&
+      this.pinnedDisplay() === undefined
+    ) {
+      return this.settle();
+    }
     const closing = this.placed.find(({ id }) => id === this.closing)?.rect ?? null;
     const onButton =
       !this.pointerIsAgents && closing !== null && rectContains(closeButtonOf(closing), cursor);
@@ -237,9 +253,10 @@ export class TandemCardsWindow {
     if (known?.rev !== message.rev) return;
     if (message.type === "shown") return this.onShown(known.card);
     const size = { width: message.width, height: message.height };
+    const pinned = known.card.kind === "answer";
     this.placed = this.placed.some(({ id }) => id === message.id)
-      ? this.placed.map((card) => (card.id === message.id ? { ...card, size } : card))
-      : [...this.placed, { id: message.id, size, rect: null, movedAside: false }];
+      ? this.placed.map((card) => (card.id === message.id ? { ...card, size, pinned } : card))
+      : [...this.placed, { id: message.id, size, rect: null, movedAside: false, pinned }];
     this.settle();
   }
 }

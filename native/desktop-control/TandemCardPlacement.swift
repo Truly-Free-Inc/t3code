@@ -125,6 +125,17 @@ func cardNearCursor(_ card: CGSize, work: WorkSpot, room: CGRect, avoiding: [CGR
   return places.min { cost($0) < cost($1) }!
 }
 
+/// Keeps a placed cursor-anchored answer card pinned where it sits on resize or screen changes,
+/// moving it only as far as needed to stay inside `room`.
+func cardPinnedInPlace(_ size: CGSize, at spot: CGRect, room: CGRect) -> CGRect {
+  pushed(CGRect(origin: spot.origin, size: size), into: room.insetBy(dx: 8, dy: 8))
+}
+
+/// Cursor-anchored answer cards (and the reader) stay pinned once placed instead of chasing the cursor.
+func cursorCardStaysPinned(kind: String, takesMouse: Bool, hasSpot: Bool) -> Bool {
+  hasSpot && (kind == "answer" || takesMouse)
+}
+
 /// Whether other windows hide `target`. Menus, the Dock and overlays float over everything for a
 /// moment or all the time, so only ordinary and floating windows count.
 func isCovered(_ target: CGRect, of window: CGWindowID, by windows: [ListedWindow], own: pid_t) -> Bool {

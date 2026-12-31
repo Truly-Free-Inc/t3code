@@ -7,6 +7,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
 import type { TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import type { TandemVoicePreviewInput } from "@t3tools/contracts/tandemVoice";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -47,6 +48,7 @@ type Cut = NonNullable<TandemReplyOver["cut"]>;
 interface Saying {
   readonly turn: number;
   readonly over: Deferred.Deferred<void>;
+  readonly normalized: string;
   /** The player has it. */
   readonly began: boolean;
   /** Cut off before its end was known; Stop outweighs the user talking. */
@@ -58,14 +60,34 @@ interface State {
   readonly waiting: ReadonlyArray<Waiting>;
   /** Bubbles with a question that none of their replies told of yet. */
   readonly untold: ReadonlySet<ThreadId>;
+  /** Normalized reply text -> epoch ms when it was last spoken aloud. */
+  readonly recent: ReadonlyMap<string, number>;
 }
 
 interface Queued {
   readonly waits: boolean;
   readonly replaced: ReadonlyArray<Waiting>;
-  /** This speaker's last reply that waits says the same. */
+  /** A waiting reply already carries the same normalized words. */
   readonly same: Waiting | undefined;
+  /** The same normalized words are being spoken now or were spoken within the dedup window. */
+  readonly duplicate: boolean;
 }
+
+/** Skip re-speaking identical normalized replies within this window. */
+const REPLY_DEDUP_WINDOW_MS = 15_000;
+
+const normalizeReplyText = (text: string): string => text.trim().replace(/\s+/g, " ").toLowerCase();
+
+const pruneRecent = (
+  recent: ReadonlyMap<string, number>,
+  now: number,
+): ReadonlyMap<string, number> => {
+  const kept = new Map<string, number>();
+  for (const [key, at] of recent) {
+    if (now - at < REPLY_DEDUP_WINDOW_MS) kept.set(key, at);
+  }
+  return kept;
+};
 
 const without = (threads: ReadonlySet<ThreadId>, threadId: ThreadId | undefined) =>
   new Set([...threads].filter((one) => one !== threadId));
@@ -112,6 +134,7 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     saying: undefined,
     waiting: [],
     untold: new Set(),
+    recent: new Map(),
   });
   const ready = yield* Queue.unbounded<void>();
   let turns = 0;
@@ -137,8 +160,9 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
 
   /** Takes out all that wait, and marks the one being said if that was Stop. */
   const empty = (stopped: boolean) =>
-    Ref.getAndUpdate(state, ({ saying, untold }) => ({
+    Ref.getAndUpdate(state, ({ saying, untold, recent }) => ({
       untold,
+      recent: stopped ? new Map() : recent,
       saying: saying && { ...saying, cut: stopped ? "stop" : saying.cut },
       waiting: [],
     }));
@@ -166,7 +190,23 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
       ? isOver({ turn })
       : player.end(turn, cut).pipe(Effect.catch(() => isOver({ turn })));
 
-  const run = Effect.fn("TandemReplyTurns.run")(function* (reply: Waiting, { turn, over }: Saying) {
+  const rememberSpoken = (normalized: string) =>
+    normalized === ""
+      ? Effect.void
+      : Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) =>
+            Ref.update(state, (current) => {
+              const recent = new Map(pruneRecent(current.recent, now));
+              recent.set(normalized, now);
+              return { ...current, recent };
+            }),
+          ),
+        );
+
+  const run = Effect.fn("TandemReplyTurns.run")(function* (
+    reply: Waiting,
+    { turn, over, normalized }: Saying,
+  ) {
     if (!(yield* sink.wanted(reply))) return yield* drop([reply]);
     const isCut = (yield* Ref.get(state)).saying?.cut !== undefined;
     const said = isCut ? SILENT : yield* voice.say(reply.text, reply.aloud, reply.choice, turn);
@@ -179,11 +219,15 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     if (cut === "user") yield* putOnCards([reply, ...(yield* empty(false)).waiting]);
     else if (cut === undefined && !said.spoken) yield* putOnCards([reply]);
     if (!said.spoken) return yield* drop([reply]);
+    if (cut !== "stop" && reply.choice === undefined) yield* rememberSpoken(normalized);
     if (cut === undefined) yield* reply.told(true);
     yield* Deferred.succeed(reply.outcome, said);
     yield* voice.idle;
     yield* end(turn, cut !== undefined);
     yield* Deferred.await(over);
+    if (reply.choice === undefined && (yield* Ref.get(state)).saying?.cut !== "stop") {
+      yield* rememberSpoken(normalized);
+    }
   });
 
   /** The user talked while the player had no reply: the one on its way there isn't said either. */
@@ -204,18 +248,27 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
 
   const sayNext = Effect.gen(function* () {
     yield* Queue.take(ready);
-    const saying: Saying = {
-      turn: ++turns,
-      over: yield* Deferred.make<void>(),
-      began: false,
-      cut: undefined,
-    };
-    const reply = yield* Ref.modify(state, (now): [Waiting | undefined, State] => {
-      const [first, ...rest] = now.waiting;
-      return first === undefined ? [undefined, now] : [first, { ...now, saying, waiting: rest }];
-    });
-    if (reply === undefined) return;
-    yield* run(reply, saying);
+    const over = yield* Deferred.make<void>();
+    const popped = yield* Ref.modify(
+      state,
+      (now): [{ readonly reply: Waiting; readonly saying: Saying } | undefined, State] => {
+        const [first, ...rest] = now.waiting;
+        if (first === undefined) return [undefined, now];
+        const saying: Saying = {
+          turn: ++turns,
+          over,
+          normalized: normalizeReplyText(first.text),
+          began: false,
+          cut: undefined,
+        };
+        return [
+          { reply: first, saying },
+          { ...now, saying, waiting: rest },
+        ];
+      },
+    );
+    if (popped === undefined) return;
+    yield* run(popped.reply, popped.saying);
     yield* Ref.update(state, (now) => ({ ...now, saying: undefined }));
   });
   yield* sayNext.pipe(Effect.forever, Effect.forkScoped);
@@ -241,31 +294,61 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     /** `outcome` comes once it is said, on a card or dropped, so a reply that `waits` is long in coming. */
     say: Effect.fn("TandemReplyTurns.say")(function* (reply: Reply) {
       const outcome = yield* Deferred.make<SaidAloud>();
-      const { waits, replaced, same } = yield* Ref.modify(state, (now): [Queued, State] => {
-        const { saying, waiting, untold } = now;
-        const isOld = (one: Waiting) =>
-          reply.isBubble
-            ? one.threadId === reply.threadId
-            : reply.complete === true && reply.callId !== undefined && one.callId === reply.callId;
-        const rest = waiting.filter((one) => !isOld(one));
-        const last = rest.findLast((one) => one.threadId === reply.threadId);
-        if (last?.text === reply.text) return [{ waits: true, replaced: [], same: last }, now];
-        const asks = reply.threadId !== undefined && untold.has(reply.threadId);
-        return [
-          {
-            waits: saying !== undefined || waiting.length > 0,
-            replaced: waiting.filter(isOld),
-            same: undefined,
-          },
-          {
-            saying,
-            waiting: [...rest, { ...reply, outcome, asks }],
-            untold: asks ? without(untold, reply.threadId) : untold,
-          },
-        ];
-      });
+      const at = yield* Clock.currentTimeMillis;
+      const normalized = normalizeReplyText(reply.text);
+      const dedup = reply.choice === undefined && normalized !== "";
+      const { waits, replaced, same, duplicate } = yield* Ref.modify(
+        state,
+        (now): [Queued, State] => {
+          const { saying, waiting, untold } = now;
+          const recent = pruneRecent(now.recent, at);
+          const isOld = (one: Waiting) =>
+            reply.isBubble
+              ? one.threadId === reply.threadId
+              : reply.complete === true &&
+                reply.callId !== undefined &&
+                one.callId === reply.callId;
+          const rest = waiting.filter((one) => !isOld(one));
+          if (dedup) {
+            const sameWaiting = rest.find((one) => normalizeReplyText(one.text) === normalized);
+            if (sameWaiting !== undefined) {
+              return [
+                { waits: true, replaced: [], same: sameWaiting, duplicate: false },
+                { ...now, recent },
+              ];
+            }
+            if (
+              (saying !== undefined &&
+                saying.cut === undefined &&
+                saying.normalized === normalized) ||
+              recent.has(normalized)
+            ) {
+              return [
+                { waits: false, replaced: [], same: undefined, duplicate: true },
+                { ...now, recent },
+              ];
+            }
+          }
+          const asks = reply.threadId !== undefined && untold.has(reply.threadId);
+          return [
+            {
+              waits: saying !== undefined || waiting.length > 0,
+              replaced: waiting.filter(isOld),
+              same: undefined,
+              duplicate: false,
+            },
+            {
+              saying,
+              waiting: [...rest, { ...reply, outcome, asks }],
+              untold: asks ? without(untold, reply.threadId) : untold,
+              recent,
+            },
+          ];
+        },
+      );
       // Its speaker is about to say just that, and has nothing else to say in between.
       if (same !== undefined) return { waits, outcome: Deferred.await(same.outcome) };
+      if (duplicate) return { waits: false, outcome: Effect.succeed(SILENT) };
       yield* drop(replaced);
       yield* Queue.offer(ready, undefined);
       return { waits, outcome: Deferred.await(outcome) };

@@ -465,4 +465,52 @@ describe("applyDecision", () => {
     );
     expect(kinds(popped)).toEqual(["log"]);
   });
+
+  it("auto-retires idle landed bubbles without pending approvals, and keeps ones with approvals or follow-ups", () => {
+    const landedAt = 10_000;
+    const finished = TandemBoard.landed(running(true), "b1", "Done", landedAt);
+    expect(TandemBoard.nextLandedRetireAt(finished)).toBe(landedAt + TandemBoard.LANDED_IDLE_MS);
+    // Still alive before the idle timeout for immediate follow-ups.
+    const tooEarly = TandemBoard.retireIdleLanded(
+      finished,
+      landedAt + TandemBoard.LANDED_IDLE_MS - 1,
+      now,
+    );
+    expect(tooEarly.state.board.bubbles).toHaveLength(1);
+    expect(tooEarly.effects).toEqual([]);
+
+    // Auto-retires cleanly with why: "finished" once idle window elapses.
+    const retired = TandemBoard.retireIdleLanded(
+      finished,
+      landedAt + TandemBoard.LANDED_IDLE_MS,
+      now,
+    );
+    expect(retired.state.board.bubbles).toEqual([]);
+    expect(retired.effects).toMatchObject([
+      { kind: "end", bubbleId: "b1", threadId: thread("b1") },
+      { kind: "log", entry: { bubbleId: "b1", outcome: { kind: "popped", why: "finished" } } },
+    ]);
+
+    // A landed bubble waiting on approval does not auto-retire.
+    const awaiting = TandemBoard.applyDecision(
+      finished,
+      decision("d2", [
+        { kind: "approve", bubbleId: "b1", action: "send", what: "The draft", to: "Sam" },
+      ]),
+      context(),
+    ).state;
+    expect(TandemBoard.nextLandedRetireAt(awaiting)).toBeUndefined();
+    expect(
+      TandemBoard.retireIdleLanded(awaiting, landedAt + TandemBoard.LANDED_IDLE_MS * 2, now).state
+        .board.bubbles,
+    ).toHaveLength(1);
+
+    // An add targeting a landed bubble puts it back to work and clears its retire timer.
+    const resumed = TandemBoard.applyDecision(
+      finished,
+      decision("d3", [{ kind: "add", bubbleId: "b1", text: "Also check refunds" }]),
+      context(),
+    ).state;
+    expect(TandemBoard.nextLandedRetireAt(resumed)).toBeUndefined();
+  });
 });

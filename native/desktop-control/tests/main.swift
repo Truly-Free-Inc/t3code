@@ -743,6 +743,19 @@ do {
     "a card near the cursor leaves the field, the caret and what is pointed at in view",
     room.contains(near) && !near.intersects(field) && !near.intersects(work.hovered!) && !near.contains(work.cursor))
 
+  let pinnedAt = CGRect(x: 200, y: 200, width: 200, height: 60)
+  let pinnedGrown = cardPinnedInPlace(CGSize(width: 280, height: 90), at: pinnedAt, room: room)
+  let edgeSpot = CGRect(x: 820, y: 200, width: 160, height: 60)
+  let edgeGrown = cardPinnedInPlace(CGSize(width: 280, height: 80), at: edgeSpot, room: room)
+  check(
+    "a placed cursor answer card stays pinned at its origin on resize and clamps only at the screen edge",
+    pinnedGrown == CGRect(x: 200, y: 200, width: 280, height: 90)
+      && edgeGrown.origin.y == 200 && edgeGrown.maxX <= room.maxX - 8
+      && cursorCardStaysPinned(kind: "answer", takesMouse: false, hasSpot: true)
+      && cursorCardStaysPinned(kind: "", takesMouse: true, hasSpot: true)
+      && !cursorCardStaysPinned(kind: "answer", takesMouse: false, hasSpot: false)
+      && !cursorCardStaysPinned(kind: "notice", takesMouse: false, hasSpot: true))
+
   let target = CGRect(x: 700, y: 300, width: 120, height: 30)
   let first = cardBeside(card, target: target, room: room, avoiding: [])
   let nudged = cardBeside(card, target: target.offsetBy(dx: 30, dy: 0), room: room, avoiding: [], keeping: first.side)

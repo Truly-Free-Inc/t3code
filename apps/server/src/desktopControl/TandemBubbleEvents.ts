@@ -71,7 +71,7 @@ export const make = ({ state, bubbles, queue, tell, carryOut }: Session) =>
         if (status === undefined || bubble.status === status) return;
         const at = yield* Clock.currentTimeMillis;
         const did = status === "Done" ? TandemBoardLogic.did(now, bubble.id, at) : now;
-        yield* SubscriptionRef.set(state, TandemBoardLogic.landed(did, bubble.id, status));
+        yield* SubscriptionRef.set(state, TandemBoardLogic.landed(did, bubble.id, status, at));
         yield* queue.unfavour(event.threadId);
         yield* tell(
           event.limit === undefined

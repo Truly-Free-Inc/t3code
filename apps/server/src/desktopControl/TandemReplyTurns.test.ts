@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as TandemReplyTurns from "./TandemReplyTurns.ts";
 
@@ -164,30 +165,30 @@ it.effect("Stop before a reply reaches the voice: it never starts", () =>
   }),
 );
 
-it.effect("replies that wait are all said, but not the same one twice in a row", () =>
-  Effect.gen(function* () {
-    const { say, said, over } = yield* setup({});
-    const replies = [
-      ["Hello.", {}],
-      ["Your 3 pm moved to 4.", { callId: "c1" }],
-      // Its bubble's own, as another speaker can mean something else by the same words.
-      ["Done.", { threadId: ThreadId.make("t1"), isBubble: true }],
-      ["Your 3 pm moved to 4.", { callId: "c1" }],
-      ["And Kim is invited.", { callId: "c1" }],
-      ["Your 3 pm moved to 4.", { callId: "c1" }],
-      ["Done.", { threadId: ThreadId.make("t2"), isBubble: true }],
-    ] as const;
-    const twice = yield* Effect.forEach(replies, ([text, from]) => say(text, from));
-    const heard: Array<string> = [];
-    for (const turn of [1, 2, 3, 4, 5, 6]) {
-      heard.push(yield* Queue.take(said));
-      yield* Queue.offer(over, { event: "reply-over", turn });
-    }
-    yield* settled;
-    expect(heard).toEqual(replies.filter((_, index) => index !== 3).map(([text]) => text));
-    expect(yield* Queue.size(said)).toBe(0);
-    expect(yield* twice[3]!.outcome).toEqual({ spoken: true });
-  }),
+it.effect(
+  "replies that wait are all said, without repeating the same one within the dedup window",
+  () =>
+    Effect.gen(function* () {
+      const { say, said, over } = yield* setup({});
+      const replies = [
+        ["Hello.", {}],
+        ["Your 3 pm moved to 4.", { callId: "c1" }],
+        ["Calendar updated.", { threadId: ThreadId.make("t1"), isBubble: true }],
+        ["Your 3 pm moved to 4.", { callId: "c1" }],
+        ["And Kim is invited.", { callId: "c1" }],
+        ["Stripe checked.", { threadId: ThreadId.make("t2"), isBubble: true }],
+      ] as const;
+      const twice = yield* Effect.forEach(replies, ([text, from]) => say(text, from));
+      const heard: Array<string> = [];
+      for (const turn of [1, 2, 3, 4, 5]) {
+        heard.push(yield* Queue.take(said));
+        yield* Queue.offer(over, { event: "reply-over", turn });
+      }
+      yield* settled;
+      expect(heard).toEqual(replies.filter((_, index) => index !== 3).map(([text]) => text));
+      expect(yield* Queue.size(said)).toBe(0);
+      expect(yield* twice[3]!.outcome).toEqual({ spoken: true });
+    }),
 );
 
 it.effect("a complete answer replaces its own call's replies that wait, and no others", () =>
@@ -216,5 +217,51 @@ it.effect("a complete answer replaces its own call's replies that wait, and no o
       "Two and three.",
       "From no call.",
     ]);
+  }),
+);
+
+it.effect(
+  "skips re-speaking the same normalized reply within 15 seconds, then allows it again",
+  () =>
+    Effect.gen(function* () {
+      const { say, said, over, cards } = yield* setup({});
+      yield* say("Which browser should I use?");
+      expect(yield* Queue.take(said)).toBe("Which browser should I use?");
+
+      // Same normalized text while still being spoken is skipped.
+      const during = yield* say("  which   browser should I use?  ");
+      expect(during.waits).toBe(false);
+      expect(yield* during.outcome).toEqual({ spoken: false });
+
+      yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+      yield* settled;
+
+      // Same normalized text within 15 seconds after speaking is also skipped (no 3x repeat).
+      yield* TestClock.adjust("5 seconds");
+      const second = yield* say("WHICH BROWSER SHOULD I USE?");
+      expect(yield* second.outcome).toEqual({ spoken: false });
+      yield* TestClock.adjust("9 seconds");
+      const third = yield* say("which\tbrowser\nshould i use?");
+      expect(yield* third.outcome).toEqual({ spoken: false });
+      yield* settled;
+      expect(yield* Queue.size(said)).toBe(0);
+      expect(cards).toEqual([]);
+
+      // Once 15 seconds have elapsed, the same text can be spoken again.
+      yield* TestClock.adjust("2 seconds");
+      yield* say("Which browser should I use?");
+      expect(yield* Queue.take(said)).toBe("Which browser should I use?");
+    }),
+);
+
+it.effect("does not deduplicate voice preview replies with explicit choices", () =>
+  Effect.gen(function* () {
+    const { say, said, over } = yield* setup({});
+    yield* say("Hello, this is Tandem.", { choice: { engine: "apple" } });
+    expect(yield* Queue.take(said)).toBe("Hello, this is Tandem.");
+    yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+    yield* settled;
+    yield* say("Hello, this is Tandem.", { choice: { engine: "kokoro", voice: "af_heart" } });
+    expect(yield* Queue.take(said)).toBe("Hello, this is Tandem.");
   }),
 );
