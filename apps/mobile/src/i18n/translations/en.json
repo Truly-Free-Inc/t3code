@@ -5916,6 +5916,7 @@
   "b76bd86598f18228": "Reachable",
   "4c6b2d924da2c94d": "No environments connected yet.",
   "28494052dfb4647a": ["Tap ", { "t": "Text", "i": 1, "c": "+" }, " to add one."],
+  "c04d66d51ed3083f": ["by ", ["company"]],
   "b745d481a18e6108": "Off",
   "c0c0088eed04bdaa": "Keep source control requests on this environment.",
   "66767f7dc1521327": "Read PRs",

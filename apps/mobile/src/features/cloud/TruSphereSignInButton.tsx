@@ -2,7 +2,6 @@ import { useGT } from "gt-react-native";
 import { Image, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { cn } from "../../lib/cn";
@@ -39,7 +38,6 @@ export function TruSphereWordmark(props: {
  */
 export function TruSphereSignInButton(props: {
   readonly action?: "sign-in" | "continue";
-  readonly variant?: "default" | "welcome";
   readonly fullWidth?: boolean;
   readonly loading?: boolean;
   readonly disabled?: boolean;
@@ -51,7 +49,6 @@ export function TruSphereSignInButton(props: {
   const surface = isDark ? "light" : "dark";
   const background = isDark ? "#ffffff" : "#000000";
   const foreground = isDark ? "#000000" : "#ffffff";
-  const isWelcome = props.variant === "welcome";
   const isDisabled = Boolean(props.disabled || props.loading);
   const action = props.action ?? "sign-in";
   const prefix = action === "continue" ? gt`Continue with` : gt`Sign in with`;
@@ -67,35 +64,24 @@ export function TruSphereSignInButton(props: {
       onPress={props.onPress}
       className={cn(
         "flex-row items-center justify-center gap-2 active:opacity-75 disabled:opacity-50",
-        isWelcome
-          ? "min-h-[54px] w-full rounded-[18px] px-4 py-3"
-          : "min-h-[46px] rounded-full px-6 py-2.5 android:min-h-[48px]",
-        !isWelcome && (props.fullWidth ? "w-full" : "self-center"),
+        "min-h-[46px] rounded-full px-6 py-2.5 android:min-h-[48px]",
+        props.fullWidth ? "w-full" : "self-center",
       )}
       style={{ backgroundColor: background }}
     >
       {props.loading ? (
         <View className="flex-row items-center gap-2.5">
           <AppActivityIndicator size="small" color={foreground} />
-          <Text
-            className="font-t3-bold"
-            style={{ fontSize: isWelcome ? 17 : 15, color: foreground }}
-          >
+          <Text className="font-t3-bold" style={{ fontSize: 15, color: foreground }}>
             {gt`Signing in…`}
           </Text>
         </View>
       ) : (
         <>
-          <Text
-            className="font-t3-bold"
-            style={{ fontSize: isWelcome ? 17 : 15, color: foreground }}
-          >
+          <Text className="font-t3-bold" style={{ fontSize: 15, color: foreground }}>
             {prefix}
           </Text>
-          <TruSphereWordmark surface={surface} height={isWelcome ? 20 : 18} />
-          {isWelcome ? (
-            <SymbolView name="arrow.right" size={17} weight="semibold" tintColor={foreground} />
-          ) : null}
+          <TruSphereWordmark surface={surface} />
         </>
       )}
     </Pressable>
