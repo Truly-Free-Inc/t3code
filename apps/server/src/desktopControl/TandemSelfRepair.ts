@@ -64,7 +64,7 @@ export const outcome = Effect.fn("TandemSelfRepair.outcome")(function* (run: Run
 
 const hubOrigin =
   /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)Truly-Free-Inc\/t3code(?:\.git)?\/?$/iu;
-export const hubProject = Effect.fn("TandemSelfRepair.hubProject")(function* () {
+const hubProject = Effect.fn("TandemSelfRepair.hubProject")(function* () {
   const projects = yield* Project.ProjectService;
   const git = yield* GitVcsDriver.GitVcsDriver;
   let cursor: number | null = 0;
