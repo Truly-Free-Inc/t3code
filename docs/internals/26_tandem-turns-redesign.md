@@ -348,8 +348,19 @@ before the handler):
   still answer what Tandem had said in its own words, as "Send them to Kim?" from the pill's thread:
   a yes that starts a bubble, or gives one that is there its step, counts if Tandem's reply was said
   or shown before it, with nothing else from the user in between. On the call the model that is asked about a yes sees that reply. The
-  words are a list in English. Others, as an early "do it", still count on the fallback, and on the call
-  go to the question described below.
+  words are a list in English. Others, as an early "do it", are
+  an instruction, for which the next rule holds.
+- **An instruction answers no question that came up after its sentence began.** A question can come up
+  in the middle of "delete the old demo project, but ask me before you do it", and at the end the
+  model can call all of that an instruction, or either half. So a yes goes by the last of its words,
+  and an instruction by the start of the utterance its quote begins in, or that it ends in when no
+  quote is found. An earlier one changes nothing: the bubble isn't told of an answer and the same
+  question stays. Saying it again after a pause counts, in the same words or others. This costs one
+  yes on a clear request whose question came up before its end, also when an answer nobody could
+  read made it a question. It holds on both paths. The question can be about that step in the
+  bubble's work, about one with the same words in another bubble, or about the same kind of step in
+  the same bubble, as the model can word it anew. In the last case it is another step, with its own
+  approval, when it is for other people or when the answer names the question's step as well.
 - **A yes reaches the bubble in the user's words** when the question changed after it was shown. With
   "yes, send the one to Sam" the model makes a question about two people one about Sam, so the
   bubble gets what was asked, the answer and what it is now, and does what was answered.
@@ -434,6 +445,7 @@ before the handler):
   the subscription gets the step and that one sentence, and says whether it was meant for the step
   (`TandemYesQuestion.ts`). That goes for every approval of a step that waited when the words were
   read, also one the call names an instruction: that label would let it out before the sentence ends.
+  One whose sentence began before the question isn't asked about, as it answers nothing.
   It goes for one in a slip or on a start too, and for a step of the same kind in another bubble, as
   the call can replace the waiting step by a new bubble's. That can take it two decisions, so a step
   that waited when the quoted words were said counts as well, though it is gone. With no step of that

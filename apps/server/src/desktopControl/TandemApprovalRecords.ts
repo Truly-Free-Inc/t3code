@@ -114,7 +114,8 @@ export interface Beside {
   readonly yes?: { readonly words: string | undefined } | undefined;
 }
 
-const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
+export const sameStep = (a: Step, b: Step) =>
+  a.action === b.action && a.what === b.what && a.to === b.to;
 
 const wordsOf = (text: string) =>
   text
@@ -128,6 +129,19 @@ const isAmong = (to: string, all: string) => {
   return wordsOf(to)
     .split(" ")
     .every((word) => word !== "" && people.has(word));
+};
+
+/**
+ * Whether a step can be a question's own in other words. It isn't for other people, nor when the
+ * answer names the question's step too, as it does for two things in one sentence.
+ */
+export const maybeSame = (question: Step, step: Step, others: ReadonlyArray<Step>) => {
+  const isForPeople = step.action === "send" || step.action === "change-access";
+  return (
+    question.action === step.action &&
+    !others.some((other) => sameStep(other, question)) &&
+    (!isForPeople || isAmong(step.to, question.to) || isAmong(question.to, step.to))
+  );
 };
 
 /** The names in it, each with all of its words: "Sam Lee" and "Kim" of "Sam Lee (work) and Kim". */
@@ -864,6 +878,8 @@ export interface Turn {
   /** For a step: the instruction for it. */
   readonly instruction?: Given | undefined;
   readonly beside?: Beside;
+  /** For an instruction: the steps the answer names for its bubble, its own among them. */
+  readonly named?: ReadonlyArray<Step>;
 }
 
 type Asked = Extract<TandemAction, { readonly kind: "approve" }>;
@@ -891,7 +907,8 @@ export const turnsIn = (actions: ReadonlyArray<TandemAction>) => {
     );
     const adds = own.some(({ kind }) => kind === "add");
     if (action.kind !== "approve") {
-      return { step: steps.get(action), beside: { others: open, adds, open } };
+      const named = own.flatMap((one) => (one.kind === "approve" ? [one] : []));
+      return { step: steps.get(action), beside: { others: open, adds, open }, named };
     }
     return {
       instruction: instructions.get(action),

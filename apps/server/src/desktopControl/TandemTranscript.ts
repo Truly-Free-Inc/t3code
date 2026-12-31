@@ -347,6 +347,10 @@ export const groundOf = (
   return { words: within, said: last, at: last };
 };
 
+/** When the utterance that they begin in did, or that they end in, where no quote was found. */
+export const startOf = (transcript: Transcript, { words, from = words - 1, said }: Ground) =>
+  transcript.words[utteranceOf(transcript, from) - transcript.dropped]?.at ?? said;
+
 /** Words as they were, for when the transcript no longer has them. */
 export interface Kept {
   readonly from: number;

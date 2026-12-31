@@ -246,6 +246,8 @@ export const make = Effect.gen(function* () {
   });
   /** Since when each question is in front, as an earlier yes is no answer to it. */
   const askedSince = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  /** Since when each step waits for an answer, also behind another question. */
+  const waitsSince = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   /** The same for a step of each kind, which stays once none is left. */
   const kindSince = yield* Ref.make<
     ReadonlyMap<TandemIrreversibleAction, { readonly at: number; readonly waits: boolean }>
@@ -255,7 +257,12 @@ export const make = Effect.gen(function* () {
     const now = yield* SubscriptionRef.get(state);
     const open = TandemBoardLogic.openQuestions(now);
     yield* Ref.update(askedSince, (all) => new Map(open.map((id) => [id, all.get(id) ?? at])));
-    const kinds = new Set(TandemBoardLogic.waitingKinds(now));
+    const waiting = TandemBoardLogic.questionsIn(now);
+    yield* Ref.update(
+      waitsSince,
+      (all) => new Map(waiting.map(({ id }) => [id, all.get(id) ?? at])),
+    );
+    const kinds = new Set(waiting.map(({ action }) => action));
     yield* Ref.update(kindSince, (all) => {
       const next = new Map([...all].map(([kind, one]) => [kind, { ...one, waits: false }]));
       for (const kind of kinds) {
@@ -702,6 +709,7 @@ export const make = Effect.gen(function* () {
     const seen = yield* approvals.seen;
     const questionsSince = yield* Ref.get(askedSince);
     const kindsSince = yield* Ref.get(kindSince);
+    const waitingSince = yield* Ref.get(waitsSince);
     const allTold = yield* replies.allTold;
     const context: TandemBoardLogic.ApplyContext = {
       now: yield* nowIso,
@@ -731,6 +739,8 @@ export const make = Effect.gen(function* () {
           read: Math.min(read.words, read.changedFrom ?? read.words),
         };
       },
+      isBefore: (approvalId, ground) =>
+        TandemTranscript.startOf(approving, ground) < (waitingSince.get(approvalId) ?? -Infinity),
       replied: (ground) => TandemRelevance.repliedTo(allTold, words, ground, stoppedAt),
       // Not for news or typed words, beside which another decides on what is said.
       readTo:
