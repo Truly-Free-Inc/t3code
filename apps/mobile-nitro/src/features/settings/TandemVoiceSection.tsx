@@ -11,12 +11,15 @@ import {
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
   tandemVoiceLabel,
+  tandemVoicePreviewInput,
   tandemVoiceSpeedLabel,
 } from "@t3tools/client-runtime/tandem-voice";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import {
   TANDEM_KOKORO_VOICES,
+  TANDEM_ORPHEUS_VOICES,
+  type TandemVoicePreviewInput,
   type TruSphereVoiceAvailability,
 } from "@t3tools/contracts/tandemVoice";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -48,9 +51,20 @@ export function TandemVoiceSection(props: {
   const engine = tandemReplyEngineChoice(props.os, settings, availability);
   const engineTitle = m(msg("Tandem voice"));
   const engineLabel = engines.find((option) => option.id === engine)?.label ?? "";
-  const voice = TANDEM_KOKORO_VOICES.find((entry) => entry.id === settings.tandemVoiceKokoroVoice);
-  const voiceTitle = m(msg("Kokoro voice"));
-  const voiceLabel = voice ? tandemVoiceLabel(voice) : settings.tandemVoiceKokoroVoice;
+  const kokoroVoice = TANDEM_KOKORO_VOICES.find(
+    (entry) => entry.id === settings.tandemVoiceKokoroVoice,
+  );
+  const kokoroVoiceTitle = m(msg("Kokoro voice"));
+  const kokoroVoiceLabel = kokoroVoice
+    ? tandemVoiceLabel(kokoroVoice)
+    : settings.tandemVoiceKokoroVoice;
+  const orpheusVoice = TANDEM_ORPHEUS_VOICES.find(
+    (entry) => entry.id === settings.tandemVoiceOrpheusVoice,
+  );
+  const orpheusVoiceTitle = m(msg("Orpheus voice"));
+  const orpheusVoiceLabel = orpheusVoice
+    ? tandemVoiceLabel(orpheusVoice)
+    : settings.tandemVoiceOrpheusVoice;
   const speedTitle = m(msg("Speaking speed"));
   const speedLabel = tandemVoiceSpeedLabel(settings.tandemVoiceSpeed);
 
@@ -94,13 +108,13 @@ export function TandemVoiceSection(props: {
       />
       {engine === "kokoro" ? (
         <ValueRow
-          label={voiceTitle}
-          value={voiceLabel}
+          label={kokoroVoiceTitle}
+          value={kokoroVoiceLabel}
           chevron="menu"
           disabled={locked("tandemVoiceKokoroVoice")}
           menu={
             <MenuOverlay
-              accessibilityTitle={`${voiceTitle}, ${voiceLabel}`}
+              accessibilityTitle={`${kokoroVoiceTitle}, ${kokoroVoiceLabel}`}
               items={TANDEM_KOKORO_VOICES.map((entry) => ({
                 id: entry.id,
                 title: tandemVoiceLabel(entry),
@@ -112,7 +126,27 @@ export function TandemVoiceSection(props: {
           }
         />
       ) : null}
-      {engine === "kokoro" ? (
+      {engine === "orpheus" ? (
+        <ValueRow
+          label={orpheusVoiceTitle}
+          value={orpheusVoiceLabel}
+          chevron="menu"
+          disabled={locked("tandemVoiceOrpheusVoice")}
+          menu={
+            <MenuOverlay
+              accessibilityTitle={`${orpheusVoiceTitle}, ${orpheusVoiceLabel}`}
+              items={TANDEM_ORPHEUS_VOICES.map((entry) => ({
+                id: entry.id,
+                title: tandemVoiceLabel(entry),
+                group: "",
+                on: entry.id === settings.tandemVoiceOrpheusVoice,
+              }))}
+              onSelect={(id) => save({ tandemVoiceOrpheusVoice: id })}
+            />
+          }
+        />
+      ) : null}
+      {engine === "kokoro" || engine === "orpheus" ? (
         <ValueRow
           label={speedTitle}
           value={speedLabel}
@@ -136,9 +170,7 @@ export function TandemVoiceSection(props: {
         <PreviewRow
           environmentId={environmentId}
           kokoro={engine === "kokoro"}
-          {...(engine === "kokoro"
-            ? { voice: settings.tandemVoiceKokoroVoice, speed: settings.tandemVoiceSpeed }
-            : {})}
+          input={tandemVoicePreviewInput(engine, settings)}
         />
       )}
     </GroupedSection>
@@ -149,8 +181,7 @@ export function TandemVoiceSection(props: {
 function PreviewRow(props: {
   readonly environmentId: EnvironmentId;
   readonly kokoro: boolean;
-  readonly voice?: string;
-  readonly speed?: number;
+  readonly input: TandemVoicePreviewInput;
 }) {
   const { environmentId } = props;
   const m = useMessages();
@@ -185,10 +216,7 @@ function PreviewRow(props: {
         setProblem(undefined);
         const result = await runAtomCommand(appAtomRegistry, tandemVoicePreview, {
           environmentId,
-          input: {
-            ...(props.voice === undefined ? {} : { engine: "kokoro" as const, voice: props.voice }),
-            ...(props.speed === undefined ? {} : { speed: props.speed }),
-          },
+          input: props.input,
         });
         setBusy(false);
         if (result._tag === "Success" && !result.value.spoken) setProblem(result.value.reason);

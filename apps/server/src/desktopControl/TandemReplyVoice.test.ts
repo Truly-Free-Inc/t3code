@@ -1,6 +1,8 @@
 import { it } from "@effect/vitest";
+import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
 import { SpeechSynthesisError } from "@t3tools/contracts/readAloud";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
@@ -14,6 +16,9 @@ const piece = (n: number) => ({ pcm: Int16Array.from([n]), rate: 24_000 });
 const setup = (
   speaker: TandemVoice.ReplySpeaker | null,
   kokoro: (text: string) => Stream.Stream<TandemVoice.KokoroAudio, SpeechSynthesisError>,
+  orpheus: (
+    text: string,
+  ) => Stream.Stream<TandemVoice.KokoroAudio, DesktopControlUnavailableError> = () => Stream.empty,
 ) =>
   Effect.gen(function* () {
     const played: Array<{ sample: number; first: boolean }> = [];
@@ -22,6 +27,7 @@ const setup = (
     const reply = yield* makeReplyVoice({
       speaker: () => Effect.succeed(speaker),
       kokoro: (text) => kokoro(text),
+      orpheus: (text) => orpheus(text),
       play: (pcm, _rate, first) => Effect.sync(() => void played.push({ sample: pcm[0]!, first })),
       speak: (text) => Effect.sync(() => void spoken.push(text)),
     }).pipe(Effect.provide(TandemTelemetry.layerTest(events)));
@@ -111,5 +117,111 @@ it.effect("Stop at any moment of a reply's start still ends it", () =>
       yield* Effect.yieldNow.pipe(Effect.repeat({ times: 100 }));
       expect(saying.pollUnsafe(), `Stop after ${steps} steps`).toBeDefined();
     }
+  }),
+);
+
+it.effect("streams Orpheus PCM chunks through the same speaker pipeline", () =>
+  Effect.gen(function* () {
+    const { reply, played, spoken, events } = yield* setup(
+      {
+        engine: "orpheus",
+        voice: "leah",
+        speed: 1,
+        fallbacks: [{ engine: "apple" }],
+      },
+      () => Stream.empty,
+      () => Stream.make(piece(10), piece(20)),
+    );
+    const result = yield* reply.say("Hello from Orpheus.", false);
+    expect(result.spoken).toBe(true);
+    expect(typeof result.firstSoundMs).toBe("number");
+    yield* reply.idle;
+    expect(played).toEqual([
+      { sample: 10, first: true },
+      { sample: 20, first: false },
+    ]);
+    expect(spoken).toEqual([]);
+    expect(events).toEqual([
+      {
+        event: "tandem.reply",
+        properties: { engine: "orpheus", outcome: "spoken", firstSoundMs: result.firstSoundMs },
+      },
+    ]);
+  }),
+);
+
+it.effect("falls back to Kokoro when Orpheus fails before its first sound", () =>
+  Effect.gen(function* () {
+    const { reply, played, spoken, events } = yield* setup(
+      {
+        engine: "orpheus",
+        voice: "leah",
+        speed: 1,
+        fallbacks: [{ engine: "kokoro", voice: "af_heart", speed: 1 }, { engine: "apple" }],
+      },
+      () => Stream.make(piece(42), piece(43)),
+      () => Stream.fail(new DesktopControlUnavailableError({ reason: "503" })),
+    );
+    const result = yield* reply.say("Cluster offline.", false);
+    expect(result.spoken).toBe(true);
+    yield* reply.idle;
+    expect(played).toEqual([
+      { sample: 42, first: true },
+      { sample: 43, first: false },
+    ]);
+    expect(spoken).toEqual([]);
+    expect(events).toEqual([
+      { event: "tandem.reply", properties: { engine: "orpheus", outcome: "failed" } },
+      {
+        event: "tandem.reply",
+        properties: { engine: "kokoro", outcome: "spoken", firstSoundMs: result.firstSoundMs },
+      },
+    ]);
+  }),
+);
+
+it.effect("falls back to Apple on macOS when Orpheus fails and Kokoro is not installed", () =>
+  Effect.gen(function* () {
+    const { reply, played, spoken, events } = yield* setup(
+      {
+        engine: "orpheus",
+        voice: "leah",
+        speed: 1,
+        fallbacks: [{ engine: "apple" }],
+      },
+      () => Stream.empty,
+      () => Stream.fail(new DesktopControlUnavailableError({ reason: "503" })),
+    );
+    const result = yield* reply.say("Falling back to Apple.", false);
+    expect(result).toEqual({ spoken: true });
+    expect(played).toEqual([]);
+    expect(spoken).toEqual(["Falling back to Apple."]);
+    expect(events).toEqual([
+      { event: "tandem.reply", properties: { engine: "orpheus", outcome: "failed" } },
+      { event: "tandem.reply", properties: { engine: "apple", outcome: "spoken" } },
+    ]);
+  }),
+);
+
+it.effect("does not fall back when Orpheus is stopped before its first sound", () =>
+  Effect.gen(function* () {
+    const gate = yield* Queue.unbounded<TandemVoice.KokoroAudio>();
+    const { reply, played, spoken, events } = yield* setup(
+      {
+        engine: "orpheus",
+        voice: "leah",
+        speed: 1,
+        fallbacks: [{ engine: "apple" }],
+      },
+      () => Stream.empty,
+      () => Stream.fromQueue(gate),
+    );
+    const saying = yield* Effect.forkChild(reply.say("Interrupted.", false));
+    yield* Effect.yieldNow;
+    yield* reply.stop;
+    const result = yield* Fiber.await(saying);
+    expect(result._tag).toBe("Success");
+    if (result._tag === "Success") expect(result.value).toEqual({ spoken: false });
+    expect([played, spoken, events]).toEqual([[], [], []]);
   }),
 );

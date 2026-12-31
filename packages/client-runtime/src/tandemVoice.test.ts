@@ -8,6 +8,7 @@ import {
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
   tandemVoiceLabel,
+  tandemVoicePreviewInput,
 } from "./tandemVoice.ts";
 
 const gemini = {
@@ -28,21 +29,24 @@ const gemini = {
 };
 
 describe("tandemReplyEngineOptions", () => {
-  it("offers Apple and Kokoro on a Mac, and Gemini Live only when TruSphere allows it", () => {
+  it("offers Apple, Kokoro, and Orpheus on a Mac, and Gemini Live only when TruSphere allows it", () => {
     expect(tandemReplyEngineOptions("darwin", null).map((option) => option.id)).toEqual([
       "apple",
       "kokoro",
+      "orpheus",
     ]);
     expect(tandemReplyEngineOptions("darwin", gemini).map((option) => option.id)).toEqual([
       "apple",
       "kokoro",
+      "orpheus",
       "gemini_live",
     ]);
   });
 
-  it("offers only Kokoro on Windows, which has no Apple voice or pill", () => {
+  it("offers Kokoro and Orpheus on Windows, which has no Apple voice or pill", () => {
     expect(tandemReplyEngineOptions("win32", gemini).map((option) => option.id)).toEqual([
       "kokoro",
+      "orpheus",
     ]);
   });
 });
@@ -58,6 +62,9 @@ describe("tandemReplyEngineChoice", () => {
     const apple = { desktopControlVoiceProvider: "apple", tandemVoiceEngine: "apple" } as const;
     expect(tandemReplyEngineChoice("darwin", apple, null)).toBe("apple");
     expect(tandemReplyEngineChoice("win32", apple, null)).toBe("kokoro");
+    const orpheus = { desktopControlVoiceProvider: "apple", tandemVoiceEngine: "orpheus" } as const;
+    expect(tandemReplyEngineChoice("darwin", orpheus, null)).toBe("orpheus");
+    expect(tandemReplyEngineChoice("win32", orpheus, null)).toBe("orpheus");
   });
 });
 
@@ -66,6 +73,10 @@ describe("tandemReplyEnginePatch", () => {
     expect(tandemReplyEnginePatch("kokoro")).toEqual({
       desktopControlVoiceProvider: "apple",
       tandemVoiceEngine: "kokoro",
+    });
+    expect(tandemReplyEnginePatch("orpheus")).toEqual({
+      desktopControlVoiceProvider: "apple",
+      tandemVoiceEngine: "orpheus",
     });
     expect(tandemReplyEnginePatch("gemini_live")).toEqual({
       desktopControlVoiceProvider: "gemini_live",
@@ -95,10 +106,32 @@ describe("tandemKokoroStatus", () => {
 });
 
 describe("tandemVoiceLabel", () => {
-  it("names a voice with its accent and gender", () => {
+  it("names a voice with its accent and gender, or gender alone for Orpheus", () => {
     expect(
       tandemVoiceLabel({ id: "bm_george", name: "George", accent: "British", gender: "male" }),
     ).toBe("George · British, male");
+    expect(tandemVoiceLabel({ id: "leah", name: "Leah", gender: "female" })).toBe("Leah · female");
+  });
+});
+
+describe("tandemVoicePreviewInput", () => {
+  it("builds preview input for apple, kokoro, and orpheus", () => {
+    const settings = {
+      tandemVoiceKokoroVoice: "af_heart",
+      tandemVoiceOrpheusVoice: "leah",
+      tandemVoiceSpeed: 1.1,
+    };
+    expect(tandemVoicePreviewInput("apple", settings)).toEqual({ engine: "apple" });
+    expect(tandemVoicePreviewInput("kokoro", settings)).toEqual({
+      engine: "kokoro",
+      voice: "af_heart",
+      speed: 1.1,
+    });
+    expect(tandemVoicePreviewInput("orpheus", settings)).toEqual({
+      engine: "orpheus",
+      voice: "leah",
+      speed: 1.1,
+    });
   });
 });
 

@@ -6,12 +6,15 @@ import {
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
   tandemVoiceLabel,
+  tandemVoicePreviewInput,
   tandemVoiceSpeedLabel,
 } from "@t3tools/client-runtime/tandem-voice";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import {
   TANDEM_KOKORO_VOICES,
+  TANDEM_ORPHEUS_VOICES,
+  type TandemVoicePreviewInput,
   type TruSphereVoiceAvailability,
 } from "@t3tools/contracts/tandemVoice";
 import { useGT, useMessages } from "gt-react-native";
@@ -47,7 +50,12 @@ export function TandemVoiceRows({
   const m = useMessages();
   const engines = tandemReplyEngineOptions(os, availability, m);
   const engine = tandemReplyEngineChoice(os, settings, availability);
-  const voice = TANDEM_KOKORO_VOICES.find((entry) => entry.id === settings.tandemVoiceKokoroVoice);
+  const kokoroVoice = TANDEM_KOKORO_VOICES.find(
+    (entry) => entry.id === settings.tandemVoiceKokoroVoice,
+  );
+  const orpheusVoice = TANDEM_ORPHEUS_VOICES.find(
+    (entry) => entry.id === settings.tandemVoiceOrpheusVoice,
+  );
   return (
     <>
       <SettingsSwitchRow
@@ -77,46 +85,61 @@ export function TandemVoiceRows({
         }}
       />
       {engine === "kokoro" ? (
-        <>
-          <SettingsSelectRow
-            borderTop
-            label={gt`Kokoro voice`}
-            value={voice ? tandemVoiceLabel(voice) : settings.tandemVoiceKokoroVoice}
-            actions={
-              locked("tandemVoiceKokoroVoice")
-                ? []
-                : TANDEM_KOKORO_VOICES.map((entry) => ({
-                    id: entry.id,
-                    title: tandemVoiceLabel(entry),
-                    state: entry.id === settings.tandemVoiceKokoroVoice ? "on" : "off",
-                  }))
-            }
-            onSelect={(id) => void save({ tandemVoiceKokoroVoice: id })}
-          />
-          <SettingsSelectRow
-            borderTop
-            label={gt`Speaking speed`}
-            value={tandemVoiceSpeedLabel(settings.tandemVoiceSpeed)}
-            actions={
-              locked("tandemVoiceSpeed")
-                ? []
-                : TANDEM_VOICE_SPEED_OPTIONS.map((speed) => ({
-                    id: String(speed),
-                    title: tandemVoiceSpeedLabel(speed),
-                    state: speed === settings.tandemVoiceSpeed ? "on" : "off",
-                  }))
-            }
-            onSelect={(id) => void save({ tandemVoiceSpeed: Number(id) })}
-          />
-          <KokoroStatus environmentId={environmentId} />
-        </>
+        <SettingsSelectRow
+          borderTop
+          label={gt`Kokoro voice`}
+          value={kokoroVoice ? tandemVoiceLabel(kokoroVoice) : settings.tandemVoiceKokoroVoice}
+          actions={
+            locked("tandemVoiceKokoroVoice")
+              ? []
+              : TANDEM_KOKORO_VOICES.map((entry) => ({
+                  id: entry.id,
+                  title: tandemVoiceLabel(entry),
+                  state: entry.id === settings.tandemVoiceKokoroVoice ? "on" : "off",
+                }))
+          }
+          onSelect={(id) => void save({ tandemVoiceKokoroVoice: id })}
+        />
       ) : null}
+      {engine === "orpheus" ? (
+        <SettingsSelectRow
+          borderTop
+          label={gt`Orpheus voice`}
+          value={orpheusVoice ? tandemVoiceLabel(orpheusVoice) : settings.tandemVoiceOrpheusVoice}
+          actions={
+            locked("tandemVoiceOrpheusVoice")
+              ? []
+              : TANDEM_ORPHEUS_VOICES.map((entry) => ({
+                  id: entry.id,
+                  title: tandemVoiceLabel(entry),
+                  state: entry.id === settings.tandemVoiceOrpheusVoice ? "on" : "off",
+                }))
+          }
+          onSelect={(id) => void save({ tandemVoiceOrpheusVoice: id })}
+        />
+      ) : null}
+      {engine === "kokoro" || engine === "orpheus" ? (
+        <SettingsSelectRow
+          borderTop
+          label={gt`Speaking speed`}
+          value={tandemVoiceSpeedLabel(settings.tandemVoiceSpeed)}
+          actions={
+            locked("tandemVoiceSpeed")
+              ? []
+              : TANDEM_VOICE_SPEED_OPTIONS.map((speed) => ({
+                  id: String(speed),
+                  title: tandemVoiceSpeedLabel(speed),
+                  state: speed === settings.tandemVoiceSpeed ? "on" : "off",
+                }))
+          }
+          onSelect={(id) => void save({ tandemVoiceSpeed: Number(id) })}
+        />
+      ) : null}
+      {engine === "kokoro" ? <KokoroStatus environmentId={environmentId} /> : null}
       {engine === "gemini_live" ? null : (
         <PreviewRow
           environmentId={environmentId}
-          {...(engine === "kokoro"
-            ? { voice: settings.tandemVoiceKokoroVoice, speed: settings.tandemVoiceSpeed }
-            : {})}
+          input={tandemVoicePreviewInput(engine, settings)}
         />
       )}
     </>
@@ -145,12 +168,10 @@ function KokoroStatus({ environmentId }: { readonly environmentId: EnvironmentId
 /** Speaks a short sample on the Tandem machine, in the voice shown. */
 function PreviewRow({
   environmentId,
-  voice,
-  speed,
+  input,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly voice?: string;
-  readonly speed?: number;
+  readonly input: TandemVoicePreviewInput;
 }) {
   const gt = useGT();
   const canPreview = useAtomValue(tandemVoicePreview.permissionAtom(environmentId));
@@ -168,13 +189,7 @@ function PreviewRow({
         onPress={async () => {
           setPlaying(true);
           setNote(null);
-          const result = await preview({
-            environmentId,
-            input: {
-              ...(voice === undefined ? {} : { engine: "kokoro" as const, voice }),
-              ...(speed === undefined ? {} : { speed }),
-            },
-          });
+          const result = await preview({ environmentId, input });
           setPlaying(false);
           if (result._tag === "Success" && !result.value.spoken) {
             setNote(result.value.reason ?? null);
