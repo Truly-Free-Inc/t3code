@@ -5,6 +5,7 @@ import {
   phoneLaterImport,
 } from "@t3tools/client-runtime/state/ping-mobile-messages";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
+import { isTeamRelayError } from "@t3tools/client-runtime/state/team-relay";
 import type {
   PingDraft as StoredDraft,
   PingLaterItem,
@@ -12,6 +13,13 @@ import type {
 } from "@t3tools/contracts/pingState";
 
 export { phoneDraftImport, phoneDraftValue, phoneLaterImport };
+
+/** Maps a failed `updatePingState` draft save into the draft queue's outcome (`false` keeps it queued). */
+export function classifyDraftSaveFailure(error: unknown): "conflict" | "too-large" | false {
+  return isTeamRelayError(error) && (error.reason === "conflict" || error.reason === "too-large")
+    ? error.reason
+    : false;
+}
 
 export interface SkippedDraftConflict {
   readonly key: string;

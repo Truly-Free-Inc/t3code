@@ -1,3 +1,4 @@
+import { createDraftQueue } from "@t3tools/client-runtime/state/ping-drafts";
 import {
   EMPTY_LAYOUT,
   pingActivity,
@@ -7,12 +8,14 @@ import {
 import { pingInbox } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { EMPTY_MESSAGING_PREFS } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type { PingStateEntries } from "@t3tools/contracts/pingState";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  classifyDraftSaveFailure,
   clearSubmittedDraft,
   collectNewDueAnnouncements,
   dueLaterReminders,
@@ -260,6 +263,64 @@ describe("Drafts one-time import and conflict preservation", () => {
     const reconciled = reconcileLocalDraftsAfterImport(both.entries(), postImportEntries, NOW_MS);
     expect(reconciled.confirmedKeys).toEqual(["g:synced-ok"]);
     expect(reconciled.conflicts.map((c) => c.key)).toEqual(["g:general"]);
+  });
+
+  it("keeps a draft queued on a wrong-account refusal while preserving the captured me (B2)", async () => {
+    expect(
+      classifyDraftSaveFailure(new TeamRelayError({ reason: "conflict", detail: "stale" })),
+    ).toBe("conflict");
+    expect(
+      classifyDraftSaveFailure(new TeamRelayError({ reason: "too-large", detail: "big" })),
+    ).toBe("too-large");
+    expect(
+      classifyDraftSaveFailure(
+        new TeamRelayError({ reason: "refused", detail: "different account signed in" }),
+      ),
+    ).toBe(false);
+
+    vi.useFakeTimers();
+    try {
+      const queue = createDraftQueue();
+      let signedIn = BOB;
+      const seenMe: string[] = [];
+      const meAtTyping = ME;
+      const saveForTypingAccount = async (
+        changes: ReadonlyArray<{ readonly id: string; readonly value: unknown }>,
+      ) => {
+        seenMe.push(meAtTyping);
+        if (signedIn !== meAtTyping) {
+          return classifyDraftSaveFailure(
+            new TeamRelayError({ reason: "refused", detail: "wrong account" }),
+          );
+        }
+        return changes.map((c) => ({ id: c.id, updatedAt: NOW_MS }));
+      };
+
+      queue.put(
+        {
+          id: "g:general",
+          value: { text: "Alice draft", attachments: [], mentions: [], updatedAt: NOW_MS },
+          expectedUpdatedAt: null,
+        },
+        saveForTypingAccount,
+      );
+      await vi.advanceTimersByTimeAsync(1_100);
+      // Refused while BOB is signed in -> stays queued and keeps sending original ME!
+      expect(seenMe.length).toBeGreaterThanOrEqual(1);
+      expect(seenMe.every((id) => id === ME)).toBe(true);
+      expect(queue.get("g:general")?.value?.text).toBe("Alice draft");
+
+      // Once ME is back, retry delivers with the original captured `me`.
+      const attemptsBefore = seenMe.length;
+      signedIn = ME;
+      queue.retryNow();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(seenMe.length).toBeGreaterThan(attemptsBefore);
+      expect(seenMe.every((id) => id === ME)).toBe(true);
+      expect(queue.get("g:general")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
+import { currentDrafts, draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
 import { editableMessage } from "@t3tools/client-runtime/state/ping-later";
 import { pingGroupMentionsIn } from "@t3tools/client-runtime/state/ping-mentions";
 import { draftId, type PingActivity } from "@t3tools/client-runtime/state/ping-sidebar";
@@ -67,8 +67,13 @@ export function PingDraftsView(props: {
   const { environmentId, overview, activity, initialTab, onOpen } = props;
   const m = useMessages();
   const theme = useTheme();
-  const { allowed, drafts, scheduled, saveDrafts } = useNitroPingLaterActions(environmentId);
+  const { allowed, drafts, scheduled, saveDrafts } = useNitroPingLaterActions(
+    environmentId,
+    overview.me,
+  );
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
+  const { queue } = activity.drafts;
+  const unsaved = useSyncExternalStore(queue.subscribe, queue.changes);
   const entries = useAtomValue(
     drafts ? teamRelayEnvironment.pingDocument(environmentId, "drafts") : NO_DRAFTS,
   );
@@ -97,20 +102,12 @@ export function PingDraftsView(props: {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   const unsent = [
-    ...Object.values(entries ?? {})
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .flatMap(({ id, value }) =>
-        value
-          ? [
-              {
-                id,
-                ...draftDestination(id),
-                text: value.text || value.attachments.map((file) => file.name).join(", "),
-                synced: true,
-              },
-            ]
-          : [],
-      ),
+    ...(entries ? currentDrafts(entries, unsaved) : []).map(({ id, value }) => ({
+      id,
+      ...draftDestination(id),
+      text: value.text || value.attachments.map((file) => file.name).join(", "),
+      synced: true,
+    })),
     ...recent.drafts.flatMap((item) => {
       if (drafts && !item.key.startsWith("c:")) return [];
       const id = draftId(item.key, item.rootId);
@@ -215,14 +212,15 @@ export function PingDraftsView(props: {
                   compact
                   label={m(msg("Discard"))}
                   onPress={() => {
-                    if (item.synced && entries?.[item.id]) {
-                      activity.drafts.queue.put(
+                    if (item.synced) {
+                      queue.put(
                         {
                           id: item.id,
                           value: null,
-                          expectedUpdatedAt: entries[item.id]!.updatedAt,
+                          expectedUpdatedAt: entries?.[item.id]?.updatedAt ?? null,
                         },
                         saveDrafts,
+                        queue.version(item.id),
                       );
                     } else {
                       activity.drafts.delete(item.id);

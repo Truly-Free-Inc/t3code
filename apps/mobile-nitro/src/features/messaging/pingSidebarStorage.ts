@@ -217,11 +217,11 @@ export function useNitroPingSidebarImport(props: {
   const sync = useAtomValue(active ? teamRelayEnvironment.pingSyncStatus(environmentId) : NO_SYNC);
   const ready = active && overview !== null && (sync === "syncing" || sync === "unsupported");
 
-  const sendImport = async (changes: PingSidebarChanges, fallbackError: string) => {
+  const sendImport = async (changes: PingSidebarChanges, me: string, fallbackError: string) => {
     const result = await runAtomCommand(
       appAtomRegistry,
       teamRelayEnvironment.updatePingState,
-      { environmentId, input: { doc: "sidebar", changes, import: true } },
+      { environmentId, input: { doc: "sidebar", changes, me, import: true } },
       { reportFailure: false },
     );
     if (result._tag === "Success") return { ok: true as const };
@@ -246,7 +246,11 @@ export function useNitroPingSidebarImport(props: {
           store: importedScopesStore,
           inFlight: importingScopes,
           sendImport: (changes) =>
-            sendImport(changes, m(msg("Couldn't bring over this device's sections."))),
+            sendImport(
+              changes,
+              currentOverview.me,
+              m(msg("Couldn't bring over this device's sections.")),
+            ),
         });
         if (outcome === "imported" || outcome === "empty") {
           await mutesImportedScopesStore.mark(scope);
@@ -262,7 +266,11 @@ export function useNitroPingSidebarImport(props: {
           store: mutesImportedScopesStore,
           inFlight: importingMuteScopes,
           sendImport: (changes) =>
-            sendImport(changes, m(msg("Couldn't bring over this device's muted conversations."))),
+            sendImport(
+              changes,
+              currentOverview.me,
+              m(msg("Couldn't bring over this device's muted conversations.")),
+            ),
         });
       }
     },

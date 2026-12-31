@@ -59,6 +59,7 @@ import { useEnvironmentScope } from "../../state/server.ts";
 import { chooseOption, pickDate, showToast } from "../../ui/uikit.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
 import {
+  classifyDraftSaveFailure,
   collectNewDueAnnouncements,
   phoneDraftImport,
   phoneDraftValue,
@@ -183,7 +184,7 @@ export async function pickPingDateTime(input: {
 }
 
 /** Shared flags and write runners for Later, synced Drafts, and Scheduled send. */
-export function useNitroPingLaterActions(environmentId: EnvironmentId) {
+export function useNitroPingLaterActions(environmentId: EnvironmentId, me?: string) {
   const m = useMessages();
   const config = usePingServerConfig(environmentId);
   const laterFlag = isPingFeatureOn(config, "later");
@@ -241,17 +242,13 @@ export function useNitroPingLaterActions(environmentId: EnvironmentId) {
       const result = await runAtomCommand(
         appAtomRegistry,
         teamRelayEnvironment.updatePingState,
-        { environmentId, input: { doc: "drafts", changes } },
+        { environmentId, input: { doc: "drafts", changes, ...(me ? { me } : {}) } },
         { reportFailure: false },
       );
       if (result._tag === "Success") return result.value.entries;
-      const error = squashAtomCommandFailure(result);
-      return isTeamRelayError(error) &&
-        (error.reason === "conflict" || error.reason === "too-large")
-        ? error.reason
-        : false;
+      return classifyDraftSaveFailure(squashAtomCommandFailure(result));
     },
-    [environmentId],
+    [environmentId, me],
   );
 
   const warnDraft = useCallback(
@@ -384,10 +381,10 @@ export function useNitroPingLaterSync(props: {
     try {
       let ok = true;
       if (importUpdate.changes.length > 0) {
-        ok = await save(importUpdate, { silentIfUnreachable: true });
+        ok = await save({ ...importUpdate, me: overview.me }, { silentIfUnreachable: true });
       }
       if (ok && reminders.changes.length > 0) {
-        ok = await save(reminders, { silentIfUnreachable: true });
+        ok = await save({ ...reminders, me: overview.me }, { silentIfUnreachable: true });
       }
       if (ok) await laterImportedStore.mark(scope);
     } finally {
@@ -405,9 +402,10 @@ export function useNitroPingLaterSync(props: {
       const savedEntries =
         importUpdate.changes.length === 0
           ? {}
-          : ((await saveWithResult(importUpdate, {
-              silentIfUnreachable: true,
-            })) as PingStateEntries<"drafts"> | null);
+          : ((await saveWithResult(
+              { ...importUpdate, me: overview.me },
+              { silentIfUnreachable: true },
+            )) as PingStateEntries<"drafts"> | null);
       if (savedEntries === null) return;
       const serverEntries: PingStateEntries<"drafts"> = { ...entries, ...savedEntries };
       // Only remove a local draft once its exact content is confirmed in the synced doc; any
@@ -514,7 +512,7 @@ export function useNitroComposerDraft(input: {
   readonly groups: ReadonlyArray<PingGroupTarget>;
 }) {
   const { environmentId, overview, activity, key, groups } = input;
-  const actions = useNitroPingLaterActions(environmentId);
+  const actions = useNitroPingLaterActions(environmentId, overview.me);
   const sync = actions.drafts && key.startsWith("g:");
   const id = wireDraftId(key);
   const remote: PingStateEntry<"drafts"> | null | undefined = useAtomValue(
