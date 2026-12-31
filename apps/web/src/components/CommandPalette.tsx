@@ -322,6 +322,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
+import { usePingPaletteItems } from "./teamRelay/ping/PingSwitcherItems";
 import { usePingSidebarStore } from "./teamRelay/ping/pingSidebarStore";
 import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
@@ -623,6 +624,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const teamRelayEnvId = useTeamRelayChatEnvironmentId();
   const commsTabs = useCommsTabs(teamRelayEnvId).tabs;
+  const pingItems = usePingPaletteItems(teamRelayEnvId, deferredQuery.trim().length > 0);
   const splitColumns = useSplitViewStore((state) => state.columns);
   const splitFocusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
   const splitTotalPanes = countSplitPanes(splitColumns);
@@ -2325,6 +2327,7 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+  actionItems.push(...pingItems);
   for (const view of pingViewsOn(teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null).views) {
     const title =
       view.id === "activity"
@@ -2335,7 +2338,9 @@ function OpenCommandPaletteDialog(props: {
             ? gt`Jump to Later`
             : view.id === "drafts"
               ? gt`Jump to Drafts & sent`
-              : null;
+              : view.id === "directory"
+                ? messages(view.label)
+                : null;
     if (!title) continue;
     actionItems.push({
       kind: "action",
