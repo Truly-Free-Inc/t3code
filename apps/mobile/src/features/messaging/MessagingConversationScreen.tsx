@@ -146,7 +146,12 @@ export function MessagingConversationRouteScreen({
   }
   return (
     <Conversation
-      key={`${route.params.conversationKey}:${route.params.thread ?? ""}`}
+      key={JSON.stringify([
+        environmentId,
+        overview.data.me,
+        route.params.conversationKey,
+        route.params.thread,
+      ])}
       environmentId={environmentId}
       conversationKey={route.params.conversationKey}
       conversation={conversation}
@@ -240,6 +245,14 @@ function Conversation(props: {
   const groups = on("mentions")
     ? pingGroupTargets({ overview, channel, presence: live.data?.presence, now: presenceNow })
     : [];
+  const { savedIds, toggleSave, setReminder, readDraftKeys } = useMessageSaves(
+    environmentId,
+    overview,
+    props.conversationKey,
+    setToast,
+    setFailure,
+  );
+
   usePingKeys(
     environmentId,
     !!(
@@ -275,7 +288,7 @@ function Conversation(props: {
                 settings: synced.settings,
                 activityKnown: !!overview.activityKnown,
                 now: presenceNow,
-                drafts: new Set(activity.read().drafts.map((d) => d.key)),
+                drafts: readDraftKeys(),
               }
             : undefined,
         },
@@ -319,14 +332,6 @@ function Conversation(props: {
     : channel?.kind === "dm"
       ? otherDmMembers.map((member) => displayName(member, overview.people)).join(", ")
       : (channel?.name ?? "");
-
-  const { savedIds, toggleSave, setReminder } = useMessageSaves(
-    environmentId,
-    overview,
-    props.conversationKey,
-    setToast,
-    setFailure,
-  );
 
   const run = async (input: TeamRelayChatAction, fallback: string) => {
     setFailure(null);

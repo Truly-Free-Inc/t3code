@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts/pingState";
 import type { MessagingConversationPrefs } from "./teamRelayMessagingActions.ts";
 import { savedItem, setReminder } from "./pingLater.ts";
-import { toWireDraft, wireDraftId } from "./pingDrafts.ts";
+import { currentDrafts, toWireDraft, wireDraftId } from "./pingDrafts.ts";
 import type { PingDraft } from "./pingSidebar.ts";
 
 export function phoneLaterImport(
@@ -195,6 +195,18 @@ export function phoneAlarmPlan(
       return pending.has(identifier) ? [] : [{ ...alarm, identifier }];
     });
   return { schedule, cancel: Array.from(cancel) };
+}
+
+// A conflict stays in front until the person chooses which draft to keep.
+export function phoneCurrentDrafts(
+  saved: PingStateEntries<"drafts"> | null,
+  pending: readonly PingStateChange<"drafts">[],
+  conflicts: ReadonlyMap<string, WireDraft>,
+) {
+  return currentDrafts(saved ?? {}, [
+    ...pending,
+    ...Array.from(conflicts, ([id, value]) => ({ id, value })),
+  ]);
 }
 
 // Undefined means the snapshot is still loading. A synced deletion must never revive the phone's import source.

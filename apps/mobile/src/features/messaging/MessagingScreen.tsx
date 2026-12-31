@@ -3,7 +3,7 @@ import { PingFindSheet, type FindView } from "./PingFindSheet";
 import { PingDrafts } from "./PingDrafts";
 import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
 import { PingLater } from "./PingLater";
-import { usePingMessages } from "./usePingMessages";
+import { usePingDraftRows, usePingMessages } from "./usePingMessages";
 import * as Dialog from "../../components/ui/Dialog";
 import { usePingKeys } from "./PingKeys";
 import { PingFiles, useFileMessage } from "./PingFiles";
@@ -11,7 +11,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { Menu } from "../../components/ui/Menu";
 import {
   saveSection,
-  pingActivity,
   mobilePingList,
   type SectionEdit,
   type PingMenuChoice,
@@ -125,7 +124,8 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   );
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
   const [emoji, setEmoji] = useState("");
-  const activity = useAtomValue(pingActivity(scope));
+  const { activity } = messages;
+  const drafts = usePingDraftRows(messages);
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
   const on = usePingFeatures(environmentId);
   const act = useAtomCommand(teamRelayEnvironment.chatAction, { reportFailure: false });
@@ -201,9 +201,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
           revealed,
           drafts: new Set([
             ...recent.drafts.map((d) => d.key),
-            ...Object.values(messages.writing ?? {}).flatMap((e) =>
-              e.value ? [draftDestination(e.id).key] : [],
-            ),
+            ...drafts.map(({ id }) => draftDestination(id).key),
           ]),
         }
       : null,

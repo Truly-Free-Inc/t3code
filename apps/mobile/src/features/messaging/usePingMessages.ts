@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
 import { savedItem, savedMessages, setReminder } from "@t3tools/client-runtime/state/ping-later";
 import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { messagingSections } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -13,8 +14,9 @@ import type { TeamRelayChatOverview, TeamRelayChatMessage } from "@t3tools/contr
 import * as Atom from "effect/reactivity/Atom";
 import { File, Paths } from "expo-file-system";
 import { useGT } from "gt-react-native";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import {
+  phoneCurrentDrafts,
   phoneLaterImport,
   phoneDraftImport,
   pendingPhoneDrafts,
@@ -102,7 +104,7 @@ export function usePingMessages(
         const checkpoint = pendingAlarms(scope);
         for (const changes of [input, reminders]) {
           if (!changes.changes.length) continue;
-          const result = await write(changes, false, true);
+          const result = await write({ ...changes, me: overview.me }, false, true);
           if (typeof result === "string" || result.doc !== "later") return false;
           for (const { id, value } of result.entries)
             if (value?.remindAt && planned.get(id) === value.remindAt)
@@ -116,7 +118,7 @@ export function usePingMessages(
       copy("drafts", async () => {
         const { input, conflicts: held } = phoneDraftImport(source, writing, Date.now());
         if (input.changes.length) {
-          const result = await write(input);
+          const result = await write({ ...input, me: overview.me });
           if (typeof result === "string" || result.doc !== "drafts") return false;
           const synced = new Map(result.entries.map((e) => [e.id, e.value]));
           for (const { id, value } of input.changes)
@@ -155,6 +157,17 @@ export function usePingMessages(
   };
 }
 
+export function usePingDraftRows({
+  activity,
+  writing,
+  conflicts,
+  drafts,
+}: ReturnType<typeof usePingMessages>) {
+  const { queue } = activity.drafts;
+  const pending = useSyncExternalStore(queue.subscribe, queue.changes);
+  return drafts ? phoneCurrentDrafts(writing, pending, conflicts) : [];
+}
+
 export function useMessageSaves(
   environmentId: EnvironmentId,
   overview: TeamRelayChatOverview,
@@ -163,7 +176,10 @@ export function useMessageSaves(
   failure: (text: string) => void,
 ) {
   const gt = useGT();
-  const { later, items, save, device } = usePingMessages(environmentId, overview);
+  const { later, items, save, device, drafts, activity, writing, conflicts } = usePingMessages(
+    environmentId,
+    overview,
+  );
   const savedIds = new Set(
     (later ? savedMessages(items ?? {}) : device.savedMessages).map((e) => e.messageId),
   );
@@ -207,6 +223,16 @@ export function useMessageSaves(
   };
   return {
     savedIds,
+    // Keyboard navigation only needs the current rows when a key is pressed.
+    readDraftKeys: () =>
+      new Set([
+        ...activity.read().drafts.map((d) => d.key),
+        ...(drafts
+          ? phoneCurrentDrafts(writing, activity.drafts.queue.changes(), conflicts).map(
+              ({ id }) => draftDestination(id).key,
+            )
+          : []),
+      ]),
     toggleSave: (message: TeamRelayChatMessage) => void update(message),
     setReminder: update,
   };

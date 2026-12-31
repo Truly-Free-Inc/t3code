@@ -72,7 +72,7 @@ export function usePingSidebar(
           keys,
           !enabled ? "mutes" : layoutPending ? "layout" : "all",
         );
-        if (input.changes.length && (await save(input)) !== "saved") return;
+        if (input.changes.length && (await save({ ...input, me: overview.me })) !== "saved") return;
         if (enabled || !marker.exists) marker.writeSync(enabled ? "all" : "mutes");
       }
       imported.add(importId);
