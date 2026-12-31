@@ -769,9 +769,10 @@ const instruct = (
     (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
   const id = Records.pendingFor(approvals, step)?.approval.id;
   const isYes = quote !== undefined && isBareAnswer(quote);
-  // Without a quote that was found it rests on all that was said.
+  const isFound = ground.from !== undefined;
+  // Without a quote that was found it rests on all that was said. A yes can be heard as another word.
   const began =
-    (ground.from === undefined ? context.heardFrom : undefined) ?? beganAt(quote, ground, context);
+    (isFound || isYes ? undefined : context.heardFrom) ?? beganAt(quote, ground, context);
   const isFromBefore = (context.questions ?? []).some(
     ({ question, at }) =>
       began < at &&
@@ -781,7 +782,7 @@ const instruct = (
         ((question.bubbleId === bubbleId || !state.work.has(question.bubbleId)) &&
           Records.maybeSame(question, step, others))),
   );
-  if (!isYes && isFromBefore) return { state, told: undefined };
+  if (!(isYes && isFound) && isFromBefore) return { state, told: undefined };
   const isEarly = id !== undefined && context.yes?.(ground).isEarly?.(id, step.action) === true;
   const isToReply = isYes && (!answers || isEarly);
   if (isToReply && replied === undefined) return { state, told: undefined };
@@ -958,6 +959,12 @@ const applyAction = (
       // Else the request itself could be called a yes to it.
       const began = { ...ground, at: Math.min(ground.at, beganAt(action.words, ground, context)) };
       if (context.yes?.(began).isEarly?.(open.approval.id) === true) return unchanged;
+      // The same sentence can have changed what an older question asks. A bare yes has no more to say.
+      const { id, version } = open.approval;
+      const isFromBefore = (context.questions ?? []).some(
+        ({ question, at }) => question.id === id && question.version === version && began.at < at,
+      );
+      if (isFromBefore && !isBareAnswer(action.words ?? "")) return unchanged;
       const given = approve(state, bubble.id, action.via, {
         ...ground,
         ...yes,

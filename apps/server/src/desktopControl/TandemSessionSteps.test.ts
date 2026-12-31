@@ -1201,28 +1201,59 @@ it.effect.each(["instruction", "spoken-yes"] as const)(
     }).pipe(Effect.scoped),
 );
 
-it.effect("a sentence doesn't answer an older question that it changed", () =>
+it.effect.each([
+  ["nobody said", undefined, 0],
+  ["that was heard as another word", "Yep.", 1],
+] as const)("a quoted yes %s", ([, next, approved]) =>
   Effect.gen(function* () {
-    const { alone, say, decide, bubbleId, session, sent } = yield* instructing;
-    yield* alone;
-    yield* TestClock.adjust("5 seconds");
-    const contract = { kind: "approve", bubbleId, ...SEND_SAM, what: "The contract" } as const;
-    yield* say("Send Sam the contract instead");
-    yield* decide({ actions: [contract] });
-    yield* TestClock.adjust("1 second");
-    const request = "Send Sam the contract instead, but ask me first.";
-    yield* say(request, true);
-    yield* decide({
-      actions: [contract, { kind: "approved", bubbleId, via: "instruction", words: request }],
-    });
-    assert.strictEqual(yield* Queue.size(sent), 0);
-    assert.isUndefined((yield* session.board).bubbles[0]?.approval?.approved);
-    yield* say("yes, send it", true, "u3");
-    yield* decide({
-      actions: [{ kind: "approved", bubbleId, via: "instruction", words: "yes, send it" }],
-    });
-    assert.include((yield* Queue.take(sent)).text, "send (Sam): The contract");
+    const { instruct, told, say } = yield* askedMidSentence(
+      "Okay, delete the old demo project, but ask me first.",
+      "Okay, delete the old demo project",
+    );
+    if (next !== undefined) yield* say(next, true, "u3");
+    yield* instruct("yes");
+    assert.strictEqual(yield* told, approved);
   }).pipe(Effect.scoped),
+);
+
+it.effect.each(["right away", "right away but ask me first", "sure you ask me first"])(
+  "a word of the request that is also a yes doesn't answer its question: %s",
+  (words) =>
+    Effect.gen(function* () {
+      const { decide, bubbleId, told } = yield* askedMidSentence(
+        `Delete the old demo project ${words.startsWith("sure") ? "but make " : ""}${words}`,
+        "Delete the old demo project",
+      );
+      for (const via of ["instruction", "spoken-yes"] as const)
+        yield* decide({ actions: [{ kind: "approved", bubbleId, via, words }] });
+      assert.strictEqual(yield* told, 0);
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["instruction", "spoken-yes"] as const)(
+  "a sentence doesn't answer an older question that it changed: %s",
+  (via) =>
+    Effect.gen(function* () {
+      const { alone, say, decide, bubbleId, session, sent } = yield* instructing;
+      yield* alone;
+      yield* TestClock.adjust("5 seconds");
+      const contract = { kind: "approve", bubbleId, ...SEND_SAM, what: "The contract" } as const;
+      yield* say("Send Sam the contract instead");
+      yield* decide({ actions: [contract] });
+      yield* TestClock.adjust("1 second");
+      const request = "Send Sam the contract instead, but ask me first.";
+      yield* say(request, true);
+      yield* decide({
+        actions: [contract, { kind: "approved", bubbleId, via, words: request }],
+      });
+      assert.strictEqual(yield* Queue.size(sent), 0);
+      assert.isUndefined((yield* session.board).bubbles[0]?.approval?.approved);
+      yield* say("yes, send it", true, "u3");
+      yield* decide({
+        actions: [{ kind: "approved", bubbleId, via: "instruction", words: "yes, send it" }],
+      });
+      assert.include((yield* Queue.take(sent)).text, "send (Sam): The contract");
+    }).pipe(Effect.scoped),
 );
 
 it.effect.each(["alone", "keep"] as const)(

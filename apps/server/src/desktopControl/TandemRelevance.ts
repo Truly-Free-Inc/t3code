@@ -39,6 +39,8 @@ const ACKNOWLEDGEMENTS: ReadonlyArray<string> = [
 ];
 const hesitates = new Set(HESITATIONS);
 const acknowledges = new Set(ACKNOWLEDGEMENTS);
+/** These also go on a request, as "delete it right now" and "make sure you ask me". */
+const goesOn = new Set(["right", "sure"]);
 /** An echo is at least this many words, with at least this share of them in what Tandem said. */
 const ECHO_WORDS = 3;
 const ECHO_SHARE = 0.8;
@@ -55,12 +57,14 @@ export const isBareAnswer = (text: string) => {
 };
 
 /** Whether it answers before it says more, as "yes, send it". */
-export const opensWithYes = (text: string) =>
-  acknowledges.has(
-    split(text)
-      .map(wordKey)
-      .find((word) => word !== "" && !hesitates.has(word)) ?? "",
+export const opensWithYes = (text: string) => {
+  const first = split(text)
+    .map(wordKey)
+    .find((word) => word !== "" && !hesitates.has(word));
+  return (
+    first !== undefined && acknowledges.has(first) && !(goesOn.has(first) && !isBareAnswer(text))
   );
+};
 
 /**
  * What Tandem told the user since `after` and before they said the words of `ground`, if they said
