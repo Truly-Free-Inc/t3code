@@ -547,7 +547,8 @@ export const make = Effect.gen(function* () {
         yield* SubscriptionRef.get(state),
         question,
         meant,
-        said,
+        // Not what they went on to talk about meanwhile.
+        TandemTranscript.utteranceWith(words, question.held.words - 1),
       );
       yield* SubscriptionRef.set(state, applied.state);
       yield* noteQuestions;
@@ -711,6 +712,7 @@ export const make = Effect.gen(function* () {
           read: Math.min(read.words, read.changedFrom ?? read.words),
         };
       },
+      saidFrom: (word) => TandemTranscript.saidFrom(words, word),
       // Not for news or typed words, beside which another decides on what is said.
       readTo:
         from === undefined

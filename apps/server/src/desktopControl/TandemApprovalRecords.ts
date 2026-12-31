@@ -45,6 +45,8 @@ export interface ApprovalRecord {
     readonly answers?: true;
     /** From the call: a model is asked whether they meant it. */
     readonly confirm?: true;
+    /** The answer gave only another open question's step with it. */
+    readonly isElsewhere?: true;
     /** That question is out, about a sentence that ends here. */
     readonly asked?: number | undefined;
   };
@@ -102,8 +104,10 @@ export interface Beside {
   readonly given?: boolean;
   /** The bubble's steps that the answer gives no instruction for, this one among them. */
   readonly open?: ReadonlyArray<Step>;
-  /** It says that the user said yes, too. */
-  readonly yes?: boolean;
+  /** The words of the user's yes, if it gives one too. */
+  readonly yes?: { readonly words: string | undefined } | undefined;
+  /** What they said from the sentence of that yes on. */
+  readonly said?: string | undefined;
 }
 
 const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
@@ -122,11 +126,49 @@ const isAmong = (to: string, all: string) => {
     .every((word) => word !== "" && people.has(word));
 };
 
-/** Whether an answer names some of the people asked about, and not all: it may be for those only. */
+/** The names in it, each with all of its words: "Sam Lee" and "Kim" of "Sam Lee and Kim". */
+const namesIn = (to: string) =>
+  (to.match(/\p{Lu}[\p{L}\p{N}'’-]*(?:\s+\p{Lu}[\p{L}\p{N}'’-]*)*/gu) ?? []).map((name) =>
+    wordsOf(name).split(" "),
+  );
+
+/** Whether an answer names some of the people and not all, so it may be for those only. */
 const namesSome = (answer: string, to: string) => {
   const words = new Set(wordsOf(answer).split(" "));
-  const people = wordsOf(to).split(" ");
-  return people.some((word) => words.has(word)) && !people.every((word) => words.has(word));
+  const isNamed = namesIn(to).map((name) => name.some((word) => words.has(word)));
+  return isNamed.includes(true) && isNamed.includes(false);
+};
+
+const isMoreThanAWord = (text: string) => wordsOf(text).includes(" ");
+
+/**
+ * Whether they said something that a step has and the one they were asked about hasn't, so it is
+ * another item and not the same one in the model's new words. Short words are in any sentence.
+ */
+const bringsNew = (step: Step, asked: Step, said: string) => {
+  const heard = new Set(wordsOf(said).split(" "));
+  const known = new Set(wordsOf(`${asked.what} ${asked.to}`).split(" "));
+  return wordsOf(step.what)
+    .split(" ")
+    .some((word) => word.length > 3 && heard.has(word) && !known.has(word));
+};
+
+/** The open question that a step is about: of those for its people, the one that reads most alike. */
+const questionFor = (records: Records, step: Step): ApprovalRecord | undefined => {
+  const words = new Set(wordsOf(step.what).split(" "));
+  const alike = ({ approval }: ApprovalRecord) => {
+    if (sameStep(approval, step)) return Infinity;
+    const own = new Set(wordsOf(approval.what).split(" "));
+    return [...own].filter((word) => words.has(word)).length / own.size;
+  };
+  const [first, ...rest] = records.filter(
+    (one) =>
+      isPending(one) && one.approval.action === step.action && isAmong(step.to, one.approval.to),
+  );
+  return rest.reduce(
+    (best, one) => (best === undefined || alike(one) > alike(best) ? one : best),
+    first,
+  );
 };
 
 /** The model says "the message “Running late”" for "Running late". */
@@ -170,34 +212,31 @@ export const ask = (
   bubbleId: string,
   step: Step,
   newId: string,
-  { others, adds, refused = [], given = false, open = [step], yes = false }: Beside = {
+  { others, adds, refused = [], given = false, open = [step], yes, said = "" }: Beside = {
     others: [],
     adds: false,
   },
 ): Records => {
   const question = asking(records);
-  if (
-    !given &&
-    question?.approval.action === step.action &&
-    (yes || isAnswer(question.held)) &&
-    isAmong(step.to, question.approval.to)
-  ) {
-    // What comes with a yes says whom it is for, so it is no other question, whatever its words.
+  if (question !== undefined && !given && (yes !== undefined || isAnswer(question.held))) {
     const parts = open.filter(
-      ({ action, to }) => action === step.action && isAmong(to, question.approval.to),
+      (one) => questionFor(records, one) === question && !bringsNew(one, question.approval, said),
     );
-    const list = (all: ReadonlyArray<string>, by: string) => [...new Set(all)].join(by);
-    return changedTo(records, question, {
-      action: step.action,
-      what: list(
-        parts.map(({ what }) => what),
-        "; ",
-      ),
-      to: list(
-        parts.map(({ to }) => to),
-        ", ",
-      ),
-    });
+    // What comes with a yes says whom it is for, so it is no other question, whatever its words.
+    if (parts.some((one) => sameStep(one, step))) {
+      const list = (all: ReadonlyArray<string>, by: string) => [...new Set(all)].join(by);
+      return changedTo(records, question, {
+        action: step.action,
+        what: list(
+          parts.map(({ what }) => what),
+          "; ",
+        ),
+        to: list(
+          parts.map(({ to }) => to),
+          ", ",
+        ),
+      });
+    }
   }
   const pending = records.filter(
     (record) =>
@@ -224,7 +263,9 @@ export const ask = (
         repeats(step.what, one.texts) &&
         !isAbout(first, one),
     );
+  const own = questionFor(pending, step);
   const known =
+    (own?.approval.to === step.to ? own : undefined) ??
     pending.find(({ approval }) => approval.to === step.to) ??
     (adds || isUnclear ? undefined : first);
   if (known === undefined) {
@@ -292,6 +333,13 @@ export const answersOne = (
 /** What clients see: the question that is open, or else what was last approved. */
 export const onBoard = (records: Records): TandemApproval | undefined =>
   (asking(records) ?? records.findLast((record) => !isPending(record)))?.approval;
+
+/** Whether a yes, now that its whole sentence is known, may be for something else than its step. */
+const isUnclearYes = ({ approval, versions, held }: ApprovalRecord, answer: string) => {
+  const seen = versions[(held?.version ?? 1) - 1] ?? approval;
+  const { to } = approvedPart(versions, seen);
+  return namesSome(answer, to) || (held?.isElsewhere === true && isMoreThanAWord(answer));
+};
 
 export interface Approved {
   readonly records: Records;
@@ -505,6 +553,8 @@ export interface Grounds {
   readonly asYes?: Pick<Grounds, "unsettled" | "read" | "stale"> | undefined;
   /** From the call, whose answer to a step that waited is asked about. */
   readonly confirms?: boolean | undefined;
+  /** The answer gave only another open question's step with it. */
+  readonly isElsewhere?: boolean | undefined;
 }
 
 /** What an instruction is for: the step it names, or else the last that has no approval. */
@@ -515,7 +565,7 @@ export const pendingFor = (records: Records, step?: Step) =>
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { said, by: quoted, seen, asYes, confirms = false, ...rest }: Grounds,
+  { said, by: quoted, seen, asYes, confirms = false, isElsewhere, ...rest }: Grounds,
   step?: Step,
 ): Approved => {
   // A yes answers what was asked for before it, so all of that is used up along with it.
@@ -552,6 +602,7 @@ export const approve = (
     ends: asYes ? undefined : rest.ends,
     ...(asYes && { answers: true as const }),
     ...(asks && { confirm: true as const }),
+    ...(isElsewhere === true && { isElsewhere }),
   };
   return {
     records: records.map((one) => (one === record ? { ...record, held } : one)),
@@ -636,11 +687,16 @@ const sentenceOf = (
 export const settle = (
   records: Records,
   hearing: Hearing,
-): Approved & { readonly questions: ReadonlyArray<Question> } => {
+): Approved & {
+  readonly questions: ReadonlyArray<Question>;
+  /** Yeses whose words can still approve their step, once it is clear whom they were for. */
+  readonly unclear: ReadonlyArray<Held>;
+} => {
   const { settled, readTo, over = false, endOf } = hearing;
   let next = records;
   const told: Array<string> = [];
   const questions: Array<Question> = [];
+  const unclear: Array<Held> = [];
   for (const record of records) {
     if (record.held === undefined || record.held.asked !== undefined) continue;
     const { via, version, words, read } = record.held;
@@ -663,6 +719,13 @@ export const settle = (
     const counts = sentence === "finished" && settled >= words && whole;
     if (typeof end === "number" ? end <= read : counts) {
       const answer = isAnswer(record.held) ? hearing.sentence?.(words - 1) : undefined;
+      if (answer !== undefined && isUnclearYes(record, answer)) {
+        // It approves nothing, and its question stays.
+        const { held, ...asked } = record;
+        unclear.push(held);
+        next = next.map((one) => (one === record ? asked : one));
+        continue;
+      }
       const counted = count(next, record, via, version, record.held, answer);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
@@ -672,7 +735,12 @@ export const settle = (
       next = next.flatMap((one) => (one !== record ? [one] : whole ? dropped(record) : [asked]));
     }
   }
-  return { records: next, told: told.length === 0 ? undefined : told.join("\n\n"), questions };
+  return {
+    records: next,
+    told: told.length === 0 ? undefined : told.join("\n\n"),
+    questions,
+    unclear,
+  };
 };
 
 /** Whoever asked about them doesn't find them any more, so they are asked about again. */
@@ -698,9 +766,12 @@ export const answered = (
 ): Approved | undefined => {
   const record = records.find((one) => one.held === held);
   if (record === undefined || !isPending(record)) return undefined;
-  if (meant === true) return count(records, record, held.via, held.version, held, said);
+  const isUnclear = meant === true && said !== undefined && isUnclearYes(record, said);
+  if (meant === true && !isUnclear) {
+    return count(records, record, held.via, held.version, held, said);
+  }
   const { held: _, ...asked } = record;
-  const left = meant === false ? { ...asked, noAnswer: held.asked } : asked;
+  const left = meant === undefined ? asked : { ...asked, noAnswer: held.asked };
   return { records: records.map((one) => (one === record ? left : one)), told: undefined };
 };
 
@@ -716,16 +787,21 @@ export const stepText = ({ action, what, to }: Step) => `${VERB[action]} (${to})
 /** Every approval begins with this; the bubble's rules name it. */
 export const APPROVED = "[Approved by the user]";
 
+/** A yes for some of the people is none for the others. */
+function approvedPart(versions: ReadonlyArray<Step>, seen: Step): Step {
+  const { to } = versions.at(-1) ?? seen;
+  return to !== seen.to && isAmong(to, seen.to) ? { ...seen, to } : seen;
+}
+
 function approvedText(versions: ReadonlyArray<Step>, version: number, answer = "") {
   const seen = versions[version - 1];
   if (seen === undefined) return undefined;
   const latest = versions.at(-1) ?? seen;
-  // A yes for some of the people is none for the others.
-  const isPart = latest.to !== seen.to && isAmong(latest.to, seen.to);
-  const approved = isPart ? { ...seen, to: latest.to } : seen;
+  const approved = approvedPart(versions, seen);
+  const isPart = approved !== seen;
   const isChanged = !sameStep(latest, approved);
   const head = `${APPROVED} ${stepText(approved)}`;
-  if (!isPart && !isChanged && !namesSome(answer, seen.to)) return head;
+  if (!isPart && !isChanged && !isMoreThanAWord(answer)) return head;
   const asked = isPart
     ? `They were asked about: ${stepText(seen)}`
     : "They were asked exactly that";
@@ -789,7 +865,9 @@ export const turnsIn = (actions: ReadonlyArray<TandemAction>) => {
         ),
         adds,
         open,
-        yes: own.some((one) => one.kind === "approved" && one.via === "spoken-yes"),
+        yes: own.flatMap((one) =>
+          one.kind === "approved" && one.via === "spoken-yes" ? [{ words: one.words }] : [],
+        )[0],
       },
     };
   };
@@ -810,7 +888,13 @@ export const isForOthers = (records: Records, { beside }: Turn) => {
       step.action === action &&
       !isAmong(step.to, to) &&
       !isAmong(to, step.to) &&
-      // Another question that is open already is no answer to this one.
-      !records.some((one) => isPending(one) && isFor(step)(one)),
+      questionFor(records, step) === undefined,
   );
+};
+
+/** Whether a yes comes with the step of another open question, and not with that of its own. */
+export const isElsewhere = (records: Records, { beside }: Turn) => {
+  const question = asking(records);
+  const about = (beside?.open ?? []).flatMap((step) => questionFor(records, step) ?? []);
+  return about.length > 0 && question !== undefined && !about.includes(question);
 };

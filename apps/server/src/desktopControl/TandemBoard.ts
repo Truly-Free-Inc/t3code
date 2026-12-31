@@ -119,6 +119,8 @@ export interface ApplyContext {
   ) => TandemTranscript.Ground | undefined;
   /** What more is known of a yes, which counts once the sentence it is in has ended. */
   readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
+  /** All that was said from the start of the utterance with a word on. */
+  readonly saidFrom?: (word: number) => string;
   /** From the call, whose approval of a step that already waited is asked about. */
   readonly confirms?: boolean;
   /** The steps that waited for an answer before this decision. */
@@ -725,6 +727,12 @@ const instruct = (
     : given;
 };
 
+/** What they said from the sentence of a yes on, or last if the answer gives none. */
+const saidWith = (yes: Records.Beside["yes"], context: ApplyContext) => {
+  const ground = context.ground(yes?.words, []);
+  return ground && context.saidFrom?.(ground.words - 1);
+};
+
 const applyAction = (
   state: SessionState,
   action: TandemAction,
@@ -733,6 +741,8 @@ const applyAction = (
   turn: Records.Turn,
   /** The questions that were on the board before this answer. */
   shown: ReadonlySet<string>,
+  /** A yes came with only the step of a question behind the one it answers. */
+  isElsewhere: boolean,
 ): Applied => {
   const unchanged: Applied = { state, effects: [] };
   switch (action.kind) {
@@ -823,6 +833,7 @@ const applyAction = (
                 ...(turn.beside ?? { others: [], adds: false }),
                 refused: refusedOf(context, bubble.id),
                 given: ground !== undefined,
+                said: saidWith(turn.beside?.yes, context),
               }),
             ),
             effects: [],
@@ -852,6 +863,7 @@ const applyAction = (
         ...ground,
         ...yes,
         confirms: context.confirms,
+        isElsewhere,
       });
       return tellApproved(
         withAnswer(state, given.state, action.via, ground, decisionId),
@@ -1015,14 +1027,13 @@ export const applyDecision = (
   for (const action of actions) {
     const newest = `b${next.nextBubble}`;
     const turn = turnOf(action);
-    if (
-      action.kind === "approved" &&
-      action.via === "spoken-yes" &&
-      Records.isForOthers(state.work.get(action.bubbleId)?.approvals ?? NO_APPROVALS, turn)
-    ) {
-      continue;
-    }
-    const applied = applyAction(next, action, decision.id, context, turn, shown);
+    const isYesTo =
+      action.kind === "approved" && action.via === "spoken-yes" ? action.bubbleId : undefined;
+    const open =
+      isYesTo === undefined ? NO_APPROVALS : (state.work.get(isYesTo)?.approvals ?? NO_APPROVALS);
+    if (Records.isForOthers(open, turn)) continue;
+    const isElsewhere = Records.isElsewhere(open, turn);
+    const applied = applyAction(next, action, decision.id, context, turn, shown, isElsewhere);
     if (applied.state.nextBubble !== next.nextBubble) started = newest;
     next = applied.state;
     effects.push(...applied.effects);
@@ -1240,10 +1251,11 @@ export const settle = (
   let applied: Applied = { state, effects: [] };
   const questions: Array<Question> = [];
   for (const [bubbleId, { approvals }] of heldBy(state)) {
-    const { records, told, questions: open } = Records.settle(approvals, words);
+    const { records, told, questions: open, unclear } = Records.settle(approvals, words);
     questions.push(...open.map((one) => ({ ...one, bubbleId })));
+    const settled = withApprovals(applied.state, bubbleId, records);
     const next = tellApproved(
-      withApprovals(applied.state, bubbleId, records),
+      unclear.length === 0 ? settled : withFree(applied.state, settled),
       bubbleId,
       told,
       "settled",
