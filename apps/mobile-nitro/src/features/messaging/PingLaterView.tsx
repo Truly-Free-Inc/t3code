@@ -45,7 +45,7 @@ function conversationLabel(conversationKey: string, overview: TeamRelayChatOverv
 export function PingLaterView(props: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
-  readonly onOpen: (conversationKey: string) => void;
+  readonly onOpen: (conversationKey: string, messageId?: string) => void;
 }) {
   const { environmentId, overview, onOpen } = props;
   const m = useMessages();
@@ -210,7 +210,7 @@ export function PingLaterView(props: {
               >
                 <Pressable
                   onPress={() => {
-                    if (value.conversationKey) onOpen(value.conversationKey);
+                    if (value.conversationKey) onOpen(value.conversationKey, value.eventId);
                   }}
                   layout={{ padding: 12, gap: 6 }}
                 >

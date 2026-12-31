@@ -8973,6 +8973,7 @@
   "e35ea80ad4b62daf": "Use synced",
   "c7aa2761cc5c73cf": "Editing message",
   "844f581f32518746": ["Replying to ", ["name"]],
+  "163aa44fe3ebf555": "This synced draft has attachments that aren't shown while Files is off. They stay in the draft.",
   "bda10d8208679737": "Also send to the conversation",
   "1e9c549e9989976b": "Also send to the channel",
   "239e02315a53e240": "Message",

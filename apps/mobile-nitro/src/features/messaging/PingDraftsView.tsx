@@ -61,9 +61,10 @@ export function PingDraftsView(props: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly activity: PingActivity;
+  readonly initialTab?: DraftsTab;
   readonly onOpen: (conversationKey: string, thread?: string) => void;
 }) {
-  const { environmentId, overview, activity, onOpen } = props;
+  const { environmentId, overview, activity, initialTab, onOpen } = props;
   const m = useMessages();
   const theme = useTheme();
   const { allowed, drafts, scheduled, saveDrafts } = useNitroPingLaterActions(environmentId);
@@ -74,7 +75,7 @@ export function PingDraftsView(props: {
   const messages = useAtomValue(
     scheduled ? teamRelayEnvironment.pingDocument(environmentId, "scheduled") : NO_SCHEDULED,
   );
-  const [tab, setTab] = useState<DraftsTab>(drafts ? "drafts" : "scheduled");
+  const [tab, setTab] = useState<DraftsTab>(initialTab ?? (drafts ? "drafts" : "scheduled"));
   const [limit, setLimit] = useState(50);
 
   if (!allowed && !drafts) {

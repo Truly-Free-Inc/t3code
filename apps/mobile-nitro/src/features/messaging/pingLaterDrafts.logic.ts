@@ -1,7 +1,10 @@
 import { toWireDraft, wireDraftId } from "@t3tools/client-runtime/state/ping-drafts";
 import { setReminder } from "@t3tools/client-runtime/state/ping-later";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
-import type { MessagingConversationPrefs } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
+import {
+  EMPTY_MESSAGING_PREFS,
+  type MessagingConversationPrefs,
+} from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type {
   PingDraft as StoredDraft,
   PingLaterItem,
@@ -62,9 +65,8 @@ function sameDraftContent(local: StoredDraft, remote: StoredDraft): boolean {
 }
 
 /**
- * Identifies local `g:` drafts skipped by `phoneDraftImport` because `entries` already holds a
- * different synced draft, so they enter the "Keep mine / Use synced draft" conflict choice
- * instead of disappearing silently.
+ * Identifies local `g:` drafts whose synced entry in `entries` is missing/tombstoned or holds
+ * different content, so they enter the "Keep mine / Use synced draft" choice instead of being lost.
  */
 export function skippedDraftConflicts(
   localDrafts: Iterable<readonly [string, PingDraft]>,
@@ -76,14 +78,71 @@ export function skippedDraftConflicts(
     if (!key.startsWith("g:")) continue;
     if (!draft.text && draft.attachments.length === 0) continue;
     const id = wireDraftId(key);
-    const existing = entries[id]?.value;
-    if (!existing) continue;
+    if (!Object.hasOwn(entries, id)) continue;
+    const existing = entries[id]?.value ?? null;
     const wire = toWireDraft(draft, now);
-    if (!sameDraftContent(wire, existing)) {
+    if (existing === null || !sameDraftContent(wire, existing)) {
       conflicts.push({ key, id, wire });
     }
   }
   return conflicts;
+}
+
+/**
+ * Reconciles local `g:` drafts against the actual post-import `serverEntries` snapshot:
+ * - Only keys whose exact text and attachments are confirmed in `serverEntries` go into `confirmedKeys`.
+ * - Any local draft that differs from `serverEntries` (including tombstoned/removed entries or an
+ *   import that lost to a newer concurrent entry) is returned in `conflicts`.
+ */
+export function reconcileLocalDraftsAfterImport(
+  localDrafts: Iterable<readonly [string, PingDraft]>,
+  serverEntries: PingStateEntries<"drafts">,
+  now: number,
+): {
+  readonly confirmedKeys: ReadonlyArray<string>;
+  readonly conflicts: ReadonlyArray<SkippedDraftConflict>;
+} {
+  const confirmedKeys: string[] = [];
+  const conflicts: SkippedDraftConflict[] = [];
+  for (const [key, draft] of localDrafts) {
+    if (!key.startsWith("g:")) continue;
+    if (!draft.text && draft.attachments.length === 0) {
+      confirmedKeys.push(key);
+      continue;
+    }
+    const id = wireDraftId(key);
+    const wire = toWireDraft(draft, now);
+    const remote = serverEntries[id]?.value ?? null;
+    if (remote !== null && sameDraftContent(wire, remote)) {
+      confirmedKeys.push(key);
+    } else {
+      conflicts.push({ key, id, wire });
+    }
+  }
+  return { confirmedKeys, conflicts };
+}
+
+/**
+ * Clears only the submitted portion of a draft after Send or Schedule succeeds:
+ * - Preserves any new text typed while the request was in flight (B4).
+ * - Preserves newly uploaded attachments and any hidden synced attachments when `files` is off (B9).
+ */
+export function clearSubmittedDraft(
+  current: PingDraft,
+  submitted: {
+    readonly text: string;
+    readonly attachmentShas: ReadonlySet<string>;
+    readonly clearAttachments: boolean;
+  },
+): Partial<PingDraft> {
+  const textUnchanged = current.text === submitted.text;
+  const remainingAttachments = submitted.clearAttachments
+    ? current.attachments.filter((attachment) => !submitted.attachmentShas.has(attachment.sha256))
+    : current.attachments;
+  return {
+    ...(textUnchanged ? { text: "", picked: [], alsoToChannel: undefined } : {}),
+    attachments: remainingAttachments,
+  };
 }
 
 export interface InAppPingAnnouncement {
@@ -94,8 +153,8 @@ export interface InAppPingAnnouncement {
 }
 
 /**
- * Selects newly due reminders (via shared `phoneReminderAlerts`) and newly failed scheduled posts
- * to announce in-app, skipping entries older than `subscribedAt` and anything already announced.
+ * Selects newly due reminders (via shared `phoneReminderAlerts`, passing no OS alarms since Nitro
+ * does not schedule Ping OS alarms) and newly failed scheduled posts to announce in-app.
  */
 export function collectNewDueAnnouncements(input: {
   readonly me: string;
@@ -109,11 +168,12 @@ export function collectNewDueAnnouncements(input: {
   const next: InAppPingAnnouncement[] = [];
 
   if (input.later) {
+    // Nitro schedules no OS alarms for Ping reminders, so pass EMPTY_MESSAGING_PREFS (no held alarms).
     const due = phoneReminderAlerts(
       input.later,
       input.me,
       input.subscribedAt,
-      input.device,
+      EMPTY_MESSAGING_PREFS,
       input.seenReminders,
     );
     for (const { id, at, value } of due) {

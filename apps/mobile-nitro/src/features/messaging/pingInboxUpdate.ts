@@ -394,3 +394,82 @@ export function confirmDeletePingMessage(m: MessageResolver): Promise<boolean> {
     destructive: true,
   });
 }
+
+/** Builds the top-right NavigationBar menu for a Ping conversation or thread screen. */
+export function buildConversationNavMenu(input: {
+  readonly rootId: string | null;
+  readonly isMuted: boolean;
+  readonly isPinned: boolean;
+  readonly canSummarize: boolean;
+  readonly threadFollowAvailable: boolean;
+  readonly threadFollowing: boolean;
+  readonly onOpenSettings: () => void;
+  readonly onToggleMute: () => void;
+  readonly onTogglePin: () => void;
+  readonly onOpenSummary: () => void;
+  readonly onToggleThreadFollow: () => void;
+  readonly m: MessageResolver;
+}) {
+  const { m } = input;
+  if (input.rootId === null) {
+    return {
+      title: m(msg("Conversation settings")),
+      items: [
+        {
+          id: "settings",
+          icon: "magnifyingglass",
+          title: m(msg("Conversation settings & search")),
+          onPress: input.onOpenSettings,
+        },
+        {
+          id: "mute",
+          icon: input.isMuted ? "bell" : "bell.slash",
+          title: input.isMuted ? m(msg("Unmute")) : m(msg("Mute")),
+          onPress: input.onToggleMute,
+        },
+        ...(input.canSummarize
+          ? [
+              {
+                id: "summarize",
+                icon: "sparkles",
+                title: m(msg("Summarize")),
+                onPress: input.onOpenSummary,
+              },
+            ]
+          : []),
+        {
+          id: "pin",
+          icon: input.isPinned ? "pin.slash" : "pin",
+          title: input.isPinned ? m(msg("Unpin conversation")) : m(msg("Pin conversation")),
+          onPress: input.onTogglePin,
+        },
+      ],
+    };
+  }
+  if (!input.threadFollowAvailable && !input.canSummarize) return undefined;
+  return {
+    title: m(msg("Thread options")),
+    items: [
+      ...(input.threadFollowAvailable
+        ? [
+            {
+              id: "follow",
+              icon: input.threadFollowing ? "bell.slash" : "bell",
+              title: input.threadFollowing ? m(msg("Unfollow thread")) : m(msg("Follow thread")),
+              onPress: input.onToggleThreadFollow,
+            },
+          ]
+        : []),
+      ...(input.canSummarize
+        ? [
+            {
+              id: "summarize",
+              icon: "sparkles",
+              title: m(msg("Summarize thread")),
+              onPress: input.onOpenSummary,
+            },
+          ]
+        : []),
+    ],
+  };
+}
