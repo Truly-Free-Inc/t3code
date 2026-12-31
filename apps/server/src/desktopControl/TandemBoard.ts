@@ -582,8 +582,10 @@ const groundFor = (
   context: ApplyContext,
 ) => {
   const uses = Records.usesOf(state, step);
-  // Once everything from before a no is forgotten, no quote can be of that.
-  const noes = Records.noesTo(state.noes, step).filter(({ at }) => at >= (context.heardFrom ?? 0));
+  // Once everything from before it is forgotten, a no that only asks has nothing left to ask about.
+  const noes = Records.noesTo(state.noes, step).filter(
+    ({ at, asks }) => !asks || at >= (context.heardFrom ?? 0),
+  );
   const sure = noes.filter(({ asks }) => !asks);
   const before = context.ground(words, uses);
   const since = sure.length === 0 ? before : context.ground(words, [...uses, ...sure]);

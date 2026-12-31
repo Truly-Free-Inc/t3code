@@ -653,6 +653,26 @@ it.effect("a No to a refused call's question is over once nobody can quote what 
   }).pipe(Effect.scoped),
 );
 
+it.effect("a No to a named step holds after what they said before it is forgotten", () =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, say, approvals } = yield* instructing;
+    const approval = Effect.map(session.board, ({ bubbles }) => bubbles[0]!.approval);
+    const forSam = { action: "send", what: "Running late", to: "Sam" } as const;
+    yield* say("write to Sam", true);
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...forSam }] });
+    yield* approvals.declined((yield* approval)!.id);
+    yield* TestClock.adjust("1 minute");
+    yield* say("what is the weather", true, "u3");
+    yield* decide({
+      actions: [
+        { kind: "approve", bubbleId, ...forSam },
+        { kind: "approved", bubbleId, via: "instruction", words: "send it to Sam" },
+      ],
+    });
+    assert.isUndefined((yield* approval)?.approved);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a request is read to its end also when something was typed before that", () =>
   Effect.gen(function* () {
     const { session, decide, bubbleId, say, keep, step, reads } = yield* instructing;
