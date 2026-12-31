@@ -4,7 +4,11 @@
  * ones Read Aloud already downloads; this file adds no second copy.
  */
 import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
-import { EMPTY_SPEECH_SYNTHESIS_CATALOG, SpeechSynthesisError } from "@t3tools/contracts/readAloud";
+import {
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  type SpeechSynthesisModelInstall,
+  SpeechSynthesisError,
+} from "@t3tools/contracts/readAloud";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   TANDEM_KOKORO_MODEL_ID,
@@ -39,6 +43,8 @@ export class TandemVoice extends Context.Service<
   TandemVoice,
   {
     readonly state: Effect.Effect<TandemVoiceState>;
+    /** Whether every reply is read aloud, without looking for the voice as `state` does. */
+    readonly enabled: Effect.Effect<boolean>;
     readonly handle: (
       input: TandemVoiceInput,
     ) => Effect.Effect<TandemVoiceState, DesktopControlUnavailableError>;
@@ -74,15 +80,14 @@ const make = Effect.gen(function* () {
   const current = settings.getSettings.pipe(Effect.orDie);
 
   const install = Effect.gen(function* () {
-    const catalog = yield* synthesis.catalog;
-    const model = catalog.models.find((entry) => entry.id === TANDEM_KOKORO_MODEL_ID);
-    if (model?.install === undefined) {
+    const found = yield* synthesis.install(TANDEM_KOKORO_MODEL_ID);
+    if (found === undefined) {
       return {
         state: "unavailable",
-        reason: catalog.error ?? "Local speech models do not run on this machine.",
+        reason: "Local speech models do not run on this machine.",
       } satisfies TandemSpeechModelInstall;
     }
-    const { state, size, downloaded } = model.install;
+    const { state, size, downloaded } = found;
     return {
       state: state === "verifying" ? "downloading" : state,
       ...(state === "installed" ? {} : { totalBytes: size }),
@@ -214,7 +219,13 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return TandemVoice.of({ state: current.pipe(Effect.flatMap(describe)), handle, speaker, kokoro });
+  return TandemVoice.of({
+    state: current.pipe(Effect.flatMap(describe)),
+    enabled: Effect.map(current, (saved) => saved.tandemVoiceReplies),
+    handle,
+    speaker,
+    kokoro,
+  });
 });
 
 export const layer = Layer.effect(TandemVoice, make);
@@ -229,19 +240,7 @@ export const layerTest = (options: {
   readonly audio?: ReadonlyArray<KokoroAudio>;
   readonly platform?: NodeJS.Platform;
 }) => {
-  const catalog = {
-    ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
-    models: [
-      {
-        id: TANDEM_KOKORO_MODEL_ID,
-        name: "Kokoro",
-        voices: TANDEM_KOKORO_VOICES.map((entry) => entry.id),
-        install: options.installed
-          ? { state: "installed" as const, size: 207_934_720 }
-          : { state: "downloadable" as const, size: 226_845_969 },
-      },
-    ],
-  };
+  const catalog = EMPTY_SPEECH_SYNTHESIS_CATALOG;
   const missing = new SpeechSynthesisError({ provider: "local", reason: "missing-model" });
   return layer.pipe(
     Layer.provide(
@@ -249,6 +248,13 @@ export const layerTest = (options: {
         LocalSpeechSynthesis.LocalSpeechSynthesis,
         LocalSpeechSynthesis.LocalSpeechSynthesis.of({
           catalog: Effect.succeed(catalog),
+          install: Effect.fn("TandemVoice.test.install")(function* () {
+            return yield* Effect.succeed<SpeechSynthesisModelInstall>(
+              options.installed
+                ? { state: "installed", size: 207_934_720 }
+                : { state: "downloadable", size: 226_845_969 },
+            );
+          }),
           download: Effect.fn("TandemVoice.test.download")(function* (modelId) {
             yield* options.download?.(modelId) ?? Effect.void;
             return catalog;

@@ -3038,7 +3038,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       // Windows shows replies only on the live session's cards. Without them a reply there is only
       // heard, and fails when it can't be.
       const pill = platform === "darwin" || cards !== undefined;
-      const { enabled } = yield* tandemVoice.state;
+      const enabled = yield* tandemVoice.enabled;
       if (caller.threadId !== undefined && Option.isSome(liveSession)) {
         const aloud = liveTalking || input.aloud === true || enabled;
         // A reply the session is still thinking of would cut this one off.
