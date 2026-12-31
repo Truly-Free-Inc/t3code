@@ -4,6 +4,7 @@ import {
   parsePingSearch,
   pingSuggestions,
   replacePingChips,
+  replacePingDate,
   rankPingTargets,
 } from "./pingSearch.ts";
 
@@ -97,4 +98,14 @@ it("matches typos across words and separators without ignoring unrelated words",
     expect(rankPingTargets(items, query, [])).toEqual(items);
     expect(rankPingTargets(items, query + " extra", [])).toEqual([]);
   }
+});
+it("replaces incompatible calendar filters but keeps the other end of a range", () => {
+  const text = "budget after:2026-01-01 before:2026-02-01";
+  const parsed = parsePingSearch(text, choices);
+  const on = replacePingDate(text, parsed.chips, "on", "2026-02-02");
+  expect(on.trim()).toBe("budget on:2026-02-02");
+  expect(replacePingDate(text, parsed.chips, "before", "2026-02-03")).toContain("after:2026-01-01");
+  expect(
+    replacePingDate(on, parsePingSearch(on, choices).chips, "after", "2026-01-01").trim(),
+  ).toBe("budget after:2026-01-01");
 });
