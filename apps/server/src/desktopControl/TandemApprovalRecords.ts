@@ -878,7 +878,7 @@ export interface Turn {
   /** For a step: the instruction for it. */
   readonly instruction?: Given | undefined;
   readonly beside?: Beside;
-  /** For an instruction: the steps the answer names for its bubble, its own among them. */
+  /** For an instruction: the steps with one of their own that the answer names for its bubble. */
   readonly named?: ReadonlyArray<Step>;
 }
 
@@ -907,7 +907,9 @@ export const turnsIn = (actions: ReadonlyArray<TandemAction>) => {
     );
     const adds = own.some(({ kind }) => kind === "add");
     if (action.kind !== "approve") {
-      const named = own.flatMap((one) => (one.kind === "approve" ? [one] : []));
+      const named = own.flatMap((one) =>
+        one.kind === "approve" && instructions.has(one) ? [one] : [],
+      );
       return { step: steps.get(action), beside: { others: open, adds, open }, named };
     }
     return {

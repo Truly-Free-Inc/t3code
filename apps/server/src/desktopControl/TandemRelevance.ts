@@ -54,6 +54,14 @@ export const isBareAnswer = (text: string) => {
   return words.length > 0 && words.every((word) => acknowledges.has(word) || hesitates.has(word));
 };
 
+/** Whether it answers before it says more, as "yes, send it". */
+export const opensWithYes = (text: string) =>
+  acknowledges.has(
+    split(text)
+      .map(wordKey)
+      .find((word) => word !== "" && !hesitates.has(word)) ?? "",
+  );
+
 /**
  * What Tandem told the user since `after` and before they said the words of `ground`, if they said
  * nothing else in between but words of answers.
