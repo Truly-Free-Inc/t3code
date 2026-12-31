@@ -1014,7 +1014,15 @@ export const applyDecision = (
   const turnOf = Records.turnsIn(decision.actions.filter(counts));
   for (const action of actions) {
     const newest = `b${next.nextBubble}`;
-    const applied = applyAction(next, action, decision.id, context, turnOf(action), shown);
+    const turn = turnOf(action);
+    if (
+      action.kind === "approved" &&
+      action.via === "spoken-yes" &&
+      Records.isForOthers(state.work.get(action.bubbleId)?.approvals ?? NO_APPROVALS, turn)
+    ) {
+      continue;
+    }
+    const applied = applyAction(next, action, decision.id, context, turn, shown);
     if (applied.state.nextBubble !== next.nextBubble) started = newest;
     next = applied.state;
     effects.push(...applied.effects);

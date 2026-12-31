@@ -466,6 +466,97 @@ it.effect("a yes approves the step it was for, not another one asked before it w
   }).pipe(Effect.scoped),
 );
 
+const BOTH = { action: "send", what: "a message that it is ready", to: "Sam and Kim" } as const;
+/** A bubble asked about Sam and Kim; what an answer with these words and steps tells it. */
+const answersBoth = Effect.fnUntraced(function* (
+  words: string,
+  steps: ReadonlyArray<{ readonly what: string; readonly to: string }>,
+  order: "step first" | "yes first" | "yes in an earlier answer" = "step first",
+) {
+  const { session, decide, sent, approvals } = yield* makeSession();
+  const bubbleId = yield* started(session, decide);
+  yield* decide({ actions: [{ kind: "approve", bubbleId, ...BOTH }] });
+  yield* approvals.shown((yield* session.board).bubbles[0]!.approval!.id, 1);
+  const yes = { kind: "approved", bubbleId, via: "spoken-yes", words } as const;
+  const asked = steps.map((step) => ({
+    kind: "approve" as const,
+    bubbleId,
+    action: "send" as const,
+    ...step,
+  }));
+  if (order === "yes in an earlier answer") {
+    yield* session.hear({ ...said("Yes, send", false), id: "u2" });
+    yield* decide({ actions: [{ ...yes, words: "Yes" }] });
+  }
+  yield* session.hear({ ...said(words, true), id: "u2" });
+  yield* decide({ actions: order === "step first" ? [...asked, yes] : [yes, ...asked] });
+  yield* TestClock.adjust("1 milli");
+  const told = (yield* Queue.clear(sent)).map(({ text }) => text);
+  const { approval } = (yield* session.board).bubbles[0]!;
+  return { told: told.join("\n\n"), isAsked: approval?.approved === undefined };
+});
+
+it.effect.each([
+  ["Sam", "step first"],
+  ["Sam", "yes first"],
+  ["Sam", "yes in an earlier answer"],
+  ["Kim", "step first"],
+] as const)("a yes to only %s approves nothing for the other, %s", ([to, order]) =>
+  Effect.gen(function* () {
+    const words = `Yes, send the one to ${to}.`;
+    const what = "the message that it is ready";
+    const { told, isAsked } = yield* answersBoth(words, [{ what, to }], order);
+    const approved = told.split("\n").filter((line) => line.startsWith("[Approved by the user]"));
+    assert.deepEqual(approved, [`[Approved by the user] send (${to}): ${BOTH.what}`]);
+    assert.include(told, `answered: "${words}"`);
+    // Nothing is left to ask, so it isn't sent twice.
+    assert.isFalse(isAsked);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes to both, given as a step for each, approves both and asks nothing more", () =>
+  Effect.gen(function* () {
+    const what = "the message that it is ready";
+    const { told, isAsked } = yield* answersBoth("Yes, send both.", [
+      { what, to: "Sam" },
+      { what, to: "Kim" },
+    ]);
+    assert.include(told, `[Approved by the user] send (Sam, Kim): ${BOTH.what}`);
+    assert.include(told, 'answered: "Yes, send both."');
+    assert.isFalse(isAsked);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a yes with another text for the same people says what they answered and the change",
+  () =>
+    Effect.gen(function* () {
+      const words = "Yes, but say tomorrow.";
+      const { told, isAsked } = yield* answersBoth(words, [
+        { what: "Ready tomorrow", to: BOTH.to },
+      ]);
+      assert.include(told, `answered: "${words}". It has changed since to: send (Sam and Kim)`);
+      assert.isFalse(isAsked);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a yes with a step for somebody else approves nothing, and the question stays", () =>
+  Effect.gen(function* () {
+    const { told, isAsked } = yield* answersBoth("Yes, send it to Alex.", [
+      { what: "the message that it is ready", to: "Alex" },
+    ]);
+    assert.strictEqual(told, "");
+    assert.isTrue(isAsked);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes that names no step reaches the bubble in the user's words", () =>
+  Effect.gen(function* () {
+    const { told } = yield* answersBoth("Yes, send the one to Sam.", []);
+    assert.include(told, 'answered: "Yes, send the one to Sam."');
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a settled yes leaves an instruction in the same answer waiting for its own words", () =>
   Effect.gen(function* () {
     const { session, decide, sent, launches } = yield* makeSession();

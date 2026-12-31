@@ -100,6 +100,10 @@ export interface Beside {
   readonly refused?: ReadonlyArray<Tried>;
   /** The answer approves it too, and doesn't leave that to the user. */
   readonly given?: boolean;
+  /** The bubble's steps that the answer gives no instruction for, this one among them. */
+  readonly open?: ReadonlyArray<Step>;
+  /** It says that the user said yes, too. */
+  readonly yes?: boolean;
 }
 
 const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
@@ -109,6 +113,21 @@ const wordsOf = (text: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
+
+/** Whether these are the people of the other step, or some of them: "Sam" of "Sam and Kim". */
+const isAmong = (to: string, all: string) => {
+  const people = new Set(wordsOf(all).split(" "));
+  return wordsOf(to)
+    .split(" ")
+    .every((word) => word !== "" && people.has(word));
+};
+
+/** Whether an answer names some of the people asked about, and not all: it may be for those only. */
+const namesSome = (answer: string, to: string) => {
+  const words = new Set(wordsOf(answer).split(" "));
+  const people = wordsOf(to).split(" ");
+  return people.some((word) => words.has(word)) && !people.every((word) => words.has(word));
+};
 
 /** The model says "the message “Running late”" for "Running late". */
 const repeats = (what: string, texts: ReadonlyArray<string>) => {
@@ -151,8 +170,35 @@ export const ask = (
   bubbleId: string,
   step: Step,
   newId: string,
-  { others, adds, refused = [], given = false }: Beside = { others: [], adds: false },
+  { others, adds, refused = [], given = false, open = [step], yes = false }: Beside = {
+    others: [],
+    adds: false,
+  },
 ): Records => {
+  const question = asking(records);
+  if (
+    !given &&
+    question?.approval.action === step.action &&
+    (yes || isAnswer(question.held)) &&
+    isAmong(step.to, question.approval.to)
+  ) {
+    // What comes with a yes says whom it is for, so it is no other question, whatever its words.
+    const parts = open.filter(
+      ({ action, to }) => action === step.action && isAmong(to, question.approval.to),
+    );
+    const list = (all: ReadonlyArray<string>, by: string) => [...new Set(all)].join(by);
+    return changedTo(records, question, {
+      action: step.action,
+      what: list(
+        parts.map(({ what }) => what),
+        "; ",
+      ),
+      to: list(
+        parts.map(({ to }) => to),
+        ", ",
+      ),
+    });
+  }
   const pending = records.filter(
     (record) =>
       isPending(record) &&
@@ -191,6 +237,11 @@ export const ask = (
     const { held: _, ...asked } = known;
     return records.map((one) => (one === known ? asked : one));
   }
+  return changedTo(records, known, step);
+};
+
+const changedTo = (records: Records, known: ApprovalRecord, step: Step): Records => {
+  if (sameStep(known.approval, step)) return records;
   // While their yes is being asked about, the model has read on, and it changed the step instead.
   const { held, tried, ...asked } =
     known.held?.asked === undefined ? known : { ...known, held: undefined };
@@ -668,15 +719,22 @@ export const APPROVED = "[Approved by the user]";
 function approvedText(versions: ReadonlyArray<Step>, version: number, answer = "") {
   const seen = versions[version - 1];
   if (seen === undefined) return undefined;
-  const latest = versions.at(-1);
-  return [
-    `${APPROVED} ${stepText(seen)}`,
-    ...(latest === undefined || latest === seen
-      ? []
-      : [
-          `They were asked exactly that${answer === "" ? "" : ` and answered: "${answer}"`}. It has changed since to: ${stepText(latest)}\nIf their answer is a yes to only a part of it, or changes it, do just what they answered. If it changed after their answer, do what they said yes to, then edit it to match the change, or follow up if it can't be edited. That needs no second yes.`,
-        ]),
-  ].join("\n\n");
+  const latest = versions.at(-1) ?? seen;
+  // A yes for some of the people is none for the others.
+  const isPart = latest.to !== seen.to && isAmong(latest.to, seen.to);
+  const approved = isPart ? { ...seen, to: latest.to } : seen;
+  const isChanged = !sameStep(latest, approved);
+  const head = `${APPROVED} ${stepText(approved)}`;
+  if (!isPart && !isChanged && !namesSome(answer, seen.to)) return head;
+  const asked = isPart
+    ? `They were asked about: ${stepText(seen)}`
+    : "They were asked exactly that";
+  const said = answer === "" ? "" : `${isPart ? "\nThey" : " and"} answered: "${answer}"`;
+  const changed = isChanged ? ` It has changed since to: ${stepText(latest)}` : "";
+  const after = isChanged
+    ? " If it changed after their answer, do what they said yes to, then edit it to match the change, or follow up if it can't be edited. That needs no second yes."
+    : "";
+  return `${head}\n\n${asked}${said}.${changed}\nIf their answer is a yes to only a part of it, or changes it, do just what they answered.${after}`;
 }
 
 /** What was approved, for a bubble that takes over another's work. */
@@ -714,16 +772,45 @@ export const turnsIn = (actions: ReadonlyArray<TandemAction>) => {
     instructions.set(step, action);
   }
   return (action: TandemAction): Turn => {
-    if (action.kind !== "approve") return { step: steps.get(action) };
+    if (!("bubbleId" in action)) return {};
     const own = actions.filter((one) => "bubbleId" in one && one.bubbleId === action.bubbleId);
+    const open = own.flatMap((one) =>
+      one.kind === "approve" && !instructions.has(one) ? [one] : [],
+    );
+    const adds = own.some(({ kind }) => kind === "add");
+    if (action.kind !== "approve") {
+      return { step: steps.get(action), beside: { others: open, adds, open } };
+    }
     return {
       instruction: instructions.get(action),
       beside: {
         others: own.flatMap((one) =>
           one.kind === "approve" && !sameStep(one, action) ? [one] : [],
         ),
-        adds: own.some(({ kind }) => kind === "add"),
+        adds,
+        open,
+        yes: own.some((one) => one.kind === "approved" && one.via === "spoken-yes"),
       },
     };
   };
+};
+
+/**
+ * Whether a yes comes with a step for somebody who wasn't in the question. It can be for them
+ * instead or on top, so nobody knows whom the yes was for.
+ */
+export const isForOthers = (records: Records, { beside }: Turn) => {
+  const question = asking(records);
+  if (question === undefined || beside === undefined || beside.adds) return false;
+  // That question didn't say whom it was for.
+  if (question.tried?.unnamed === true) return false;
+  const { action, to } = question.approval;
+  return (beside.open ?? []).some(
+    (step) =>
+      step.action === action &&
+      !isAmong(step.to, to) &&
+      !isAmong(to, step.to) &&
+      // Another question that is open already is no answer to this one.
+      !records.some((one) => isPending(one) && isFor(step)(one)),
+  );
 };

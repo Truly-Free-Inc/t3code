@@ -2562,9 +2562,9 @@ it.effect("a yes to part of a question reaches the bubble in the user's words", 
     yield* hears("c1", 2, "Yes, send the one to Sam.", { utterance: 2, final: true });
     yield* decides("c1", "d3", 2, ask(), yes());
     const text = (yield* told).join("\n");
-    assert.include(text, "send (Sam, Kim): Running late");
+    assert.include(text, "[Approved by the user] send (Sam): Running late");
+    assert.include(text, "asked about: send (Sam, Kim): Running late");
     assert.include(text, "Yes, send the one to Sam.");
-    assert.include(text, "changed since to: send (Sam): Running late");
   }).pipe(Effect.scoped),
 );
 
