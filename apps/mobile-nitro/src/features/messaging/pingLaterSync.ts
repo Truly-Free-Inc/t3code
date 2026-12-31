@@ -60,11 +60,9 @@ import { chooseOption, pickDate, showToast } from "../../ui/uikit.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
 import {
   collectNewDueAnnouncements,
-  laterReminderUpgradeChanges,
   phoneDraftImport,
   phoneDraftValue,
   phoneLaterImport,
-  skippedDraftConflicts,
 } from "./pingLaterDrafts.logic.ts";
 import { accountConversationKeys, createImportedScopesStore } from "./pingSidebarStorage.logic.ts";
 import { requestPingView, showBriefToast, usePingServerConfig } from "./pingSidebarStorage.ts";
@@ -361,9 +359,8 @@ export function useNitroPingLaterSync(props: {
     if (laterImporting.has(scope) || laterImportedStore.has(scope)) return;
     const now = Date.now();
     const accountKeys = accountConversationKeys(overview);
-    const importUpdate = phoneLaterImport(prefs, accountKeys, entries, now);
-    const upgradeChanges = laterReminderUpgradeChanges(prefs, accountKeys, entries, now);
-    if (importUpdate.changes.length === 0 && upgradeChanges.length === 0) {
+    const { input: importUpdate, reminders } = phoneLaterImport(prefs, accountKeys, entries, now);
+    if (importUpdate.changes.length === 0 && reminders.changes.length === 0) {
       await laterImportedStore.mark(scope);
       return;
     }
@@ -373,8 +370,8 @@ export function useNitroPingLaterSync(props: {
       if (importUpdate.changes.length > 0) {
         ok = await save(importUpdate, { silentIfUnreachable: true });
       }
-      if (ok && upgradeChanges.length > 0) {
-        ok = await save({ doc: "later", changes: upgradeChanges }, { silentIfUnreachable: true });
+      if (ok && reminders.changes.length > 0) {
+        ok = await save(reminders, { silentIfUnreachable: true });
       }
       if (ok) await laterImportedStore.mark(scope);
     } finally {
@@ -386,8 +383,7 @@ export function useNitroPingLaterSync(props: {
     if (draftsImporting.has(scope) || draftsImportedStore.has(scope)) return;
     const now = Date.now();
     const localEntries = Array.from(activity.drafts.entries());
-    const importUpdate = phoneDraftImport(localEntries, entries, now);
-    const conflicts = skippedDraftConflicts(localEntries, entries, now);
+    const { input: importUpdate, conflicts } = phoneDraftImport(localEntries, entries, now);
     draftsImporting.add(scope);
     try {
       const ok =
@@ -396,7 +392,7 @@ export function useNitroPingLaterSync(props: {
           : await save(importUpdate, { silentIfUnreachable: true });
       if (!ok) return;
       for (const conflict of conflicts) {
-        writeConflictEntry(`${activity.drafts.scope}:${conflict.id}`, conflict.wire);
+        writeConflictEntry(`${activity.drafts.scope}:${conflict.id}`, conflict.value);
       }
       // Remove imported/reconciled local `g:` copies so a sent draft never revives when `drafts` turns off.
       for (const [key] of localEntries) {
@@ -428,7 +424,7 @@ const announcedScheduledKeys = new Set<string>();
 export function useNitroReminderDelivery(
   environmentId: EnvironmentId,
   me: string | null,
-  prefs: MessagingConversationPrefs,
+  doNotDisturb = false,
 ): void {
   const m = useMessages();
   const { later, scheduled } = useNitroPingLaterActions(environmentId);
@@ -453,10 +449,11 @@ export function useNitroReminderDelivery(
   useEffect(() => {
     if (!me || (!later && !scheduled)) return;
     if (subscribedAt.current === null) subscribedAt.current = Date.now();
+    // Do Not Disturb still holds back in-app notices, matching web (pause/schedule/mute do not).
+    if (doNotDisturb) return;
     const notices = collectNewDueAnnouncements({
       me,
       subscribedAt: subscribedAt.current,
-      device: prefs,
       later: laterEntries,
       scheduled: scheduledEntries,
       seenReminders: seenReminderAlerts,
@@ -477,7 +474,7 @@ export function useNitroReminderDelivery(
         );
       }
     }
-  }, [later, laterEntries, m, me, prefs, scheduled, scheduledEntries]);
+  }, [doNotDisturb, later, laterEntries, m, me, scheduled, scheduledEntries]);
 }
 
 /**

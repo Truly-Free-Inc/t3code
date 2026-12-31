@@ -32,6 +32,7 @@ export type HardwareKeyboardCommand =
   | "pingViewActivity"
   | "pingViewThreads"
   | "pingViewFiles"
+  | "pingSwitcher"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

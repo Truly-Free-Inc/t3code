@@ -15,10 +15,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   collectNewDueAnnouncements,
   dueLaterReminders,
-  laterReminderUpgradeChanges,
   phoneDraftImport,
   phoneLaterImport,
-  skippedDraftConflicts,
 } from "./pingLaterDrafts.logic.ts";
 import { buildNitroPingList, type NitroPingFlags } from "./pingNitroInbox.ts";
 import { accountConversationKeys } from "./pingSidebarStorage.logic.ts";
@@ -125,10 +123,9 @@ describe("Later one-time import and reminder upgrade", () => {
       "m-deleted": { id: "m-deleted", value: null, updatedAt: 100 },
     };
 
-    const imported = phoneLaterImport(prefs, keys, entries, NOW_MS);
+    const { input: imported } = phoneLaterImport(prefs, keys, entries, NOW_MS);
     expect(imported.import).toBe(true);
     expect(imported.doc).toBe("later");
-    if (imported.doc !== "later") throw new Error("expected later update");
     const byId = new Map(imported.changes.map((c) => [c.id, c.value]));
     expect(byId.has("m-other-account")).toBe(false);
     expect(byId.get("m-general")).toMatchObject({
@@ -177,9 +174,9 @@ describe("Later one-time import and reminder upgrade", () => {
       ],
     };
 
-    const upgrades = laterReminderUpgradeChanges(prefs, keys, entries, NOW_MS);
-    expect(upgrades).toHaveLength(1);
-    expect(upgrades[0]).toMatchObject({
+    const { reminders } = phoneLaterImport(prefs, keys, entries, NOW_MS);
+    expect(reminders.changes).toHaveLength(1);
+    expect(reminders.changes[0]).toMatchObject({
       id: "m-existing",
       expectedUpdatedAt: 500,
       value: { remindAt: NOW_MS + 3_600_000 },
@@ -207,15 +204,13 @@ describe("Drafts one-time import and conflict preservation", () => {
       },
     };
 
-    const imported = phoneDraftImport(local.entries(), entries, NOW_MS);
+    const { input: imported, conflicts } = phoneDraftImport(local.entries(), entries, NOW_MS);
     expect(imported.changes.map((c) => c.id)).toEqual(["g:general"]);
 
-    const conflicts = skippedDraftConflicts(local.entries(), entries, NOW_MS);
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0]).toMatchObject({
-      key: "g:general/root-1",
       id: "g:general:root-1",
-      wire: { text: "My unsent phone reply" },
+      value: { text: "My unsent phone reply" },
     });
   });
 });
@@ -279,7 +274,6 @@ describe("In-app reminder and failed scheduled send delivery", () => {
     const first = collectNewDueAnnouncements({
       me: ME,
       subscribedAt,
-      device: EMPTY_MESSAGING_PREFS,
       later,
       scheduled,
       seenReminders,
@@ -292,7 +286,6 @@ describe("In-app reminder and failed scheduled send delivery", () => {
     const second = collectNewDueAnnouncements({
       me: ME,
       subscribedAt,
-      device: EMPTY_MESSAGING_PREFS,
       later,
       scheduled,
       seenReminders,

@@ -254,6 +254,8 @@ export function usePingConversationShortcuts(input: {
   readonly activityOn: boolean;
   readonly threadsOn: boolean;
   readonly filesOn: boolean;
+  readonly searchOn: boolean;
+  readonly onOpenSwitcher: () => void;
   readonly navigation: StackNavigationProp<DetailRoutes>;
 }): void {
   const {
@@ -266,6 +268,8 @@ export function usePingConversationShortcuts(input: {
     activityOn,
     threadsOn,
     filesOn,
+    searchOn,
+    onOpenSwitcher,
     navigation,
   } = input;
   const m = useMessages();
@@ -279,9 +283,14 @@ export function usePingConversationShortcuts(input: {
     if (activityOn) enabledShortcuts.push("pingViewActivity");
     if (threadsOn) enabledShortcuts.push("pingViewThreads");
     if (filesOn) enabledShortcuts.push("pingViewFiles");
+    if (searchOn) enabledShortcuts.push("pingSwitcher");
   }
 
   useHardwareKeyboardCommand(enabledShortcuts, (command) => {
+    if (command === "pingSwitcher") {
+      onOpenSwitcher();
+      return true;
+    }
     if (command === "pingViewAll") {
       requestPingView("all");
       if (navigation.canGoBack()) navigation.goBack();

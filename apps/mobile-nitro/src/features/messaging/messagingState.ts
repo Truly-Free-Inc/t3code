@@ -64,8 +64,8 @@ export function useMessagingEnvironmentId(): EnvironmentId | null {
 
 const NO_CARDS = Atom.make(AsyncResult.initial<TeamRelayPersonCards, never>(false));
 
-/** TruSphere cards (photos) for these people; none when the server has no TruSphere data. */
-export function useTruSphereCards(
+/** TruSphere cards (photos, title, department) plus whether TruSphere data is unavailable. */
+export function useTruSphereCardsState(
   environmentId: EnvironmentId,
   people: ReadonlyArray<TeamRelayChatPerson> | undefined,
 ) {
@@ -75,6 +75,18 @@ export function useTruSphereCards(
       ? NO_CARDS
       : teamRelayEnvironment.personCards({ environmentId, input: { pubkeys } }),
   );
-  const cards = AsyncResult.getOrElse(result, () => null);
-  return cards?.source === "trusphere" ? cards.cards : undefined;
+  const loaded = AsyncResult.getOrElse(result, () => null);
+  return {
+    cards: loaded?.source === "trusphere" ? loaded.cards : undefined,
+    pending: pubkeys.length > 0 && result._tag === "Initial",
+    unavailable: pubkeys.length > 0 && loaded !== null && loaded.source !== "trusphere",
+  };
+}
+
+/** TruSphere cards (photos) for these people; none when the server has no TruSphere data. */
+export function useTruSphereCards(
+  environmentId: EnvironmentId,
+  people: ReadonlyArray<TeamRelayChatPerson> | undefined,
+) {
+  return useTruSphereCardsState(environmentId, people).cards;
 }

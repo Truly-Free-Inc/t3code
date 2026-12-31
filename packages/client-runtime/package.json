@@ -416,6 +416,7 @@
       "types": "./src/state/pingSidebar.ts",
       "default": "./src/state/pingSidebar.ts"
     },
+    "./state/ping-mobile-messages": "./src/state/pingMobileMessages.ts",
     "./state/ping-directory": "./src/state/pingDirectory.ts",
     "./state/ping-search": "./src/state/pingSearch.ts",
     "./state/ping-sidebar-document": {

@@ -2,6 +2,7 @@ import { inboxPeople, participates } from "@t3tools/client-runtime/state/ping-in
 import type { PingLayout } from "@t3tools/client-runtime/state/ping-sidebar";
 import {
   importChanges,
+  mutedChange,
   type PingSidebarChanges,
 } from "@t3tools/client-runtime/state/ping-sidebar-document";
 import {
@@ -19,6 +20,7 @@ import type {
 } from "@t3tools/contracts/teamRelayChat";
 
 export const PING_SIDEBAR_IMPORTED_FILE = "ping-sidebar-imported.json";
+export const PING_MUTES_IMPORTED_FILE = "ping-mutes-imported.json";
 
 /**
  * Every conversation key belonging to this account from its complete `overview` (never from a
@@ -241,6 +243,46 @@ export async function runOneTimeSidebarImport(input: {
   };
   const mutedHere = [...accountKeys].filter((key) => input.notifyOverrides[key] === "nothing");
   const changes = importChanges(input.entries, scopedLayout, mutedHere);
+  if (changes.length === 0) {
+    await input.store.mark(input.scope);
+    return "empty";
+  }
+  input.inFlight.add(input.scope);
+  try {
+    const result = await input.sendImport(changes);
+    if (result.ok) {
+      await input.store.mark(input.scope);
+      return "imported";
+    }
+    return result.unreachable ? "unreachable" : "failed";
+  } finally {
+    input.inFlight.delete(input.scope);
+  }
+}
+
+/**
+ * One-time mutes-only import for when `notifications` is turned on while `sidebar` is still off.
+ * Uses a separate marker store so turning `sidebar` on later still imports custom sections & stars.
+ */
+export async function runOneTimeMutesImport(input: {
+  readonly scope: string;
+  readonly entries: PingStateEntries<"sidebar">;
+  readonly notifyOverrides: Readonly<Record<string, MessagingConversationNotify>>;
+  readonly overview: TeamRelayChatOverview;
+  readonly store: ReturnType<typeof createImportedScopesStore>;
+  readonly inFlight: Set<string>;
+  readonly sendImport: (
+    changes: PingSidebarChanges,
+  ) => Promise<
+    | { readonly ok: true }
+    | { readonly ok: false; readonly unreachable: boolean; readonly error: string | null }
+  >;
+}): Promise<"skipped" | "empty" | "imported" | "unreachable" | "failed"> {
+  if (input.store.has(input.scope) || input.inFlight.has(input.scope)) return "skipped";
+  const accountKeys = accountConversationKeys(input.overview);
+  const changes = [...accountKeys]
+    .filter((key) => input.notifyOverrides[key] === "nothing" && !Object.hasOwn(input.entries, `mute:${key}`))
+    .flatMap((key) => mutedChange(key, true));
   if (changes.length === 0) {
     await input.store.mark(input.scope);
     return "empty";
