@@ -73,9 +73,8 @@ export function usePingMessages(
           const data = await make();
           if (data === false) return;
           const checkpoint = pendingAlarms(scope);
-          if (!checkpoint.exists) checkpoint.create();
-          checkpoint.write(data);
-          checkpoint.move(marker);
+          await checkpoint.write(data);
+          await checkpoint.move(marker);
         }
         imported.add(key);
       };
@@ -108,8 +107,7 @@ export function usePingMessages(
           for (const { id, value } of result.entries)
             if (value?.remindAt && planned.get(id) === value.remindAt)
               accepted.set(id, value.remindAt);
-          if (!checkpoint.exists) checkpoint.create();
-          checkpoint.write(JSON.stringify(Array.from(accepted)));
+          await checkpoint.write(JSON.stringify(Array.from(accepted)));
         }
         return JSON.stringify(Array.from(accepted));
       });

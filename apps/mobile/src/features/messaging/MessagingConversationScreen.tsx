@@ -87,7 +87,7 @@ import {
   ForwardPickerSheet,
   MessageActionSheet,
 } from "./MessagingConversationSheets";
-import { MessageRow } from "./MessagingMessageRow";
+import { MessageRow, usePingKeywords } from "./MessagingMessageRow";
 import { useMessageSaves } from "./usePingMessages";
 import {
   chatFailure,
@@ -298,6 +298,7 @@ function Conversation(props: {
     ),
   );
   const confidential = conversation._tag === "confidential";
+  const keywords = usePingKeywords(environmentId, on("notifications") && !confidential);
   const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
   const pages = newest.data ? [newest.data, ...older] : older;
   const items = mergeConversation(pages, live.data);
@@ -604,6 +605,7 @@ function Conversation(props: {
                   onSwipeToThread={() => openThread(item.message.id)}
                 >
                   <MessageRow
+                    keywords={keywords}
                     previewGroup={
                       focused && tab === "messages" && on("linkPreviews") ? groupId : null
                     }

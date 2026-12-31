@@ -1,5 +1,3 @@
-import * as Atom from "effect/reactivity/Atom";
-import { readPingMutes } from "@t3tools/client-runtime/state/ping-sidebar-document";
 import { reconcilePhoneAlarms } from "./pingPhoneAlarms";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
@@ -250,16 +248,8 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       },
       { immediate: true },
     );
-    const notify = teamRelayEnvironment.pingNotifySynced(environmentId);
-    const sidebar = teamRelayEnvironment.pingDocument(environmentId, "sidebar");
     const stopSynced = registry.subscribe(
-      Atom.make((get): PingNotifySynced | "loading" | null => {
-        const config = get(environmentServerConfigsAtom).get(environmentId);
-        if (!isPingFeatureOn(config, "sidebar") || isPingFeatureOn(config, "notifications"))
-          return get(notify);
-        const entries = get(sidebar);
-        return entries ? { muted: readPingMutes(entries), prefs: null } : "loading";
-      }),
+      teamRelayEnvironment.pingNotifySynced(environmentId, { includeSidebarMutes: true }),
       (value) => {
         synced = value;
         decideWaiting();

@@ -138,6 +138,7 @@ export function phoneAlarmPlan(
     }
   }
   let slots = limit;
+  const replaceable: { at: number; identifier: string }[] = [];
   // The account cleanup path removes every alarm. A different computer under the
   // same account may have no Later document, or only part of it, for a while.
   const computer = scope.slice(0, scope.lastIndexOf(',"') + 1);
@@ -155,7 +156,7 @@ export function phoneAlarmPlan(
       if (
         (!own && sameComputer) ||
         (own && entries === "off") ||
-        (unchanged && at < quietUntil) ||
+        at < quietUntil ||
         (entries && entries !== "off" && (own || entry) && !unchanged) ||
         retained.has(key) ||
         local.get(id!) === at
@@ -165,19 +166,29 @@ export function phoneAlarmPlan(
       }
       // An OS alarm can be late. A host claim or the passing of its due time isn't a cancellation.
       retained.add(key);
+      // Only displace an alarm we can restore from this snapshot.
+      if (unchanged && !entry.value.notifiedBy && at > now && Number.isFinite(limit))
+        replaceable.push({ at, identifier });
     }
     slots--;
   }
+  replaceable.sort((a, b) => a.at - b.at);
   const schedule = upcoming
     .sort((a, b) => a.at - b.at)
     .flatMap((alarm) => {
       if (
-        (entries !== "off" && alarm.at < quietUntil) ||
+        alarm.at < quietUntil ||
         local.get(alarm.id) === alarm.at ||
-        slots <= 0 ||
         retained.has(alarm.id + ":" + alarm.at)
       )
         return [];
+      if (slots <= 0) {
+        const last = replaceable.at(-1);
+        if (!last || last.at <= alarm.at) return [];
+        replaceable.pop();
+        cancel.add(last.identifier);
+        slots++;
+      }
       const identifier =
         entries === "off" ? "messaging-reminder:" + alarm.id : prefix + alarm.id + ":" + alarm.at;
       slots--;
