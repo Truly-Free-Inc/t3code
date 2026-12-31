@@ -46,13 +46,14 @@ export class PingState extends Context.Service<
       doc: Doc,
     ) => Effect.Effect<PingStateEntries<Doc>, TeamRelayError>;
     /**
-     * Changes a document whose flag is on and answers with the entries as stored. The change is
-     * saved here first; the person's other computers get it a moment later. All of it applies or
-     * none: `conflict` when an `expectedUpdatedAt` differs, `too-large` when there is no room. An
-     * `import` gives way to whatever a person set or removed, here or on another computer.
+     * Saved here first, the person's other computers get it a moment later. All of it applies or
+     * none: `conflict` when an `expectedUpdatedAt` differs, `too-large` when there is no room.
+     * `import` gives way to whatever a person set or removed anywhere. `madeAt`, for a change that
+     * failed before and is tried again, gives way to anything newer.
      */
     readonly update: (
       input: PingStateUpdate,
+      madeAt?: number,
     ) => Effect.Effect<PingStateDocumentEntries, TeamRelayError>;
     /**
      * Every document whose flag is on, then changes from this and the person's other computers.
@@ -312,7 +313,7 @@ const make = Effect.gen(function* () {
     return byId(doc, yield* connected);
   });
 
-  const update = Effect.fn("PingState.update")(function* (input: PingStateUpdate) {
+  const update = Effect.fn("PingState.update")(function* (input: PingStateUpdate, madeAt?: number) {
     yield* requireOn(input.doc);
     if (input.changes.some(({ id, value }) => !isSyncable(input.doc, id, value)))
       return yield* new TeamRelayError({
@@ -336,7 +337,7 @@ const make = Effect.gen(function* () {
     }
     return typedEntries(
       input.doc,
-      yield* saved.update(input).pipe(
+      yield* saved.update(input, undefined, madeAt).pipe(
         Effect.tap(() => wake),
         Effect.uninterruptible,
       ),

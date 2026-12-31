@@ -163,6 +163,32 @@ describe("PingPresence", () => {
     ),
   );
 
+  it.effect("gives way to a newer choice when an offline computer comes back", () =>
+    withRelay((fake) =>
+      Effect.gen(function* () {
+        const until = DateTime.formatIso(DateTime.makeUnsafe((NOW + 3_600) * 1000));
+        const desktop = yield* openComputer(fake, ALICE_KEY);
+        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+        fake.setUnreachable(true);
+        yield* fake.drop(ALICE);
+        yield* desktop.set({ messagingDoNotDisturb: true, messagingAway: true });
+        yield* laptop.set({
+          messagingDoNotDisturb: true,
+          messagingDoNotDisturbFromStatus: { until, timed: true },
+        });
+        fake.setUnreachable(false);
+        yield* TestClock.adjust("1 minute");
+        yield* settle;
+        // Away was changed only on the desktop, so that one still counts.
+        for (const computer of [desktop, laptop])
+          expect([yield* computer.dnd, yield* computer.away]).toEqual([
+            [true, { until, timed: true }],
+            true,
+          ]);
+      }),
+    ),
+  );
+
   it.effect("brings along what was on before syncing, and gives way to what is there", () =>
     withRelay((fake) =>
       Effect.gen(function* () {

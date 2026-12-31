@@ -90,6 +90,7 @@ function setup(
   options: {
     readonly doNotDisturb?: boolean;
     readonly synced?: PingNotifySynced | "loading" | null;
+    readonly overviewLoading?: boolean;
   } = {},
 ) {
   const stack = new AsyncDisposableStack();
@@ -107,6 +108,9 @@ function setup(
   let doNotDisturb = options.doNotDisturb === true;
   let messagingNotifications: "dms-and-mentions" | "off" = "dms-and-mentions";
   let settingsChanged = () => {};
+  const loadingOverview = Atom.make<AsyncResult.AsyncResult<TeamRelayChatOverview>>(
+    AsyncResult.initial(true),
+  );
   const later = Atom.make<PingStateEntries<"later">>({});
   const scheduled = Atom.make<PingStateEntries<"scheduled">>({});
   const subscribedAt = Atom.make((NOW - 10) * 1000);
@@ -123,7 +127,7 @@ function setup(
     },
     environmentIdAtom,
     status: () => statusAtom as never,
-    overview: () => overviewAtom,
+    overview: () => (options.overviewLoading ? loadingOverview : overviewAtom),
     subscribedAt: () => subscribedAt,
     later: () => later,
     scheduled: () => scheduled,
@@ -142,6 +146,7 @@ function setup(
     navigate,
     badge,
     sync: (synced: PingNotifySynced) => registry.set(syncedAtom, synced),
+    loadOverview: () => registry.set(loadingOverview, AsyncResult.success(overview)),
     setDoNotDisturb: (on: boolean) => {
       doNotDisturb = on;
     },
@@ -239,6 +244,18 @@ it("decides what arrived before the synced choices once they are here", async ()
   // The DM turns out to be muted; the mention was waiting, not lost.
   app.sync({ muted: new Map([["g:ann", true]]), prefs: null });
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Ann · #general"]);
+});
+
+it("keeps what arrived until the conversations are here too", async () => {
+  await using app = setup({ synced: "loading", overviewLoading: true });
+  app.start();
+  app.show("g:other");
+  app.receive("g:ann", message(key("1")));
+  app.sync({ muted: new Map(), prefs: null });
+  expect(TestNotification.sent).toEqual([]);
+  app.loadOverview();
+  app.loadOverview();
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Ann"]);
 });
 
 it("doesn't announce a message again when notifications are turned off and on", async () => {

@@ -88,7 +88,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
   let watching: { readonly environmentId: EnvironmentId; readonly stop: () => void } | null = null;
   let overview: TeamRelayChatOverview | null = null;
   let synced: PingNotifySynced | "loading" | null = null;
-  /** What arrived, and when, before the synced choices were here to decide by. */
+  /** What arrived, and when, before the conversations and synced choices were here to decide by. */
   let waiting: Array<{ readonly event: PingIncomingMessage; readonly now: number }> = [];
   let lastSequence = 0;
   // Reconnecting replays recent messages, so what was already handled is remembered by id.
@@ -107,6 +107,11 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
     stopWatching();
     const decide = ({ event, now }: (typeof waiting)[number], choices: PingNotifySynced | null) => {
       if (overview === null) return;
+      handled.add(event.message.id);
+      for (const id of handled) {
+        if (handled.size <= HANDLED_LIMIT) break;
+        handled.delete(id);
+      }
       const serverConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
       const settings = {
         global: "dms-and-mentions",
@@ -124,10 +129,17 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
         message: event.message,
       }).catch(() => undefined);
     };
+    const decideWaiting = () => {
+      if (overview === null || synced === "loading") return;
+      const held = waiting;
+      waiting = [];
+      for (const item of held) decide(item, synced);
+    };
     const stopOverview = registry.subscribe(
       teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
       (result) => {
         overview = valueOf(result);
+        decideWaiting();
       },
       { immediate: true },
     );
@@ -135,10 +147,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       teamRelayEnvironment.pingNotifySynced(environmentId),
       (value) => {
         synced = value;
-        if (value === "loading") return;
-        const held = waiting;
-        waiting = [];
-        for (const item of held) decide(item, value);
+        decideWaiting();
       },
       { immediate: true },
     );
@@ -151,20 +160,15 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
         const state = valueOf(result);
         if (state === null || state.sequence <= lastSequence) return;
         const fresh = state.events.filter(
-          (entry) => entry.sequence > lastSequence && !handled.has(entry.message.id),
+          (entry) =>
+            entry.sequence > lastSequence &&
+            !handled.has(entry.message.id) &&
+            !waiting.some(({ event }) => event.message.id === entry.message.id),
         );
         lastSequence = state.sequence;
-        if (overview === null || fresh.length === 0) return;
-        for (const entry of fresh) handled.add(entry.message.id);
-        for (const id of handled) {
-          if (handled.size <= HANDLED_LIMIT) break;
-          handled.delete(id);
-        }
         const now = Date.now() / 1000;
-        for (const event of fresh) {
-          if (synced === "loading") waiting.push({ event, now });
-          else decide({ event, now }, synced);
-        }
+        for (const event of fresh) waiting.push({ event, now });
+        decideWaiting();
       },
       { immediate: true },
     );

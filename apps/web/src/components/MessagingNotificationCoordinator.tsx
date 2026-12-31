@@ -287,8 +287,12 @@ export function startMessagingNotifications(
   let watching: { environmentId: EnvironmentId; stop: () => void } | null = null;
   let overview: TeamRelayChatOverview | null = null;
   let synced: PingNotifySynced | "loading" | null = null;
-  /** What arrived, and when, before the synced choices were here to decide by. */
-  let waiting: Array<{ readonly event: IncomingEvent; readonly now: number }> = [];
+  /** What arrived, and when, before the conversations and synced choices were here to decide by. */
+  let waiting: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly event: IncomingEvent;
+    readonly now: number;
+  }> = [];
   // Kept while notifications are off: turning them on hears of recent messages again.
   const handled = new Set<string>();
   /**
@@ -413,24 +417,28 @@ export function startMessagingNotifications(
     if (decision.alert && isNew) present(event.key, event.message);
   };
 
+  const decideWaiting = () => {
+    if (overview === null || synced === "loading") return;
+    const held = waiting;
+    waiting = [];
+    for (const { environmentId, event, now } of held) decide(environmentId, event, now, synced);
+  };
+
   const onIncoming = (environmentId: EnvironmentId, state: TeamRelayIncomingState) => {
     // A new subscription after a reconnect numbers from zero again.
     if (state.sequence < lastSequence) lastSequence = 0;
     for (const event of state.events) {
       if (event.sequence <= lastSequence) continue;
       lastSequence = event.sequence;
-      if (synced === "loading") waiting.push({ event, now: deps.now() });
-      else decide(environmentId, event, deps.now(), synced);
+      waiting.push({ environmentId, event, now: deps.now() });
     }
+    decideWaiting();
     updateBadge();
   };
 
-  const onSynced = (environmentId: EnvironmentId, next: PingNotifySynced | "loading" | null) => {
+  const onSynced = (next: PingNotifySynced | "loading" | null) => {
     synced = next;
-    if (next === "loading") return;
-    const held = waiting;
-    waiting = [];
-    for (const { event, now } of held) decide(environmentId, event, now, next);
+    decideWaiting();
     updateBadge();
   };
 
@@ -443,6 +451,7 @@ export function startMessagingNotifications(
       for (const [id, at] of arrived) if (at <= channel.lastActivityAt) arrived.delete(id);
       if (arrived.size === 0) arrivedSinceCount.delete(`g:${channel.groupId}`);
     }
+    decideWaiting();
     closeRead();
     updateBadge();
   };
@@ -551,11 +560,7 @@ export function startMessagingNotifications(
           };
           stops.push(
             // Before the messages, so the first one already knows what is muted.
-            registry.subscribe(
-              deps.synced(environmentId),
-              (value) => onSynced(environmentId, value),
-              { immediate: true },
-            ),
+            registry.subscribe(deps.synced(environmentId), onSynced, { immediate: true }),
             registry.subscribe(
               deps.overview(environmentId),
               (overviewResult) => {

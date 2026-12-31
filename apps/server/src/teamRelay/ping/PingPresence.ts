@@ -32,13 +32,17 @@ const make = Effect.gen(function* () {
    */
   let agreed: { readonly dnd: PingDoNotDisturb; readonly away: boolean } | null = null;
 
-  const save = (changes: ReadonlyArray<PingStateChange<"notifications">>, first: boolean) =>
-    state.update({ doc: "notifications", changes, ...(first ? { import: true as const } : {}) });
+  /** Choices that couldn't be saved yet: by the time they can, another computer may have a newer one. */
+  const unsaved = new Map<"dnd" | "away", { readonly value: unknown; readonly madeAt: number }>();
+
+  const save = (changes: ReadonlyArray<PingStateChange<"notifications">>, madeAt?: number) =>
+    state.update({ doc: "notifications", changes }, madeAt);
 
   const match = Effect.fn("PingPresence.match")(function* () {
     const values = yield* settings.getSettings;
     if (!values.pingFeatures.notifications) {
       agreed = null;
+      unsaved.clear();
       return;
     }
     const now = yield* Clock.currentTimeMillis;
@@ -53,13 +57,18 @@ const make = Effect.gen(function* () {
     const away = { id: "away" as const, value: { away: here.away } };
     // An end that passed is no choice of the person's: another computer may have a later one.
     agreed = agreed ? { ...agreed, dnd: current(agreed.dnd, now) } : here;
-    const chosen = [
-      ...(Equal.equals(here.dnd, agreed.dnd) ? [] : [dnd]),
-      ...(here.away === agreed.away ? [] : [away]),
-    ];
-    if (chosen.length > 0) {
-      yield* save(chosen, false);
-      agreed = here;
+    for (const change of [dnd, away]) {
+      const { id, value } = change;
+      if (Equal.equals(here[id], agreed[id])) {
+        unsaved.delete(id);
+        continue;
+      }
+      const earlier = unsaved.get(id);
+      const madeAt = Equal.equals(earlier?.value, value) ? earlier?.madeAt : undefined;
+      if (madeAt === undefined) unsaved.set(id, { value, madeAt: now });
+      yield* save([change], madeAt);
+      unsaved.delete(id);
+      agreed = { ...agreed, [id]: here[id] };
     }
     const entries = yield* state.held("notifications");
     if (!entries) return;
@@ -71,7 +80,8 @@ const make = Effect.gen(function* () {
       ...(!shared.dnd && here.dnd.on ? [dnd] : []),
       ...(!shared.away && here.away ? [away] : []),
     ];
-    if (unsaid.length > 0) yield* save(unsaid, true);
+    if (unsaid.length > 0)
+      yield* state.update({ doc: "notifications", changes: unsaid, import: true });
     const there = {
       dnd: shared.dnd ? current(shared.dnd, now) : here.dnd,
       away: shared.away?.away ?? here.away,
