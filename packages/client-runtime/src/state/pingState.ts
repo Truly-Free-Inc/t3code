@@ -151,6 +151,8 @@ export interface PingStateLocalChange {
   readonly savedAt: number | null;
   /** The snapshot that was shown when it was made. */
   readonly snapshot: object | null;
+  /** Shown only once saved: someone else may be signed in by now. */
+  readonly afterSave?: boolean;
 }
 
 /**
@@ -158,7 +160,7 @@ export interface PingStateLocalChange {
  * another relay or person, where this one never happened.
  */
 const mayShow = (change: PingStateLocalChange, { snapshot }: PingState) =>
-  change.savedAt === null || change.snapshot === snapshot;
+  change.savedAt === null ? !change.afterSave : change.snapshot === snapshot;
 
 /** A document as this person should see it: their own changes at once, until the server is as new. */
 export function withLocalChanges(
@@ -210,8 +212,8 @@ const undeliveredChanges = (
 ): ReadonlyArray<PingStateLocalChange> =>
   changes.filter(
     (change) =>
-      mayShow(change, state) &&
-      (change.savedAt === null ||
+      change.savedAt === null ||
+      (mayShow(change, state) &&
         change.savedAt > (state.docs[change.doc]?.[change.id]?.updatedAt ?? -1)),
   );
 
@@ -292,6 +294,19 @@ export function createPingStateAtoms<R, E>(
       return config ? choices : null;
     }).pipe(Atom.withEquality(Equal.equals)),
   );
+  // The phone also syncs mutes when only Sidebar is enabled. If its snapshot
+  // doesn't arrive in time, fall back to device overrides until it does.
+  const notifyWithSidebar = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): PingNotifySynced | "loading" | null => {
+      const features = get(serverConfigValueAtom(environmentId))?.settings.pingFeatures;
+      if (!features?.sidebar || features.notifications) return get(notifySynced(environmentId));
+      const sidebar = get(
+        document(JSON.stringify(["sidebar", environmentId])),
+      ) as PingStateEntries<"sidebar"> | null;
+      if (sidebar) return { muted: readPingMutes(sidebar), prefs: null };
+      return AsyncResult.isInitial(get(notifyWait(environmentId))) ? "loading" : null;
+    }).pipe(Atom.withEquality(Equal.equals)),
+  );
   const command = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:team-relay:ping-state-update",
     tag: WS_METHODS.teamRelayPingStateUpdate,
@@ -325,22 +340,25 @@ export function createPingStateAtoms<R, E>(
         readonly updatedAt: number;
       } | null>,
     /**
-     * What `pingNotify` needs of the synced documents; null while the `notifications` flag is off.
+     * What `pingNotify` needs of the synced documents; optionally include Sidebar-only mutes.
      * While it is loading, keep what arrives and decide after: that lasts seconds at most, also
      * when the documents can't be read.
      */
     pingNotifySynced: (
       environmentId: EnvironmentId,
-    ): Atom.Atom<PingNotifySynced | "loading" | null> => notifySynced(environmentId),
+      options?: { readonly includeSidebarMutes: boolean },
+    ): Atom.Atom<PingNotifySynced | "loading" | null> =>
+      options?.includeSidebarMutes ? notifyWithSidebar(environmentId) : notifySynced(environmentId),
     /** How that computer keeps up with the person's others; null before it said. */
     pingSubscribedAt: (environmentId: EnvironmentId) =>
       Atom.make((get) => get(pingState(environmentId)).subscribedAt),
     pingSyncStatus: (environmentId: EnvironmentId): Atom.Atom<PingSyncStatus | null> =>
       syncStatus(environmentId),
     /**
-     * Changes one document. It shows at once and goes back if the server refuses it: `conflict`
-     * when an `expectedUpdatedAt` no longer holds, `too-large` when there is no room. Every call
-     * writes to that computer's disk, so batch draft edits: at most one call a second.
+     * Changes one document. It shows at once, or once saved when `me` says whose it is, and goes
+     * back if the server refuses it: `conflict` when an `expectedUpdatedAt` no longer holds,
+     * `too-large` when there is no room. Every call writes to that computer's disk, so batch draft
+     * edits: at most one call a second.
      */
     updatePingState: {
       ...command,
@@ -353,7 +371,7 @@ export function createPingStateAtoms<R, E>(
           if (target.input.import) return command.run(registry, target);
           const update = ++updates;
           const local = localChanges(target.environmentId);
-          const { doc, changes } = target.input;
+          const { doc, changes, me } = target.input;
           // Only when something shows Ping: asking for its state would subscribe.
           const state = pingState(target.environmentId);
           const shown = registry.getNodes().has(state) ? registry.get(state) : EMPTY_PING_STATE;
@@ -366,6 +384,7 @@ export function createPingStateAtoms<R, E>(
               value,
               savedAt: null,
               snapshot: shown.snapshot,
+              afterSave: me !== undefined,
             })),
           ]);
           return command.run(registry, target).pipe(

@@ -47,6 +47,10 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious), title: "Previous Result"),
       enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss), title: "Close Command Palette"),
       enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: "Back"),
+      enabledCommand("pingSwitcher", input: "k", modifiers: [.command, .alternate], action: #selector(pingSwitcher), title: "Quick Switcher"),
+      enabledCommand("pingActivity", input: "m", modifiers: [.command, .alternate, .shift], action: #selector(pingActivity), title: "Activity"),
+      enabledCommand("pingThreads", input: "r", modifiers: [.command, .alternate, .shift], action: #selector(pingThreads), title: "Threads"),
+      enabledCommand("pingUnreads", input: "u", modifiers: [.command, .alternate, .shift], action: #selector(pingUnreads), title: "Unreads"),
       enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: "Open Files"),
       enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: "Open Terminal"),
       enabledCommand("review", input: "r", modifiers: [.command, .shift], action: #selector(openReview), title: "Open Review"),
@@ -160,6 +164,10 @@ public final class T3KeyboardCommandsView: ExpoView {
   }
   @objc private func focusSearch() { emit("focusSearch") }
   @objc private func goBack() { emit("back") }
+  @objc private func pingSwitcher() { emit("pingSwitcher") }
+  @objc private func pingActivity() { emit("pingActivity") }
+  @objc private func pingThreads() { emit("pingThreads") }
+  @objc private func pingUnreads() { emit("pingUnreads") }
   @objc private func openFiles() { emit("files") }
   @objc private func openTerminal() { emit("terminal") }
   @objc private func openReview() { emit("review") }
