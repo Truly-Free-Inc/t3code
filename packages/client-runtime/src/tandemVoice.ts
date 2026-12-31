@@ -2,8 +2,11 @@
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import type {
-  TandemSpeechModelInstall,
   TandemKokoroVoice,
+  TandemOrpheusVoice,
+  TandemReplyEngine,
+  TandemSpeechModelInstall,
+  TandemVoicePreviewInput,
   TruSphereVoiceAvailability,
 } from "@t3tools/contracts/tandemVoice";
 import { DEFAULT_SPEECH_MODEL_ID, speechModelDownloadPercent } from "@t3tools/shared/speech";
@@ -11,15 +14,15 @@ import { type M, mSource, msg } from "gt-i18n";
 
 import { effectiveTandemVoiceProvider, tandemVoiceProviderOptions } from "./tandemSettings.ts";
 
-/** One picker for both settings: Gemini Live listens and answers; Apple and Kokoro only answer. */
-export type TandemReplyEngineChoice = "apple" | "kokoro" | "gemini_live";
+/** One picker for both settings: Gemini Live listens and answers; Apple, Kokoro, and Orpheus only answer. */
+export type TandemReplyEngineChoice = TandemReplyEngine | "gemini_live";
 
 export interface TandemReplyEngineOption {
   readonly id: TandemReplyEngineChoice;
   readonly label: string;
 }
 
-/** Speeds offered in the pane; Kokoro takes 0.7 to 1.5. */
+/** Speeds offered in the pane; Kokoro and Orpheus take 0.7 to 1.5. */
 export const TANDEM_VOICE_SPEED_OPTIONS = [0.8, 0.9, 1, 1.1, 1.2, 1.35, 1.5] as const;
 
 /** `os` is the server's platform: Apple's voice and Gemini Live need the Mac pill. */
@@ -30,35 +33,56 @@ export function tandemReplyEngineOptions(
 ): ReadonlyArray<TandemReplyEngineOption> {
   const mac = os === "darwin";
   const kokoro = { id: "kokoro", label: resolve(msg("Kokoro (on this machine)")) } as const;
-  if (!mac) return [kokoro];
+  const orpheus = { id: "orpheus", label: resolve(msg("Orpheus (Cluster)")) } as const;
+  if (!mac) return [kokoro, orpheus];
   const gemini = tandemVoiceProviderOptions(availability, resolve).find(
     (option) => option.id === "gemini_live",
   );
   return [
     { id: "apple", label: resolve(msg("Apple (on this Mac)")) },
     kokoro,
+    orpheus,
     ...(gemini ? [{ id: "gemini_live" as const, label: gemini.label }] : []),
   ];
 }
 
-/** Off a Mac, Kokoro whatever is saved, since there is no Apple voice there. */
+/** Off a Mac, Apple falls back to Kokoro since there is no Apple voice there; Orpheus works everywhere. */
 export function tandemReplyEngineChoice(
   os: string | undefined,
   settings: Pick<ServerSettings, "desktopControlVoiceProvider" | "tandemVoiceEngine">,
   availability: TruSphereVoiceAvailability | null | undefined,
 ): TandemReplyEngineChoice {
-  if (os !== "darwin") return "kokoro";
+  if (os !== "darwin") {
+    return settings.tandemVoiceEngine === "orpheus" ? "orpheus" : "kokoro";
+  }
   return effectiveTandemVoiceProvider(settings.desktopControlVoiceProvider, availability) ===
     "gemini_live"
     ? "gemini_live"
     : settings.tandemVoiceEngine;
 }
 
-/** Picking Apple or Kokoro also puts listening back on Apple speech. */
+/** Picking Apple, Kokoro, or Orpheus also puts listening back on Apple speech. */
 export function tandemReplyEnginePatch(choice: TandemReplyEngineChoice): ServerSettingsPatch {
   return choice === "gemini_live"
     ? { desktopControlVoiceProvider: "gemini_live" }
     : { desktopControlVoiceProvider: "apple", tandemVoiceEngine: choice };
+}
+
+/** Builds the preview RPC payload for the active reply engine and saved voice settings. */
+export function tandemVoicePreviewInput(
+  engine: TandemReplyEngine,
+  settings: Pick<
+    ServerSettings,
+    "tandemVoiceKokoroVoice" | "tandemVoiceOrpheusVoice" | "tandemVoiceSpeed"
+  >,
+): TandemVoicePreviewInput {
+  if (engine === "apple") return { engine: "apple" };
+  return {
+    engine,
+    voice:
+      engine === "orpheus" ? settings.tandemVoiceOrpheusVoice : settings.tandemVoiceKokoroVoice,
+    speed: settings.tandemVoiceSpeed,
+  };
 }
 
 const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
@@ -138,8 +162,10 @@ export function tandemHearingModel(
   }
 }
 
-export function tandemVoiceLabel(voice: TandemKokoroVoice): string {
-  return `${voice.name} · ${voice.accent}, ${voice.gender}`;
+export function tandemVoiceLabel(voice: TandemKokoroVoice | TandemOrpheusVoice): string {
+  return "accent" in voice
+    ? `${voice.name} · ${voice.accent}, ${voice.gender}`
+    : `${voice.name} · ${voice.gender}`;
 }
 
 export function tandemVoiceSpeedLabel(speed: number): string {

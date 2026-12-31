@@ -11,10 +11,15 @@ import {
   tandemReplyEngineOptions,
   tandemReplyEnginePatch,
   tandemVoiceLabel,
+  tandemVoicePreviewInput,
   tandemVoiceSpeedLabel,
 } from "@t3tools/client-runtime/tandem-voice";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { TANDEM_KOKORO_VOICES } from "@t3tools/contracts/tandemVoice";
+import {
+  TANDEM_KOKORO_VOICES,
+  TANDEM_ORPHEUS_VOICES,
+  type TandemVoicePreviewInput,
+} from "@t3tools/contracts/tandemVoice";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
@@ -54,6 +59,7 @@ export function TandemVoiceSettings() {
   const engines = tandemReplyEngineOptions(os, availability, m);
   const engine = tandemReplyEngineChoice(os, settings, availability);
   const kokoro = engine === "kokoro";
+  const orpheus = engine === "orpheus";
 
   return (
     <>
@@ -80,7 +86,9 @@ export function TandemVoiceSettings() {
             ? tandemVoiceProviderDescription(tandemVoiceProviderOptions(availability, m), m)
             : kokoro
               ? gt`Kokoro is a natural voice that runs on this machine and starts speaking in about half a second.`
-              : gt`Apple's system voice, set in System Settings > Accessibility > Spoken Content. Speech is turned into text on this Mac.`
+              : orpheus
+                ? gt`Orpheus streams natural speech from the cluster. Falls back to Kokoro or Apple when the cluster is offline.`
+                : gt`Apple's system voice, set in System Settings > Accessibility > Spoken Content. Speech is turned into text on this Mac.`
         }
         status={
           kokoro && environmentId !== undefined ? (
@@ -110,59 +118,108 @@ export function TandemVoiceSettings() {
               </SelectPopup>
             </Select>
             {engine === "apple" && environmentId !== undefined ? (
-              <PreviewButton environmentId={environmentId} />
+              <PreviewButton
+                environmentId={environmentId}
+                input={tandemVoicePreviewInput("apple", settings)}
+              />
             ) : null}
           </div>
         }
       />
-      {kokoro ? (
+      {kokoro || orpheus ? (
         <>
-          <SettingsRow
-            serverScoped
-            {...searchableSetting("tandem-voice-kokoro-voice")}
-            settingKeys={["tandemVoiceKokoroVoice"]}
-            description={gt`The Kokoro voice Tandem reads in.`}
-            control={
-              <div className="flex shrink-0 items-center gap-2">
-                <Select
-                  value={settings.tandemVoiceKokoroVoice}
-                  onValueChange={(next) => {
-                    if (typeof next === "string") updateSettings({ tandemVoiceKokoroVoice: next });
-                  }}
-                >
-                  <SelectTrigger size="sm" className="w-56" aria-label={gt`Kokoro voice`}>
-                    <SelectValue>
-                      {(() => {
-                        const voice = TANDEM_KOKORO_VOICES.find(
-                          (entry) => entry.id === settings.tandemVoiceKokoroVoice,
-                        );
-                        return voice ? tandemVoiceLabel(voice) : settings.tandemVoiceKokoroVoice;
-                      })()}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" alignItemWithTrigger={false}>
-                    {TANDEM_KOKORO_VOICES.map((voice) => (
-                      <SelectItem hideIndicator key={voice.id} value={voice.id}>
-                        {tandemVoiceLabel(voice)}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-                {environmentId !== undefined ? (
-                  <PreviewButton
-                    environmentId={environmentId}
-                    voice={settings.tandemVoiceKokoroVoice}
-                    speed={settings.tandemVoiceSpeed}
-                  />
-                ) : null}
-              </div>
-            }
-          />
+          {kokoro ? (
+            <SettingsRow
+              serverScoped
+              {...searchableSetting("tandem-voice-kokoro-voice")}
+              settingKeys={["tandemVoiceKokoroVoice"]}
+              description={gt`The Kokoro voice Tandem reads in.`}
+              control={
+                <div className="flex shrink-0 items-center gap-2">
+                  <Select
+                    value={settings.tandemVoiceKokoroVoice}
+                    onValueChange={(next) => {
+                      if (typeof next === "string") {
+                        updateSettings({ tandemVoiceKokoroVoice: next });
+                      }
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-56" aria-label={gt`Kokoro voice`}>
+                      <SelectValue>
+                        {(() => {
+                          const voice = TANDEM_KOKORO_VOICES.find(
+                            (entry) => entry.id === settings.tandemVoiceKokoroVoice,
+                          );
+                          return voice ? tandemVoiceLabel(voice) : settings.tandemVoiceKokoroVoice;
+                        })()}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      {TANDEM_KOKORO_VOICES.map((voice) => (
+                        <SelectItem hideIndicator key={voice.id} value={voice.id}>
+                          {tandemVoiceLabel(voice)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  {environmentId !== undefined ? (
+                    <PreviewButton
+                      environmentId={environmentId}
+                      input={tandemVoicePreviewInput("kokoro", settings)}
+                    />
+                  ) : null}
+                </div>
+              }
+            />
+          ) : (
+            <SettingsRow
+              serverScoped
+              {...searchableSetting("tandem-voice-orpheus-voice")}
+              settingKeys={["tandemVoiceOrpheusVoice"]}
+              description={gt`The Orpheus voice Tandem reads in.`}
+              control={
+                <div className="flex shrink-0 items-center gap-2">
+                  <Select
+                    value={settings.tandemVoiceOrpheusVoice}
+                    onValueChange={(next) => {
+                      if (typeof next === "string") {
+                        updateSettings({ tandemVoiceOrpheusVoice: next });
+                      }
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-56" aria-label={gt`Orpheus voice`}>
+                      <SelectValue>
+                        {(() => {
+                          const voice = TANDEM_ORPHEUS_VOICES.find(
+                            (entry) => entry.id === settings.tandemVoiceOrpheusVoice,
+                          );
+                          return voice ? tandemVoiceLabel(voice) : settings.tandemVoiceOrpheusVoice;
+                        })()}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      {TANDEM_ORPHEUS_VOICES.map((voice) => (
+                        <SelectItem hideIndicator key={voice.id} value={voice.id}>
+                          {tandemVoiceLabel(voice)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  {environmentId !== undefined ? (
+                    <PreviewButton
+                      environmentId={environmentId}
+                      input={tandemVoicePreviewInput("orpheus", settings)}
+                    />
+                  ) : null}
+                </div>
+              }
+            />
+          )}
           <SettingsRow
             serverScoped
             {...searchableSetting("tandem-voice-speed")}
             settingKeys={["tandemVoiceSpeed"]}
-            description={gt`How fast Kokoro speaks.`}
+            description={kokoro ? gt`How fast Kokoro speaks.` : gt`How fast Orpheus speaks.`}
             control={
               <Select
                 value={String(settings.tandemVoiceSpeed)}
@@ -212,12 +269,10 @@ function KokoroStatus({ environmentId }: { readonly environmentId: EnvironmentId
 /** Speaks a short sample on the Tandem machine, in the voice shown. */
 function PreviewButton({
   environmentId,
-  voice,
-  speed,
+  input,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly voice?: string;
-  readonly speed?: number;
+  readonly input: TandemVoicePreviewInput;
 }) {
   const gt = useGT();
   const canPreview = useAtomValue(desktopTandemVoicePreview.permissionAtom(environmentId));
@@ -235,13 +290,7 @@ function PreviewButton({
         onClick={async () => {
           setPlaying(true);
           setNote(null);
-          const result = await preview({
-            environmentId,
-            input: {
-              ...(voice === undefined ? {} : { engine: "kokoro", voice }),
-              ...(speed === undefined ? {} : { speed }),
-            },
-          });
+          const result = await preview({ environmentId, input });
           setPlaying(false);
           if (result._tag === "Success" && !result.value.spoken) {
             setNote(result.value.reason ?? null);
