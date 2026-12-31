@@ -40,7 +40,7 @@ import {
   TandemReplyOver,
   TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
-import { TandemControlKey } from "@t3tools/contracts/tandemSurface";
+import { HeardByCall, TandemControlKey } from "@t3tools/contracts/tandemSurface";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -172,7 +172,7 @@ const HelperUtterance = Schema.Struct({
   /** As on a transcript; only the cluster call says it here. */
   quietMs: Schema.optionalKey(Schema.Number),
   otherAccount: Schema.optional(Schema.Boolean),
-  call: Schema.optional(TandemCallSource.HeardByCall),
+  call: Schema.optional(HeardByCall),
 });
 /** All of the utterance so far, whenever it changes; only while the live session listens. */
 const HelperTranscript = Schema.Struct({
@@ -182,7 +182,7 @@ const HelperTranscript = Schema.Struct({
   /** How long the microphone had heard no voice when these words arrived. */
   quietMs: Schema.optionalKey(Schema.Number),
   otherAccount: Schema.optional(Schema.Boolean),
-  call: Schema.optional(TandemCallSource.HeardByCall),
+  call: Schema.optional(HeardByCall),
 });
 /** What the microphone does now, whoever changed it; only with the live session. */
 const HelperListening = Schema.Struct({
@@ -240,7 +240,7 @@ export type PillEvent =
       readonly timing?: VoiceTiming.PromptTiming;
       readonly quietMs?: number;
       readonly otherAccount?: boolean | undefined;
-      readonly call?: TandemCallSource.HeardByCall | undefined;
+      readonly call?: HeardByCall | undefined;
       readonly sessionNote?: string;
     }
   | {
@@ -249,7 +249,7 @@ export type PillEvent =
       readonly text: string;
       readonly quietMs?: number;
       readonly otherAccount?: boolean | undefined;
-      readonly call?: TandemCallSource.HeardByCall | undefined;
+      readonly call?: HeardByCall | undefined;
     }
   | { readonly kind: "call"; readonly said: TandemCallSource.HelperCall }
   | { readonly kind: "listening"; readonly state: TandemListeningState }
@@ -2393,9 +2393,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     watch: watchScreen().pipe(Effect.ignore),
     listen: helper.listening,
     mood: helper.sessionPill ?? (() => Effect.void),
-    reply: Effect.fnUntraced(function* (text, subjectChanged) {
+    reply: Effect.fnUntraced(function* (text, subjectChanged, from) {
       if (subjectChanged) yield* (yield* cardsNow)?.subjectChanged ?? Effect.void;
-      yield* speakReply({ text }, {}).pipe(Effect.ignore);
+      yield* speakReply({ text }, {}, from).pipe(Effect.ignore);
     }),
     reached: (event) =>
       Ref.update(routed, (n) => Math.max(n, event.generation)).pipe(
@@ -2997,6 +2997,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const speakReply = Effect.fn("DesktopControl.speakReply")(function* (
     input: TandemSpeakReplyInput,
     caller: Caller,
+    from?: TandemReplyTurns.FromCall,
   ) {
     const text = input.text.trim();
     if (text === "" || text.length > SPOKEN_REPLY_MAX_LENGTH) {
@@ -3038,7 +3039,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       // Windows shows replies only on the live session's cards. Without them a reply there is only
       // heard, and fails when it can't be.
       const pill = platform === "darwin" || cards !== undefined;
-      const { enabled } = yield* tandemVoice.state;
+      const enabled = yield* tandemVoice.enabled;
       if (caller.threadId !== undefined && Option.isSome(liveSession)) {
         const aloud = liveTalking || input.aloud === true || enabled;
         // A reply the session is still thinking of would cut this one off.
@@ -3057,6 +3058,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           text,
           threadId: caller.threadId,
           isBubble: ofBubble,
+          callId: from?.callId,
+          complete: from?.complete,
           aloud: input.aloud === true,
           onCard: enabled,
           told: shown ? mentioned : told,

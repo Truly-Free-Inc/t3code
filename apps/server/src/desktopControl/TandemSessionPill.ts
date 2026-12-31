@@ -10,6 +10,7 @@ import type { PillEvent } from "./DesktopControl.ts";
 import { SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import type { CallLine, MicrophoneLine } from "./TandemCallSource.ts";
+import type { FromCall } from "./TandemReplyTurns.ts";
 import * as TandemSession from "./TandemSession.ts";
 import type { PillThread } from "./TandemThreadPath.ts";
 
@@ -22,7 +23,7 @@ interface Pill {
   /** What the pill's status says; repeats are dropped. */
   readonly show: (working: boolean, text: string) => Effect.Effect<void>;
   /** `subjectChanged` clears what was said about the subject before. */
-  readonly reply: (text: string, subjectChanged: boolean) => Effect.Effect<void>;
+  readonly reply: (text: string, subjectChanged: boolean, from: FromCall) => Effect.Effect<void>;
   /**
    * What the microphone does then. Undefined when the pill can't be seen, which keeps it off. A held
    * key's goes off instead of to sleep.
@@ -112,7 +113,11 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
     Stream.runForEach((output) => {
       switch (output.kind) {
         case "reply":
-          return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH), output.subjectChanged);
+          return pill.reply(
+            output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH),
+            output.subjectChanged,
+            output,
+          );
         case "listen":
           return Effect.void;
         case "decided":

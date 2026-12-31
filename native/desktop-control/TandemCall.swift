@@ -9,7 +9,10 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
     case opened
     /// The call listens and decides.
     case live
-    case words([TandemCallWords.Utterance], rev: Int, audioMs: Int, quietMs: Int)
+    /// `times`: for each utterance, where each of its words is in the call's audio and how long ago it
+    /// ended, or null.
+    case words(
+      [TandemCallWords.Utterance], times: [[Any]], rev: Int, audioMs: Int, quietMs: Int)
     /// The microphone closed, and every word it heard is out.
     case heardOut
     case frame([String: Any])
@@ -230,7 +233,12 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
   private func tell(_ changed: [TandemCallWords.Utterance]) {
     tell(
       .words(
-        changed, rev: newest.rev, audioMs: newest.audioMs,
+        changed,
+        times: changed.map { utterance in
+          words.times(of: utterance.id).map { at -> Any in
+            at.map { [$0.startMs, $0.endMs, audio.quietMs(after: $0.endMs)] } ?? NSNull()
+          }
+        }, rev: newest.rev, audioMs: newest.audioMs,
         quietMs: audio.quietMs(after: newest.audioMs)))
   }
 

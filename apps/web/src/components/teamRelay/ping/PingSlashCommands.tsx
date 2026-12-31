@@ -343,7 +343,8 @@ export function usePingSlashCommands({
       return DONE;
     },
     search: ({ args }) => {
-      openMessagingDialog("search", { initialQuery: args });
+      // A first query is sent to the server at once, which mustn't see a confidential DM's words.
+      openMessagingDialog("search", { initialQuery: channel ? args : "" });
       return DONE;
     },
     ...Object.fromEntries(

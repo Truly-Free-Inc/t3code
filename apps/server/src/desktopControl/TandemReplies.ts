@@ -16,6 +16,13 @@ export interface Knows {
 /** Beside a call the fallback answers other words than the call does, and both are to be heard. */
 export type Answers = "main" | "beside";
 
+/** Something Tandem said or showed, and how many words the user had said by then. */
+interface Told {
+  readonly text: string;
+  readonly at: number;
+  readonly words: number;
+}
+
 interface Spoken {
   readonly count: number;
   readonly threadId: ThreadId | undefined;
@@ -42,8 +49,15 @@ export const make = Effect.gen(function* () {
   const last = yield* Ref.make<{ readonly text: string; readonly at: number } | undefined>(
     undefined,
   );
+  const told = yield* Ref.make<ReadonlyArray<Told>>([]);
 
   return {
+    /** The user hears or can read it from now on. */
+    told: Effect.fnUntraced(function* (text: string, words: number) {
+      const one = { text, at: yield* Clock.currentTimeMillis, words };
+      yield* Ref.update(told, (all) => [...all.slice(-20), one]);
+    }),
+    allTold: Ref.get(told),
     /** The model gets news, which it may have something to say about. */
     newsCame: Ref.update(news, (count) => count + 1),
     /** The words from here on changed. */

@@ -32,7 +32,8 @@
         }
       ],
       "screen": "Slack, DM with Sam Rivera",
-      "recent": "see what Sam wants in Slack"
+      "recent": "see what Sam wants in Slack",
+      "reports": ["spoke", "shown"]
     },
     {
       "type": "board",

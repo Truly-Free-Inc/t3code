@@ -116,12 +116,21 @@ export const TandemSurfaceReply = Schema.Struct({
 export type TandemSurfaceReply = typeof TandemSurfaceReply.Type;
 
 /** Which words of the cluster call an utterance is; `settled` of its words can no longer change. */
-const HeardByCall = Schema.Struct({
+export const HeardByCall = Schema.Struct({
   callId: Schema.String,
+  /** The version of the transcript, which the call's decisions name. */
   rev: Schema.Int,
   settled: Schema.Int,
   audioMs: Schema.Int,
+  /**
+   * For each word: where it starts and ends in the call's audio, and how long ago it ended, in ms.
+   * Null for one the call gave no time for.
+   */
+  words: Schema.optionalKey(
+    Schema.Array(Schema.NullOr(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]))),
+  ),
 });
+export type HeardByCall = typeof HeardByCall.Type;
 
 export const TandemSurfaceEvent = Schema.Union([
   Schema.Struct({ event: Schema.Literal("listening"), state: TandemListeningState }),

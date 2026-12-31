@@ -262,6 +262,33 @@ it("a held key is heard from its press, and the microphone goes off after the la
   expect(problems).toHaveLength(1);
 });
 
+it("each word the call timed is as old as its own audio", () => {
+  const { microphone, said, join, speak, words } = setup();
+  microphone.toggle();
+  const relay = join("a");
+  speak(1, 2, 3, 4);
+  const heard = () => (said.at(-1) as { call: { words?: unknown } }).call.words;
+  words(relay, 1, 300, ["yes", "okay"], [], false, [
+    [0, 100],
+    [150, 300],
+  ]);
+  expect(said.at(-1)).toMatchObject({ text: "yes okay", quietMs: 100 });
+  expect(heard()).toEqual([
+    [0, 100, 300],
+    [150, 300, 100],
+  ]);
+  // One that ends past the audio has no time, and only the utterance's own words are told.
+  words(relay, 2, 400, ["yes", "okay"], ["then"], false, [
+    [0, 100],
+    [150, 300],
+    [350, 900],
+  ]);
+  expect(said.at(-1)).toMatchObject({ text: "then" });
+  expect(heard()).toBeUndefined();
+  words(relay, 3, 400, ["yes", "okay", "then"], []);
+  expect(heard()).toBeUndefined();
+});
+
 it("words are as old as the audio they were heard in", () => {
   const { microphone, said, join, speak, words } = setup();
   const ages = () =>

@@ -88,8 +88,18 @@ const PUT: Readonly<Record<Step["action"], (what: string, to: string) => string>
   "change-access": (what, to) => `Change access for ${to}: ${what}?`,
 };
 
-const questionText = ({ action, what, to }: Step, sentence: string) =>
-  `Tandem asked: "${PUT[action](line(what), line(to))}"\nThe microphone heard: "${line(sentence)}"`;
+const questionText = (
+  { action, what, to }: Step,
+  sentence: string,
+  replied: string | undefined,
+) => {
+  const step = PUT[action](line(what), line(to));
+  const asked =
+    replied === undefined
+      ? `Tandem asked: "${step}"`
+      : `Tandem said: "${line(replied)}"\nThe step is: "${step}" Tandem didn't ask that itself, so answer yes only if what it said asked for this step or offered it, and they agreed.`;
+  return `${asked}\nThe microphone heard: "${line(sentence)}"`;
+};
 
 /** Its last line; undefined when that is neither of the two words. */
 const readAnswer = (text: string): boolean | undefined => {
@@ -128,11 +138,16 @@ export const make = Effect.fn("TandemYesQuestion.make")(function* (openChat: Ope
   return {
     warm,
     /** Undefined when nobody could say. Each question has its own chat, so none colors the next. */
-    ask: Effect.fn("TandemYesQuestion.ask")(function* (step: Step, sentence: string) {
+    ask: Effect.fn("TandemYesQuestion.ask")(function* (
+      step: Step,
+      sentence: string,
+      /** What Tandem said, where it was that they answered and not a question for the step. */
+      replied?: string,
+    ) {
       const startedAt = yield* Clock.currentTimeMillis;
       const answerFrom = (chat: Chat) =>
         Fiber.join(chat.opening).pipe(
-          Effect.flatMap(({ ask }) => ask(questionText(step, sentence))),
+          Effect.flatMap(({ ask }) => ask(questionText(step, sentence, replied))),
           Effect.ensuring(chat.close),
         );
       const warmed = yield* Ref.getAndSet(ready, undefined);

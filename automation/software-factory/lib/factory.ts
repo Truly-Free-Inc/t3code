@@ -5,8 +5,10 @@ import {
   busyReasons,
   contains,
   latestPublished,
+  marksLatest,
   lineOf,
   nextVersion,
+  parseReserved,
   type Release,
   type Run,
   versionFromRunLog,
@@ -370,12 +372,21 @@ export const pickVersion = async (sha: string) => {
     `repos/${T3CODE_REPO}/tags?per_page=100`,
   ]);
   const seenInRuns = await runVersions();
+  // Unset means nothing is reserved.
+  const reserved = await gh([
+    "api",
+    `repos/${T3CODE_REPO}/actions/variables/HUB_RESERVED_VERSIONS`,
+    "--jq",
+    ".value",
+  ]).catch(() => "");
   const version = nextVersion({
     line: lineOf(packageJson.version),
     packageVersion: packageJson.version,
     releases: await releases(),
     tags: tags.map((tag) => tag.name),
     runVersions: seenInRuns,
+    reserved: parseReserved(reserved),
   });
-  return { version, from: await latestPublishedTag() };
+  const known = await releases();
+  return { version, from: await latestPublishedTag(), markLatest: marksLatest(version, known) };
 };

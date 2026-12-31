@@ -1,13 +1,24 @@
+import { PingNotificationSheet, usePingQuietLabel } from "./PingNotificationSettings";
+import { PingFindSheet, type FindView } from "./PingFindSheet";
+import { PingDrafts } from "./PingDrafts";
+import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
+import { PingLater } from "./PingLater";
+import { usePingDraftRows, usePingMessages } from "./usePingMessages";
+import * as Dialog from "../../components/ui/Dialog";
+import { usePingKeys } from "./PingKeys";
+import { PingFiles, useFileMessage } from "./PingFiles";
 import { useAtomValue } from "@effect/atom-react";
 import { Menu } from "../../components/ui/Menu";
 import {
-  pingScope,
-  pingActivity,
+  saveSection,
   mobilePingList,
   type SectionEdit,
   type PingMenuChoice,
 } from "@t3tools/client-runtime/state/ping-sidebar";
-import { messagingLayout } from "@t3tools/client-runtime/state/team-relay-messaging-prefs";
+import { phoneSections, phoneInboxRows } from "@t3tools/client-runtime/state/ping-mobile-sidebar";
+import { PingInbox } from "./PingInbox";
+import { usePingSidebar } from "./usePingSidebar";
+import { PingSidebarOptions, useRowOrder } from "./PingSidebarOptions";
 import {
   pingInbox,
   pingRecipients,
@@ -38,16 +49,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
 import { useCloudAccount } from "../cloud/useCloudAccount";
 import { openAccount } from "../layout/account-presentation";
-import {
-  flipSavedMessage,
-  useMessagingPrefs,
-  updatePingLayout,
-  flipConversationMute,
-} from "./messagingPrefsStore";
+import { flipSavedMessage } from "./messagingPrefsStore";
 import {
   chatFailure,
   teamRelayEnvironment,
   useMessagingEnvironmentId,
+  usePingFeatures,
   useTruSphereCards,
 } from "./messagingState";
 import { PingAvatar } from "./PingAvatar";
@@ -65,7 +72,7 @@ export function MessagingScreen() {
       </>
     );
   }
-  return <ConversationList environmentId={environmentId} />;
+  return <ConversationList key={environmentId} environmentId={environmentId} />;
 }
 
 function MessagingEmpty() {
@@ -98,7 +105,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const clearance = useWorkspaceTabControls()?.bottomClearance ?? 0;
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const prefs = useMessagingPrefs();
+
   const overview = useEnvironmentQuery(
     teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
   );
@@ -106,9 +113,26 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
   const cards = useTruSphereCards(environmentId, overview.data?.people);
-  const scope = pingScope(environmentId, overview.data?.me ?? "");
-  const activity = useAtomValue(pingActivity(scope));
+  const { prefs, scope, layout, change, mute, synced } = usePingSidebar(
+    environmentId,
+    overview.data,
+  );
+  const messages = usePingMessages(environmentId, overview.data);
+  const rowOrder = useRowOrder(synced);
+  const [options, setOptions] = useState<{ id: string; name: string } | null | undefined>(
+    undefined,
+  );
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
+  const [emoji, setEmoji] = useState("");
+  const { activity } = messages;
+  const drafts = usePingDraftRows(messages);
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
+  const on = usePingFeatures(environmentId);
+  const act = useAtomCommand(teamRelayEnvironment.chatAction, { reportFailure: false });
+  const [notify, setNotify] = useState(false);
+  const quietLabel = usePingQuietLabel(environmentId, now);
+  const [find, setFind] = useState<FindView | null>(null);
+  const canFind = useAtomValue(teamRelayEnvironment.chatAction.permissionAtom(environmentId));
   const [filter, setFilter] = useState("all");
   const [editor, edit] = useState<SectionEdit | null>(null);
   const open = (conversationKey: string, thread?: string) =>
@@ -118,6 +142,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
       ...(thread ? { thread } : {}),
     });
 
+  const openFile = useFileMessage(environmentId, open);
   if (overview.data === null) {
     return (
       <>
@@ -130,39 +155,195 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   }
   const data = overview.data;
   const inbox = pingInbox(data, live.data, now, prefs, query, gt`You`, gt`Attachment`, cards);
-  const layout = messagingLayout(prefs, scope);
-  const change = (next: typeof layout) => updatePingLayout(scope, next);
-  const {
-    actions,
-    submit,
-    valid,
-    label,
-    confirm,
-    title,
-    links,
-    sections,
-    rowMenu,
-    grouped,
-    filter: current,
-  } = mobilePingList({
-    rows: inbox.flatMap((group) => group.rows),
+  const visible = inbox.flatMap((group) => group.rows);
+  const rows =
+    synced && !query.trim() ? phoneInboxRows(data, visible, live.data?.pings, null) : visible;
+  const input: Parameters<typeof mobilePingList>[0] = {
+    rows,
     overview: data,
     layout,
-    filter,
+    filter:
+      (filter === "activity" && !on("activity")) || (filter === "files" && !on("files"))
+        ? "all"
+        : filter,
     query,
     activity,
     recent,
     m,
     setFilter,
-    change,
+    change: (next) => {
+      const section = editor?.id ? next.custom.find((s) => s.id === editor.id) : next.custom.at(-1);
+      change(
+        synced && editor && !editor.remove && section
+          ? saveSection(next, section.id, section.name, undefined, emoji.trim())
+          : next,
+      );
+    },
     editor,
-    edit,
+    edit: (next) => {
+      setEmoji(layout.custom.find((s) => s.id === next?.id)?.emoji ?? "");
+      edit(next);
+    },
     directory: () => navigation.navigate("NewMessage", { environmentId }),
-    mute: (row) =>
-      flipConversationMute({ key: row.key, kind: row.kind, global: "dms-and-mentions" }),
-  });
+    mute,
+  };
+  const list = mobilePingList(input);
+  const { submit, valid, label, confirm, title, links, rowMenu, grouped, filter: current } = list;
+  const outbox = messages.drafts || messages.scheduled;
+  const sections = phoneSections(
+    list,
+    input,
+    synced
+      ? {
+          settings: synced.settings,
+          now,
+          activityKnown: data.activityKnown === true,
+          revealed,
+          drafts: new Set([
+            ...recent.drafts.map((d) => d.key),
+            ...drafts.map(({ id }) => draftDestination(id).key),
+          ]),
+        }
+      : null,
+  );
+  const actions = list.actions
+    .filter(
+      (action) =>
+        (!outbox || action.id !== "sent") &&
+        !(action.id === "directory" && canFind && on("directory")),
+    )
+    .map((action) =>
+      outbox && action.id === "drafts"
+        ? { id: "drafts", title: gt`Drafts & sent`, select: () => setFilter("drafts") }
+        : action.id === "saved" && messages.later
+          ? { id: "saved", title: gt`Later`, select: () => setFilter("saved") }
+          : action.id === "mentions" && on("activity")
+            ? { id: "activity", title: gt`Activity`, select: () => setFilter("activity") }
+            : action,
+    );
+  if (canFind && on("search"))
+    actions.splice(
+      1,
+      0,
+      { id: "search", title: gt`Search Ping`, select: () => setFind("search") },
+      { id: "switcher", title: gt`Quick switcher`, select: () => setFind("switcher") },
+    );
+  if (canFind && on("directory"))
+    actions.splice(3, 0, {
+      id: "directory",
+      title: gt`People directory`,
+      select: () => setFind("directory"),
+    });
+  if (on("files"))
+    actions.splice(4, 0, { id: "files", title: gt`Files`, select: () => setFilter("files") });
+  if (on("notifications"))
+    actions.push({
+      id: "notifications",
+      title: gt`Ping notifications`,
+      select: () => setNotify(true),
+    });
+  if (on("shortcuts"))
+    actions.push({
+      id: "read",
+      title: gt`Mark all as read`,
+      select: async () => {
+        const result = await act({ environmentId, input: { _tag: "markAllRead" } });
+        if (result._tag === "Failure")
+          Dialog.alert(
+            gt`Couldn't mark everything read`,
+            chatFailure(result, gt`Try again.`) ?? undefined,
+          );
+      },
+    });
+  const view =
+    filter === "drafts" && outbox
+      ? "drafts"
+      : filter === "saved" && messages.later
+        ? "later"
+        : (filter === "activity" || filter === "threads" || filter === "files") && on(filter)
+          ? filter
+          : null;
+  if (view)
+    return (
+      <>
+        <AppBar
+          leading={leading}
+          title={
+            view === "drafts"
+              ? gt`Drafts & sent`
+              : view === "later"
+                ? gt`Later`
+                : view === "activity"
+                  ? gt`Activity`
+                  : view === "threads"
+                    ? gt`Threads`
+                    : gt`Files`
+          }
+        />
+        <View className="flex-1" style={{ paddingBottom: Math.max(insets.bottom, clearance) + 8 }}>
+          <Button
+            label={gt`Back to conversations`}
+            size="compact"
+            tone="text"
+            onPress={() => setFilter("all")}
+          />
+          {view === "drafts" ? (
+            <PingDrafts
+              environmentId={environmentId}
+              messages={messages}
+              overview={data}
+              open={open}
+              source={openFile}
+            />
+          ) : view === "later" ? (
+            <PingLater messages={messages} overview={data} open={open} source={openFile} />
+          ) : view === "files" ? (
+            <PingFiles
+              environmentId={environmentId}
+              overview={data}
+              live={live.data}
+              open={openFile}
+            />
+          ) : (
+            <PingInbox
+              key={scope + view}
+              view={view}
+              initialFilter="all"
+              environmentId={environmentId}
+              overview={data}
+              open={open}
+            />
+          )}
+        </View>
+      </>
+    );
   return (
     <>
+      {notify ? (
+        <PingNotificationSheet environmentId={environmentId} close={() => setNotify(false)} />
+      ) : null}
+      {find ? (
+        <PingFindSheet
+          environmentId={environmentId}
+          overview={data}
+          live={live.data}
+          start={find}
+          initialQuery={query}
+          close={() => setFind(null)}
+        />
+      ) : null}
+      <PingListKeys
+        environmentId={environmentId}
+        blocked={notify || !!find || !!editor || options !== undefined || !grouped}
+        sections={sections}
+        setFilter={(id) => {
+          if (id === "switcher") setFind("switcher");
+          else {
+            setQuery("");
+            setFilter(id);
+          }
+        }}
+      />
       <AppBar
         leading={leading}
         title={gt`Ping`}
@@ -175,6 +356,14 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
           },
         ]}
       />
+      {synced && options !== undefined ? (
+        <PingSidebarOptions
+          synced={synced}
+          section={options}
+          rows={rows}
+          onClose={() => setOptions(undefined)}
+        />
+      ) : null}
       <ScreenScrollView
         key={editor ? "editor" : "list"}
         keyboardShouldPersistTaps="handled"
@@ -196,6 +385,16 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
                 className={cn(PLAIN_INPUT_CLASS_NAME, "min-h-10")}
               />
             )}
+            {synced && !editor.remove ? (
+              <AppTextInput
+                accessibilityLabel={gt`Section emoji`}
+                placeholder={gt`Emoji (optional)`}
+                value={emoji}
+                maxLength={16}
+                onChangeText={setEmoji}
+                className={cn(PLAIN_INPUT_CLASS_NAME, "min-h-10")}
+              />
+            ) : null}
             <View className="flex-row gap-3">
               <Button label={confirm} disabled={!valid} onPress={submit} />
               <Button tone="text" label={gt`Cancel`} onPress={() => edit(null)} />
@@ -203,6 +402,17 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
           </View>
         ) : (
           <>
+            {quietLabel ? (
+              <Button
+                label={quietLabel}
+                size="compact"
+                tone="text"
+                onPress={() => setNotify(true)}
+              />
+            ) : null}
+            {query.trim() && on("search") && canFind ? (
+              <Button label={gt`Search messages`} tone="text" onPress={() => setFind("search")} />
+            ) : null}
             {!query.trim() ? (
               <Menu
                 actions={actions.map(({ id, title }) => ({ id, title }))}
@@ -215,6 +425,20 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
                 </Pressable>
               </Menu>
             ) : null}
+            {synced && !query.trim() && current === "all" ? (
+              <View className="px-4">
+                <Button
+                  tone="text"
+                  size="compact"
+                  label={
+                    synced.settings.prefs.unreadOnly
+                      ? gt`Unread only · Sidebar options`
+                      : gt`Sidebar options`
+                  }
+                  onPress={() => setOptions(null)}
+                />
+              </View>
+            ) : null}
             {(grouped && !sections.length) || (!grouped && current !== "saved" && !links.length) ? (
               <EmptyState
                 variant="plain"
@@ -224,7 +448,20 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
             ) : null}
             {sections.map((section) => (
               <View key={section.id} className="pb-2">
-                <OrganizationMenu options={section.options}>
+                <OrganizationMenu
+                  options={
+                    synced && current === "all" && !query.trim() && section.kind !== "archived"
+                      ? [
+                          ...section.options,
+                          {
+                            id: "options",
+                            title: gt`Section options`,
+                            select: () => setOptions(section),
+                          },
+                        ]
+                      : section.options
+                  }
+                >
                   <Pressable
                     accessibilityRole="button"
                     accessibilityState={{ expanded: section.open }}
@@ -234,19 +471,42 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
                   >
                     <Text className="font-t3-medium text-sm text-foreground-muted">
                       {(section.open ? "⌄  " : "›  ") +
+                        (section.emoji ? section.emoji + " " : "") +
                         section.name +
                         (section.unread ? " · " + section.unread : "")}
                     </Text>
                   </Pressable>
                 </OrganizationMenu>
-                {section.rows.map((row) => (
+                {section.rows.map((row, index) => (
                   <ConversationRow
                     key={row.key}
                     row={row}
-                    options={rowMenu(row)}
+                    options={
+                      synced && current === "all" && !query.trim()
+                        ? [...rowMenu(row), ...rowOrder(section, row, index)]
+                        : rowMenu(row)
+                    }
                     onOpen={() => open(row.key)}
                   />
                 ))}
+                {section.open && section.inactive > 0 ? (
+                  <Button
+                    tone="text"
+                    size="compact"
+                    label={
+                      section.revealed
+                        ? gt`Hide inactive (${{ count: section.inactive }})`
+                        : gt`${{ count: section.inactive }} inactive · Show all`
+                    }
+                    onPress={() =>
+                      setRevealed((prev) => {
+                        const next = new Set(prev);
+                        if (!next.delete(section.id)) next.add(section.id);
+                        return next;
+                      })
+                    }
+                  />
+                ) : null}
               </View>
             ))}
             {links.map((link) => (
@@ -299,6 +559,21 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
       </ScreenScrollView>
     </>
   );
+}
+
+function PingListKeys({
+  environmentId,
+  blocked,
+  sections,
+  setFilter,
+}: {
+  environmentId: EnvironmentId;
+  blocked: boolean;
+  sections: ReturnType<typeof phoneSections>;
+  setFilter: (value: string) => void;
+}) {
+  usePingKeys(environmentId, blocked, null, () => sections, setFilter);
+  return null;
 }
 
 function OrganizationMenu({

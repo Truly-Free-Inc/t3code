@@ -31,6 +31,19 @@ export const latestPublished = (releases: ReadonlyArray<Release>): string | null
   return published[0]?.tag ?? null;
 };
 
+/**
+ * Whether publishing `version` may mark it Latest: only when it is above every published release.
+ * GitHub's own Latest flag can be wrong (0.4.13 was once marked Latest over 0.5.0, and the update
+ * feed offered the older version), so the comparison is by version number, not by that flag.
+ */
+export const marksLatest = (version: string, releases: ReadonlyArray<Release>): boolean => {
+  const candidate = parseVersion(version);
+  if (candidate === null) return false;
+  const highest = latestPublished(releases);
+  const floor = highest === null ? null : parseVersion(highest);
+  return floor === null || compareVersions(candidate, floor) > 0;
+};
+
 export interface VersionInputs {
   /** `major.minor` of the line to release, from the release commit's apps/server/package.json. */
   readonly line: string;
@@ -40,6 +53,8 @@ export interface VersionInputs {
   readonly tags: ReadonlyArray<string>;
   /** Versions started by TruSphere's t3code-desktop-release.yml, from its run logs. */
   readonly runVersions: ReadonlyArray<string>;
+  /** Versions a release coordinator holds for their own release (t3code `HUB_RESERVED_VERSIONS`). */
+  readonly reserved?: ReadonlyArray<string>;
 }
 
 /**
@@ -57,6 +72,7 @@ export const nextVersion = (inputs: VersionInputs): string => {
     ...inputs.releases.map((release) => release.tagName),
     ...inputs.tags,
     ...inputs.runVersions,
+    ...(inputs.reserved ?? []),
   ]).filter((version) => version[0] === major && version[1] === minor);
   const highest = Math.max(-1, ...seen.map((version) => version[2]));
   return formatVersion([major, minor, highest + 1]);
@@ -107,3 +123,7 @@ export const busyReasons = (input: {
 /** GitHub's compare status: whether `head` contains `base` (`base...head` identical or ahead). */
 export const contains = (compareStatus: string) =>
   compareStatus === "identical" || compareStatus === "ahead";
+
+/** `HUB_RESERVED_VERSIONS`: versions separated by commas or spaces, `v` prefix optional. */
+export const parseReserved = (value: string | null): ReadonlyArray<string> =>
+  (value ?? "").split(/[\s,]+/u).filter((part) => part !== "");
