@@ -6435,6 +6435,7 @@
   "b76bd86598f18228": "Joignable",
   "4c6b2d924da2c94d": "Aucun environnement connecté pour l’instant.",
   "28494052dfb4647a": ["Touchez ", { "t": "Text", "i": 1, "c": "+" }, " pour en ajouter un."],
+  "c04d66d51ed3083f": ["by ", ["company"]],
   "b745d481a18e6108": "Désactivé",
   "c0c0088eed04bdaa": "Garder les requêtes de gestion de versions dans cet environnement.",
   "66767f7dc1521327": "Lire les PR",

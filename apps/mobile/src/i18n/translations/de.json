@@ -6549,6 +6549,7 @@
   "b76bd86598f18228": "Erreichbar",
   "4c6b2d924da2c94d": "Noch keine Umgebungen verbunden.",
   "28494052dfb4647a": ["Tippe auf ", { "t": "Text", "i": 1, "c": "+" }, ", um eine hinzuzufügen."],
+  "c04d66d51ed3083f": ["by ", ["company"]],
   "b745d481a18e6108": "Aus",
   "c0c0088eed04bdaa": "Versionskontrollanfragen in dieser Umgebung behalten.",
   "66767f7dc1521327": "PRs lesen",
