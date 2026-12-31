@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TandemCallCard } from "@t3tools/contracts/tandemCall";
 import type {
   TandemBoard,
   TandemBubble,
@@ -87,6 +88,66 @@ const makeCards = Effect.gen(function* () {
 const pressedSend = {
   result: { ok: true, actedElement: { elementId: "e-3", windowId: 40, rect: SEND } },
 };
+
+it.effect("reports only changes to the words and identities of cards, including reset", () =>
+  Effect.gen(function* () {
+    const { cards } = yield* makeCards;
+    const snapshots = yield* Queue.unbounded<ReadonlyArray<TandemCallCard>>();
+    yield* cards.changes.pipe(
+      Stream.runForEach((visible) => Queue.offer(snapshots, visible)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    assert.deepStrictEqual(yield* Queue.take(snapshots), []);
+    const card = { id: "a", kind: "answer", bubbleId: "b1", text: "Ready" } as const;
+    yield* cards.show({ ...card, anchor: { kind: "cursor" } });
+    assert.deepStrictEqual(yield* Queue.take(snapshots), [card]);
+    yield* cards.show({ ...card, anchor: { kind: "window", windowId: 4 } });
+    yield* cards.show({ ...card, text: "Sent", anchor: { kind: "cursor" } });
+    assert.deepStrictEqual(yield* Queue.take(snapshots), [{ ...card, text: "Sent" }]);
+    yield* cards.reset;
+    assert.deepStrictEqual(yield* Queue.take(snapshots), []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("clears exact ids or all dismissible cards while preserving a pending approval", () =>
+  Effect.gen(function* () {
+    const { cards, board, next } = yield* makeCards;
+    yield* SubscriptionRef.set(board, boardOf(2, [bubble({ ...ready, approval: APPROVAL })]));
+    yield* next;
+    yield* cards.answer("Ready", THREAD);
+    yield* next;
+    yield* cards.notice("Still here");
+    yield* next;
+    yield* cards.clearDismissible(["answer:b1", "unknown"]);
+    assert.deepStrictEqual(yield* next, { cleared: "answer:b1" });
+    assert.deepStrictEqual(
+      (yield* cards.visible).map(({ id }) => id),
+      ["approval:b1", "notice"],
+    );
+    for (const kind of ["status", "transcript", "board", "answer"] as const) {
+      yield* cards.show({ id: kind, kind, text: "Ready", anchor: { kind: "cursor" } });
+      yield* next;
+    }
+    const changes = yield* Queue.unbounded<ReadonlyArray<TandemCallCard>>();
+    yield* cards.changes.pipe(
+      Stream.runForEach((visible) => Queue.offer(changes, visible)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Queue.take(changes);
+    yield* cards.clearDismissible([]);
+    assert.deepStrictEqual(yield* Queue.take(changes), yield* cards.visible);
+    assert.deepStrictEqual(yield* next, { cleared: "notice" });
+    for (const cleared of ["status", "transcript", "board", "answer"]) {
+      assert.deepStrictEqual(yield* next, { cleared });
+    }
+    assert.deepStrictEqual(yield* cards.visible, [
+      { id: "approval:b1", kind: "approval", bubbleId: "b1", text: "" },
+    ]);
+    yield* cards.clearDismissible(["approval:b1"]);
+    assert.deepStrictEqual(yield* next, { cleared: "approval:b1" });
+    assert.deepStrictEqual(yield* cards.visible, []);
+  }).pipe(Effect.scoped),
+);
 
 it.effect("puts a bubble's status by its window and its answer by the control it used", () =>
   Effect.gen(function* () {
@@ -186,7 +247,7 @@ it.effect("offers to reopen an app that crashed under a bubble's work, once", ()
 
 it.effect("says where a covered approval waits, until it can be seen again", () =>
   Effect.gen(function* () {
-    const { board, target, next } = yield* makeCards;
+    const { cards, board, target, next } = yield* makeCards;
     yield* SubscriptionRef.set(board, boardOf(2, [bubble({ approval: APPROVAL })]));
     yield* next;
     yield* target("approval:b1", "covered");
@@ -195,8 +256,16 @@ it.effect("says where a covered approval waits, until it can be seen again", () 
       "text" in waiting && waiting.text,
       "Still want to send it? It's waiting in Slack.",
     );
+    assert.deepStrictEqual(
+      (yield* cards.visible).map(({ id }) => id),
+      ["waiting:approval:b1"],
+    );
     yield* target("approval:b1", "visible");
     assert.deepStrictEqual(yield* next, { cleared: "waiting:approval:b1" });
+    assert.deepStrictEqual(
+      (yield* cards.visible).map(({ id }) => id),
+      ["approval:b1"],
+    );
   }).pipe(Effect.scoped),
 );
 

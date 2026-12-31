@@ -1,3 +1,4 @@
+import type { TandemCallCard } from "@t3tools/contracts/tandemCall";
 import type {
   TandemAction,
   TandemHeard,
@@ -11,7 +12,7 @@ import type { AskPacket } from "./TandemRules.ts";
 
 /** Everything a decision may rest on, read when the source is about to use it. */
 export interface Situation {
-  readonly packet: AskPacket;
+  readonly packet: AskPacket & { readonly cards: ReadonlyArray<TandemCallCard> };
   readonly heard: TandemHeard;
   /** When the last of the words it is about was said, if any were. */
   readonly spokenAt?: number | undefined;

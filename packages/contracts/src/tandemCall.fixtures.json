@@ -31,6 +31,7 @@
           }
         }
       ],
+      "cards": [{ "id": "approval:b-1", "kind": "approval", "bubbleId": "b-1", "text": "" }],
       "screen": "Slack, DM with Sam Rivera",
       "recent": "see what Sam wants in Slack",
       "reports": ["spoke", "shown"]
@@ -42,6 +43,12 @@
     },
     { "type": "board", "changed": [], "removed": [], "stopped": true },
     { "type": "report", "bubbleId": "b-2", "text": "Two payments are incomplete" },
+    {
+      "type": "cards",
+      "cards": [
+        { "id": "answer:b-2", "kind": "answer", "bubbleId": "b-2", "text": "Two are incomplete." }
+      ]
+    },
     { "type": "screen", "summary": "Stripe, Payments" },
     { "type": "listening", "state": "sleeping" },
     { "type": "mic", "state": "closed", "pushToTalk": true },
@@ -101,6 +108,7 @@
           },
           { "kind": "approved", "bubbleId": "b-1", "via": "spoken-yes" },
           { "kind": "reply", "text": "Two are incomplete.", "subjectChanged": true },
+          { "kind": "clear_cards", "cardIds": ["answer:b-2"] },
           { "kind": "listen", "state": "sleeping" },
           { "kind": "ignore" },
           { "kind": "keep" }

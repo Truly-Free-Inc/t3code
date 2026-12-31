@@ -71,6 +71,7 @@ export interface SessionState {
 
 /** What the session has to do in the world after the board changed. */
 export type SessionEffect =
+  | Extract<TandemAction, { readonly kind: "clear_cards" }>
   | {
       readonly kind: "launch";
       readonly bubbleId: string;
@@ -875,6 +876,8 @@ const applyAction = (
         ? { state: promoteOnceLaunched(state, bubble.id), effects: [] }
         : { state, effects: [{ kind: "promote", threadId: bubble.threadId }] };
     }
+    case "clear_cards":
+      return { state, effects: [action] };
     case "reply":
       return {
         state,

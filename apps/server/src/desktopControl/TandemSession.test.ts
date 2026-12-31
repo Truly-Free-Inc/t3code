@@ -13,6 +13,7 @@ import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import {
+  attachCards,
   makeSession,
   onThread,
   PILL_THREAD,
@@ -21,6 +22,23 @@ import {
   THREAD,
   withPill,
 } from "./TandemSession.testkit.ts";
+
+it.effect("gives the fallback current cards and carries out its targeted clear", () =>
+  Effect.gen(function* () {
+    const { session, decide, packet } = yield* makeSession();
+    const cards = yield* attachCards(session);
+    yield* cards.answer("Ready", undefined);
+    yield* cards.notice("Saved");
+    yield* session.hear(said("dismiss the notice", true));
+    const answer = { id: "answer:session", kind: "answer", text: "Ready" } as const;
+    assert.deepStrictEqual((yield* packet)?.cards, [
+      answer,
+      { id: "notice", kind: "notice", text: "Saved" },
+    ]);
+    yield* decide({ actions: [{ kind: "clear_cards", cardIds: ["notice"] }] });
+    assert.deepStrictEqual(yield* cards.visible, [answer]);
+  }).pipe(Effect.scoped),
+);
 
 it.effect.each([
   { choice: "addition" as const, restart: false },
