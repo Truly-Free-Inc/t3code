@@ -7,7 +7,9 @@ import {
   type PingStateUpdate,
 } from "@t3tools/contracts/pingState";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,6 +20,7 @@ import {
   ALICE,
   ALICE_LAPTOP_KEY,
   BOB,
+  BOB_KEY,
   bobConnection,
   CAROL,
   CAROL_KEY,
@@ -924,6 +927,52 @@ describe("PingState", () => {
         expect(yield* ping.read("drafts")).toEqual({});
         yield* ping.update({ ...draft("g:general"), me: ALICE });
         expect(Object.keys(yield* ping.read("drafts"))).toEqual(["g:general"]);
+      }),
+    ),
+  );
+
+  it.effect("saves a draft typed under another key of the same person", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const { ping } = yield* openComputer(fake, ALICE_KEY);
+        yield* ping.update({ ...draft("g:general"), me: ALICE_LAPTOP });
+        expect(Object.keys(yield* ping.read("drafts"))).toEqual(["g:general"]);
+      }),
+    ),
+  );
+
+  it.effect("doesn't show a save that ends late to whoever signed in meanwhile", () =>
+    withRelay({ checkLevels: true, laptops: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const files = new Map<string, Uint8Array>();
+        const writing = yield* Deferred.make<void>();
+        const disk = yield* Deferred.make<void>();
+        const { ping, chat } = yield* openComputer(fake, ALICE_KEY, {
+          files,
+          beforeWrite: (name) =>
+            name.endsWith("-drafts")
+              ? Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(disk)))
+              : Effect.void,
+        });
+        const saving = yield* Effect.forkScoped(
+          ping.update({ ...draft("g:general", "Alice's"), me: ALICE }),
+        );
+        yield* Deferred.await(writing);
+        files.set("team-relay-nostr-key", BOB_KEY);
+        yield* chat.overview;
+        expect(yield* ping.read("drafts")).toEqual({});
+        const shown: Array<string> = [];
+        yield* ping.changes.pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => void shown.push(...("docs" in event ? idsIn(event.docs) : []))),
+          ),
+          Effect.forkScoped,
+        );
+        yield* pass("1 second");
+        yield* Deferred.succeed(disk, undefined);
+        yield* Fiber.join(saving);
+        yield* pass("1 second");
+        expect(shown).toEqual([]);
       }),
     ),
   );

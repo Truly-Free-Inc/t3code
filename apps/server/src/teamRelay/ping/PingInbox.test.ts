@@ -31,7 +31,7 @@ import { bookmarkDraft, bookmarkRemoveDraft } from "./PingFilesBookmarks.ts";
 import { make, notification, read } from "./PingInbox.ts";
 import { groupMentionTags } from "./pingMentions.ts";
 
-const setup = Effect.fnUntraced(function* (enabled = true) {
+const setup = Effect.fnUntraced(function* (enabled = true, mentions = enabled) {
   const relay = yield* makeFakeRelay({
     checkLevels: true,
     laptops: true,
@@ -47,7 +47,7 @@ const setup = Effect.fnUntraced(function* (enabled = true) {
         relay.socket,
         ServerSettings.ServerSettingsService.layerTest({
           teamRelayUrl: RELAY_URL,
-          pingFeatures: { activity: enabled, threads: enabled, mentions: enabled },
+          pingFeatures: { activity: enabled, threads: enabled, mentions },
         }),
         memorySecrets(new Map([["team-relay-nostr-key", ALICE_KEY]])),
       ),
@@ -229,7 +229,7 @@ it.effect("lists a mention of the whole channel, and one of whoever is online on
 it.effect("refreshes an open inbox on a new mention without a channel page", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW * 1000);
-    const { relay, chat, state } = yield* setup();
+    const { relay, chat, state } = yield* setup(true, false);
     const bob = yield* bobConnection(relay);
     yield* bob.publish(
       signEvent(BOB_KEY, {
@@ -264,6 +264,15 @@ it.effect("refreshes an open inbox on a new mention without a channel page", () 
         kind: KIND.chat,
         content: "Unrelated",
         tags: [["h", "general"]],
+        created_at: NOW + 1,
+      }),
+    );
+    // With mentions of everyone off, this is unrelated too.
+    yield* bob.publish(
+      signEvent(BOB_KEY, {
+        kind: KIND.chat,
+        content: "@channel hi",
+        tags: [["h", "general"], ...groupMentionTags("channel", [])],
         created_at: NOW + 1,
       }),
     );

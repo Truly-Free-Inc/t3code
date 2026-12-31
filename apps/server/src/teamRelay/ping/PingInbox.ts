@@ -28,7 +28,7 @@ import { makeChatMessages } from "../chatMessages.ts";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "../nostr.ts";
 import { parseInviteReaction, reactionTarget } from "../threadInvites.ts";
 import { isBookmarkEvent, isBookmarkReaction } from "./PingFilesBookmarks.ts";
-import { GROUP_MENTION_TOPIC, groupMentionOf } from "./pingMentions.ts";
+import { GROUP_MENTION_TOPIC } from "./pingMentions.ts";
 import type { PingState } from "./PingState.ts";
 
 const DAYS = 30 * 86400;
@@ -230,6 +230,7 @@ function interested(
   roots: Set<string>,
   mine: Set<string>,
   known: Set<string>,
+  groupMentioned: (event: NostrEvent) => boolean,
 ): Interested {
   return (event) => {
     if (event.kind === KIND.groupMembers)
@@ -242,7 +243,7 @@ function interested(
           own.has(event.pubkey) ||
           mentions(event, own) ||
           roots.has(rootOf(event)) ||
-          (view === "activity" && groupMentionOf(event) !== undefined)
+          (view === "activity" && groupMentioned(event))
         );
       case KIND.reaction:
         return (
@@ -271,7 +272,8 @@ export const read = Effect.fn("PingInbox.read")(function* (
   const threads = view === "threads" ? yield* state.read("threads") : yield* readThreads(state);
   const { connection, secretKey, me, keys, membership, channelReadAt, ...person } =
     yield* chat.personSession;
-  const groupMentioned = yield* person.groupMentioned;
+  const mentionsOfAll = yield* person.groupMentioned;
+  const groupMentioned = mentionsOfAll ?? (() => false);
   const since = Math.max(0, Math.floor((yield* Clock.currentTimeMillis) / 1000) - DAYS);
   const own = new Set(yield* keys);
   const { members, shared } = yield* membership;
@@ -307,7 +309,7 @@ export const read = Effect.fn("PingInbox.read")(function* (
   const reactions =
     view === "activity" ? yield* tagged(connection, [KIND.reaction], "#e", [...mine], since) : [];
   const everyone =
-    view === "activity"
+    view === "activity" && mentionsOfAll
       ? yield* tagged(connection, [KIND.chat], "#t", [GROUP_MENTION_TOPIC], since)
       : [];
   const invites = yield* invitations(connection, own, seed);
@@ -333,7 +335,7 @@ export const read = Effect.fn("PingInbox.read")(function* (
     ...invites,
   ]).filter((e) => groups.has(groupOf(e)));
   for (const e of events) known.add(e.id);
-  watch?.(interested(view, own, groups, roots, mine, known));
+  watch?.(interested(view, own, groups, roots, mine, known, groupMentioned));
   const inbox = inboxOf(
     view,
     me,

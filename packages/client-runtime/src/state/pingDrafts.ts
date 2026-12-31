@@ -1,5 +1,9 @@
 /* oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Shared client keystroke callbacks run outside an Effect runtime. */
-import type { PingDraft as WireDraft, PingStateChange } from "@t3tools/contracts/pingState";
+import type {
+  PingDraft as WireDraft,
+  PingStateChange,
+  PingStateEntries,
+} from "@t3tools/contracts/pingState";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import type { PingDraft } from "./pingSidebar.ts";
 
@@ -40,6 +44,19 @@ interface Write {
   warn?: ((reason: "too-large" | "conflict") => void) | undefined;
 }
 
+/** The saved drafts with what this client still has to save on top, newest first. */
+export function currentDrafts(
+  saved: PingStateEntries<"drafts">,
+  unsaved: readonly Change[],
+): { id: string; value: WireDraft }[] {
+  const drafts = new Map(Object.values(saved).map((entry) => [entry.id, entry]));
+  for (const { id, value } of unsaved)
+    drafts.set(id, { id, value, updatedAt: value?.updatedAt ?? 0 });
+  return Array.from(drafts.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .flatMap(({ id, value }) => (value ? [{ id, value }] : []));
+}
+
 /** One serial queue for the whole session. Only acknowledgements of this editor's own writes
  * advance its base version. A concurrent edit elsewhere can never become its new base. */
 export function createDraftQueue() {
@@ -47,7 +64,9 @@ export function createDraftQueue() {
   const local = new Map<string, Write>();
   const oversized = new Set<string>();
   const listeners = new Set<() => void>();
+  let unsaved: readonly Change[] | null = null;
   const notify = () => {
+    unsaved = null;
     for (const listener of listeners) listener();
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -130,6 +149,8 @@ export function createDraftQueue() {
       };
     },
     get: (id: string) => local.get(id)?.change,
+    /** What isn't saved yet; the same array until a listener is told. */
+    changes: () => (unsaved ??= Array.from(local.values(), ({ change }) => change)),
     version: (id: string) => local.get(id)?.version,
     put(
       change: Change,

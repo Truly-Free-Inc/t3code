@@ -168,20 +168,25 @@ const make = Effect.gen(function* () {
       (personId ?? store.personId) === store.personId
     )
       return store;
-    store = yield* openPingStore({
+    const opened: PingStore | null = yield* openPingStore({
       url,
       me: pubkey,
       personId,
       publishChange: (event) =>
-        PubSub.publish(live, event).pipe(
-          Effect.andThen(
-            event._tag === "changed" && event.docs.some(({ doc }) => doc === "notifications")
-              ? passKeywords
-              : Effect.void,
-          ),
-        ),
+        Effect.suspend(() => {
+          // A slow save can end after someone else signed in, who must not see it.
+          if (store !== opened) return Effect.void;
+          return PubSub.publish(live, event).pipe(
+            Effect.andThen(
+              event._tag === "changed" && event.docs.some(({ doc }) => doc === "notifications")
+                ? passKeywords
+                : Effect.void,
+            ),
+          );
+        }),
     }).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
-    return store;
+    store = opened;
+    return opened;
   });
 
   /** The documents, on the person's open relay connection, which this opens if need be. */
@@ -321,7 +326,7 @@ const make = Effect.gen(function* () {
         detail: "Confidential messages stay on this device.",
       });
     const saved = yield* connected;
-    if (input.me !== undefined && input.me !== saved.me)
+    if (input.me !== undefined && input.me !== saved.me && !saved.keys().includes(input.me))
       return yield* new TeamRelayError({
         reason: "refused",
         detail: "Someone else is signed in to Ping on this computer now.",
