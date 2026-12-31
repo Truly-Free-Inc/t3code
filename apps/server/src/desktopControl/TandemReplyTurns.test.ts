@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -44,8 +45,15 @@ const setup = Effect.fnUntraced(function* (options: {
     wanted: () => options.wanted ?? Effect.succeed(true),
     card: (text) => Effect.sync(() => void cards.push(text)),
   });
-  const say = (text: string) =>
-    turns.say({ text, isBubble: false, aloud: false, onCard: true, told: () => Effect.void });
+  const say = (text: string, from?: Partial<TandemReplyTurns.Reply>) =>
+    turns.say({
+      text,
+      isBubble: false,
+      aloud: false,
+      onCard: true,
+      told: () => Effect.void,
+      ...from,
+    });
   return { turns, say, said, ends, over, gone, cards };
 });
 
@@ -153,5 +161,60 @@ it.effect("Stop before a reply reaches the voice: it never starts", () =>
     yield* Deferred.succeed(wanted, true);
     expect(yield* reply.outcome).toEqual({ spoken: false });
     expect(yield* Queue.size(said)).toBe(0);
+  }),
+);
+
+it.effect("replies that wait are all said, but not the same one twice in a row", () =>
+  Effect.gen(function* () {
+    const { say, said, over } = yield* setup({});
+    const replies = [
+      ["Hello.", {}],
+      ["Your 3 pm moved to 4.", { callId: "c1" }],
+      // Its bubble's own, as another speaker can mean something else by the same words.
+      ["Done.", { threadId: ThreadId.make("t1"), isBubble: true }],
+      ["Your 3 pm moved to 4.", { callId: "c1" }],
+      ["And Kim is invited.", { callId: "c1" }],
+      ["Your 3 pm moved to 4.", { callId: "c1" }],
+      ["Done.", { threadId: ThreadId.make("t2"), isBubble: true }],
+    ] as const;
+    const twice = yield* Effect.forEach(replies, ([text, from]) => say(text, from));
+    const heard: Array<string> = [];
+    for (const turn of [1, 2, 3, 4, 5, 6]) {
+      heard.push(yield* Queue.take(said));
+      yield* Queue.offer(over, { event: "reply-over", turn });
+    }
+    yield* settled;
+    expect(heard).toEqual(replies.filter((_, index) => index !== 3).map(([text]) => text));
+    expect(yield* Queue.size(said)).toBe(0);
+    expect(yield* twice[3]!.outcome).toEqual({ spoken: true });
+  }),
+);
+
+it.effect("a complete answer replaces its own call's replies that wait, and no others", () =>
+  Effect.gen(function* () {
+    const { say, said, over } = yield* setup({});
+    const thread = ThreadId.make("t1");
+    yield* say("One.", { callId: "c2" });
+    expect(yield* Queue.take(said)).toBe("One.");
+    yield* say("From the call before.", { callId: "c1" });
+    yield* say("Two.", { callId: "c2" });
+    yield* say("From the thread.", { threadId: thread });
+    yield* say("From a bubble.", { threadId: ThreadId.make("t2"), isBubble: true });
+    yield* say("Three.", { callId: "c2" });
+    yield* say("Two and three.", { callId: "c2", complete: true });
+    // Nobody can have shown it what waits, so the mark means nothing here.
+    yield* say("From no call.", { complete: true });
+    const heard: Array<string> = [];
+    for (const turn of [1, 2, 3, 4, 5]) {
+      yield* Queue.offer(over, { event: "reply-over", turn });
+      heard.push(yield* Queue.take(said));
+    }
+    expect(heard).toEqual([
+      "From the call before.",
+      "From the thread.",
+      "From a bubble.",
+      "Two and three.",
+      "From no call.",
+    ]);
   }),
 );

@@ -15,7 +15,14 @@ import * as Stream from "effect/Stream";
 
 import type { SaidAloud } from "./TandemReplyVoice.ts";
 
-export interface Reply {
+/** For an answer that a live call gave itself. */
+export interface FromCall {
+  readonly callId?: string | undefined;
+  /** It holds all that the call's replies that wait would say. */
+  readonly complete?: boolean | undefined;
+}
+
+export interface Reply extends FromCall {
   readonly text: string;
   readonly threadId?: ThreadId | undefined;
   /** Its newest reply replaces one that waits; Tandem's own thread keeps both. */
@@ -51,6 +58,13 @@ interface State {
   readonly waiting: ReadonlyArray<Waiting>;
   /** Bubbles with a question that none of their replies told of yet. */
   readonly untold: ReadonlySet<ThreadId>;
+}
+
+interface Queued {
+  readonly waits: boolean;
+  readonly replaced: ReadonlyArray<Waiting>;
+  /** This speaker's last reply that waits says the same. */
+  readonly same: Waiting | undefined;
 }
 
 const without = (threads: ReadonlySet<ThreadId>, threadId: ThreadId | undefined) =>
@@ -227,18 +241,31 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     /** `outcome` comes once it is said, on a card or dropped, so a reply that `waits` is long in coming. */
     say: Effect.fn("TandemReplyTurns.say")(function* (reply: Reply) {
       const outcome = yield* Deferred.make<SaidAloud>();
-      const { waits, replaced } = yield* Ref.modify(state, ({ saying, waiting, untold }) => {
-        const isOld = (one: Waiting) => reply.isBubble && one.threadId === reply.threadId;
+      const { waits, replaced, same } = yield* Ref.modify(state, (now): [Queued, State] => {
+        const { saying, waiting, untold } = now;
+        const isOld = (one: Waiting) =>
+          reply.isBubble
+            ? one.threadId === reply.threadId
+            : reply.complete === true && reply.callId !== undefined && one.callId === reply.callId;
+        const rest = waiting.filter((one) => !isOld(one));
+        const last = rest.findLast((one) => one.threadId === reply.threadId);
+        if (last?.text === reply.text) return [{ waits: true, replaced: [], same: last }, now];
         const asks = reply.threadId !== undefined && untold.has(reply.threadId);
         return [
-          { waits: saying !== undefined || waiting.length > 0, replaced: waiting.filter(isOld) },
+          {
+            waits: saying !== undefined || waiting.length > 0,
+            replaced: waiting.filter(isOld),
+            same: undefined,
+          },
           {
             saying,
-            waiting: [...waiting.filter((one) => !isOld(one)), { ...reply, outcome, asks }],
+            waiting: [...rest, { ...reply, outcome, asks }],
             untold: asks ? without(untold, reply.threadId) : untold,
           },
         ];
       });
+      // Its speaker is about to say just that, and has nothing else to say in between.
+      if (same !== undefined) return { waits, outcome: Deferred.await(same.outcome) };
       yield* drop(replaced);
       yield* Queue.offer(ready, undefined);
       return { waits, outcome: Deferred.await(outcome) };

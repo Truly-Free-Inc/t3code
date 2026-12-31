@@ -67,7 +67,7 @@ import * as TandemYesQuestion from "./TandemYesQuestion.ts";
 
 /** What the pill does for the session. */
 export type SessionOutput =
-  | { readonly kind: "reply"; readonly text: string; readonly subjectChanged: boolean }
+  | Extract<TandemBoardLogic.SessionEffect, { readonly kind: "reply" }>
   | { readonly kind: "listen"; readonly state: TandemListeningState }
   /** No source can decide, so the pill's thread takes what was just said. */
   | {
@@ -762,8 +762,13 @@ export const make = Effect.gen(function* () {
     }
     yield* handover.decided(board, applied.state.board, actions, read.words);
     if (from === undefined) yield* thread.talkRead;
+    const effects = yield* withoutOldReply(applied.effects, read, from ? undefined : fromFallback);
     yield* carryOut(
-      yield* withoutOldReply(applied.effects, read, from ? undefined : fromFallback),
+      from === undefined
+        ? effects
+        : effects.map((effect) =>
+            effect.kind === "reply" ? { ...effect, callId: from.callId } : effect,
+          ),
       basis?.typed === true,
     );
     yield* settleHeld(from === undefined);
