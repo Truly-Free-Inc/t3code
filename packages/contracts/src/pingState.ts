@@ -264,6 +264,8 @@ const updateOf = <Doc extends PingStateDocument, Change extends Schema.Top>(
     changes: Schema.Array(changes),
     /** A first visit or device import always loses to an explicit change, even one yet to arrive. */
     import: Schema.optionalKey(Schema.Literal(true)),
+    /** Whose changes these are (`overview.me`). Refused once someone else is signed in. */
+    me: Schema.optionalKey(Schema.String),
   });
 
 /** The `updatedAt` of what an `import` brought in: the lowest there is. */

@@ -800,6 +800,7 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
           me: ME,
           account: ME,
           keys: Effect.succeed([ME]),
+          groupMentioned: Effect.succeed(() => false),
           secretKey: new Uint8Array(32),
           countKeywords: () => Effect.void,
           editing: Semaphore.makeUnsafe(1),

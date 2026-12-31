@@ -536,6 +536,44 @@ describe("Ping state on a client", () => {
     }),
   );
 
+  it.effect("doesn't show someone's draft to whoever signed in before it was saved", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const { ping, registry } = yield* openClient({
+        events: () =>
+          Stream.concat(
+            Stream.succeed<PingStateEvent>({
+              _tag: "snapshot",
+              sync: "syncing",
+              docs: [{ doc: "drafts", entries: [] }],
+            }),
+            Stream.never,
+          ),
+        update: () =>
+          Deferred.succeed(asked, undefined).pipe(
+            Effect.andThen(Deferred.await(answer)),
+            Effect.andThen(new TeamRelayError({ reason: "refused", detail: "Someone else." })),
+          ),
+      });
+      const drafts = ping.pingDocument(DESK, "drafts");
+      const ready = yield* Queue.unbounded<void>();
+      registry.subscribe(drafts, (entries) => entries && Queue.offerUnsafe(ready, undefined));
+      yield* Queue.take(ready);
+      const value = { text: "Mine", attachments: [], updatedAt: 1 };
+      const saving = yield* ping.updatePingState
+        .run(registry, {
+          environmentId: DESK,
+          input: { doc: "drafts", me: "me", changes: [{ id: "g:general", value }] },
+        })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(asked);
+      expect(registry.get(drafts)).toEqual({});
+      yield* Deferred.succeed(answer, undefined);
+      yield* Fiber.join(saving);
+    }),
+  );
+
   it.effect("shows of an import only what the server says it kept", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<PingStateEvent>();
