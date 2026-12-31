@@ -2393,9 +2393,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     watch: watchScreen().pipe(Effect.ignore),
     listen: helper.listening,
     mood: helper.sessionPill ?? (() => Effect.void),
-    reply: Effect.fnUntraced(function* (text, subjectChanged) {
+    reply: Effect.fnUntraced(function* (text, subjectChanged, from) {
       if (subjectChanged) yield* (yield* cardsNow)?.subjectChanged ?? Effect.void;
-      yield* speakReply({ text }, {}).pipe(Effect.ignore);
+      yield* speakReply({ text }, {}, from).pipe(Effect.ignore);
     }),
     reached: (event) =>
       Ref.update(routed, (n) => Math.max(n, event.generation)).pipe(
@@ -2997,6 +2997,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const speakReply = Effect.fn("DesktopControl.speakReply")(function* (
     input: TandemSpeakReplyInput,
     caller: Caller,
+    from?: TandemReplyTurns.FromCall,
   ) {
     const text = input.text.trim();
     if (text === "" || text.length > SPOKEN_REPLY_MAX_LENGTH) {
@@ -3057,6 +3058,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           text,
           threadId: caller.threadId,
           isBubble: ofBubble,
+          callId: from?.callId,
+          complete: from?.complete,
           aloud: input.aloud === true,
           onCard: enabled,
           told: shown ? mentioned : told,
