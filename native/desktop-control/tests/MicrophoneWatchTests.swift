@@ -61,4 +61,17 @@ func checkMicrophoneWatch() {
   check(
     (0..<5).map { _ in level.took(buffer([0, 0]), used: true) }.last == .some(.init()),
     "each report starts afresh, and silence is a number too")
+
+  // Renders to memory, so no device opens. The Mac's own microphone and speakers gave 9 channels here.
+  let engine = AVAudioEngine()
+  let speakers = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+  try! engine.enableManualRenderingMode(.offline, format: speakers, maximumFrameCount: 1024)
+  let nine = AVAudioFormat(
+    commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false,
+    channelLayout: AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 9)!)
+  let tapped = matchEchoCancellingSides(of: engine, microphone: nine)
+  let played = engine.outputNode.inputFormat(forBus: 0)
+  check(
+    tapped == played && played.sampleRate == 48_000 && played.channelCount == 1,
+    "echo cancellation gets the same format from the microphone as for the speakers: \(played)")
 }

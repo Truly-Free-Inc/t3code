@@ -2476,8 +2476,7 @@ final class Listener {
   /// Creates a fresh AVAudioEngine bound to the current default input device so channel count and
   /// sample rate always match hardware (an existing engine caches its old inputNode outputFormat).
   private func openEngineOnAudioQueue(for session: Int) throws {
-    // macOS refuses echo cancellation for some pairs of devices, such as AirPods' microphone with
-    // the Mac's speakers. The server still leaves out words Tandem just said.
+    // Without echo cancellation, the server still leaves out words Tandem just said.
     let devices = microphone.devices
     if let onTalkOver, microphone.shouldCancelEcho(on: devices) {
       do { return try openEngine(for: session, on: devices, onTalkOver: onTalkOver) } catch {
@@ -2504,18 +2503,16 @@ final class Listener {
       // Other apps' sound is turned down as little as macOS allows, and only while someone speaks.
       input.voiceProcessingOtherAudioDuckingConfiguration = .init(
         enableAdvancedDucking: true, duckingLevel: .min)
-      _ = engine.mainMixerNode
     }
-    let inputFormat = input.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+    let microphoneFormat = input.outputFormat(forBus: 0)
+    guard microphoneFormat.sampleRate > 0, microphoneFormat.channelCount > 0,
+      let inputFormat = cancelsEcho
+        ? matchEchoCancellingSides(of: engine, microphone: microphoneFormat) : microphoneFormat,
       let converter = AVAudioConverter(from: inputFormat, to: format)
     else {
       throw ListenFailure("Can't read the microphone")
     }
-    // Voice processing can report several channels; the first is the cleaned-up voice.
-    if cancelsEcho { converter.channelMap = [0] }
     let callConverter = divert == nil ? nil : AVAudioConverter(from: inputFormat, to: callAudioFormat)
-    if cancelsEcho { callConverter?.channelMap = [0] }
     let divert = divert
     var talkOver = TalkOver()
     var formats = BufferFormats(cancelsEcho: cancelsEcho)
