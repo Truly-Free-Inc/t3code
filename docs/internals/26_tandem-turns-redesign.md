@@ -348,8 +348,24 @@ before the handler):
   still answer what Tandem had said in its own words, as "Send them to Kim?" from the pill's thread:
   a yes that starts a bubble, or gives one that is there its step, counts if Tandem's reply was said
   or shown before it, with nothing else from the user in between. On the call the model that is asked about a yes sees that reply. The
-  words are a list in English. Others, as an early "do it", still count on the fallback, and on the call
-  go to the question described below.
+  words are a list in English. Others, as an early "do it", are
+  an instruction, for which the next rule holds.
+- **A sentence answers no question that came up after it began.** A question can come up in the
+  middle of "delete the old demo project, but ask me before you do it", and at the end the model can
+  call all of that an instruction or a yes, or either half. So an answer goes by the start of the
+  utterance its quote begins in, and only one that opens with a yes word ("yes, delete it") by its
+  own first word. "Right" and "sure" open a request too, so they count only alone. An instruction
+  without a quote that is found rests on all that was said, so it goes by the first of those words.
+  An earlier one changes nothing: the bubble isn't told of an answer and the same question stays.
+  Saying it again after a pause counts, in the same words or others. This costs one yes on a clear
+  request whose question came up before its end, also when an answer nobody could read made it a
+  question, and a second yes when the model words the step anew beside the question. It holds on
+  both paths. The question goes by when it was last reworded, and it still counts here once its
+  bubble is closed or merged, or its step changed. It can be about that step, about one with the
+  same words in another bubble, or about the same kind of step in the same bubble or one that is
+  gone. In the last case it is another step, with its own approval, when it is for other people or
+  when the answer gives the question's step an instruction of its own. Two cases stay open: "but ask
+  me first" said after a pause, and a reworded step in a second bubble beside the first.
 - **A yes reaches the bubble in the user's words** when the question changed after it was shown. With
   "yes, send the one to Sam" the model makes a question about two people one about Sam, so the
   bubble gets what was asked, the answer and what it is now, and does what was answered.
@@ -434,6 +450,7 @@ before the handler):
   the subscription gets the step and that one sentence, and says whether it was meant for the step
   (`TandemYesQuestion.ts`). That goes for every approval of a step that waited when the words were
   read, also one the call names an instruction: that label would let it out before the sentence ends.
+  One whose sentence began before the question isn't asked about, as it answers nothing.
   It goes for one in a slip or on a start too, and for a step of the same kind in another bubble, as
   the call can replace the waiting step by a new bubble's. That can take it two decisions, so a step
   that waited when the quoted words were said counts as well, though it is gone. With no step of that

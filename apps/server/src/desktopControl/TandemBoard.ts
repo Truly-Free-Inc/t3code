@@ -1,6 +1,7 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   TandemAction,
+  TandemApproval,
   TandemApprovalVia,
   TandemIrreversibleAction,
   TandemBoard,
@@ -14,7 +15,7 @@ import type {
 } from "@t3tools/contracts/tandemSession";
 
 import * as Records from "./TandemApprovalRecords.ts";
-import { isBareAnswer } from "./TandemRelevance.ts";
+import { isBareAnswer, opensWithYes } from "./TandemRelevance.ts";
 import { correctionText } from "./TandemRules.ts";
 import * as TandemSpans from "./TandemSpans.ts";
 import type * as TandemTranscript from "./TandemTranscript.ts";
@@ -135,6 +136,10 @@ export interface ApplyContext {
   readonly confirms?: boolean;
   /** The steps that waited for an answer before this decision. */
   readonly waiting?: ReadonlySet<string>;
+  /** Those of them that were questions, also behind the one in front or gone without an answer. */
+  readonly questions?: ReadonlyArray<Waited>;
+  /** When the utterance with these words began. */
+  readonly startOf?: (ground: TandemTranscript.Ground) => number;
   /** When a step of each kind was last known to wait, in any bubble. */
   readonly waitedAt?: ReadonlyMap<TandemIrreversibleAction, number>;
   /** It decided on all words up to here, so a yes still waiting counts only if it is given again. */
@@ -727,6 +732,19 @@ const withAnswer = (
     : { ...now, answers: [...now.answers, { via, decisionId, from, words, by, spans }] };
 
 /**
+ * Since when they were saying it. The rest of a sentence can say "but ask me first", so that is where
+ * its utterance began, unless the words open with a yes of their own.
+ */
+const beganAt = (
+  quote: string | undefined,
+  ground: TandemTranscript.Ground,
+  { startOf }: ApplyContext,
+) =>
+  quote !== undefined && ground.from !== undefined && opensWithYes(quote)
+    ? ground.said
+    : (startOf?.(ground) ?? ground.said);
+
+/**
  * An instruction for a step, which is an answer when such a step waited already. A bare "yes" names
  * no step, so it can be nothing else, or one from before the step could approve it. It can also
  * answer what Tandem said in its own words, before any step was there: `replied`.
@@ -740,6 +758,8 @@ const instruct = (
   decisionId: string,
   context: ApplyContext,
   replied?: string,
+  /** The other steps that the answer names for this bubble. */
+  others: ReadonlyArray<Records.Step> = [],
 ) => {
   const approvals = state.work.get(bubbleId)?.approvals ?? NO_APPROVALS;
   // The call can also replace a waiting step by one of a new bubble, in one decision or in two.
@@ -749,6 +769,20 @@ const instruct = (
     (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
   const id = Records.pendingFor(approvals, step)?.approval.id;
   const isYes = quote !== undefined && isBareAnswer(quote);
+  const isFound = ground.from !== undefined;
+  // Without a quote that was found it rests on all that was said. A yes can be heard as another word.
+  const began =
+    (isFound || isYes ? undefined : context.heardFrom) ?? beganAt(quote, ground, context);
+  const isFromBefore = (context.questions ?? []).some(
+    ({ question, at }) =>
+      began < at &&
+      (question.id === id ||
+        Records.sameStep(question, step) ||
+        // The step of a bubble that is gone can go on in any other.
+        ((question.bubbleId === bubbleId || !state.work.has(question.bubbleId)) &&
+          Records.maybeSame(question, step, others))),
+  );
+  if (!(isYes && isFound) && isFromBefore) return { state, told: undefined };
   const isEarly = id !== undefined && context.yes?.(ground).isEarly?.(id, step.action) === true;
   const isToReply = isYes && (!answers || isEarly);
   if (isToReply && replied === undefined) return { state, told: undefined };
@@ -911,6 +945,7 @@ const applyAction = (
           decisionId,
           context,
           replied,
+          turn.named,
         );
         return tellApproved(given.state, bubble.id, given.told, decisionId);
       }
@@ -921,7 +956,15 @@ const applyAction = (
       if (ground === undefined) return unchanged;
       if (isUsed(state, action.via, ground, decisionId, open.approval.id)) return unchanged;
       const yes = context.yes?.(ground);
-      if (yes?.isEarly?.(open.approval.id) === true) return unchanged;
+      // Else the request itself could be called a yes to it.
+      const began = { ...ground, at: Math.min(ground.at, beganAt(action.words, ground, context)) };
+      if (context.yes?.(began).isEarly?.(open.approval.id) === true) return unchanged;
+      // The same sentence can have changed what an older question asks. A bare yes has no more to say.
+      const { id, version } = open.approval;
+      const isFromBefore = (context.questions ?? []).some(
+        ({ question, at }) => question.id === id && question.version === version && began.at < at,
+      );
+      if (isFromBefore && !isBareAnswer(action.words ?? "")) return unchanged;
       const given = approve(state, bubble.id, action.via, {
         ...ground,
         ...yes,
@@ -1209,9 +1252,47 @@ export const resumed = (state: SessionState, bubble: TandemBubble, own: boolean)
 
 /** The kinds of steps that wait for the user's answer. */
 export const waitingKinds = (state: SessionState): ReadonlyArray<TandemIrreversibleAction> =>
+  questionsIn(state).map(({ action }) => action);
+
+/** Every step that waits for the user's answer. */
+export const questionsIn = (state: SessionState): ReadonlyArray<TandemApproval> =>
   [...state.work.values()].flatMap(({ approvals }) =>
-    Records.waitingOn(approvals).map(({ approval }) => approval.action),
+    Records.waitingOn(approvals).map(({ approval }) => approval),
   );
+
+/** A question as it was worded, and since when. */
+export interface Waited {
+  readonly question: TandemApproval;
+  readonly at: number;
+}
+
+/** One that went without an answer stays, as its sentence can ask for the step anew. */
+export const waitedSince = (
+  before: ReadonlyArray<Waited>,
+  state: SessionState,
+  at: number,
+): ReadonlyArray<Waited> => {
+  const isNow = (one: TandemApproval, other: TandemApproval) =>
+    one.id === other.id && one.version === other.version;
+  const waiting = questionsIn(state);
+  const approved = new Set(
+    [...state.work.values()].flatMap(({ approvals }) =>
+      approvals.flatMap((one) => (Records.isPending(one) ? [] : [one.approval.id])),
+    ),
+  );
+  return [
+    ...before
+      .filter(
+        ({ question }) =>
+          !approved.has(question.id) && !waiting.some((one) => isNow(one, question)),
+      )
+      .slice(-50),
+    ...waiting.map((question) => ({
+      question,
+      at: before.find((one) => isNow(one.question, question))?.at ?? at,
+    })),
+  ];
+};
 
 const heldBy = (state: SessionState) =>
   [...state.work].filter(([, { approvals }]) => approvals.some(({ held }) => held !== undefined));

@@ -1932,9 +1932,12 @@ it.effect("an answer nobody can read approves nothing that the user went on abou
     yield* say("send it to Sam when you can", true);
     assert.deepStrictEqual(yield* told, []);
     assert.strictEqual(yield* step(), "refused");
-    // The next answer has read it all.
+    // It is a question by now, which words from before it don't answer.
     yield* fallback({ actions: clearly() });
-    assert.deepStrictEqual(yield* told, [givenBy("send it to Sam when you can")]);
+    assert.deepStrictEqual(yield* told, []);
+    yield* session.hear({ id: "u3", text: "send it to Sam", final: true, typed: false });
+    yield* fallback({ actions: clearly() });
+    assert.deepStrictEqual(yield* told, [givenBy("send it to Sam")]);
   }).pipe(Effect.scoped),
 );
 
