@@ -7,6 +7,7 @@ import {
 } from "./desktopControl.ts";
 import {
   TANDEM_KOKORO_DEFAULT_VOICE,
+  TANDEM_ORPHEUS_DEFAULT_VOICE,
   TANDEM_VOICE_SPEED_MAX,
   TANDEM_VOICE_SPEED_MIN,
   TandemReplyEngine,
@@ -1749,6 +1750,9 @@ export const ServerSettings = Schema.Struct({
   tandemVoiceKokoroVoice: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(TANDEM_KOKORO_DEFAULT_VOICE)),
   ),
+  tandemVoiceOrpheusVoice: Schema.String.pipe(
+    Schema.withDecodingDefault(Effect.succeed(TANDEM_ORPHEUS_DEFAULT_VOICE)),
+  ),
   tandemVoiceSpeed: TandemVoiceSpeed.pipe(Schema.withDecodingDefault(Effect.succeed(1))),
   /**
    * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set, or
@@ -2727,6 +2731,7 @@ export const ServerSettingsPatch = Schema.Struct({
   tandemVoiceReplies: Schema.optionalKey(Schema.Boolean),
   tandemVoiceEngine: Schema.optionalKey(TandemReplyEngine),
   tandemVoiceKokoroVoice: Schema.optionalKey(Schema.String),
+  tandemVoiceOrpheusVoice: Schema.optionalKey(Schema.String),
   tandemVoiceSpeed: Schema.optionalKey(TandemVoiceSpeed),
   desktopControlClickFinderViaTruSphere: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),

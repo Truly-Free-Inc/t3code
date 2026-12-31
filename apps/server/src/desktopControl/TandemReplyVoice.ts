@@ -1,7 +1,7 @@
 /**
- * Reads a Tandem reply aloud in the chosen voice. Kokoro's pieces go to the speaker as each is
- * synthesized, so the first sentence plays while the rest are still being made, and a new reply
- * cuts off the old one. In the live session `TandemReplyTurns.ts` has each wait for the last.
+ * Reads a Tandem reply aloud. Kokoro and Orpheus stream PCM to the speaker as chunks arrive, and a
+ * new reply cuts off the old one. If Orpheus fails before its first sound, it falls back to Kokoro
+ * (if installed) or Apple (on macOS); in the live session `TandemReplyTurns.ts` queues turns.
  */
 import type { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
 import type { TandemVoicePreviewInput } from "@t3tools/contracts/tandemVoice";
@@ -17,7 +17,7 @@ import type * as TandemVoice from "./TandemVoice.ts";
 
 export interface SaidAloud {
   readonly spoken: boolean;
-  /** From the request to the first audio handed to the speaker, for Kokoro. */
+  /** From the request to the first audio handed to the speaker, for streaming engines. */
   readonly firstSoundMs?: number;
 }
 
@@ -26,6 +26,7 @@ const SILENT: SaidAloud = { spoken: false };
 export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink: {
   readonly speaker: TandemVoice.TandemVoice["Service"]["speaker"];
   readonly kokoro: TandemVoice.TandemVoice["Service"]["kokoro"];
+  readonly orpheus: TandemVoice.TandemVoice["Service"]["orpheus"];
   /** Queues PCM on the speaker; `first` cuts off whatever is playing. */
   readonly play: (
     pcm: Int16Array,
@@ -47,32 +48,30 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     Effect.flatMap((fiber) => (fiber === undefined ? Effect.void : Fiber.interrupt(fiber))),
   );
 
-  const say = Effect.fn("TandemReplyVoice.say")(function* (
+  const speakApple = (text: string, turn?: number) =>
+    sink.speak(text, turn).pipe(
+      Effect.as<SaidAloud>({ spoken: true }),
+      Effect.orElseSucceed(() => SILENT),
+      Effect.tap(({ spoken }) =>
+        recordTandem("tandem.reply", { engine: "apple", outcome: spoken ? "spoken" : "failed" }),
+      ),
+    );
+
+  const streamPcm = Effect.fn("TandemReplyVoice.streamPcm")(function* (
+    engine: "kokoro" | "orpheus",
     text: string,
-    aloud: boolean,
-    choice?: TandemVoicePreviewInput,
-    /** Names it where it plays, which then says when it is over. */
+    voice: string,
+    audio: Stream.Stream<TandemVoice.KokoroAudio, unknown>,
     turn?: number,
-  ): Effect.fn.Return<SaidAloud> {
-    const speaker = yield* sink.speaker(aloud, choice);
-    if (speaker === null) return SILENT;
-    yield* stopPlaying;
-    if (speaker.engine === "apple") {
-      return yield* sink.speak(text, turn).pipe(
-        Effect.as<SaidAloud>({ spoken: true }),
-        Effect.orElseSucceed(() => SILENT),
-        Effect.tap(({ spoken }) =>
-          recordTandem("tandem.reply", { engine: "apple", outcome: spoken ? "spoken" : "failed" }),
-        ),
-      );
-    }
+  ): Effect.fn.Return<{ readonly said: SaidAloud; readonly interrupted: boolean }> {
     const began = yield* Clock.currentTimeMillis;
     const firstSound = yield* Deferred.make<number | undefined>();
     let failed = false;
+    let interrupted = false;
     let first = true;
-    const fiber = yield* sink.kokoro(text, speaker.voice, speaker.speed).pipe(
-      Stream.runForEach((audio) =>
-        sink.play(audio.pcm, audio.rate, first, turn).pipe(
+    const fiber = yield* audio.pipe(
+      Stream.runForEach((chunk) =>
+        sink.play(chunk.pcm, chunk.rate, first, turn).pipe(
           Effect.andThen(
             first
               ? Clock.currentTimeMillis.pipe(
@@ -85,8 +84,12 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
       ),
       Effect.tapError(() => Effect.sync(() => (failed = true))),
       Effect.tapError((error) =>
-        Effect.logWarning("Tandem could not read a reply with Kokoro.", { error: String(error) }),
+        Effect.logWarning(
+          `Tandem could not read a reply with ${engine === "orpheus" ? "Orpheus" : "Kokoro"}.`,
+          { error: String(error) },
+        ),
       ),
+      Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))),
       Effect.ignore,
       Effect.ensuring(Deferred.succeed(firstSound, undefined)),
       // Stopped before its first step, it would never tell of a first sound.
@@ -95,20 +98,72 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     yield* Ref.set(playing, fiber);
     const firstSoundMs = yield* Deferred.await(firstSound);
     // Timings only, never what was said.
-    yield* Effect.logInfo("tandem.voice.kokoro", {
+    yield* Effect.logInfo(engine === "orpheus" ? "tandem.voice.orpheus" : "tandem.voice.kokoro", {
       characters: text.length,
-      voice: speaker.voice,
+      voice,
       firstSoundMs,
     });
     // A reply cut off before its first sound, by the next one, neither played nor failed.
-    if (failed || firstSoundMs !== undefined) {
+    if (failed || firstSoundMs !== undefined || (engine === "orpheus" && !interrupted)) {
       yield* recordTandem("tandem.reply", {
-        engine: "kokoro",
+        engine,
         outcome: firstSoundMs === undefined ? "failed" : "spoken",
         firstSoundMs,
       });
     }
-    return firstSoundMs === undefined ? SILENT : { spoken: true, firstSoundMs };
+    return {
+      said: firstSoundMs === undefined ? SILENT : { spoken: true, firstSoundMs },
+      interrupted,
+    };
+  });
+
+  const say = Effect.fn("TandemReplyVoice.say")(function* (
+    text: string,
+    aloud: boolean,
+    choice?: TandemVoicePreviewInput,
+    /** Names it where it plays, which then says when it is over. */
+    turn?: number,
+  ): Effect.fn.Return<SaidAloud> {
+    const speaker = yield* sink.speaker(aloud, choice);
+    if (speaker === null) return SILENT;
+    yield* stopPlaying;
+    if (speaker.engine === "apple") {
+      return yield* speakApple(text, turn);
+    }
+    if (speaker.engine === "kokoro") {
+      const { said } = yield* streamPcm(
+        "kokoro",
+        text,
+        speaker.voice,
+        sink.kokoro(text, speaker.voice, speaker.speed),
+        turn,
+      );
+      return said;
+    }
+    const primary = yield* streamPcm(
+      "orpheus",
+      text,
+      speaker.voice,
+      sink.orpheus(text, speaker.voice, speaker.speed),
+      turn,
+    );
+    if (primary.said.spoken || primary.interrupted) return primary.said;
+    for (const fallback of speaker.fallbacks ?? []) {
+      if (fallback.engine === "apple") {
+        const said = yield* speakApple(text, turn);
+        if (said.spoken) return said;
+        continue;
+      }
+      const result = yield* streamPcm(
+        "kokoro",
+        text,
+        fallback.voice,
+        sink.kokoro(text, fallback.voice, fallback.speed),
+        turn,
+      );
+      if (result.said.spoken || result.interrupted) return result.said;
+    }
+    return SILENT;
   });
 
   /** Resolves once the reply playing now has handed all its audio to the speaker. */
