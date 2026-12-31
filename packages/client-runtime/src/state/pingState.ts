@@ -151,6 +151,8 @@ export interface PingStateLocalChange {
   readonly savedAt: number | null;
   /** The snapshot that was shown when it was made. */
   readonly snapshot: object | null;
+  /** Shown only once saved: someone else may be signed in by now. */
+  readonly afterSave?: boolean;
 }
 
 /**
@@ -158,7 +160,7 @@ export interface PingStateLocalChange {
  * another relay or person, where this one never happened.
  */
 const mayShow = (change: PingStateLocalChange, { snapshot }: PingState) =>
-  change.savedAt === null || change.snapshot === snapshot;
+  change.savedAt === null ? !change.afterSave : change.snapshot === snapshot;
 
 /** A document as this person should see it: their own changes at once, until the server is as new. */
 export function withLocalChanges(
@@ -210,8 +212,8 @@ const undeliveredChanges = (
 ): ReadonlyArray<PingStateLocalChange> =>
   changes.filter(
     (change) =>
-      mayShow(change, state) &&
-      (change.savedAt === null ||
+      change.savedAt === null ||
+      (mayShow(change, state) &&
         change.savedAt > (state.docs[change.doc]?.[change.id]?.updatedAt ?? -1)),
   );
 
@@ -338,9 +340,10 @@ export function createPingStateAtoms<R, E>(
     pingSyncStatus: (environmentId: EnvironmentId): Atom.Atom<PingSyncStatus | null> =>
       syncStatus(environmentId),
     /**
-     * Changes one document. It shows at once and goes back if the server refuses it: `conflict`
-     * when an `expectedUpdatedAt` no longer holds, `too-large` when there is no room. Every call
-     * writes to that computer's disk, so batch draft edits: at most one call a second.
+     * Changes one document. It shows at once, or once saved when `me` says whose it is, and goes
+     * back if the server refuses it: `conflict` when an `expectedUpdatedAt` no longer holds,
+     * `too-large` when there is no room. Every call writes to that computer's disk, so batch draft
+     * edits: at most one call a second.
      */
     updatePingState: {
       ...command,
@@ -353,7 +356,7 @@ export function createPingStateAtoms<R, E>(
           if (target.input.import) return command.run(registry, target);
           const update = ++updates;
           const local = localChanges(target.environmentId);
-          const { doc, changes } = target.input;
+          const { doc, changes, me } = target.input;
           // Only when something shows Ping: asking for its state would subscribe.
           const state = pingState(target.environmentId);
           const shown = registry.getNodes().has(state) ? registry.get(state) : EMPTY_PING_STATE;
@@ -366,6 +369,7 @@ export function createPingStateAtoms<R, E>(
               value,
               savedAt: null,
               snapshot: shown.snapshot,
+              afterSave: me !== undefined,
             })),
           ]);
           return command.run(registry, target).pipe(
