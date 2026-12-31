@@ -901,7 +901,17 @@ const applyAction = (
         const ground = step && groundFor(state, step, action.words, context).ground;
         // No words for it that are new enough, so the question stays.
         if (step === undefined || ground === undefined) return unchanged;
-        const given = instruct(state, bubble.id, step, action.words, ground, decisionId, context);
+        const replied = context.replied?.(ground);
+        const given = instruct(
+          state,
+          bubble.id,
+          step,
+          action.words,
+          ground,
+          decisionId,
+          context,
+          replied,
+        );
         return tellApproved(given.state, bubble.id, given.told, decisionId);
       }
       const open = Records.asking(approvals);

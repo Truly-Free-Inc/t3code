@@ -2796,6 +2796,28 @@ it.effect.each([
   }).pipe(Effect.scoped),
 );
 
+it.effect.each([
+  { name: "a reply they agreed to", reply: SEND_THEM, meant: "yes", counts: true },
+  { name: "a reply about something else", reply: READY, meant: "other", counts: false },
+  { name: "no reply", reply: undefined, meant: "yes", counts: false },
+] as const)("a yes to Tandem's reply does the step of a bubble that is there: $name", (one) =>
+  Effect.gen(function* () {
+    const { hears, decides, told, meant, meantAsked, session } = yield* texting;
+    yield* Ref.set(meant, Effect.succeed(one.meant));
+    yield* TestClock.adjust("10 seconds");
+    if (one.reply !== undefined) yield* session.told(one.reply, true);
+    yield* TestClock.adjust("1 second");
+    yield* hears("c1", 110, "yes", { utterance: 2, final: true });
+    yield* TestClock.adjust("300 millis");
+    yield* decides("c1", "d2", 110, ...clearly(undefined, "yes"));
+    yield* told;
+    assert.strictEqual(yield* Queue.size(meantAsked), one.reply === undefined ? 0 : 1);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.strictEqual(approval?.what, SEND_SAM.what);
+    assert.strictEqual(approval?.approved !== undefined, one.counts);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a yes for a question that was then closed doesn't answer the one behind it", () =>
   Effect.gen(function* () {
     const { hears, decides, told, approvals, session } = yield* texting;
