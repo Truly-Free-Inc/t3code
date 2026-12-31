@@ -1,4 +1,8 @@
-import { toWireDraft, wireDraftId } from "@t3tools/client-runtime/state/ping-drafts";
+import {
+  toWireDraft,
+  wireDraftId,
+  type DraftVersion,
+} from "@t3tools/client-runtime/state/ping-drafts";
 import {
   pendingPhoneDrafts,
   phoneDraftImport,
@@ -7,12 +11,14 @@ import {
 } from "@t3tools/client-runtime/state/ping-mobile-messages";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
 import { isTeamRelayError } from "@t3tools/client-runtime/state/team-relay";
-import type {
+import {
   PingDraft as StoredDraft,
-  PingLaterItem,
-  PingStateEntries,
-  PingStateUpdate,
+  type PingLaterItem,
+  type PingStateEntries,
+  type PingStateUpdate,
 } from "@t3tools/contracts/pingState";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export { pendingPhoneDrafts, phoneDraftImport, phoneDraftValue, phoneLaterImport };
 
@@ -67,6 +73,89 @@ export function reconcileLocalDraftsAfterImport(
     }
   }
   return { confirmedKeys, conflicts };
+}
+
+/** Joins two phone drafts for one conversation into the "mine" side of a conflict. */
+function joinHeldDrafts(held: StoredDraft, added: StoredDraft): StoredDraft {
+  const repeated = held.text === added.text || held.text.endsWith(`\n\n${added.text}`);
+  const mentions = [...new Set([...(held.mentions ?? []), ...(added.mentions ?? [])])];
+  return {
+    ...held,
+    ...added,
+    text: repeated ? held.text : [held.text, added.text].filter(Boolean).join("\n\n"),
+    attachments: [
+      ...held.attachments,
+      ...added.attachments.filter(
+        ({ sha256 }) => !held.attachments.some((attachment) => attachment.sha256 === sha256),
+      ),
+    ],
+    ...(mentions.length > 0 ? { mentions } : {}),
+  };
+}
+
+const HeldDrafts = Schema.fromJsonString(Schema.Record(Schema.String, StoredDraft));
+const decodeHeldDrafts = Schema.decodeUnknownOption(HeldDrafts);
+const encodeHeldDrafts = Schema.encodeUnknownOption(HeldDrafts);
+
+/**
+ * The phone drafts that disagree with the synced ones, kept on the phone until someone chooses.
+ * An editor (its `DraftVersion`) only replaces what it put there itself. Anyone else's text joins.
+ */
+export function createHeldDraftStore(file: {
+  readonly read: () => string | null;
+  readonly write: (json: string) => Promise<unknown>;
+}) {
+  let drafts: Record<string, StoredDraft> | null = null;
+  let writing: Promise<unknown> = Promise.resolve();
+  const lastHeld = new WeakMap<DraftVersion, StoredDraft>();
+  const listeners = new Set<() => void>();
+  const load = (): Record<string, StoredDraft> =>
+    (drafts ??= Option.getOrElse(decodeHeldDrafts(file.read()), () => ({})));
+  const get = (key: string): StoredDraft | null => load()[key] ?? null;
+  const set = (key: string, value: StoredDraft | null) => {
+    const { [key]: _, ...rest } = load();
+    drafts = value ? { ...rest, [key]: value } : rest;
+    for (const listener of listeners) listener();
+    const json = encodeHeldDrafts(drafts);
+    if (Option.isSome(json)) {
+      writing = writing.then(() => file.write(json.value)).catch(() => undefined);
+    }
+  };
+  const isOwn = (held: StoredDraft, version: DraftVersion) => lastHeld.get(version) === held;
+  return {
+    get,
+    isOwn,
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /** Whether this editor ever put a draft here. */
+    hasHeld: (version: DraftVersion): boolean => lastHeld.has(version),
+    /** This editor continues from the kept draft, so it may replace it. */
+    own: (held: StoredDraft, version: DraftVersion): void => {
+      lastHeld.set(version, held);
+    },
+    clear: (key: string): void => set(key, null),
+    hold(key: string, value: StoredDraft | null, version?: DraftVersion): void {
+      const held = get(key);
+      const replaces = held === null || (version !== undefined && isOwn(held, version));
+      if (version && value) lastHeld.set(version, value);
+      if (replaces) {
+        if (held !== value) set(key, value);
+      } else if (value) set(key, joinHeldDrafts(held, value));
+    },
+  };
+}
+
+/** The draft a composer continues: the kept phone draft, then an unsaved edit, then the synced one. */
+export function draftInComposer(
+  held: StoredDraft | null,
+  unsaved: { readonly value: StoredDraft | null } | undefined,
+  synced: StoredDraft | null | undefined,
+): StoredDraft | null {
+  return held ?? (unsaved ? unsaved.value : (synced ?? null));
 }
 
 /**

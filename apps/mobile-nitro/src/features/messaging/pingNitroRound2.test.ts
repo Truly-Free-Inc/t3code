@@ -1,4 +1,8 @@
-import { createDraftQueue } from "@t3tools/client-runtime/state/ping-drafts";
+import {
+  createDraftQueue,
+  toWireDraft,
+  type DraftVersion,
+} from "@t3tools/client-runtime/state/ping-drafts";
 import {
   EMPTY_LAYOUT,
   pingActivity,
@@ -19,7 +23,9 @@ import {
   clearSubmittedDraft,
   collectNewDueAnnouncements,
   createComposerSubmitStore,
+  createHeldDraftStore,
   createPreSnapshotDraftStore,
+  draftInComposer,
   dueLaterReminders,
   phoneDraftImport,
   phoneLaterImport,
@@ -703,5 +709,54 @@ describe("buildNitroPingList Round 2 flags", () => {
     expect(lpOption?.on).toBe(true);
     lpOption?.select();
     expect(toggleLinkPreviews).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a phone draft that disagrees with the synced one", () => {
+  const phoneDraft = (text: string, sha256?: string) =>
+    toWireDraft(
+      {
+        text,
+        picked: [],
+        attachments: sha256 ? [{ sha256, name: "plan.pdf", mime: "application/pdf", size: 1 }] : [],
+      },
+      NOW_MS,
+    );
+
+  it("is joined by a second one, never replaced, until its own editor changes it", () => {
+    const store = createHeldDraftStore({ read: () => null, write: async () => {} });
+    const typing: DraftVersion = { stamp: null, conflict: true };
+    store.hold("me:g:general", phoneDraft("typed while loading", "file-1"), typing);
+    store.hold("me:g:general", phoneDraft("typed while loading!", "file-1"), typing);
+    store.hold("me:g:general", phoneDraft("written with sync off", "file-2"));
+
+    const both = "typed while loading!\n\nwritten with sync off";
+    expect(store.get("me:g:general")?.text).toBe(both);
+    expect(store.get("me:g:general")?.attachments.map(({ sha256 }) => sha256)).toEqual([
+      "file-1",
+      "file-2",
+    ]);
+    // Its own earlier save ending can't clear the text that joined it.
+    store.hold("me:g:general", null, typing);
+    expect(store.get("me:g:general")?.text).toBe(both);
+
+    const continued: DraftVersion = { stamp: null, conflict: true };
+    store.own(store.get("me:g:general")!, continued);
+    store.hold("me:g:general", phoneDraft("one message"), continued);
+    expect(store.get("me:g:general")?.text).toBe("one message");
+    expect(store.get("someone-else:g:general")).toBeNull();
+  });
+
+  it("is what a finished send cleans up, so attachments that weren't sent stay", () => {
+    const held = phoneDraft("hello", "file-1");
+    const continued = draftInComposer(held, undefined, null)!;
+    expect(
+      clearSubmittedDraft(
+        { ...continued, picked: [] },
+        { text: "hello", attachmentShas: new Set(), clearAttachments: false },
+      ),
+    ).toMatchObject({ text: "", attachments: held.attachments });
+    expect(draftInComposer(null, { value: null }, held)).toBeNull();
+    expect(draftInComposer(null, undefined, held)).toBe(held);
   });
 });

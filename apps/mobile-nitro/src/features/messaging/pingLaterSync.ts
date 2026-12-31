@@ -32,17 +32,15 @@ import type {
 } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
+import type {
   PingDraft as StoredDraft,
-  type PingStateEntries,
-  type PingStateEntry,
-  type PingStateUpdate,
-  type PingSyncStatus,
+  PingStateEntries,
+  PingStateEntry,
+  PingStateUpdate,
+  PingSyncStatus,
 } from "@t3tools/contracts/pingState";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as Atom from "effect/reactivity/Atom";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import {
   useCallback,
@@ -64,6 +62,8 @@ import {
   clearSubmittedDraft,
   collectNewDueAnnouncements,
   composerSubmitStore,
+  createHeldDraftStore,
+  draftInComposer,
   phoneDraftValue,
   phoneLaterImport,
   preSnapshotDraftStore,
@@ -93,55 +93,16 @@ const laterImportedStore = createImportedScopesStore({
   write: (json) => t3Platform().writeCacheFile(PING_LATER_IMPORTED_FILE, json),
 });
 
-const ConflictMapSchema = Schema.Record(Schema.String, StoredDraft);
-const decodeConflicts = Schema.decodeUnknownOption(Schema.fromJsonString(ConflictMapSchema));
-const encodeConflicts = Schema.encodeUnknownOption(Schema.fromJsonString(ConflictMapSchema));
-
-let conflictMapLoaded = false;
-let conflictMap: Record<string, StoredDraft> = {};
-const conflictListeners = new Set<() => void>();
-let conflictWriteChain: Promise<unknown> = Promise.resolve();
-
-function loadConflicts(): Record<string, StoredDraft> {
-  if (conflictMapLoaded) return conflictMap;
-  conflictMapLoaded = true;
-  try {
-    const raw = t3Platform().readCacheFileSync(PING_DRAFT_CONFLICTS_FILE);
-    if (raw) {
-      const parsed = decodeConflicts(raw);
-      if (Option.isSome(parsed)) conflictMap = { ...parsed.value };
+export const heldDrafts = createHeldDraftStore({
+  read: () => {
+    try {
+      return t3Platform().readCacheFileSync(PING_DRAFT_CONFLICTS_FILE) ?? null;
+    } catch {
+      return null;
     }
-  } catch {
-    conflictMap = {};
-  }
-  return conflictMap;
-}
-
-function writeConflictEntry(key: string, value: StoredDraft | null): void {
-  const current = { ...loadConflicts() };
-  if (value === null) delete current[key];
-  else current[key] = value;
-  conflictMap = current;
-  for (const listener of conflictListeners) listener();
-  const encoded = encodeConflicts(current);
-  if (Option.isSome(encoded)) {
-    const write = conflictWriteChain.then(() =>
-      t3Platform().writeCacheFile(PING_DRAFT_CONFLICTS_FILE, encoded.value),
-    );
-    conflictWriteChain = write.catch(() => undefined);
-  }
-}
-
-function useStoredDraftConflict(key: string | null): StoredDraft | null {
-  return useSyncExternalStore(
-    (listener) => {
-      conflictListeners.add(listener);
-      return () => conflictListeners.delete(listener);
-    },
-    () => (key ? (loadConflicts()[key] ?? null) : null),
-    () => null,
-  );
-}
+  },
+  write: (json) => t3Platform().writeCacheFile(PING_DRAFT_CONFLICTS_FILE, json),
+});
 
 /** Opens a native preset + date/time sheet for reminders or scheduled send. */
 export async function pickPingDateTime(input: {
@@ -393,7 +354,7 @@ export function useNitroPingLaterSync(props: {
             { ...importUpdate, me: overview.me },
             { silentIfUnreachable: true },
           )) as PingStateEntries<"drafts"> | null,
-        recordConflict: (id, wire) => writeConflictEntry(`${activity.drafts.scope}:${id}`, wire),
+        recordConflict: (id, wire) => heldDrafts.hold(`${activity.drafts.scope}:${id}`, wire),
       });
     } finally {
       draftsImporting.delete(scope);
@@ -525,7 +486,9 @@ export function useNitroComposerDraft(input: {
   );
   const queue = sync ? activity.drafts.queue : null;
   const conflictKey = sync ? `${activity.drafts.scope}:${id}` : null;
-  const conflict = useStoredDraftConflict(conflictKey);
+  const conflict = useSyncExternalStore(heldDrafts.subscribe, () =>
+    conflictKey ? heldDrafts.get(conflictKey) : null,
+  );
   const queued = useSyncExternalStore(queue?.subscribe ?? IDLE_SUBSCRIBE, () => queue?.get(id));
 
   const blank: PingDraft = { text: "", attachments: [], picked: [] };
@@ -536,17 +499,17 @@ export function useNitroComposerDraft(input: {
   } | null>(null);
 
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const remoteValue = phoneDraftValue(remote);
   // Keep pre-snapshot typing separate from leftover phone drafts in `activity.drafts` (B5, C1).
   const pendingLocal = sync && remote === undefined ? preSnapshotDraftStore.get(place) : undefined;
-  const wire = conflict ?? (queued ? queued.value : remoteValue);
+  const wire = draftInComposer(conflict, queued, remoteValue);
   const current: PingDraft =
     editing?.sync === sync
       ? editing.value
@@ -557,39 +520,73 @@ export function useNitroComposerDraft(input: {
   const typed = useRef<typeof editing>(null);
   const waiting = useRef(pendingLocal !== undefined);
 
+  const held = () => (conflictKey ? heldDrafts.get(conflictKey) : null);
+  const beforeSnapshot = () =>
+    sync && remote === undefined ? preSnapshotDraftStore.get(place) : undefined;
+
+  // Reads the stores, not this render: a send can end after the composer has gone (C2).
   const latest = (): PingDraft => {
     if (typed.current?.sync === sync) return typed.current.value;
-    if (!sync) return activity.drafts.get(key) ?? current;
-    if (remote === undefined) return preSnapshotDraftStore.get(place) ?? current;
-    const pending = queue?.get(id);
-    return pending ? (pending.value ? restoreDraft(pending.value, overview) : blank) : current;
+    if (!sync) return activity.drafts.get(key) ?? blank;
+    const early = beforeSnapshot();
+    if (early) return early;
+    const saved = draftInComposer(held(), queue?.get(id), remoteValue);
+    return saved ? restoreDraft(saved, overview) : blank;
   };
 
-  const persist = (next: PingDraft, version: DraftVersion) => {
-    const empty = !next.text && next.attachments.length === 0;
+  const editorVersion = (): DraftVersion => {
+    if (typed.current?.sync === sync) return typed.current.version;
+    if (beforeSnapshot()) return { stamp: null, conflict: false };
+    const queuedVersion = queue?.version(id);
+    const mine = held();
+    if (queuedVersion && (!mine || heldDrafts.isOwn(mine, queuedVersion))) return queuedVersion;
+    const version = { stamp: remote?.value ? remote.updatedAt : null, conflict: mine !== null };
+    if (mine) heldDrafts.own(mine, version);
+    return version;
+  };
+
+  const toStored = (next: PingDraft): StoredDraft | null => {
+    if (!next.text && next.attachments.length === 0) return null;
     const { groupMention } = pingGroupMentionFields(
       pingGroupMentionsIn(next.text, groups, next.picked),
     );
     // Never silently persist a hidden `replyTo` left over from a previous thread visit.
     const { groupMention: _, replyTo: __, ...rest } = next;
-    const value = empty
-      ? null
-      : toWireDraft({ ...rest, ...(groupMention ? { groupMention } : {}) }, Date.now());
-    if (version.conflict) {
-      if (conflictKey) writeConflictEntry(conflictKey, value);
-      return;
+    return toWireDraft({ ...rest, ...(groupMention ? { groupMention } : {}) }, Date.now());
+  };
+
+  /** Shows the kept drafts once another one joined this editor's, so typing on can't replace it. */
+  const showJoinedDrafts = (joined: StoredDraft | null) => {
+    const edit = typed.current;
+    if (!conflictKey || !joined || edit?.sync !== sync) return;
+    if (heldDrafts.isOwn(joined, edit.version)) return;
+    if (!heldDrafts.hasHeld(edit.version)) heldDrafts.hold(conflictKey, toStored(edit.value));
+    typed.current = null;
+    setEditing(null);
+  };
+
+  const persist = (next: PingDraft, version: DraftVersion) => {
+    const value = toStored(next);
+    if (conflictKey && (version.conflict || version.onSynced)) {
+      heldDrafts.hold(conflictKey, value, version);
+      showJoinedDrafts(held());
     }
-    if (version.onSynced && conflictKey) writeConflictEntry(conflictKey, value);
+    if (version.conflict) return;
     queue?.put(
       { id, value, expectedUpdatedAt: version.stamp },
       actions.saveDrafts,
       version,
       (reason) => {
-        if (reason === "conflict" && conflictKey) writeConflictEntry(conflictKey, value);
+        if (reason === "conflict" && conflictKey) heldDrafts.hold(conflictKey, value, version);
         actions.warnDraft(reason);
       },
     );
   };
+
+  const adoptJoinedDrafts = useEffectEvent(showJoinedDrafts);
+  useEffect(() => {
+    adoptJoinedDrafts(conflict);
+  }, [conflict]);
 
   const flushWaiting = useEffectEvent((snapshot: PingStateEntry<"drafts"> | null | undefined) => {
     if (!queue || snapshot === undefined) return;
@@ -607,11 +604,10 @@ export function useNitroComposerDraft(input: {
     if ((!waiting.current && !savedBeforeSnapshot) || !edit) return;
     waiting.current = false;
     preSnapshotDraftStore.delete(place);
-    if (snapshot?.value) {
-      edit.version.conflict = true;
-      actions.warnDraft("conflict");
-    }
-    persist(edit.value, edit.version);
+    const version = snapshot?.value ? { ...edit.version, conflict: true } : edit.version;
+    if (typed.current?.sync === sync) typed.current = { ...edit, version };
+    if (snapshot?.value) actions.warnDraft("conflict");
+    persist(edit.value, version);
   });
 
   useEffect(() => {
@@ -627,10 +623,7 @@ export function useNitroComposerDraft(input: {
     const next: PingDraft = { ...base, ...patch };
     const empty = !next.text && next.attachments.length === 0;
     const clearState = empty && !next.alsoToChannel;
-    const version = (typed.current?.sync === sync ? typed.current.version : queue?.version(id)) ?? {
-      stamp: remote?.value ? remote.updatedAt : null,
-      conflict: conflict !== null,
-    };
+    const version = editorVersion();
     typed.current = clearState ? null : { sync, value: next, version };
     setEditing(typed.current);
     if (!sync) {
@@ -659,56 +652,16 @@ export function useNitroComposerDraft(input: {
     readonly revision: number;
   }) => {
     const revisionMatches = composerSubmitStore.isCurrentRevision(place, submitted.revision);
-    if (mounted.current) {
-      changeDraft((currentDraft) =>
-        clearSubmittedDraft(currentDraft, {
-          text: submitted.text,
-          attachmentShas: submitted.attachmentShas,
-          clearAttachments: submitted.clearAttachments,
-          revisionMatches,
-        }),
-      );
-      return;
-    }
-    // Original composer unmounted (e.g. tab switch): never touch text if user edited after remounting.
-    if (!revisionMatches) return;
-    const base = !sync
-      ? (activity.drafts.get(key) ?? blank)
-      : remote === undefined
-        ? (preSnapshotDraftStore.get(place) ?? blank)
-        : queue?.get(id)
-          ? queue.get(id)!.value
-            ? restoreDraft(queue.get(id)!.value!, overview)
-            : blank
-          : remoteValue
-            ? restoreDraft(remoteValue, overview)
-            : blank;
-    const patch = clearSubmittedDraft(base, {
-      text: submitted.text,
-      attachmentShas: submitted.attachmentShas,
-      clearAttachments: submitted.clearAttachments,
-      revisionMatches: true,
-    });
-    const next: PingDraft = { ...base, ...patch };
-    const empty = !next.text && next.attachments.length === 0;
-    if (!sync) {
-      if (empty) activity.drafts.delete(key);
-      else {
-        const { alsoToChannel: _, ...local } = next;
-        activity.drafts.set(key, local);
-      }
-      return;
-    }
-    if (remote === undefined && !conflict) {
-      if (empty) preSnapshotDraftStore.delete(place);
-      else preSnapshotDraftStore.set(place, next);
-      return;
-    }
-    const version = queue?.version(id) ?? {
-      stamp: remote?.value ? remote.updatedAt : null,
-      conflict: conflict !== null,
-    };
-    persist(next, version);
+    // The composer has gone (e.g. a tab switch) and the draft was edited in a new one: leave it.
+    if (!mounted.current && !revisionMatches) return;
+    changeDraft((currentDraft) =>
+      clearSubmittedDraft(currentDraft, {
+        text: submitted.text,
+        attachmentShas: submitted.attachmentShas,
+        clearAttachments: submitted.clearAttachments,
+        revisionMatches,
+      }),
+    );
   };
 
   const resolveConflict = (keepMine: boolean) => {
@@ -717,16 +670,15 @@ export function useNitroComposerDraft(input: {
       const version: DraftVersion = {
         stamp: remote?.value ? remote.updatedAt : null,
         onSynced: () => {
-          writeConflictEntry(conflictKey, null);
-          preSnapshotDraftStore.delete(place);
+          heldDrafts.hold(conflictKey, null, version);
         },
       };
+      heldDrafts.own(conflict, version);
       typed.current = { sync, value: current, version };
       persist(current, version);
     } else {
       typed.current = null;
-      writeConflictEntry(conflictKey, null);
-      preSnapshotDraftStore.delete(place);
+      heldDrafts.clear(conflictKey);
     }
     setEditing(typed.current);
   };
