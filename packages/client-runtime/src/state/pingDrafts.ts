@@ -100,6 +100,7 @@ export function createDraftQueue() {
       } = row;
       if (result === false || result === "conflict" || result === "too-large") {
         if (result === false) version.previousDraft = value;
+        if (version.conflict) continue;
         if (batch.length > 1 || result === false) {
           if (!pending.has(id)) pending.set(id, { ...row, single: true });
           continue;
@@ -152,6 +153,21 @@ export function createDraftQueue() {
     /** What isn't saved yet; the same array until a listener is told. */
     changes: () => (unsaved ??= Array.from(local.values(), ({ change }) => change)),
     version: (id: string) => local.get(id)?.version,
+    /** Stop saving a draft its writer gave up. A save already on its way can still arrive. */
+    discard(id: string) {
+      const row = local.get(id);
+      if (!row) return;
+      row.version.conflict = true;
+      pending.delete(id);
+      local.delete(id);
+      oversized.delete(id);
+      if (!pending.size) {
+        clearTimeout(timer);
+        timer = undefined;
+        retry = 0;
+      }
+      notify();
+    },
     put(
       change: Change,
       save: SaveDrafts,

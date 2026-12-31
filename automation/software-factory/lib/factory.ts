@@ -5,6 +5,7 @@ import {
   busyReasons,
   contains,
   latestPublished,
+  marksLatest,
   lineOf,
   nextVersion,
   parseReserved,
@@ -386,5 +387,6 @@ export const pickVersion = async (sha: string) => {
     runVersions: seenInRuns,
     reserved: parseReserved(reserved),
   });
-  return { version, from: await latestPublishedTag() };
+  const known = await releases();
+  return { version, from: await latestPublishedTag(), markLatest: marksLatest(version, known) };
 };

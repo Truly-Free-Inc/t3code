@@ -299,6 +299,7 @@ export const softwareFactory = workflow(
             version: Schema.String,
             from: Schema.String,
             sha: Schema.String,
+            markLatest: Schema.Boolean,
           }),
         },
         io(async () => {
@@ -320,6 +321,9 @@ export const softwareFactory = workflow(
       yield* comment("rehearsal", `rehearsal: would release v${plan.version}`, [
         "The pull request stays a draft and is not merged.",
         `Would release v${plan.version} from ${plan.sha.slice(0, 12)} once main is cleared (after v${plan.from}).`,
+        plan.markLatest
+          ? "It would be marked Latest."
+          : "It would not be marked Latest: a higher version is already published.",
         plan.busy.length === 0
           ? "No other release is under way."
           : `Would wait for: ${plan.busy.join("; ")}.`,
@@ -400,7 +404,13 @@ export const softwareFactory = workflow(
         }
         const picked = yield* step(
           "version",
-          { returns: Schema.Struct({ version: Schema.String, from: Schema.String }) },
+          {
+            returns: Schema.Struct({
+              version: Schema.String,
+              from: Schema.String,
+              markLatest: Schema.Boolean,
+            }),
+          },
           io(() => pickVersion(releaseSha)),
         );
         const releaseMode = yield* step(
@@ -451,6 +461,7 @@ export const softwareFactory = workflow(
             sha: releaseSha,
             version: picked.version,
             fromTag: picked.from,
+            markLatest: picked.markLatest,
             github: access,
           }),
           returns: Released,

@@ -66,6 +66,16 @@ public final class T3HardwareKeyboardManager {
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
     add("arrangeThreads", "o", [.command, .alternate], "Arrange Threads")
+    add("pingPrevious", UIKeyCommand.inputUpArrow, .alternate, "Previous Conversation")
+    add("pingNext", UIKeyCommand.inputDownArrow, .alternate, "Next Conversation")
+    add("pingPreviousUnread", UIKeyCommand.inputUpArrow, [.alternate, .shift], "Previous Unread")
+    add("pingNextUnread", UIKeyCommand.inputDownArrow, [.alternate, .shift], "Next Unread")
+    add("pingMarkAllRead", UIKeyCommand.inputEscape, .shift, "Mark All as Read")
+    add("pingViewAll", "m", [.command, .alternate], "Ping Conversations")
+    add("pingViewActivity", "a", [.command, .alternate], "Ping Activity")
+    add("pingViewThreads", "t", [.command, .alternate], "Ping Threads")
+    add("pingViewFiles", "f", [.command, .alternate], "Ping Files")
+    add("pingSwitcher", "k", [.command, .alternate], "Switch Ping Conversation")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
     }
@@ -78,6 +88,9 @@ public final class T3HardwareKeyboardManager {
     guard listener != nil, let command = sender as? UIKeyCommand,
       let id = command.propertyList as? String, enabledCommands.contains(id)
     else { return false }
+    if id == "pingMarkAllRead", activeFirstResponder() is UITextInput {
+      return false
+    }
     if id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
       || id == "paletteSubmit" || id == "paletteDismiss",
       let input = activeFirstResponder() as? UITextInput,

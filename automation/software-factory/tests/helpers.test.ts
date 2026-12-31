@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { fence } from "../lib/fence.ts";
 import { appJwt, appSettings } from "../lib/github-app.ts";
 import { McpError, parseMcpReply, toolResult } from "../lib/mcp.ts";
-import { busyReasons, nextVersion, versionFromRunLog } from "../lib/releases.ts";
+import { busyReasons, marksLatest, nextVersion, versionFromRunLog } from "../lib/releases.ts";
 import { envNameFor, readSecret, type SecretSources } from "../lib/secrets.ts";
 import { signatureHeader, verifySignature } from "../lib/signature.ts";
 import {
@@ -134,6 +134,19 @@ describe("version picking", () => {
         runVersions: ["0.4.14"],
       }),
     ).toBe("0.4.15");
+  });
+
+  it("marks a release Latest only above every published version", () => {
+    const published = [
+      { tagName: "v0.5.0", isDraft: false, isPrerelease: false },
+      { tagName: "v0.4.13", isDraft: false, isPrerelease: false },
+      { tagName: "v0.5.9", isDraft: true, isPrerelease: false },
+    ];
+    expect(marksLatest("0.5.1", published)).toBe(true);
+    // 0.4.13 was marked Latest over 0.5.0 by hand once; a lower line never takes Latest.
+    expect(marksLatest("0.4.14", published)).toBe(false);
+    expect(marksLatest("0.5.0", published)).toBe(false);
+    expect(marksLatest("0.5.1", [])).toBe(true);
   });
 
   it("skips versions a release coordinator reserved", () => {
