@@ -6183,6 +6183,7 @@
   "b76bd86598f18228": "Nåbar",
   "4c6b2d924da2c94d": "Inga miljöer anslutna än.",
   "28494052dfb4647a": ["Tryck på ", { "t": "Text", "i": 1, "c": "+" }, " för att lägga till en."],
+  "c04d66d51ed3083f": ["by ", ["company"]],
   "b745d481a18e6108": "Av",
   "c0c0088eed04bdaa": "Behåll versionshanteringsbegäranden i den här miljön.",
   "66767f7dc1521327": "Läs PR",
