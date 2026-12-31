@@ -7,7 +7,11 @@ import { channelTitle, displayName } from "../teamRelayChat.logic";
 import { LockIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { TeamRelayAvatar } from "../TeamRelayAvatar";
-import { excerptAround, highlightParts, plainSnippet } from "../teamRelaySearch.logic";
+import {
+  excerptAround,
+  highlightParts,
+  plainSnippet,
+} from "@t3tools/client-runtime/state/ping-search";
 /** "#design" for a channel, a lock for a private one, and the DM's people for a DM. */
 function ChannelLabel({
   overview,

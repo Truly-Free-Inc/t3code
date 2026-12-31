@@ -79,11 +79,13 @@ export function useLaterMessages(environmentId: EnvironmentId) {
 export function usePingLaterSync({
   environmentId,
   scope,
+  me,
   activity,
   local,
 }: {
   environmentId: EnvironmentId;
   scope: string;
+  me: string;
   activity: PingActivity;
   local: readonly SavedMessagingItem[];
 }) {
@@ -119,7 +121,7 @@ export function usePingLaterSync({
       const key = scope + ":" + input.doc;
       if (importing.current.has(key)) return;
       importing.current.add(key);
-      const batch: PingStateUpdate = { ...input, import: true };
+      const batch: PingStateUpdate = { ...input, me, import: true };
       if (!input.changes.length || (await save(batch))) done(true);
       else importing.current.delete(key);
     };
@@ -150,6 +152,7 @@ export function usePingLaterSync({
       );
   }, [
     scope,
+    me,
     items,
     writing,
     sync,

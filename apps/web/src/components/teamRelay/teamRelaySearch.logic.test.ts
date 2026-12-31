@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { excerptAround, highlightParts, plainSnippet } from "./teamRelaySearch.logic";
+import {
+  excerptAround,
+  highlightParts,
+  plainSnippet,
+} from "@t3tools/client-runtime/state/ping-search";
 
 describe("plainSnippet", () => {
   it("strips emphasis, code, headings, lists, quotes and links into one line", () => {

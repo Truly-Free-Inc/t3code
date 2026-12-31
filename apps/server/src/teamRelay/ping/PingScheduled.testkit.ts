@@ -26,6 +26,7 @@ export const openComputer = (
     readonly features?: Partial<PingFeatures>;
     readonly files?: Map<string, Uint8Array>;
     readonly isDiskFull?: () => boolean;
+    readonly beforeWrite?: (name: string) => Effect.Effect<unknown>;
   } = {},
 ) => {
   const files = options.files ?? new Map<string, Uint8Array>();
@@ -37,7 +38,7 @@ export const openComputer = (
       teamRelayUrl: RELAY_URL,
       pingFeatures: options.features ?? ALL_ON,
     }),
-    memorySecrets(files, options.isDiskFull),
+    memorySecrets(files, options.isDiskFull, options.beforeWrite),
   );
   return PingState.layer.pipe(
     Layer.provideMerge(TeamRelayChat.layer),
