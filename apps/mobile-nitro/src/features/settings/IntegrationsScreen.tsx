@@ -39,7 +39,7 @@ export function IntegrationsScreen() {
       <Note>
         {m(
           msg(
-            "Connect your Slack through TruSphere so your personal bots can read your DMs, group DMs, channels, threads, and mentions, and send replies when you ask in a live chat.",
+            "Connect Slack through TruSphere to read DMs, channels, threads, and mentions in your private Hub threads, including chats with personal bots. You confirm each message before The Hub sends it.",
           ),
         )}
       </Note>
@@ -127,7 +127,7 @@ function EnvironmentIntegrations(props: {
   const confirmDisconnect = async () => {
     const choice = await showAlert(
       m(msg("Disconnect Slack?")),
-      m(msg("Your personal bots will stop reading Slack and all routine switches will turn off.")),
+      m(msg("The Hub will lose access to your Slack account and turn off all routine switches.")),
       [
         { title: m(msg("Cancel")), style: "cancel" },
         { title: m(msg("Disconnect")), style: "destructive" },
@@ -227,7 +227,7 @@ function EnvironmentIntegrations(props: {
           title={m(msg("Routine Slack access"))}
           footer={m(
             msg(
-              "Routines can only read Slack, never send messages. Team bots and shared threads never have access.",
+              "Choose which personal bots can read Slack during scheduled routines. Routines can’t send messages. Team bots and shared threads never have access.",
             ),
           )}
           separated

@@ -1,6 +1,6 @@
 # Personal Slack (through TruSphere)
 
-Connect your Slack account in **Settings → Integrations → Slack** so your own personal bots can read your DMs, group DMs, channels, threads, and mentions, and send replies when you ask in a live chat.
+Connect your Slack account in **Settings → Integrations → Slack** to read DMs, group DMs, channels, threads, and mentions in your private Hub threads. You can ask directly in a regular thread or in a private chat with your personal bot.
 
 The Hub never holds a Slack token or registers its own Slack app. Sign-in and every Slack request go through your TruSphere server using TruSphere's shared Slack app.
 
@@ -27,8 +27,8 @@ By default, scheduled routines (such as Inbox Triage) cannot read Slack. Under *
 
 ## Sending messages
 
-In a live chat turn with your personal bot, you can ask it to post a message or reply in a thread. The Hub always asks you to confirm the destination and full message text before posting as you, and passes an idempotency key so retries cannot double-post.
+In a live private chat, ask The Hub to post a Slack message or reply in a Slack thread. The Hub always asks you to confirm the destination and full message text before posting as you, and passes an idempotency key so retries cannot double-post.
 
 ## Privacy and sharing
 
-Personal Slack tools never run in threads shared with guests or over Team Relay (Ping), and any thread (or fork or moved copy of a thread) that reads personal Slack messages cannot be shared with a guest or over Team Relay later.
+Only you can start a Slack request in a regular thread. Scheduled tasks, subagents, forks, team bots, and threads shared with guests or over Ping cannot use personal Slack. Once a thread reads Slack, you can’t share it, its forks, or its moved copies with guests or over Ping.

@@ -144,7 +144,7 @@ function EnvironmentSlackSettings({
   const confirmDisconnect = () => {
     Alert.alert(
       gt`Disconnect Slack?`,
-      gt`Your personal bots will stop reading Slack and all routine switches will turn off.`,
+      gt`The Hub will lose access to your Slack account and turn off all routine switches.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         { text: gt`Disconnect`, style: "destructive", onPress: () => act("disconnect") },
@@ -203,7 +203,7 @@ function EnvironmentSlackSettings({
     <View className="gap-4">
       <SettingsSection
         title={title}
-        footer={gt`Connect your Slack through TruSphere so your personal bots can read your DMs, group DMs, channels, threads, and mentions, and send replies when you ask in a live chat.`}
+        footer={gt`Connect Slack through TruSphere to read DMs, channels, threads, and mentions in your private Hub threads, including chats with personal bots. You confirm each message before The Hub sends it.`}
       >
         <View className="gap-3 px-4 py-3">
           <Text className="text-sm text-foreground">{statusText}</Text>
@@ -256,7 +256,7 @@ function EnvironmentSlackSettings({
       {writable && status?.connected && (
         <SettingsSection
           title={gt`Routine Slack access`}
-          footer={gt`Routines can only read Slack, never send messages. Team bots and shared threads never have access.`}
+          footer={gt`Choose which personal bots can read Slack during scheduled routines. Routines can’t send messages. Team bots and shared threads never have access.`}
         >
           {personalBots.length === 0 ? (
             <View className="px-4 py-3">

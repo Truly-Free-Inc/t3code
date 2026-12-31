@@ -3831,7 +3831,7 @@ describe("Thread invites", () => {
           const msgId = MessageId.make("msg-ping-slack");
           const nowIso = "2026-12-28T22:00:00.000Z";
 
-          const seedBotThread = (
+          const seedThread = (
             targetThreadId: ThreadId,
             forkedFrom: {
               readonly type: "run";
@@ -3860,6 +3860,7 @@ describe("Thread invites", () => {
                   ${nowIso}, ${nowIso}, NULL, NULL
                 )
               `;
+              if (targetThreadId === readThreadId) return;
               yield* sql`
                 INSERT OR IGNORE INTO bot (
                   bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
@@ -3881,10 +3882,10 @@ describe("Thread invites", () => {
               `;
             });
 
-          yield* seedBotThread(readThreadId);
-          yield* seedBotThread(forkThreadId, { type: "run", threadId: readThreadId, runId });
-          yield* seedBotThread(sharedThreadId);
-          yield* seedBotThread(invitedThreadId);
+          yield* seedThread(readThreadId);
+          yield* seedThread(forkThreadId, { type: "run", threadId: readThreadId, runId });
+          yield* seedThread(sharedThreadId);
+          yield* seedThread(invitedThreadId);
 
           const callSlackList = (targetThreadId: ThreadId) =>
             Effect.gen(function* () {
@@ -3903,7 +3904,9 @@ describe("Thread invites", () => {
                         environmentId: EnvironmentId.make("env-local"),
                         requestNamespace: "session:ping-slack",
                         client: undefined,
-                        capabilities: new Set(["bot"] as const),
+                        capabilities: new Set(
+                          targetThreadId === readThreadId ? [] : (["bot"] as const),
+                        ),
                         bots: true,
                         issuedAt: 0,
                         thread: {
@@ -4012,6 +4015,7 @@ describe("Thread invites", () => {
             subjectId: "p-bob",
             level: "prompt",
           });
+          expect(host.isThreadMirrored(sharedThreadId)).toBe(true);
           const sharedReadOutcome = yield* callSlackList(sharedThreadId);
           expect(sharedReadOutcome.isFailure).toBe(true);
 

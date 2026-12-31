@@ -146,7 +146,7 @@ function SlackConnection({ environmentId }: { readonly environmentId: Environmen
       <SettingsRow
         serverScoped
         title={gt`Personal Slack`}
-        description={gt`Connect your Slack through TruSphere so your personal bots can read your DMs, group DMs, channels, threads, and mentions, and send replies when you ask in a live chat.`}
+        description={gt`Connect Slack through TruSphere to read DMs, channels, threads, and mentions in your private Hub threads, including chats with personal bots. You confirm each message before The Hub sends it.`}
         status={
           <div role="status">
             {!allowed ? (
@@ -213,7 +213,7 @@ function SlackConnection({ environmentId }: { readonly environmentId: Environmen
                 <ConfirmActionButton
                   label={gt`Disconnect`}
                   title={gt`Disconnect Slack?`}
-                  description={gt`Your personal bots will stop reading Slack and every routine switch will turn off.`}
+                  description={gt`The Hub will lose access to your Slack account and turn off all routine switches.`}
                   confirmVariant="destructive"
                   disabled={busy}
                   onConfirm={() => act("disconnect")}
@@ -240,7 +240,7 @@ function SlackConnection({ environmentId }: { readonly environmentId: Environmen
           id="slack-routines"
           serverScoped
           title={gt`Routine Slack access`}
-          description={gt`Choose which of your personal bots may read your Slack during scheduled routines (such as Inbox Triage). Routines can never send Slack messages, and team bots or shared threads never have access.`}
+          description={gt`Choose which personal bots can read Slack during scheduled routines. Routines can’t send messages. Team bots and shared threads never have access.`}
         >
           {personalBots.length === 0 ? (
             <span className="text-xs text-muted-foreground">

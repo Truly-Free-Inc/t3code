@@ -123,7 +123,7 @@ const SlackGetStatusTool = Tool.make(SLACK_GET_STATUS_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.rootThreadsOnly);
 
 const SlackListConversationsTool = Tool.make(SLACK_LIST_CONVERSATIONS_TOOL, {
   description:
@@ -158,7 +158,7 @@ const SlackListConversationsTool = Tool.make(SLACK_LIST_CONVERSATIONS_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.rootThreadsOnly);
 
 const SlackReadHistoryTool = Tool.make(SLACK_READ_HISTORY_TOOL, {
   description:
@@ -200,7 +200,7 @@ const SlackReadHistoryTool = Tool.make(SLACK_READ_HISTORY_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.rootThreadsOnly);
 
 const SlackReadRepliesTool = Tool.make(SLACK_READ_REPLIES_TOOL, {
   description:
@@ -245,7 +245,7 @@ const SlackReadRepliesTool = Tool.make(SLACK_READ_REPLIES_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.rootThreadsOnly);
 
 const SlackSearchMessagesTool = Tool.make(SLACK_SEARCH_MESSAGES_TOOL, {
   description:
@@ -290,7 +290,7 @@ const SlackSearchMessagesTool = Tool.make(SLACK_SEARCH_MESSAGES_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.rootThreadsOnly);
 
 const SlackSendMessageTool = Tool.make(SLACK_SEND_MESSAGE_TOOL, {
   description:
@@ -324,7 +324,7 @@ const SlackSendMessageTool = Tool.make(SLACK_SEND_MESSAGE_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.rootThreadsOnly);
 
 export const PersonalSlackToolkit = Toolkit.make(
   SlackGetStatusTool,

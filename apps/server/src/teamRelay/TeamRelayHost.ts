@@ -89,6 +89,8 @@ export class TeamRelayHost extends Context.Service<
     readonly groupIdOf: (threadId: ThreadId) => Effect.Effect<string, TeamRelayError>;
     /** The local thread a channel of this host mirrors, if it is one. */
     readonly threadOf: (groupId: string) => Effect.Effect<ThreadId | undefined, TeamRelayError>;
+    /** Local discovery hint only. Authorize with isThreadShared, which also checks the relay. */
+    readonly isThreadMirrored: (threadId: ThreadId) => boolean;
     /** True when this host mirrors `threadId` on Team Relay (direct share or invite). */
     readonly isThreadShared: (threadId: ThreadId) => Effect.Effect<boolean, TeamRelayError>;
   }
@@ -921,7 +923,12 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const isThreadMirrored = (threadId: ThreadId) =>
+    sharingInFlight.has(threadId) ||
+    (current !== null && current.threads.has(threadGroupId(current.connection.pubkey, threadId)));
+
   return TeamRelayHost.of({
+    isThreadMirrored,
     sharing,
     peopleCandidates,
     shareAction,
