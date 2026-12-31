@@ -18,10 +18,13 @@ import {
   classifyDraftSaveFailure,
   clearSubmittedDraft,
   collectNewDueAnnouncements,
+  createComposerSubmitStore,
+  createPreSnapshotDraftStore,
   dueLaterReminders,
   phoneDraftImport,
   phoneLaterImport,
   reconcileLocalDraftsAfterImport,
+  reconcilePendingPhoneDrafts,
 } from "./pingLaterDrafts.logic.ts";
 import { buildNitroPingList, type NitroPingFlags } from "./pingNitroInbox.ts";
 import { accountConversationKeys } from "./pingSidebarStorage.logic.ts";
@@ -265,6 +268,96 @@ describe("Drafts one-time import and conflict preservation", () => {
     expect(reconciled.conflicts.map((c) => c.key)).toEqual(["g:general"]);
   });
 
+  it("never resurrects a deleted desktop draft across sync off -> phone draft -> desktop delete -> sync on (C1)", async () => {
+    const activityDrafts = new Map<string, PingDraft>();
+    const preSnapshot = createPreSnapshotDraftStore();
+    const firstDraft: PingDraft = { text: "offline phone text", attachments: [], picked: [] };
+    const secondDraft: PingDraft = { text: "brand new typing", attachments: [], picked: [] };
+    activityDrafts.set("g:general", firstDraft);
+    activityDrafts.set("g:in-flight", firstDraft);
+
+    // Desktop deleted g:general (tombstone) while sync was off; g:in-flight has no server entry yet.
+    const entries: PingStateEntries<"drafts"> = {
+      "g:general": { id: "g:general", value: null, updatedAt: NOW_MS - 1_000 },
+    };
+
+    // Leftover phone draft in activity.drafts must NOT appear as pre-snapshot typing.
+    expect(preSnapshot.get("scope-1:g:general")).toBeUndefined();
+
+    const savedUpdates: Array<ReadonlyArray<{ readonly id: string; readonly value: unknown }>> = [];
+    const conflicts: Array<{ readonly id: string; readonly text: string }> = [];
+
+    const result = await reconcilePendingPhoneDrafts({
+      drafts: activityDrafts,
+      entries,
+      now: NOW_MS,
+      saveImport: async (input) => {
+        savedUpdates.push(input.changes);
+        // Simulate the user overwriting g:in-flight locally while the import RPC is in flight.
+        activityDrafts.set("g:in-flight", secondDraft);
+        return {
+          "g:in-flight": {
+            id: "g:in-flight",
+            value: input.changes[0]!.value,
+            updatedAt: NOW_MS,
+          },
+        };
+      },
+      recordConflict: (id, wire) => conflicts.push({ id, text: wire.text }),
+    });
+
+    expect(result).toBe("reconciled");
+    // Must NEVER send g:general over the desktop deletion tombstone!
+    expect(savedUpdates).toHaveLength(1);
+    expect(savedUpdates[0]?.map((c) => c.id)).toEqual(["g:in-flight"]);
+    // g:general becomes a conflict choice ("Save mine / Use synced") and its old local entry is removed.
+    expect(conflicts).toEqual([{ id: "g:general", text: "offline phone text" }]);
+    expect(activityDrafts.has("g:general")).toBe(false);
+    // g:in-flight was replaced locally while in flight, so the newer local object MUST NOT be deleted!
+    expect(activityDrafts.get("g:in-flight")).toBe(secondDraft);
+  });
+
+  it("keeps the send/schedule lock across unmount+remount and never clears newer text (C2)", () => {
+    const store = createComposerSubmitStore();
+    const place = "env-1:me:g:general";
+    const notifications: boolean[] = [];
+    const unsubscribe = store.subscribe(() => notifications.push(store.isSubmitting(place)));
+
+    try {
+      // 1. Start slow schedule on initial mount.
+      const first = store.beginSubmit(place);
+      expect(first).not.toBeNull();
+      expect(store.isSubmitting(place)).toBe(true);
+
+      // 2. User switches to Files tab and back (new composer instance reads same store).
+      expect(store.isSubmitting(place)).toBe(true);
+      // Second schedule attempt on the remounted composer MUST be blocked!
+      expect(store.beginSubmit(place)).toBeNull();
+
+      // 3. User edits text on the remounted composer while the slow schedule is still in flight.
+      store.noteEdit(place);
+
+      // 4. Slow 1st schedule finishes: revision changed, so newer text MUST NOT be cleared!
+      expect(store.isCurrentRevision(place, first!.revision)).toBe(false);
+      const patch = clearSubmittedDraft(
+        { text: "typed after remount", picked: [], attachments: [] },
+        {
+          text: "typed after remount",
+          attachmentShas: new Set(),
+          clearAttachments: true,
+          revisionMatches: store.isCurrentRevision(place, first!.revision),
+        },
+      );
+      expect(patch.text).toBeUndefined();
+
+      store.endSubmit(place);
+      expect(store.isSubmitting(place)).toBe(false);
+      expect(notifications).toEqual([true, false]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("keeps a draft queued on a wrong-account refusal while preserving the captured me (B2)", async () => {
     expect(
       classifyDraftSaveFailure(new TeamRelayError({ reason: "conflict", detail: "stale" })),
@@ -471,6 +564,66 @@ describe("In-app reminder and failed scheduled send delivery", () => {
     });
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ kind: "reminder", text: "Follow up" });
+  });
+
+  it("records reminders and failed scheduled sends that came due while Do Not Disturb is on as seen so they never replay afterwards (C5)", () => {
+    const subscribedAt = NOW_MS;
+    const seenReminders = new Map<string, number>();
+    const announcedScheduled = new Set<string>();
+    const later: PingStateEntries<"later"> = {
+      "dnd-rem": {
+        id: "dnd-rem",
+        value: {
+          conversationKey: "g:general",
+          eventId: "dnd-rem",
+          text: "Quiet reminder",
+          createdAt: NOW_MS - 10_000,
+          state: "in_progress",
+          remindAt: NOW_MS + 1_000,
+          notifiedBy: ME,
+        },
+        updatedAt: subscribedAt + 1_000,
+      },
+    };
+    const scheduled: PingStateEntries<"scheduled"> = {
+      "dnd-fail": {
+        id: "dnd-fail",
+        value: {
+          groupId: "general",
+          content: "Quiet failed post",
+          attachments: [],
+          sendAt: NOW_MS + 500,
+          state: "failed",
+          hostKey: ME,
+          error: "Offline",
+        },
+        updatedAt: subscribedAt + 2_000,
+      },
+    };
+
+    // While Do Not Disturb is on, nothing is announced, AND both items are recorded as seen.
+    const whileDnd = collectNewDueAnnouncements({
+      me: ME,
+      subscribedAt,
+      doNotDisturb: true,
+      later,
+      scheduled,
+      seenReminders,
+      announcedScheduled,
+    });
+    expect(whileDnd).toEqual([]);
+
+    // Once Do Not Disturb turns off, previously due items must NOT pop up.
+    const afterDnd = collectNewDueAnnouncements({
+      me: ME,
+      subscribedAt,
+      doNotDisturb: false,
+      later,
+      scheduled,
+      seenReminders,
+      announcedScheduled,
+    });
+    expect(afterDnd).toEqual([]);
   });
 });
 

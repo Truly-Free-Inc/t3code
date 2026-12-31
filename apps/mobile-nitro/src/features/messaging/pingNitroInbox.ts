@@ -132,6 +132,7 @@ export function buildNitroPingList(input: {
   readonly openSearch?: (() => void) | undefined;
   readonly openSwitcher?: (() => void) | undefined;
   readonly openNotifySettings?: (() => void) | undefined;
+  readonly draftConversations?: ReadonlySet<string> | undefined;
   readonly linkPreviewsSetting?:
     | {
         readonly enabled: boolean;
@@ -327,7 +328,7 @@ export function buildNitroPingList(input: {
 
   const grouped = filter === "all" || filter === "unread" || filter === "mentions";
   const list = filter === "unread" ? unread : filter === "mentions" ? mentions : rows;
-  const draftKeys = new Set(recent.drafts.map((entry) => entry.key));
+  const draftKeys = input.draftConversations ?? new Set(recent.drafts.map((entry) => entry.key));
   const groups = grouped
     ? groupPingRows(list, layout, {
         searching: !!query.trim() || filter !== "all",

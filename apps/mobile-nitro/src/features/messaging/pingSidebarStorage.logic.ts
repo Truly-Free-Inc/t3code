@@ -49,10 +49,18 @@ export function nitroSyncedInboxRows(
   pings: Readonly<Record<string, number>> | undefined,
   muted: ReadonlyMap<string, boolean> | undefined,
   selected: string | null = null,
-): readonly (PingRow & { readonly fresh: boolean })[] {
+  mutedMentions = false,
+): readonly (PingRow & { readonly fresh: boolean; readonly mutedMentions?: boolean })[] {
   const byKey = new Map(phoneRows.map((row) => [row.key, row]));
   const seen = new Set<string>();
-  const active = pingSidebarRows(overview, overrides, selected, pings, muted).flatMap((shared) => {
+  const active = pingSidebarRows(
+    overview,
+    overrides,
+    selected,
+    pings,
+    muted,
+    mutedMentions,
+  ).flatMap((shared) => {
     const phone = byKey.get(shared.key);
     if (!phone) return [];
     seen.add(shared.key);
@@ -60,6 +68,7 @@ export function nitroSyncedInboxRows(
       {
         ...phone,
         muted: shared.muted,
+        ...(shared.mutedMentions ? { mutedMentions: true } : undefined),
         unreadCount: shared.unreadCount,
         mentionCount: shared.mentionCount,
         fresh: shared.fresh,
@@ -74,6 +83,7 @@ export function nitroSyncedInboxRows(
     .map((row) => ({
       ...row,
       muted: muted?.get(row.key) ?? overrides[row.key] === "nothing",
+      ...(mutedMentions ? { mutedMentions: true } : undefined),
       fresh: false,
     }));
   return [...active, ...archived];

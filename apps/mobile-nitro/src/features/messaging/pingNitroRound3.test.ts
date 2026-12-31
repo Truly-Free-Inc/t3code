@@ -19,6 +19,7 @@ import { pingInbox } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { PingStateEntries } from "@t3tools/contracts/pingState";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import type { TeamRelayPersonCard } from "@t3tools/contracts/teamRelayPeople";
+import { pingKeywordMatcher } from "@t3tools/shared/pingKeywords";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -28,10 +29,17 @@ import {
   registerHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.logic.ts";
 import { buildNitroPingList, type NitroPingFlags } from "./pingNitroInbox.ts";
-import { formatPingQuietLabel, initialPingSearchQuery } from "./pingRound3.logic.ts";
+import {
+  formatPingQuietLabel,
+  initialPingSearchQuery,
+  locateConversationMessage,
+  matchedPingKeywords,
+  shouldUseServerPingSearch,
+} from "./pingRound3.logic.ts";
 import {
   applySyncedMutedOverrides,
   createImportedScopesStore,
+  nitroSyncedInboxRows,
   runOneTimeMutesImport,
   runOneTimeSidebarImport,
 } from "./pingSidebarStorage.logic.ts";
@@ -168,6 +176,58 @@ describe("Ping Round 3: Search filters and chips", () => {
     expect(
       pingSuggestions("in:#gen", choices, inParsed.chips, "2026-06-10").length,
     ).toBeGreaterThan(0);
+
+    // Confidential DMs (groupId === null) must stay on local phone search, never hit server (C3).
+    expect(shouldUseServerPingSearch(true, null)).toBe(false);
+    expect(shouldUseServerPingSearch(true, "general")).toBe(true);
+    expect(shouldUseServerPingSearch(false, "general")).toBe(false);
+  });
+
+  it("locates a thread reply both from channel view and when already inside the thread (C6)", () => {
+    const merged = [
+      {
+        kind: "message" as const,
+        id: "root-1",
+        message: {
+          id: "root-1",
+          author: ALICE,
+          content: "Thread starter",
+          createdAt: NOW_SEC - 60,
+          edited: false,
+          attachments: [],
+        },
+      },
+      {
+        kind: "message" as const,
+        id: "reply-1",
+        message: {
+          id: "reply-1",
+          author: BOB,
+          content: "Thread reply",
+          createdAt: NOW_SEC - 30,
+          edited: false,
+          attachments: [],
+          rootId: "root-1",
+        },
+      },
+    ];
+    expect(locateConversationMessage(merged, null, "reply-1")).toEqual({
+      _tag: "thread",
+      rootId: "root-1",
+    });
+    expect(locateConversationMessage(merged, "root-1", "reply-1")).toEqual({
+      _tag: "channel",
+    });
+    expect(locateConversationMessage(merged, "root-1", "missing")).toBeNull();
+  });
+
+  it("extracts deduplicated matched keywords via shared pingKeywordMatcher (C8)", () => {
+    const matcher = pingKeywordMatcher(["deploy", "outage"]);
+    expect(matchedPingKeywords("Ready to deploy after DEPLOY fixes outage", matcher)).toEqual([
+      "deploy",
+      "outage",
+    ]);
+    expect(matchedPingKeywords("No matches here", matcher)).toEqual([]);
   });
 });
 
@@ -325,10 +385,38 @@ describe("Ping Round 3: Notifications settings, mutes-only import, and unread co
     expect(formatPingQuietLabel({ keywords: [] }, NOW_MS, stubM)).toBeNull();
   });
 
-  it("makes unread counts follow synced mutes even when only notifications is on", () => {
-    const overview = makeOverview();
-    const effectiveOverrides = applySyncedMutedOverrides({}, new Map([["g:general", true]]));
-    const rows = pingInbox(
+  it("keeps muted mentions in Unreads while excluding plain muted unreads (C4)", () => {
+    const overview: TeamRelayChatOverview = {
+      ...makeOverview(),
+      channels: [
+        {
+          groupId: "general",
+          name: "general",
+          kind: "public",
+          member: true,
+          members: [ME, ALICE, BOB],
+          lastActivityAt: NOW_SEC - 60,
+          unreadCount: 3,
+          mentionCount: 1,
+        },
+        {
+          groupId: "eng",
+          name: "engineering",
+          kind: "public",
+          member: true,
+          members: [ME, ALICE],
+          lastActivityAt: NOW_SEC - 120,
+          unreadCount: 4,
+          mentionCount: 0,
+        },
+      ],
+    };
+    const muted = new Map([
+      ["g:general", true],
+      ["g:eng", true],
+    ]);
+    const effectiveOverrides = applySyncedMutedOverrides({}, muted);
+    const rawRows = pingInbox(
       overview,
       null,
       NOW_MS,
@@ -337,14 +425,20 @@ describe("Ping Round 3: Notifications settings, mutes-only import, and unread co
       "You",
       "Attachment",
     ).flatMap((group) => group.rows);
-    const general = rows.find((row) => row.key === "g:general");
+
+    const syncedRows = nitroSyncedInboxRows(overview, rawRows, {}, undefined, muted, null, true);
+    const general = syncedRows.find((row) => row.key === "g:general");
+    const eng = syncedRows.find((row) => row.key === "g:eng");
     expect(general?.muted).toBe(true);
-    expect(isPingRowUnread(general!)).toBe(false);
+    expect(general?.mutedMentions).toBe(true);
+    expect(isPingRowUnread(general!)).toBe(true);
+    expect(eng?.muted).toBe(true);
+    expect(isPingRowUnread(eng!)).toBe(false);
 
     const registry = AtomRegistry.make();
     const activity = registry.get(pingActivity(pingScope("env-r3-mute", ME)));
     const list = buildNitroPingList({
-      rows,
+      rows: syncedRows,
       overview,
       layout: EMPTY_LAYOUT,
       synced: null,
@@ -366,7 +460,7 @@ describe("Ping Round 3: Notifications settings, mutes-only import, and unread co
       markAllRead: () => undefined,
       openEmojiAdmin: () => undefined,
     });
-    expect(list.actions.find((action) => action.id === "unread")?.title).toBe("Unreads · 0");
+    expect(list.actions.find((action) => action.id === "unread")?.title).toBe("Unreads · 1");
   });
 });
 

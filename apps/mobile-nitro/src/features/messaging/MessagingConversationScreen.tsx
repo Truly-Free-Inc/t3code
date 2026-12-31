@@ -90,6 +90,8 @@ import { PingHuddleHeaderBanner } from "./PingHuddleBanner.tsx";
 import { useNitroLaterMessages } from "./pingLaterSync.ts";
 import { useNitroPingLinkPreviews } from "./PingLinkPreviewsView.tsx";
 import { PingMessageBlock } from "./PingMessageBlock.tsx";
+import { useNitroPingKeywords } from "./PingNotifySettingsView.tsx";
+import { shouldUseServerPingSearch } from "./pingRound3.logic.ts";
 import { initialPingSearchQuery, PingSearchView } from "./PingSearchView.tsx";
 import { PingSwitcherView, useRememberRecentPing } from "./PingSwitcherView.tsx";
 import {
@@ -181,6 +183,7 @@ function Conversation(props: {
   const messageActionsOn = usePingFeature(environmentId, "messageActions");
   const huddlesOn = usePingFeature(environmentId, "huddles");
   const searchOn = usePingFeature(environmentId, "search");
+  const notificationsOn = usePingFeature(environmentId, "notifications");
   const isOrgAdmin = useIsPingOrgAdmin(environmentId);
   const laterMessages = useNitroLaterMessages(environmentId);
   const linkPreviews = useNitroPingLinkPreviews(environmentId, conversation);
@@ -252,6 +255,10 @@ function Conversation(props: {
   const [openedReadCursor] = useState(() => channel?.readCursor);
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
+  const canServerSearch = shouldUseServerPingSearch(searchOn, groupId);
+  const keywordMatcher = useNitroPingKeywords(environmentId, notificationsOn && !confidential);
+  if (!canServerSearch && searchOverlay !== null) setSearchOverlay(null);
+  if (!searchOn && switcherOpen) setSwitcherOpen(false);
   const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
   const items = mergeConversation(newest === null ? older : [newest, ...older], live);
   const lastPage = older.at(-1) ?? newest;
@@ -376,7 +383,7 @@ function Conversation(props: {
       navigation.replace("MessagingConversation", { environmentId, conversationKey }),
     onOpenNewMessage: () => navigation.navigate("NewMessage", { environmentId }),
     onOpenSearch: (searchQuery) => {
-      if (searchOn) {
+      if (canServerSearch) {
         setSearchOverlay({
           initialQuery: initialPingSearchQuery({
             overview,
@@ -430,19 +437,20 @@ function Conversation(props: {
     else setFailure(m(msg("Couldn't load earlier messages.")));
   };
 
-  const openThread = (messageId: string) => {
+  const openThread = (threadRootId: string, targetMessageId?: string) => {
     if (!threadsOn) {
-      const item = items.find((entry) => entry.id === messageId);
+      const item = items.find((entry) => entry.id === threadRootId);
       activity.visitThread(
         props.conversationKey,
-        messageId,
+        threadRootId,
         item?.kind === "message" ? item.message.content : "",
       );
     }
     navigation.push("MessagingConversation", {
       environmentId,
       conversationKey: props.conversationKey,
-      thread: messageId,
+      thread: threadRootId,
+      ...(targetMessageId ? { messageId: targetMessageId } : {}),
     });
   };
 
@@ -463,7 +471,7 @@ function Conversation(props: {
       return;
     }
     if (target?._tag === "thread") {
-      openThread(target.rootId);
+      openThread(target.rootId, messageId);
       return;
     }
     showBriefToast(m(msg("Could not find that message in this conversation.")));
@@ -599,7 +607,7 @@ function Conversation(props: {
     );
   }
 
-  if (searchOverlay !== null && searchOn) {
+  if (searchOverlay !== null && canServerSearch) {
     return (
       <PingSearchView
         environmentId={environmentId}
@@ -659,7 +667,7 @@ function Conversation(props: {
           isMuted,
           isPinned,
           canSummarize,
-          searchOn,
+          searchOn: canServerSearch,
           threadFollowAvailable: openThreadFollow.available,
           threadFollowing: openThreadFollow.following,
           onOpenSettings: () => setSettingsOpen(true),
@@ -808,6 +816,8 @@ function Conversation(props: {
                 showAttachmentPreviews={showAttachmentPreviews}
                 linkPreviews={linkPreviews}
                 canHideLinkPreviews={!readOnly && !mustJoin && item.message.author === overview.me}
+                confidential={confidential}
+                keywordMatcher={keywordMatcher}
                 onRemind={
                   laterMessages.remind && !confidential
                     ? () =>

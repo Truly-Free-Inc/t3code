@@ -12,7 +12,11 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PingNotificationSchedule, PingStateEntries } from "@t3tools/contracts/pingState";
-import { cleanPingKeywords } from "@t3tools/shared/pingKeywords";
+import {
+  cleanPingKeywords,
+  pingKeywordMatcher,
+  type PingKeywordMatcher,
+} from "@t3tools/shared/pingKeywords";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type M } from "gt-i18n";
 import { useState } from "react";
@@ -36,6 +40,9 @@ import { formatPingQuietLabel } from "./pingRound3.logic.ts";
 import { showBriefToast, usePingServerConfig } from "./pingSidebarStorage.ts";
 
 const NO_NOTIFICATIONS = Atom.make((): PingStateEntries<"notifications"> | null => null);
+const NO_KEYWORDS = Atom.make(
+  (): { readonly value: { readonly words: ReadonlyArray<string> } } | null => null,
+);
 
 const PAUSE_PRESETS: ReadonlyArray<PingPausePreset> = [
   "30m",
@@ -97,7 +104,20 @@ function dayShortName(locale: string | undefined, day: number): string {
 
 export interface NitroPingNotifications {
   readonly prefs: PingNotificationPrefs;
-  readonly update: (patch: Parameters<typeof notificationPrefsChange>[0]) => void;
+  readonly update: (patch: Parameters<typeof notificationPrefsChange>[0]) => Promise<boolean>;
+}
+
+/** Shared keyword matcher for message highlighting when `notifications` is on (C8). */
+export function useNitroPingKeywords(
+  environmentId: EnvironmentId,
+  enabled: boolean,
+): PingKeywordMatcher | null {
+  const entry = useAtomValue(
+    enabled
+      ? teamRelayEnvironment.pingEntry(environmentId, "notifications", "keywords")
+      : NO_KEYWORDS,
+  );
+  return entry ? pingKeywordMatcher(entry.value.words) : null;
 }
 
 /**
@@ -116,22 +136,21 @@ export function useNitroPingNotifications(
   if (!on || !entries) return null;
   return {
     prefs: readPingNotificationPrefs(entries),
-    update: (patch) => {
+    update: async (patch) => {
       const changes = notificationPrefsChange(patch);
-      if (changes.length === 0) return;
-      void runAtomCommand(
+      if (changes.length === 0) return true;
+      const result = await runAtomCommand(
         appAtomRegistry,
         teamRelayEnvironment.updatePingState,
         { environmentId, input: { doc: "notifications", changes } },
         { reportFailure: false },
-      ).then((result) => {
-        if (result._tag !== "Success") {
-          showBriefToast(
-            teamRelayFailure(squashAtomCommandFailure(result)) ??
-              m(msg("Couldn't save your notification settings.")),
-          );
-        }
-      });
+      );
+      if (result._tag === "Success") return true;
+      showBriefToast(
+        teamRelayFailure(squashAtomCommandFailure(result)) ??
+          m(msg("Couldn't save your notification settings.")),
+      );
+      return false;
     },
   };
 }
@@ -265,13 +284,16 @@ export function PingNotifySettingsView(props: {
 
   const [keywordDraft, setKeywordDraft] = useState("");
   const [keywordInputKey, setKeywordInputKey] = useState(0);
+  const [savingKeyword, setSavingKeyword] = useState(false);
+  const [customZoneDraft, setCustomZoneDraft] = useState("");
+  const [customZoneInputKey, setCustomZoneInputKey] = useState(0);
 
   const quiet = pingQuiet(prefs, now);
   const paused = quiet?._tag === "paused";
   const quietLabel = formatPingQuietLabel(prefs, now, m);
 
   const changeSchedule = (patch: Partial<PingNotificationSchedule>) =>
-    update({ schedule: { ...(schedule ?? defaultWorkHours()), ...patch } });
+    void update({ schedule: { ...(schedule ?? defaultWorkHours()), ...patch } });
 
   const toggleDay = (day: number) => {
     const current = schedule ?? defaultWorkHours();
@@ -282,7 +304,8 @@ export function PingNotifySettingsView(props: {
   };
 
   const localZone = currentTimeZone();
-  const priorityZones = [...new Set([localZone, ...(schedule ? [schedule.timeZone] : [])])];
+  // Always include UTC even when `Intl.supportedValuesOf` is unavailable (C10).
+  const priorityZones = [...new Set([localZone, ...(schedule ? [schedule.timeZone] : []), "UTC"])];
   const allZones = (() => {
     try {
       const supported = (
@@ -295,11 +318,37 @@ export function PingNotifySettingsView(props: {
     }
   })();
 
-  const addKeywords = () => {
+  const applyCustomTimeZone = () => {
+    const typed = customZoneDraft.trim();
+    if (!typed) return;
+    try {
+      const normalized = Intl.DateTimeFormat("en", { timeZone: typed }).resolvedOptions().timeZone;
+      changeSchedule({ timeZone: normalized });
+      setCustomZoneDraft("");
+      setCustomZoneInputKey((current) => current + 1);
+    } catch {
+      showBriefToast(m(msg("Choose a valid time zone.")));
+    }
+  };
+
+  const addKeywords = async () => {
+    if (savingKeyword) return;
     const next = cleanPingKeywords([...keywords, ...keywordDraft.split(",")]);
-    setKeywordDraft("");
-    setKeywordInputKey((current) => current + 1);
-    if (next.length > keywords.length) update({ keywords: next });
+    if (next.length === keywords.length) {
+      setKeywordDraft("");
+      setKeywordInputKey((current) => current + 1);
+      return;
+    }
+    setSavingKeyword(true);
+    try {
+      // Clear the field only after the save actually succeeded (C7).
+      if (await update({ keywords: next })) {
+        setKeywordDraft("");
+        setKeywordInputKey((current) => current + 1);
+      }
+    } finally {
+      setSavingKeyword(false);
+    }
   };
 
   return (
@@ -477,6 +526,22 @@ export function PingNotifySettingsView(props: {
                     onSelect={(timeZone) => changeSchedule({ timeZone })}
                   />
                 </View>
+
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <TextInput
+                    key={customZoneInputKey}
+                    defaultValue={customZoneDraft}
+                    placeholder={m(msg("Or type a time zone (e.g. America/Detroit)"))}
+                    onTextChanged={(ev) => setCustomZoneDraft(ev.text)}
+                    layout={{ flex: 1, minHeight: 38 }}
+                  />
+                  <Button
+                    compact
+                    label={m(msg("Use time zone"))}
+                    disabled={!customZoneDraft.trim()}
+                    onPress={applyCustomTimeZone}
+                  />
+                </View>
               </View>
             ) : null}
           </View>
@@ -524,8 +589,8 @@ export function PingNotifySettingsView(props: {
                 compact
                 tone="primary"
                 label={m(msg({ context: "add a keyword to a list" })`Add`)}
-                disabled={!keywordDraft.trim()}
-                onPress={addKeywords}
+                disabled={savingKeyword || !keywordDraft.trim()}
+                onPress={() => void addKeywords()}
               />
             </View>
           </View>

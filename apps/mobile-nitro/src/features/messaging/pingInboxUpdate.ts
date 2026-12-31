@@ -8,7 +8,6 @@ import { nextPingRow } from "@t3tools/client-runtime/state/ping-sidebar";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isTeamRelayError, teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
-  channelTimeline,
   mergeConversation,
   messagingConversationLevel,
   newClientOperationId,
@@ -52,6 +51,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands.ts";
 import { flipConversationMute, updateConversationNotifyLevel } from "./messagingPrefsStore.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
+import { locateConversationMessage } from "./pingRound3.logic.ts";
 import {
   getDrawnPingSections,
   markAllPingRead,
@@ -177,7 +177,7 @@ export { buildThreadFollowIndex, threadFollowForMessage } from "./pingSidebarSto
 
 /**
  * Finds `messageId` in the already-loaded conversation pages, loading up to `maxPages` older
- * pages when needed. Returns whether the message is in the channel timeline, inside a thread, or
+ * pages when needed. Returns whether the message is in the open timeline, inside a thread, or
  * not found, along with any newly loaded pages to merge into state.
  */
 export async function findOrLoadConversationMessage(input: {
@@ -196,27 +196,13 @@ export async function findOrLoadConversationMessage(input: {
     | { readonly _tag: "thread"; readonly rootId: string }
     | null;
 }> {
-  const locate = (merged: ReadonlyArray<MessagingTimelineItem>) => {
-    const timeline = channelTimeline(merged);
-    if (timeline.some((entry) => entry.id === input.messageId)) {
-      return { _tag: "channel" as const };
-    }
-    const reply = merged.find(
-      (entry) => entry.kind === "message" && entry.message.id === input.messageId,
-    );
-    if (reply?.kind === "message" && reply.message.rootId) {
-      return { _tag: "thread" as const, rootId: reply.message.rootId };
-    }
-    return null;
-  };
-
   let pages = [...input.older];
   let page = pages.at(-1) ?? input.newest;
   let merged = mergeConversation(
     input.newest === null ? pages : [input.newest, ...pages],
     input.live,
   );
-  let target = locate(merged);
+  let target = locateConversationMessage(merged, input.rootId, input.messageId);
   let attempts = 0;
   const cap = input.maxPages ?? 8;
   const historyInput = {
@@ -249,7 +235,7 @@ export async function findOrLoadConversationMessage(input: {
       input.newest === null ? pages : [input.newest, ...pages],
       input.live,
     );
-    target = locate(merged);
+    target = locateConversationMessage(merged, input.rootId, input.messageId);
   }
 
   return { pages, target };

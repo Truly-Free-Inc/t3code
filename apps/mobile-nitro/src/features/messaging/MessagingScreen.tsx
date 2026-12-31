@@ -11,7 +11,6 @@ import {
   type PingRecipient,
   type PingRow,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
-import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -62,7 +61,11 @@ import { PingDraftsView } from "./PingDraftsView.tsx";
 import { PingFilesBrowserView } from "./PingFilesBrowserView.tsx";
 import { PingHuddleRowBadge } from "./PingHuddleBanner.tsx";
 import { PingLaterView } from "./PingLaterView.tsx";
-import { useNitroPingLaterSync, useNitroReminderDelivery } from "./pingLaterSync.ts";
+import {
+  useNitroDraftConversations,
+  useNitroPingLaterSync,
+  useNitroReminderDelivery,
+} from "./pingLaterSync.ts";
 import { buildNitroPingList, type NitroSectionEdit } from "./pingNitroInbox.ts";
 import {
   PingNotifySettingsView,
@@ -240,6 +243,13 @@ function ConversationInbox(props: {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [notifySettingsOpen, setNotifySettingsOpen] = useState(false);
 
+  // Close overlays immediately when their feature switch turns off so re-enabling won't reopen them (C11).
+  if (!flags.emoji && emojiAdminOpen) setEmojiAdminOpen(false);
+  if (!flags.search && searchOverlay !== null) setSearchOverlay(null);
+  if (!flags.search && switcherOpen) setSwitcherOpen(false);
+  if (!flags.notifications && notifySettingsOpen) setNotifySettingsOpen(false);
+  if (!flags.directory && filter === "people-directory") setFilter("all");
+
   usePingViewRequests((requested) => {
     setEmojiAdminOpen(false);
     setSearchOverlay(null);
@@ -265,7 +275,7 @@ function ConversationInbox(props: {
   };
 
   // Apply synced mutes to `pingInbox` so unread counts follow synced mutes even when only
-  // `notifications` is on (with `sidebar` off).
+  // `notifications` is on (with `sidebar` off), keeping muted mentions in Unreads (C4).
   const inboxPrefs = muteSynced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs;
   const rawRows = pingInbox(
     overview,
@@ -284,8 +294,12 @@ function ConversationInbox(props: {
         prefs.notifyOverrides,
         live?.pings,
         synced?.settings.muted,
+        null,
+        flags.notifications,
       )
-    : rawRows;
+    : flags.notifications
+      ? rawRows.map((row) => ({ ...row, mutedMentions: true }))
+      : rawRows;
 
   useNitroPingSidebarImport({
     environmentId,
@@ -297,9 +311,9 @@ function ConversationInbox(props: {
     overview,
   });
   useNitroPingLaterSync({ environmentId, scope, overview, activity, prefs });
-  const selfDoNotDisturb =
-    personPresence(overview.me, overview.people, live?.presence, now) === "dnd";
-  useNitroReminderDelivery(environmentId, overview.me, selfDoNotDisturb);
+  const doNotDisturb = config?.settings.messagingDoNotDisturb === true;
+  useNitroReminderDelivery(environmentId, overview.me, doNotDisturb);
+  const draftConversations = useNitroDraftConversations(environmentId, activity);
 
   const list = buildNitroPingList({
     rows: allRows,
@@ -340,6 +354,7 @@ function ConversationInbox(props: {
     openSearch: () => setSearchOverlay({}),
     openSwitcher: () => setSwitcherOpen(true),
     openNotifySettings: pingNotifications ? () => setNotifySettingsOpen(true) : undefined,
+    draftConversations,
     linkPreviewsSetting: {
       enabled: linkPreviewsEnabled,
       disabled: !canWriteSettings || linkPreviewsManaged,
@@ -654,6 +669,7 @@ function ConversationInbox(props: {
                         <ConversationRow
                           environmentId={environmentId}
                           row={row}
+                          hasDraft={draftConversations.has(row.key)}
                           onOpen={() => open(row.key)}
                         />
                       </ContextMenu>
@@ -726,10 +742,12 @@ function ConversationInbox(props: {
 function ConversationRow({
   environmentId,
   row,
+  hasDraft,
   onOpen,
 }: {
   readonly environmentId: EnvironmentId;
   readonly row: PingRow;
+  readonly hasDraft: boolean;
   readonly onOpen: () => void;
 }) {
   const theme = useTheme();
@@ -750,7 +768,11 @@ function ConversationRow({
         >
           {row.title + (row.joined ? "" : " · " + m(msg("Not joined")))}
         </Text>
-        {row.preview ? (
+        {hasDraft ? (
+          <Text numberOfLines={1} fontSize={13} color={theme.primary}>
+            {`✎ ${m(msg("Draft"))}`}
+          </Text>
+        ) : row.preview ? (
           <Text numberOfLines={1} fontSize={14} color={theme.muted}>
             {row.preview}
           </Text>

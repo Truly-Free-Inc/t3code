@@ -48,7 +48,7 @@ import type {
   TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import { msg } from "gt-i18n";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -67,7 +67,7 @@ import {
 } from "./MessagingComposerParts.tsx";
 import { teamRelayEnvironment } from "./messagingState.ts";
 import { pickAndUploadPingFile } from "./pingFilesTransfer.ts";
-import { clearSubmittedDraft } from "./pingLaterDrafts.logic.ts";
+import { composerSubmitStore } from "./pingLaterDrafts.logic.ts";
 import { pickPingDateTime, useNitroComposerDraft } from "./pingLaterSync.ts";
 import { showBriefToast } from "./pingSidebarStorage.ts";
 import type { PingCommandOutcome } from "./pingSlashCommands.tsx";
@@ -165,8 +165,10 @@ export function PingConversationComposer(props: {
       : [];
 
   const {
+    place,
     current: syncedDraft,
     changeDraft,
+    clearAfterSubmit,
     actions: laterActions,
     resolveConflict,
   } = useNitroComposerDraft({
@@ -178,8 +180,11 @@ export function PingConversationComposer(props: {
   });
 
   const [uploadingFile, setUploadingFile] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const submittingRef = useRef(false);
+  const submitting = useSyncExternalStore(
+    composerSubmitStore.subscribe,
+    () => composerSubmitStore.isSubmitting(place),
+    () => false,
+  );
   const [selectedBotCommandId, setSelectedBotCommandId] = useState<string | null>(null);
   const [operationId, setOperationId] = useState(newClientOperationId);
   const lastTypedSent = useRef(0);
@@ -326,7 +331,7 @@ export function PingConversationComposer(props: {
   };
 
   const scheduleSend = async () => {
-    if (submittingRef.current || groupId === null || confidential || editing !== null) return;
+    if (groupId === null || confidential || editing !== null) return;
     const submittedText = draft;
     const submittedAttachments = [...effectiveAttachments];
     const submittedShas = new Set(submittedAttachments.map((attachment) => attachment.sha256));
@@ -351,8 +356,8 @@ export function PingConversationComposer(props: {
       );
       return;
     }
-    submittingRef.current = true;
-    setSubmitting(true);
+    const ticket = composerSubmitStore.beginSubmit(place);
+    if (ticket === null) return;
     try {
       const sendAt = await pickPingDateTime({
         title: m(
@@ -393,13 +398,12 @@ export function PingConversationComposer(props: {
       if (!ok) return;
       setReplyingTo(null);
       setSelectedBotCommandId(null);
-      changeDraft((currentDraft) =>
-        clearSubmittedDraft(currentDraft, {
-          text: submittedText,
-          attachmentShas: submittedShas,
-          clearAttachments: filesOn,
-        }),
-      );
+      clearAfterSubmit({
+        text: submittedText,
+        attachmentShas: submittedShas,
+        clearAttachments: filesOn,
+        revision: ticket.revision,
+      });
       showBriefToast(
         m(
           msg`Scheduled for ${{
@@ -413,21 +417,19 @@ export function PingConversationComposer(props: {
         ),
       );
     } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      composerSubmitStore.endSubmit(place);
     }
   };
 
   const send = async () => {
-    if (submittingRef.current) return;
     const submittedText = draft;
     const submittedAttachments = [...effectiveAttachments];
     const submittedShas = new Set(submittedAttachments.map((attachment) => attachment.sha256));
     const submittedAlsoToChannel = alsoToChannel;
     let content = submittedText.trim();
     if (content.length === 0 && submittedAttachments.length === 0) return;
-    submittingRef.current = true;
-    setSubmitting(true);
+    const ticket = composerSubmitStore.beginSubmit(place);
+    if (ticket === null) return;
     try {
       if (editing !== null && groupId !== null) {
         const done = await runAction(
@@ -453,13 +455,12 @@ export function PingConversationComposer(props: {
         const outcome = await slashCommands.run(submittedText, pickedPeople);
         if (outcome?._tag === "keep") return;
         if (outcome?._tag === "done") {
-          changeDraft((currentDraft) =>
-            clearSubmittedDraft(currentDraft, {
-              text: submittedText,
-              attachmentShas: new Set(),
-              clearAttachments: false,
-            }),
-          );
+          clearAfterSubmit({
+            text: submittedText,
+            attachmentShas: new Set(),
+            clearAttachments: false,
+            revision: ticket.revision,
+          });
           return;
         }
         if (outcome) content = outcome.content;
@@ -534,17 +535,15 @@ export function PingConversationComposer(props: {
       });
       setReplyingTo(null);
       setSelectedBotCommandId(null);
-      changeDraft((currentDraft) =>
-        clearSubmittedDraft(currentDraft, {
-          text: submittedText,
-          attachmentShas: submittedShas,
-          clearAttachments: filesOn,
-        }),
-      );
+      clearAfterSubmit({
+        text: submittedText,
+        attachmentShas: submittedShas,
+        clearAttachments: filesOn,
+        revision: ticket.revision,
+      });
       setOperationId(newClientOperationId());
     } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      composerSubmitStore.endSubmit(place);
     }
   };
 
