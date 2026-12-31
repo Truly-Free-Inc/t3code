@@ -133,7 +133,6 @@ const speak = Effect.fn("speak")(function* (run: number) {
     (instructions) =>
       openChat(instructions).pipe(
         Effect.map((chat): UnsavedChat => ({
-          forget: chat.forget,
           ask: Effect.fnUntraced(function* (text) {
             requests += 1;
             const start = yield* at;

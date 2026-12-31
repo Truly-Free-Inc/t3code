@@ -887,8 +887,7 @@ connection drops, the session runs the earlier design for as long as needed:
   or a GPT mini through Codex. One warm, reused provider session, because agent providers cost
   seconds to start one (doc 20). Asking about once a second, and only while words change, is the
   usage control. A model that ignored the first words of a sentence tends to repeat that to its end,
-  so after such an answer the chat forgets all its turns before the next ask, which takes
-  milliseconds in both providers and makes that one answer slower. Haiku tends to hold back on words still marked tentative, so an utterance that ends
+  so the rules allow `ignore` only once a whole sentence has ended. Haiku tends to hold back on words still marked tentative, so an utterance that ends
   on such words gets one more ask.
 - **Nothing said is saved.** Asks carry the transcript, so they never go through a thread: thread
   messages, the event history and provider session files would all keep it. The provider session has

@@ -59,31 +59,27 @@ export const makeCodexUnsavedChat = Effect.fn("makeCodexUnsavedChat")(function* 
       const { config } = yield* client
         .request("config/read", { cwd })
         .pipe(Effect.mapError(unsavedChatError("Could not read Codex's settings.")));
-      const startThread = Effect.gen(function* () {
-        const { thread } = yield* client
-          .request("thread/start", {
-            ephemeral: true,
-            cwd,
-            model: modelSelection.model,
-            baseInstructions: instructions,
-            sandbox: "read-only",
-            approvalPolicy: "never",
-            config: {
-              web_search: "disabled",
-              features: Object.fromEntries(FEATURES_OFF.map((name) => [name, false])),
-              // Codex merges this table into the user's own, so each server is named.
-              mcp_servers: Object.fromEntries(
-                mcpServerNames(config).map((name) => [name, { enabled: false }]),
-              ),
-            },
-          })
-          .pipe(Effect.mapError(unsavedChatError("Codex could not start a conversation.")));
-        if (!thread.ephemeral || (thread.path ?? null) !== null) {
-          return yield* unsavedChatError("This Codex version saves the conversation.")();
-        }
-        return thread.id;
-      });
-      const threadId = yield* Ref.make(yield* startThread);
+      const { thread } = yield* client
+        .request("thread/start", {
+          ephemeral: true,
+          cwd,
+          model: modelSelection.model,
+          baseInstructions: instructions,
+          sandbox: "read-only",
+          approvalPolicy: "never",
+          config: {
+            web_search: "disabled",
+            features: Object.fromEntries(FEATURES_OFF.map((name) => [name, false])),
+            // Codex merges this table into the user's own, so each server is named.
+            mcp_servers: Object.fromEntries(
+              mcpServerNames(config).map((name) => [name, { enabled: false }]),
+            ),
+          },
+        })
+        .pipe(Effect.mapError(unsavedChatError("Codex could not start a conversation.")));
+      if (!thread.ephemeral || (thread.path ?? null) !== null) {
+        return yield* unsavedChatError("This Codex version saves the conversation.")();
+      }
 
       const turnId = yield* Ref.make("");
       const said = yield* Ref.make("");
@@ -92,19 +88,19 @@ export const makeCodexUnsavedChat = Effect.fn("makeCodexUnsavedChat")(function* 
           yield* Ref.set(said, "");
           const { turn } = yield* client
             .request("turn/start", {
-              threadId: yield* Ref.get(threadId),
+              threadId: thread.id,
               effort: "low",
               input: [{ type: "text", text }],
             })
             .pipe(Effect.mapError(unsavedChatError("Codex did not take the question.")));
           yield* Ref.set(turnId, turn.id);
         }),
-        interrupt: Effect.gen(function* () {
-          yield* client.request("turn/interrupt", {
-            threadId: yield* Ref.get(threadId),
-            turnId: yield* Ref.get(turnId),
-          });
-        }).pipe(Effect.ignore),
+        interrupt: Ref.get(turnId).pipe(
+          Effect.flatMap((id) =>
+            client.request("turn/interrupt", { threadId: thread.id, turnId: id }),
+          ),
+          Effect.ignore,
+        ),
       });
       yield* client.handleServerNotification("item/completed", ({ item }) =>
         item.type === "agentMessage" ? Ref.set(said, item.text) : Effect.void,
@@ -123,11 +119,7 @@ export const makeCodexUnsavedChat = Effect.fn("makeCodexUnsavedChat")(function* 
         Effect.catch(turns.stopped),
         Effect.forkScoped,
       );
-      const forget = Effect.gen(function* () {
-        const last = yield* Ref.getAndSet(threadId, yield* startThread);
-        yield* client.request("thread/unsubscribe", { threadId: last }).pipe(Effect.ignore);
-      });
-      return { ask: turns.ask, forget };
+      return { ask: turns.ask };
     },
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(FileSystem.FileSystem, fs),
