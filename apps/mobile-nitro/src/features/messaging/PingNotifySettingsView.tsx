@@ -32,18 +32,36 @@ import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { pickDate } from "../../ui/uikit.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
+import { formatPingQuietLabel } from "./pingRound3.logic.ts";
 import { showBriefToast, usePingServerConfig } from "./pingSidebarStorage.ts";
 
 const NO_NOTIFICATIONS = Atom.make((): PingStateEntries<"notifications"> | null => null);
 
-const PRESET_LABELS: Record<PingPausePreset, ReturnType<typeof msg>> = {
-  "30m": msg("For 30 minutes"),
-  "1h": msg("For 1 hour"),
-  "2h": msg("For 2 hours"),
-  "4h": msg("For 4 hours"),
-  tomorrow: msg("Until tomorrow morning"),
-  monday: msg("Until Monday morning"),
-};
+const PAUSE_PRESETS: ReadonlyArray<PingPausePreset> = [
+  "30m",
+  "1h",
+  "2h",
+  "4h",
+  "tomorrow",
+  "monday",
+];
+
+function pausePresetLabel(id: PingPausePreset, m: M): string {
+  switch (id) {
+    case "30m":
+      return m(msg("For 30 minutes"));
+    case "1h":
+      return m(msg("For 1 hour"));
+    case "2h":
+      return m(msg("For 2 hours"));
+    case "4h":
+      return m(msg("For 4 hours"));
+    case "tomorrow":
+      return m(msg("Until tomorrow morning"));
+    case "monday":
+      return m(msg("Until Monday morning"));
+  }
+}
 
 const WEEK = [0, 1, 2, 3, 4, 5, 6] as const;
 
@@ -75,32 +93,6 @@ function dayShortName(locale: string | undefined, day: number): string {
   return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
     Date.UTC(2024, 0, 7 + day),
   );
-}
-
-function formatPauseUntil(until: number, now: number): string {
-  const target = new Date(until);
-  const current = new Date(now);
-  return target.toDateString() === current.toDateString()
-    ? target.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : target.toLocaleString([], {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      });
-}
-
-/** "Paused until 5:00 PM", "Outside your notification schedule", or null while active. */
-export function formatPingQuietLabel(
-  prefs: PingNotificationPrefs,
-  now: number,
-  m: M,
-): string | null {
-  const quiet = pingQuiet(prefs, now);
-  if (quiet === null) return null;
-  if (quiet._tag === "schedule") return m(msg("Outside your notification schedule"));
-  return m(msg`Paused until ${{ time: formatPauseUntil(quiet.until, now) }}`);
 }
 
 export interface NitroPingNotifications {
@@ -180,9 +172,9 @@ export function PingPauseBellButton(props: {
     ...(paused
       ? [{ id: "resume", title: m(msg("Resume notifications")), group: "", on: false }]
       : []),
-    ...(Object.keys(PRESET_LABELS) as ReadonlyArray<PingPausePreset>).map((id) => ({
+    ...PAUSE_PRESETS.map((id) => ({
       id: `preset:${id}`,
-      title: m(PRESET_LABELS[id]),
+      title: pausePresetLabel(id, m),
       group: paused ? m(msg("Change to")) : m(msg("Pause notifications")),
       on: false,
     })),
@@ -245,7 +237,9 @@ export function PingPauseBellButton(props: {
         </Text>
       ) : null}
       <MenuOverlay
-        accessibilityTitle={label ? m(msg`Pause notifications. ${{ label }}`) : m(msg("Pause notifications"))}
+        accessibilityTitle={
+          label ? m(msg`Pause notifications. ${{ label }}`) : m(msg("Pause notifications"))
+        }
         items={items}
         onSelect={handleSelect}
       />
@@ -352,9 +346,9 @@ export function PingNotifySettingsView(props: {
                 <MenuOverlay
                   accessibilityTitle={m(msg("Pause notifications"))}
                   items={[
-                    ...(Object.keys(PRESET_LABELS) as ReadonlyArray<PingPausePreset>).map((id) => ({
+                    ...PAUSE_PRESETS.map((id) => ({
                       id: `preset:${id}`,
-                      title: m(PRESET_LABELS[id]),
+                      title: pausePresetLabel(id, m),
                       group: "",
                       on: false,
                     })),

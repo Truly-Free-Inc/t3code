@@ -48,6 +48,9 @@ const ALL_FLAGS_OFF: NitroPingFlags = {
   shortcuts: false,
   emoji: false,
   huddles: false,
+  search: false,
+  directory: false,
+  notifications: false,
 };
 
 function makeOverview(): TeamRelayChatOverview {

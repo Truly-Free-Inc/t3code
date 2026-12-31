@@ -14,6 +14,7 @@ export function phoneLaterImport(
   keys: ReadonlySet<string>,
   entries: PingStateEntries<"later">,
   now: number,
+  previous: ReadonlyMap<string, number> = new Map(),
 ) {
   const items = new Map<string, PingLaterItem>();
   for (const item of device.savedMessages) {
@@ -21,10 +22,11 @@ export function phoneLaterImport(
       items.set(item.messageId, savedItem(item));
   }
   const changes: PingStateChange<"later">[] = [];
-  const imported: [string, number][] = [];
+  const imported = new Map(previous);
   for (const item of device.reminders) {
     if (
       item.remindAt <= now ||
+      previous.has(item.messageId) ||
       !keys.has(item.conversationKey) ||
       !item.conversationKey.startsWith("g:")
     )
@@ -43,17 +45,17 @@ export function phoneLaterImport(
         expectedUpdatedAt: entry.updatedAt,
         value: setReminder(entry.value, item.remindAt),
       });
-      imported.push([id, item.remindAt]);
+      imported.set(id, item.remindAt);
       continue;
     }
-    imported.push([id, item.remindAt]);
+    imported.set(id, item.remindAt);
     items.set(
       item.messageId,
       setReminder(items.get(item.messageId) ?? savedItem({ ...item, savedAt: now }), item.remindAt),
     );
   }
   return {
-    imported,
+    imported: Array.from(imported),
     reminders: { doc: "later" as const, changes },
     input: {
       doc: "later" as const,
@@ -61,6 +63,11 @@ export function phoneLaterImport(
       changes: Array.from(items, ([id, value]) => ({ id, value, expectedUpdatedAt: null })),
     },
   };
+}
+
+// Drafts live in memory. Each return to sync has its own new batch, regardless of earlier imports.
+export function pendingPhoneDrafts(source: Iterable<[string, PingDraft]>, enabled: boolean) {
+  return enabled ? Array.from(source).filter(([key]) => key.startsWith("g:")) : [];
 }
 
 export function phoneDraftImport(
@@ -105,10 +112,11 @@ export function phoneAlarmPlan(
   pending: ReadonlySet<string>,
   now: number,
   limit: number,
+  quietUntil = 0,
 ) {
   const prefix = "ping-later:" + scope + ":";
   const cancel = new Set<string>();
-  const keep = new Set<string>();
+  const retained = new Set<string>();
   const upcoming = entries && entries !== "off" ? phoneReminderAlerts(entries, now) : [];
   const local = new Map<string, number>();
   for (const alarm of device.reminders) {
@@ -123,28 +131,67 @@ export function phoneAlarmPlan(
       const entry = entries[id];
       if (
         entry &&
-        (entry.value?.state !== "in_progress" || entry.value.remindAt !== at) &&
+        (entry.value?.state !== "in_progress" || entry.value.remindAt !== at || at < quietUntil) &&
         pending.has(identifier)
       )
         cancel.add(identifier);
     }
   }
   let slots = limit;
-  for (const id of pending) {
-    if (id.startsWith("ping-later:")) {
-      if (entries || !id.startsWith(prefix)) cancel.add(id);
-    } else if (!cancel.has(id)) slots--;
+  const replaceable: { at: number; identifier: string }[] = [];
+  // The account cleanup path removes every alarm. A different computer under the
+  // same account may have no Later document, or only part of it, for a while.
+  const computer = scope.slice(0, scope.lastIndexOf(',"') + 1);
+  for (const identifier of pending) {
+    if (cancel.has(identifier)) continue;
+    const alarm = /^ping-later:(\[.*\]|[^:]+):(.+):(\d+)$/u.exec(identifier);
+    if (alarm) {
+      const [, owner, id, time] = alarm;
+      const at = Number(time);
+      const own = owner === scope;
+      const entry = entries && entries !== "off" ? entries[id!] : undefined;
+      const sameComputer = computer && owner!.startsWith(computer);
+      const unchanged = entry?.value?.state === "in_progress" && entry.value.remindAt === at;
+      const key = id + ":" + time;
+      if (
+        (!own && sameComputer) ||
+        (own && entries === "off") ||
+        at < quietUntil ||
+        (entries && entries !== "off" && (own || entry) && !unchanged) ||
+        retained.has(key) ||
+        local.get(id!) === at
+      ) {
+        cancel.add(identifier);
+        continue;
+      }
+      // An OS alarm can be late. A host claim or the passing of its due time isn't a cancellation.
+      retained.add(key);
+      // Only displace an alarm we can restore from this snapshot.
+      if (unchanged && !entry.value.notifiedBy && at > now && Number.isFinite(limit))
+        replaceable.push({ at, identifier });
+    }
+    slots--;
   }
+  replaceable.sort((a, b) => a.at - b.at);
   const schedule = upcoming
     .sort((a, b) => a.at - b.at)
     .flatMap((alarm) => {
-      if (local.get(alarm.id) === alarm.at || slots <= 0) return [];
+      if (
+        alarm.at < quietUntil ||
+        local.get(alarm.id) === alarm.at ||
+        retained.has(alarm.id + ":" + alarm.at)
+      )
+        return [];
+      if (slots <= 0) {
+        const last = replaceable.at(-1);
+        if (!last || last.at <= alarm.at) return [];
+        replaceable.pop();
+        cancel.add(last.identifier);
+        slots++;
+      }
       const identifier =
         entries === "off" ? "messaging-reminder:" + alarm.id : prefix + alarm.id + ":" + alarm.at;
-      if (keep.has(identifier)) return [];
-      keep.add(identifier);
       slots--;
-      cancel.delete(identifier);
       return pending.has(identifier) ? [] : [{ ...alarm, identifier }];
     });
   return { schedule, cancel: Array.from(cancel) };

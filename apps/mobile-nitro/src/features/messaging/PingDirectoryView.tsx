@@ -16,6 +16,7 @@ import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -165,11 +166,7 @@ export function PingDirectoryPeopleList(props: {
       ) : null}
 
       {matches.length === 0 ? (
-        <ListMessage
-          icon="person.2"
-          title={m(msg("No matching people."))}
-          detail=""
-        />
+        <ListMessage icon="person.2" title={m(msg("No matching people."))} detail="" />
       ) : (
         <GroupedSection>
           {matches.slice(0, count).map((person) => {
@@ -293,13 +290,14 @@ function PingPersonProfileCard(props: {
   const { environmentId, pubkey, overview, live, card, dmBusy, dmError, onMessage, onBack } = props;
   const m = useMessages();
   const theme = useTheme();
+  const now = useSecondClock(true, (ms) => Math.floor(ms / 30_000) * 30_000);
   const profileResult = useAtomValue(
     teamRelayEnvironment.personProfile({ environmentId, input: { pubkey } }),
   );
   const fullProfile = AsyncResult.getOrElse(profileResult, () => null)?.profile ?? null;
   const info = fullProfile ?? card ?? null;
   const avatarOf = messageAvatars(overview.people, info ? [info] : undefined);
-  const status = personPresence(pubkey, overview.people, live?.presence, Date.now());
+  const status = personPresence(pubkey, overview.people, live?.presence, now);
   const name = info?.preferredName || info?.name || displayName(pubkey, overview.people);
   const roleLine = [info?.title, info?.department?.name].filter(Boolean).join(" · ");
   const customStatus = info?.status

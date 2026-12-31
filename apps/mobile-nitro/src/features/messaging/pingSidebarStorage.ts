@@ -39,11 +39,18 @@ import { teamRelayEnvironment } from "./messagingState.ts";
 import {
   applySyncedMutedOverrides,
   createImportedScopesStore,
+  PING_MUTES_IMPORTED_FILE,
   PING_SIDEBAR_IMPORTED_FILE,
+  runOneTimeMutesImport,
   runOneTimeSidebarImport,
 } from "./pingSidebarStorage.logic.ts";
 
-export { applySyncedMutedOverrides, createImportedScopesStore, runOneTimeSidebarImport };
+export {
+  applySyncedMutedOverrides,
+  createImportedScopesStore,
+  runOneTimeMutesImport,
+  runOneTimeSidebarImport,
+};
 
 const NOT_SYNCED = Atom.make((): PingStateEntries<"sidebar"> | null => null);
 const NO_SYNC = Atom.make((): PingSyncStatus | null => null);
@@ -98,11 +105,22 @@ const importedScopesStore = createImportedScopesStore({
   write: (json) => t3Platform().writeCacheFile(PING_SIDEBAR_IMPORTED_FILE, json),
 });
 
+const mutesImportedScopesStore = createImportedScopesStore({
+  read: () => {
+    try {
+      return t3Platform().readCacheFileSync(PING_MUTES_IMPORTED_FILE) ?? null;
+    } catch {
+      return null;
+    }
+  },
+  write: (json) => t3Platform().writeCacheFile(PING_MUTES_IMPORTED_FILE, json),
+});
+
 /**
- * Synced Ping sidebar state for Nitro:
- * - Flag OFF: returns device layout and writes only to `messagingPrefsStore` (no subscription).
- * - Flag ON: subscribes to the synced `sidebar` document, computes minimal diffs, and exposes
- *   `synced` once the server snapshot arrives.
+ * Synced Ping sidebar & mute state for Nitro:
+ * - Both `sidebar` and `notifications` OFF: uses device layout and mutes only (no subscription).
+ * - `notifications` ON (with `sidebar` OFF): subscribes to `sidebar` solely for synced mutes.
+ * - `sidebar` ON: subscribes to `sidebar` for layout, sections, stars, settings, and mutes.
  */
 export function useNitroPingSidebar(
   environmentId: EnvironmentId,
@@ -111,9 +129,11 @@ export function useNitroPingSidebar(
 ) {
   const m = useMessages();
   const on = usePingFeature(environmentId, "sidebar");
+  const notificationsOn = usePingFeature(environmentId, "notifications");
+  const muteSyncOn = on || notificationsOn;
   const deviceLayout = messagingLayout(prefs, scope);
   const entries = useAtomValue(
-    on ? teamRelayEnvironment.pingDocument(environmentId, "sidebar") : NOT_SYNCED,
+    muteSyncOn ? teamRelayEnvironment.pingDocument(environmentId, "sidebar") : NOT_SYNCED,
   );
   const update = (changes: PingSidebarChanges) => {
     if (changes.length === 0) return;
@@ -129,10 +149,12 @@ export function useNitroPingSidebar(
       }
     });
   };
-  const sidebar = entries ? readPingSidebar(entries) : null;
-  const layout = sidebar?.layout ?? deviceLayout;
+  const sidebar = muteSyncOn && entries ? readPingSidebar(entries) : null;
+  const layout = on && sidebar ? sidebar.layout : deviceLayout;
   const synced: SyncedNitroPingSidebar | null =
-    entries && sidebar ? { entries, settings: sidebar.settings, update } : null;
+    on && entries && sidebar ? { entries, settings: sidebar.settings, update } : null;
+  const muteSynced = muteSyncOn && entries !== null && sidebar !== null;
+  const syncedMuted = muteSynced ? sidebar.settings.muted : undefined;
   const change = (next: PingLayout) => {
     if (synced) {
       update(layoutChanges(synced.entries, layout, next));
@@ -143,68 +165,106 @@ export function useNitroPingSidebar(
     }
   };
   const syncMute = (key: string, muted: boolean) => {
-    if (synced) update(mutedChange(key, muted));
+    if (muteSynced) update(mutedChange(key, muted));
   };
-  const effectiveNotifyOverrides = applySyncedMutedOverrides(
-    prefs.notifyOverrides,
-    synced?.settings.muted,
-  );
-  return { on, layout, change, synced, syncMute, effectiveNotifyOverrides };
+  const effectiveNotifyOverrides = applySyncedMutedOverrides(prefs.notifyOverrides, syncedMuted);
+  return {
+    on,
+    notificationsOn,
+    muteSyncOn,
+    muteSynced,
+    syncedMuted,
+    sidebarEntries: muteSyncOn ? entries : null,
+    layout,
+    change,
+    synced,
+    syncMute,
+    effectiveNotifyOverrides,
+  };
 }
 
 const importingScopes = new Set<string>();
+const importingMuteScopes = new Set<string>();
 
 /**
- * One-time import of this phone's sections, stars and mutes into the synced `sidebar` document.
- * Runs once per `(environmentId, pubkey)` scope, never deletes the device's own file.
+ * One-time import of this phone's sections, stars and mutes (when `sidebar` is on) or mutes only
+ * (when only `notifications` is on) into the synced `sidebar` document.
  */
-export function useNitroPingSidebarImport(
-  environmentId: EnvironmentId,
-  scope: string,
-  synced: SyncedNitroPingSidebar | null,
-  prefs: MessagingConversationPrefs,
-  overview: TeamRelayChatOverview | null,
-): void {
+export function useNitroPingSidebarImport(props: {
+  readonly environmentId: EnvironmentId;
+  readonly scope: string;
+  readonly sidebarOn: boolean;
+  readonly notificationsOn: boolean;
+  readonly entries: PingStateEntries<"sidebar"> | null;
+  readonly prefs: MessagingConversationPrefs;
+  readonly overview: TeamRelayChatOverview | null;
+}): void {
+  const { environmentId, scope, sidebarOn, notificationsOn, entries, prefs, overview } = props;
   const m = useMessages();
-  const imported = useSyncExternalStore(
+  const sidebarImported = useSyncExternalStore(
     importedScopesStore.subscribe,
     () => importedScopesStore.has(scope),
     () => importedScopesStore.has(scope),
   );
-  const sync = useAtomValue(synced ? teamRelayEnvironment.pingSyncStatus(environmentId) : NO_SYNC);
-  const entries = synced?.entries ?? null;
-  const ready = !imported && overview !== null && (sync === "syncing" || sync === "unsupported");
+  const mutesImported = useSyncExternalStore(
+    mutesImportedScopesStore.subscribe,
+    () => mutesImportedScopesStore.has(scope),
+    () => mutesImportedScopesStore.has(scope),
+  );
+  const needsSidebarImport = sidebarOn && !sidebarImported;
+  const needsMutesOnlyImport = !sidebarOn && notificationsOn && !mutesImported;
+  const active = entries !== null && (needsSidebarImport || needsMutesOnlyImport);
+  const sync = useAtomValue(active ? teamRelayEnvironment.pingSyncStatus(environmentId) : NO_SYNC);
+  const ready = active && overview !== null && (sync === "syncing" || sync === "unsupported");
+
+  const sendImport = async (changes: PingSidebarChanges, fallbackError: string) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      teamRelayEnvironment.updatePingState,
+      { environmentId, input: { doc: "sidebar", changes, import: true } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") return { ok: true as const };
+    const error = squashAtomCommandFailure(result);
+    const unreachable =
+      isEnvironmentRpcUnavailable(error) ||
+      (isTeamRelayError(error) && error.reason === "unreachable");
+    const detail = teamRelayFailure(error);
+    if (!unreachable) showBriefToast(detail ?? fallbackError);
+    return { ok: false as const, unreachable, error: detail };
+  };
 
   const runImport = useEffectEvent(
     async (currentEntries: PingStateEntries<"sidebar">, currentOverview: TeamRelayChatOverview) => {
-      const outcome = await runOneTimeSidebarImport({
-        scope,
-        entries: currentEntries,
-        deviceLayout: messagingLayout(prefs, scope),
-        notifyOverrides: prefs.notifyOverrides,
-        overview: currentOverview,
-        store: importedScopesStore,
-        inFlight: importingScopes,
-        sendImport: async (changes) => {
-          const result = await runAtomCommand(
-            appAtomRegistry,
-            teamRelayEnvironment.updatePingState,
-            { environmentId, input: { doc: "sidebar", changes, import: true } },
-            { reportFailure: false },
-          );
-          if (result._tag === "Success") return { ok: true };
-          const error = squashAtomCommandFailure(result);
-          const unreachable =
-            isEnvironmentRpcUnavailable(error) ||
-            (isTeamRelayError(error) && error.reason === "unreachable");
-          const detail = teamRelayFailure(error);
-          if (!unreachable) {
-            showBriefToast(detail ?? m(msg("Couldn't bring over this device's sections.")));
-          }
-          return { ok: false, unreachable, error: detail };
-        },
-      });
-      return outcome;
+      if (needsSidebarImport) {
+        const outcome = await runOneTimeSidebarImport({
+          scope,
+          entries: currentEntries,
+          deviceLayout: messagingLayout(prefs, scope),
+          notifyOverrides: prefs.notifyOverrides,
+          overview: currentOverview,
+          store: importedScopesStore,
+          inFlight: importingScopes,
+          sendImport: (changes) =>
+            sendImport(changes, m(msg("Couldn't bring over this device's sections."))),
+        });
+        if (outcome === "imported" || outcome === "empty") {
+          await mutesImportedScopesStore.mark(scope);
+        }
+        return;
+      }
+      if (needsMutesOnlyImport) {
+        await runOneTimeMutesImport({
+          scope,
+          entries: currentEntries,
+          notifyOverrides: prefs.notifyOverrides,
+          overview: currentOverview,
+          store: mutesImportedScopesStore,
+          inFlight: importingMuteScopes,
+          sendImport: (changes) =>
+            sendImport(changes, m(msg("Couldn't bring over this device's muted conversations."))),
+        });
+      }
     },
   );
 

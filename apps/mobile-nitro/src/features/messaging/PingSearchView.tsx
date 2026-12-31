@@ -42,6 +42,9 @@ import { ListMessage } from "../forge/ForgeUI.tsx";
 import { teamRelayEnvironment, useTruSphereCards } from "./messagingState.ts";
 import { PingAvatar } from "./PingAvatar.tsx";
 import { PingDirectoryPeopleList } from "./PingDirectoryView.tsx";
+import { initialPingSearchQuery } from "./pingRound3.logic.ts";
+
+export { initialPingSearchQuery };
 
 type SearchTab = "messages" | "files" | "people";
 type DateFilterKey = "on" | "after" | "before";
@@ -60,19 +63,6 @@ interface SearchAnswer {
   readonly partial?: boolean;
   readonly scanned?: number;
   readonly error?: string;
-}
-
-/** Computes the initial Ping search input when opening Search from a conversation or `/search`. */
-export function initialPingSearchQuery(input: {
-  readonly overview: TeamRelayChatOverview;
-  readonly currentGroupId?: string | null;
-  readonly initialQuery?: string;
-}): string {
-  if (input.initialQuery) return input.initialQuery;
-  if (!input.currentGroupId) return "";
-  const choices = pingSearchChoices(input.overview);
-  const current = choices.in.find((candidate) => candidate.id === input.currentGroupId);
-  return current ? `${pingChoiceToken("in", choices.in, current)} ` : "";
 }
 
 function channelLabel(groupId: string, overview: TeamRelayChatOverview): string {
@@ -266,9 +256,7 @@ export function PingSearchView(props: {
           <TextInput
             key={plainKey}
             defaultValue={plain}
-            placeholder={
-              tab === "files" ? m(msg("Search files by name")) : m(msg("Search people"))
-            }
+            placeholder={tab === "files" ? m(msg("Search files by name")) : m(msg("Search people"))}
             onTextChanged={(ev) => setPlain(ev.text)}
             layout={{ minHeight: 40 }}
           />
@@ -472,11 +460,7 @@ export function PingSearchView(props: {
                 <Text fontSize={14} color={theme.danger} numberOfLines={0}>
                   {result.error}
                 </Text>
-                <Button
-                  compact
-                  label={m(msg("Try again"))}
-                  onPress={() => setPage({ ...page })}
-                />
+                <Button compact label={m(msg("Try again"))} onPress={() => setPage({ ...page })} />
               </View>
             ) : result?.partial ? (
               <Text fontSize={13} color={theme.muted} numberOfLines={0}>
@@ -494,7 +478,9 @@ export function PingSearchView(props: {
               </Text>
             ) : result?.hits.length === 0 ? (
               <Text fontSize={14} color={theme.muted}>
-                {page.previous ? m(msg("No more matching messages.")) : m(msg("No matching messages."))}
+                {page.previous
+                  ? m(msg("No more matching messages."))
+                  : m(msg("No matching messages."))}
               </Text>
             ) : null}
 
@@ -651,7 +637,8 @@ function SearchFilesTab(props: {
     if (response._tag === "Success") setOlder((current) => [...current, response.value]);
     else {
       setError(
-        teamRelayFailure(squashAtomCommandFailure(response)) ?? m(msg("Could not load older files.")),
+        teamRelayFailure(squashAtomCommandFailure(response)) ??
+          m(msg("Could not load older files.")),
       );
     }
   };

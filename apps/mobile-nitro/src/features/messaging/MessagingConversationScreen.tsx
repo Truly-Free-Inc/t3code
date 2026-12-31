@@ -14,7 +14,6 @@ import {
   markUnreadAction,
   mergeConversation,
   messageAvatars,
-  messagingConversationLevel,
   newClientOperationId,
   parseConversationKey,
   reactionToggleAction,
@@ -37,7 +36,6 @@ import type {
   TeamRelayChatHistory,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
-  TeamRelayChatSearchHit,
   TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import * as Cause from "effect/Cause";
@@ -59,10 +57,8 @@ import { copyText } from "../../ui/uikit.ts";
 import { SharedThreadScreen } from "../sharedThread/SharedThreadScreen.tsx";
 import { ConversationSettingsPanel, ForwardPickerPanel } from "./MessagingConversationPanels.tsx";
 import {
-  flipConversationMute,
   flipPinnedConversation,
   flipSavedMessage,
-  updateConversationNotifyLevel,
   useMessagingPrefs,
 } from "./messagingPrefsStore.ts";
 import { teamRelayEnvironment, useTruSphereCards } from "./messagingState.ts";
@@ -80,8 +76,12 @@ import {
   buildThreadFollowIndex,
   confirmDeletePingMessage,
   findOrLoadConversationMessage,
-  sharePingFileToGroup,
+  forwardPingMessage,
+  loadOlderPingHistoryPage,
+  searchLegacyPingConversation,
+  sharePingFileToDestination,
   togglePingMessagePin,
+  useNitroConversationMute,
   usePingConversationShortcuts,
   usePingInboxUpdate,
   usePingThreadFollow,
@@ -90,13 +90,14 @@ import { PingHuddleHeaderBanner } from "./PingHuddleBanner.tsx";
 import { useNitroLaterMessages } from "./pingLaterSync.ts";
 import { useNitroPingLinkPreviews } from "./PingLinkPreviewsView.tsx";
 import { PingMessageBlock } from "./PingMessageBlock.tsx";
+import { initialPingSearchQuery, PingSearchView } from "./PingSearchView.tsx";
+import { PingSwitcherView, useRememberRecentPing } from "./PingSwitcherView.tsx";
 import {
   showBriefToast,
   useIsPingOrgAdmin,
   useNitroPingSidebar,
   usePingFeature,
 } from "./pingSidebarStorage.ts";
-import { applyNitroMuteChoice, applyNitroNotifyChoice } from "./pingSidebarStorage.logic.ts";
 import { PingEphemeralReplies, useNitroPingSlashCommands } from "./pingSlashCommands.tsx";
 import { PingSummaryPanel, useNitroPingSummaries } from "./PingSummaryPanel.tsx";
 
@@ -179,6 +180,7 @@ function Conversation(props: {
   const channelAdminOn = usePingFeature(environmentId, "channelAdmin");
   const messageActionsOn = usePingFeature(environmentId, "messageActions");
   const huddlesOn = usePingFeature(environmentId, "huddles");
+  const searchOn = usePingFeature(environmentId, "search");
   const isOrgAdmin = useIsPingOrgAdmin(environmentId);
   const laterMessages = useNitroLaterMessages(environmentId);
   const linkPreviews = useNitroPingLinkPreviews(environmentId, conversation);
@@ -187,10 +189,13 @@ function Conversation(props: {
   const {
     layout: sidebarLayout,
     change: changeSidebarLayout,
-    synced,
+    muteSyncOn,
+    muteSynced,
     syncMute,
     effectiveNotifyOverrides,
   } = useNitroPingSidebar(environmentId, scope, prefs);
+
+  useRememberRecentPing(scope, props.conversationKey, searchOn);
 
   const historyInput = {
     conversation,
@@ -215,6 +220,10 @@ function Conversation(props: {
   const [composerKey, setComposerKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [searchOverlay, setSearchOverlay] = useState<{ readonly initialQuery?: string } | null>(
+    null,
+  );
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [initialSearchQuery, setInitialSearchQuery] = useState<string | undefined>(undefined);
   const [forwardingMessage, setForwardingMessage] = useState<TeamRelayChatMessage | null>(null);
   const [sharingAttachment, setSharingAttachment] = useState<TeamRelayAttachment | null>(null);
@@ -303,34 +312,18 @@ function Conversation(props: {
       (entry) => entry.messageId,
     ),
   );
-  const isMuted =
-    messagingConversationLevel({
-      key: props.conversationKey,
-      kind: conversationKind,
-      global: "dms-and-mentions",
-      overrides: synced ? effectiveNotifyOverrides : prefs.notifyOverrides,
-    }) === "nothing";
+  const { isMuted, toggleMute, onChooseNotify } = useNitroConversationMute({
+    conversationKey: props.conversationKey,
+    conversationKind,
+    prefs,
+    effectiveNotifyOverrides,
+    muteSyncOn,
+    muteSynced,
+    syncMute,
+  });
   const isPinned = sidebarOn
     ? sidebarLayout.pinnedConversations.includes(props.conversationKey)
     : prefs.pinnedConversations.includes(props.conversationKey);
-
-  const toggleMute = () => {
-    applyNitroMuteChoice({
-      sidebarOn,
-      synced: synced !== null,
-      key: props.conversationKey,
-      nextMuted: !isMuted,
-      syncMute,
-      flipLocal: () =>
-        flipConversationMute({
-          key: props.conversationKey,
-          kind: conversationKind,
-          global: "dms-and-mentions",
-        }),
-      onLoading: () =>
-        showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment."))),
-    });
-  };
 
   const togglePin = () => {
     if (sidebarOn) {
@@ -383,6 +376,16 @@ function Conversation(props: {
       navigation.replace("MessagingConversation", { environmentId, conversationKey }),
     onOpenNewMessage: () => navigation.navigate("NewMessage", { environmentId }),
     onOpenSearch: (searchQuery) => {
+      if (searchOn) {
+        setSearchOverlay({
+          initialQuery: initialPingSearchQuery({
+            overview,
+            currentGroupId: groupId,
+            initialQuery: searchQuery,
+          }),
+        });
+        return;
+      }
       setInitialSearchQuery(searchQuery);
       setSettingsOpen(true);
     },
@@ -398,31 +401,32 @@ function Conversation(props: {
     scope,
     conversationKey: props.conversationKey,
     active:
-      !settingsOpen && !summaryOpen && !forwardingMessage && !sharingAttachment && rootId === null,
+      !settingsOpen &&
+      !summaryOpen &&
+      !searchOverlay &&
+      !switcherOpen &&
+      !forwardingMessage &&
+      !sharingAttachment &&
+      rootId === null,
     sidebarOn,
     shortcutsOn,
     activityOn,
     threadsOn,
     filesOn,
+    searchOn,
+    onOpenSwitcher: () => setSwitcherOpen(true),
     navigation,
   });
 
   const loadOlder = async () => {
-    const oldest = items.find((item) => item.kind === "message" && item.message.id !== rootId);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      teamRelayEnvironment.chatHistoryPage,
-      {
-        environmentId,
-        input: {
-          ...historyInput,
-          ...(oldest?.kind === "message" ? { before: oldest.message.createdAt } : {}),
-          ...(lastPage?.nextCursor ? { cursor: lastPage.nextCursor } : {}),
-        },
-      },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") setOlder((pages) => [...pages, result.value]);
+    const page = await loadOlderPingHistoryPage({
+      environmentId,
+      conversation,
+      rootId,
+      items,
+      lastPage,
+    });
+    if (page !== null) setOlder((pages) => [...pages, page]);
     else setFailure(m(msg("Couldn't load earlier messages.")));
   };
 
@@ -475,68 +479,37 @@ function Conversation(props: {
     runInitialJump(initialMessageId);
   }, [initialMessageId, newest]);
 
-  const searchConversation = async (
-    query: string,
-  ): Promise<ReadonlyArray<TeamRelayChatSearchHit>> => {
-    if (groupId === null) {
-      const lower = query.toLowerCase();
-      return items.flatMap((item) =>
-        item.kind === "message" && item.message.content.toLowerCase().includes(lower)
-          ? [{ groupId: props.conversationKey, message: item.message }]
-          : [],
-      );
-    }
-    const result = await run(
-      { _tag: "search", search: { query, groupIds: [groupId], limit: 50 } },
-      m(msg("Couldn't search messages.")),
-    );
-    return result?.found ?? [];
-  };
-
-  const resolveDestinationGroupId = async (
-    destination: ForwardDestination,
-  ): Promise<string | undefined> => {
-    if (destination._tag === "conversation") return destination.channel.groupId;
-    const started = await run(
-      { _tag: "startDm", people: [destination.person.pubkey] },
-      m(msg("Couldn't start direct message.")),
-    );
-    return started?.groupId;
-  };
+  const searchConversation = (query: string) =>
+    searchLegacyPingConversation({
+      groupId,
+      conversationKey: props.conversationKey,
+      items,
+      query,
+      run,
+      m,
+    });
 
   const forwardTo = async (destination: ForwardDestination) => {
     if (forwardingMessage === null || groupId === null) return;
-    const targetGroupId = await resolveDestinationGroupId(destination);
-    if (targetGroupId === undefined) return;
-    const forwardKey = `${forwardingMessage.id}:${targetGroupId}`;
-    const operation = forwardOperations.current.get(forwardKey) ?? newClientOperationId();
-    forwardOperations.current.set(forwardKey, operation);
-    const done = await run(
-      {
-        _tag: "forward",
-        sourceGroupId: groupId,
-        eventId: forwardingMessage.id,
-        groupId: targetGroupId,
-        clientOperationId: operation,
-      },
-      m(msg("Couldn't forward the message.")),
-    );
-    if (done !== null) {
-      forwardOperations.current.delete(forwardKey);
-      setForwardingMessage(null);
-      showBriefToast(m(msg("Forwarded")));
-    }
+    const ok = await forwardPingMessage({
+      sourceGroupId: groupId,
+      message: forwardingMessage,
+      destination,
+      operations: forwardOperations.current,
+      run,
+      m,
+    });
+    if (ok) setForwardingMessage(null);
   };
 
   const shareFileTo = async (destination: ForwardDestination) => {
     if (sharingAttachment === null || groupId === null) return;
-    const destinationGroupId = await resolveDestinationGroupId(destination);
-    if (destinationGroupId === undefined) return;
-    const error = await sharePingFileToGroup({
+    const error = await sharePingFileToDestination({
       environmentId,
       sourceGroupId: groupId,
-      destinationGroupId,
+      destination,
       attachment: sharingAttachment,
+      run,
       m,
     });
     if (error === null) setSharingAttachment(null);
@@ -569,10 +542,10 @@ function Conversation(props: {
         overview={overview}
         live={live}
         presenceNow={presenceNow}
-        prefs={synced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs}
+        prefs={muteSynced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs}
         isMutedOverride={isMuted}
         isPinnedOverride={isPinned}
-        syncedMuteOnly={sidebarOn}
+        syncedMuteOnly={muteSyncOn}
         initialSearchQuery={initialSearchQuery}
         onClose={() => {
           setSettingsOpen(false);
@@ -580,25 +553,7 @@ function Conversation(props: {
         }}
         onToggleMute={toggleMute}
         onTogglePin={togglePin}
-        onChooseNotify={(level) => {
-          applyNitroNotifyChoice({
-            sidebarOn,
-            synced: synced !== null,
-            key: props.conversationKey,
-            level,
-            deviceOverride: prefs.notifyOverrides[props.conversationKey],
-            syncMute,
-            updateLocalLevel: (nextLevel) =>
-              updateConversationNotifyLevel({
-                key: props.conversationKey,
-                kind: conversationKind,
-                global: "dms-and-mentions",
-                level: nextLevel,
-              }),
-            onLoading: () =>
-              showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment."))),
-          });
-        }}
+        onChooseNotify={onChooseNotify}
         onSearch={searchConversation}
       />
     );
@@ -644,6 +599,57 @@ function Conversation(props: {
     );
   }
 
+  if (searchOverlay !== null && searchOn) {
+    return (
+      <PingSearchView
+        environmentId={environmentId}
+        overview={overview}
+        live={live}
+        filesOn={filesOn}
+        currentGroupId={groupId}
+        initialQuery={searchOverlay.initialQuery}
+        onOpenMessage={(targetKey, messageId, thread) => {
+          setSearchOverlay(null);
+          if (targetKey === props.conversationKey && !thread && messageId) {
+            void jumpToMessage(messageId);
+            return;
+          }
+          navigation.navigate("MessagingConversation", {
+            environmentId,
+            conversationKey: targetKey,
+            ...(thread ? { thread } : {}),
+            ...(messageId ? { messageId } : {}),
+          });
+        }}
+        onClose={() => setSearchOverlay(null)}
+      />
+    );
+  }
+
+  if (switcherOpen && searchOn) {
+    return (
+      <PingSwitcherView
+        environmentId={environmentId}
+        scope={scope}
+        overview={overview}
+        onOpenConversation={(targetKey) => {
+          setSwitcherOpen(false);
+          if (targetKey !== props.conversationKey) {
+            navigation.replace("MessagingConversation", {
+              environmentId,
+              conversationKey: targetKey,
+            });
+          }
+        }}
+        onSearchMessages={(initialQuery) => {
+          setSwitcherOpen(false);
+          setSearchOverlay({ initialQuery });
+        }}
+        onClose={() => setSwitcherOpen(false)}
+      />
+    );
+  }
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -653,9 +659,14 @@ function Conversation(props: {
           isMuted,
           isPinned,
           canSummarize,
+          searchOn,
           threadFollowAvailable: openThreadFollow.available,
           threadFollowing: openThreadFollow.following,
           onOpenSettings: () => setSettingsOpen(true),
+          onOpenSearch: () =>
+            setSearchOverlay({
+              initialQuery: initialPingSearchQuery({ overview, currentGroupId: groupId }),
+            }),
           onToggleMute: toggleMute,
           onTogglePin: togglePin,
           onOpenSummary: () => setSummaryOpen(true),
