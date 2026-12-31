@@ -25,8 +25,8 @@ const decodeGrant = Schema.decodeUnknownOption(
 );
 const decodeCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 
-/** TEST BUILD ONLY: false lets the Claude subscription decide, even signed in. A second build sets true. */
-const ALLOW_CLUSTER_CALL: boolean = false;
+/** TEST BUILD ONLY: true asks for the cluster call, as in the normal app. Build 9 had false. */
+const ALLOW_CLUSTER_CALL: boolean = true;
 
 const refused = (reason: TandemCallRefusal): TandemCallGrant => ({ granted: false, reason });
 
