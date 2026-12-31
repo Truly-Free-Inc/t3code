@@ -20,6 +20,7 @@ export function TruSphereWordmark(props: {
   /** Surface the logo sits on: "light" uses navy+blue; "dark" uses white+blue. */
   readonly surface: "light" | "dark";
   readonly height?: number;
+  readonly baselineOffset?: number;
 }) {
   const height = props.height ?? 18;
   return (
@@ -28,7 +29,11 @@ export function TruSphereWordmark(props: {
       importantForAccessibility="no"
       resizeMode="contain"
       source={props.surface === "light" ? TRUSPHERE_WORDMARK_LIGHT : TRUSPHERE_WORDMARK_DARK}
-      style={{ height, width: Math.round(height * WORDMARK_ASPECT_RATIO) }}
+      style={{
+        height,
+        width: Math.round(height * WORDMARK_ASPECT_RATIO),
+        top: props.baselineOffset,
+      }}
     />
   );
 }
@@ -92,7 +97,11 @@ export function TruSphereSignInButton(props: {
           >
             {prefix}
           </Text>
-          <TruSphereWordmark surface={surface} height={isWelcome ? 20 : 18} />
+          <TruSphereWordmark
+            surface={surface}
+            height={isWelcome ? 20 : 18}
+            baselineOffset={isWelcome ? 2 : 0}
+          />
           {isWelcome ? (
             <SymbolView name="arrow.right" size={17} weight="semibold" tintColor={foreground} />
           ) : null}
