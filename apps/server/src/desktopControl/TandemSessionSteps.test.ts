@@ -686,6 +686,89 @@ it.effect("the same answer given again after it counted asks nothing more", () =
   }).pipe(Effect.scoped),
 );
 
+/** Questions, and answers to them with the steps the model gives, in turn. Each answer says yes. */
+const talks = Effect.fnUntraced(function* (
+  turns: ReadonlyArray<
+    | { readonly asks: Step }
+    | { readonly says: string; readonly goesOn?: true; readonly steps: ReadonlyArray<Step> }
+  >,
+) {
+  const { session, decide, sent, approvals } = yield* makeSession();
+  const bubbleId = yield* started(session, decide);
+  let utterance = 2;
+  for (const turn of turns) {
+    if ("asks" in turn) {
+      yield* decide({ actions: [{ kind: "approve", bubbleId, ...turn.asks }] });
+      const { id, version } = (yield* session.board).bubbles[0]!.approval!;
+      yield* approvals.shown(id, version);
+      continue;
+    }
+    const isFinal = turn.goesOn !== true;
+    yield* session.hear({ ...said(turn.says, isFinal), id: `u${utterance}` });
+    yield* decide({
+      actions: [
+        ...turn.steps.map((step) => ({ kind: "approve" as const, bubbleId, ...step })),
+        { kind: "approved", bubbleId, via: "spoken-yes", words: "Yes" },
+      ],
+    });
+    if (isFinal) utterance++;
+  }
+  yield* TestClock.adjust("1 milli");
+  const told = (yield* Queue.clear(sent)).map(({ text }) => text).join("\n\n");
+  return { told: heads(told), approval: (yield* session.board).bubbles[0]!.approval };
+});
+const INVOICE_BOTH = { ...INVOICE, to: "Sam and Kim" };
+const CONTRACT_BOTH = { ...CONTRACT, to: "Sam and Kim" };
+
+it.effect("a step called the same as an earlier one still says whom a new yes is for", () =>
+  Effect.gen(function* () {
+    const him = { says: "Yes, just him.", steps: [{ ...INVOICE, what: "the message" }] };
+    const { told } = yield* talks([{ asks: INVOICE_BOTH }, him, { asks: CONTRACT_BOTH }, him]);
+    assert.deepEqual(told, [
+      "[Approved by the user] send (Sam): the invoice",
+      "[Approved by the user] send (Sam): the contract",
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("what a yes left out is asked about once they ask for it again", () =>
+  Effect.gen(function* () {
+    const { told, approval } = yield* talks([
+      { asks: INVOICE_BOTH },
+      { says: "Yes. Maybe the contract to Sam too.", steps: [CONTRACT] },
+      { says: "Yes, do the contract too.", steps: [CONTRACT] },
+    ]);
+    assert.deepEqual(told, ["[Approved by the user] send (Sam): the invoice"]);
+    assert.deepInclude(approval, CONTRACT);
+    assert.isUndefined(approval?.approved);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes for one person holds with another question open for the same people", () =>
+  Effect.gen(function* () {
+    const notes = { ...INVOICE_BOTH, what: "the notes" };
+    const { told, left } = yield* answersOpen([INVOICE_BOTH, notes], "Yes, just him.", [INVOICE]);
+    assert.deepEqual(heads(told), ["[Approved by the user] send (Sam): the invoice"]);
+    assert.notInclude(told, "changed since");
+    assert.deepEqual(left, ["the notes > Sam and Kim"]);
+  }).pipe(Effect.scoped),
+);
+
+const INVOICE_KIM = { ...INVOICE, to: "Kim" };
+it.effect.each([
+  ["Yes, send it to Sam", " and Kim.", [INVOICE, INVOICE_KIM], "Sam, Kim"],
+  ["Yes, send Sam's", ", no, Kim's.", [INVOICE_KIM], "Kim"],
+] as const)("a yes is for whom its whole sentence says: %s%s", ([start, rest, steps, to]) =>
+  Effect.gen(function* () {
+    const { told } = yield* talks([
+      { asks: INVOICE_BOTH },
+      { says: start, goesOn: true, steps: [INVOICE] },
+      { says: start + rest, steps },
+    ]);
+    assert.deepEqual(told, [`[Approved by the user] send (${to}): the invoice`]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a step that could be about either open question changes neither", () =>
   Effect.gen(function* () {
     const open = [

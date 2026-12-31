@@ -817,7 +817,12 @@ const applyAction = (
           : groundFor(state, action, instruction.words, context);
       if (saidNo) return unchanged;
       const { approvals } = state.work.get(bubble.id) ?? NO_WORK;
-      if (ground === undefined && Records.isGivenAgain(approvals, action, turn)) return unchanged;
+      const yes = turn.beside?.yes && context.ground(turn.beside.yes.words, []);
+      // With a new yes it is about what they are asked now.
+      const isOld = yes !== undefined && isUsed(state, "spoken-yes", yes, decisionId, undefined);
+      if (ground === undefined && isOld && Records.isGivenAgain(approvals, action, turn)) {
+        return unchanged;
+      }
       return bubble.state !== "landed" && has(state, bubble.id, action, ground, true)
         ? unchanged
         : {
