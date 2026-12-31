@@ -57,10 +57,12 @@ export function SidebarSearchRow({
     >
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground ring-1 ring-inset ring-sidebar-border hover:text-sidebar-foreground hover:ring-sidebar-foreground/20 focus-within:text-sidebar-foreground focus-within:ring-2 focus-within:ring-ring motion-safe:transition-[box-shadow,color] dark:bg-sidebar-control-surface">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+        {/* Native search inputs clear on Escape even during IME composition. */}
         <SidebarInput
           ref={inputRef}
           nativeInput
-          type="search"
+          type="text"
+          enterKeyHint="search"
           data-sidebar-search-input=""
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}

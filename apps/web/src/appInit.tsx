@@ -30,6 +30,8 @@ import { startThreadNotifications } from "./components/ThreadNotificationCoordin
 import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import {
+  getAppModalReturnThreadTarget,
+  isAppModalPage,
   isStudioWindowPage,
   startMainAppLocationTracking,
 } from "./components/sidebar/mainAppLocation";
@@ -72,7 +74,7 @@ import {
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
-import { useThreadPopoutStore } from "./threadPopoutStore";
+import { isThreadPoppedOut, useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -161,6 +163,20 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
       ? useComposerDraftStore.getState().getDraftSession(target.draftId)
       : null;
   return resolveActiveThreadRouteRef(target, draft);
+}
+
+/** The thread whose chat is mounted, including an unsent draft and the one under Settings or Usage. */
+function readMountedThreadRef(router: AppRouter): ScopedThreadRef | null {
+  const { matches } = router.state;
+  const target = matches.some((match) => isAppModalPage(match.pathname))
+    ? getAppModalReturnThreadTarget()
+    : resolveThreadRouteTarget(matches.at(-1)?.params ?? {});
+  if (target?.kind !== "draft") return target?.threadRef ?? null;
+  const drafts = useComposerDraftStore.getState();
+  const draft = drafts.getDraftSession(target.draftId);
+  return draft
+    ? scopeThreadRef(draft.environmentId, draft.threadId)
+    : drafts.getPromotedDraftRedirect(target.draftId);
 }
 
 /**
@@ -361,13 +377,17 @@ export function startAppServices(): AppRouter {
   // persisted draft store (which this page's copy would overwrite) and sends these RPCs.
   if (studioWindow) return router;
 
-  startKeybindingsUpdateToasts();
+  startKeybindingsUpdateToasts(router);
   startThreadNotifications(appAtomRegistry, router);
   startMessagingNotifications(appAtomRegistry, router);
   startModelPreferencesMigration();
   startFollowingWorkspaceDefaults();
   startGitHubStarPromptSync();
-  startAgentOpenedPreviews();
+  startAgentOpenedPreviews((host) => {
+    if (router.state.status !== "idle" || isThreadPoppedOut(host)) return false;
+    const mounted = readMountedThreadRef(router);
+    return mounted === null || scopedThreadKey(mounted) !== scopedThreadKey(host);
+  });
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
