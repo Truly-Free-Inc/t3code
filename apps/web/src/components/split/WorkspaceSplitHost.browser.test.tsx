@@ -74,7 +74,7 @@ function setup(pingSearch = false) {
   return createSidebarTestRegistry({
     status: makeTestStatus("admin", { complianceOfficer: true }),
     overview: makeOverview(),
-    pingSearch,
+    pingFeatures: { search: pingSearch },
     threads: [
       makeTestThreadShell(1, "Fix auth bug"),
       makeTestThreadShell(2, "Refactor router"),

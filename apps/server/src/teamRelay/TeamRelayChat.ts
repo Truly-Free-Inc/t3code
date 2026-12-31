@@ -46,6 +46,7 @@ import {
   type TeamRelayThreadActivityEntry,
   type TeamRelayReadCursor,
 } from "@t3tools/contracts/teamRelayChat";
+import { pingKeywordMatcher, type PingKeywordMatcher } from "@t3tools/shared/pingKeywords";
 import {
   TeamRelayError,
   TeamRelayIdentity,
@@ -189,6 +190,8 @@ export interface PersonSession {
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
   readonly membership: Effect.Effect<Membership, TeamRelayError>;
   readonly channelReadAt: (id: string) => number;
+  /** The words that count as a mention of this person when a channel message has one. */
+  readonly countKeywords: (keywords: ReadonlyArray<string>) => Effect.Effect<void>;
   /** Held while an edit is built from the message's newest one and published. */
   readonly editing: Semaphore.Semaphore;
 }
@@ -381,6 +384,7 @@ interface Membership {
 
 interface Session {
   watchEmoji?: Effect.Effect<void>;
+  keywords?: { readonly key: string; readonly matcher: PingKeywordMatcher | null };
   membership?: Membership;
   counts: Map<string, Counts>;
   /**
@@ -941,6 +945,8 @@ const make = Effect.gen(function* () {
         count.unreadCount++;
         if (
           tagValues(event, "p").some((p) => mainKey(s, p) === s.me) ||
+          // In this person's own shared thread most of it is their agent talking.
+          (!s.owned.has(groupId) && s.keywords?.matcher?.matches(event.content)) ||
           (groupMentions && groupMentionReached(s, event.id, groupMentionOf(event)))
         )
           count.mentionCount++;
@@ -2516,6 +2522,15 @@ const make = Effect.gen(function* () {
       connection: s.connection,
       editing: s.editing,
       channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
+      countKeywords: (keywords) =>
+        Effect.suspend(() => {
+          const key = keywords.join("\n");
+          if (key === (s.keywords?.key ?? "")) return Effect.void;
+          s.keywords = { key, matcher: pingKeywordMatcher(keywords) };
+          s.counts = new Map();
+          s.revision++;
+          return PubSub.publish(live, { connection: s.connection });
+        }),
       membership: Effect.gen(function* () {
         if (s.membership) return s.membership;
         const revision = s.revision;

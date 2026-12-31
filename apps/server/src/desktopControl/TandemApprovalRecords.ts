@@ -58,7 +58,10 @@ export interface ApprovalRecord {
   /** When the bubble did it, null if it only tried. The next time needs newer words. */
   readonly done?: number | null;
   /** The refused call it is about, with its texts for as long as the question is in its words. */
-  readonly tried?: Pick<Tried, "call" | "texts">;
+  readonly tried?: Pick<Tried, "call" | "texts"> & {
+    /** The question is in the call's words, which don't name whom it is for. */
+    readonly unnamed?: true;
+  };
 }
 
 /** A bubble took the steps it had approvals for. */
@@ -137,7 +140,8 @@ export const askTried = (
   {
     approval: { id: newId, bubbleId, version: 1, ...stepOf(step) },
     versions: [stepOf(step)],
-    tried: { call, texts },
+    // Nobody receives a deletion, and its words are what is deleted.
+    tried: { call, texts, ...(step.action !== "delete" && { unnamed: true as const }) },
   },
 ];
 
@@ -299,6 +303,42 @@ export const usesOf = (
     bubbleId === besides
       ? []
       : steps.flatMap((one) => (sameEnd(one, step) ? [{ at, by: one.by }] : [])),
+  );
+
+/** The user said no to a step, whatever they had said about it until then. */
+export interface No {
+  readonly at: number;
+  readonly step: Step;
+  /** What else it is a no to: other texts for the same person, or steps for anyone at all. */
+  readonly covers: "step" | "person" | "anyone";
+  /** It may have been none, so older words make a question instead of nothing. */
+  readonly asks: boolean;
+}
+
+/** The questions among these, now that the user said no to them. */
+export const noTo = (
+  records: Records,
+  at: number,
+  /** Other work came with it, and these are its steps. */
+  instead?: Records,
+): ReadonlyArray<No> =>
+  records.filter(isAsked).flatMap(({ approval, tried }): ReadonlyArray<No> => {
+    const no = { at, step: stepOf(approval) };
+    // Nobody knows whom that step was for.
+    if (tried?.unnamed === true) return [{ ...no, covers: "anyone", asks: true }];
+    const next = (instead ?? []).filter((one) => sameEnd(one.approval, approval));
+    // The step only moved.
+    if (next.some((one) => same(one.approval.what, approval.what))) return [];
+    return [{ ...no, covers: next.length > 0 ? "step" : "person", asks: instead !== undefined }];
+  });
+
+/** Every no to this step. Each uses up the words from before it, as doing the step does. */
+export const noesTo = (noes: ReadonlyArray<No>, step: Step) =>
+  noes.filter(
+    (no) =>
+      no.step.action === step.action &&
+      (no.covers === "anyone" ||
+        (sameEnd(no.step, step) && (no.covers === "person" || same(no.step.what, step.what)))),
   );
 
 /** Words from before this are used up. Uses known to rest on other words than `by` don't matter. */
