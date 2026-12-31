@@ -193,7 +193,10 @@ export function trace(
         if (
           !score ||
           !imperative.test(text) ||
-          (permission.test(text) && !/\b(?:never|must not|refuse)\b/i.test(text))
+          (permission.test(text) && !/\b(?:never|must not|refuse)\b/i.test(text)) ||
+          /\b(?:don['’]t|do not|never)\s+(?:invent|add)\b.{0,40}\b(?:guardrails?|un(?:asked|requested))\b/i.test(
+            text,
+          )
         )
           continue;
         rows.push({

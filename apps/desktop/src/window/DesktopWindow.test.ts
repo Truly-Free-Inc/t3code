@@ -28,7 +28,10 @@ vi.mock("electron", async (importOriginal) => ({
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
       },
     ]),
-    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
+    getDisplayMatching: vi.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1024, height: 1040 },
+      workAreaSize: { width: 1024, height: 1040 },
+    })),
   },
 }));
 
@@ -1133,6 +1136,37 @@ describe("DesktopWindow", () => {
           [1024, 800, "hiddenInset"],
         );
         assert.deepEqual(openHandler(popout), { action: "deny" });
+
+        // Huddle pop-out windows are fullscreenable and maximizable; screenshare windows start fullscreen.
+        yield* desktopWindow.allowThreadPopout("t3-huddle:1");
+        const huddleAdmitted = openHandler({
+          url: "about:blank",
+          frameName: "t3-huddle:1",
+        } as Electron.HandlerDetails);
+        assert.strictEqual(huddleAdmitted.action, "allow");
+        const huddleOpts =
+          huddleAdmitted.action === "allow"
+            ? huddleAdmitted.overrideBrowserWindowOptions
+            : undefined;
+        assert.deepEqual(
+          [huddleOpts?.fullscreenable, huddleOpts?.maximizable, huddleOpts?.titleBarStyle],
+          [true, true, "default"],
+        );
+
+        yield* desktopWindow.allowThreadPopout("t3-huddle-screen:1");
+        const screenAdmitted = openHandler({
+          url: "about:blank",
+          frameName: "t3-huddle-screen:1",
+        } as Electron.HandlerDetails);
+        assert.strictEqual(screenAdmitted.action, "allow");
+        const screenOpts =
+          screenAdmitted.action === "allow"
+            ? screenAdmitted.overrideBrowserWindowOptions
+            : undefined;
+        assert.deepEqual(
+          [screenOpts?.fullscreen, screenOpts?.fullscreenable, screenOpts?.maximizable],
+          [true, true, true],
+        );
 
         const answerPermission = vi.mocked(
           fakeWindow.window.webContents.session.setPermissionRequestHandler,

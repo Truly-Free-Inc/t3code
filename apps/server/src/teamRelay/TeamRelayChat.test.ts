@@ -20,7 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PingFeature } from "@t3tools/contracts/pingFeatures";
+import type { PingFeature, PingFeatures } from "@t3tools/contracts/pingFeatures";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
@@ -97,6 +97,10 @@ import {
   bobConnection,
 } from "../../testkit/TeamRelayFakeRelay.ts";
 
+const ALL_PING_FEATURES_OFF = Object.fromEntries(
+  Object.keys(DEFAULT_SERVER_SETTINGS.pingFeatures).map((feature) => [feature, false]),
+) as PingFeatures;
+
 /** Server settings the chat reads on each use, changed by tests between steps. */
 const defaultChatSettings = {
   messagingReadReceipts: true,
@@ -104,7 +108,7 @@ const defaultChatSettings = {
   messagingAway: false,
   messagingDoNotDisturbFromStatus:
     DEFAULT_SERVER_SETTINGS.messagingDoNotDisturbFromStatus as ServerSettings["messagingDoNotDisturbFromStatus"],
-  pingFeatures: DEFAULT_SERVER_SETTINGS.pingFeatures,
+  pingFeatures: ALL_PING_FEATURES_OFF,
 };
 const chatSettings = { ...defaultChatSettings };
 const turnOn = (...features: ReadonlyArray<PingFeature>) => {
@@ -1964,8 +1968,8 @@ describe("TeamRelayChat presence, typing and receipts", () => {
           const off = yield* look;
           expect(off.at).toBeLessThan(NOW + 100);
           expect(off.activityKnown).toBeUndefined();
-          const features = DEFAULT_SERVER_SETTINGS.pingFeatures;
-          chatSettings.pingFeatures = { ...features, sidebar: true };
+          const features = chatSettings.pingFeatures;
+          turnOn("sidebar");
           // It was read already to count what is unread, so knowing it costs no request.
           expect(yield* look).toEqual({ ...off, at: NOW + 100, activityKnown: true });
           const second = say(NOW + 200);
@@ -3831,7 +3835,7 @@ describe("Thread invites", () => {
           const msgId = MessageId.make("msg-ping-slack");
           const nowIso = "2026-12-28T22:00:00.000Z";
 
-          const seedBotThread = (
+          const seedThread = (
             targetThreadId: ThreadId,
             forkedFrom: {
               readonly type: "run";
@@ -3860,6 +3864,7 @@ describe("Thread invites", () => {
                   ${nowIso}, ${nowIso}, NULL, NULL
                 )
               `;
+              if (targetThreadId === readThreadId) return;
               yield* sql`
                 INSERT OR IGNORE INTO bot (
                   bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
@@ -3881,10 +3886,10 @@ describe("Thread invites", () => {
               `;
             });
 
-          yield* seedBotThread(readThreadId);
-          yield* seedBotThread(forkThreadId, { type: "run", threadId: readThreadId, runId });
-          yield* seedBotThread(sharedThreadId);
-          yield* seedBotThread(invitedThreadId);
+          yield* seedThread(readThreadId);
+          yield* seedThread(forkThreadId, { type: "run", threadId: readThreadId, runId });
+          yield* seedThread(sharedThreadId);
+          yield* seedThread(invitedThreadId);
 
           const callSlackList = (targetThreadId: ThreadId) =>
             Effect.gen(function* () {
@@ -3903,7 +3908,9 @@ describe("Thread invites", () => {
                         environmentId: EnvironmentId.make("env-local"),
                         requestNamespace: "session:ping-slack",
                         client: undefined,
-                        capabilities: new Set(["bot"] as const),
+                        capabilities: new Set(
+                          targetThreadId === readThreadId ? [] : (["bot"] as const),
+                        ),
                         bots: true,
                         issuedAt: 0,
                         thread: {
@@ -4012,6 +4019,7 @@ describe("Thread invites", () => {
             subjectId: "p-bob",
             level: "prompt",
           });
+          expect(host.isThreadMirrored(sharedThreadId)).toBe(true);
           const sharedReadOutcome = yield* callSlackList(sharedThreadId);
           expect(sharedReadOutcome.isFailure).toBe(true);
 

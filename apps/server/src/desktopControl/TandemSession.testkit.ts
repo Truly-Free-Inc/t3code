@@ -16,9 +16,9 @@ import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
-import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
+import * as TandemCards from "./TandemCards.ts";
+import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
-import type { AskPacket } from "./TandemRules.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
@@ -31,6 +31,13 @@ export const THREAD = ThreadId.make("thread:bubble");
 export const PILL_THREAD = ThreadId.make("thread:pill");
 
 export const said = (text: string, final = false) => ({ id: "u1", text, final, typed: false });
+
+export const attachCards = (session: TandemSession.TandemSession["Service"]) =>
+  TandemCards.make({
+    session,
+    surface: { show: () => Effect.void, clear: () => Effect.void, events: Stream.never },
+    reader: () => Effect.void,
+  });
 
 /** A session whose model, bubbles and decision engine are played by the test. */
 export const makeSession = (
@@ -56,7 +63,7 @@ export const makeSession = (
     const fresh = yield* Ref.make(false);
     const reads = yield* Queue.unbounded<string>();
     /** All of what the model was last asked. */
-    const packet = yield* Ref.make<AskPacket | undefined>(undefined);
+    const packet = yield* Ref.make<Situation["packet"] | undefined>(undefined);
     const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
     const logged = yield* Queue.unbounded<TandemSessionLogEntry>();
     const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();

@@ -1,6 +1,13 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
 import { assert, it } from "@effect/vitest";
 import {
   BotId,
@@ -59,6 +66,14 @@ const PROVIDER_ID = ProviderInstanceId.make("claudeAgent");
 const ENV_ID = EnvironmentId.make("env-local");
 
 interface HarnessOptions {
+  readonly regular?: boolean;
+  readonly root?: {
+    readonly createdBy: "agent" | "user";
+    readonly creationSource: "mcp" | "server" | "mobile" | "web";
+    readonly context?: { readonly guest: object };
+  } | null;
+  readonly posted?: Array<unknown>;
+  readonly botCapability?: boolean;
   readonly botKind?: "personal" | "team";
   readonly botEnabled?: 0 | 1;
   readonly botOwner?: string;
@@ -153,7 +168,8 @@ const seedDb = (sql: SqlClient.SqlClient, options: HarnessOptions) =>
         ${enabled}, ${now}, ${now}
       )
     `;
-    yield* sql`
+    if (!options.regular)
+      yield* sql`
       INSERT INTO bot_conversation (
         bot_id, channel, conversation_key, thread_id, asker_json, created_at
       ) VALUES (
@@ -177,15 +193,14 @@ const makeLayer = (options: HarnessOptions = {}) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* seedDb(sql, options);
-      const posted: Array<{ readonly path: string; readonly json: unknown }> = [];
       const asker = options.asker ?? BotThreads.T3_OWNER_ASKER;
 
       const scope: McpInvocationContext.McpInvocationScope = {
         environmentId: ENV_ID,
         requestNamespace: "session:personal-slack",
         client: undefined,
-        capabilities: new Set(["bot"]),
-        bots: true,
+        capabilities: new Set((options.botCapability ?? !options.regular) ? ["bot"] : []),
+        bots: !options.regular,
         issuedAt: 0,
         thread: {
           threadId: THREAD_ID,
@@ -222,16 +237,19 @@ const makeLayer = (options: HarnessOptions = {}) =>
               },
             ],
             messages: [
-              {
-                id: MESSAGE_ID,
-                runId: RUN_ID,
-                role: "user",
-                createdBy: "user",
-                creationSource: "web",
-                ...(options.scheduledTaskId === undefined
-                  ? {}
-                  : { scheduledTaskId: options.scheduledTaskId }),
-              },
+              ...(options.root === null
+                ? []
+                : [
+                    {
+                      id: MESSAGE_ID,
+                      runId: RUN_ID,
+                      role: "user",
+                      ...(options.root ?? { createdBy: "user", creationSource: "web" }),
+                      ...(options.scheduledTaskId === undefined
+                        ? {}
+                        : { scheduledTaskId: options.scheduledTaskId }),
+                    },
+                  ]),
               ...(options.steeredMessages ?? []).map((entry) => ({
                 ...entry,
                 runId: RUN_ID,
@@ -242,6 +260,16 @@ const makeLayer = (options: HarnessOptions = {}) =>
       } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
 
       const botThreadsLayer = Layer.succeed(BotThreads.BotThreads, {
+        forThread: () =>
+          Effect.succeed(
+            options.regular
+              ? undefined
+              : {
+                  enabled: true,
+                  kind: options.botKind ?? "personal",
+                  toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                },
+          ),
         askerForMessage: () => Effect.succeed(asker),
       } as unknown as BotThreads.BotThreads["Service"]);
 
@@ -285,7 +313,7 @@ const makeLayer = (options: HarnessOptions = {}) =>
       const signedHttpLayer = Layer.succeed(SignedHttpClient.SignedHttpClient, {
         baseUrl: Effect.succeedSome("https://api-trusphere.trulyfreehome.com"),
         json: (request: { readonly path: string; readonly json?: unknown }) => {
-          posted.push({ path: request.path, json: request.json });
+          options.posted?.push(request.json);
           if (options.onSignedPost) {
             return options.onSignedPost(request.path, request.json, sql);
           }
@@ -419,6 +447,7 @@ const makeLayer = (options: HarnessOptions = {}) =>
             );
 
       const teamRelayHostLayer = Layer.succeed(TeamRelayHost.TeamRelayHost, {
+        isThreadMirrored: () => options.teamRelayHostShared === true,
         isThreadShared: () => Effect.succeed(options.teamRelayHostShared === true),
       } as unknown as TeamRelayHost.TeamRelayHost["Service"]);
 
@@ -432,8 +461,6 @@ const makeLayer = (options: HarnessOptions = {}) =>
         approvalLayer,
       );
 
-      // Expose posted calls on SqlClient test helper via closure return in toolkit call.
-      void posted;
       return McpToolAccess.HandlersLayer.layer(PersonalSlackHandlers.layer).pipe(
         Layer.provideMerge(base),
       );
@@ -478,6 +505,221 @@ const expectErr = <R extends { readonly isFailure: boolean; readonly result: unk
     return assert.fail(`Expected failure, got success: ${JSON.stringify(part.result)}`);
   return part.result as Extract<R, { readonly isFailure: true }>["result"];
 };
+
+it.effect.each([true, false])(
+  "reads and confirms live sends with the correct envelope (regular=%s)",
+  (regular) => {
+    const posted: Array<unknown> = [];
+    const prompts: Array<string> = [];
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const status = expectOk(yield* callTool("slack_get_status", {}));
+      assert.strictEqual(status.routineAccessEnabled, !regular);
+      assert.isTrue(status.canSendLive);
+      assert.isFalse(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID));
+      expectOk(yield* callTool("slack_list_conversations", {}));
+      assert.isTrue(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID));
+      const input = {
+        channelId: "D0123456789",
+        text: "On my way",
+        idempotencyKey: "owner-live-send-1234",
+      };
+      expectOk(yield* callTool("slack_send_message", input));
+      assert.deepStrictEqual(prompts, [
+        "Send this Slack message as you to DM with Sam Rivera (D0123456789)?\n\nOn my way",
+      ]);
+      assert.deepStrictEqual(
+        posted,
+        [{}, { channelId: input.channelId, limit: 1 }, input].map((payload) => ({
+          ...(regular ? {} : { bot: { id: BOT_ID, kind: "personal" } }),
+          trigger: "live",
+          threadShared: false,
+          input: payload,
+        })),
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          regular,
+          posted,
+          approval: "accepted",
+          onElicit: (message) => prompts.push(message),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect.each([
+  ["private", { regular: true }, true],
+  ["guest", { regular: true, guestShare: true }, false],
+  ["Ping", { regular: true, teamRelayHostShared: true }, false],
+  ["subagent", { regular: true, subagent: true }, false],
+  ["personal bot", { botKind: "personal" }, true],
+  ["bot with a regular credential", { botCapability: false }, false],
+  ["regular thread with a stale bot credential", { regular: true, botCapability: true }, false],
+  ["team bot", { botKind: "team" }, false],
+] as const)(
+  "checks Slack discovery and calls over MCP for a %s thread",
+  ([_label, options, allowed]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const server = McpHttpServer.layerMcpTransport(
+          Layer.merge(McpHttpServer.layerPersonalSlackToolkit, McpHttpServer.layerToolSearch),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest({ botsEnabled: scope.bots === true })),
+          Layer.provide(
+            Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
+              resolve: () => Effect.succeed(scope),
+            } as unknown as McpSessionRegistry.McpSessionRegistry["Service"]),
+          ),
+        );
+        yield* HttpRouter.serve(server, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const http = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer test",
+        };
+        const initialize = yield* http.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+            "application/json",
+          ),
+        });
+        const request = (method: string, params: object) =>
+          http
+            .post("/mcp", {
+              headers: { ...headers, "mcp-session-id": initialize.headers["mcp-session-id"]! },
+              body: HttpBody.text(
+                JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+                "application/json",
+              ),
+            })
+            .pipe(Effect.flatMap((response) => response.json));
+        const list = (yield* request("tools/list", {})) as {
+          result: { tools: Array<{ name: string }> };
+        };
+        const names = list.result.tools
+          .map((tool) => tool.name)
+          .filter((name) => name.startsWith("slack_"));
+        assert.deepStrictEqual(
+          names.toSorted(),
+          allowed ? PERSONAL_SLACK_TOOL_NAMES.toSorted() : [],
+        );
+        const call = (yield* request("tools/call", {
+          name: "slack_list_conversations",
+          arguments: {},
+        })) as {
+          result?: { structuredContent?: { conversations?: Array<unknown> }; isError?: boolean };
+          error?: unknown;
+        };
+        if (allowed) assert.lengthOf(call.result?.structuredContent?.conversations ?? [], 1);
+        else assert.isTrue(call.error !== undefined || call.result?.isError === true);
+      }),
+    ).pipe(Effect.provide(Layer.merge(makeLayer(options), NodeHttpServer.layerTest))),
+);
+
+it.effect("rechecks the regular owner turn after confirmation before sending", () => {
+  const steeredMessages: Array<{ id: MessageId; createdBy: "agent"; creationSource: "mcp" }> = [];
+  const posted: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const result = expectErr(
+      yield* callTool("slack_send_message", {
+        channelId: "D0123456789",
+        text: "Send this",
+        idempotencyKey: "owner-steer-send-1234",
+      }),
+    );
+    assert.strictEqual(result.code, "capability_denied");
+    assert.lengthOf(steeredMessages, 1);
+    // Only the destination lookup ran.
+    assert.lengthOf(posted, 1);
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        regular: true,
+        posted,
+        steeredMessages,
+        onElicit: () =>
+          steeredMessages.push({
+            id: MessageId.make("new-steer"),
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+      }),
+    ),
+  );
+});
+
+it.effect("guards a regular thread during a read and persists the block after success", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    expectOk(yield* callTool("slack_list_conversations", {}));
+    assert.lengthOf(
+      yield* sql`SELECT 1 FROM personal_slack_thread_taint WHERE thread_id = ${THREAD_ID}`,
+      1,
+    );
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        regular: true,
+        root: { createdBy: "user", creationSource: "mobile" },
+        onSignedPost: (_path, _body, sql) =>
+          Effect.gen(function* () {
+            assert.isTrue(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID));
+            return { success: true, data: { conversations: [], people: {}, nextCursor: null } };
+          }),
+      }),
+    ),
+  ),
+);
+
+it.effect.each([
+  ["missing owner message", { root: null }],
+  [
+    "guest message after sharing ends",
+    { root: { createdBy: "user", creationSource: "web", context: { guest: {} } } },
+  ],
+  ["external root", { root: { createdBy: "user", creationSource: "mcp" } }],
+  ["server wake", { root: { createdBy: "user", creationSource: "server" } }],
+  [
+    "agent steer",
+    {
+      steeredMessages: [
+        { id: MessageId.make("steer"), createdBy: "agent", creationSource: "server" },
+      ],
+    },
+  ],
+  [
+    "external steer",
+    {
+      steeredMessages: [{ id: MessageId.make("steer"), createdBy: "user", creationSource: "mcp" }],
+    },
+  ],
+  ["guest asker", { asker: { ...BotThreads.T3_OWNER_ASKER, guest: true } }],
+  ["operator", { asker: { ...BotThreads.T3_OWNER_ASKER, operator: true } }],
+  ["subagent", { subagent: true }],
+  ["guest share", { guestShare: true }],
+  ["Ping share", { teamRelayHostShared: true }],
+  ["bot share", { teamRelayShare: true }],
+  ["relay bot thread", { teamRelayThread: true }],
+  ["fork", { forkedFrom: { type: "run", threadId: FORK_THREAD_ID, runId: RUN_ID } }],
+  ["schedule", { scheduledTaskId: ScheduledTaskId.make("nightly") }],
+  ["automated turn", { asker: BotThreads.AUTOMATED_OWNER_ASKER }],
+] as const)("denies regular thread access for %s", ([_label, opts]) => {
+  const posted: Array<unknown> = [];
+  return Effect.gen(function* () {
+    assert.strictEqual(
+      expectErr(yield* callTool("slack_list_conversations", {})).code,
+      "capability_denied",
+    );
+    assert.deepStrictEqual(posted, []);
+  }).pipe(Effect.provide(makeLayer({ ...opts, regular: true, posted })));
+});
 
 it.effect(
   "reads conversations, history, replies, search and taints thread + forks against guest sharing",
@@ -760,7 +1002,12 @@ it.effect("allows routine reads with trigger=routine and blocks routine sends", 
         onSignedPost: (path, body) => {
           const rec = body as { trigger?: string; threadShared?: boolean };
           if (rec.trigger) seenTriggers.push(rec.trigger);
-          assert.strictEqual(rec.threadShared, false);
+          assert.deepStrictEqual(body, {
+            bot: { id: BOT_ID, kind: "personal" },
+            trigger: "routine",
+            threadShared: false,
+            input: {},
+          });
           assert.isTrue(path.endsWith("/conversations"));
           return Effect.succeed({
             success: true,
@@ -1052,7 +1299,7 @@ it.effect.each([
 ] as const)("denies access for %s", ([_label, opts]) =>
   Effect.gen(function* () {
     const result = expectErr(yield* callTool("slack_list_conversations", {}));
-    assert.include(result.message, "private chat or routine");
+    assert.strictEqual(result.code, "capability_denied");
   }).pipe(Effect.provide(makeLayer(opts))),
 );
 

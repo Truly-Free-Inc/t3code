@@ -6,6 +6,7 @@ import * as Electron from "electron";
 
 import { answerDisplayMedia, type DisplayMediaAnswer } from "../../huddle/displayMedia.ts";
 import { requestMacScreenCapturePermission } from "../../snapShot/DesktopSnapShot.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 
@@ -91,5 +92,14 @@ export const pickHuddleScreen = DesktopIpc.makeIpcMethod({
       ),
       Effect.forkDetach,
     );
+  }),
+});
+
+export const setHuddleWindowFullscreen = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.HUDDLE_WINDOW_FULLSCREEN_CHANNEL,
+  payload: Schema.Struct({ name: Schema.String, fullscreen: Schema.Boolean }),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.huddle.setWindowFullscreen")(function* ({ name, fullscreen }) {
+    yield* (yield* DesktopWindow.DesktopWindow).setThreadPopoutFullscreen(name, fullscreen);
   }),
 });

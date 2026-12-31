@@ -203,9 +203,11 @@ describe("PingPresence", () => {
   it.effect("leaves every computer to itself while the flag is off", () =>
     withRelay((fake) =>
       Effect.gen(function* () {
-        const pingFeatures = { sidebar: true };
+        const pingFeatures = { sidebar: true, notifications: false };
         const desktop = yield* openComputer(fake, ALICE_KEY, { pingFeatures });
-        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+        const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY, {
+          pingFeatures: { notifications: false },
+        });
         yield* desktop.set({ messagingDoNotDisturb: true });
         expect(yield* laptop.dnd).toEqual([false, null]);
         yield* laptop.set({ messagingDoNotDisturb: true });

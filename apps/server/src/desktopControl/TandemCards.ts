@@ -5,6 +5,7 @@
  */
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
+import { TandemCallCard } from "@t3tools/contracts/tandemCall";
 import {
   type TandemAnchor,
   type TandemBoard,
@@ -19,6 +20,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { HelperActOutput, HelperStep, TandemOp } from "./DesktopControl.ts";
 import { ANSWER_CALLOUT } from "./PillAnswer.ts";
@@ -31,6 +33,36 @@ export interface CardSurface {
   readonly clear: (cardId: string) => Effect.Effect<void, DesktopControlUnavailableError>;
   readonly events: Stream.Stream<TandemSessionHelperEvent>;
 }
+
+export interface SessionCards {
+  readonly visible: Effect.Effect<ReadonlyArray<TandemCallCard>>;
+  readonly changes: Stream.Stream<ReadonlyArray<TandemCallCard>>;
+  /** A new account must not receive cards that were already on screen. */
+  readonly forCall: Effect.Effect<ReadonlyArray<TandemCallCard>>;
+  readonly accountChanged: Effect.Effect<void>;
+  readonly clearDismissible: (cardIds?: ReadonlyArray<string>) => Effect.Effect<void>;
+}
+
+interface PlacedCard {
+  readonly card: TandemCard;
+  readonly covered: boolean;
+  readonly otherAccount: boolean;
+}
+
+type Cards = ReadonlyMap<string, PlacedCard>;
+
+const visibleCards = (cards: Cards, forCall = false): ReadonlyArray<TandemCallCard> => {
+  const visible: Array<TandemCallCard> = [];
+  for (const { card, covered, otherAccount } of cards.values()) {
+    if (covered || (forCall && otherAccount)) continue;
+    const { id, kind, bubbleId, text } = card;
+    visible.push({ id, kind, ...(bubbleId === undefined ? {} : { bubbleId }), text });
+  }
+  return visible;
+};
+
+const sameCard = Schema.toEquivalence(TandemCallCard);
+const sameCards = Schema.toEquivalence(Schema.Array(TandemCallCard));
 
 export interface ReaderInput {
   readonly id: string;
@@ -92,7 +124,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   readonly surface: CardSurface;
   readonly session: Pick<
     TandemSession.TandemSession["Service"],
-    "on" | "board" | "boards" | "noted"
+    "on" | "board" | "boards" | "noted" | "attachCards"
   >;
   /** A version of an approval is on screen. */
   readonly shown?: (approvalId: string, version: number) => Effect.Effect<void>;
@@ -102,7 +134,9 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
 }) {
   const { surface, session } = input;
   /** The cards that should be on screen. */
-  const cards = yield* Ref.make<ReadonlyMap<string, TandemCard>>(new Map());
+  const cards = yield* SubscriptionRef.make<Cards>(new Map());
+  const cardById = (id: string) =>
+    Effect.map(SubscriptionRef.get(cards), (all) => all.get(id)?.card);
   /** Cards whose latest words have been on screen. */
   const shown = yield* Ref.make<ReadonlySet<string>>(new Set());
   const unshown = (id: string) =>
@@ -120,7 +154,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       const [id] = yield* Ref.get(dirty);
       if (id === undefined) return;
       yield* Ref.update(dirty, (all) => new Set([...all].filter((one) => one !== id)));
-      const card = (yield* Ref.get(cards)).get(id);
+      const card = yield* cardById(id);
       yield* (card === undefined ? surface.clear(id) : surface.show(card)).pipe(Effect.ignore);
     }
   });
@@ -136,26 +170,56 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
 
   const show = Effect.fn("TandemCards.show")(function* (card: TandemCard) {
     yield* unshown(card.id);
-    yield* Ref.update(cards, (all) => new Map(all).set(card.id, card));
+    yield* SubscriptionRef.update(cards, (all) => {
+      const old = all.get(card.id);
+      const otherAccount = old?.otherAccount === true && sameCard(old.card, card);
+      return new Map(all).set(card.id, { card, covered: false, otherAccount });
+    });
     yield* changed(card.id);
   });
   const forget = (id: string) =>
-    Ref.modify(cards, (all): [boolean, ReadonlyMap<string, TandemCard>] => {
-      if (!all.has(id)) return [false, all];
+    SubscriptionRef.modifySome(cards, (all) => {
+      if (!all.has(id)) return [false, Option.none()];
       const left = new Map(all);
       left.delete(id);
-      return [true, left];
+      return [true, Option.some(left)];
     });
   const clear = Effect.fn("TandemCards.clear")(function* (id: string) {
     if (yield* forget(id)) yield* changed(id);
   });
   const clearWhere = Effect.fn("TandemCards.clearWhere")(function* (
-    matches: (card: TandemCard) => boolean,
+    matches: (card: TandemCard, covered: boolean) => boolean,
   ) {
-    for (const card of (yield* Ref.get(cards)).values()) {
-      if (matches(card)) yield* clear(card.id);
-    }
+    const removed = yield* SubscriptionRef.modifySome(cards, (all) => {
+      const ids: Array<string> = [];
+      for (const { card, covered } of all.values()) {
+        if (matches(card, covered)) ids.push(card.id);
+      }
+      if (ids.length === 0) return [ids, Option.none()];
+      const left = new Map(all);
+      for (const id of ids) left.delete(id);
+      return [ids, Option.some(left)];
+    });
+    for (const id of removed) yield* changed(id);
   });
+
+  const sessionCards: SessionCards = {
+    visible: Effect.map(SubscriptionRef.get(cards), (all) => visibleCards(all)),
+    forCall: Effect.map(SubscriptionRef.get(cards), (all) => visibleCards(all, true)),
+    accountChanged: SubscriptionRef.update(
+      cards,
+      (all) => new Map(Array.from(all, ([id, placed]) => [id, { ...placed, otherAccount: true }])),
+    ),
+    changes: SubscriptionRef.changes(cards).pipe(
+      Stream.map((all) => visibleCards(all)),
+      Stream.changesWith(sameCards),
+    ),
+    clearDismissible: (cardIds) =>
+      cardIds !== undefined && cardIds.length > 0
+        ? clearWhere(({ id }) => cardIds.includes(id))
+        : clearWhere(({ kind }, covered) => !covered && kind !== "approval"),
+  };
+  yield* session.attachCards?.(sessionCards) ?? Effect.void;
 
   const targetOf = (threadId: ThreadId | undefined) =>
     Effect.map(Ref.get(targets), (all) =>
@@ -185,7 +249,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       if (approval === undefined || approval.approved !== undefined) continue;
       const id = approvalId(bubble.id);
       const anchor = bubble.threadId === null ? CURSOR : (all.get(bubble.threadId) ?? CURSOR);
-      const now = (yield* Ref.get(cards)).get(id);
+      const now = yield* cardById(id);
       const same =
         now?.approval?.id === approval.id &&
         now.approval.version === approval.version &&
@@ -198,7 +262,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       const windowId = windowOf(all.get(bubble.threadId));
       if (windowId === undefined) continue;
       const id = statusId(bubble.id);
-      const now = (yield* Ref.get(cards)).get(id);
+      const now = yield* cardById(id);
       if (now?.text === bubble.status && windowOf(now.anchor) === windowId) continue;
       yield* show({
         id,
@@ -238,7 +302,15 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       }
       return;
     }
-    const card = (yield* Ref.get(cards)).get(event.cardId);
+    const card = yield* SubscriptionRef.modifySome(cards, (all) => {
+      const placed = all.get(event.cardId);
+      if (placed === undefined) return [undefined, Option.none()];
+      const covered = event.state === "covered";
+      if (placed.covered === covered || event.state === "closed" || event.state === "crashed") {
+        return [placed.card, Option.none()];
+      }
+      return [placed.card, Option.some(new Map(all).set(event.cardId, { ...placed, covered }))];
+    });
     if (card === undefined) return;
     const approval = card.approval;
     if (approval !== undefined) {
@@ -284,7 +356,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     if (approval === undefined) yield* clear(card.id);
     const id = crashedId(bubble.id);
     // Several of a bubble's cards can sit beside the window that crashed.
-    if ((yield* Ref.get(cards)).has(id)) return;
+    if ((yield* SubscriptionRef.get(cards)).has(id)) return;
     const text = `${app} crashed. Do you want me to reopen it and continue?`;
     yield* show({ id, kind: "notice", bubbleId: bubble.id, text, anchor: CURSOR });
     yield* session.noted(`${bubble.id} (${bubble.goal}): asked the user "${text}"`, bubble.id);
@@ -293,7 +365,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     event: Extract<TandemSessionHelperEvent, { readonly event: "card-shown" }>,
   ) {
     yield* Ref.update(shown, (all) => new Set(all).add(event.cardId));
-    const approval = (yield* Ref.get(cards)).get(event.cardId)?.approval;
+    const approval = (yield* cardById(event.cardId))?.approval;
     if (approval === undefined || event.approvalVersion === undefined) return;
     if (input.shown !== undefined) yield* input.shown(approval.id, event.approvalVersion);
   });
@@ -305,6 +377,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   );
 
   return {
+    ...sessionCards,
     /** For cards this file does not decide about, such as approvals. */
     show,
     clear,
@@ -382,7 +455,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     /** The helper restarted or the session went off: nothing is on screen and element ids are void. */
     reset: Effect.all(
       [
-        Ref.set(cards, new Map()),
+        SubscriptionRef.set(cards, new Map()),
         Ref.set(dirty, new Set()),
         Ref.set(shown, new Set()),
         Ref.set(targets, new Map()),

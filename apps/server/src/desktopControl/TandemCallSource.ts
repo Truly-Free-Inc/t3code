@@ -8,6 +8,7 @@ import {
   TandemCallRefusal,
   TandemCallServerFrame,
   TandemCallBubble,
+  TandemCallCard,
   type TandemCallClientFrame,
   type TandemCallGrant,
   TANDEM_CALL_PROTOCOL,
@@ -101,6 +102,7 @@ interface Hooks {
   readonly on: Stream.Stream<boolean>;
   readonly board: Effect.Effect<TandemBoard>;
   readonly boards: Stream.Stream<TandemBoard>;
+  readonly cards: Effect.Effect<ReadonlyArray<TandemCallCard>>;
   /** None while the fallback still has words to decide on, which the call must not take too. */
   readonly start: Effect.Effect<Option.Option<CallStart>>;
   /** From here on `start` holds nothing said so far, which was under another account. */
@@ -126,6 +128,7 @@ export interface CallSource extends Pick<DecisionSource, "path" | "stop"> {
   readonly awaits: Effect.Effect<void>;
   readonly take: (said: HelperCall) => Effect.Effect<void>;
   readonly lines: Stream.Stream<CallLine>;
+  readonly syncCards: Effect.Effect<void>;
   readonly tell: (frame: TandemCallClientFrame) => Effect.Effect<void>;
   /** The board is as Stop left it, which closed every question from before. */
   readonly tellStopped: Effect.Effect<void>;
@@ -152,6 +155,7 @@ interface Call {
   readonly offered: boolean;
   /** What the call knows of the board; undefined until it was told. */
   readonly board: ReadonlyArray<TandemCallBubble> | undefined;
+  readonly cards: ReadonlyArray<TandemCallCard>;
   readonly live: boolean;
   readonly rev: number;
   /** Decisions on words up to here came too late: the user stopped Tandem. */
@@ -169,6 +173,7 @@ interface Call {
 
 const decodeFrame = Schema.decodeUnknownOption(TandemCallServerFrame);
 const isRefusal = Schema.is(TandemCallRefusal);
+const sameCards = Schema.toEquivalence(Schema.Array(TandemCallCard));
 const sameBubble = Schema.toEquivalence(TandemCallBubble);
 
 const callBubble = (bubble: TandemBubble): TandemCallBubble => {
@@ -262,7 +267,8 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(start)) return yield* say({ callId: call.id, stay: true });
       const { listening, bubbles } = yield* hooks.board;
       const board = bubbles.map(callBubble);
-      yield* change(call.id, (now) => ({ ...now, offered: false, board }));
+      const cards = yield* hooks.cards;
+      yield* change(call.id, (now) => ({ ...now, offered: false, board, cards }));
       const { screen, recent } = start.value;
       const problemReports = yield* ServerSettings.problemReportsOn(settings);
       yield* say({
@@ -274,6 +280,7 @@ export const make = Effect.gen(function* () {
           // The helper puts in what its microphone does by then.
           listening,
           bubbles: board,
+          cards,
           ...(screen === undefined ? {} : { screen }),
           ...(recent === "" ? {} : { recent }),
           reports: ["spoke", "shown"],
@@ -356,6 +363,7 @@ export const make = Effect.gen(function* () {
         ended,
         offered: false,
         board: undefined,
+        cards: [],
         live: false,
         rev: 0,
         stoppedAt: -1,
@@ -486,6 +494,15 @@ export const make = Effect.gen(function* () {
       listening: want,
       settled: greet,
       tell,
+      // Read after hello under the same lock, so a queued change cannot replay an older list.
+      syncCards: Effect.gen(function* () {
+        const call = yield* Ref.get(current);
+        if (call?.board === undefined) return;
+        const cards = yield* hooks.cards;
+        if (sameCards(call.cards, cards)) return;
+        yield* change(call.id, (now) => ({ ...now, cards }));
+        yield* say({ callId: call.id, frame: { type: "cards", cards } });
+      }).pipe(telling.withPermits(1)),
       tellStopped: tell("stopped"),
       heard: Effect.fnUntraced(function* (rev, worth, spokenAt) {
         const now = yield* Clock.currentTimeMillis;

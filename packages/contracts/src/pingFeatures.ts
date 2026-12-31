@@ -25,12 +25,9 @@ const PingFeature = Schema.Literals([
 ]);
 export type PingFeature = typeof PingFeature.Type;
 
-/** Every Ping 0.5.0 feature flag, in the order Labs lists them. */
-export const PING_FEATURES = PingFeature.literals;
+const Flag = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
 
-const Flag = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false)));
-
-/** Ping features (Labs), one switch each. Off means Ping behaves exactly as it did before 0.5.0. */
+/** Ping 0.5.0 features, baked in and enabled by default for everyone. */
 export const PingFeatures = Schema.Struct({
   sidebar: Flag,
   activity: Flag,

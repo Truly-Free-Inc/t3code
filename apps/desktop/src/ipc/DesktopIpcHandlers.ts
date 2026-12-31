@@ -9,7 +9,12 @@ import {
   appleSpeechTranscribe,
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
-import { listHuddleScreens, pickHuddleScreen, requestHuddleMediaAccess } from "./methods/huddle.ts";
+import {
+  listHuddleScreens,
+  pickHuddleScreen,
+  requestHuddleMediaAccess,
+  setHuddleWindowFullscreen,
+} from "./methods/huddle.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { dismissProblem, listPendingProblems } from "./methods/problemReports.ts";
 import * as ThreadNotificationsIpc from "./methods/threadNotifications.ts";
@@ -209,6 +214,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(requestHuddleMediaAccess);
   yield* ipc.handle(listHuddleScreens);
   yield* ipc.handle(pickHuddleScreen);
+  yield* ipc.handle(setHuddleWindowFullscreen);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);

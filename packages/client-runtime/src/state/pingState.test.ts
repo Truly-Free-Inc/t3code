@@ -46,12 +46,16 @@ import {
 import { createAtomCommandScheduler } from "./runtime.ts";
 import { createTeamRelayEnvironmentAtoms } from "./teamRelay.ts";
 
+const ALL_PING_FEATURES_OFF = Object.fromEntries(
+  Object.keys(DEFAULT_SERVER_SETTINGS.pingFeatures).map((feature) => [feature, false]),
+) as ServerConfig["settings"]["pingFeatures"];
+
 const DESK = EnvironmentId.make("desk");
 const configWith = (sidebar: boolean) =>
   ({
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
-      pingFeatures: { ...DEFAULT_SERVER_SETTINGS.pingFeatures, sidebar },
+      pingFeatures: { ...ALL_PING_FEATURES_OFF, sidebar },
     },
   }) as ServerConfig;
 

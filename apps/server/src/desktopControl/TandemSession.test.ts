@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -13,6 +13,7 @@ import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import {
+  attachCards,
   makeSession,
   onThread,
   PILL_THREAD,
@@ -21,6 +22,23 @@ import {
   THREAD,
   withPill,
 } from "./TandemSession.testkit.ts";
+
+it.effect("gives the fallback current cards and carries out its targeted clear", () =>
+  Effect.gen(function* () {
+    const { session, decide, packet } = yield* makeSession();
+    const cards = yield* attachCards(session);
+    yield* cards.answer("Ready", undefined);
+    yield* cards.notice("Saved");
+    yield* session.hear(said("dismiss the notice", true));
+    const answer = { id: "answer:session", kind: "answer", text: "Ready" } as const;
+    assert.deepStrictEqual((yield* packet)?.cards, [
+      answer,
+      { id: "notice", kind: "notice", text: "Saved" },
+    ]);
+    yield* decide({ actions: [{ kind: "clear_cards", cardIds: ["notice"] }] });
+    assert.deepStrictEqual(yield* cards.visible, [answer]);
+  }).pipe(Effect.scoped),
+);
 
 it.effect.each([
   { choice: "addition" as const, restart: false },
@@ -612,5 +630,65 @@ it.effect.each([{ asked: "before" }, { asked: "while" }] as const)(
       assert.include(changed, "not said");
       yield* decide(reply("And it shows two alerts."));
       assert.deepStrictEqual(yield* replies, ["And it shows two alerts."]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "auto-retires an idle landed bubble after 60s, resets on follow-up, and spares pending approvals",
+  () =>
+    Effect.gen(function* () {
+      const { session, decide, threadEvents, logged } = yield* makeSession();
+      const bubbleId = yield* started(session, decide);
+      const land = (run: string) =>
+        Queue.offer(threadEvents, {
+          kind: "run",
+          threadId: THREAD,
+          runId: RunId.make(run),
+          status: "completed",
+        }).pipe(
+          Effect.andThen(
+            session.boards.pipe(
+              Stream.filter(({ bubbles }) => bubbles[0]?.state === "landed"),
+              Stream.runHead,
+            ),
+          ),
+        );
+
+      // Lands and stays alive for immediate follow-ups.
+      yield* land("run:1");
+      yield* TestClock.adjust("30 seconds");
+      assert.lengthOf((yield* session.board).bubbles, 1);
+
+      // A follow-up `add` puts it back to work so the original timer doesn't pop it.
+      yield* decide({ actions: [{ kind: "add", bubbleId, text: "Check yesterday too" }] });
+      yield* TestClock.adjust("40 seconds");
+      assert.strictEqual((yield* session.board).bubbles[0]?.state, "preparing");
+
+      // Lands again with a pending approval: must not auto-retire while waiting on the user.
+      yield* decide({
+        actions: [{ kind: "approve", bubbleId, action: "send", what: "The report", to: "Sam" }],
+      });
+      yield* land("run:2");
+      yield* TestClock.adjust("90 seconds");
+      assert.lengthOf((yield* session.board).bubbles, 1);
+
+      // Once approved/declined and landed without pending approval, auto-retires after 60s idle.
+      const approvalId = (yield* session.board).bubbles[0]!.approval!.id;
+      yield* session.pop(bubbleId);
+      assert.strictEqual(approvalId.startsWith("a"), true);
+      yield* Queue.take(logged);
+
+      // Fresh bubble lands with no approval -> auto-retires after 60s with why: "finished".
+      const secondId = yield* started(session, decide);
+      yield* land("run:3");
+      yield* TestClock.adjust("59 seconds");
+      assert.lengthOf((yield* session.board).bubbles, 1);
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual((yield* session.board).bubbles, []);
+      const entry = yield* Queue.take(logged);
+      assert.deepInclude(entry, {
+        bubbleId: secondId,
+        outcome: { kind: "popped", why: "finished" },
+      });
     }).pipe(Effect.scoped),
 );

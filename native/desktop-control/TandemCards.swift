@@ -53,12 +53,17 @@ private final class PlacedCard {
   let id: String
   let surface: TandemSurface
   var anchor: CardAnchor
+  var kind = ""
   var approval = false
   /// Goes up when the anchor changes, so an older look at the old target is dropped.
   var round = 0
 
   /// Whether where the control is reported to be can be trusted now.
   var readsControl: Bool { !web || CACurrentMediaTime() - windowMoved > TandemCards.webSettle }
+  /// Placed cursor-anchored answer cards stay pinned instead of chasing the cursor.
+  var isPinnedInPlace: Bool {
+    windowId == nil && cursorCardStaysPinned(kind: kind, takesMouse: surface.takesMouse, hasSpot: spot != nil)
+  }
 
   // The target. `target` and `view` are offsets inside the window, so a move needs only its bounds.
   var windowId: CGWindowID?
@@ -154,11 +159,14 @@ final class TandemCards {
 
   func show(_ content: TandemCardContent, id: String, anchor: CardAnchor) {
     if let known = card(id), let panel = known.surface as? TandemCardPanel {
+      known.kind = content.kind
+      known.approval = content.approval != nil
       panel.fill(content)
       put(known, anchor: anchor, version: content.approval?.version)
     } else {
       clear(id)
       let added = PlacedCard(id: id, surface: TandemCardPanel(content), anchor: anchor)
+      added.kind = content.kind
       added.approval = content.approval != nil
       cards.append(added)
       put(added, anchor: nil, version: content.approval?.version)
@@ -191,6 +199,12 @@ final class TandemCards {
   func clearAll() { cards.forEach { $0.surface.takesMouse ? forget($0.id) : clear($0.id) } }
 
   func screensChanged() {
+    for card in cards where !card.released && card.isPinnedInPlace {
+      if let spot = card.spot {
+        card.spot = cardPinnedInPlace(card.surface.size, at: spot, room: Self.room(around: spot))
+        settle(card)
+      }
+    }
     look()
     checkWork(after: 0.1)
   }
@@ -237,7 +251,13 @@ final class TandemCards {
     if let anchor {
       if anchor.isSame(as: card.anchor), card.found {
         // Same target: the new words take the same place at once.
-        if card.windowId == nil { return checkWork(after: 0, placing: card.id) }
+        if card.windowId == nil {
+          if let spot = card.spot, card.isPinnedInPlace {
+            card.spot = cardPinnedInPlace(card.surface.size, at: spot, room: Self.room(around: spot))
+            return settle(card)
+          }
+          return checkWork(after: 0, placing: card.id)
+        }
         return settle(card)
       }
       card.anchor = anchor
@@ -280,7 +300,8 @@ final class TandemCards {
       RunLoop.main.add(every, forMode: .common)
       timer = every
     }
-    if cards.isEmpty {
+    let needsMonitor = cards.contains { !$0.released && ($0.windowId != nil || !$0.isPinnedInPlace) }
+    if !needsMonitor {
       monitor.map(NSEvent.removeMonitor)
       monitor = nil
     } else if monitor == nil {
@@ -625,9 +646,9 @@ final class TandemCards {
   // MARK: Near the cursor
 
   /// Finds a place for the card being put up, and moves the ones the user's typing or a change of
-  /// display has caught up with.
+  /// display has caught up with. Placed cursor-anchored answer cards stay pinned where they appeared.
   private func checkWork(after delay: TimeInterval, placing id: String? = nil) {
-    let waiting = cards.filter { $0.windowId == nil && !$0.released }
+    let waiting = cards.filter { $0.windowId == nil && !$0.released && ($0.id == id || !$0.isPinnedInPlace) }
     guard !waiting.isEmpty else { return }
     if id == nil {
       if checkingWork { return }
@@ -639,6 +660,7 @@ final class TandemCards {
         guard let self else { return }
         if id == nil { self.checkingWork = false }
         for card in self.cards where card.windowId == nil && !card.released {
+          if card.id != id && card.isPinnedInPlace { continue }
           let inTheWay = card.spot.map { spot in
             !display.bounds.intersects(spot) || work.line.map(spot.intersects) == true
           }
@@ -650,6 +672,10 @@ final class TandemCards {
 
   private func placeNearCursor(_ card: PlacedCard, work: WorkSpot, display: Display) {
     let size = card.surface.size
+    if let spot = card.spot, card.isPinnedInPlace {
+      card.spot = cardPinnedInPlace(size, at: spot, room: Self.room(around: spot))
+      return settle(card)
+    }
     // New words in a card that is up keep its place when they still fit there.
     if let spot = card.spot, card.unreported != nil, display.bounds.intersects(spot) {
       let grown = CGRect(origin: spot.origin, size: size)
@@ -661,17 +687,18 @@ final class TandemCards {
     let others = others(than: card)
     card.found = true
     card.spot = cardNearCursor(size, work: work, room: Self.room(around: display.bounds), avoiding: others)
+    watch()
     settle(card)
   }
 
-  /// The pointer came onto a card: one that is only near it moves out of its way, once; any other
-  /// offers to close.
+  /// The pointer came onto a card: a non-pinned cursor card moves out of its way once; any other
+  /// stays put and offers to close.
   private func pointerMoved(to point: CGPoint) {
     guard !cards.isEmpty, !pointer.isHeld else { return hideCloseButton() }
     if closing != nil, closeButton.contains(point) { return }
     guard let card = cards.first(where: { !$0.surface.takesMouse && $0.surface.windowNumber > 0 && $0.surface.frame.contains(point) })
     else { return hideCloseButton() }
-    if card.windowId == nil && !card.movedAside {
+    if card.windowId == nil && !card.movedAside && !card.isPinnedInPlace {
       card.movedAside = true
       return checkWork(after: 0, placing: card.id)
     }

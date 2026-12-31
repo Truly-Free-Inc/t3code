@@ -2731,11 +2731,7 @@ const layerDeferredListing = McpServer.visibility(
 );
 
 const PERSONAL_SLACK_TOOLS: ReadonlySet<string> = new Set(PERSONAL_SLACK_TOOL_NAMES);
-const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  BOT_ROUTINES_TOOL,
-  ...configureToolNames,
-  ...PERSONAL_SLACK_TOOL_NAMES,
-]);
+const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([BOT_ROUTINES_TOOL, ...configureToolNames]);
 
 /**
  * A bot's thread lists and calls only the T3 tools its policy allows. `tool_call` would reach the
@@ -2748,7 +2744,8 @@ const layerBotToolFence = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, payload }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list" && method !== "tools/call") return true;
-      if (Option.isNone(bots)) return !BOT_ONLY_TOOLS.has(target);
+      if (Option.isNone(bots))
+        return !BOT_ONLY_TOOLS.has(target) && !PERSONAL_SLACK_TOOLS.has(target);
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const threadId = Option.getOrUndefined(scope)?.thread?.threadId;
       if (threadId === undefined) return !BOT_ONLY_TOOLS.has(target);
@@ -2951,11 +2948,25 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-/** Personal Slack through TruSphere: private owner personal-bot tools only. */
-const layerPersonalSlack = toolkitRegistration(
+/** Personal Slack through TruSphere for private owner threads and personal bots. */
+export const layerPersonalSlackToolkit = toolkitRegistration(
   PersonalSlackToolkit,
   PersonalSlackHandlers.layer,
 ).pipe(
+  Layer.provide(
+    McpServer.visibility(
+      Effect.map(
+        PersonalSlackHandlers.makeListingCheck,
+        (canList) =>
+          ({ method }: McpServer.MiddlewareOptions) =>
+            method === "tools/list"
+              ? Effect.flatMap(McpInvocationContext.McpInvocationContext, canList)
+              : Effect.succeed(true),
+      ),
+    ).layer,
+  ),
+);
+const layerPersonalSlack = layerPersonalSlackToolkit.pipe(
   Layer.provide(
     SignedHttpClient.layerLive.pipe(
       Layer.provide(KevBinding.layerSignedHttpCredential),

@@ -13,12 +13,14 @@ import type {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -34,6 +36,7 @@ import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemBubbleEvents from "./TandemBubbleEvents.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
+import type { SessionCards } from "./TandemCards.ts";
 import * as TandemConflict from "./TandemConflict.ts";
 import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemHandover from "./TandemHandover.ts";
@@ -101,6 +104,8 @@ export class TandemSession extends Context.Service<
       look: Effect.Effect<string | undefined>,
       utterance?: string,
     ) => Effect.Effect<void>;
+    /** Desktop control attaches the helper's cards after the session starts. */
+    readonly attachCards?: (cards: SessionCards) => Effect.Effect<void, never, Scope.Scope>;
     readonly joined?: (thread: TandemThreadPath.PillThread) => Effect.Effect<void>;
     /** A turn of the pill's thread ended, so the call may take the microphone now. */
     readonly turnEnded?: Effect.Effect<void>;
@@ -158,6 +163,8 @@ export const make = Effect.gen(function* () {
   const outputs = yield* PubSub.unbounded<SessionOutput>();
   const transcript = yield* Ref.make(TandemTranscript.EMPTY_TRANSCRIPT);
   const screenLine = yield* TandemScreenLine.make;
+  const surface = yield* Ref.make<SessionCards | undefined>(undefined);
+  const visible = Effect.flatMap(Ref.get(surface), (cards) => cards?.visible ?? Effect.succeed([]));
   const thread = yield* TandemThreadPath.make;
   const handover = yield* TandemHandover.make;
   const news = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -330,6 +337,7 @@ export const make = Effect.gen(function* () {
         board: (yield* SubscriptionRef.get(state)).board,
         ...recent,
         screen: yield* screenLine.summary,
+        cards: yield* visible,
         thread: yield* thread.talk(fresh, shown),
         replied: yield* replies.lastSince(Math.max(stopNow.at, now - TandemTranscript.WINDOW_MS)),
         changed: stopNow.at > toldStop ? [STOPPED, ...changed] : changed,
@@ -383,7 +391,11 @@ export const make = Effect.gen(function* () {
                   cause: error,
                 }).pipe(
                   Effect.andThen(
-                    edit((now) => TandemBoardLogic.launchFailed(now, effect.bubbleId)),
+                    Clock.currentTimeMillis.pipe(
+                      Effect.flatMap((at) =>
+                        edit((now) => TandemBoardLogic.launchFailed(now, effect.bubbleId, at)),
+                      ),
+                    ),
                   ),
                   Effect.andThen(
                     PubSub.publish(outputs, {
@@ -443,6 +455,11 @@ export const make = Effect.gen(function* () {
         yield* tell(leftBoard(effect.entry));
         yield* log.append(effect.entry);
         return;
+      case "clear_cards": {
+        const cards = yield* Ref.get(surface);
+        if (cards !== undefined) yield* cards.clearDismissible(effect.cardIds);
+        return;
+      }
       case "reply":
       case "listen":
         yield* PubSub.publish(outputs, effect);
@@ -822,6 +839,36 @@ export const make = Effect.gen(function* () {
     Stream.runForEach((asking) => (asking ? yesQuestion.warm : Effect.void)),
     Effect.forkScoped,
   );
+  const retireLanded = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    const now = yield* nowIso;
+    const applied = yield* SubscriptionRef.modify(state, (current) => {
+      const next = TandemBoardLogic.retireIdleLanded(current, at, now);
+      return [next, next.state];
+    });
+    if (applied.effects.length > 0) {
+      yield* noteQuestions;
+      yield* carryOut(applied.effects, false);
+    }
+  }).pipe(lock.withPermits(1));
+  yield* SubscriptionRef.changes(state).pipe(
+    Stream.map((current) => TandemBoardLogic.nextLandedRetireAt(current)),
+    Stream.changes,
+    Stream.switchMap((due) =>
+      due === undefined
+        ? Stream.empty
+        : Stream.fromEffect(
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) => Effect.sleep(Duration.millis(Math.max(0, due - now)))),
+              // Modifying `state` inside `retireLanded` shifts `nextLandedRetireAt`; don't let
+              // `switchMap` interrupt `carryOut` mid-retirement.
+              Effect.andThen(Effect.uninterruptible(retireLanded)),
+            ),
+          ),
+    ),
+    Stream.runDrain,
+    Effect.forkScoped,
+  );
   const source: DecisionSource = yield* fallback.open(situation, decide);
   const call: TandemCallSource.CallSource = yield* calls.open({
     on: Stream.unwrap(
@@ -834,6 +881,7 @@ export const make = Effect.gen(function* () {
     ).pipe(Stream.changes),
     board: Effect.map(SubscriptionRef.get(state), ({ board }) => board),
     boards: SubscriptionRef.changes(state).pipe(Stream.map(({ board }) => board)),
+    cards: Effect.flatMap(Ref.get(surface), (cards) => cards?.forCall ?? Effect.succeed([])),
     start: Effect.gen(function* () {
       const open = yield* Ref.get(unread);
       if (open.mac !== undefined) return Option.none();
@@ -863,6 +911,7 @@ export const make = Effect.gen(function* () {
     }),
     accountChanged: Effect.gen(function* () {
       yield* Ref.update(accountChanges, (count) => count + 1);
+      yield* (yield* Ref.get(surface))?.accountChanged ?? Effect.void;
       const { words } = yield* Ref.get(transcript);
       const { lost } = yield* Ref.get(unread);
       const ids = [...words.map(({ source }) => source), ...(lost?.said ?? []).map(({ id }) => id)];
@@ -1230,6 +1279,14 @@ export const make = Effect.gen(function* () {
       if (path === "thread") yield* Effect.andThen(thread.tryAgain, leaveThread);
       yield* source.warm;
     }),
+    attachCards: Effect.fn("TandemSession.attachCards")(function* (cards) {
+      yield* Ref.set(surface, cards);
+      yield* Effect.addFinalizer(() => Ref.set(surface, undefined));
+      yield* cards.changes.pipe(
+        Stream.runForEach(() => call.syncCards),
+        Effect.forkScoped,
+      );
+    }),
     joined: thread.joined,
     turnEnded: Effect.gen(function* () {
       const { path } = (yield* SubscriptionRef.get(state)).board;
@@ -1354,7 +1411,7 @@ export const make = Effect.gen(function* () {
         yield* handover.stopped((yield* SubscriptionRef.get(state)).board);
         // Again for what the decision before this one still sent.
         const unsure = new Set(yield* cancelAll);
-        yield* edit((now) => TandemBoardLogic.stopped(now, unsure));
+        yield* edit((now) => TandemBoardLogic.stopped(now, unsure, at));
         yield* call.tellStopped;
         yield* Ref.update(shownStop, (before) => Math.max(before, at));
       }).pipe(lock.withPermits(1));

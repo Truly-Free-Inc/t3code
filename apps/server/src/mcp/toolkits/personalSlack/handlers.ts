@@ -82,7 +82,7 @@ const fail = (message: string, code: OrchestratorMcpFailure["code"] = "orchestra
   new OrchestratorMcpFailure({ code, message });
 
 const denied = fail(
-  "Personal Slack is only available inside the owner's private chat or routine thread with their own enabled personal bot.",
+  "Personal Slack requires the owner's live turn in a private thread or an opted-in personal bot routine.",
   "capability_denied",
 );
 
@@ -230,64 +230,66 @@ const mapRemoteFailure = (error: unknown): OrchestratorMcpFailure => {
   return unavailable;
 };
 
-const privateOwnerBot = Effect.fn("PersonalSlack.privateOwnerBot")(function* (
+// Classify in the same query as the privacy checks. A missing or ineligible bot must
+// never turn its conversation into a regular thread.
+const privateOwnerThread = Effect.fn("PersonalSlack.privateOwnerThread")(function* (
   sql: SqlClient.SqlClient,
-  threadId: string,
-  expectedTrigger: "live" | "routine",
+  scope: McpInvocationContext.McpInvocationScope,
 ) {
-  const rows = yield* sql<{
-    readonly bot_id: string;
-    readonly conversation_key: string;
+  // A delegated helper never inherits its parent's Slack access or confirmation.
+  if (!scope.thread || scope.thread.subagent) return yield* denied;
+  const { threadId } = scope.thread;
+  const [row] = yield* sql<{
+    readonly bot_id: string | null;
+    readonly conversation_key: string | null;
   }>`
-    SELECT b.bot_id, c.conversation_key
-    FROM bot_conversation c
-    JOIN bot b ON b.bot_id = c.bot_id
-    JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
-    WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+    SELECT c.bot_id, c.conversation_key
+    FROM orchestration_v2_projection_threads t
+    LEFT JOIN bot_conversation c ON c.thread_id = t.thread_id
+    LEFT JOIN bot b ON b.bot_id = c.bot_id
+    WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL AND t.archived_at IS NULL
       AND json_valid(t.payload_json)
       AND json_extract(t.payload_json, '$.lineage.rootThreadId') = t.thread_id
       AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NULL
       AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NULL
       AND json_extract(t.payload_json, '$.forkedFrom') IS NULL
       AND json_extract(t.payload_json, '$.guestShare') IS NULL
-      AND c.thread_id = ${threadId}
-      AND b.kind = 'personal'
-      AND b.enabled = 1
-      AND b.owner = 'owner'
-      AND c.channel = ${BOT_T3_CHANNEL}
-      AND c.conversation_key != 'behaviour:proactive'
-      AND json_extract(c.asker_json, '$.channel') = ${BOT_T3_CHANNEL}
-      AND json_extract(c.asker_json, '$.id') = ${BotThreads.T3_OWNER_ASKER.id}
-      AND NOT EXISTS (SELECT 1 FROM team_relay_bot_share WHERE thread_id = c.thread_id)
-      AND NOT EXISTS (SELECT 1 FROM team_relay_bot_thread WHERE thread_id = c.thread_id)
+      AND NOT EXISTS (SELECT 1 FROM team_relay_bot_share WHERE thread_id = t.thread_id)
+      AND NOT EXISTS (SELECT 1 FROM team_relay_bot_thread WHERE thread_id = t.thread_id)
+      AND (c.thread_id IS NULL OR (
+        b.kind = 'personal' AND b.enabled = 1 AND b.owner = 'owner'
+        AND c.channel = ${BOT_T3_CHANNEL}
+        AND c.conversation_key != 'behaviour:proactive'
+        AND json_extract(c.asker_json, '$.channel') = ${BOT_T3_CHANNEL}
+        AND json_extract(c.asker_json, '$.id') = ${BotThreads.T3_OWNER_ASKER.id}
+      ))
   `.pipe(
     NodeSqliteClient.readOnly,
-    Effect.orElseSucceed(
-      () => [] as ReadonlyArray<{ readonly bot_id: string; readonly conversation_key: string }>,
-    ),
+    Effect.mapError(() => denied),
   );
-  const row = rows[0];
-  if (!row) return undefined;
-  const isRoutineKey = row.conversation_key.startsWith("routine:");
-  if (expectedTrigger === "live" && isRoutineKey) return undefined;
-  return row.bot_id;
+  if (!row || (row.bot_id !== null) !== scope.capabilities.has("bot")) return yield* denied;
+  if (row.bot_id !== null && !scope.bots) return yield* denied;
+  return { caller: scope.thread, botId: row.bot_id, conversationKey: row.conversation_key };
+});
+
+// Listing must not contact Ping or depend on an active run. Calls recheck remote shares.
+export const makeListingCheck = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const host = yield* TeamRelayHost.TeamRelayHost;
+  return (scope: McpInvocationContext.McpInvocationScope) =>
+    privateOwnerThread(sql, scope).pipe(
+      Effect.map(({ caller }) => !host.isThreadMirrored(caller.threadId)),
+      Effect.orElseSucceed(() => false),
+    );
 });
 
 const verify = Effect.gen(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  const caller = scope.thread;
-  if (!scope.bots || !scope.capabilities.has("bot") || !caller || caller.subagent) {
-    return yield* denied;
-  }
-  const { threadId } = caller;
-  const relay = yield* TeamRelay.TeamRelay;
-  const identity = yield* relay.call("teamrelay.whoami", []).pipe(
-    Effect.timeout("2 seconds"),
-    Effect.mapError(mapRelayFailure),
-    Effect.flatMap((raw) => decodeTeamRelayIdentity(raw).pipe(Effect.mapError(() => unavailable))),
+  const { caller, botId, conversationKey } = yield* privateOwnerThread(
+    yield* SqlClient.SqlClient,
+    scope,
   );
-  if (!identity.personId.trim() || !identity.email.trim()) return yield* denied;
-
+  const { threadId } = caller;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(() => denied));
   if (
@@ -296,6 +298,8 @@ const verify = Effect.gen(function* () {
     shell.deletedAt !== null ||
     shell.archivedAt !== null ||
     shell.forkedFrom != null ||
+    shell.delegatedFrom !== undefined ||
+    shell.workflowRun !== undefined ||
     shell.lineage.rootThreadId !== threadId ||
     shell.lineage.parentThreadId !== null ||
     shell.lineage.relationshipToParent !== null ||
@@ -320,6 +324,21 @@ const verify = Effect.gen(function* () {
   const runUserMessages = messages.filter(
     (entry) => entry.role === "user" && (entry.id === run.userMessageId || entry.runId === run.id),
   );
+  // Outside bot conversations a missing bot_turn defaults to the owner. Require the
+  // actual owner message and every steer, even after a guest or Ping share closes.
+  if (
+    botId === null &&
+    (!runUserMessages.some((msg) => msg.id === run.userMessageId) ||
+      runUserMessages.some(
+        (msg) =>
+          msg.createdBy !== "user" ||
+          (msg.creationSource !== "web" && msg.creationSource !== "mobile") ||
+          msg.context?.guest !== undefined ||
+          msg.id.startsWith("team-relay:") ||
+          BotThreads.isExternalOrigin(msg),
+      ))
+  )
+    return yield* denied;
   const bots = yield* BotThreads.BotThreads;
   const checkOwnerAsker = (messageId: typeof run.userMessageId) =>
     bots.askerForMessage(threadId, messageId).pipe(
@@ -351,8 +370,19 @@ const verify = Effect.gen(function* () {
     }
   }
   const trigger: "live" | "routine" = automated ? "routine" : "live";
-  const botId = yield* privateOwnerBot(yield* SqlClient.SqlClient, threadId, trigger);
-  if (!botId) return yield* denied;
+  if (
+    (trigger === "routine" && botId === null) ||
+    (trigger === "live" && conversationKey?.startsWith("routine:"))
+  ) {
+    return yield* denied;
+  }
+  const relay = yield* TeamRelay.TeamRelay;
+  const identity = yield* relay.call("teamrelay.whoami", []).pipe(
+    Effect.timeout("2 seconds"),
+    Effect.mapError(mapRelayFailure),
+    Effect.flatMap((raw) => decodeTeamRelayIdentity(raw).pipe(Effect.mapError(() => unavailable))),
+  );
+  if (!identity.personId.trim() || !identity.email.trim()) return yield* denied;
   const host = yield* TeamRelayHost.TeamRelayHost;
   if (yield* host.isThreadShared(threadId).pipe(Effect.mapError(mapRelayFailure))) {
     return yield* denied;
@@ -385,8 +415,8 @@ const recheck = Effect.fn("PersonalSlack.recheck")(function* (before: VerifiedTu
   }
 });
 
-const botEnvelope = (before: VerifiedTurn, input: unknown) => ({
-  bot: { id: before.botId, kind: "personal" as const },
+const slackEnvelope = (before: VerifiedTurn, input: unknown) => ({
+  ...(before.botId === null ? {} : { bot: { id: before.botId, kind: "personal" as const } }),
   trigger: before.trigger,
   threadShared: false as const,
   input,
@@ -406,7 +436,8 @@ const checkStatus = Effect.fn("PersonalSlack.status")(function* () {
   const canSearch = result.connected && scopes.includes("search:read");
   const canSendLive =
     result.connected && before.trigger === "live" && scopes.includes("chat:write");
-  const routineAccessEnabled = result.connected && routineBotIds.includes(before.botId);
+  const routineAccessEnabled =
+    result.connected && before.botId !== null && routineBotIds.includes(before.botId);
   const note = !result.connected
     ? "Ask the owner to connect Slack in Settings → Integrations → Slack."
     : before.trigger === "routine" && !routineAccessEnabled
@@ -448,7 +479,7 @@ const postRead = Effect.fn("PersonalSlack.read")(function* <A>(
           {
             method: "POST",
             path: `${PERSONAL_SLACK_BASE}${suffix}`,
-            json: botEnvelope(before, input),
+            json: slackEnvelope(before, input),
           },
           Schema.Struct({ success: Schema.Literal(true), data: schema }),
         )
@@ -555,7 +586,7 @@ const resolveSendDestination = Effect.fn("PersonalSlack.resolveSendDestination")
           {
             method: "POST",
             path: `${PERSONAL_SLACK_BASE}/history`,
-            json: botEnvelope(before, { channelId, limit: 1 }),
+            json: slackEnvelope(before, { channelId, limit: 1 }),
           },
           Schema.Struct({ success: Schema.Literal(true), data: MessagesResponse }),
         )
@@ -628,7 +659,7 @@ const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
           {
             method: "POST",
             path: `${PERSONAL_SLACK_BASE}/messages`,
-            json: botEnvelope(before, input),
+            json: slackEnvelope(before, input),
           },
           Schema.Struct({ success: Schema.Literal(true), data: SentMessageResponse }),
         )
@@ -641,17 +672,17 @@ const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
 });
 
 export const layer = McpToolAccess.toLayer(PersonalSlackToolkit, {
-  slack_get_status: McpToolAccess.actsAsCaller(() => checkStatus()),
-  slack_list_conversations: McpToolAccess.actsAsCaller((params) =>
+  slack_get_status: McpToolAccess.actsAsOwner("access personal Slack", () => checkStatus()),
+  slack_list_conversations: McpToolAccess.actsAsOwner("access personal Slack", (params) =>
     postRead("/conversations", ConversationListResponse, params),
   ),
-  slack_read_history: McpToolAccess.actsAsCaller((params) =>
+  slack_read_history: McpToolAccess.actsAsOwner("access personal Slack", (params) =>
     postRead("/history", MessagesResponse, params),
   ),
-  slack_read_replies: McpToolAccess.actsAsCaller((params) =>
+  slack_read_replies: McpToolAccess.actsAsOwner("access personal Slack", (params) =>
     postRead("/replies", MessagesResponse, params),
   ),
-  slack_search_messages: McpToolAccess.actsAsCaller((params) => {
+  slack_search_messages: McpToolAccess.actsAsOwner("access personal Slack", (params) => {
     if (!params.query && !params.mentionsMe) {
       return Effect.fail(
         fail(
@@ -662,5 +693,7 @@ export const layer = McpToolAccess.toLayer(PersonalSlackToolkit, {
     }
     return postRead("/search", SearchResponse, params);
   }),
-  slack_send_message: McpToolAccess.actsAsCaller((params) => sendMessage(params)),
+  slack_send_message: McpToolAccess.actsAsOwner("access personal Slack", (params) =>
+    sendMessage(params),
+  ),
 });

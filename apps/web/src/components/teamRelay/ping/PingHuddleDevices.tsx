@@ -13,7 +13,7 @@ type Device = Pick<MediaDeviceInfo, "deviceId" | "kind" | "label">;
 /** Which microphone and speaker huddles use. The choice is kept for the next one. */
 export function PingHuddleDevices() {
   const gt = useGT();
-  const { microphone, speaker, noiseSuppression } = useHuddleDevices();
+  const { microphone, speaker, noiseSuppression, backgroundBlur } = useHuddleDevices();
   const [devices, setDevices] = useState<ReadonlyArray<Device>>([]);
   const readDevices = async () => {
     const found = await navigator.mediaDevices.enumerateDevices().catch(() => []);
@@ -54,6 +54,17 @@ export function PingHuddleDevices() {
               onCheckedChange={(checked) => {
                 useHuddleDevices.setState({ noiseSuppression: checked });
                 void huddleCall.switchMicrophone();
+              }}
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2">
+            <T>Blur camera background</T>
+            <Switch
+              size="sm"
+              checked={backgroundBlur}
+              onCheckedChange={(checked) => {
+                useHuddleDevices.setState({ backgroundBlur: checked });
+                void huddleCall.switchCamera();
               }}
             />
           </label>

@@ -1,4 +1,4 @@
-/** The huddle's mini window. It is a view of this page's huddle, which goes on without it. */
+/** The huddle's pop-out window. It is a view of this page's huddle, which goes on without it. */
 import { create } from "zustand";
 
 import { trackPenPresses } from "~/lib/pressPointer";
@@ -22,8 +22,12 @@ interface DocumentPictureInPicture {
   requestWindow(options: { width: number; height: number }): Promise<Window>;
 }
 
-export const useHuddleWindow = create<{ readonly open: HuddleWindow | null }>(() => ({
+export const useHuddleWindow = create<{
+  readonly open: HuddleWindow | null;
+  readonly isFullscreen: boolean;
+}>(() => ({
   open: null,
+  isFullscreen: false,
 }));
 
 const pictureInPicture = (): DocumentPictureInPicture | undefined =>
@@ -39,7 +43,7 @@ let isOpening = false;
 async function createWindow(): Promise<Pick<HuddleWindow, "name" | "window"> | null> {
   const desktop = window.desktopBridge;
   if (!desktop) {
-    const child = await pictureInPicture()?.requestWindow({ width: 340, height: 420 });
+    const child = await pictureInPicture()?.requestWindow({ width: 420, height: 480 });
     return child ? { name: null, window: child } : null;
   }
   // A name that was used before could find the window that is just closing.
@@ -62,11 +66,31 @@ export async function openHuddleWindow(): Promise<boolean> {
   makeNodesWithThisDocument(child);
   trackPenPresses(child);
   const stopMirroringStyles = mirrorDocumentStyles(child);
+
+  const unsubscribeDesktopFullscreen =
+    created.name && typeof window.desktopBridge?.onWindowFullscreenStateChange === "function"
+      ? window.desktopBridge.onWindowFullscreenStateChange((fullscreen) => {
+          useHuddleWindow.setState((state) =>
+            state.open?.window === created.window ? { isFullscreen: fullscreen } : state,
+          );
+        }, created.name)
+      : undefined;
+
+  const onDomFullscreenChange = () => {
+    const isFs = child.fullscreenElement !== null;
+    useHuddleWindow.setState((state) =>
+      state.open?.window === created.window ? { isFullscreen: isFs } : state,
+    );
+  };
+  child.addEventListener("fullscreenchange", onDomFullscreenChange);
+
   created.window.addEventListener("pagehide", () => {
     isOpening = false;
     stopMirroringStyles();
+    unsubscribeDesktopFullscreen?.();
+    child.removeEventListener("fullscreenchange", onDomFullscreenChange);
     useHuddleWindow.setState((state) =>
-      state.open?.window === created.window ? { open: null } : state,
+      state.open?.window === created.window ? { open: null, isFullscreen: false } : state,
     );
   });
   await stylesLoaded(child);
@@ -81,8 +105,26 @@ export async function openHuddleWindow(): Promise<boolean> {
       content: createPopoutContainer(child),
       popups: createPopoutContainer(child),
     },
+    isFullscreen: false,
   });
   return true;
+}
+
+export function setHuddleWindowFullscreen(fullscreen: boolean): void {
+  const { open } = useHuddleWindow.getState();
+  if (!open || open.window.closed) return;
+  if (open.name && window.desktopBridge?.setHuddleWindowFullscreen) {
+    void window.desktopBridge
+      .setHuddleWindowFullscreen(open.name, fullscreen)
+      .catch(() => undefined);
+    return;
+  }
+  const doc = open.window.document;
+  if (fullscreen) {
+    void doc.documentElement.requestFullscreen?.().catch(() => undefined);
+  } else if (doc.fullscreenElement) {
+    void doc.exitFullscreen?.().catch(() => undefined);
+  }
 }
 
 export function closeHuddleWindow(): void {

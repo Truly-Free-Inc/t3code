@@ -117,6 +117,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     allowThreadPopout: () => Effect.void,
     allowStudioWindow: () => Effect.void,
     revealThreadPopout: () => Effect.void,
+    setThreadPopoutFullscreen: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
     workingThreadPopout: Effect.succeedNone,
     zoomMain: (direction) =>

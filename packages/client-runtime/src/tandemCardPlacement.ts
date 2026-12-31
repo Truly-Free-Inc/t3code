@@ -22,6 +22,8 @@ export interface PlacedTandemCard {
   readonly rect: Rect | null;
   /** It got out of the pointer's way once, so now it stays put for the user to close. */
   readonly movedAside: boolean;
+  /** Once placed, stays pinned where it appeared instead of chasing the cursor or dodging hover. */
+  readonly pinned?: boolean;
 }
 
 const MARGIN = 8;
@@ -105,6 +107,9 @@ export function placeTandemCards(
     const { width, height } = card.rect;
     if (width === card.size.width && height === card.size.height) return card;
     const grown = { x: card.rect.x, y: card.rect.y, ...card.size };
+    if (card.pinned === true) {
+      return { ...card, rect: insideRect(grown, room, MARGIN) };
+    }
     const fits =
       grown.x + grown.width <= room.x + room.width &&
       grown.y + grown.height <= room.y + room.height &&
@@ -127,7 +132,7 @@ export function tandemCardUnderPointer(
 ): { readonly id: string; readonly todo: "move" | "offer-close" } | null {
   const card = cards.find(({ rect }) => rect !== null && rectContains(rect, cursor));
   if (card === undefined) return null;
-  return { id: card.id, todo: card.movedAside ? "offer-close" : "move" };
+  return { id: card.id, todo: card.pinned === true || card.movedAside ? "offer-close" : "move" };
 }
 
 /** Takes a card's place away, so the next placing finds it another one. */

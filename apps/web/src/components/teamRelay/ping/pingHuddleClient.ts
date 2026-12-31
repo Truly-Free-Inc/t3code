@@ -20,22 +20,33 @@ import { resolveStorage } from "~/lib/storage";
 import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { teamRelayEnvironment } from "~/state/teamRelay";
+import { applyHuddleCameraBlur } from "./pingHuddleCameraBlur";
+import { applyHuddleNoiseReduction } from "./pingHuddleNoise";
 
 interface HuddleDevices {
   /** Empty for the system's own choice. */
   readonly microphone: string;
   readonly speaker: string;
   readonly noiseSuppression: boolean;
+  readonly backgroundBlur: boolean;
 }
 
 export const useHuddleDevices = create<HuddleDevices>()(
-  persist((): HuddleDevices => ({ microphone: "", speaker: "", noiseSuppression: true }), {
-    name: "trucode:huddle-devices:v1",
-    version: 1,
-    storage: createJSONStorage(() =>
-      resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-    ),
-  }),
+  persist(
+    (): HuddleDevices => ({
+      microphone: "",
+      speaker: "",
+      noiseSuppression: true,
+      backgroundBlur: false,
+    }),
+    {
+      name: "trucode:huddle-devices:v1",
+      version: 1,
+      storage: createJSONStorage(() =>
+        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
+      ),
+    },
+  ),
 );
 
 /** The desktop app has no picker of its own for screens, so the app shows one while this is set. */
@@ -94,19 +105,28 @@ const capture: HuddleCapture = async (line, onEnded) => {
         audio: {
           // Not `exact`: a microphone that was unplugged gives way to the system's.
           ...(microphone ? { deviceId: { ideal: microphone } } : {}),
+          channelCount: { ideal: 1 },
           echoCancellation: true,
           autoGainControl: true,
           noiseSuppression,
         },
       });
+      if (noiseSuppression) {
+        return applyHuddleNoiseReduction(stream, onEnded);
+      }
       break;
     }
-    case "camera":
+    case "camera": {
       await allowDevice("camera");
+      const { backgroundBlur } = useHuddleDevices.getState();
       stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24 } },
       });
+      if (backgroundBlur) {
+        return applyHuddleCameraBlur(stream, onEnded);
+      }
       break;
+    }
     case "screen":
       stream = await captureScreen();
       break;
