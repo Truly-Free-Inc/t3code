@@ -19,6 +19,15 @@ struct EchoCancelling {
   mutating func failed(on devices: MicrophoneDevices) { refused = devices }
 }
 
+/// Echo cancellation starts only if the microphone gives the same format as the speakers take, so
+/// both get one channel at the microphone's rate: the cleaned-up voice. Returns it, for the tap.
+func matchEchoCancellingSides(of engine: AVAudioEngine, microphone: AVAudioFormat) -> AVAudioFormat? {
+  guard let one = AVAudioFormat(standardFormatWithSampleRate: microphone.sampleRate, channels: 1)
+  else { return nil }
+  engine.connect(engine.mainMixerNode, to: engine.outputNode, format: one)
+  return one
+}
+
 /// What to do with each buffer of one engine, whose converters read only the format it opened with.
 struct BufferFormats {
   enum Answer: Equatable {
