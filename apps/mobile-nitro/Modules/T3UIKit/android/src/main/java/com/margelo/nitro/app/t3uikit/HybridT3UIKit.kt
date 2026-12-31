@@ -1634,8 +1634,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (enabledHardwareCommands.isEmpty()) return false
       val command = hardwareCommandFor(event) ?: return false
       if (!enabledHardwareCommands.contains(command)) return false
+      if (isEditingText() && command in EDITING_DEFERRED_PING_COMMANDS) return false
       callback.callAndForget(command)
       return true
+    }
+
+    private fun isEditingText(): Boolean {
+      val focused = runCatching { AndroidHost.activity }.getOrNull()?.currentFocus
+      return focused is EditText
     }
 
     /** Reports Ctrl or Meta held on its own, for the thread jump hints. */
@@ -1674,6 +1680,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       KeyEvent.KEYCODE_CTRL_RIGHT,
       KeyEvent.KEYCODE_META_LEFT,
       KeyEvent.KEYCODE_META_RIGHT,
+    )
+
+    // Leave Shift+Escape and Alt+arrows to focused text fields on Android while editing.
+    private val EDITING_DEFERRED_PING_COMMANDS = setOf(
+      "pingMarkAllRead",
+      "pingPrevious",
+      "pingNext",
+      "pingPreviousUnread",
+      "pingNextUnread",
     )
 
     private fun hardwareCommandFor(event: KeyEvent): String? {

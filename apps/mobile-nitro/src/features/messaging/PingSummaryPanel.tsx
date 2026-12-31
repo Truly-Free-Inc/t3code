@@ -107,7 +107,7 @@ export function PingSummaryPanel(props: {
 
   const chosen = config?.settings.textGenerationModelSelection;
   const nameOf = (selection: ModelSelection) =>
-    pingSummaryModel(selection, providers, config?.settings.textGenerators, m);
+    pingSummaryModel(selection, providers ?? [], config?.settings.textGenerators, m);
   const model = chosen ? nameOf(chosen) : null;
 
   useEffect(() => () => request.current?.abort(), []);
@@ -239,8 +239,11 @@ export function PingSummaryPanel(props: {
                 </Text>
               ) : (
                 <GroupedSection>
-                  {summary.points.map((point, index) => (
-                    <View key={`${index}:${point.text.slice(0, 24)}`} layout={{ padding: 12, gap: 6 }}>
+                  {summary.points.map((point) => (
+                    <View
+                      key={`${point.text}:${point.messages[0]?.eventId ?? ""}`}
+                      layout={{ padding: 12, gap: 6 }}
+                    >
                       <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
                         {`• ${point.text}`}
                       </Text>

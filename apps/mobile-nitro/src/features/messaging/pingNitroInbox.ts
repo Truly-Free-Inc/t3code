@@ -126,11 +126,13 @@ export function buildNitroPingList(input: {
   readonly mute: (row: PingRow) => void;
   readonly markAllRead: () => void;
   readonly openEmojiAdmin: () => void;
-  readonly linkPreviewsSetting?: {
-    readonly enabled: boolean;
-    readonly disabled: boolean;
-    readonly toggle: () => void;
-  } | undefined;
+  readonly linkPreviewsSetting?:
+    | {
+        readonly enabled: boolean;
+        readonly disabled: boolean;
+        readonly toggle: () => void;
+      }
+    | undefined;
 }) {
   const {
     rows,
@@ -151,6 +153,17 @@ export function buildNitroPingList(input: {
     edit,
   } = input;
 
+  // Normalize filter BEFORE checking `!anyFlagOn`, so turning off the switch of the open view
+  // returns to "all" instead of leaving an empty inbox.
+  const draftsViewOn = flags.drafts || flags.scheduledSend;
+  let filter = query.trim() ? "all" : input.filter;
+  if (filter === "activity" && !flags.activity) filter = "all";
+  if (filter === "mentions" && flags.activity) filter = "activity";
+  if (filter === "later" && !flags.later) filter = "all";
+  if (filter === "saved" && flags.later) filter = "later";
+  if (filter === "sent" && draftsViewOn) filter = "drafts";
+  if (filter === "files" && !flags.files) filter = "all";
+
   const anyFlagOn =
     flags.sidebar ||
     flags.activity ||
@@ -169,7 +182,7 @@ export function buildNitroPingList(input: {
       rows,
       overview,
       layout,
-      filter: input.filter,
+      filter,
       query,
       activity,
       recent,
@@ -213,16 +226,6 @@ export function buildNitroPingList(input: {
     setFilter("all");
   };
 
-  // Normalize filter if a flag was turned off while that view was open.
-  const draftsViewOn = flags.drafts || flags.scheduledSend;
-  let filter = query.trim() ? "all" : input.filter;
-  if (filter === "activity" && !flags.activity) filter = "all";
-  if (filter === "mentions" && flags.activity) filter = "activity";
-  if (filter === "later" && !flags.later) filter = "all";
-  if (filter === "saved" && flags.later) filter = "later";
-  if (filter === "sent" && draftsViewOn) filter = "drafts";
-  if (filter === "files" && !flags.files) filter = "all";
-
   const unread = rows.filter((row) => row.joined && !row.archived && isPingRowUnread(row));
   const mentions = unread.filter((row) => row.mentionCount > 0);
   const mutedCount = rows.filter((row) => row.muted && !row.archived).length;
@@ -234,9 +237,7 @@ export function buildNitroPingList(input: {
       ? { id: "activity", title: m(msg("Activity")) }
       : { id: "mentions", title: m(msg("Unread mentions")) + " · " + mentions.length },
     { id: "threads", title: m(msg("Threads")) },
-    flags.later
-      ? { id: "later", title: m(msg("Later")) }
-      : { id: "saved", title: m(msg("Saved")) },
+    flags.later ? { id: "later", title: m(msg("Later")) } : { id: "saved", title: m(msg("Saved")) },
     draftsViewOn
       ? { id: "drafts", title: m(msg("Drafts & sent")) }
       : { id: "drafts", title: m(msg("Drafts")) + " · " + recent.drafts.length },

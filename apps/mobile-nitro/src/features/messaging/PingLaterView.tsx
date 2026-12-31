@@ -190,15 +190,12 @@ export function PingLaterView(props: {
                     id: "toggle-done",
                     title: tab === "in_progress" ? m(msg("Mark done")) : m(msg("Reopen")),
                   },
-                  ...(tab !== "archived"
-                    ? [{ id: "archive", title: m(msg("Archive")) }]
-                    : []),
+                  ...(tab !== "archived" ? [{ id: "archive", title: m(msg("Archive")) }] : []),
                   { id: "remove", title: m(msg("Remove")), destructive: true },
                 ]}
                 onSelect={(actionId) => {
                   if (actionId === "remind") void setItemReminder(id, value);
-                  else if (actionId === "clear-reminder")
-                    void change(id, setReminder(value, null));
+                  else if (actionId === "clear-reminder") void change(id, setReminder(value, null));
                   else if (actionId === "toggle-done") {
                     void change(id, {
                       ...value,

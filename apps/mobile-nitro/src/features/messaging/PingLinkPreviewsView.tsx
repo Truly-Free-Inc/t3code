@@ -45,7 +45,9 @@ export function useNitroPingLinkPreviews(
     isPingFeatureOn(config, "linkPreviews") &&
     config?.settings.messagingLinkPreviews !== false;
   const canHide = useAtomValue(
-    enabled ? teamRelayEnvironment.hidePingLinkPreviews.permissionAtom(environmentId) : DISABLED_ATOM,
+    enabled
+      ? teamRelayEnvironment.hidePingLinkPreviews.permissionAtom(environmentId)
+      : DISABLED_ATOM,
   );
   if (!enabled) return undefined;
   const { groupId } = conversation;

@@ -1,81 +1,89 @@
 import { toWireDraft, wireDraftId } from "@t3tools/client-runtime/state/ping-drafts";
-import { savedItem, setReminder } from "@t3tools/client-runtime/state/ping-later";
+import { setReminder } from "@t3tools/client-runtime/state/ping-later";
 import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
+import type { MessagingConversationPrefs } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type {
-  MessagingReminderItem,
-  SavedMessagingItem,
-} from "@t3tools/client-runtime/state/team-relay-messaging-actions";
-import type {
+  PingDraft as StoredDraft,
   PingLaterItem,
   PingStateChange,
   PingStateEntries,
 } from "@t3tools/contracts/pingState";
+import {
+  phoneDraftImport,
+  phoneDraftValue,
+  phoneLaterImport,
+  phoneReminderAlerts,
+} from "../../../../../packages/client-runtime/src/state/pingMobileMessages.ts";
+
+export { phoneDraftImport, phoneDraftValue, phoneLaterImport, phoneReminderAlerts };
 
 /**
- * Combines phone-local saved messages and reminders into one-time `later` document import
- * changes. Skips any `messageId` already present (including tombstones) and excludes confidential
- * text and reminders.
+ * Finds phone-local upcoming reminders whose message already exists in `later` WITHOUT a reminder
+ * time, so a normal update adds the phone's `remindAt` instead of losing the reminder on import.
  */
-export function buildLaterImportChanges(
+export function laterReminderUpgradeChanges(
+  device: MessagingConversationPrefs,
+  keys: ReadonlySet<string>,
   entries: PingStateEntries<"later">,
-  localSaved: ReadonlyArray<SavedMessagingItem>,
-  localReminders: ReadonlyArray<MessagingReminderItem>,
+  now: number,
 ): ReadonlyArray<PingStateChange<"later">> {
-  const byId = new Map<string, PingLaterItem>();
-
-  for (const saved of localSaved) {
-    if (Object.hasOwn(entries, saved.messageId)) continue;
-    byId.set(saved.messageId, savedItem(saved));
+  const changes: PingStateChange<"later">[] = [];
+  for (const item of device.reminders) {
+    if (
+      item.remindAt <= now ||
+      !keys.has(item.conversationKey) ||
+      !item.conversationKey.startsWith("g:")
+    ) {
+      continue;
+    }
+    const existing = entries[item.messageId];
+    if (!existing?.value || existing.value.remindAt !== undefined) continue;
+    changes.push({
+      id: item.messageId,
+      value: setReminder(existing.value, item.remindAt),
+      expectedUpdatedAt: existing.updatedAt,
+    });
   }
+  return changes;
+}
 
-  for (const reminder of localReminders) {
-    if (Object.hasOwn(entries, reminder.messageId)) continue;
-    const isConfidential = reminder.conversationKey.startsWith("c:");
-    const base =
-      byId.get(reminder.messageId) ??
-      savedItem({
-        messageId: reminder.messageId,
-        conversationKey: reminder.conversationKey,
-        author: reminder.author,
-        excerpt: reminder.excerpt,
-        savedAt: Math.min(reminder.remindAt, Date.now()),
-      });
-    // Confidential conversations never sync reminder text or scheduled reminder delivery.
-    byId.set(
-      reminder.messageId,
-      isConfidential ? base : setReminder(base, reminder.remindAt),
-    );
-  }
+export interface SkippedDraftConflict {
+  readonly key: string;
+  readonly id: string;
+  readonly wire: StoredDraft;
+}
 
-  return Array.from(byId.entries(), ([id, value]) => ({
-    id,
-    value,
-    expectedUpdatedAt: null,
-  }));
+function sameDraftContent(local: StoredDraft, remote: StoredDraft): boolean {
+  if (local.text !== remote.text) return false;
+  if (local.attachments.length !== remote.attachments.length) return false;
+  return local.attachments.every(
+    (attachment, index) => attachment.sha256 === remote.attachments[index]?.sha256,
+  );
 }
 
 /**
- * Converts local session drafts into one-time `drafts` document import changes.
- * Confidential drafts (`c:...`) always stay local on the phone and are never imported.
+ * Identifies local `g:` drafts skipped by `phoneDraftImport` because `entries` already holds a
+ * different synced draft, so they enter the "Keep mine / Use synced draft" conflict choice
+ * instead of disappearing silently.
  */
-export function buildDraftsImportChanges(
-  entries: PingStateEntries<"drafts">,
+export function skippedDraftConflicts(
   localDrafts: Iterable<readonly [string, PingDraft]>,
+  entries: PingStateEntries<"drafts">,
   now: number,
-): ReadonlyArray<PingStateChange<"drafts">> {
-  const changes: PingStateChange<"drafts">[] = [];
+): ReadonlyArray<SkippedDraftConflict> {
+  const conflicts: SkippedDraftConflict[] = [];
   for (const [key, draft] of localDrafts) {
     if (!key.startsWith("g:")) continue;
     if (!draft.text && draft.attachments.length === 0) continue;
     const id = wireDraftId(key);
-    if (Object.hasOwn(entries, id)) continue;
-    changes.push({
-      id,
-      value: toWireDraft(draft, now),
-      expectedUpdatedAt: null,
-    });
+    const existing = entries[id]?.value;
+    if (!existing) continue;
+    const wire = toWireDraft(draft, now);
+    if (!sameDraftContent(wire, existing)) {
+      conflicts.push({ key, id, wire });
+    }
   }
-  return changes;
+  return conflicts;
 }
 
 export interface InAppPingAnnouncement {
@@ -86,38 +94,35 @@ export interface InAppPingAnnouncement {
 }
 
 /**
- * Selects newly due reminders and newly failed scheduled posts to announce in-app, skipping
- * entries older than `subscribedAt` and anything already recorded in `announced`.
+ * Selects newly due reminders (via shared `phoneReminderAlerts`) and newly failed scheduled posts
+ * to announce in-app, skipping entries older than `subscribedAt` and anything already announced.
  */
 export function collectNewDueAnnouncements(input: {
   readonly me: string;
   readonly subscribedAt: number;
+  readonly device: MessagingConversationPrefs;
   readonly later: PingStateEntries<"later"> | null;
   readonly scheduled: PingStateEntries<"scheduled"> | null;
-  readonly announced: Set<string>;
+  readonly seenReminders: Map<string, number>;
+  readonly announcedScheduled: Set<string>;
 }): ReadonlyArray<InAppPingAnnouncement> {
   const next: InAppPingAnnouncement[] = [];
 
   if (input.later) {
-    for (const { id, value, updatedAt } of Object.values(input.later)) {
-      if (
-        !value ||
-        value.state !== "in_progress" ||
-        value.remindAt === undefined ||
-        value.notifiedBy !== input.me ||
-        value.conversationKey?.startsWith("c:")
-      ) {
-        continue;
-      }
-      if (updatedAt < input.subscribedAt) continue;
-      const key = `later:${id}:${value.remindAt}`;
-      if (input.announced.has(key)) continue;
-      input.announced.add(key);
+    const due = phoneReminderAlerts(
+      input.later,
+      input.me,
+      input.subscribedAt,
+      input.device,
+      input.seenReminders,
+    );
+    for (const { id, at, value } of due) {
+      input.seenReminders.set(id, at);
       next.push({
-        key,
+        key: `later:${id}:${at}`,
         kind: "reminder",
         text: value.text ?? "",
-        at: value.remindAt,
+        at,
       });
     }
   }
@@ -127,8 +132,8 @@ export function collectNewDueAnnouncements(input: {
       if (!value || value.state !== "failed" || value.hostKey !== input.me) continue;
       if (updatedAt < input.subscribedAt) continue;
       const key = `scheduled:${id}:${updatedAt}`;
-      if (input.announced.has(key)) continue;
-      input.announced.add(key);
+      if (input.announcedScheduled.has(key)) continue;
+      input.announcedScheduled.add(key);
       next.push({
         key,
         kind: "scheduled_failed",

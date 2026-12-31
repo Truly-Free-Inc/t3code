@@ -4,24 +4,50 @@ import {
   participates,
   saveThreadRead,
 } from "@t3tools/client-runtime/state/ping-inbox";
+import { nextPingRow } from "@t3tools/client-runtime/state/ping-sidebar";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isTeamRelayError, teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
-import type { MessagingTimelineItem } from "@t3tools/client-runtime/state/team-relay-messaging";
+import {
+  channelTimeline,
+  mergeConversation,
+  newClientOperationId,
+  type MessagingTimelineItem,
+} from "@t3tools/client-runtime/state/team-relay-messaging";
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PingStateEntries,
   PingStateUpdate,
   PingThreadState,
 } from "@t3tools/contracts/pingState";
-import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import type {
+  TeamRelayAttachment,
+  TeamRelayChatHistory,
+  TeamRelayChatOverview,
+  TeamRelayConversation,
+} from "@t3tools/contracts/teamRelayChat";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useEffectEvent, useRef } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+
+import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { confirmAlert } from "../../ui/uikit.ts";
+import {
+  useHardwareKeyboardCommand,
+  type HardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
-import { showBriefToast, usePingFeature } from "./pingSidebarStorage.ts";
+import {
+  getDrawnPingSections,
+  markAllPingRead,
+  requestPingView,
+  showBriefToast,
+  usePingFeature,
+} from "./pingSidebarStorage.ts";
 
 const NO_THREADS_DOC = Atom.make((): PingStateEntries<"threads"> | null => null);
 const NO_THREAD_ENTRY = Atom.make(
@@ -135,4 +161,236 @@ export function usePingThreadFollow(input: {
   };
 }
 
-export { threadFollowForMessage } from "./pingSidebarStorage.logic.ts";
+export { buildThreadFollowIndex, threadFollowForMessage } from "./pingSidebarStorage.logic.ts";
+
+/**
+ * Finds `messageId` in the already-loaded conversation pages, loading up to `maxPages` older
+ * pages when needed. Returns whether the message is in the channel timeline, inside a thread, or
+ * not found, along with any newly loaded pages to merge into state.
+ */
+export async function findOrLoadConversationMessage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly conversation: TeamRelayConversation;
+  readonly rootId: string | null;
+  readonly messageId: string;
+  readonly newest: TeamRelayChatHistory | null;
+  readonly older: ReadonlyArray<TeamRelayChatHistory>;
+  readonly live: TeamRelayLiveState | null;
+  readonly maxPages?: number;
+}): Promise<{
+  readonly pages: ReadonlyArray<TeamRelayChatHistory>;
+  readonly target:
+    | { readonly _tag: "channel" }
+    | { readonly _tag: "thread"; readonly rootId: string }
+    | null;
+}> {
+  const locate = (merged: ReadonlyArray<MessagingTimelineItem>) => {
+    const timeline = channelTimeline(merged);
+    if (timeline.some((entry) => entry.id === input.messageId)) {
+      return { _tag: "channel" as const };
+    }
+    const reply = merged.find(
+      (entry) => entry.kind === "message" && entry.message.id === input.messageId,
+    );
+    if (reply?.kind === "message" && reply.message.rootId) {
+      return { _tag: "thread" as const, rootId: reply.message.rootId };
+    }
+    return null;
+  };
+
+  let pages = [...input.older];
+  let page = pages.at(-1) ?? input.newest;
+  let merged = mergeConversation(
+    input.newest === null ? pages : [input.newest, ...pages],
+    input.live,
+  );
+  let target = locate(merged);
+  let attempts = 0;
+  const cap = input.maxPages ?? 8;
+  const historyInput = {
+    conversation: input.conversation,
+    ...(input.rootId !== null ? { threadRootId: input.rootId } : {}),
+  };
+
+  while (target === null && page?.hasMore === true && attempts < cap) {
+    attempts += 1;
+    const oldest = merged.find(
+      (entry) => entry.kind === "message" && entry.message.id !== input.rootId,
+    );
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      teamRelayEnvironment.chatHistoryPage,
+      {
+        environmentId: input.environmentId,
+        input: {
+          ...historyInput,
+          ...(oldest?.kind === "message" ? { before: oldest.message.createdAt } : {}),
+          ...(page.nextCursor ? { cursor: page.nextCursor } : {}),
+        },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Success") break;
+    pages.push(result.value);
+    page = result.value;
+    merged = mergeConversation(
+      input.newest === null ? pages : [input.newest, ...pages],
+      input.live,
+    );
+    target = locate(merged);
+  }
+
+  return { pages, target };
+}
+
+/** Wires iPad/Android hardware keyboard shortcuts for an open Ping conversation. */
+export function usePingConversationShortcuts(input: {
+  readonly environmentId: EnvironmentId;
+  readonly scope: string;
+  readonly conversationKey: string;
+  readonly active: boolean;
+  readonly sidebarOn: boolean;
+  readonly shortcutsOn: boolean;
+  readonly activityOn: boolean;
+  readonly threadsOn: boolean;
+  readonly filesOn: boolean;
+  readonly navigation: StackNavigationProp<DetailRoutes>;
+}): void {
+  const {
+    environmentId,
+    scope,
+    conversationKey,
+    active,
+    sidebarOn,
+    shortcutsOn,
+    activityOn,
+    threadsOn,
+    filesOn,
+    navigation,
+  } = input;
+  const m = useMessages();
+  const enabledShortcuts: HardwareKeyboardCommand[] = [];
+  if (active) {
+    if (sidebarOn || shortcutsOn) enabledShortcuts.push("pingPrevious", "pingNext");
+    if (shortcutsOn) {
+      enabledShortcuts.push("pingPreviousUnread", "pingNextUnread", "pingMarkAllRead");
+    }
+    if (activityOn || threadsOn || filesOn) enabledShortcuts.push("pingViewAll");
+    if (activityOn) enabledShortcuts.push("pingViewActivity");
+    if (threadsOn) enabledShortcuts.push("pingViewThreads");
+    if (filesOn) enabledShortcuts.push("pingViewFiles");
+  }
+
+  useHardwareKeyboardCommand(enabledShortcuts, (command) => {
+    if (command === "pingViewAll") {
+      requestPingView("all");
+      if (navigation.canGoBack()) navigation.goBack();
+      return true;
+    }
+    if (command === "pingViewActivity") {
+      requestPingView("activity");
+      if (navigation.canGoBack()) navigation.goBack();
+      return true;
+    }
+    if (command === "pingViewThreads") {
+      requestPingView("threads");
+      if (navigation.canGoBack()) navigation.goBack();
+      return true;
+    }
+    if (command === "pingViewFiles") {
+      requestPingView("files");
+      if (navigation.canGoBack()) navigation.goBack();
+      return true;
+    }
+    if (command === "pingMarkAllRead") {
+      void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
+      return true;
+    }
+    const sections = getDrawnPingSections(scope);
+    if (!sections) return false;
+    const step = command === "pingPrevious" || command === "pingPreviousUnread" ? -1 : 1;
+    const unreadOnly = command === "pingPreviousUnread" || command === "pingNextUnread";
+    const target = nextPingRow(sections, conversationKey, step, unreadOnly);
+    if (target) {
+      navigation.replace("MessagingConversation", {
+        environmentId,
+        conversationKey: target.key,
+      });
+    }
+    return true;
+  });
+}
+
+/** Pins or unpins a message in a channel, refreshing overview and showing feedback via toast. */
+export async function togglePingMessagePin(input: {
+  readonly environmentId: EnvironmentId;
+  readonly groupId: string;
+  readonly eventId: string;
+  readonly pinned: boolean;
+  readonly m: MessageResolver;
+}): Promise<void> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    teamRelayEnvironment.pingPinsSet,
+    {
+      environmentId: input.environmentId,
+      input: { groupId: input.groupId, eventId: input.eventId, pinned: input.pinned },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success") {
+    appAtomRegistry.refresh(
+      teamRelayEnvironment.chatOverview({ environmentId: input.environmentId, input: {} }),
+    );
+    showBriefToast(input.pinned ? input.m(msg("Pinned")) : input.m(msg("Unpinned")));
+  } else {
+    showBriefToast(
+      teamRelayFailure(squashAtomCommandFailure(result)) ?? input.m(msg("Could not update pin.")),
+    );
+  }
+}
+
+/** Shares an existing Ping file attachment to another group; returns null on success or error text. */
+export async function sharePingFileToGroup(input: {
+  readonly environmentId: EnvironmentId;
+  readonly sourceGroupId: string;
+  readonly destinationGroupId: string;
+  readonly attachment: TeamRelayAttachment;
+  readonly m: MessageResolver;
+}): Promise<string | null> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    teamRelayEnvironment.pingFileShare,
+    {
+      environmentId: input.environmentId,
+      input: {
+        sourceGroupId: input.sourceGroupId,
+        destinationGroupId: input.destinationGroupId,
+        attachment: input.attachment,
+        clientOperationId: newClientOperationId(),
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success") {
+    showBriefToast(input.m(msg("File shared")));
+    return null;
+  }
+  return (
+    teamRelayFailure(squashAtomCommandFailure(result)) ?? input.m(msg("Could not share that file."))
+  );
+}
+
+/** Asks for confirmation before deleting a Ping message for everyone. */
+export function confirmDeletePingMessage(m: MessageResolver): Promise<boolean> {
+  return confirmAlert({
+    title: m(msg("Delete for everyone?")),
+    message: m(
+      msg(
+        "People in this conversation won't see it any more. Your organization keeps the original for its records.",
+      ),
+    ),
+    confirmTitle: m(msg("Delete")),
+    destructive: true,
+  });
+}

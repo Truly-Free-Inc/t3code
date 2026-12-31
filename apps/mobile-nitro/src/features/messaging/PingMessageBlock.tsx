@@ -44,6 +44,7 @@ export function PingMessageBlock(props: {
   readonly startsRun: boolean;
   readonly replies: number;
   readonly saved: boolean;
+  readonly pinned: boolean;
   readonly canReact: boolean;
   readonly canThread: boolean;
   readonly canForward: boolean;
@@ -97,7 +98,7 @@ export function PingMessageBlock(props: {
           ),
         ]
       : []),
-    ...(message.pinned ? [m(msg("Pinned"))] : []),
+    ...(props.pinned ? [m(msg("Pinned"))] : []),
     ...(props.saved ? [m(msg("Saved"))] : []),
   ];
 
@@ -134,7 +135,7 @@ export function PingMessageBlock(props: {
       ? [
           {
             id: "pin",
-            title: message.pinned ? m(msg("Unpin message")) : m(msg("Pin message")),
+            title: props.pinned ? m(msg("Unpin message")) : m(msg("Pin message")),
           },
         ]
       : []),
@@ -169,7 +170,7 @@ export function PingMessageBlock(props: {
     if (id === "reply") return props.onQuoteReply();
     if (id === "thread") return props.onOpenThread();
     if (id === "follow-thread") return props.threadFollow?.onToggle();
-    if (id === "pin") return props.onTogglePin?.(!message.pinned);
+    if (id === "pin") return props.onTogglePin?.(!props.pinned);
     if (id === "forward") return props.onForward();
     if (id === "copy") return props.onCopyText();
     if (id === "copy-link") return props.onCopyLink();

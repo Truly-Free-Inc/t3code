@@ -3,7 +3,6 @@ import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import {
   draftId,
   moveConversation,
-  nextPingRow,
   pingActivity,
   pingScope,
 } from "@t3tools/client-runtime/state/ping-sidebar";
@@ -45,7 +44,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -56,11 +55,7 @@ import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, copyText } from "../../ui/uikit.ts";
-import {
-  useHardwareKeyboardCommand,
-  type HardwareKeyboardCommand,
-} from "../keyboard/hardwareKeyboardCommands.ts";
+import { copyText } from "../../ui/uikit.ts";
 import { SharedThreadScreen } from "../sharedThread/SharedThreadScreen.tsx";
 import { ConversationSettingsPanel, ForwardPickerPanel } from "./MessagingConversationPanels.tsx";
 import {
@@ -81,21 +76,28 @@ import {
 } from "./PingConversationTabsView.tsx";
 import { downloadAndSharePingAttachment, previewPingAttachment } from "./pingFilesTransfer.ts";
 import {
-  threadFollowForMessage,
+  buildThreadFollowIndex,
+  confirmDeletePingMessage,
+  findOrLoadConversationMessage,
+  sharePingFileToGroup,
+  togglePingMessagePin,
+  usePingConversationShortcuts,
   usePingInboxUpdate,
   usePingThreadFollow,
 } from "./pingInboxUpdate.ts";
+import { PingHuddleHeaderBanner } from "./PingHuddleBanner.tsx";
+import { useNitroLaterMessages } from "./pingLaterSync.ts";
+import { useNitroPingLinkPreviews } from "./PingLinkPreviewsView.tsx";
 import { PingMessageBlock } from "./PingMessageBlock.tsx";
 import {
-  getDrawnPingSections,
-  markAllPingRead,
-  requestPingView,
   showBriefToast,
   useIsPingOrgAdmin,
   useNitroPingSidebar,
   usePingFeature,
 } from "./pingSidebarStorage.ts";
+import { applyNitroMuteChoice, applyNitroNotifyChoice } from "./pingSidebarStorage.logic.ts";
 import { PingEphemeralReplies, useNitroPingSlashCommands } from "./pingSlashCommands.tsx";
+import { PingSummaryPanel, useNitroPingSummaries } from "./PingSummaryPanel.tsx";
 
 const NO_THREADS_DOC = Atom.make((): PingStateEntries<"threads"> | null => null);
 
@@ -134,7 +136,7 @@ export function MessagingConversationScreen() {
   }
   return (
     <Conversation
-      key={`${params.conversationKey}:${params.thread ?? ""}`}
+      key={`${pingScope(params.environmentId, overview.me)}:${params.conversationKey}:${params.thread ?? ""}`}
       environmentId={params.environmentId}
       conversationKey={params.conversationKey}
       conversation={conversation}
@@ -160,7 +162,7 @@ function Conversation(props: {
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
   const id = draftId(props.conversationKey, rootId);
-  const place = `${environmentId}:${id}`;
+  const place = `${scope}:${id}`;
   const cards = useTruSphereCards(environmentId, overview.people);
   const avatarOf = messageAvatars(overview.people, cards);
 
@@ -174,7 +176,11 @@ function Conversation(props: {
   const emojiOn = usePingFeature(environmentId, "emoji");
   const channelAdminOn = usePingFeature(environmentId, "channelAdmin");
   const messageActionsOn = usePingFeature(environmentId, "messageActions");
+  const huddlesOn = usePingFeature(environmentId, "huddles");
   const isOrgAdmin = useIsPingOrgAdmin(environmentId);
+  const laterMessages = useNitroLaterMessages(environmentId);
+  const linkPreviews = useNitroPingLinkPreviews(environmentId, conversation);
+  const canSummarize = useNitroPingSummaries(environmentId, conversation);
 
   const {
     layout: sidebarLayout,
@@ -203,15 +209,17 @@ function Conversation(props: {
   );
 
   const [failure, setFailure] = useState<string | null>(null);
-  const [draft, changeDraft] = useState(() => activity.drafts.get(id)?.text ?? "");
+  const [editDraft, setEditDraft] = useState("");
   const [composerKey, setComposerKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [initialSearchQuery, setInitialSearchQuery] = useState<string | undefined>(undefined);
   const [forwardingMessage, setForwardingMessage] = useState<TeamRelayChatMessage | null>(null);
   const [sharingAttachment, setSharingAttachment] = useState<TeamRelayAttachment | null>(null);
   const [replyingTo, setReplyingTo] = useState<TeamRelayChatMessage | null>(null);
   const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
   const [activeTab, setActiveTab] = useState<PingConversationTab>("messages");
+  const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   const [showAttachmentPreviews, setShowAttachmentPreviews] = useState(true);
 
   const lastReadSent = useRef<string | null>(null);
@@ -230,6 +238,7 @@ function Conversation(props: {
     conversation._tag === "group"
       ? overview.channels.find((candidate) => candidate.groupId === conversation.groupId)
       : undefined;
+  const [openedReadCursor] = useState(() => channel?.readCursor);
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
   const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
@@ -253,6 +262,7 @@ function Conversation(props: {
       : (channel?.name ?? "");
 
   const showConversationTabs = filesOn && rootId === null && groupId !== null && !confidential;
+  const effectiveTab: PingConversationTab = showConversationTabs ? activeTab : "messages";
   usePingConversationLiveRefresh({
     environmentId,
     groupId,
@@ -274,8 +284,20 @@ function Conversation(props: {
     overview,
     openInThread: rootId !== null,
   });
+  const threadFollowIndex = useMemo(
+    () =>
+      threadsOn && rootId === null && groupId !== null && !confidential && threadsDoc
+        ? buildThreadFollowIndex({ entries: threadsDoc, groupId, items, overview })
+        : null,
+    [confidential, groupId, items, overview, rootId, threadsDoc, threadsOn],
+  );
+  const pinnedIds = useMemo(() => (channel?.pins ? new Set(channel.pins) : null), [channel?.pins]);
 
-  const savedIds = new Set(prefs.savedMessages.map((entry) => entry.messageId));
+  const savedIds = new Set(
+    (laterMessages.later ? laterMessages.syncedSaved : prefs.savedMessages).map(
+      (entry) => entry.messageId,
+    ),
+  );
   const isMuted =
     messagingConversationLevel({
       key: props.conversationKey,
@@ -288,13 +310,21 @@ function Conversation(props: {
     : prefs.pinnedConversations.includes(props.conversationKey);
 
   const toggleMute = () => {
-    const nextMuted = !isMuted;
-    flipConversationMute({
+    applyNitroMuteChoice({
+      sidebarOn,
+      synced: synced !== null,
       key: props.conversationKey,
-      kind: conversationKind,
-      global: "dms-and-mentions",
+      nextMuted: !isMuted,
+      syncMute,
+      flipLocal: () =>
+        flipConversationMute({
+          key: props.conversationKey,
+          kind: conversationKind,
+          global: "dms-and-mentions",
+        }),
+      onLoading: () =>
+        showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment."))),
     });
-    syncMute(props.conversationKey, nextMuted);
   };
 
   const togglePin = () => {
@@ -326,7 +356,7 @@ function Conversation(props: {
   const readKey = read?._tag === "setReadCursor" ? (read.cursor?.eventId ?? null) : null;
   // Hold reading cursor while the user is browsing Files, Pins or Links tabs.
   useEffect(() => {
-    if (activeTab !== "messages") return;
+    if (effectiveTab !== "messages") return;
     if (read === null || readKey === null || lastReadSent.current === readKey) return;
     lastReadSent.current = readKey;
     void runAtomCommand(
@@ -335,7 +365,7 @@ function Conversation(props: {
       { environmentId, input: read },
       { reportFailure: false },
     );
-  }, [activeTab, environmentId, lastReadSent, read, readKey]);
+  }, [effectiveTab, environmentId, lastReadSent, read, readKey]);
 
   const slashCommands = useNitroPingSlashCommands({
     environmentId,
@@ -355,57 +385,21 @@ function Conversation(props: {
       if (navigation.canGoBack()) navigation.goBack();
     },
     onShowPreviews: setShowAttachmentPreviews,
+    ...(canSummarize ? { onSummarize: () => setSummaryOpen(true) } : {}),
   });
 
-  const enabledShortcuts: HardwareKeyboardCommand[] = [];
-  if (!settingsOpen && !forwardingMessage && !sharingAttachment && rootId === null) {
-    if (sidebarOn || shortcutsOn) enabledShortcuts.push("pingPrevious", "pingNext");
-    if (shortcutsOn) {
-      enabledShortcuts.push("pingPreviousUnread", "pingNextUnread", "pingMarkAllRead");
-    }
-    if (activityOn || threadsOn || filesOn) enabledShortcuts.push("pingViewAll");
-    if (activityOn) enabledShortcuts.push("pingViewActivity");
-    if (threadsOn) enabledShortcuts.push("pingViewThreads");
-    if (filesOn) enabledShortcuts.push("pingViewFiles");
-  }
-
-  useHardwareKeyboardCommand(enabledShortcuts, (command) => {
-    if (command === "pingViewAll") {
-      requestPingView("all");
-      if (navigation.canGoBack()) navigation.goBack();
-      return true;
-    }
-    if (command === "pingViewActivity") {
-      requestPingView("activity");
-      if (navigation.canGoBack()) navigation.goBack();
-      return true;
-    }
-    if (command === "pingViewThreads") {
-      requestPingView("threads");
-      if (navigation.canGoBack()) navigation.goBack();
-      return true;
-    }
-    if (command === "pingViewFiles") {
-      requestPingView("files");
-      if (navigation.canGoBack()) navigation.goBack();
-      return true;
-    }
-    if (command === "pingMarkAllRead") {
-      void markAllPingRead(environmentId, m(msg("Couldn't mark everything read")));
-      return true;
-    }
-    const sections = getDrawnPingSections(scope);
-    if (!sections) return false;
-    const step = command === "pingPrevious" || command === "pingPreviousUnread" ? -1 : 1;
-    const unreadOnly = command === "pingPreviousUnread" || command === "pingNextUnread";
-    const target = nextPingRow(sections, props.conversationKey, step, unreadOnly);
-    if (target) {
-      navigation.replace("MessagingConversation", {
-        environmentId,
-        conversationKey: target.key,
-      });
-    }
-    return true;
+  usePingConversationShortcuts({
+    environmentId,
+    scope,
+    conversationKey: props.conversationKey,
+    active:
+      !settingsOpen && !summaryOpen && !forwardingMessage && !sharingAttachment && rootId === null,
+    sidebarOn,
+    shortcutsOn,
+    activityOn,
+    threadsOn,
+    filesOn,
+    navigation,
   });
 
   const loadOlder = async () => {
@@ -428,17 +422,42 @@ function Conversation(props: {
   };
 
   const openThread = (messageId: string) => {
-    const item = items.find((entry) => entry.id === messageId);
-    activity.visitThread(
-      props.conversationKey,
-      messageId,
-      item?.kind === "message" ? item.message.content : "",
-    );
+    if (!threadsOn) {
+      const item = items.find((entry) => entry.id === messageId);
+      activity.visitThread(
+        props.conversationKey,
+        messageId,
+        item?.kind === "message" ? item.message.content : "",
+      );
+    }
     navigation.push("MessagingConversation", {
       environmentId,
       conversationKey: props.conversationKey,
       thread: messageId,
     });
+  };
+
+  const jumpToMessage = async (messageId: string) => {
+    const { pages, target } = await findOrLoadConversationMessage({
+      environmentId,
+      conversation,
+      rootId,
+      messageId,
+      newest,
+      older,
+      live,
+    });
+    if (pages.length > older.length) setOlder(pages);
+    setActiveTab("messages");
+    if (target?._tag === "channel") {
+      setScrollTo({ key: messageId });
+      return;
+    }
+    if (target?._tag === "thread") {
+      openThread(target.rootId);
+      return;
+    }
+    showBriefToast(m(msg("Could not find that message in this conversation.")));
   };
 
   const searchConversation = async (
@@ -498,50 +517,21 @@ function Conversation(props: {
     if (sharingAttachment === null || groupId === null) return;
     const destinationGroupId = await resolveDestinationGroupId(destination);
     if (destinationGroupId === undefined) return;
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      teamRelayEnvironment.pingFileShare,
-      {
-        environmentId,
-        input: {
-          sourceGroupId: groupId,
-          destinationGroupId,
-          attachment: sharingAttachment,
-          clientOperationId: newClientOperationId(),
-        },
-      },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") {
-      setSharingAttachment(null);
-      showBriefToast(m(msg("File shared")));
-      return;
-    }
-    setFailure(
-      teamRelayFailure(Cause.squash(result.cause)) ?? m(msg("Could not share that file.")),
-    );
+    const error = await sharePingFileToGroup({
+      environmentId,
+      sourceGroupId: groupId,
+      destinationGroupId,
+      attachment: sharingAttachment,
+      m,
+    });
+    if (error === null) setSharingAttachment(null);
+    else setFailure(error);
   };
 
   const confirmDelete = async (message: TeamRelayChatMessage) => {
-    if (groupId === null) return;
-    const confirmed = await confirmAlert({
-      title: m(msg("Delete for everyone?")),
-      message: m(
-        msg(
-          "People in this conversation won't see it any more. Your organization keeps the original for its records.",
-        ),
-      ),
-      confirmTitle: m(msg("Delete")),
-      destructive: true,
-    });
-    if (!confirmed) return;
+    if (groupId === null || !(await confirmDeletePingMessage(m))) return;
     await run(
-      {
-        _tag: "delete",
-        groupId,
-        eventId: message.id,
-        clientOperationId: newClientOperationId(),
-      },
+      { _tag: "delete", groupId, eventId: message.id, clientOperationId: newClientOperationId() },
       m(msg("Couldn't delete the message.")),
     );
   };
@@ -564,7 +554,7 @@ function Conversation(props: {
         overview={overview}
         live={live}
         presenceNow={presenceNow}
-        prefs={prefs}
+        prefs={synced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs}
         isMutedOverride={isMuted}
         isPinnedOverride={isPinned}
         initialSearchQuery={initialSearchQuery}
@@ -575,15 +565,44 @@ function Conversation(props: {
         onToggleMute={toggleMute}
         onTogglePin={togglePin}
         onChooseNotify={(level) => {
-          updateConversationNotifyLevel({
+          applyNitroNotifyChoice({
+            sidebarOn,
+            synced: synced !== null,
             key: props.conversationKey,
-            kind: conversationKind,
-            global: "dms-and-mentions",
             level,
+            deviceOverride: prefs.notifyOverrides[props.conversationKey],
+            syncMute,
+            updateLocalLevel: (nextLevel) =>
+              updateConversationNotifyLevel({
+                key: props.conversationKey,
+                kind: conversationKind,
+                global: "dms-and-mentions",
+                level: nextLevel,
+              }),
+            onLoading: () =>
+              showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment."))),
           });
-          syncMute(props.conversationKey, level === "nothing");
         }}
         onSearch={searchConversation}
+      />
+    );
+  }
+
+  if (summaryOpen && canSummarize) {
+    return (
+      <PingSummaryPanel
+        environmentId={environmentId}
+        overview={overview}
+        conversation={conversation}
+        threadRootId={rootId}
+        title={title}
+        items={items}
+        openedAt={openedReadCursor}
+        onOpenMessage={(eventId) => {
+          setSummaryOpen(false);
+          void jumpToMessage(eventId);
+        }}
+        onClose={() => setSummaryOpen(false)}
       />
     );
   }
@@ -630,6 +649,16 @@ function Conversation(props: {
                     title: isMuted ? m(msg("Unmute")) : m(msg("Mute")),
                     onPress: toggleMute,
                   },
+                  ...(canSummarize
+                    ? [
+                        {
+                          id: "summarize",
+                          icon: "sparkles",
+                          title: m(msg("Summarize")),
+                          onPress: () => setSummaryOpen(true),
+                        },
+                      ]
+                    : []),
                   {
                     id: "pin",
                     icon: isPinned ? "pin.slash" : "pin",
@@ -638,28 +667,50 @@ function Conversation(props: {
                   },
                 ],
               }
-            : openThreadFollow.available
+            : openThreadFollow.available || canSummarize
               ? {
                   title: m(msg("Thread options")),
                   items: [
-                    {
-                      id: "follow",
-                      icon: openThreadFollow.following ? "bell.slash" : "bell",
-                      title: openThreadFollow.following
-                        ? m(msg("Unfollow thread"))
-                        : m(msg("Follow thread")),
-                      onPress: openThreadFollow.toggle,
-                    },
+                    ...(openThreadFollow.available
+                      ? [
+                          {
+                            id: "follow",
+                            icon: openThreadFollow.following ? "bell.slash" : "bell",
+                            title: openThreadFollow.following
+                              ? m(msg("Unfollow thread"))
+                              : m(msg("Follow thread")),
+                            onPress: openThreadFollow.toggle,
+                          },
+                        ]
+                      : []),
+                    ...(canSummarize
+                      ? [
+                          {
+                            id: "summarize",
+                            icon: "sparkles",
+                            title: m(msg("Summarize thread")),
+                            onPress: () => setSummaryOpen(true),
+                          },
+                        ]
+                      : []),
                   ],
                 }
               : undefined
         }
       />
 
+      {huddlesOn && rootId === null && channel !== undefined && !confidential ? (
+        <PingHuddleHeaderBanner
+          environmentId={environmentId}
+          groupId={channel.groupId}
+          people={overview.people}
+        />
+      ) : null}
+
       {showConversationTabs ? (
         <>
           <PingConversationTabBar
-            active={activeTab}
+            active={effectiveTab}
             onChange={setActiveTab}
             pinCount={channel?.pins?.length ?? 0}
           />
@@ -671,9 +722,9 @@ function Conversation(props: {
         </>
       ) : null}
 
-      {showConversationTabs && activeTab !== "messages" ? (
+      {effectiveTab !== "messages" && groupId !== null ? (
         <PingConversationTabPanel
-          activeTab={activeTab}
+          activeTab={effectiveTab}
           environmentId={environmentId}
           groupId={groupId}
           overview={overview}
@@ -686,7 +737,7 @@ function Conversation(props: {
             void downloadAndSharePingAttachment(environmentId, attachment, m)
           }
           onShare={(attachment) => setSharingAttachment(attachment)}
-          onJump={() => setActiveTab("messages")}
+          onJump={(messageId) => void jumpToMessage(messageId)}
           onPinsChanged={() =>
             appAtomRegistry.refresh(teamRelayEnvironment.chatOverview({ environmentId, input: {} }))
           }
@@ -697,6 +748,7 @@ function Conversation(props: {
           paddingTop={8}
           paddingBottom={16}
           paddingHorizontal={16}
+          scrollTo={scrollTo}
           footer={
             <PingConversationComposer
               environmentId={environmentId}
@@ -712,14 +764,14 @@ function Conversation(props: {
               focusComposer={focusComposer}
               failure={failure}
               setFailure={setFailure}
-              draft={draft}
-              changeDraft={changeDraft}
+              editing={editing}
+              setEditing={setEditing}
+              editDraft={editDraft}
+              setEditDraft={setEditDraft}
               composerKey={composerKey}
               bumpComposerKey={() => setComposerKey((key) => key + 1)}
               replyingTo={replyingTo}
               setReplyingTo={setReplyingTo}
-              editing={editing}
-              setEditing={setEditing}
               isOrgAdmin={isOrgAdmin}
               filesOn={filesOn}
               mentionsOn={mentionsOn}
@@ -727,7 +779,6 @@ function Conversation(props: {
               emojiCatalog={emojiCatalog}
               channelAdminOn={channelAdminOn}
               slashCommandsOn={slashCommandsOn}
-              messageActionsOn={messageActionsOn}
               slashCommands={slashCommands}
               runAction={run}
             />
@@ -748,16 +799,10 @@ function Conversation(props: {
           ) : null}
           {shown.flatMap((item, index) => {
             if (item.kind === "activity") return [];
-            const followState =
-              threadsOn && rootId === null && groupId !== null && !confidential && threadsDoc
-                ? threadFollowForMessage({
-                    entries: threadsDoc,
-                    groupId,
-                    messageId: item.message.id,
-                    items,
-                    overview,
-                  })
-                : null;
+            const threadRootId = item.message.rootId ?? item.message.id;
+            const followState = threadFollowIndex?.get(threadRootId) ?? null;
+            const isMessagePinned =
+              pinnedIds !== null ? pinnedIds.has(item.message.id) : item.message.pinned === true;
             return [
               <PingMessageBlock
                 key={item.id}
@@ -774,6 +819,7 @@ function Conversation(props: {
                   rootId === null && groupId !== null ? threadReplyCount(items, item.message) : 0
                 }
                 saved={savedIds.has(item.message.id)}
+                pinned={isMessagePinned}
                 canReact={!readOnly && groupId !== null}
                 canThread={!readOnly && groupId !== null && rootId === null}
                 canForward={groupId !== null}
@@ -784,6 +830,20 @@ function Conversation(props: {
                 filesEnabled={filesOn}
                 canPin={canPinHere}
                 showAttachmentPreviews={showAttachmentPreviews}
+                linkPreviews={linkPreviews}
+                onRemind={
+                  laterMessages.remind && !confidential
+                    ? () =>
+                        laterMessages.remind?.({
+                          ...messageReference({
+                            message: item.message,
+                            conversationKey: props.conversationKey,
+                            overview,
+                          }),
+                          savedAt: Date.now(),
+                        })
+                    : undefined
+                }
                 threadFollow={
                   followState
                     ? {
@@ -823,35 +883,20 @@ function Conversation(props: {
                 }
                 onTogglePin={
                   groupId !== null
-                    ? (pinned) => {
-                        void runAtomCommand(
-                          appAtomRegistry,
-                          teamRelayEnvironment.pingPinsSet,
-                          {
-                            environmentId,
-                            input: { groupId, eventId: item.message.id, pinned },
-                          },
-                          { reportFailure: false },
-                        ).then((result) => {
-                          if (result._tag === "Success") {
-                            appAtomRegistry.refresh(
-                              teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
-                            );
-                            showBriefToast(pinned ? m(msg("Pinned")) : m(msg("Unpinned")));
-                          } else {
-                            showBriefToast(
-                              teamRelayFailure(Cause.squash(result.cause)) ??
-                                m(msg("Could not update pin.")),
-                            );
-                          }
-                        });
-                      }
+                    ? (pinned) =>
+                        void togglePingMessagePin({
+                          environmentId,
+                          groupId,
+                          eventId: item.message.id,
+                          pinned,
+                          m,
+                        })
                     : undefined
                 }
                 onOpenAttachment={(attachment) =>
                   void previewPingAttachment(navigation, environmentId, attachment, m)
                 }
-                onOpenThread={() => openThread(item.message.id)}
+                onOpenThread={() => openThread(threadRootId)}
                 onQuoteReply={() => {
                   setEditing(null);
                   setReplyingTo(item.message);
@@ -885,20 +930,25 @@ function Conversation(props: {
                   );
                 }}
                 onToggleSave={() => {
-                  const saved = flipSavedMessage({
+                  const ref = {
                     ...messageReference({
                       message: item.message,
                       conversationKey: props.conversationKey,
                       overview,
                     }),
                     savedAt: Date.now(),
-                  });
+                  };
+                  if (laterMessages.later) {
+                    laterMessages.toggleSaved(ref);
+                    return;
+                  }
+                  const saved = flipSavedMessage(ref);
                   showBriefToast(saved ? m(msg("Saved")) : m(msg("Removed from saved")));
                 }}
                 onEdit={() => {
                   setReplyingTo(null);
                   setEditing(item.message);
-                  changeDraft(item.message.content);
+                  setEditDraft(item.message.content);
                   setComposerKey((key) => key + 1);
                 }}
                 onDelete={() => void confirmDelete(item.message)}

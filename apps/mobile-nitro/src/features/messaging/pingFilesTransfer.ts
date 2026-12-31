@@ -1,8 +1,10 @@
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { classifyPingFile } from "@t3tools/client-runtime/state/ping-files";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   PING_FILES_MAX_UPLOAD_BYTES,
   type PingFileDownloadUrlInput,
@@ -14,17 +16,21 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { openUrl, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession } from "../../state/server.ts";
-import { previewCacheFile, shareFile } from "../../ui/uikit.ts";
+import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { mediaLibraryKind, previewCacheFile, shareFile, shareUrl } from "../../ui/uikit.ts";
+import { saveMediaUrlToLibrary } from "../files/FilePreviews.tsx";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
 import { showBriefToast } from "./pingSidebarStorage.ts";
 
 let uiKit: T3UIKit | undefined;
 const getUiKit = () => (uiKit ??= new T3UIKit());
+
+const SYSTEM_VIEWER_MAX_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+const SHARE_FILE_MAX_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
 
 export function formatPingFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -43,6 +49,75 @@ function resolveEnvironmentUrl(environmentId: EnvironmentId, relativeUrl: string
   );
   if (connection._tag !== "Some") return null;
   return resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+}
+
+/**
+ * Direct routes (local, LAN, Tailscale) allow up to 100 MB; tunneled/relayed routes cap at 50 MB,
+ * matching server `PingFilesHttp.ts` and web `pingFileUploadLimit`.
+ */
+export function pingFileUploadLimit(environmentId: EnvironmentId): {
+  readonly maxBytes: number;
+  readonly indirect: boolean;
+} {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const tailscalePeer = config?.environment.capabilities.fileAttachments?.tailscalePeer;
+  const direct = isDirectUploadConnection(
+    connection._tag === "Some" ? connection.value : null,
+    tailscalePeer,
+  );
+  return direct
+    ? { maxBytes: PING_FILES_MAX_UPLOAD_BYTES, indirect: false }
+    : { maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES, indirect: true };
+}
+
+/** Streams an HTTP response body up to `maxBytes`, aborting before buffering an oversized file. */
+async function readBoundedResponseBytes(
+  response: Response,
+  maxBytes: number,
+  abort: () => void,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const contentLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    abort();
+    void response.body?.cancel?.().catch(() => undefined);
+    return null;
+  }
+  if (response.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    let finished = false;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          finished = true;
+          break;
+        }
+        received += value.byteLength;
+        if (received > maxBytes) {
+          abort();
+          return null;
+        }
+        chunks.push(value);
+      }
+    } finally {
+      if (finished) reader.releaseLock();
+      else void reader.cancel().catch(() => undefined);
+    }
+    const merged = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return merged;
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return bytes.byteLength > maxBytes ? null : bytes;
 }
 
 /** Mints a short-lived signed streaming URL for downloading or previewing a Ping file. */
@@ -107,22 +182,34 @@ export async function previewPingAttachment(
     });
     return;
   }
+  // Never buffer files over the viewer cap into JS memory; hand the signed URL to the system.
+  if (attachment.size > SYSTEM_VIEWER_MAX_BYTES) {
+    openUrl(minted.url);
+    return;
+  }
+  const controller = new AbortController();
   try {
-    const response = await platformFetch(minted.url);
+    const response = await platformFetch(minted.url, { signal: controller.signal });
     if (!response.ok) {
       showBriefToast(m(msg`Could not load file (HTTP ${{ status: response.status }}).`));
       return;
     }
-    const bytes = await response.arrayBuffer();
+    const bytes = await readBoundedResponseBytes(response, SYSTEM_VIEWER_MAX_BYTES, () =>
+      controller.abort(),
+    );
+    if (bytes === null) {
+      openUrl(minted.url);
+      return;
+    }
     const cachePath = `ping-files/${attachment.sha256.slice(0, 16)}-${safeCacheName(attachment.name)}`;
-    await t3Platform().writeCacheFileBytes(cachePath, bytes);
+    await t3Platform().writeCacheFileBytes(cachePath, bytes.buffer);
     previewCacheFile(cachePath, attachment.name);
   } catch {
     showBriefToast(m(msg("Could not open that file.")));
   }
 }
 
-/** Downloads a Ping attachment via signed streaming URL and opens the system share/save sheet. */
+/** Downloads a Ping attachment via signed streaming URL and saves or opens the system share sheet. */
 export async function downloadAndSharePingAttachment(
   environmentId: EnvironmentId,
   attachment: TeamRelayAttachment,
@@ -137,13 +224,33 @@ export async function downloadAndSharePingAttachment(
     showBriefToast(minted.error);
     return;
   }
+  // Photos and videos stream directly into the device library natively without buffering in JS.
+  if (mediaLibraryKind(attachment.mime) !== null) {
+    await saveMediaUrlToLibrary(
+      minted.url,
+      { name: attachment.name, mimeType: attachment.mime },
+      m,
+    );
+    return;
+  }
+  if (attachment.size > SHARE_FILE_MAX_BYTES) {
+    shareUrl(minted.url);
+    return;
+  }
+  const controller = new AbortController();
   try {
-    const response = await platformFetch(minted.url);
+    const response = await platformFetch(minted.url, { signal: controller.signal });
     if (!response.ok) {
       showBriefToast(m(msg`Could not download file (HTTP ${{ status: response.status }}).`));
       return;
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
+      controller.abort(),
+    );
+    if (bytes === null) {
+      shareUrl(minted.url);
+      return;
+    }
     await shareFile(bytes, attachment.name);
   } catch {
     showBriefToast(m(msg("Could not download that file.")));
@@ -161,14 +268,25 @@ export async function uploadPickedPingFile(
   | { readonly ok: false; readonly error: string }
 > {
   const mime = picked.mimeType || "application/octet-stream";
+  const limit = pingFileUploadLimit(environmentId);
   try {
-    const bytes = await t3Platform().readCacheFileBytes(picked.path);
+    if (picked.sizeBytes <= 0) {
+      return { ok: false, error: m(msg("That file is empty.")) };
+    }
+    if (picked.sizeBytes > limit.maxBytes) {
+      return {
+        ok: false,
+        error: limit.indirect
+          ? m(msg("This connection accepts files up to 50 MB."))
+          : m(msg("Files are at most 100 MB.")),
+      };
+    }
     const minted = await runAtomCommand(
       appAtomRegistry,
       teamRelayEnvironment.pingFileUploadUrl,
       {
         environmentId,
-        input: { groupId, name: picked.name, mime, size: bytes.byteLength },
+        input: { groupId, name: picked.name, mime, size: picked.sizeBytes },
       },
       { reportFailure: false },
     );
@@ -182,6 +300,12 @@ export async function uploadPickedPingFile(
     }
     const url = resolveEnvironmentUrl(environmentId, minted.value.relativeUrl);
     if (!url) return { ok: false, error: m(msg("Not connected to this server.")) };
+    // T3Platform.uploadCacheFile returns only HTTP status (no JSON body for the server-computed
+    // sha256), so check size against the connection limit before reading and posting.
+    const bytes = await t3Platform().readCacheFileBytes(picked.path);
+    if (bytes.byteLength !== picked.sizeBytes) {
+      return { ok: false, error: m(msg("Could not read the complete file.")) };
+    }
     const response = await platformFetch(url, {
       method: "POST",
       headers: { "Content-Type": mime },
@@ -221,13 +345,14 @@ export async function pickAndUploadPingFile(
   | { readonly ok: true; readonly attachment: TeamRelayAttachment | null }
   | { readonly ok: false; readonly error: string }
 > {
+  const limit = pingFileUploadLimit(environmentId);
   const options = {
     selectionLimit: 1,
     includeVideos: true,
-    maxImageBytes: PING_FILES_MAX_UPLOAD_BYTES,
+    maxImageBytes: limit.maxBytes,
     maxImageEdge: 4096,
     imageMimeTypes: ["image/png", "image/jpeg", "image/gif", "image/webp"],
-    maxVideoBytes: PING_FILES_MAX_UPLOAD_BYTES,
+    maxVideoBytes: limit.maxBytes,
     shutterLabel: m(msg("Take photo")),
     recordingLabel: m(msg("Recording")),
     startVideoLabel: m(msg("Start recording")),

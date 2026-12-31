@@ -27,6 +27,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { PingChannelControlsSection, PingWebhooksSection } from "./PingChannelAdminPanels.tsx";
+import { canCreateChannelWebhook } from "./pingSidebarStorage.logic.ts";
 
 /** Overlay panel for Ping conversation settings (mute, pin, notifications, search, members). */
 export function ConversationSettingsPanel(props: {
@@ -237,7 +238,7 @@ export function ConversationSettingsPanel(props: {
               <PingWebhooksSection
                 environmentId={props.environmentId}
                 groupId={props.channel.groupId}
-                canCreate={props.channel.member && !props.channel.archived}
+                canCreate={canCreateChannelWebhook(props.channel)}
               />
             ) : null}
           </>

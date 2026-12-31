@@ -2,14 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
 import { editableMessage } from "@t3tools/client-runtime/state/ping-later";
 import { pingGroupMentionsIn } from "@t3tools/client-runtime/state/ping-mentions";
-import {
-  draftId,
-  type PingActivity,
-} from "@t3tools/client-runtime/state/ping-sidebar";
-import {
-  displayName,
-  draftMentions,
-} from "@t3tools/client-runtime/state/team-relay-messaging";
+import { draftId, type PingActivity } from "@t3tools/client-runtime/state/ping-sidebar";
+import { displayName, draftMentions } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PingScheduledMessage,
@@ -181,11 +175,7 @@ export function PingDraftsView(props: {
           {m(msg("Loading…"))}
         </Text>
       ) : count === 0 ? (
-        <ListMessage
-          icon="square.and.pencil"
-          title={m(msg("No messages here yet."))}
-          detail=""
-        />
+        <ListMessage icon="square.and.pencil" title={m(msg("No messages here yet."))} detail="" />
       ) : null}
 
       {selected === "drafts" && unsent.length > 0 ? (
@@ -272,17 +262,15 @@ export function PingDraftsView(props: {
 
       {selected !== "drafts" && (selected === "scheduled" ? pending : sentScheduled).length > 0 ? (
         <GroupedSection>
-          {(selected === "scheduled" ? pending : sentScheduled)
-            .slice(0, limit)
-            .map((entry) => (
-              <ScheduledRow
-                key={`${entry.id}:${entry.value!.state}:${entry.value!.eventId ?? ""}`}
-                entry={entry}
-                environmentId={environmentId}
-                overview={overview}
-                onOpen={onOpen}
-              />
-            ))}
+          {(selected === "scheduled" ? pending : sentScheduled).slice(0, limit).map((entry) => (
+            <ScheduledRow
+              key={`${entry.id}:${entry.value!.state}:${entry.value!.eventId ?? ""}`}
+              entry={entry}
+              environmentId={environmentId}
+              overview={overview}
+              onOpen={onOpen}
+            />
+          ))}
         </GroupedSection>
       ) : null}
 
@@ -453,11 +441,7 @@ function ScheduledRow(props: {
                 setSendAt(message.sendAt);
               }}
             />
-            <Button
-              compact
-              label={m(msg("Cancel message"))}
-              onPress={() => void change(null)}
-            />
+            <Button compact label={m(msg("Cancel message"))} onPress={() => void change(null)} />
           </View>
         </View>
       ) : (
@@ -484,11 +468,7 @@ function ScheduledRow(props: {
             {m(msg`Retrying at ${{ time: new Date(message.retryAt).toLocaleTimeString() }}`)}
           </Text>
           {message.hostKey === overview.me ? (
-            <Button
-              compact
-              label={m(msg("Cancel message"))}
-              onPress={() => void change(null)}
-            />
+            <Button compact label={m(msg("Cancel message"))} onPress={() => void change(null)} />
           ) : null}
         </View>
       ) : sending ? (
@@ -535,11 +515,7 @@ function ScheduledRow(props: {
             label={m(msg("Send now"))}
             onPress={() => reschedule(Date.now(), message.content)}
           />
-          <Button
-            compact
-            label={m(msg("Cancel message"))}
-            onPress={() => void change(null)}
-          />
+          <Button compact label={m(msg("Cancel message"))} onPress={() => void change(null)} />
         </View>
       ) : null}
     </View>
