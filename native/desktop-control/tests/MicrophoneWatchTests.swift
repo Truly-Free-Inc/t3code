@@ -8,16 +8,49 @@ func checkMicrophoneWatch() {
   // As on 2026-12-31: every failed try made macOS report a change, which opened the microphone again.
   var echo = EchoCancelling()
   var tries = 0
-  for _ in 0..<10 where echo.isWorthTrying(on: earbuds) {
+  for _ in 0..<10 where echo.isWorthTrying(on: earbuds, microphone: "usb") {
     tries += 1
     echo.failed(on: earbuds)
   }
   check(tries == 1, "echo cancellation that failed is not tried again on the same devices")
-  let onMac = echo.isWorthTrying(on: mac)
+  let onMac = echo.isWorthTrying(on: mac, microphone: "built-in")
   echo.failed(on: mac)
   check(
-    onMac && echo.isWorthTrying(on: earbuds) && !echo.isWorthTrying(on: mac),
+    onMac && echo.isWorthTrying(on: earbuds, microphone: "usb")
+      && !echo.isWorthTrying(on: mac, microphone: "built-in"),
     "other devices get their own try")
+
+  echo = EchoCancelling()
+  check(
+    !echo.isWorthTrying(on: earbuds, microphone: "bluetooth"),
+    "echo cancellation is not tried on a Bluetooth microphone, where macOS stops it again")
+  check(
+    !echo.stopped(on: mac, now: earbuds, after: 0.02)
+      && !echo.stopped(on: mac, now: mac, after: 60)
+      && echo.isWorthTrying(on: mac, microphone: "built-in"),
+    "other devices, or a stop after it worked, don't count against echo cancellation")
+  check(
+    echo.stopped(on: mac, now: mac, after: 1)
+      && !echo.isWorthTrying(on: mac, microphone: "built-in"),
+    "echo cancellation that macOS stops at once is not tried again on the same devices")
+
+  // As in the crash of 2026-12-31, where an engine went away while macOS told it of the AirPods.
+  let queue = DispatchQueue(label: "retired-engines")
+  var waits: [() -> Void] = []
+  let retired = RetiredEngines(on: queue) { _, done in waits.append(done) }
+  weak var old: AVAudioEngine?
+  autoreleasepool {
+    let engine = AVAudioEngine()
+    old = engine
+    queue.sync { retired.keep(engine) }
+  }
+  check(old != nil, "an engine that cancelled echo outlives its stop")
+  NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: old)
+  queue.sync {}
+  autoreleasepool { queue.sync { waits.first?() } }
+  check(old != nil && waits.count == 2, "and waits again when its devices still change")
+  autoreleasepool { queue.sync { waits.last?() } }
+  check(old == nil && !waits.isEmpty, "and goes once they are quiet")
 
   func answers(_ formats: inout BufferFormats, _ expected: Bool, _ count: Int) -> [BufferFormats.Answer] {
     (0..<count).map { _ in formats.takes(isExpected: expected, for: 0.1) }.filter { $0 != .use && $0 != .drop }

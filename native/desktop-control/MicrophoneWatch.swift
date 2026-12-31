@@ -9,14 +9,78 @@ struct MicrophoneDevices: Equatable {
   let output: AudioObjectID
 }
 
-/// Where echo cancellation would not start. Trying makes macOS report a change of the microphone,
-/// which opens it again, so a second try on the same devices never ends.
+/// Where echo cancellation would not start or stay. Trying makes macOS report a change of the
+/// microphone, which opens it again, so a second try on the same devices never ends.
 struct EchoCancelling {
+  /// Stopped sooner than this, it did not stay: AirPods had it for 20 ms to 1 s, every 3 s.
+  static let settling: TimeInterval = 5
+
   private var refused: MicrophoneDevices?
 
-  func isWorthTrying(on devices: MicrophoneDevices) -> Bool { refused != devices }
+  /// Bluetooth microphones are left out: macOS changes the headset's sound mode for it, and that
+  /// change stops it.
+  func isWorthTrying(on devices: MicrophoneDevices, microphone kind: String) -> Bool {
+    kind != "bluetooth" && refused != devices
+  }
 
   mutating func failed(on devices: MicrophoneDevices) { refused = devices }
+
+  /// macOS stopped it. With other devices than it began with, that says nothing about these.
+  mutating func stopped(
+    on devices: MicrophoneDevices, now: MicrophoneDevices, after seconds: TimeInterval
+  ) -> Bool {
+    guard devices == now, seconds < Self.settling else { return false }
+    refused = devices
+    return true
+  }
+}
+
+/// Keeps engines that cancelled echo for a while after they stopped. macOS tells each of a change of
+/// devices on a thread of its own, and crashes if the engine goes away meanwhile.
+final class RetiredEngines {
+  /// Going to AirPods took macOS 2.4 s.
+  static let quiet: TimeInterval = 5
+
+  private final class Kept {
+    let engine: AVAudioEngine
+    var observer: NSObjectProtocol?
+    var changes = 0
+    init(_ engine: AVAudioEngine) { self.engine = engine }
+  }
+
+  private let queue: DispatchQueue
+  private let after: (TimeInterval, @escaping () -> Void) -> Void
+  private var kept: [Kept] = []
+
+  init(on queue: DispatchQueue, after: ((TimeInterval, @escaping () -> Void) -> Void)? = nil) {
+    self.queue = queue
+    self.after = after ?? { queue.asyncAfter(deadline: .now() + $0, execute: $1) }
+  }
+
+  /// On `queue`, with the engine stopped.
+  func keep(_ engine: AVAudioEngine) {
+    let one = Kept(engine)
+    one.observer = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+    ) { [weak self, weak one] _ in
+      self?.queue.async {
+        guard let self, let one else { return }
+        one.changes += 1
+        self.letGo(one)
+      }
+    }
+    kept.append(one)
+    letGo(one)
+  }
+
+  private func letGo(_ one: Kept) {
+    let changes = one.changes
+    after(Self.quiet) { [weak self, weak one] in
+      guard let self, let one, one.changes == changes else { return }
+      one.observer.map(NotificationCenter.default.removeObserver)
+      self.kept.removeAll { $0 === one }
+    }
+  }
 }
 
 /// Echo cancellation starts only if the microphone gives the same format as the speakers take, so
@@ -161,7 +225,15 @@ final class MicrophoneWatch {
       output: Self.read(kAudioHardwarePropertyDefaultOutputDevice, of: system, or: 0))
   }
 
-  func shouldCancelEcho(on devices: MicrophoneDevices) -> Bool { echo.isWorthTrying(on: devices) }
+  func shouldCancelEcho(on devices: MicrophoneDevices) -> Bool {
+    echo.isWorthTrying(on: devices, microphone: Self.kind(of: devices.input))
+  }
+
+  /// macOS stopped the engine that cancelled echo on `devices`.
+  func echoCancellingStopped(on devices: MicrophoneDevices, after seconds: TimeInterval) {
+    guard echo.stopped(on: devices, now: self.devices, after: seconds) else { return }
+    Self.log.notice("echo cancelling stopped after \(Int(seconds * 1000), privacy: .public) ms")
+  }
 
   func echoCancellingFailed(on devices: MicrophoneDevices, _ error: Error? = nil) {
     echo.failed(on: devices)
@@ -169,8 +241,7 @@ final class MicrophoneWatch {
   }
 
   func didOpen(_ format: AVAudioFormat, on input: AudioObjectID, cancelsEcho: Bool) {
-    let kind = microphoneKind(
-      Self.read(kAudioDevicePropertyTransportType, of: input, or: 0))
+    let kind = Self.kind(of: input)
     let volume: Float32 = Self.read(
       kAudioDevicePropertyVolumeScalar, of: input, in: kAudioObjectPropertyScopeInput, or: -1)
     let muted: UInt32 = Self.read(
@@ -192,6 +263,10 @@ final class MicrophoneWatch {
       loudestChannel=\(report.loudestChannel, privacy: .public)dB \
       droppedBuffers=\(report.dropped, privacy: .public)
       """)
+  }
+
+  private static func kind(of input: AudioObjectID) -> String {
+    microphoneKind(read(kAudioDevicePropertyTransportType, of: input, or: 0))
   }
 
   private static func address(

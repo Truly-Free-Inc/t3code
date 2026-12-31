@@ -2339,6 +2339,7 @@ final class Listener {
 
   private let audioQueue = voiceAudioQueue
   private var engine: AVAudioEngine?
+  private let retired = RetiredEngines(on: voiceAudioQueue)
   private var configObserver: NSObjectProtocol?
   private let microphone = MicrophoneWatch()
   private var pendingRebuild: DispatchWorkItem?
@@ -2470,6 +2471,7 @@ final class Listener {
     replyPlayer.move(to: nil)
     engine?.inputNode.removeTap(onBus: 0)
     engine?.stop()
+    if let engine, engine.inputNode.isVoiceProcessingEnabled { retired.keep(engine) }
     engine = nil
   }
 
@@ -2498,6 +2500,7 @@ final class Listener {
     let engine = AVAudioEngine()
     let input = engine.inputNode
     let cancelsEcho = onTalkOver != nil
+    defer { if cancelsEcho, self.engine !== engine { retired.keep(engine) } }
     if cancelsEcho {
       try input.setVoiceProcessingEnabled(true)
       // Other apps' sound is turned down as little as macOS allows, and only while someone speaks.
@@ -2545,14 +2548,20 @@ final class Listener {
       input.removeTap(onBus: 0)
       throw error
     }
+    let started = ProcessInfo.processInfo.systemUptime
     if cancelsEcho { replyPlayer.move(to: engine) }
     configObserver = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-    ) { [weak self] _ in
+    ) { [weak self, weak engine] _ in
       self?.audioQueue.async {
-        // Voice processing also reports the changes it makes itself, with the engine running.
-        if cancelsEcho, self?.engine?.isRunning == true { return }
-        self?.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
+        guard let self, let engine, self.engine === engine else { return }
+        if cancelsEcho {
+          // Voice processing also reports the changes it makes itself, with the engine running.
+          if engine.isRunning { return }
+          self.microphone.echoCancellingStopped(
+            on: devices, after: ProcessInfo.processInfo.systemUptime - started)
+        }
+        self.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
       }
     }
     self.engine = engine

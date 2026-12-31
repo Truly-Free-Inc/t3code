@@ -6837,6 +6837,7 @@
   "b76bd86598f18228": "Osiągalna",
   "4c6b2d924da2c94d": "Nie połączono jeszcze żadnych środowisk.",
   "28494052dfb4647a": ["Dotknij ", { "t": "Text", "i": 1, "c": "+" }, " aby dodać jedno."],
+  "c04d66d51ed3083f": ["by ", ["company"]],
   "b745d481a18e6108": "Wyłączone",
   "c0c0088eed04bdaa": "Zachowuj żądania kontroli wersji na tym środowisku.",
   "66767f7dc1521327": "Czytaj PR-y",

@@ -6392,6 +6392,7 @@
   "b76bd86598f18228": "Accesible",
   "4c6b2d924da2c94d": "Aún no hay entornos conectados.",
   "28494052dfb4647a": ["Toca ", { "t": "Text", "i": 1, "c": "+" }, " para añadir uno."],
+  "c04d66d51ed3083f": ["by ", ["company"]],
   "b745d481a18e6108": "Desactivado",
   "c0c0088eed04bdaa": "Mantiene las solicitudes al control de versiones en este entorno.",
   "66767f7dc1521327": "Leer PR",
