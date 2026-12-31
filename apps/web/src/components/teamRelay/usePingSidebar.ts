@@ -193,6 +193,7 @@ const importing = new Set<string>();
 export function usePingSidebarImport(
   environmentId: EnvironmentId,
   scope: string,
+  me: string,
   on: boolean,
   mutes: SyncedPingMutes | null,
   conversations: ReadonlyArray<string>,
@@ -224,7 +225,10 @@ export function usePingSidebarImport(
       return;
     }
     importing.add(scope);
-    const result = await save({ environmentId, input: { doc: "sidebar", changes, import: true } });
+    const result = await save({
+      environmentId,
+      input: { doc: "sidebar", changes, import: true, me },
+    });
     importing.delete(scope);
     if (result._tag === "Success") {
       setImported(true);

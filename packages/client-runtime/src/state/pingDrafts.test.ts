@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import {
   createDraftQueue,
+  currentDrafts,
   draftDestination,
   restoreDraft,
   toWireDraft,
@@ -29,12 +30,15 @@ it("coalesces typing across threads and keeps a send's deletion ahead of a late 
     await vi.advanceTimersByTimeAsync(999);
     expect(save).toHaveBeenCalledTimes(1);
     expect(queue.get(id)?.value).toBeNull();
+    const saved = { [id]: { id, value, updatedAt: 2 } };
+    expect(currentDrafts(saved, queue.changes())).toEqual([{ id: thread, value: edited }]);
     await vi.advanceTimersByTimeAsync(1);
     expect(save).toHaveBeenLastCalledWith([
       { id: thread, value: edited, expectedUpdatedAt: null },
       { id, value: null, expectedUpdatedAt: 2 },
     ]);
     expect(queue.get(id)).toBeUndefined();
+    expect(queue.changes()).toEqual([]);
   } finally {
     vi.useRealTimers();
   }

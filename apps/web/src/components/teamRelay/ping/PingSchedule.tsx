@@ -25,7 +25,8 @@ const isRelayError = Schema.is(TeamRelayError);
 
 const disabled = Atom.make(false);
 
-export function usePingActions(environmentId: EnvironmentId) {
+/** `me` (`overview.me`) goes with whatever is retried or imported, as the account can change first. */
+export function usePingActions(environmentId: EnvironmentId, me?: string) {
   const gt = useGT();
   const config = useServerConfigs().get(environmentId);
   const later = isPingFeatureOn(config, "later");
@@ -50,7 +51,10 @@ export function usePingActions(environmentId: EnvironmentId) {
     return false;
   };
   const saveDrafts: SaveDrafts = async (changes) => {
-    const result = await update({ environmentId, input: { doc: "drafts", changes } });
+    const result = await update({
+      environmentId,
+      input: { doc: "drafts", changes, ...(me ? { me } : {}) },
+    });
     if (result._tag === "Success") return result.value.entries;
     const error = squashAtomCommandFailure(result);
     return isRelayError(error) && (error.reason === "conflict" || error.reason === "too-large")
