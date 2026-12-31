@@ -288,7 +288,10 @@ function Conversation(props: {
         : null,
     [confidential, groupId, items, overview, rootId, threadsDoc, threadsOn],
   );
-  const pinnedIds = useMemo(() => (channel?.pins ? new Set(channel.pins) : null), [channel?.pins]);
+  const pinnedIds = useMemo(
+    () => (filesOn && channel !== undefined ? new Set(channel.pins ?? []) : null),
+    [channel, filesOn],
+  );
 
   const savedIds = new Set(prefs.savedMessages.map((entry) => entry.messageId));
   const isMuted =
@@ -615,6 +618,7 @@ function Conversation(props: {
         prefs={synced ? { ...prefs, notifyOverrides: effectiveNotifyOverrides } : prefs}
         isMutedOverride={isMuted}
         isPinnedOverride={isPinned}
+        syncedMuteOnly={sidebarOn}
         initialSearchQuery={initialSearchQuery}
         onClose={() => {
           setSettingsOpen(false);

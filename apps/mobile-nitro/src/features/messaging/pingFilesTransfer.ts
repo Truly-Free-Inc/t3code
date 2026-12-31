@@ -20,7 +20,7 @@ import { openUrl, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
-import { mediaLibraryKind, previewCacheFile, shareFile, shareUrl } from "../../ui/uikit.ts";
+import { confirmAlert, mediaLibraryKind, previewCacheFile, shareFile } from "../../ui/uikit.ts";
 import { saveMediaUrlToLibrary } from "../files/FilePreviews.tsx";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
@@ -209,6 +209,19 @@ export async function previewPingAttachment(
   }
 }
 
+async function offerOpenLargeFileInBrowser(url: string, m: MessageResolver): Promise<void> {
+  const open = await confirmAlert({
+    title: m(msg("File is too large to download directly")),
+    message: m(
+      msg(
+        "Files over 50 MB can't be saved or shared from the app. Open it in your browser to download it instead.",
+      ),
+    ),
+    confirmTitle: m(msg("Open in browser")),
+  });
+  if (open) openUrl(url);
+}
+
 /** Downloads a Ping attachment via signed streaming URL and saves or opens the system share sheet. */
 export async function downloadAndSharePingAttachment(
   environmentId: EnvironmentId,
@@ -234,7 +247,7 @@ export async function downloadAndSharePingAttachment(
     return;
   }
   if (attachment.size > SHARE_FILE_MAX_BYTES) {
-    shareUrl(minted.url);
+    await offerOpenLargeFileInBrowser(minted.url, m);
     return;
   }
   const controller = new AbortController();
@@ -248,7 +261,7 @@ export async function downloadAndSharePingAttachment(
       controller.abort(),
     );
     if (bytes === null) {
-      shareUrl(minted.url);
+      await offerOpenLargeFileInBrowser(minted.url, m);
       return;
     }
     await shareFile(bytes, attachment.name);

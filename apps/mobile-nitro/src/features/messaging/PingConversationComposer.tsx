@@ -237,7 +237,12 @@ export function PingConversationComposer(props: {
     : [];
 
   const notifyTyping = (nextText = draft) => {
-    if (groupId === null || !canPostHere || nextText.trimStart().startsWith("/")) return;
+    if (
+      groupId === null ||
+      !canPostHere ||
+      (slashCommandsOn && nextText.trimStart().startsWith("/"))
+    )
+      return;
     const now = Date.now();
     if (now - lastTypedSent.current < 3000) return;
     lastTypedSent.current = now;

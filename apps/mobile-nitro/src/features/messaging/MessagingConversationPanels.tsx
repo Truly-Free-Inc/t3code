@@ -42,6 +42,7 @@ export function ConversationSettingsPanel(props: {
   readonly prefs: MessagingConversationPrefs;
   readonly isMutedOverride?: boolean;
   readonly isPinnedOverride?: boolean;
+  readonly syncedMuteOnly?: boolean;
   readonly initialSearchQuery?: string;
   readonly onClose: () => void;
   readonly onToggleMute: () => void;
@@ -98,11 +99,16 @@ export function ConversationSettingsPanel(props: {
   const notifyChoices: ReadonlyArray<{
     readonly id: MessagingConversationNotify;
     readonly label: string;
-  }> = [
-    { id: "all", label: m(msg("All new messages")) },
-    { id: "mentions", label: m(msg("Mentions and replies")) },
-    { id: "nothing", label: m(msg("Nothing (muted)")) },
-  ];
+  }> = props.syncedMuteOnly
+    ? [
+        { id: "all", label: m(msg("Notifications on")) },
+        { id: "nothing", label: m(msg("Nothing (muted)")) },
+      ]
+    : [
+        { id: "all", label: m(msg("All new messages")) },
+        { id: "mentions", label: m(msg("Mentions and replies")) },
+        { id: "nothing", label: m(msg("Nothing (muted)")) },
+      ];
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -161,7 +167,11 @@ export function ConversationSettingsPanel(props: {
             {m(msg("NOTIFICATIONS"))}
           </Text>
           {notifyChoices.map((choice) => {
-            const active = level === choice.id;
+            const active = props.syncedMuteOnly
+              ? choice.id === "nothing"
+                ? muted
+                : !muted
+              : level === choice.id;
             return (
               <Pressable
                 key={choice.id}

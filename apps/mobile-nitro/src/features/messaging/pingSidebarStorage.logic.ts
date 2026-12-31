@@ -49,9 +49,11 @@ export function nitroSyncedInboxRows(
   selected: string | null = null,
 ): readonly (PingRow & { readonly fresh: boolean })[] {
   const byKey = new Map(phoneRows.map((row) => [row.key, row]));
-  return pingSidebarRows(overview, overrides, selected, pings, muted).flatMap((shared) => {
+  const seen = new Set<string>();
+  const active = pingSidebarRows(overview, overrides, selected, pings, muted).flatMap((shared) => {
     const phone = byKey.get(shared.key);
     if (!phone) return [];
+    seen.add(shared.key);
     return [
       {
         ...phone,
@@ -64,6 +66,15 @@ export function nitroSyncedInboxRows(
       },
     ];
   });
+  // Keep archived joined conversations available in the Archived section and its search.
+  const archived = phoneRows
+    .filter((row) => row.archived && !seen.has(row.key))
+    .map((row) => ({
+      ...row,
+      muted: muted?.get(row.key) ?? overrides[row.key] === "nothing",
+      fresh: false,
+    }));
+  return [...active, ...archived];
 }
 
 /**
@@ -115,11 +126,6 @@ export function applyNitroNotifyChoice(input: {
     return "loading";
   }
   input.syncMute(input.key, input.level === "nothing");
-  // Leave the phone's own mute untouched while sync owns mute; non-mute level changes still save
-  // locally only if the phone wasn't locally muted.
-  if (input.level !== "nothing" && input.deviceOverride !== "nothing") {
-    input.updateLocalLevel(input.level);
-  }
   return "synced";
 }
 

@@ -13,6 +13,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { resolveScrollPageAnchorKey } from "../../ui/ScrollPage.logic.ts";
 import {
   dispatchHardwareKeyboardCommand,
   registerHardwareKeyboardCommand,
@@ -391,6 +392,20 @@ describe("applyNitroMuteChoice and applyNitroNotifyChoice (#3)", () => {
     expect(syncMute).toHaveBeenCalledWith("g:general", false);
     expect(updateLocalLevel).not.toHaveBeenCalled();
 
+    // Choosing "all" or "mentions" with sync on must never mutate the phone's own local level (A2).
+    applyNitroNotifyChoice({
+      sidebarOn: true,
+      synced: true,
+      key: "g:general",
+      level: "all",
+      deviceOverride: "mentions",
+      syncMute,
+      updateLocalLevel,
+      onLoading,
+    });
+    expect(syncMute).toHaveBeenCalledWith("g:general", false);
+    expect(updateLocalLevel).not.toHaveBeenCalled();
+
     // While loading, makes no local-only change.
     expect(
       applyNitroNotifyChoice({
@@ -483,6 +498,38 @@ describe("nitroSyncedInboxRows (#7, k#3, k#4)", () => {
     const confidentialRow = syncedRows.find((row) => row.key === `c:${BOB}`);
     expect(confidentialRow?.fresh).toBe(true);
     expect(confidentialRow?.badge).toBe("•");
+  });
+
+  it("keeps archived joined conversations in the synced inbox alongside shared active rows (A3)", () => {
+    const overview: TeamRelayChatOverview = {
+      ...makeOverview(),
+      channels: [
+        ...makeOverview().channels,
+        {
+          groupId: "old-proj",
+          name: "old-proj",
+          kind: "public",
+          member: true,
+          archived: true,
+          members: [ME, BOB],
+          lastActivityAt: NOW_SEC - 10 * DAY_SEC,
+          unreadCount: 0,
+          mentionCount: 0,
+        },
+      ],
+    };
+    const prefs = { pinnedConversations: [] as string[], notifyOverrides: {} };
+    const phoneRows = pingInbox(overview, null, NOW_MS, prefs, "", "You", "Attachment").flatMap(
+      (group) => group.rows,
+    );
+    const syncedRows = nitroSyncedInboxRows(
+      overview,
+      phoneRows,
+      prefs.notifyOverrides,
+      undefined,
+      new Map(),
+    );
+    expect(syncedRows.some((row) => row.key === "g:old-proj" && row.archived)).toBe(true);
   });
 });
 
@@ -769,6 +816,17 @@ describe("threadFollowForMessage", () => {
     const index = buildThreadFollowIndex({ entries, groupId: "general", items, overview });
     expect(index.size).toBe(1);
     expect(index.get(broadcastReply.rootId ?? broadcastReply.id)).toEqual(result);
+  });
+});
+
+describe("ScrollPage anchor key resolution (A1)", () => {
+  it("resolves direct, nested-array, and fragment keys without changing top-level callers", () => {
+    expect(resolveScrollPageAnchorKey([".$label", ".$other"], "label")).toBe(".$label");
+    expect(resolveScrollPageAnchorKey([".$older", ".2:$msg-abc", ".$ephemeral"], "msg-abc")).toBe(
+      ".2:$msg-abc",
+    );
+    expect(resolveScrollPageAnchorKey(["frag/.$msg-xyz"], "msg-xyz")).toBe("frag/.$msg-xyz");
+    expect(resolveScrollPageAnchorKey([".$other"], "missing")).toBe(".$missing");
   });
 });
 
