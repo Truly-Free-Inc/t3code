@@ -111,6 +111,7 @@ export const releaseBrief = (input: {
   readonly sha: string;
   readonly version: string;
   readonly fromTag: string;
+  readonly markLatest: boolean;
   readonly github: GithubAccess;
 }) =>
   [
@@ -128,7 +129,10 @@ export const releaseBrief = (input: {
       "   platform's files. That build is the only thing to wait on: do not run desktop-update-path.yml",
       "   or the full test suites for a release.",
       "5. Publish:",
-      `   gh release edit v${input.version} -R Truly-Free-Inc/t3code --draft=false --latest --notes-file <notes>`,
+      `   gh release edit v${input.version} -R Truly-Free-Inc/t3code --draft=false --latest=${input.markLatest} --notes-file <notes>`,
+      "   Right before this, list published releases (gh release list -R Truly-Free-Inc/t3code",
+      "   --exclude-drafts). If any published version is now higher than this one, use --latest=false:",
+      "   a lower version must never be marked Latest, or the update feed offers it to everyone.",
       "   If a release run failed, leave the draft unpublished and report which one.",
     ].join("\n"),
     `Then send the release coordinator thread ${RELEASE_COORDINATOR_THREAD} (t3_thread_send) the`,

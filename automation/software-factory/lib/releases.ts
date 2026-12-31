@@ -31,6 +31,19 @@ export const latestPublished = (releases: ReadonlyArray<Release>): string | null
   return published[0]?.tag ?? null;
 };
 
+/**
+ * Whether publishing `version` may mark it Latest: only when it is above every published release.
+ * GitHub's own Latest flag can be wrong (0.4.13 was once marked Latest over 0.5.0, and the update
+ * feed offered the older version), so the comparison is by version number, not by that flag.
+ */
+export const marksLatest = (version: string, releases: ReadonlyArray<Release>): boolean => {
+  const candidate = parseVersion(version);
+  if (candidate === null) return false;
+  const highest = latestPublished(releases);
+  const floor = highest === null ? null : parseVersion(highest);
+  return floor === null || compareVersions(candidate, floor) > 0;
+};
+
 export interface VersionInputs {
   /** `major.minor` of the line to release, from the release commit's apps/server/package.json. */
   readonly line: string;

@@ -547,7 +547,8 @@ export const make = Effect.gen(function* () {
         yield* SubscriptionRef.get(state),
         question,
         meant,
-        said,
+        // Not what they went on to talk about meanwhile.
+        TandemTranscript.utteranceWith(words, question.held.words - 1),
       );
       yield* SubscriptionRef.set(state, applied.state);
       yield* noteQuestions;
