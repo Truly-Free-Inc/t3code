@@ -1967,6 +1967,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
             shown: true,
           });
           expect(yield* Queue.take(sessionCards)).toBe("Three are open.");
+          yield* desktop.pingPill("Repair halted");
+          expect(yield* Queue.take(sessionCards)).toBe("Repair halted");
         }).pipe(Effect.provide(session.layer));
       }),
   );

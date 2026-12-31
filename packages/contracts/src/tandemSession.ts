@@ -310,3 +310,29 @@ export const TandemSessionHelperEvent = Schema.Union([
   }),
 ]);
 export type TandemSessionHelperEvent = typeof TandemSessionHelperEvent.Type;
+
+/** Local diagnosis. Neither evidence nor the repair brief has a free-text field. */
+export const TandemHealthAnomaly = Schema.Literals([
+  "helper-crash",
+  "helper-loop",
+  "microphone-rebuild",
+  "dropped-buffers",
+  "duplicate-launch",
+  "repeat-reply",
+  "ignore-only",
+  "call-drop",
+]);
+export const TandemHealthReport = Schema.Struct({
+  anomalies: Schema.Array(TandemHealthAnomaly),
+  bubbleExits: Schema.Int,
+});
+export type TandemHealthReport = typeof TandemHealthReport.Type;
+export const TandemSelfDiagnoseInput = Schema.Struct({
+  repair: Schema.optionalKey(Schema.Boolean),
+});
+export const TandemSelfDiagnoseResult = Schema.Struct({
+  report: TandemHealthReport,
+  breaker: Schema.Literals(["ready", "running", "cooldown", "halted"]),
+  failures: Schema.Int,
+  launched: Schema.Boolean,
+});

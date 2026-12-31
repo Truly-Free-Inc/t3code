@@ -163,7 +163,7 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
-import { ProjectToolkit } from "./toolkits/project/tools.ts";
+import { ProjectToolkit, TandemRepairToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
 import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
@@ -2364,6 +2364,18 @@ const layerDesktopToolkit = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
     Option.isSome(flags) && flags.value.desktopControl
       ? Layer.mergeAll(
+          Layer.unwrap(
+            Effect.map(DesktopControl.DesktopControl, (desktop) =>
+              servedToolkitRegistration(
+                TandemRepairToolkit,
+                ProjectHandlers.layerSelfRepair(
+                  desktop.pingPill(
+                    "Tandem self-repair halted. Review the repair attempts before resuming.",
+                  ),
+                ),
+              ),
+            ),
+          ),
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
           toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),

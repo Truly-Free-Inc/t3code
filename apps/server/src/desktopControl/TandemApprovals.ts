@@ -92,6 +92,7 @@ export const irreversibleAction = (
   if (Object.hasOwn(IRREVERSIBLE_TOOLS, tool)) return IRREVERSIBLE_TOOLS[tool];
   // Here, sendToThread checks for itself, as only it knows whether the target is another thread.
   if (tool === "t3_thread_send") return elsewhere ? "send" : undefined;
+  if (tool === "tandem_self_diagnose" && isRecord(input) && input["repair"] === true) return "send";
   if (tool === SETTINGS_UPDATE && isRecord(input) && changesAccess(input["patch"], settings)) {
     return "change-access";
   }

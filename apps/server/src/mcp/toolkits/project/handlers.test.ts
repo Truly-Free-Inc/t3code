@@ -62,7 +62,7 @@ import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as ProjectHandlers from "./handlers.ts";
-import { ProjectToolkit } from "./tools.ts";
+import { ProjectToolkit, TandemRepairToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
 
@@ -2120,4 +2120,96 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
       expect(Option.isSome(woken), "the caller hears that the resumed run ended").toBe(true);
     }).pipe(Effect.provide(makeServer(true)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "only the local owner can start Tandem repair and the launch keeps the caller's ceiling",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "repair-origin-" });
+        const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+        const { built } = yield* clientLaunchHarness({
+          workspaceRoot,
+          runtimeModeCeiling: "auto",
+          launched,
+          callerThread: liveThreadShell(ThreadId.make("owner"), { runtimeMode: "auto" }),
+        });
+        const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+        for (const args of [
+          ["init"],
+          ["remote", "add", "origin", "https://github.com/Truly-Free-Inc/t3code.git"],
+        ]) {
+          yield* git.execute({ cwd: workspaceRoot, operation: "test.init", args });
+        }
+        const { serverTracePath } = yield* ServerConfig.ServerConfig.pipe(
+          Effect.provideContext(built),
+        );
+        yield* fs.writeFileString(
+          serverTracePath,
+          JSON.stringify({
+            type: "effect-span",
+            name: "Tandem.helperEnded",
+            startTimeUnixNano: "0",
+            attributes: { how: "exited" },
+          }),
+        );
+        const layers = Layer.mergeAll(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layerSelfRepair(Effect.void)),
+          ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
+        );
+        const call = Effect.gen(function* () {
+          const toolkit = yield* TandemRepairToolkit;
+          const ctx = yield* McpInvocationContext.McpInvocationContext;
+          const invoke = (scope: McpInvocationContext.McpInvocationScope) =>
+            toolkit.handle("tandem_self_diagnose", { repair: true }).pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.map((values) => values.at(-1)?.result),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            );
+          expect(yield* invoke({ ...ctx, thread: undefined })).toMatchObject({
+            code: "thread_credential_required",
+          });
+          expect(
+            yield* invoke({ ...ctx, capabilities: new Set(["orchestration", "bot"]) }),
+          ).toMatchObject({ code: "capability_denied" });
+          expect(yield* invoke({ ...ctx, capabilities: new Set() })).toMatchObject({
+            code: "capability_denied",
+          });
+          expect(
+            yield* invoke({ ...ctx, thread: { ...ctx.thread!, subagent: true } }),
+          ).toMatchObject({ code: "capability_denied" });
+          expect(launched).toHaveLength(0);
+          const remote = (args: string[]) =>
+            git.execute({ cwd: workspaceRoot, operation: "test.remote", args });
+          yield* remote([
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://github.com/other/t3code",
+          ]);
+          expect(yield* invoke(ctx)).toMatchObject({ code: "orchestration_error" });
+          yield* remote([
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://github.com/Truly-Free-Inc/t3code",
+          ]);
+          expect(launched).toHaveLength(0);
+          expect(yield* invoke(ctx)).toMatchObject({ launched: true, breaker: "running" });
+        });
+        yield* call.pipe(Effect.provide(layers), Effect.provideContext(built));
+        expect(launched).toMatchObject([
+          {
+            runtimeMode: "auto",
+            modelSelection: { instanceId: "codex" },
+            workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
+          },
+        ]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );

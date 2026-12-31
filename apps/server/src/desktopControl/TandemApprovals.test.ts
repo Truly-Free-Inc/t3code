@@ -256,3 +256,10 @@ it.effect("checks a send to a linked machine, and only the settings that change 
     ]);
   }).pipe(Effect.provide(TandemApprovals.layer)),
 );
+
+it("requires a bubble's send approval only when self-diagnosis can start a repair", () => {
+  const action = (repair: boolean) =>
+    TandemApprovals.irreversibleAction("tandem_self_diagnose", { repair }, false, undefined);
+  assert.isUndefined(action(false));
+  assert.strictEqual(action(true), "send");
+});

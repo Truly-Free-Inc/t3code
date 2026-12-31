@@ -25,6 +25,7 @@
 - [17 · Scripts](./internals/17_scripts.md)
 - [18 · Client parity](./internals/18_client-parity.md)
 - [27 · Tandem telemetry](./internals/27_tandem-telemetry.md)
+- [28 · Tandem self-improvement](./internals/28_tandem-self-improvement.md)
 
 ### Runbooks
 

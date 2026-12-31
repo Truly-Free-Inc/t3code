@@ -3151,6 +3151,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
   const pingPill = Effect.fn("DesktopControl.pingPill")(function* (text: string) {
+    const cards = yield* cardsNow;
+    if (cards !== undefined) return yield* cards.notice(text).pipe(Effect.ignore);
     const target = yield* Ref.get(session);
     if (target === undefined) return;
     yield* turns.ping(target, text);
@@ -3245,6 +3247,13 @@ const Reply = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 const decodeReply = Schema.decodeUnknownEffect(Reply);
+const isMicrophoneReport = Schema.is(
+  Schema.Struct({
+    event: Schema.Literal("microphone"),
+    rebuilt: Schema.optionalKey(Schema.Boolean),
+    droppedBuffers: Schema.optionalKey(Schema.Int),
+  }),
+);
 const isHelperStop = Schema.is(HelperStop);
 const isHelperPrompt = Schema.is(HelperPrompt);
 const isHelperUtterance = Schema.is(HelperUtterance);
@@ -3346,7 +3355,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     if (recordedEnds.has(running)) return;
     recordedEnds.add(running);
     const upMs = (yield* Clock.currentTimeMillis) - running.startedAt;
-    yield* record("tandem.helper.ended", { how, upMs });
+    yield* record("tandem.helper.ended", { how, upMs }).pipe(
+      Effect.withSpan("Tandem.helperEnded", { attributes: { how } }),
+    );
   });
   /** Every request tries again, so only the first failure in a row says something new. */
   let failsToStart = false;
@@ -3488,7 +3499,16 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                                     ? PubSub.publish(controlKeys, value.action)
                                     : isReplyOver(value)
                                       ? PubSub.publish(repliesOver, value)
-                                      : Queue.offer(replies, Option.some(value)),
+                                      : isMicrophoneReport(value)
+                                        ? Effect.void.pipe(
+                                            Effect.withSpan("Tandem.microphone", {
+                                              attributes: {
+                                                rebuilt: value.rebuilt === true,
+                                                droppedBuffers: value.droppedBuffers,
+                                              },
+                                            }),
+                                          )
+                                        : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),

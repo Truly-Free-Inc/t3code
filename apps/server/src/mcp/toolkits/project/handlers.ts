@@ -1,3 +1,4 @@
+import * as TandemSelfRepair from "../../../desktopControl/TandemSelfRepair.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import {
@@ -30,6 +31,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as ServerConfig from "../../../config.ts";
 import {
   assertBotPersonalOwnerAccess,
@@ -84,7 +86,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
-import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
+import { type ProjectListRow, ProjectToolkit, TandemRepairToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 const isMissingFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotExistsError);
@@ -392,11 +394,14 @@ const withCapturedLocalFs = <A, E, R>(
   return next;
 };
 
-const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
-  McpToolAccess.startsThreads(
-    (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
-    (input, { runtimeMode, interactionMode, linkOrigin }) =>
-      Effect.gen(function* () {
+type LaunchInput = Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>;
+const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) => {
+  return {
+    launch: Effect.fn("mcp.launchThread")(
+      function* (
+        input: LaunchInput,
+        { runtimeMode, interactionMode, linkOrigin }: McpToolAccess.StartedModes,
+      ) {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const botAccess = yield* assertBotPersonalOwnerAccess(scope, {
           requireDirectOwnerTurn: true,
@@ -527,12 +532,7 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
               message: `Project ${project.id} is archived or deleted and cannot host a new thread.`,
             });
           }
-          if (
-            yield* withCapturedLocalFs(
-              isBrainProjectWorkspace(project.workspaceRoot, false),
-              capturedLocalFs,
-            )
-          ) {
+          if (yield* isBrainProjectWorkspace(project.workspaceRoot, false)) {
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message:
@@ -541,10 +541,7 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
           }
           if (
             input.workspaceStrategy?.type === "existing_worktree" &&
-            (yield* withCapturedLocalFs(
-              isBrainProjectWorkspace(input.workspaceStrategy.worktreePath, false),
-              capturedLocalFs,
-            ))
+            (yield* isBrainProjectWorkspace(input.workspaceStrategy.worktreePath, false))
           ) {
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
@@ -553,13 +550,10 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
           }
         }
         if (!replaying && isLinkedDelegatedLaunch && project !== undefined) {
-          yield* withCapturedLocalFs(assertLocalDelegatedProjectAllowed(project), capturedLocalFs);
+          yield* assertLocalDelegatedProjectAllowed(project);
           if (
             input.workspaceStrategy?.type === "existing_worktree" &&
-            (yield* withCapturedLocalFs(
-              isBrainProjectWorkspace(input.workspaceStrategy.worktreePath, false),
-              capturedLocalFs,
-            ))
+            (yield* isBrainProjectWorkspace(input.workspaceStrategy.worktreePath, false))
           ) {
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
@@ -620,10 +614,7 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
           !replaying &&
           (isLinkedDelegatedLaunch || botAccess.status === "allowed") &&
           workspaceStrategy?.type === "existing_worktree" &&
-          (yield* withCapturedLocalFs(
-            isBrainProjectWorkspace(workspaceStrategy.worktreePath, false),
-            capturedLocalFs,
-          ))
+          (yield* isBrainProjectWorkspace(workspaceStrategy.worktreePath, false))
         ) {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
@@ -913,9 +904,93 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
           runId: run?.id ?? null,
           status: run?.status ?? null,
         });
-      }),
-    // The launched thread carries the caller's link, if it has one.
-    "stamped",
+      },
+      (effect) => withCapturedLocalFs(effect, capturedLocalFs),
+    ),
+  };
+};
+
+// Neither filesystem errors nor malformed local state belong in a model's context.
+const repairFailure = (error: unknown) =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message:
+      error === "Hub project unavailable"
+        ? "Tandem needs an active Hub project with Truly-Free-Inc/t3code as its fetch and push origin."
+        : "Tandem could not verify the repair state. Check the reservation and lock before retrying.",
+  });
+
+export const layerSelfRepair = (alert: Effect.Effect<void>) =>
+  McpToolAccess.toLayer(
+    TandemRepairToolkit,
+    Effect.gen(function* () {
+      const lifetime = yield* Scope.Scope;
+      return {
+        tandem_self_diagnose: McpToolAccess.audited(
+          McpToolAccess.actsAsOwner("diagnose or repair Tandem", ({ repair }) =>
+            Effect.gen(function* () {
+              const { scope, limits, threads } = yield* readCaller();
+              const settings =
+                yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+                  Effect.mapError(unavailable),
+                );
+              if (
+                scope.thread?.subagent === true ||
+                scope.capabilities.has("bot") ||
+                !settings.enableDesktopControl ||
+                !settings.tandemLiveSession ||
+                (repair && limits.interactionMode === "plan")
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message:
+                    "Tandem self-repair needs the owner's live Tandem session and a non-plan thread for repairs.",
+                });
+              }
+              const { launch } = makeLaunchesThread({
+                serverConfig: Option.some(yield* ServerConfig.ServerConfig),
+                path: Option.some(yield* Path.Path),
+                fileSystem: Option.some(yield* FileSystem.FileSystem),
+              });
+              const target = TandemSelfRepair.target();
+              return yield* TandemSelfRepair.run(
+                repair === true,
+                target,
+                (request) =>
+                  Effect.gen(function* () {
+                    const { projectId } = request;
+                    const started = yield* launch(request, { ...limits, linkOrigin: undefined });
+                    if (started.runId === null) return yield* unavailable();
+                    const run = { projectId, threadId: started.threadId, runId: started.runId };
+                    yield* threads
+                      .waitForThread({
+                        ...run,
+                        untilDelegatedWorkSettled: true,
+                        timeoutMs: 86_400_000,
+                      })
+                      .pipe(
+                        Effect.andThen(
+                          TandemSelfRepair.run(
+                            false,
+                            target,
+                            () => Effect.never,
+                            TandemSelfRepair.outcome,
+                            alert,
+                          ),
+                        ),
+                        Effect.ignore,
+                        Effect.forkIn(lifetime),
+                      );
+                    return run;
+                  }),
+                TandemSelfRepair.outcome,
+                alert,
+              ).pipe(Effect.mapError(repairFailure));
+            }),
+          ),
+        ),
+      };
+    }),
   );
 
 export const layer = McpToolAccess.toLayer(
@@ -926,7 +1001,11 @@ export const layer = McpToolAccess.toLayer(
       path: yield* Effect.serviceOption(Path.Path),
       fileSystem: yield* Effect.serviceOption(FileSystem.FileSystem),
     };
-    const launchesThread = makeLaunchesThread(capturedLocalFs);
+    const launchesThread = McpToolAccess.startsThreads(
+      (input: LaunchInput) => input,
+      makeLaunchesThread(capturedLocalFs).launch,
+      "stamped",
+    );
     return {
       t3_thread_launch: McpToolAccess.afterForwarding(
         launchesThread,
