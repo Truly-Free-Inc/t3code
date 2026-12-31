@@ -17,7 +17,7 @@ import { useEffect, useEffectEvent } from "react";
 import {
   phoneLaterImport,
   phoneDraftImport,
-} from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
+} from "@t3tools/client-runtime/state/ping-mobile-messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import { runtime } from "../../lib/runtime";

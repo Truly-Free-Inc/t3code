@@ -1,4 +1,4 @@
-import { phoneDraftValue } from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
+import { phoneDraftValue } from "@t3tools/client-runtime/state/ping-mobile-messages";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   restoreDraft,

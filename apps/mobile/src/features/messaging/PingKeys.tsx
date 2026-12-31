@@ -1,3 +1,4 @@
+import { PingFindSheet } from "./PingFindSheet";
 import { PingDrafts } from "./PingDrafts";
 import { PingLater } from "./PingLater";
 import { usePingMessages } from "./usePingMessages";
@@ -17,7 +18,14 @@ import { usePingFeatures } from "./messagingState";
 import { PingFiles, useFileMessage } from "./PingFiles";
 import { PingInbox } from "./PingInbox";
 
-export type ViewName = "activity" | "threads" | "files" | "mentions" | "later" | "drafts";
+export type ViewName =
+  | "search"
+  | "activity"
+  | "threads"
+  | "files"
+  | "mentions"
+  | "later"
+  | "drafts";
 type Sections = ReadonlyArray<{ rows: readonly PingSidebarItem[] }>;
 
 // The native registry exposes physical shortcuts under their existing workspace command names.
@@ -61,6 +69,8 @@ export function PingViewSheet({
   environmentId,
   overview,
   live,
+  groupId,
+  query,
   view,
   close,
 }: {
@@ -68,6 +78,8 @@ export function PingViewSheet({
   overview: TeamRelayChatOverview;
   live: TeamRelayLiveState | null;
   view: ViewName;
+  groupId: string | null;
+  query: string;
   close: () => void;
 }) {
   const gt = useGT();
@@ -86,6 +98,18 @@ export function PingViewSheet({
   const openFile = useFileMessage(environmentId, open);
   const id = view === "mentions" ? "activity" : view;
   const messages = usePingMessages(environmentId, overview);
+  if (id === "search")
+    return (
+      <PingFindSheet
+        environmentId={environmentId}
+        overview={overview}
+        live={live}
+        start="search"
+        groupId={groupId}
+        initialQuery={query}
+        close={close}
+      />
+    );
   if (!on(id) && !(id === "drafts" && messages.scheduled)) return null;
   return (
     <Sheet

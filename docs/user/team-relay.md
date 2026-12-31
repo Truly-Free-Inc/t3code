@@ -243,6 +243,8 @@ In a conversation, long-press a message to react, reply, forward, copy or save i
 
 On the main mobile app, turn on the Ping features you want in **Settings → Labs** for the computer you connect to.
 
+- In the conversation list menu, choose **Search Ping**. Use **Filters** to pick a sender, conversation, date, file, link, reaction or thread. Tap a filter to remove it. **Search older** checks earlier messages. A partial result means some messages or reactions may be missing. Switch to **People** or **Files** to search by name. Confidential conversations keep their own local search.
+- Choose **People directory** to filter by shared department or title. Tap a name for a profile or **Message** to start a DM. **Quick switcher** finds conversations and people and puts recent conversations first.
 - **Sidebar sections** brings over this phone’s sections, stars and mutes once. Turning it off shows the original phone layout again. Long-press a conversation to move it or a section heading to change how it sorts and filters. **Show all** reveals inactive conversations.
 - Open the menu above the conversation list for **Activity**, **Threads** and **Files**. Long-press a message to follow its thread or pin it. Inside a conversation, swipe along the tab bar to find **Links** and **Bookmarks**. Tap a file to download it to the system share sheet.
 - Type `/` for commands, `@` for people and groups, or `:` for custom emoji. Tap a channel title to manage posting rules, custom emoji or incoming webhooks when you have access.

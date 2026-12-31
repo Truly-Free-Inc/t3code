@@ -1,5 +1,6 @@
+import { useRecentPing } from "./PingFindSheet";
 import { HuddleStatus, PreviewSetting, PingSummaryPanel } from "./PingContent";
-import { phoneInboxRows } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
+import { phoneInboxRows } from "@t3tools/client-runtime/state/ping-mobile-sidebar";
 import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { usePingKeys, PingViewSheet, type ViewName } from "./PingKeys";
 import { PingControls } from "./PingControls";
@@ -226,6 +227,9 @@ function Conversation(props: {
   const [view, setView] = useState<ViewName | null>(null);
   const [typing, setTyping] = useState(false);
   const [searchText, setSearchText] = useState("");
+  const canSearch = useAtomValue(teamRelayEnvironment.chatAction.permissionAtom(environmentId));
+  const advanced = canSearch && !!groupId && on("search");
+  useRecentPing(scope, props.conversationKey, on("search"));
   const status = useEnvironmentQuery(
     on("channelAdmin") || on("emoji") || on("slashCommands")
       ? teamRelayEnvironment.status({ environmentId, input: {} })
@@ -492,7 +496,12 @@ function Conversation(props: {
             overview={overview}
             live={live.data}
             view={view}
-            close={() => setView(null)}
+            groupId={groupId}
+            query={searchText}
+            close={() => {
+              setView(null);
+              setSearchText("");
+            }}
           />
         ) : null}
         <MessagingConversationBar
@@ -695,7 +704,8 @@ function Conversation(props: {
                 summarize: () => setSettingsOpen(true),
                 search: (text) => {
                   setSearchText(text);
-                  setSettingsOpen(true);
+                  if (advanced) setView("search");
+                  else setSettingsOpen(true);
                 },
               }}
               groups={groups}
@@ -820,6 +830,14 @@ function Conversation(props: {
         <ConversationSettingsSheet
           key={searchText}
           initialQuery={searchText}
+          find={
+            advanced
+              ? () => {
+                  setSettingsOpen(false);
+                  setView("search");
+                }
+              : null
+          }
           controls={
             <>
               {groupId && settingsOpen ? <PreviewSetting environmentId={environmentId} /> : null}

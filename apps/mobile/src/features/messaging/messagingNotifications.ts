@@ -1,7 +1,7 @@
 import { reconcilePhoneAlarms } from "./pingPhoneAlarms";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
-import { phoneSidebar } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
+import { phoneSidebar } from "@t3tools/client-runtime/state/ping-mobile-sidebar";
 import { messagingNotifyReason } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";

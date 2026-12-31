@@ -20,7 +20,7 @@ import { useEffect, useEffectEvent } from "react";
 import {
   phoneSidebar,
   phoneSidebarImport,
-} from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
+} from "@t3tools/client-runtime/state/ping-mobile-sidebar";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   flipConversationMute,

@@ -5,7 +5,7 @@ import { File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { getMessages, msg } from "gt-react-native";
 import { Platform } from "react-native";
-import { phoneAlarmPlan } from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
+import { phoneAlarmPlan } from "@t3tools/client-runtime/state/ping-mobile-messages";
 import { readMessagingPrefs } from "./messagingPrefsStore";
 
 const decodeAlarms = Schema.decodeUnknownOption(

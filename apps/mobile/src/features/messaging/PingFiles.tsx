@@ -171,7 +171,8 @@ export function PingFiles({
   groupId,
   open,
   links = false,
-}: Props & { links?: boolean }) {
+  initialQuery = "",
+}: Props & { links?: boolean; initialQuery?: string }) {
   const gt = useGT();
   const input = groupId ? { groupId } : {};
   const files = useEnvironmentQuery(links ? null : relay.pingFilesList({ environmentId, input }));
@@ -184,7 +185,7 @@ export function PingFiles({
   const olderLinks = useAtomCommand(relay.pingLinksPage, { reportFailure: false });
   const [older, setOlder] = useState<readonly (PingFilesListResult | PingLinksListResult)[]>([]);
   const [busy, setBusy] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState<PingFileCategory | "all">("all");
   const [sharing, setSharing] = useState<PingFileEntry | null>(null);
   const { download } = usePingTransfer(environmentId);
