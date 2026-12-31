@@ -50,6 +50,8 @@ export interface ApprovalRecord {
     /** That question is out, about a sentence that ends here. */
     readonly asked?: number | undefined;
   };
+  /** The model's own words for it in the answer that said yes, which it can give again. */
+  readonly called?: ReadonlyArray<Step> | undefined;
   /** The sentence up to here was no answer to it. */
   readonly noAnswer?: number | undefined;
   /** Once approved by a yes: the sentence it was in. */
@@ -104,10 +106,8 @@ export interface Beside {
   readonly given?: boolean;
   /** The bubble's steps that the answer gives no instruction for, this one among them. */
   readonly open?: ReadonlyArray<Step>;
-  /** The words of the user's yes, if it gives one too. */
-  readonly yes?: { readonly words: string | undefined } | undefined;
-  /** What they said from the sentence of that yes on. */
-  readonly said?: string | undefined;
+  /** It says that the user said yes, too. */
+  readonly yes?: boolean;
 }
 
 const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
@@ -126,47 +126,45 @@ const isAmong = (to: string, all: string) => {
     .every((word) => word !== "" && people.has(word));
 };
 
-/** The names in it, each with all of its words: "Sam Lee" and "Kim" of "Sam Lee and Kim". */
+/** The names in it, each with all of its words: "Sam Lee" and "Kim" of "Sam Lee (work) and Kim". */
 const namesIn = (to: string) =>
-  (to.match(/\p{Lu}[\p{L}\p{N}'’-]*(?:\s+\p{Lu}[\p{L}\p{N}'’-]*)*/gu) ?? []).map((name) =>
-    wordsOf(name).split(" "),
-  );
+  (
+    to
+      .replace(/[([{][^)\]}]*[)\]}]/gu, ",")
+      .match(/\p{Lu}[\p{L}\p{N}'’-]*(?:\s+\p{Lu}[\p{L}\p{N}'’-]*)*/gu) ?? []
+  ).map((name) => wordsOf(name).split(" "));
 
 /** Whether an answer names some of the people and not all, so it may be for those only. */
 const namesSome = (answer: string, to: string) => {
   const words = new Set(wordsOf(answer).split(" "));
-  const isNamed = namesIn(to).map((name) => name.some((word) => words.has(word)));
+  const names = namesIn(to);
+  // A word that two of them share, as a surname, tells neither.
+  const isOwn = (word: string) => names.filter((name) => name.includes(word)).length === 1;
+  const isNamed = names.map((name) => name.some((word) => words.has(word) && isOwn(word)));
   return isNamed.includes(true) && isNamed.includes(false);
 };
 
 const isMoreThanAWord = (text: string) => wordsOf(text).includes(" ");
 
-/**
- * Whether they said something that a step has and the one they were asked about hasn't, so it is
- * another item and not the same one in the model's new words. Short words are in any sentence.
- */
-const bringsNew = (step: Step, asked: Step, said: string) => {
-  const heard = new Set(wordsOf(said).split(" "));
-  const known = new Set(wordsOf(`${asked.what} ${asked.to}`).split(" "));
-  return wordsOf(step.what)
-    .split(" ")
-    .some((word) => word.length > 3 && heard.has(word) && !known.has(word));
-};
+/** The open questions that a step could be about, by its kind and whom it is for. */
+const questionsFor = (records: Records, step: Step) =>
+  records.filter(
+    (one) =>
+      isPending(one) && one.approval.action === step.action && isAmong(step.to, one.approval.to),
+  );
 
-/** The open question that a step is about: of those for its people, the one that reads most alike. */
+/** The one of them that reads most alike, which tells whether a step is about another question. */
 const questionFor = (records: Records, step: Step): ApprovalRecord | undefined => {
   const words = new Set(wordsOf(step.what).split(" "));
   const alike = ({ approval }: ApprovalRecord) => {
     if (sameStep(approval, step)) return Infinity;
     const own = new Set(wordsOf(approval.what).split(" "));
-    return [...own].filter((word) => words.has(word)).length / own.size;
+    return [...own].filter((word) => words.has(word)).length / (own.size + words.size);
   };
-  const [first, ...rest] = records.filter(
-    (one) =>
-      isPending(one) && one.approval.action === step.action && isAmong(step.to, one.approval.to),
-  );
+  const [first, ...rest] = questionsFor(records, step);
+  // With a tie it isn't surely the one shown, which comes first.
   return rest.reduce(
-    (best, one) => (best === undefined || alike(one) > alike(best) ? one : best),
+    (best, one) => (best === undefined || alike(one) >= alike(best) ? one : best),
     first,
   );
 };
@@ -212,27 +210,39 @@ export const ask = (
   bubbleId: string,
   step: Step,
   newId: string,
-  { others, adds, refused = [], given = false, open = [step], yes, said = "" }: Beside = {
+  { others, adds, refused = [], given = false, open = [step], yes = false }: Beside = {
     others: [],
     adds: false,
   },
 ): Records => {
   const question = asking(records);
-  if (question !== undefined && !given && (yes !== undefined || isAnswer(question.held))) {
-    const parts = open.filter(
-      (one) => questionFor(records, one) === question && !bringsNew(one, question.approval, said),
-    );
+  if (question !== undefined && !given && (yes || isAnswer(question.held))) {
+    // In other words it could be any of them, so it changes none.
+    if (questionsFor(records, step).length > 1) return records;
+    const parts = open.filter((one) => {
+      const [only, ...more] = questionsFor(records, one);
+      return only === question && more.length === 0;
+    });
     // What comes with a yes says whom it is for, so it is no other question, whatever its words.
     if (parts.some((one) => sameStep(one, step))) {
       const list = (all: ReadonlyArray<string>, by: string) => [...new Set(all)].join(by);
-      return changedTo(records, question, {
+      const { what, to } = question.approval;
+      const isForAll =
+        parts.every((one) => isAmong(to, one.to)) &&
+        question.versions.every((one) => isAmong(one.to, to));
+      const called = { ...question, called: parts };
+      const asked = records.map((one) => (one === question ? called : one));
+      return changedTo(asked, called, {
         action: step.action,
-        what: list(
-          parts.map(({ what }) => what),
-          "; ",
-        ),
+        // For some of them it stays what they were asked, and their own words say what else.
+        what: isForAll
+          ? list(
+              parts.map((one) => one.what),
+              "; ",
+            )
+          : what,
         to: list(
-          parts.map(({ to }) => to),
+          parts.map((one) => one.to),
           ", ",
         ),
       });
@@ -360,6 +370,7 @@ const count = (
       ? {
           approval: { ...record.approval, approved: { version, via } },
           versions: record.versions,
+          called: record.called,
           said,
           by,
           answer,
@@ -385,6 +396,13 @@ export const lastApproved = (
       !isPending(record) &&
       record.approval.action === action &&
       (step === undefined || isFor(step)(record)),
+  );
+
+/** Whether a yes that counted came with this very step, so the same answer was given again. */
+export const isGivenAgain = (records: Records, step: Step, { beside }: Turn) =>
+  beside?.yes === true &&
+  records.some(
+    (one) => !isPending(one) && one.called?.some((called) => sameStep(called, step)) === true,
   );
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -771,7 +789,7 @@ export const answered = (
     return count(records, record, held.via, held.version, held, said);
   }
   const { held: _, ...asked } = record;
-  const left = meant === undefined ? asked : { ...asked, noAnswer: held.asked };
+  const left = meant === false ? { ...asked, noAnswer: held.asked } : asked;
   return { records: records.map((one) => (one === record ? left : one)), told: undefined };
 };
 
@@ -808,7 +826,7 @@ function approvedText(versions: ReadonlyArray<Step>, version: number, answer = "
   const said = answer === "" ? "" : `${isPart ? "\nThey" : " and"} answered: "${answer}"`;
   const changed = isChanged ? ` It has changed since to: ${stepText(latest)}` : "";
   const after = isChanged
-    ? " If it changed after their answer, do what they said yes to, then edit it to match the change, or follow up if it can't be edited. That needs no second yes."
+    ? " Make the change only if their answer asks for it, and otherwise ask them about it."
     : "";
   return `${head}\n\n${asked}${said}.${changed}\nIf their answer is a yes to only a part of it, or changes it, do just what they answered.${after}`;
 }
@@ -865,9 +883,7 @@ export const turnsIn = (actions: ReadonlyArray<TandemAction>) => {
         ),
         adds,
         open,
-        yes: own.flatMap((one) =>
-          one.kind === "approved" && one.via === "spoken-yes" ? [{ words: one.words }] : [],
-        )[0],
+        yes: own.some((one) => one.kind === "approved" && one.via === "spoken-yes"),
       },
     };
   };

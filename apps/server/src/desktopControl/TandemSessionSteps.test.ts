@@ -602,7 +602,7 @@ it.effect.each([
     [INVOICE, CONTRACT],
     "Yes, the invoice.",
     [NEW_CONTRACT, NEW_INVOICE],
-    "the contract for Sam > Sam",
+    "the contract > Sam",
   ],
 ] as const)(
   "a yes to one of two questions for the same person leaves the other open: %s",
@@ -635,13 +635,93 @@ it.effect.each([
     }).pipe(Effect.scoped),
 );
 
-it.effect("another item for one of them, to ask about, is its own question and drops nobody", () =>
+const heads = (told: string) =>
+  told.split("\n").filter((line) => line.startsWith("[Approved by the user]"));
+
+it.effect.each([
+  ["Yes, just send that one to him.", "the message that it is ready"],
+  ["Yes, but only his message.", "the message for him"],
+  ["Yes, just to him, and say tomorrow.", "a message that it is ready tomorrow"],
+  ["Yes. Maybe the NDA to Sam too.", "the NDA"],
+  ["Yes. Maybe the agreement to him too.", "the agreement"],
+] as const)(
+  "a step for one of them says whom the yes is for, and never what: %s",
+  ([words, what]) =>
+    Effect.gen(function* () {
+      const asked = {
+        action: "send",
+        what: "a note saying it is ready",
+        to: "Sam and Kim",
+      } as const;
+      const { session, decide, sent, approvals } = yield* makeSession();
+      const bubbleId = yield* started(session, decide);
+      yield* decide({ actions: [{ kind: "approve", bubbleId, ...asked }] });
+      yield* approvals.shown((yield* session.board).bubbles[0]!.approval!.id, 1);
+      const answer = {
+        actions: [
+          { kind: "approve", bubbleId, action: "send", what, to: "Sam" },
+          { kind: "approved", bubbleId, via: "spoken-yes", words: "Yes" },
+        ],
+      } as const;
+      // The model gives the same answer again as the sentence goes on.
+      yield* session.hear({ ...said(words, false), id: "u2" });
+      yield* decide(answer);
+      yield* session.hear({ ...said(words, true), id: "u2" });
+      yield* decide(answer);
+      yield* TestClock.adjust("1 milli");
+      const told = (yield* Queue.clear(sent)).map(({ text }) => text).join("\n\n");
+      assert.deepEqual(heads(told), [`[Approved by the user] send (Sam): ${asked.what}`]);
+      assert.include(told, `answered: "${words}"`);
+      assert.notInclude(told, "changed since");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("the same answer given again after it counted asks nothing more", () =>
   Effect.gen(function* () {
     const both = { ...INVOICE, to: "Sam and Kim" };
-    const words = "Yes. Maybe the contract to Sam too.";
-    const { told, left } = yield* answersOpen([both], words, [CONTRACT]);
-    assert.strictEqual(told, "");
-    assert.deepEqual(left, ["the invoice > Sam and Kim", "the contract > Sam"]);
+    const words = "Yes, send the one to Sam.";
+    const { told, left } = yield* answersOpen([both], words, [NEW_INVOICE], [NEW_INVOICE]);
+    assert.deepEqual(heads(told), ["[Approved by the user] send (Sam): the invoice"]);
+    assert.deepEqual(left, []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a step that could be about either open question changes neither", () =>
+  Effect.gen(function* () {
+    const open = [
+      { ...BUDGET, what: "Budget" },
+      { ...BUDGET, what: "Budget 2026 draft" },
+    ];
+    const steps = [open[0]!, { ...BUDGET, what: "the 2026 Budget draft" }];
+    const { told, left } = yield* answersOpen(open, "Yes, the first one.", steps);
+    assert.deepEqual(heads(told), ["[Approved by the user] delete (The Hub): Budget"]);
+    assert.notInclude(told, "draft");
+    assert.deepEqual(left, ["Budget 2026 draft > The Hub"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  ["Sam Rivera (Slack DM)", "Yes, send it to Sam.", true],
+  ["Drive (Work)", "Yes, send it to Drive.", true],
+  ["Alex Jensen and Kim Jensen", "Yes, just the one to Kim Jensen.", false],
+  ["Sam Lee and Sam Park", "Yes, just the one to Sam Park.", false],
+] as const)("asked about %s, a bare %s counts: %s", ([to, words, counts]) =>
+  Effect.gen(function* () {
+    const { told } = yield* answersOpen([{ ...INVOICE, to }], words, []);
+    assert.deepEqual(
+      heads(told),
+      counts ? [`[Approved by the user] send (${to}): the invoice`] : [],
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a change that comes with a yes is only made if the answer asks for it", () =>
+  Effect.gen(function* () {
+    const budget = { ...INVOICE, what: "the budget" };
+    const { told } = yield* answersOpen([INVOICE], "Yes. Maybe the budget too.", [budget]);
+    assert.deepEqual(heads(told), ["[Approved by the user] send (Sam): the invoice"]);
+    assert.include(told, "only if their answer asks for it");
+    assert.notInclude(told, "no second yes");
   }).pipe(Effect.scoped),
 );
 

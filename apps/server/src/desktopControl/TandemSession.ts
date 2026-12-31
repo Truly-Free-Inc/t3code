@@ -712,7 +712,6 @@ export const make = Effect.gen(function* () {
           read: Math.min(read.words, read.changedFrom ?? read.words),
         };
       },
-      saidFrom: (word) => TandemTranscript.saidFrom(words, word),
       // Not for news or typed words, beside which another decides on what is said.
       readTo:
         from === undefined

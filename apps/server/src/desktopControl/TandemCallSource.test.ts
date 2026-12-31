@@ -2582,6 +2582,9 @@ it.effect("a yes on the call that names only some of the people leaves the quest
     assert.deepStrictEqual(yield* told, []);
     assert.strictEqual(yield* step(), "refused");
     assert.isUndefined((yield* session.board).bubbles[0]!.approval!.approved);
+    // It counts once a later answer says for which of them it was.
+    yield* decides("c1", "d4", 2, ask(), yes());
+    assert.include((yield* told).join("\n"), "[Approved by the user] send (Sam): Running late");
   }).pipe(Effect.scoped),
 );
 

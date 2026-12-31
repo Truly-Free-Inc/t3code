@@ -119,8 +119,6 @@ export interface ApplyContext {
   ) => TandemTranscript.Ground | undefined;
   /** What more is known of a yes, which counts once the sentence it is in has ended. */
   readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
-  /** All that was said from the start of the utterance with a word on. */
-  readonly saidFrom?: (word: number) => string;
   /** From the call, whose approval of a step that already waited is asked about. */
   readonly confirms?: boolean;
   /** The steps that waited for an answer before this decision. */
@@ -727,12 +725,6 @@ const instruct = (
     : given;
 };
 
-/** What they said from the sentence of a yes on, or last if the answer gives none. */
-const saidWith = (yes: Records.Beside["yes"], context: ApplyContext) => {
-  const ground = context.ground(yes?.words, []);
-  return ground && context.saidFrom?.(ground.words - 1);
-};
-
 const applyAction = (
   state: SessionState,
   action: TandemAction,
@@ -824,6 +816,8 @@ const applyAction = (
           ? { ground: undefined, saidNo: false }
           : groundFor(state, action, instruction.words, context);
       if (saidNo) return unchanged;
+      const { approvals } = state.work.get(bubble.id) ?? NO_WORK;
+      if (ground === undefined && Records.isGivenAgain(approvals, action, turn)) return unchanged;
       return bubble.state !== "landed" && has(state, bubble.id, action, ground, true)
         ? unchanged
         : {
@@ -833,7 +827,6 @@ const applyAction = (
                 ...(turn.beside ?? { others: [], adds: false }),
                 refused: refusedOf(context, bubble.id),
                 given: ground !== undefined,
-                said: saidWith(turn.beside?.yes, context),
               }),
             ),
             effects: [],
@@ -1288,8 +1281,8 @@ export const answered = (
   const given = Records.answered(approvals, held, meant, said);
   if (given === undefined) return { state, effects: [] };
   const next = withApprovals(state, bubbleId, given.records);
-  // Nobody said what it was, so their words can still approve this step, and no other.
-  const freed = meant === undefined ? withFree(state, next) : next;
+  // Nobody knows yet what it was for, so their words can still approve this step, and no other.
+  const freed = given.told === undefined && meant !== false ? withFree(state, next) : next;
   return tellApproved(freed, bubbleId, given.told, "answered");
 };
 
