@@ -126,7 +126,7 @@ const TandemListeningTool = Tool.make("tandem_listening", {
 
 const TandemVoiceTool = Tool.make("tandem_voice", {
   description:
-    "Read or change how Tandem reads replies aloud. Only when the user asks to turn voice on or off or change the voice or speed. set_enabled true reads every tandem_speak_reply aloud; false only shows replies. list_voices names Kokoro's voices; set_voice picks one (switching to Kokoro, a local voice that downloads about 230 MB once) or sets engine apple. Returns the saved voice and whether Kokoro is installed.",
+    "Read or change how Tandem reads replies aloud when the user asks. set_enabled toggles reading every reply aloud; list_voices lists Kokoro (local) and Orpheus (cluster) voices; set_voice picks a voice or engine (apple, kokoro, orpheus) and speed.",
   parameters: TandemVoiceInput,
   success: TandemVoiceState,
   failure,

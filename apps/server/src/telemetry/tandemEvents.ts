@@ -122,7 +122,7 @@ export const TANDEM_EVENTS = {
     ms: count,
   },
   "tandem.reply": {
-    engine: oneOf("kokoro", "apple"),
+    engine: oneOf("kokoro", "apple", "orpheus"),
     outcome: oneOf("spoken", "failed"),
     firstSoundMs: count,
   },

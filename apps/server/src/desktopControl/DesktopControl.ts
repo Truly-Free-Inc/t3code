@@ -1326,6 +1326,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const replyVoice = yield* makeReplyVoice({
     speaker: tandemVoice.speaker,
     kokoro: tandemVoice.kokoro,
+    orpheus: tandemVoice.orpheus,
     play: helper.play,
     speak: helper.speak,
   });
@@ -3141,6 +3142,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     return {
       spoken: said.spoken,
       ...(said.firstSoundMs === undefined ? {} : { firstSoundMs: said.firstSoundMs }),
+      ...(!said.spoken && choice.engine === "orpheus"
+        ? { reason: "Orpheus cluster voice is unavailable right now." }
+        : {}),
     };
   });
 

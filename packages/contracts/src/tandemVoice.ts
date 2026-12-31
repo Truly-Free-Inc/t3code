@@ -80,11 +80,12 @@ export const UNAVAILABLE_VOICE_AVAILABILITY: TruSphereVoiceAvailability = {
 };
 
 /**
- * Who reads Tandem's replies aloud: Apple's system voice (macOS only) or Kokoro, which runs on
- * this machine through the Read Aloud engine. Separate from `TandemVoiceProvider`, which picks
- * who listens; a Gemini Live conversation speaks through Gemini whatever this says.
+ * Who reads Tandem's replies aloud: Apple's system voice (macOS only), Kokoro (local through the
+ * Read Aloud engine), or Orpheus (streaming from the TruSphere cluster). Separate from
+ * `TandemVoiceProvider`, which picks who listens; a Gemini Live conversation speaks through Gemini
+ * whatever this says.
  */
-export const TandemReplyEngine = Schema.Literals(["apple", "kokoro"]);
+export const TandemReplyEngine = Schema.Literals(["apple", "kokoro", "orpheus"]);
 export type TandemReplyEngine = typeof TandemReplyEngine.Type;
 
 /** The local synthesis model Tandem's Kokoro voice uses (`LocalSpeechSynthesis`). */
@@ -92,6 +93,39 @@ export const TANDEM_KOKORO_MODEL_ID = "kokoro-82m";
 export const TANDEM_KOKORO_DEFAULT_VOICE = "af_heart";
 export const TANDEM_VOICE_SPEED_MIN = 0.7;
 export const TANDEM_VOICE_SPEED_MAX = 1.5;
+
+export const TandemOrpheusVoiceId = Schema.Literals([
+  "leah",
+  "tara",
+  "jess",
+  "mia",
+  "zoe",
+  "leo",
+  "dan",
+  "zac",
+]);
+export type TandemOrpheusVoiceId = typeof TandemOrpheusVoiceId.Type;
+
+export const TANDEM_ORPHEUS_DEFAULT_VOICE: TandemOrpheusVoiceId = "leah";
+
+export const TandemOrpheusVoice = Schema.Struct({
+  id: TandemOrpheusVoiceId,
+  name: Schema.String,
+  gender: Schema.Literals(["female", "male"]),
+});
+export type TandemOrpheusVoice = typeof TandemOrpheusVoice.Type;
+
+/** Orpheus 3B's 8 built-in English voices, default (`leah`) first. */
+export const TANDEM_ORPHEUS_VOICES: ReadonlyArray<TandemOrpheusVoice> = [
+  { id: "leah", name: "Leah", gender: "female" },
+  { id: "tara", name: "Tara", gender: "female" },
+  { id: "jess", name: "Jess", gender: "female" },
+  { id: "mia", name: "Mia", gender: "female" },
+  { id: "zoe", name: "Zoe", gender: "female" },
+  { id: "leo", name: "Leo", gender: "male" },
+  { id: "dan", name: "Dan", gender: "male" },
+  { id: "zac", name: "Zac", gender: "male" },
+];
 
 export const TandemKokoroVoice = Schema.Struct({
   id: Schema.String,
@@ -148,17 +182,16 @@ export const TandemVoiceInput = Schema.Struct({
   ),
   voice: Schema.optional(
     Schema.String.annotate({
-      description: "For set_voice: a Kokoro voice id from list_voices, such as af_heart.",
+      description: "For set_voice: a Kokoro or Orpheus voice id from list_voices.",
     }),
   ),
   engine: Schema.optional(
     TandemReplyEngine.annotate({
-      description:
-        "For set_voice: apple (the Mac's system voice) or kokoro. Defaults to kokoro when voice is given.",
+      description: "For set_voice: apple, kokoro, or orpheus. Inferred from voice if omitted.",
     }),
   ),
   speed: Schema.optional(
-    Schema.Number.annotate({ description: "For set_voice: 0.7 to 1.5, Kokoro only." }),
+    Schema.Number.annotate({ description: "For set_voice: 0.7 to 1.5, Kokoro or Orpheus." }),
   ),
 });
 export type TandemVoiceInput = typeof TandemVoiceInput.Type;
@@ -175,13 +208,14 @@ export type TandemSpeechModelInstall = typeof TandemSpeechModelInstall.Type;
 export const TandemVoiceState = Schema.Struct({
   enabled: Schema.Boolean.annotate({ description: "Whether every reply is read aloud." }),
   engine: TandemReplyEngine,
-  voice: Schema.String.annotate({ description: "The Kokoro voice id." }),
+  voice: Schema.String.annotate({ description: "The active Kokoro or Orpheus voice id." }),
   speed: Schema.Number,
   liveVoice: Schema.Boolean.annotate({
     description: "Gemini Live listens and answers aloud itself while its conversation runs.",
   }),
   kokoro: TandemSpeechModelInstall,
   voices: Schema.optional(Schema.Array(TandemKokoroVoice)),
+  orpheusVoices: Schema.optional(Schema.Array(TandemOrpheusVoice)),
 });
 export type TandemVoiceState = typeof TandemVoiceState.Type;
 

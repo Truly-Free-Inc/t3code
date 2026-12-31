@@ -814,7 +814,9 @@ const SETTINGS_ROWS = [
     scope: "environment",
     tandemEnabledOnly: true,
     searchTerms: [
-      msg("tandem pill voice provider engine apple kokoro google gemini live speech conversation"),
+      msg(
+        "tandem pill voice provider engine apple kokoro orpheus cluster google gemini live speech conversation",
+      ),
     ],
   },
   {
@@ -826,12 +828,20 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem kokoro voice heart bella george preview accent british american")],
   },
   {
+    id: "tandem-voice-orpheus-voice",
+    title: msg("Orpheus voice"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem orpheus cluster voice leah tara jess mia zoe leo dan zac preview")],
+  },
+  {
     id: "tandem-voice-speed",
     title: msg("Speaking speed"),
     to: "/settings/tandem",
     scope: "environment",
     tandemEnabledOnly: true,
-    searchTerms: [msg("tandem kokoro voice speed rate faster slower")],
+    searchTerms: [msg("tandem kokoro orpheus voice speed rate faster slower")],
   },
   {
     id: "desktop-control-careful-voice",
@@ -2277,6 +2287,7 @@ const SETTINGS_SUBSECTIONS = {
       "tandem-voice-replies",
       "desktop-control-voice-provider",
       "tandem-voice-kokoro-voice",
+      "tandem-voice-orpheus-voice",
       "tandem-voice-speed",
       "desktop-control-careful-voice",
       "desktop-control-realtime-voice",
